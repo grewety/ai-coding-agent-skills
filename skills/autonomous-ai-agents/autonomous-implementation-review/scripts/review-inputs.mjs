@@ -551,7 +551,7 @@ function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
   const child = states(accepted);
   const checked = [...original.values.keys()].filter((id) => original.values.get(id) !== child.values.get(id));
   need(original.normalized.equals(child.normalized) && equal(checked, taskIds) &&
-    checked.every((id) => original.values.get(id) === " " && child.values.get(id) === "x") &&
+    checked.every((id) => original.values.get(id) === " " && child.values.get(id).toLowerCase() === "x") &&
     [...child.values.values()].every((state) => state.toLowerCase() === "x"), "Acceptance child task states differ");
 
   const names = changed(oldTree, newTree);

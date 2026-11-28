@@ -768,46 +768,48 @@ test("credential-free probe checks and single-run synthetic probes use exact ext
   }
 });
 
-test("targeted fix packet binds both Git edges, all three changes and impacted postimages", async (t) => {
-  const f = await directFixture(t, "ok", { proofLevel: "whole-file-read", count: 3 });
-  const request = f.request;
-  const reviewedParent = request.snapshot.target;
-  const tasks = `openspec/changes/${request.worker.identity.change}/tasks.md`;
-  await writeFile(path.join(f.workspace, tasks), "## 1. Work\n\n- [x] 1.1 Implement\n");
-  f.git("commit", "-qam", "Accept reviewed implementation");
-  const acceptanceChild = f.git("rev-parse", "HEAD").trim();
-  for (const name of f.changedFiles) await writeFile(path.join(f.workspace, name), "targeted fix for " + name + "\n");
-  f.git("commit", "-qam", "Fix the reported issue");
-  const head = f.git("rev-parse", "HEAD").trim();
-  const range = prFixRange(f.workspace, reviewedParent, head, acceptanceChild);
-  const source = Buffer.from("Synthetic source check readback.\n");
-  const impacted = ["AGENTS.md"];
-  const postimages = committedPostimages(f.workspace, head, [...f.changedFiles, ...impacted]);
-  const declaration = { schemaVersion: 2, change: request.worker.identity.change, plan: request.snapshot.plan,
-    sourceSha256: hash(source), range, impacted, postimages };
-  const setDeclaration = async (value) => {
-    const bytes = jsonBytes(value);
-    await writeFile(path.join(f.workspace, "fix.json"), bytes);
-    request.attachments["fix.json"] = hash(bytes);
-  };
-  await setDeclaration(declaration);
-  await writeFile(path.join(f.workspace, "source.json"), source);
-  request.attachments["source.json"] = hash(source);
-  request.worker.identity.candidate = head;
-  request.snapshot = { ...request.snapshot, base: acceptanceChild, target: head, diffSha256: hash(range.edges[0].patch),
-    gates: request.snapshot.gates.map((gate) => ({ ...gate, commit: head })),
-    prFix: { declaration: "fix.json", source: "source.json", impacted,
-      acceptance: { reviewedParent, acceptanceChild, taskIds: ["1.1"] } } };
-  request.limits.diffBytes = 4096;
-  const { manifest } = await buildExport(request);
-  assert.equal(manifest.packets.length, 1);
-  assert.ok(manifest.packets[0].paths.includes("base/" + tasks));
-  assert.ok(manifest.packets[0].paths.includes("target/AGENTS.md"));
-  assert.ok(f.changedFiles.every((file) => manifest.packets[0].paths.includes("target/" + file)));
-  await assert.rejects(buildExport({ ...request, limits: { diffBytes: 490 } }), /fit one packet|Diff hunk exceeds/);
-  await setDeclaration({ ...declaration, postimages: {} });
-  await assert.rejects(buildExport(request), /declaration or postimages differ/);
-  await setDeclaration(declaration);
-  request.snapshot.prFix.acceptance.taskIds = ["1.2"];
-  await assert.rejects(buildExport(request), /task states differ/);
-});
+for (const state of ["x", "X"]) {
+  test(`targeted fix packet binds both Git edges, all three changes and impacted postimages with [${state}]`, async (t) => {
+    const f = await directFixture(t, "ok", { proofLevel: "whole-file-read", count: 3 });
+    const request = f.request;
+    const reviewedParent = request.snapshot.target;
+    const tasks = `openspec/changes/${request.worker.identity.change}/tasks.md`;
+    await writeFile(path.join(f.workspace, tasks), `## 1. Work\n\n- [${state}] 1.1 Implement\n`);
+    f.git("commit", "-qam", "Accept reviewed implementation");
+    const acceptanceChild = f.git("rev-parse", "HEAD").trim();
+    for (const name of f.changedFiles) await writeFile(path.join(f.workspace, name), "targeted fix for " + name + "\n");
+    f.git("commit", "-qam", "Fix the reported issue");
+    const head = f.git("rev-parse", "HEAD").trim();
+    const range = prFixRange(f.workspace, reviewedParent, head, acceptanceChild);
+    const source = Buffer.from("Synthetic source check readback.\n");
+    const impacted = ["AGENTS.md"];
+    const postimages = committedPostimages(f.workspace, head, [...f.changedFiles, ...impacted]);
+    const declaration = { schemaVersion: 2, change: request.worker.identity.change, plan: request.snapshot.plan,
+      sourceSha256: hash(source), range, impacted, postimages };
+    const setDeclaration = async (value) => {
+      const bytes = jsonBytes(value);
+      await writeFile(path.join(f.workspace, "fix.json"), bytes);
+      request.attachments["fix.json"] = hash(bytes);
+    };
+    await setDeclaration(declaration);
+    await writeFile(path.join(f.workspace, "source.json"), source);
+    request.attachments["source.json"] = hash(source);
+    request.worker.identity.candidate = head;
+    request.snapshot = { ...request.snapshot, base: acceptanceChild, target: head, diffSha256: hash(range.edges[0].patch),
+      gates: request.snapshot.gates.map((gate) => ({ ...gate, commit: head })),
+      prFix: { declaration: "fix.json", source: "source.json", impacted,
+        acceptance: { reviewedParent, acceptanceChild, taskIds: ["1.1"] } } };
+    request.limits.diffBytes = 4096;
+    const { manifest } = await buildExport(request);
+    assert.equal(manifest.packets.length, 1);
+    assert.ok(manifest.packets[0].paths.includes("base/" + tasks));
+    assert.ok(manifest.packets[0].paths.includes("target/AGENTS.md"));
+    assert.ok(f.changedFiles.every((file) => manifest.packets[0].paths.includes("target/" + file)));
+    await assert.rejects(buildExport({ ...request, limits: { diffBytes: 490 } }), /fit one packet|Diff hunk exceeds/);
+    await setDeclaration({ ...declaration, postimages: {} });
+    await assert.rejects(buildExport(request), /declaration or postimages differ/);
+    await setDeclaration(declaration);
+    request.snapshot.prFix.acceptance.taskIds = ["1.2"];
+    await assert.rejects(buildExport(request), /task states differ/);
+  });
+}
