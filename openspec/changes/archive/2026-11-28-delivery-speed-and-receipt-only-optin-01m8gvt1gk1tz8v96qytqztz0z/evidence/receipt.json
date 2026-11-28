@@ -1,0 +1,390 @@
+{
+  "schemaVersion": 1,
+  "change": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/92",
+  "mode": "goal-first",
+  "base": "feb2137d650b3d39f94e763e3b1c6201b5aca71b",
+  "head": "7a8fa917b35df0d32f4a4c62e306046b29f48ce9",
+  "plan": "d71a864dab7065b9f028780a5fdf457c4fcc9d9d",
+  "planDigest": "87abfc874a2476574d04df0e1b8a7b0a5826c0b5a25c023539de04a6f8ad76f2",
+  "integrated": "38ac384a26b83c12df63d5a730ac280878a9940d",
+  "verified": "38ac384a26b83c12df63d5a730ac280878a9940d",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/96",
+  "mergedAt": "2026-11-28T20:08:38Z",
+  "mergeReadback": {
+    "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/implementation-merged/pr.json",
+    "sha256": "441b59f6be205d921f686d60cb07ae382c9a7c235b932925de39d10ae6a02bc3"
+  },
+  "mainReadback": {
+    "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/implementation-merged/main.json",
+    "sha256": "fdcb2e6c47f72f9037ed05da940666aa0b7a34a629abea6a7398b3bc6f9577d8"
+  },
+  "protectedReadback": {
+    "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/implementation-merged/assertion-check.json",
+    "sha256": "f52730b24b3ad1c0ccbc76fb281f2bf2f8596516d2e18271a87ef90224d08caa"
+  },
+  "promotedCurrentSpecs": [
+    {
+      "capability": "contained-independent-review",
+      "requirements": 3
+    }
+  ],
+  "review": {
+    "schemaVersion": 1,
+    "change": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z",
+    "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/92",
+    "head": "70e9acdfe778cc165623316cb7a388609f17f7e7",
+    "planDigest": "87abfc874a2476574d04df0e1b8a7b0a5826c0b5a25c023539de04a6f8ad76f2",
+    "verdict": "pass",
+    "transport": "direct-cli",
+    "coverage": "whole-file",
+    "nativeVerdict": "Verdict: No findings",
+    "findings": [],
+    "coverageLimitations": [],
+    "waivers": 0,
+    "reviewer": "555aca24-c255-4631-b488-497b1e1717b1",
+    "sessions": [
+      "555aca24-c255-4631-b488-497b1e1717b1",
+      "976cc539-85b2-49c8-8f2b-403a31e4603f",
+      "2bc3d856-90b1-4dbf-bfe2-a349d400d7cd",
+      "cbc01b40-37ab-49b0-af69-1c4bc33919c8",
+      "e754622f-a4e0-4d24-b368-bfeafd453ab2"
+    ],
+    "reference": "8c0cfe33eb189b044dc318b5b3254004775cee6a339bdc3f8fce346e1193ba0c",
+    "report": {
+      "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/pr96-lowercase-fix-qjSZki4C/review/output/report.md",
+      "sha256": "8c0cfe33eb189b044dc318b5b3254004775cee6a339bdc3f8fce346e1193ba0c"
+    },
+    "replay": {
+      "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/pr96-lowercase-fix-qjSZki4C/review/verify-readback.json",
+      "sha256": "282ac314b3df0fc2f0881b4323042301b73187beb575ec49fc2c411173d04bef"
+    },
+    "gates": [
+      {
+        "command": "npm test",
+        "argv": [
+          "npm",
+          "test"
+        ],
+        "commit": "70e9acdfe778cc165623316cb7a388609f17f7e7",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T19:03:26.660Z",
+        "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-lowercase-PDgdCLrU/successor-gates-final/disposable-gate-run.json",
+        "evidenceSha256": "5616e105ac29458709cc7334f29a4df19bdecffc4c4bd4393f05fcf778c2d9e7",
+        "stdoutSha256": "849f718acb564dae94b6b16c90a0a10a681a5f5a771075d466f34cc600b55a46",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "npm run build",
+        "argv": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "commit": "70e9acdfe778cc165623316cb7a388609f17f7e7",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T19:03:27.220Z",
+        "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-lowercase-PDgdCLrU/successor-gates-final/disposable-gate-run.json",
+        "evidenceSha256": "5616e105ac29458709cc7334f29a4df19bdecffc4c4bd4393f05fcf778c2d9e7",
+        "stdoutSha256": "57fbf4dc7657b859fff3674a9abfeea969733af4fbd35bd190ca763b94428a58",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "openspec validate --all --strict",
+        "argv": [
+          "openspec",
+          "validate",
+          "--all",
+          "--strict"
+        ],
+        "commit": "70e9acdfe778cc165623316cb7a388609f17f7e7",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T19:03:27.452Z",
+        "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-lowercase-PDgdCLrU/successor-gates-final/disposable-gate-run.json",
+        "evidenceSha256": "5616e105ac29458709cc7334f29a4df19bdecffc4c4bd4393f05fcf778c2d9e7",
+        "stdoutSha256": "4d26c7f36cdedf3dbe54939f31992ea508b3383579a1a7578aae8db4dd8c8ec5",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "npm run validate:openspec -- --require-issue",
+        "argv": [
+          "npm",
+          "run",
+          "validate:openspec",
+          "--",
+          "--require-issue"
+        ],
+        "commit": "70e9acdfe778cc165623316cb7a388609f17f7e7",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T19:03:27.733Z",
+        "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-lowercase-PDgdCLrU/successor-gates-final/disposable-gate-run.json",
+        "evidenceSha256": "5616e105ac29458709cc7334f29a4df19bdecffc4c4bd4393f05fcf778c2d9e7",
+        "stdoutSha256": "5f4b9f94ca53cf11fcbf34c20df6a29bf6060edd01fe4c036efe106287990e0a",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "python3 -B tests/security_scan_test.py",
+        "argv": [
+          "python3",
+          "-B",
+          "tests/security_scan_test.py"
+        ],
+        "commit": "70e9acdfe778cc165623316cb7a388609f17f7e7",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T19:03:28.329Z",
+        "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-lowercase-PDgdCLrU/successor-gates-final/disposable-gate-run.json",
+        "evidenceSha256": "5616e105ac29458709cc7334f29a4df19bdecffc4c4bd4393f05fcf778c2d9e7",
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderrSha256": "b387c49fb5dd656184dbc7c5c8344ed258bf108bc5ae8fbd2ed4cc3425a0520e"
+      }
+    ]
+  },
+  "prFixLineage": {
+    "schemaVersion": 1,
+    "bundleSha256": "1799d895181d95084b320976ce381c5146fe38ba3b0c972e42dbe874c3ba06c8",
+    "reviewedAncestor": "70e9acdfe778cc165623316cb7a388609f17f7e7",
+    "head": "7a8fa917b35df0d32f4a4c62e306046b29f48ce9",
+    "pullRequest": "https://github.com/grewety/ai-coding-agent-skills/pull/96",
+    "policyTarget": "feb2137d650b3d39f94e763e3b1c6201b5aca71b",
+    "revisions": [
+      "7a8fa917b35df0d32f4a4c62e306046b29f48ce9"
+    ],
+    "impacted": [
+      "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs",
+      "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs",
+      "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs",
+      "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs",
+      "tests/review-direct-fixture.mjs"
+    ],
+    "declarationSha256": "73c0cf8bc82041aa1ed596c307fa1b9d3385115e68762df4631dd6cb5d5f9633",
+    "ancestorReview": {
+      "session": "555aca24-c255-4631-b488-497b1e1717b1",
+      "reference": "8c0cfe33eb189b044dc318b5b3254004775cee6a339bdc3f8fce346e1193ba0c"
+    },
+    "deltaReview": {
+      "session": "5b518b92-f97a-4337-8e41-27cc40d638cc",
+      "reference": "ec0a1dc6c34530e5a914eaecc3426d7b01e2efa2da639ccb533c0450a2f819b2"
+    },
+    "ancestorGate": "6a101549170b921e105fbf654a92938e384a8e2ca2c6bae97d6f24cbb06575da",
+    "finalGate": "9ac282a8c5b15f20c0ad3e12d3f5ad9cee5dd3bfab85cb64729e3fc0228332ef"
+  },
+  "deltaReview": {
+    "head": "7a8fa917b35df0d32f4a4c62e306046b29f48ce9",
+    "report": {
+      "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/pr96-targeted-completion-WnBI35Po/review-whole-file-retry/output/report.md",
+      "sha256": "ec0a1dc6c34530e5a914eaecc3426d7b01e2efa2da639ccb533c0450a2f819b2"
+    },
+    "replay": {
+      "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/pr96-targeted-completion-WnBI35Po/review-whole-file-retry/verify-readback.json",
+      "sha256": "badba2a8f71cd0184c7203541317b22d424833e56a51bb0e7bee973c0567ff70"
+    },
+    "sessions": [
+      "5b518b92-f97a-4337-8e41-27cc40d638cc"
+    ]
+  },
+  "pullRequestDisposition": {
+    "thread": "https://github.com/grewety/ai-coding-agent-skills/pull/96#discussion_r4728571095",
+    "reply": "https://github.com/grewety/ai-coding-agent-skills/pull/96#discussion_r4728624741",
+    "resolved": true,
+    "decision": "Operator accepted the external-placement procedure for local review control files and ledger."
+  },
+  "candidateGates": [
+    {
+      "command": "npm test",
+      "argv": [
+        "npm",
+        "test"
+      ],
+      "commit": "7a8fa917b35df0d32f4a4c62e306046b29f48ce9",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T19:33:21.107Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/successor-gates-final/disposable-gate-run.json",
+      "evidenceSha256": "6350172a249ed67351e138c849a0c69d14c6cf23a0e2208d8d7664b0a37a86b2",
+      "stdoutSha256": "06ea3ef9b2fd748fa4f00b183cf85ea65d3b996b861927f9bf11a5bf2c8ccada",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run build",
+      "argv": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "commit": "7a8fa917b35df0d32f4a4c62e306046b29f48ce9",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T19:33:21.646Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/successor-gates-final/disposable-gate-run.json",
+      "evidenceSha256": "6350172a249ed67351e138c849a0c69d14c6cf23a0e2208d8d7664b0a37a86b2",
+      "stdoutSha256": "85550d621450bfffc436fc3040ec00c1bd0878e7cf6d520b56bee8c97ae8ca4e",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "argv": [
+        "openspec",
+        "validate",
+        "--all",
+        "--strict"
+      ],
+      "commit": "7a8fa917b35df0d32f4a4c62e306046b29f48ce9",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T19:33:21.871Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/successor-gates-final/disposable-gate-run.json",
+      "evidenceSha256": "6350172a249ed67351e138c849a0c69d14c6cf23a0e2208d8d7664b0a37a86b2",
+      "stdoutSha256": "4d26c7f36cdedf3dbe54939f31992ea508b3383579a1a7578aae8db4dd8c8ec5",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "argv": [
+        "npm",
+        "run",
+        "validate:openspec",
+        "--",
+        "--require-issue"
+      ],
+      "commit": "7a8fa917b35df0d32f4a4c62e306046b29f48ce9",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T19:33:22.143Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/successor-gates-final/disposable-gate-run.json",
+      "evidenceSha256": "6350172a249ed67351e138c849a0c69d14c6cf23a0e2208d8d7664b0a37a86b2",
+      "stdoutSha256": "5f4b9f94ca53cf11fcbf34c20df6a29bf6060edd01fe4c036efe106287990e0a",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 -B tests/security_scan_test.py",
+      "argv": [
+        "python3",
+        "-B",
+        "tests/security_scan_test.py"
+      ],
+      "commit": "7a8fa917b35df0d32f4a4c62e306046b29f48ce9",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T19:33:22.729Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/successor-gates-final/disposable-gate-run.json",
+      "evidenceSha256": "6350172a249ed67351e138c849a0c69d14c6cf23a0e2208d8d7664b0a37a86b2",
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSha256": "b54a46c56f346b485a941cea767266b044106d7802d8f1db1e1fe8ed42a96362"
+    }
+  ],
+  "gates": [
+    {
+      "command": "npm test",
+      "argv": [
+        "npm",
+        "test"
+      ],
+      "commit": "38ac384a26b83c12df63d5a730ac280878a9940d",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T20:10:31.563Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "c0114b40d5718b7ea4b8084281b4d4c7b560b909845995c29ee66344289cd87d",
+      "stdoutSha256": "93be7f74fd3ea0edc2489cb631ae08476df2976cc13334ebcb294358ed8f3ff0",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run build",
+      "argv": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "commit": "38ac384a26b83c12df63d5a730ac280878a9940d",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T20:10:32.116Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "c0114b40d5718b7ea4b8084281b4d4c7b560b909845995c29ee66344289cd87d",
+      "stdoutSha256": "f5e0800d190d522526088b38c6f0ceec1f5295a65d418ed246caa069ed58867e",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "argv": [
+        "openspec",
+        "validate",
+        "--all",
+        "--strict"
+      ],
+      "commit": "38ac384a26b83c12df63d5a730ac280878a9940d",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T20:10:32.346Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "c0114b40d5718b7ea4b8084281b4d4c7b560b909845995c29ee66344289cd87d",
+      "stdoutSha256": "4d26c7f36cdedf3dbe54939f31992ea508b3383579a1a7578aae8db4dd8c8ec5",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "argv": [
+        "npm",
+        "run",
+        "validate:openspec",
+        "--",
+        "--require-issue"
+      ],
+      "commit": "38ac384a26b83c12df63d5a730ac280878a9940d",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T20:10:32.626Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "c0114b40d5718b7ea4b8084281b4d4c7b560b909845995c29ee66344289cd87d",
+      "stdoutSha256": "5f4b9f94ca53cf11fcbf34c20df6a29bf6060edd01fe4c036efe106287990e0a",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 -B tests/security_scan_test.py",
+      "argv": [
+        "python3",
+        "-B",
+        "tests/security_scan_test.py"
+      ],
+      "commit": "38ac384a26b83c12df63d5a730ac280878a9940d",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T20:10:33.228Z",
+      "evidence": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "c0114b40d5718b7ea4b8084281b4d4c7b560b909845995c29ee66344289cd87d",
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSha256": "2dc979ae6cd3ccdd25c122d4a36c0a70045a21dd8a169ae09b0271523fd81902"
+    }
+  ],
+  "security": {
+    "exitCode": 1,
+    "scanner": "skills-guard-v16",
+    "baselineScan": {
+      "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/baseline-scan.json",
+      "sha256": "9e19bc1e7b4099a41529ad0611de3308351b8a3c82de0a2a22ebcf0989927c35"
+    },
+    "candidateScan": {
+      "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/candidate-scan.json",
+      "sha256": "9822126b04c0734931f0c823385b8490473bc05ecbe0f7efbe0424b5578e4f50"
+    },
+    "comparison": {
+      "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/scanner-diff.json",
+      "sha256": "e408dad8443b6639a1335f3f1daae489a13465cd7a84f5ac7d4a1178594a631a"
+    },
+    "additionalFindings": 0,
+    "negativeControls": {
+      "baseline": {
+        "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/baseline-negative-controls.log",
+        "sha256": "b0e8ab61c04c47df8576145982690a112f19798b75e23b50f2cb5bdc7971109c"
+      },
+      "candidate": {
+        "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/successor-gates-final/disposable-gate-run.json",
+        "sha256": "6350172a249ed67351e138c849a0c69d14c6cf23a0e2208d8d7664b0a37a86b2"
+      }
+    },
+    "acceptedUnchangedCautions": [
+      "autonomous-implementation-review",
+      "openspec-delivery"
+    ],
+    "publicationDisposition": {
+      "record": "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z/finish-pr96-delta-wbs43qII/scanner-disposition.json",
+      "sha256": "72838457a4c31adb38036ae907945aee091eb86f98dfc396e381f6590a067215"
+    }
+  },
+  "pendingAtReceipt": [
+    "Exact archive gates and independent factual review",
+    "Protected record-only closure and archive acceptance",
+    "Explicit issue closure and worktree retirement",
+    "Live GitHub Pages parity after protected closure"
+  ]
+}
