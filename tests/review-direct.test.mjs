@@ -1,14 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { chmodSync } from "node:fs";
+import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, installedReviewer, invocation,
-  reviewerAuthVariable, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+  reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { classifyNativeOutputError, sanitizeNative } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { spawnFixtureSync } from "./test-shards.mjs";
 import { directFixture, session, windowsDescendant } from "./review-direct-fixture.mjs";
@@ -720,6 +722,96 @@ test("Claude OAuth keeps paired whole-file reads with conflicting ambient creden
   assert.equal(verified.coverage, "whole-file");
   const launch = await readFile(f.file("output/launch.json"), "utf8");
   assert.ok(!launch.includes(f.file("approved-login")) && !launch.includes("fixture-only"));
+});
+
+test("native authentication homes use trusted canonical paths and respect protected roots", async (t) => {
+  const f = await directFixture(t);
+  const windows = process.platform === "win32";
+  const env = (home) => ({ HOME: home, USERPROFILE: home });
+  const config = { reviewer: { client: "claude" } };
+  const dedicated = (home) => ({ ...config, authentication: { mode: "native-home", home } });
+  const checkout = f.workspace;
+  const home = f.file("home");
+  const checkoutHome = path.join(checkout, "auth");
+  const sibling = f.file("home-backup");
+  const alias = f.file("checkout-alias");
+  const scratch = f.file("packet");
+  for (const dir of [checkoutHome, sibling, scratch]) await mkdir(dir, { mode: 0o700 });
+  await symlink(checkout, alias, windows ? "junction" : "dir");
+
+  for (const mode of [0o755, 0o750]) {
+    if (!windows) await chmod(f.root, mode);
+    assert.equal(reviewerAuthHome(config, { env: env(f.root), excluded: [checkout, f.output], scratch }).HOME, f.root);
+  }
+  if (!windows) await chmod(f.root, 0o700);
+  assert.equal(reviewerAuthHome(dedicated(sibling), { excluded: [home], scratch }).HOME, sibling);
+  assert.equal(reviewerAuthHome(dedicated(home), { excluded: [sibling], scratch }).HOME, home);
+
+  for (const [location, excluded] of [[checkout, checkout], [checkoutHome, alias],
+    [path.join(alias, "auth"), checkout], [scratch, scratch],
+    ...(windows ? [[checkoutHome, checkout.toUpperCase()]] : [])]) {
+    assert.throws(() => reviewerAuthHome(config, { env: env(location), excluded: [excluded] }),
+      /authentication home overlaps a protected review path/);
+  }
+  assert.throws(() => reviewerAuthHome(dedicated(f.root), { excluded: [f.output] }), /overlaps a protected review path/);
+  assert.throws(() => reviewerAuthHome(dedicated(f.root), { scratch }), /overlaps a protected review path/);
+  if (!windows) {
+    await chmod(sibling, 0o755);
+    assert.throws(() => reviewerAuthHome(dedicated(sibling)), /authentication home is unavailable or untrusted/);
+    await chmod(sibling, 0o777);
+    assert.throws(() => reviewerAuthHome(config, { env: env(sibling) }), /authentication home is unavailable or untrusted/);
+    const nested = path.join(sibling, "private-auth");
+    await mkdir(nested, { mode: 0o700 });
+    assert.throws(() => reviewerAuthHome(dedicated(nested)), /authentication home is unavailable or untrusted/);
+  }
+});
+
+test("candidate and probe preflight reject native authentication homes overlapping retained paths", async (t) => {
+  const f = await directFixture(t, "ok", { authMode: "native-home", proofLevel: "whole-file-read" });
+  const hostFile = f.file("host.json");
+  const host = JSON.parse(await readFile(hostFile, "utf8"));
+  const evidence = f.file("separate-evidence");
+  const checkout = f.file("linked-checkout");
+  const exported = f.file("export");
+  const repositoryHome = path.join(f.workspace, "auth");
+  for (const dir of [evidence, exported, repositoryHome]) await mkdir(dir, { mode: 0o700 });
+  f.git("worktree", "add", "--detach", checkout, f.request.snapshot.target);
+  if (process.platform !== "win32") await chmod(checkout, 0o700);
+  f.request.worker.identity.workspace = checkout;
+  f.request.worker.evidenceRoots.push(evidence);
+  const request = jsonBytes(f.request);
+  await writeFile(f.file("request.json"), request);
+  f.expect.requestSha256 = hash(request);
+  for (const home of [checkout, repositoryHome, exported, evidence]) {
+    const config = jsonBytes({ ...host, authentication: { ...host.authentication, home } });
+    await writeFile(hostFile, config);
+    await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, configurationSha256: hash(config) }));
+    const { error } = runFixture(f, "--prepare", ...f.flags, ...f.hostFlags);
+    assert.match(error, /authentication home overlaps a protected review path/);
+    assert.ok(!error.includes(home));
+  }
+  await writeFile(hostFile, jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
+  const { error } = runFixture(f, "--probe", ...f.hostFlags, "--expect", f.file("expect.json"), ...f.admissionFlags,
+    "--output", path.join(host.authentication.home, "not-yet-created"));
+  assert.match(error, /authentication home overlaps a protected review path/);
+  assert.ok(!error.includes(host.authentication.home));
+});
+
+test("native packet rechecks authentication home trust immediately before launch", { skip: process.platform === "win32" }, async (t) => {
+  const f = await directFixture(t, "ok", { authMode: "native-home", proofLevel: "whole-file-read" });
+  const { runtime } = await prepareFixture(f);
+  const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"), "utf8")));
+  const executable = resolveInstalledExecutable("claude", { searchPath: f.env.PATH });
+  const python = supervisorCommand();
+  const prepared = await buildExport(f.request);
+  const { launch } = await runDirectPacket({ request: f.request, expect: { ...f.expect, runtime }, prepared, config,
+    executable, python, excluded: [f.workspace, f.output], index: 0, session, prompt: "Synthetic fixture", probe: true,
+    begin() {
+      chmodSync(config.authentication.home, 0o777);
+      return config.timeoutMs;
+    } });
+  assert.equal(launch.process.outcome, "not-started");
+  assert.equal(launch.diagnostic, "preflight-failed");
 });
 
 test("Grok Level 1 pins both auth routes and exact parallel packet settings", async (t) => {

@@ -88,6 +88,7 @@ function checkReview(handoff, snapshot, context, gate, base, host, kind) {
 export async function verifyPrFixLineage(input, ref, verifyHandover, options = {}) {
   need(typeof verifyHandover === "function", "PR-fix lineage requires sealed review replay");
   const { repo, change, head, plan, mode, target } = input;
+  const taskGuided = mode === "task-guided";
   const bundle = readPrFixBundle(ref, repo, options.workspace, options.records);
   const context = policyContext({ repo, change, plan, target });
   const { acceptanceChild, acceptedTaskIds } = bundle;
@@ -97,7 +98,7 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
   if (targeted) {
     need(context.directReviewer && (!options.requireAcceptedTaskIds || Array.isArray(options.acceptedTaskIds) &&
       acceptedTaskIds.every((id) => options.acceptedTaskIds.includes(id))) &&
-      same([...acceptedTaskIds].sort(), [...completion.taskIds].sort()),
+      (taskGuided || acceptedTaskIds.length === completion.taskIds.length),
     "Targeted PR-fix task IDs differ from accepted native progress");
   }
   const active = `openspec/changes/${change}/`;
@@ -128,7 +129,6 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
     return run;
   };
   const { gateAuthority, acceptedAncestorGate, approvedTaskGates } = options;
-  const taskGuided = mode === "task-guided";
   const declaredGates = taskGuided ? (gateAuthority ? gateAuthority.gates : approvedTaskGates) :
     goalSnapshot(repo, head, change, context.parent, planning(repo, head, change, true)).contract.gates;
   if (taskGuided) {

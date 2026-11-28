@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
 import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-admission.mjs";
 import { absolute, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
-  prepareExport, protectedParent, readJson, reviewPolicy, sealDirectories, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
+  prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { observeDirectRuntime, runDirectPacket } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
 import { checkPacketTurns, reviewClock, trustedJson } from "./review-preflight.mjs";
@@ -22,7 +22,7 @@ import { createAttempt, legacyReviewFields, legacyReviewIdentity, publishResult,
 import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-packet-scheduler.mjs";
 
 import { directReviewSettings } from "./agent-role-adapters.mjs";
-import { directReviewHost, invocation, reviewerHelp, reviewerProvider } from "./review-direct-adapters.mjs";
+import { directReviewHost, invocation, reviewerAuthHome, reviewerHelp, reviewerProvider } from "./review-direct-adapters.mjs";
 import { directPacketPrompt, verifyDirectPacket } from "./review-direct-receipt.mjs";
 import { reviewProofLevels, usdMicros } from "./low-touch-policy.mjs";
 
@@ -639,7 +639,7 @@ async function verifyDirect(directory, request, expect, prepared) {
     result: replay.result, ...(replay.approach ? { approach: replay.approach } : {}), deliveryAccepted: false };
 }
 
-async function directLaunch({ directory, request, expect, prepared, config, executable, python, exportDirectory, excluded }) {
+async function directLaunch({ directory, request, expect, prepared, config, executable, python, exportDirectory, excluded, repositoryRoots }) {
   await protectedParent(directory);
   await createAttempt({ directory, request: request.worker, excludedRoots: excluded });
   const raw = path.join(directory, "raw");
@@ -663,7 +663,7 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
       const session = index === 0 ? request.session : randomUUID();
       const prompt = directPacketPrompt(request, context, prepared, index, session, config.reviewer, config.maxBudgetUsd, expect.proofLevel);
       const observation = await runDirectPacket({ request, expect, prepared, config, executable, python, exportDirectory,
-        excluded: [...excluded, directory], index, session, prompt, begin,
+        excluded: [...excluded, ...request.worker.evidenceRoots, ...repositoryRoots], index, session, prompt, begin,
         signal: AbortSignal.any([cancellation.signal, stop]) });
       if (!observation) return false;
       const { launch } = observation;
@@ -755,7 +755,10 @@ async function directCommand(command, mode, options) {
         candidate: request.snapshot.target, attachment, excluded: [...excluded, hostFile, directory, options.admission].filter(Boolean) });
     } else need(request.snapshot.harness === undefined && expect.harness === undefined, "Unexpected harness result without a host binding");
   };
-  const observed = await observeDirectRuntime(config, [...excluded, hostFile]);
+  const repositoryRoots = reviewRepositoryRoots(workspace);
+  const launchRoots = [...excluded, ...repositoryRoots, hostFile, directory, options.admission, options["operator-key"],
+    options["budget-extension"]].filter(Boolean);
+  const observed = await observeDirectRuntime(config, launchRoots);
   const { python } = observed;
   if (expect.runtime) need(equal(expect.runtime, observed.runtime), "Installed Direct-CLI runtime differs from independent expectation");
   const runtimeReadback = { runtime: observed.runtime, maxBudgetUsd: config.maxBudgetUsd, ...(proofLevel ? { proofLevel } : {}) };
@@ -769,6 +772,7 @@ async function directCommand(command, mode, options) {
     expect: { ...expect, ...runtimeReadback }, prepared, config, excluded: [...excluded, hostFile, observed.executable, python],
     extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
       record: options["budget-extension"] } }) : null;
+  if (spend) reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
   if (command === "--check") return { exportSha256: expect.exportSha256, packets: prepared.manifest.packets.length,
     ...runtimeReadback, ...(spend ? { admission: spend.policy.mode, scope: spend.scope } : {}),
     ...(spend?.ledgerIdentity ? { ledgerIdentity: spend.ledgerIdentity } : {}) };
@@ -778,7 +782,7 @@ async function directCommand(command, mode, options) {
       .every((root) => separate(directory, root)), "Direct-CLI output overlaps protected host or review paths");
   await protectedParent(directory);
   await newAttemptPath(directory);
-  return withDirectReviewSettlement(spend, () => directLaunch({ directory, request, expect, prepared, config, python, executable: observed.executable, exportDirectory,
+  return withDirectReviewSettlement(spend, () => directLaunch({ directory, request, expect, prepared, config, python, executable: observed.executable, exportDirectory, repositoryRoots,
     excluded: [workspace, hostFile, exportDirectory, options.request, options.expect, options.admission, spend.root,
       options["operator-key"], options["budget-extension"], observed.executable, python].filter(Boolean) }));
 }
@@ -815,6 +819,7 @@ async function directProbe(command, options) {
     excluded: protectedPaths.filter((file) => file !== options.admission) });
   await protectedParent(directory);
   await newAttemptPath(directory);
+  reviewerAuthHome(config, { excluded: [...protectedPaths, spend.grant.ledger] });
   return withProbeSettlement(spend, async () => {
     await mkdir(directory, { mode: 0o700 });
     const session = randomUUID();

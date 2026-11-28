@@ -1,10 +1,11 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
 import { reviewProofLevels } from "./low-touch-policy.mjs";
-import { absolute, hash, jsonBytes, need, separate, utf8 } from "./review-inputs.mjs";
+import { absolute, hash, jsonBytes, need, separate, utf8, within } from "./review-inputs.mjs";
 
 const noMcp = '{"mcpServers":{}}';
 
@@ -187,21 +188,40 @@ function packetEnvironment(client, overrides, scratch, paths = path) {
 const settingsFile = ".gemini/antigravity-cli/settings.json";
 const hostAuthClients = new Set(["claude", "codex", "pi"]);
 
+function canonicalProtectedPath(file) {
+  try { return realpathSync.native(file); }
+  catch (error) {
+    const parent = path.dirname(file);
+    // The export or retained output may still be absent before dispatch.
+    if (error.code !== "ENOENT" || parent === file || lstatSync(file, { throwIfNoEntry: false })) throw error;
+    return path.join(canonicalProtectedPath(parent), path.basename(file));
+  }
+}
+
 // The platform home is a launch input only. Do not enumerate its contents
 // or inherit arbitrary config, tool, provider or profile override variables.
-function authHome(client, env, approved) {
+export function reviewerAuthHome(config, { env = process.env, excluded = [], scratch } = {}) {
+  const { client } = config.reviewer;
+  const approved = config.authentication?.home;
   if (!approved && !hostAuthClients.has(client)) return {};
   const location = approved ?? (process.platform === "win32" ? env.USERPROFILE ?? homedir() : env.HOME ?? homedir());
-  need(path.isAbsolute(location) && path.normalize(location) === location && !/[\r\n\0]/.test(location),
-    "Invalid native authentication home");
-  if (approved) {
-    let valid = false;
-    try { valid = realpathSync(approved) === approved && lstatSync(approved).isDirectory(); }
-    catch { /* Keep the auth location out of diagnostics. */ }
-    need(valid, "Approved native authentication home is unavailable");
-  }
-  if (client === "grok") return { GROK_HOME: location };
-  return { HOME: location, ...(process.platform === "win32" ? { USERPROFILE: location } : {}) };
+  need(absolute(location), "Invalid native authentication home");
+  let home;
+  let trusted = false;
+  try {
+    const resolved = trustedHostPath(location);
+    home = resolved && realpathSync.native(resolved);
+    const stat = home && lstatSync(home);
+    trusted = stat?.isDirectory() && (!approved || path.relative(approved, home) === "" && privatePath(home, stat));
+  } catch { /* Keep the auth location out of diagnostics. */ }
+  need(trusted, "Native authentication home is unavailable or untrusted");
+  let roots;
+  try { roots = (scratch ? [...excluded, scratch] : excluded).map(canonicalProtectedPath); }
+  catch { throw new Error("Cannot resolve protected review paths for native authentication"); }
+  need(roots.every((root) => approved ? separate(root, home) : !within(root, home)),
+    "Native authentication home overlaps a protected review path");
+  if (client === "grok") return { GROK_HOME: home };
+  return { HOME: home, ...(process.platform === "win32" ? { USERPROFILE: home } : {}) };
 }
 
 export function reviewerEnvironmentDigest(roots, config) {
@@ -209,7 +229,7 @@ export function reviewerEnvironmentDigest(roots, config) {
 }
 
 export function invocation({ config, executable, session, prompt, files, cwd, promptFile,
-  environmentRoots, environmentRootsSha256, env = process.env }) {
+  environmentRoots, environmentRootsSha256, env = process.env, excluded }) {
   const adapter = directAdapter(config.reviewer, session, config.maxBudgetUsd, config.proofLevel);
   const { client } = config.reviewer;
   const args = [...adapter.args];
@@ -225,12 +245,12 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
   let environment;
   if (environmentRoots) {
     const approved = config.authentication?.home;
-    need(!approved || separate(scratch, approved), "Native authentication home overlaps the disposable reviewer packet");
     const credential = approved ? null : reviewerAuthVariable(config.reviewer);
     need(!credential || env[credential]?.trim(), `${client} requires ${credential} to avoid ambient profile fallback`);
     const auth = approved ? {} :
       Object.fromEntries(authentication.filter((name) => typeof env[name] === "string").map((name) => [name, env[name]]));
-    environment = { ...environmentRoots, ...packetEnvironment(client, adapter.env, scratch), ...authHome(client, env, approved), ...auth };
+    environment = { ...environmentRoots, ...packetEnvironment(client, adapter.env, scratch),
+      ...reviewerAuthHome(config, { env, excluded, scratch }), ...auth };
   }
   const contents = () => prompt + "\n\nAssigned files encoded as JSON data:\n" +
     JSON.stringify([...files].map(([name, bytes]) => ({ name, text: utf8(bytes) })));

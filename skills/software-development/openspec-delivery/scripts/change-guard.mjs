@@ -513,10 +513,11 @@ export function proveTaskCompletion(input, reviewedParent, acceptedTaskIds) {
   const expected = before.split("");
   const taskIds = [];
   for (const { id, state, offset } of states) {
-    if (before[offset] === after[offset]) continue;
-    requireThat(state === " " && after[offset] === "x" && acceptedTaskIds.includes(id),
-      "Task completion requires a lowercase unchecked-to-checked edit on an accepted native task");
-    expected[offset] = "x";
+    const next = after[offset];
+    if (state === next) continue;
+    requireThat(state === " " && (next === "x" || next === "X") && acceptedTaskIds.includes(id),
+      "Task completion requires an unchecked-to-checked edit on an accepted native task");
+    expected[offset] = next;
     taskIds.push(id);
   }
   requireThat(taskIds.length && expected.join("") === after, "Task completion contains other byte changes");

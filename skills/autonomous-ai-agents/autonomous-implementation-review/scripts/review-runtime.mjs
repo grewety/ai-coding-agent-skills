@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { installedReviewer, invocation, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
+import { installedReviewer, invocation, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
 import { classifyNativeOutputError, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
@@ -70,6 +70,7 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
   let settled = true;
   try {
     need(excluded.every((root) => separate(scratch, root)) && privatePath(scratch), "Native CLI help requires a private disposable directory");
+    reviewerAuthHome(config, { excluded, scratch });
     await rejectAmbientConfiguration(config.client, scratch, roots);
     const home = path.join(scratch, "home");
     await mkdir(home, { mode: 0o700 });
@@ -173,7 +174,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
         await writeClosed(file, bytes, true);
       }
-      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots });
+      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots, excluded });
       launch.invocationSha256 = command.fingerprint;
       if (command.attachment) supportFiles.set(promptFile, Buffer.from(command.attachment));
       if (command.home) await mkdir(command.home, { mode: 0o700 });
@@ -198,6 +199,8 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       need(launch.backend === expect.runtime.supervisor.backend, "Native supervisor backend changed");
       launch.timeoutMs = Math.min(config.timeoutMs, begin());
       if (launch.timeoutMs <= 0) return null;
+      const auth = reviewerAuthHome(config, { excluded, scratch });
+      need(Object.entries(auth).every(([name, value]) => command.env[name] === value), "Native authentication home changed before launch");
       const remaining = containedTimeout(launch.timeoutMs, deadline);
       if (remaining < 1) {
         launch.diagnostic = "timeout";
