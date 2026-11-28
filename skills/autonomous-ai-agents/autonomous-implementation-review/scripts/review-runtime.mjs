@@ -74,30 +74,41 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
     const home = path.join(scratch, "home");
     await mkdir(home, { mode: 0o700 });
     const env = reviewerMetadataEnvironment(roots, scratch);
-    const metadata = async (args, label) => {
+    const metadata = async (args, label, expectedCode = 0) => {
       const timeoutMs = containedTimeout(5000, deadline);
       need(timeoutMs > 0, "Standalone probe metadata deadline exhausted");
       const proc = await superviseReview(python, { executable, args, env, input: "" },
         { cwd: scratch, timeoutMs, noFork: process.platform === "darwin" });
       settled = proc.quiescent;
-      need(proc.outcome === "exit" && proc.quiescent && proc.code === 0,
+      need(proc.outcome === "exit" && proc.quiescent && proc.code === expectedCode,
         `${config.client} did not settle successfully while reporting native ${label}`);
-      return proc.stdout.toString("utf8");
+      return proc;
     };
     const label = ({ grok: "grok-build", claude: "claude-code" })[config.client] ?? config.client;
     const versionArgs = config.client === "grok" ? ["--no-auto-update", "--version"] : ["--version"];
-    const version = reportedVersion(await metadata(versionArgs, "version"), label);
+    const version = reportedVersion((await metadata(versionArgs, "version")).stdout.toString("utf8"), label);
     need(version, "Unable to bind native version for " + config.client);
     const { args, flags } = reviewerHelp(config.reviewer, version, config.proofLevel);
-    const help = await metadata(args, "help");
+    const help = (await metadata(args, "help")).stdout.toString("utf8");
     const supported = new Set(help.match(/(?<![\w-])--[\w-]+/g));
-    const required = probe && config.client === "claude" ? [...flags, "--max-budget-usd", "--max-turns"] : flags;
+    const claudeProbe = probe && config.client === "claude";
+    const required = claudeProbe ? [...flags, "--max-budget-usd"] : flags;
     const missing = required.filter((flag) => !supported.has(flag));
     need(missing.length === 0, `${config.client} native help lacks required options: ${missing.join(", ")}`);
+    const capabilities = { args, flags };
+    if (claudeProbe && !supported.has("--max-turns")) {
+      // Claude can report its version even when it ignores an unknown option.
+      const parserArgs = ["--max-turns", "SYNTHETIC_NONINTEGER", "--version"];
+      const parser = await metadata(parserArgs, "--max-turns parser", 1);
+      const diagnostic = parser.stderr.toString("utf8").match(
+        /^error: option ['"]--max-turns(?: <[^>\r\n]+>)?['"] argument ['"]SYNTHETIC_NONINTEGER['"] is invalid\b[^\r\n]*/m);
+      need(diagnostic, "claude native --max-turns parser did not reject the synthetic invalid value");
+      capabilities.turnCapParser = { args: parserArgs, code: parser.code, diagnostic: diagnostic[0] };
+    }
     need(pinFile().sha256 === executableSha256, "Installed reviewer changed during native capability preflight");
     return { executable, python, runtime: { ...config.reviewer, provider: reviewerProvider(config.reviewer), version, executableSha256,
       environmentRootsSha256: reviewerEnvironmentDigest(roots, config),
-      capabilitySha256: hash(jsonBytes({ args, flags })), supervisor } };
+      capabilitySha256: hash(jsonBytes(capabilities)), supervisor } };
   } finally {
     if (settled) await rm(scratch, { recursive: true, force: true, maxRetries: 2 });
   }

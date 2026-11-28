@@ -68,8 +68,8 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
   if (client === "agy") env.GEMINI_API_KEY = "fixture-only";
   if (client === "grok" && authMode !== "native-home") env.XAI_API_KEY = "fixture-only";
   if (client === "claude" && authMode === "native-home") {
-    env.ANTHROPIC_API_KEY = "fixture-unexpected-key";
-    env.ANTHROPIC_AUTH_TOKEN = "fixture-unexpected-token";
+    env.ANTHROPIC_API_KEY = "fixture-only";
+    env.ANTHROPIC_AUTH_TOKEN = "fixture-only";
   }
   if (authMode === "native-home") {
     await mkdir(file("approved-login"), { mode: 0o700 });
@@ -164,11 +164,23 @@ const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
 const client = ${JSON.stringify(client)};
 const proofLevel = ${JSON.stringify(proofLevel ?? null)};
 const authMode = ${JSON.stringify(authMode ?? null)};
+const behavior = ${JSON.stringify(behavior)};
+const claudeVersion = "2.1.332";
 const metadata = process.argv.includes("--help") || process.argv.includes("--version");
 if (metadata && ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "XAI_API_KEY", "OPENAI_API_KEY"]
     .some((name) => Object.hasOwn(process.env, name))) process.exit(33);
 if (process.argv.includes("--version")) {
-  fs.writeSync(1, ({ agy: "agy 1.6.0", codex: "codex-cli 0.130.0", grok: "grok-build 0.2.0", pi: "pi 1.5.2" }[client] ?? "2.1.330 (Claude Code)") + "\\n");
+  if (client === "claude" && process.argv.includes("--max-turns") && arg("--max-turns") !== "1") {
+    if (behavior === "hidden-turns" || behavior === "missing-dollar-cap") {
+      fs.writeSync(2, "error: option '--max-turns <turns>' argument '" + arg("--max-turns") + "' is invalid. Expected an integer.\\n");
+      process.exit(1);
+    }
+    if (behavior === "unrelated-parser-error") {
+      fs.writeSync(2, "error: option '--other <turns>' argument 'SYNTHETIC_NONINTEGER' is invalid.\\n");
+      process.exit(1);
+    }
+  }
+  fs.writeSync(1, ({ agy: "agy 1.6.0", codex: "codex-cli 0.130.0", grok: "grok-build 0.2.0", pi: "pi 1.5.2" }[client] ?? claudeVersion + " (Claude Code)") + "\\n");
   process.exit(0);
 }
 if (process.argv.includes("--help")) {
@@ -176,7 +188,9 @@ if (process.argv.includes("--help")) {
      codex: "--sandbox --json --ephemeral --ignore-user-config --ignore-rules\\n",
      grok: "--single --prompt-file --session-id --tools --allow --no-subagents --disable-web-search\\n",
      pi: "--mode --no-session --session-id --no-tools --no-mcp\\n" }[client]) ??
-    "--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools --effort --max-budget-usd --max-turns\\n");
+    "--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools --effort" +
+    (behavior === "missing-dollar-cap" ? "" : " --max-budget-usd") +
+    (["hidden-turns", "ignored-turns", "unrelated-parser-error", "missing-dollar-cap"].includes(behavior) ? "" : " --max-turns") + "\\n");
   process.exit(0);
 }
 const sid = arg("--session-id");
@@ -189,7 +203,6 @@ const begin = prompt.lastIndexOf("BEGIN_REVIEW_RECEIPT");
 const end = prompt.indexOf("END_REVIEW_RECEIPT", begin) + "END_REVIEW_RECEIPT".length;
 let frame = prompt.slice(begin, end);
 const files = prompt.split("\\n").filter((line) => /^(?:target|base|plan|diff|context)\\//.test(line) || line === "review-context.json");
-const behavior = ${JSON.stringify(behavior)};
 if (behavior === "preamble") frame = "Extra prose\\n" + frame;
 if (behavior === "epilogue") frame += "\\nExtra prose";
 if (behavior === "limitation") {
@@ -237,6 +250,8 @@ if (behavior === "rate-limited") {
   fs.writeSync(2, "429 upstream refused synthetic-secret-and-body\\n");
   process.exit(23);
 }
+if (behavior === "hidden-turns" && files.includes("target/smoke.txt") &&
+    (arg("--max-turns") !== "128" || arg("--max-budget-usd") !== "0.01")) process.exit(37);
 if (behavior === "wrong-second-sha" && prompt.includes("Packet: 2 of")) frame = frame.replace(${JSON.stringify(target)}, "f".repeat(40));
 if (behavior === "bare") frame = frame.split("\\n").filter((line) => !/^(?:BEGIN|END)_REVIEW_RECEIPT$/.test(line)).join("\\n");
 if (behavior === "checkout") fs.writeFileSync(${JSON.stringify(path.join(workspace, "untracked.txt"))}, "changed bytes!\\n");
@@ -247,7 +262,7 @@ if (behavior === "descendant" && process.platform !== "win32") {
   child.unref();
 }
 const emit = (event) => console.log(JSON.stringify({ session_id: sid, ...event }));
-emit({ type: "system", subtype: "init", model, cwd, permissionMode: "dontAsk", claude_code_version: "2.1.330",
+emit({ type: "system", subtype: "init", model, cwd, permissionMode: "dontAsk", claude_code_version: claudeVersion,
   tools: ["Read"], mcp_servers: [], skills: [], slash_commands: [], plugins: [] });
 for (const [n, file] of (proofLevel === "receipt-only" ? [] : files).entries()) {
   const file_path = path.join(cwd, file);

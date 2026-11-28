@@ -575,9 +575,40 @@ test("strict proof requires exact structured bytes and rejects weaker adapter an
     assert.match(runFixture(mismatch, "--prepare", ...mismatch.flags, ...mismatch.hostFlags).error, /Host review proof level differs/);
   });
 
+test("Claude probe checks require parser proof for hidden turns and help for the dollar cap", async (t) => {
+  const rejection = {
+    "ignored-turns": /--max-turns parser/,
+    "unrelated-parser-error": /--max-turns parser did not reject the synthetic invalid value/,
+    "missing-dollar-cap": /native help lacks required options: --max-budget-usd/,
+  };
+  for (const behavior of ["hidden-turns", ...Object.keys(rejection)]) {
+    const f = await directFixture(t, behavior, { proofLevel: "receipt-only", authMode: "native-home" });
+    const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
+    await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
+    const result = runFixture(f, "--probe-check", ...f.hostFlags);
+    if (behavior !== "hidden-turns") {
+      assert.match(result.error, rejection[behavior]);
+      continue;
+    }
+    assert.equal(result.runtime?.version, "2.1.332", JSON.stringify(result));
+    const candidateHelp = reviewerHelp(host.reviewer, result.runtime.version, host.proofLevel);
+    const turnCapParser = {
+      args: ["--max-turns", "SYNTHETIC_NONINTEGER", "--version"], code: 1,
+      diagnostic: "error: option '--max-turns <turns>' argument 'SYNTHETIC_NONINTEGER' is invalid. Expected an integer.",
+    };
+    assert.equal(result.runtime.capabilitySha256, hash(jsonBytes({ ...candidateHelp, turnCapParser })));
+    await writeFile(f.file("host.json"), jsonBytes(host));
+    const prep = await prepareFixture(f);
+    assert.equal(prep.runtime.capabilitySha256, hash(jsonBytes(candidateHelp)));
+    await qualifyFixture(f, prep);
+    const { verified } = await replayFixture(f, "complete");
+    assert.equal(verified.proofComplete, true);
+  }
+});
+
 test("single authorized smoke probe reserves finite cost and seals only synthetic compatibility",
   { skip: process.platform === "win32" }, async (t) => {
-    const f = await directFixture(t, "ok", { proofLevel: "receipt-only" });
+    const f = await directFixture(t, "hidden-turns", { proofLevel: "receipt-only" });
     const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
     const probeHost = { ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 };
     await writeFile(f.file("host.json"), jsonBytes(probeHost));
@@ -688,7 +719,7 @@ test("Claude OAuth keeps paired whole-file reads with conflicting ambient creden
   const { verified } = await replayFixture(f, "complete");
   assert.equal(verified.coverage, "whole-file");
   const launch = await readFile(f.file("output/launch.json"), "utf8");
-  assert.ok(!launch.includes(f.file("approved-login")) && !launch.includes("fixture-unexpected"));
+  assert.ok(!launch.includes(f.file("approved-login")) && !launch.includes("fixture-only"));
 });
 
 test("Grok Level 1 pins both auth routes and exact parallel packet settings", async (t) => {
