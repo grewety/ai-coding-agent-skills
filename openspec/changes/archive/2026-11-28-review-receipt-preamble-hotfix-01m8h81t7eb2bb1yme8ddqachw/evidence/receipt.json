@@ -1,0 +1,339 @@
+{
+  "schemaVersion": 1,
+  "change": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/93",
+  "mode": "goal-first",
+  "base": "c10677904bbfefd2cb9426a47e345fd905bb942a",
+  "head": "3cac10220e55cee699ab5585207c01328d72b9cb",
+  "plan": "2ac5927f1a0ef6c87c2efc89cb5b502fd2bc4221",
+  "planDigest": "a4c4ba1c34bf0ef90d995d4e120eac89a983b1dbdae8f00d340b56307b506c50",
+  "integrated": "fe68178da0259ca0f88f632131ff879b56265daf",
+  "verified": "fe68178da0259ca0f88f632131ff879b56265daf",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/94",
+  "mergedAt": "2026-11-28T16:07:47Z",
+  "mergeReadback": {
+    "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/implementation-merged/pr.json",
+    "sha256": "ead0ff559173378a352c9e7f59963345b017796c1aa6b63c9235dceedb962924"
+  },
+  "mainReadback": {
+    "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/implementation-merged/main.json",
+    "sha256": "c6235504add104fab90bde63ff75261dd50df07655c9fba2be89a271ed441a0a"
+  },
+  "protectedReadback": {
+    "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/implementation-merged/assertion-check.json",
+    "sha256": "f414312ab53863b72c4e3602d4f917251b9bdcbfa2591a946c069be8c6bb8065"
+  },
+  "promotedCurrentSpecs": [
+    {
+      "capability": "contained-independent-review",
+      "requirements": 2
+    }
+  ],
+  "review": {
+    "schemaVersion": 1,
+    "change": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw",
+    "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/93",
+    "head": "102c083269b24956f86e56268b3166e9c8ba8ec0",
+    "planDigest": "a4c4ba1c34bf0ef90d995d4e120eac89a983b1dbdae8f00d340b56307b506c50",
+    "verdict": "pass",
+    "transport": "direct-cli",
+    "coverage": "whole-file",
+    "nativeVerdict": "Verdict: No findings",
+    "findings": [],
+    "coverageLimitations": [],
+    "waivers": 0,
+    "reviewer": "55acdd4e-011c-4655-af9e-47c3b211d23d",
+    "sessions": [
+      "55acdd4e-011c-4655-af9e-47c3b211d23d",
+      "008400e4-0afd-42c4-98d0-152cdd655647"
+    ],
+    "reference": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/candidate-review-retry/output/report.md",
+    "report": {
+      "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/candidate-review-retry/output/report.md",
+      "sha256": "7352750dc05c68caef819f9a9951048d3eb8a8d6ddcd1b759d862b12ab90b7c8"
+    },
+    "replay": {
+      "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/candidate-review-retry/replayed.json",
+      "sha256": "7b25982e3ff6a6b111141eab28373ad2af02f1e5bc9ee4596c97a5fa3885f06f"
+    },
+    "gates": [
+      {
+        "command": "npm test",
+        "argv": [
+          "npm",
+          "test"
+        ],
+        "commit": "102c083269b24956f86e56268b3166e9c8ba8ec0",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T15:46:03.376Z",
+        "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/candidate-gate-run.json",
+        "evidenceSha256": "f243ddf2b02ea4f4fcdcde8cf0d97bb240f30ce6b1e9a695f30f9a7da9a87eea",
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "npm run build",
+        "argv": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "commit": "102c083269b24956f86e56268b3166e9c8ba8ec0",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T15:46:03.936Z",
+        "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/candidate-gate-run.json",
+        "evidenceSha256": "f243ddf2b02ea4f4fcdcde8cf0d97bb240f30ce6b1e9a695f30f9a7da9a87eea",
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "openspec validate --all --strict",
+        "argv": [
+          "openspec",
+          "validate",
+          "--all",
+          "--strict"
+        ],
+        "commit": "102c083269b24956f86e56268b3166e9c8ba8ec0",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T15:46:04.146Z",
+        "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/candidate-gate-run.json",
+        "evidenceSha256": "f243ddf2b02ea4f4fcdcde8cf0d97bb240f30ce6b1e9a695f30f9a7da9a87eea",
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "npm run validate:openspec -- --require-issue",
+        "argv": [
+          "npm",
+          "run",
+          "validate:openspec",
+          "--",
+          "--require-issue"
+        ],
+        "commit": "102c083269b24956f86e56268b3166e9c8ba8ec0",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T15:46:04.397Z",
+        "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/candidate-gate-run.json",
+        "evidenceSha256": "f243ddf2b02ea4f4fcdcde8cf0d97bb240f30ce6b1e9a695f30f9a7da9a87eea",
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "python3 -B tests/security_scan_test.py",
+        "argv": [
+          "python3",
+          "-B",
+          "tests/security_scan_test.py"
+        ],
+        "commit": "102c083269b24956f86e56268b3166e9c8ba8ec0",
+        "exitCode": 0,
+        "observedAt": "2026-11-28T15:46:04.970Z",
+        "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/candidate-gate-run.json",
+        "evidenceSha256": "f243ddf2b02ea4f4fcdcde8cf0d97bb240f30ce6b1e9a695f30f9a7da9a87eea",
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderrSha256": "f39d3895f400dd476e90f8ca95ebf1ccd07f5055d76da9a6d15d4dc97e5d87ff"
+      }
+    ]
+  },
+  "taskCompletion": {
+    "reviewedParent": "102c083269b24956f86e56268b3166e9c8ba8ec0",
+    "acceptanceChild": "3cac10220e55cee699ab5585207c01328d72b9cb",
+    "taskIds": [
+      "1.1"
+    ]
+  },
+  "candidateGates": [
+    {
+      "command": "npm test",
+      "argv": [
+        "npm",
+        "test"
+      ],
+      "commit": "3cac10220e55cee699ab5585207c01328d72b9cb",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T15:53:06.535Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/task-child-gate-run.json",
+      "evidenceSha256": "487ef5a9555da57ed19cf3df79893d24290a7854eaedfd74245768456ac65bab",
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run build",
+      "argv": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "commit": "3cac10220e55cee699ab5585207c01328d72b9cb",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T15:53:07.121Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/task-child-gate-run.json",
+      "evidenceSha256": "487ef5a9555da57ed19cf3df79893d24290a7854eaedfd74245768456ac65bab",
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "argv": [
+        "openspec",
+        "validate",
+        "--all",
+        "--strict"
+      ],
+      "commit": "3cac10220e55cee699ab5585207c01328d72b9cb",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T15:53:07.360Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/task-child-gate-run.json",
+      "evidenceSha256": "487ef5a9555da57ed19cf3df79893d24290a7854eaedfd74245768456ac65bab",
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "argv": [
+        "npm",
+        "run",
+        "validate:openspec",
+        "--",
+        "--require-issue"
+      ],
+      "commit": "3cac10220e55cee699ab5585207c01328d72b9cb",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T15:53:07.659Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/task-child-gate-run.json",
+      "evidenceSha256": "487ef5a9555da57ed19cf3df79893d24290a7854eaedfd74245768456ac65bab",
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 -B tests/security_scan_test.py",
+      "argv": [
+        "python3",
+        "-B",
+        "tests/security_scan_test.py"
+      ],
+      "commit": "3cac10220e55cee699ab5585207c01328d72b9cb",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T15:53:08.259Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/task-child-gate-run.json",
+      "evidenceSha256": "487ef5a9555da57ed19cf3df79893d24290a7854eaedfd74245768456ac65bab",
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSha256": "c828986533b8381460bc405bbb16ac866a0a61ae9082c843fd327a6a202aaeb5"
+    }
+  ],
+  "gates": [
+    {
+      "command": "npm test",
+      "argv": [
+        "npm",
+        "test"
+      ],
+      "commit": "fe68178da0259ca0f88f632131ff879b56265daf",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T16:09:20.031Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "20683e05e4c4a28a431dcaf52e234fb9d867250c618d4afecf8d8f738c1a5c34",
+      "stdoutSha256": "296b7116e4b7322d7e4ddeac842192a3d36a6e89d4346e67613b97858d168709",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run build",
+      "argv": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "commit": "fe68178da0259ca0f88f632131ff879b56265daf",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T16:09:20.558Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "20683e05e4c4a28a431dcaf52e234fb9d867250c618d4afecf8d8f738c1a5c34",
+      "stdoutSha256": "65984618c9d403056120491b4fcb4f56b57cd0815d45d284eed9ca8eb57f0321",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "argv": [
+        "openspec",
+        "validate",
+        "--all",
+        "--strict"
+      ],
+      "commit": "fe68178da0259ca0f88f632131ff879b56265daf",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T16:09:20.781Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "20683e05e4c4a28a431dcaf52e234fb9d867250c618d4afecf8d8f738c1a5c34",
+      "stdoutSha256": "4da876a41055473b7b3dbf2dba8144fd1263f716370203ec3d4ff4c777b81231",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "argv": [
+        "npm",
+        "run",
+        "validate:openspec",
+        "--",
+        "--require-issue"
+      ],
+      "commit": "fe68178da0259ca0f88f632131ff879b56265daf",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T16:09:21.052Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "20683e05e4c4a28a431dcaf52e234fb9d867250c618d4afecf8d8f738c1a5c34",
+      "stdoutSha256": "6ec6cd134aeb1810af78f53521329e5ddcb1f52511ecba84dd3737663ff12e09",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 -B tests/security_scan_test.py",
+      "argv": [
+        "python3",
+        "-B",
+        "tests/security_scan_test.py"
+      ],
+      "commit": "fe68178da0259ca0f88f632131ff879b56265daf",
+      "exitCode": 0,
+      "observedAt": "2026-11-28T16:09:21.638Z",
+      "evidence": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/integrated-gates/disposable-gate-run.json",
+      "evidenceSha256": "20683e05e4c4a28a431dcaf52e234fb9d867250c618d4afecf8d8f738c1a5c34",
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSha256": "f534406116194119df952577c4bd0a80a356f23971d41a58820b089d359985b8"
+    }
+  ],
+  "security": {
+    "exitCode": 1,
+    "scanner": "skills-guard-v16",
+    "baselineScan": {
+      "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/baseline-scan.json",
+      "sha256": "9e19bc1e7b4099a41529ad0611de3308351b8a3c82de0a2a22ebcf0989927c35"
+    },
+    "candidateScan": {
+      "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/task-child-scan.json",
+      "sha256": "9e19bc1e7b4099a41529ad0611de3308351b8a3c82de0a2a22ebcf0989927c35"
+    },
+    "comparison": {
+      "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/execution-2ac5927/task-child-scan-diff.json",
+      "sha256": "73fb2382aae97d86ce3e6bcc61ef4f3c13db32e34e31f721c0f1716a445cfa63"
+    },
+    "additionalFindings": 0,
+    "negativeControls": {
+      "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/scanner-negative-controls-replay.log",
+      "sha256": "0603f5f708023827c2045b18ce9782021284cb1de711f0ac2648e6ee59f4c8ba"
+    },
+    "acceptedUnchangedCautions": [
+      "autonomous-implementation-review",
+      "openspec-delivery"
+    ],
+    "publicationDisposition": {
+      "record": "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw/finish-TfcPp22Z/scanner-disposition.json",
+      "sha256": "6c4cb82ca8c525cab756de62e97d1632f9fc6b4eccd5bae1479e906238d9d75e"
+    }
+  },
+  "pendingAtReceipt": [
+    "Exact archive gates and independent factual review",
+    "Protected record-only closure and archive acceptance",
+    "Explicit issue closure and worktree retirement",
+    "Live GitHub Pages parity after protected closure"
+  ]
+}
