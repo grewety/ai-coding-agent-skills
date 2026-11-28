@@ -312,12 +312,19 @@ export function validateReviewRequest(request) {
     fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix"]);
     if (s.archiveEvidence !== undefined) inventory(s.archiveEvidence);
     if (s.prFix !== undefined) {
-      fields(s.prFix, ["declaration", "source", "impacted"], "PR-fix review scope");
+      fields(s.prFix, ["declaration", "source", "impacted"], "PR-fix review scope", ["acceptance"]);
       need(request.policy && s.base !== s.plan && !s.archiveEvidence && relative(s.prFix.declaration) &&
         relative(s.prFix.source) && s.prFix.source !== s.prFix.declaration &&
         [s.prFix.declaration, s.prFix.source].every((file) => Object.hasOwn(request.attachments, file)) && Array.isArray(s.prFix.impacted) &&
         s.prFix.impacted.length <= 256 && s.prFix.impacted.every(relative) &&
         equal(s.prFix.impacted, [...new Set(s.prFix.impacted)].sort()), "Invalid PR-fix review scope");
+      if (s.prFix.acceptance !== undefined) {
+        const edge = s.prFix.acceptance;
+        fields(edge, ["reviewedParent", "acceptanceChild", "taskIds"], "PR-fix acceptance edge");
+        need(sha(edge.reviewedParent) && edge.reviewedParent !== s.base && edge.acceptanceChild === s.base &&
+          Array.isArray(edge.taskIds) && edge.taskIds.length && new Set(edge.taskIds).size === edge.taskIds.length &&
+          edge.taskIds.every((id) => typeof id === "string" && /^\d+\.\d+$/.test(id)), "Invalid PR-fix acceptance edge");
+      }
     }
     if (s.harness !== undefined) need(relative(s.harness) && Object.hasOwn(request.attachments, s.harness), "Missing harness attachment");
     need([s.base, s.target, s.plan].every(sha) && [s.planDigest, s.diffSha256].every(digest) &&
@@ -402,7 +409,7 @@ export function normalizeTasks(source, onTask = () => {}) {
     if (!/^[ xX]$/.test(task[4]) && task[4].trim().length > 1 && /^[([]/.test(task[5])) return line;
     need(/^[ xX]$/.test(task[4]) && (!task[5] || /^[ \t]/.test(task[5])), "Invalid task checkbox");
     count++;
-    onTask(/^[ \t]+(\d+\.\d+)(?=\s|$)/.exec(task[5])?.[1] ?? null, task[4].toLowerCase() === "x");
+    onTask(/^[ \t]+(\d+\.\d+)(?=\s|$)/.exec(task[5])?.[1] ?? null, task[4].toLowerCase() === "x", task[4]);
     return `${quote}${task[1]}${task[2]}${task[3]}[ ]${task[5]}${line.slice(body.length)}`;
   }).join("");
   need(!fence && !comment && count > 0, "Invalid frozen task file");
@@ -516,6 +523,57 @@ export function planFiles(w, entries, frozen, expectedDigest = w.identity.planDi
   return files;
 }
 
+function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
+  const { snapshot: s, worker: w } = request;
+  const { workspace, change } = w.identity;
+  const { reviewedParent, acceptanceChild, taskIds } = s.prFix.acceptance;
+  const parents = (revision) => utf8(git(workspace, "rev-list", "--parents", "-n", "1", revision)).trim().split(" ");
+  need(equal(parents(s.target), [s.target, acceptanceChild]) &&
+    equal(parents(acceptanceChild), [acceptanceChild, reviewedParent]), "Targeted PR-fix lineage differs from Git");
+  git(workspace, "merge-base", "--is-ancestor", s.plan, reviewedParent);
+  const changed = (left, right) => [...new Set([...left.keys(), ...right.keys()])].filter((name) =>
+    left.get(name)?.oid !== right.get(name)?.oid || left.get(name)?.mode !== right.get(name)?.mode).sort();
+  const task = planningPrefix(change) + "tasks.md";
+  const reviewedTree = tree(workspace, reviewedParent);
+  need(equal(changed(reviewedTree, oldTree), [task]) && reviewedTree.get(task)?.mode === oldTree.get(task)?.mode,
+    "Acceptance child changed more than native checkboxes");
+  const before = blob(workspace, reviewedTree.get(task), task);
+  const accepted = blob(workspace, oldTree.get(task), task);
+  const states = (bytes) => {
+    const values = new Map();
+    const normalized = normalizeTasks(utf8(bytes), (id, checked, state) => {
+      need(id && !values.has(id), "Ambiguous accepted task ID");
+      values.set(id, state);
+    });
+    return { values, normalized };
+  };
+  const original = states(before);
+  const child = states(accepted);
+  const checked = [...original.values.keys()].filter((id) => original.values.get(id) !== child.values.get(id));
+  need(original.normalized.equals(child.normalized) && equal(checked, taskIds) &&
+    checked.every((id) => original.values.get(id) === " " && child.values.get(id) === "x") &&
+    [...child.values.values()].every((state) => state.toLowerCase() === "x"), "Acceptance child task states differ");
+
+  const names = changed(oldTree, newTree);
+  need(names.length >= 1 && names.length <= 3 && equal(entries.map(({ after }) => after).sort(), names) &&
+    entries.every(({ status, after }) => status === "M" && oldTree.get(after)?.mode === newTree.get(after)?.mode &&
+      !after.startsWith(planningPrefix(change)) && after !== "openspec/config.yaml" &&
+      w.scope.some((scope) => after === scope || after.startsWith(scope + "/"))),
+  "Targeted PR-fix changed an unapproved path, mode or topology");
+  const impacted = s.prFix.impacted;
+  need(impacted.every((name) => !names.includes(name) && !name.startsWith(planningPrefix(change))),
+    "Targeted PR-fix impacted inventory conflicts with the diff");
+  const declaration = parseStrictJson(files.get("context/" + s.prFix.declaration));
+  need(declaration.schemaVersion === 2 && declaration.change === change && declaration.plan === s.plan &&
+    declaration.sourceSha256 === request.attachments[s.prFix.source] && equal(declaration.range, {
+      reviewedAncestor: reviewedParent, acceptanceChild, head: s.target, files: names,
+      edges: [{ revision: s.target, files: names, patch: diff }],
+    }) && equal(declaration.impacted, impacted) &&
+    equal(declaration.postimages, Object.fromEntries([...names, ...impacted].map((name) => [name, newTree.get(name)]))),
+  "Targeted PR-fix declaration or postimages differ from the packet");
+  return [["base/" + task, accepted], ["plan/reviewed-parent-tasks.md", before]];
+}
+
 export async function buildExport(request) {
   validateReviewRequest(request);
   const w = request.worker;
@@ -568,6 +626,11 @@ export async function buildExport(request) {
     planFiles(w, logicalTree, false, undefined, custom);
     const { diff, entries } = changedEntries(workspace, s.base, s.target, oldTree, newTree, custom ? change : undefined);
     need(hash(diff) === s.diffSha256, "Approved diff hash mismatch");
+    if (s.prFix?.acceptance) {
+      for (const [name, bytes] of targetedFixInputs(request, oldTree, newTree, entries, diff, files)) {
+        common.push(remember(name, bytes));
+      }
+    }
     for (const entry of entries) for (const name of entry.paths) {
       const file = name.slice(name.indexOf("/") + 1);
       remember(name, blob(workspace, (name.startsWith("base/") ? oldTree : newTree).get(file), file));
@@ -587,6 +650,8 @@ export async function buildExport(request) {
     }).map((part, index) => ({
       paths: [...new Set([...common, ...part.paths, remember(`diff/packet-${index + 1}.patch`, Buffer.from(part.diff))])].sort(), units: part.units,
     }));
+    if (s.prFix?.acceptance) need(packets.length === 1 && packets[0].units.length > 0,
+      "Complete targeted PR-fix evidence must fit one packet");
   } else {
     const prefix = planningPrefix(change);
     const planning = custom ? await customDraftFiles(workspace, layout) : [...layout.required];

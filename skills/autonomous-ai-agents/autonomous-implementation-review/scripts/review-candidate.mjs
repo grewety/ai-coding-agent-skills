@@ -788,15 +788,21 @@ async function directProbe(command, options) {
   const excluded = [options.expect, options.admission, options.output].filter(Boolean);
   const host = await trustedJson(hostFile, excluded);
   const config = directReviewHost(host.value);
-  need(config.proofLevel && config.client === "claude" && config.maxBudgetUsd <= 0.01 &&
+  const nativeCap = config.client === "claude";
+  need(config.proofLevel && (nativeCap || config.proofLevel === "receipt-only" &&
+    ["grok", "codex", "pi"].includes(config.client)) && config.maxBudgetUsd <= 0.01 &&
     config.timeoutMs <= 30_000 && (config.runTimeoutMs ?? config.timeoutMs) <= 30_000 &&
     config.packetConcurrency === 1 && !config.localHarness,
-  "Probe requires an explicit proof level, native cost enforcement, one packet and bounds of $0.01 and 30 seconds");
-  const observed = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true });
+  "Probe requires an eligible reviewer and proof level, one packet and bounds of $0.01 and 30 seconds");
+  const outerTimeoutMs = 30_000;
+  const deadline = performance.now() + outerTimeoutMs;
+  const observed = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true, deadline });
   const pin = { schemaVersion: 1, kind: "standalone-review-probe", proofLevel: config.proofLevel,
     runtime: observed.runtime, configurationSha256: host.configurationSha256, maxBudgetUsd: config.maxBudgetUsd,
-    timeoutMs: Math.min(config.timeoutMs, config.runTimeoutMs ?? config.timeoutMs) };
+    costControl: nativeCap ? "native-dollar-and-turn-caps" : "external-bound-required",
+    outerTimeoutMs, timeoutMs: Math.min(config.timeoutMs, config.runTimeoutMs ?? config.timeoutMs) };
   const explicitRuntimeSha256 = hash(jsonBytes(pin));
+  need(performance.now() < deadline, "Standalone probe metadata deadline exhausted");
   if (command === "--probe-check") return { ...pin, explicitRuntimeSha256 };
   const directory = options.output;
   const protectedPaths = [hostFile, observed.executable, observed.python, ...excluded];
@@ -805,7 +811,8 @@ async function directProbe(command, options) {
   const expectation = await trustedJson(options.expect, protectedPaths.filter((file) => file !== options.expect), true);
   need(equal(expectation.value, pin), "Standalone probe expectation differs from the exact runtime or bounds");
   const spend = await checkProbeSpend({ file: options.admission, configurationSha256: pin.configurationSha256,
-    maxBudgetUsd: pin.maxBudgetUsd, explicitRuntimeSha256, excluded: protectedPaths.filter((file) => file !== options.admission) });
+    maxBudgetUsd: pin.maxBudgetUsd, explicitRuntimeSha256, nativeCap,
+    excluded: protectedPaths.filter((file) => file !== options.admission) });
   await protectedParent(directory);
   await newAttemptPath(directory);
   return withProbeSettlement(spend, async () => {
@@ -821,13 +828,17 @@ async function directProbe(command, options) {
     const expect = { ...pin, exportSha256: hash(jsonBytes(manifest)) };
     const observation = await runDirectPacket({ request, expect, prepared, config, executable: observed.executable,
       python: observed.python, excluded: [...protectedPaths, spend.grant.ledger], index: 0, session, prompt,
-      begin: () => pin.timeoutMs, probe: true });
+      begin: () => pin.timeoutMs, probe: true, deadline });
     const { launch, stdout } = observation;
     const packet = directPacket(request, expect, prepared, 0, launch, stdout);
-    const compatible = !packet.failure && packet.receipt.verdict === "Verdict: No findings" &&
-      packet.receipt.coverageLimitations.length === 0;
-    const result = { ...pin, explicitRuntimeSha256, compatible, session, packetSha256: launch.inventorySha256,
-      classification: packet.failure ?? (compatible ? "compatible" : "review-incomplete"), ...(packet.reason ? { reason: packet.reason } : {}),
+    const expired = performance.now() >= deadline;
+    const compatible = !expired && !packet.failure && packet.receipt.verdict === "Verdict: No findings" &&
+      packet.receipt.coverageLimitations.length === 0 &&
+      packet.coverage === (pin.proofLevel === "whole-file-read" ? "whole-file" : "receipt-only");
+    const result = { ...pin, costControl: nativeCap ? pin.costControl : spend.grant.costControl.class,
+      explicitRuntimeSha256, compatible, session, packetSha256: launch.inventorySha256,
+      classification: expired ? "timeout" : packet.failure ?? (compatible ? "compatible" : "review-incomplete"),
+      ...(packet.reason ? { reason: packet.reason } : {}),
       settled: launch.process.quiescent === true, qualification: false, deliveryAccepted: false };
     await writeJson(directory, "launch.json", launch);
     await writeClosed(path.join(directory, "stdout.jsonl"), stdout, true);

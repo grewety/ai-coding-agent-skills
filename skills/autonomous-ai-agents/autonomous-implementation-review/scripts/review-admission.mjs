@@ -55,6 +55,7 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
     ]),
     ...(fix ? [
       `Read the sealed PR-fix declaration at context/${fix.declaration} and its exact ordered patches, the source at context/${fix.source}, and the assigned final postimages.`,
+      ...(fix.acceptance ? ["Verify the reviewed parent and acceptance child task snapshots, and check the fix against the acceptance child."] : []),
       "Check that every hunk addresses a cited fix with no unrelated changes, each disposition is justified, all impacts are identified, and only unaffected ancestor coverage can be retained.",
       'Include prFix with the exact declarationSha256 and determination set to "verified" only when those conditions are established. Otherwise use determination "insufficient" and include the reason in coverageLimitations.',
     ] : []),

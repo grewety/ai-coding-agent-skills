@@ -98,9 +98,10 @@ export function verifyReviewHostHarness(policy, options) {
     (process.getuid === undefined || [process.getuid(), 0].includes(stat.uid)), "Host file is untrusted");
   const bytes = readBounded(filename, 64 * 1024);
   need(sha256(bytes) === ref.sha256, "Host file SHA-256 mismatch");
-  const { proofLevel, ...host } = parseStrictJson(bytes);
-  if (proofLevel === undefined) return verifyLocalHarness(options);
-  need(proofLevel === (policy.proofLevel ?? "whole-file-read"), "Host proof level differs from the integrated parent");
+  const { proofLevel, authentication, ...host } = parseStrictJson(bytes);
+  if (proofLevel === undefined && authentication === undefined) return verifyLocalHarness(options);
+  need(proofLevel === undefined || proofLevel === (policy.proofLevel ?? "whole-file-read"),
+    "Host proof level differs from the integrated parent");
   const { localHarness: binding } = validateDirectHost(host);
   if (!binding) {
     need(!harness, "Unexpected harness evidence without a host binding");
@@ -348,7 +349,9 @@ async function verifyGovernedImplementation(state, policy, anchor, implementatio
   const readback = anchor.implementationReview;
   if (fix) {
     const proof = fix.ancestorReview.reviewProof;
-    need(proof?.zeroWaiver && same(proof, readback.reviewProof) && proof.reviewedHead === fix.reviewedAncestor,
+    need(proof?.zeroWaiver && same(proof, readback.reviewProof) && digest(proof.statusSha256) &&
+      proof.reviewedHead === fix.reviewedAncestor && proof.reviewedPlan === identity.plan &&
+      proof.reviewedPlanDigest === policy.planDigest,
       "PR-fix proof differs from the accepted review anchor");
     return proof;
   }
@@ -389,14 +392,15 @@ function integratedFinishGate(repo, state, remote, merged, taskGateAuthority, ch
   return gatePass(integrated.gate, records, { ...identity, repo }, integrated.head, grant.integratedGates);
 }
 
-export async function replayTaskGuidedFinish(request, {
+export async function replayPrFixFinish(request, {
   finishCheckpoint, finishRemote, prFixLineage, verifyHandover, issue, pullRequest, integrated, verified,
 }) {
-  need(finishCheckpoint && finishRemote, "Missing independently retained Task-Guided finish checkpoint and readback");
+  need(finishCheckpoint && finishRemote, "Missing independently retained PR-fix finish checkpoint and readback");
   const now = Date.now();
   const state = readFinishCheckpoint({ ...request, finishCheckpoint }, now, true);
   const { checkpoint, identity, grant, records } = state;
-  need(identity.mode === "task-guided" && identity.plan === request.plan && identity.planDigest === request["expect-plan"] &&
+  need(identity.mode === request.mode && identity.candidate === request.head &&
+    identity.plan === request.plan && identity.planDigest === request["expect-plan"] &&
     identity.policyRevision === request.base && identity.targetRevision === request.target &&
     identity.issue === issue && checkpoint.prs.implementation === pullRequest, "Receipt differs from the held finish identity");
   const anchor = readFinishAnchor(state);
@@ -410,8 +414,13 @@ export async function replayTaskGuidedFinish(request, {
   const implementationGate = gatePass(anchor.implementationGate, records, { ...identity, repo: request.repo }, request.head);
   const lineage = await verifyFinishPrFix(request, state, anchor, implementationGate, verifyHandover);
   const gate = integratedFinishGate(request.repo, state, remote, merged, lineage.gateAuthority, finishCheckpoint.sha256);
-  need(gate?.passed, "Missing or failed exact verified Task-Guided PR-fix gate run");
+  need(gate?.passed, "Missing or failed exact verified PR-fix gate run");
   return lineage;
+}
+
+export async function replayTaskGuidedFinish(request, options) {
+  need(request.mode === "task-guided", "Receipt differs from the held finish identity");
+  return replayPrFixFinish(request, options);
 }
 
 export async function replayFinishReviewProvenance(request, { finishCheckpoint, finishRemote, prFixLineage,
@@ -419,7 +428,8 @@ export async function replayFinishReviewProvenance(request, { finishCheckpoint, 
   const now = Date.now();
   const state = readFinishCheckpoint({ ...request, finishCheckpoint }, now, true);
   const { checkpoint, identity, grant, records } = state;
-  need(identity.plan === request.plan && identity.planDigest === request["expect-plan"] && identity.mode === request.mode &&
+  need(identity.candidate === request.head && identity.plan === request.plan &&
+    identity.planDigest === request["expect-plan"] && identity.mode === request.mode &&
     identity.policyRevision === request.base && identity.targetRevision === request.target &&
     identity.issue === issue && checkpoint.prs.implementation === pullRequest,
   "Receipt differs from its protected finish identity");
@@ -436,6 +446,7 @@ export async function replayFinishReviewProvenance(request, { finishCheckpoint, 
   const stateForReplay = { ...state, identity: replayIdentity };
   const lineage = prFixLineage ? await verifyFinishPrFix(request, stateForReplay, anchor, gate, verifyHandover) : null;
   const fix = lineage?.proof;
+  if (fix) verifyPrFixIntegration(request, fix, integrated, verified);
   const integratedGate = integratedFinishGate(request.repo, state, remote, merged, lineage?.gateAuthority, finishCheckpoint.sha256);
   need(integratedGate?.passed, "Receipt lacks exact integrated gate evidence");
   const reviewProof = await verifyGovernedImplementation(stateForReplay, policy, anchor, gate, fix, verifyHandover);
@@ -461,7 +472,8 @@ export async function replayFinishReviewProvenance(request, { finishCheckpoint, 
     need(!fix || closureReviewProof.session !== fix.deltaReview.session && closureReviewProof.reference !== fix.deltaReview.reference,
       "Archived closure review must use independent evidence from the PR-fix review");
   }
-  return { reviewProof, closureReviewProof, completion: anchor.taskCompletion };
+  return { reviewProof, closureReviewProof, completion: anchor.taskCompletion,
+    ...(lineage ? { prFix: lineage } : {}) };
 }
 
 export async function protectedFinish(input, readiness, now = Date.now(), verifyHandover, triggerCommand) {
@@ -628,7 +640,7 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
     receiptFile: retainedPath(records, closure.receipt), committedReceiptPath: closure.receiptPath,
     issue: identity.issue, policyTarget: identity.targetRevision,
     integrationReference: merged.url, prFixLineage: fixRef, verifyHandover,
-    ...(taskGateAuthority || policy.proofLevel ? { finishCheckpoint: input.finishCheckpoint, finishRemote: input.finishRemote } : {}) };
+    ...(taskGateAuthority || policy.proofLevel || fix?.schemaVersion === 2 ? { finishCheckpoint: input.finishCheckpoint, finishRemote: input.finishRemote } : {}) };
   need(closure.receipt.sha256 === closure.receiptSha256, "Closure receipt declaration differs");
   const receipt = await verifyArchive({ ...archive, head: closure.head });
   need(receipt.integrated === merged.mergeCommit && receipt.verified === integrated.head && receipt.head === candidate &&

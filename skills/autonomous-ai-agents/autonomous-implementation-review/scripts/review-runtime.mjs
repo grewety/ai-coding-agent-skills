@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { installedReviewer, invocation, reviewerAuthVariable, reviewerEnvironmentRoots, reviewerHelp,
+import { installedReviewer, invocation, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
 import { classifyNativeOutputError, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
@@ -48,7 +48,12 @@ async function rejectAmbientConfiguration(client, scratch, { SystemRoot }) {
   }
 }
 
-export async function observeDirectRuntime(config, excluded, { probe = false } = {}) {
+// Reserve room for the existing supervisor watchdog and its close observation.
+function containedTimeout(limit, deadline) {
+  return deadline === undefined ? limit : Math.min(limit, Math.floor(deadline - performance.now()) - 8_100);
+}
+
+export async function observeDirectRuntime(config, excluded, { probe = false, deadline } = {}) {
   const executable = installedReviewer(config, excluded);
   const python = supervisorCommand(excluded);
   const roots = reviewerEnvironmentRoots(executable, python);
@@ -58,7 +63,7 @@ export async function observeDirectRuntime(config, excluded, { probe = false } =
   }
   const pinFile = () => inspectPinnedFile({ path: executable }, { executable: true, excluded, discover: true });
   const executableSha256 = pinFile().sha256;
-  const auth = reviewerAuthVariable(config.reviewer);
+  const auth = probe || config.authentication?.home ? null : reviewerAuthVariable(config.reviewer);
   need(!auth || process.env[auth]?.trim(), `${config.client} requires ${auth ?? "its configured environment credential"} to avoid ambient profile fallback`);
   const supervisor = await observeSupervisor(python, excluded);
   const scratch = await mkdtemp(path.join(await realpath(tmpdir()), "direct-review-probe-"));
@@ -70,8 +75,10 @@ export async function observeDirectRuntime(config, excluded, { probe = false } =
     await mkdir(home, { mode: 0o700 });
     const env = reviewerMetadataEnvironment(roots, scratch);
     const metadata = async (args, label) => {
+      const timeoutMs = containedTimeout(5000, deadline);
+      need(timeoutMs > 0, "Standalone probe metadata deadline exhausted");
       const proc = await superviseReview(python, { executable, args, env, input: "" },
-        { cwd: scratch, timeoutMs: 5000, noFork: process.platform === "darwin" });
+        { cwd: scratch, timeoutMs, noFork: process.platform === "darwin" });
       settled = proc.quiescent;
       need(proc.outcome === "exit" && proc.quiescent && proc.code === 0,
         `${config.client} did not settle successfully while reporting native ${label}`);
@@ -84,12 +91,12 @@ export async function observeDirectRuntime(config, excluded, { probe = false } =
     const { args, flags } = reviewerHelp(config.reviewer, version, config.proofLevel);
     const help = await metadata(args, "help");
     const supported = new Set(help.match(/(?<![\w-])--[\w-]+/g));
-    const required = probe ? [...flags, "--max-budget-usd", "--max-turns"] : flags;
+    const required = probe && config.client === "claude" ? [...flags, "--max-budget-usd", "--max-turns"] : flags;
     const missing = required.filter((flag) => !supported.has(flag));
     need(missing.length === 0, `${config.client} native help lacks required options: ${missing.join(", ")}`);
     need(pinFile().sha256 === executableSha256, "Installed reviewer changed during native capability preflight");
     return { executable, python, runtime: { ...config.reviewer, provider: reviewerProvider(config.reviewer), version, executableSha256,
-      environmentRootsSha256: hash(jsonBytes(roots)),
+      environmentRootsSha256: reviewerEnvironmentDigest(roots, config),
       capabilitySha256: hash(jsonBytes({ args, flags })), supervisor } };
   } finally {
     if (settled) await rm(scratch, { recursive: true, force: true, maxRetries: 2 });
@@ -122,7 +129,7 @@ async function packetCopyStatus(root, files) {
 }
 
 export async function runDirectPacket({ request, expect, prepared, config, executable, python, exportDirectory,
-  excluded, index, session, prompt, begin, signal, probe = false }) {
+  excluded, index, session, prompt, begin, signal, probe = false, deadline }) {
   const workspace = probe ? null : request.worker.identity.workspace;
   const checkSource = () => probe ? true : checkExport(exportDirectory, expect.exportSha256, request);
   const observeSource = () => probe ? { head: request.snapshot.target, statusSha256: hash("synthetic"),
@@ -147,7 +154,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       need(excluded.every((root) => separate(scratch, root)) && privatePath(scratch), "Disposable workspace is not separate and private");
       await safePath(scratch);
       const environmentRoots = reviewerEnvironmentRoots(executable, python);
-      need(hash(jsonBytes(environmentRoots)) === expect.runtime.environmentRootsSha256, "Native reviewer environment roots changed");
+      need(reviewerEnvironmentDigest(environmentRoots, config) === expect.runtime.environmentRootsSha256, "Native reviewer environment roots changed");
       await rejectAmbientConfiguration(config.client, scratch, environmentRoots);
       await mkdir(cwd, { mode: 0o700 });
       for (const [name, bytes] of files) {
@@ -180,17 +187,23 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       need(launch.backend === expect.runtime.supervisor.backend, "Native supervisor backend changed");
       launch.timeoutMs = Math.min(config.timeoutMs, begin());
       if (launch.timeoutMs <= 0) return null;
-      if (signal?.aborted) {
+      const remaining = containedTimeout(launch.timeoutMs, deadline);
+      if (remaining < 1) {
+        launch.diagnostic = "timeout";
+      } else if (signal?.aborted) {
         launch.diagnostic = "canceled";
       } else {
-        const proc = await superviseReview(python, command, { cwd, timeoutMs: launch.timeoutMs, signal, noFork });
+        launch.timeoutMs = remaining;
+        const proc = await superviseReview(python, command, { cwd, timeoutMs: remaining, signal, noFork });
         settlementUncertain = !proc.quiescent;
         const { code, quiescent, signal: processSignal, outcome } = proc;
         launch.process = { code, quiescent, signal: processSignal, outcome };
-        if (outcome !== "exit" || code !== 0 || !quiescent) launch.diagnostic = directDiagnostic(proc);
+        if (deadline !== undefined && performance.now() >= deadline) launch.diagnostic = "timeout";
+        else if (outcome !== "exit" || code !== 0 || !quiescent) launch.diagnostic = directDiagnostic(proc);
         else {
           try {
-            const redactions = [workspace, scratch, homedir(), command.env.HOME, command.env.USERPROFILE, ...Object.entries(command.env)
+            const redactions = [workspace, scratch, homedir(), command.env.HOME, command.env.USERPROFILE, command.env.GROK_HOME,
+              ...Object.entries(command.env)
               .filter(([key, value]) => /KEY|TOKEN|CREDENTIAL/.test(key) && value.length >= 8).map(([, value]) => value)];
             stdout = sanitizeNative({ stdout: proc.stdout, format: command.format, cwd, files, redactions,
               launch, maxBudgetUsd: config.maxBudgetUsd, proofLevel: expect.proofLevel });

@@ -54,6 +54,10 @@ Use the proof level derived from the verified integrated plan parent. An
 explicit receipt-only level still requires every packet receipt and zero-waiver
 acceptance. Retain the level with the exact reviewed revision and host pin.
 The one-file compatibility probe has its own authority and evidence contract.
+For a targeted PR fix after a checkbox-only child, preserve the reviewed parent
+and its gates, the child and its original failing check runs and passing local
+gates, and the fix head with its exact passing gates and one independent delta
+packet. Use full exact-head review when the targeted scope fails admission.
 See [Direct-CLI independent review](claude-reviewer.md).
 
 For Codex Auto-review under adopting integrated policy, prepare and check

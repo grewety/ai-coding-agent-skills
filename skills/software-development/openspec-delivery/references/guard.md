@@ -171,7 +171,7 @@ independently. Paths must be repository-relative, inside the selected change or 
 single archive, and below `evidence/` with a `.json` suffix.
 
 PR-fix receipts require the committed archive `--receipt-path` and the
-`--pr-fix-lineage` file and SHA-256. For Task-Guided lineage, obtain the
+`--pr-fix-lineage` file and SHA-256. For Task-Guided or checkbox-child lineage, obtain the
 exact checkpoint and post-merge readback references from the orchestrator's
 independently retained, owner-private finish records.
 
@@ -195,8 +195,11 @@ protected merge and verified SHA, then verifies the capture against the
 exact verified tree. Both `review.gates` at the reviewed ancestor and
 receipt `gates` at `verified` must list the approved `argv` in order,
 with each `command` equal to its argv joined by spaces. Goal-First lineage
-takes gate authority from the approved Goal Contract. Receipts without
-PR-fix lineage use the existing gate row format and require no finish pins.
+takes gate authority from the approved Goal Contract. For schema 2 lineage,
+replay also checks the acceptance child and its gate, original check-run head,
+one-packet review at the fix head and preservation of the protected task state
+and reviewed postimages at integration. Explicit proof selection carries the
+independent finish pins through receipt replay.
 
 Keep evidence factual and secret-free. The receipt describes verification at
 `verified`; it does not predeclare its own eventual archive-PR merge or cleanup.

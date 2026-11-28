@@ -1,5 +1,5 @@
 import path from "node:path";
-import { ancestor, candidate, changedFiles, committedPostimages, goalSnapshot, planning, policyContext, prFixRange } from "./change-guard.mjs";
+import { ancestor, candidate, changedFiles, committedPostimages, goalSnapshot, planning, policyContext, prFixRange, proveTaskCompletion } from "./change-guard.mjs";
 import { withinScope } from "./delivery-control.mjs";
 import { readBounded, scopedPath, separate, sha256, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
 import { need, privateRecords, same, text } from "./operator-records.mjs";
@@ -18,14 +18,17 @@ const fields = (value, keys) => value && same(Object.keys(value).sort(), [...key
 
 export function readPrFixBundle(ref, repo, workspace, records) {
   const bundle = retained(ref, 1024 * 1024);
+  const targeted = bundle?.schemaVersion === 2;
   need(fields(bundle, ["schemaVersion", "workspace", "reviewedAncestor", "ancestorGate", "finalGate",
-    "ancestorReview", "deltaReview", "declaration", "source"]) && bundle.schemaVersion === 1 &&
+    "ancestorReview", "deltaReview", "declaration", "source",
+    ...(targeted ? ["acceptanceChild", "acceptanceGate", "acceptedTaskIds"] : [])]) &&
+    (bundle.schemaVersion === 1 || targeted && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(bundle.acceptanceChild)) &&
     (workspace === undefined || bundle.workspace === workspace) && path.isAbsolute(bundle.workspace) &&
     path.normalize(bundle.workspace) === bundle.workspace, "Invalid PR-fix evidence bundle");
   const root = privateRecords(records ?? path.dirname(ref.file), [repo, bundle.workspace]);
   const paths = (review) => ["request", "expect", "exportDirectory", "output"].map((key) => review?.[key]);
   for (const file of [ref.file, bundle.declaration.file, bundle.source.file, bundle.ancestorGate.file, bundle.finalGate.file,
-    ...paths(bundle.ancestorReview), ...paths(bundle.deltaReview)]) {
+    ...(targeted ? [bundle.acceptanceGate.file] : []), ...paths(bundle.ancestorReview), ...paths(bundle.deltaReview)]) {
     need(scopedPath(file).startsWith(root + path.sep), "PR-fix evidence is outside retained records");
   }
   return bundle;
@@ -37,7 +40,7 @@ function verifySource(ref, input, range, declaration, expectedPr) {
   const { provenance } = source;
   const { pullRequest, head, checks } = record;
   need(canonicalPr.test(pullRequest) && (expectedPr === undefined || pullRequest === expectedPr) &&
-    provenance.scope === pullRequest && provenance.revision === head && head === range.reviewedAncestor &&
+    provenance.scope === pullRequest && provenance.revision === head && head === (range.acceptanceChild ?? range.reviewedAncestor) &&
     provenance.source === "github-check-runs" && provenance.exitStatus === 0 && provenance.pagination === "complete" &&
     provenance.readbackType === "original-response" &&
     Array.isArray(checks) && checks.every((check) => check.head === head && text(check.id)) &&
@@ -87,17 +90,28 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
   const { repo, change, head, plan, mode, target } = input;
   const bundle = readPrFixBundle(ref, repo, options.workspace, options.records);
   const context = policyContext({ repo, change, plan, target });
-  const range = prFixRange(repo, bundle.reviewedAncestor, head);
+  const { acceptanceChild, acceptedTaskIds } = bundle;
+  const targeted = bundle.schemaVersion === 2;
+  const range = prFixRange(repo, bundle.reviewedAncestor, head, acceptanceChild);
+  const completion = targeted && proveTaskCompletion({ ...input, head: acceptanceChild }, bundle.reviewedAncestor, acceptedTaskIds);
+  if (targeted) {
+    need(context.directReviewer && (!options.requireAcceptedTaskIds || Array.isArray(options.acceptedTaskIds) &&
+      acceptedTaskIds.every((id) => options.acceptedTaskIds.includes(id))) &&
+      same([...acceptedTaskIds].sort(), [...completion.taskIds].sort()),
+    "Targeted PR-fix task IDs differ from accepted native progress");
+  }
   const active = `openspec/changes/${change}/`;
   need(range.files.every((file) => !file.startsWith(active) && file !== "openspec/config.yaml"),
     "PR-fix lineage cannot change frozen planning inputs or native task progress");
   const final = candidate(input, false);
   const original = candidate({ ...input, head: range.reviewedAncestor }, false);
-  need(context.lowTouch && original.tasksComplete && final.tasksComplete && original.planDigest === final.planDigest,
+  const child = targeted && candidate({ ...input, head: acceptanceChild }, false);
+  need(context.lowTouch && (targeted ? child.tasksComplete : original.tasksComplete) &&
+    final.tasksComplete && original.planDigest === final.planDigest,
     "PR-fix lineage needs an applicable integrated parent and completed native tasks");
   const declaration = retained(bundle.declaration, 65536);
   need(fields(declaration, ["schemaVersion", "change", "plan", "planDigest", "sourceSha256", "pullRequest",
-    "range", "findings", "impacted", "postimages"]) && declaration.schemaVersion === 1, "Invalid PR-fix declaration");
+    "range", "findings", "impacted", "postimages"]) && declaration.schemaVersion === bundle.schemaVersion, "Invalid PR-fix declaration");
   const pullRequest = verifySource(bundle.source, input, range, declaration, options.pullRequest);
   const impacted = declaration.impacted;
   need(Array.isArray(impacted) && impacted.length <= 256 && same(impacted, [...new Set(impacted)].sort()) &&
@@ -130,18 +144,19 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
     need(gateAuthority ? same(gateAuthority, authority) : acceptedAncestorGate === originalGate.reference,
       "Task-Guided PR-fix gate authority differs from the accepted ancestor");
   }
+  const acceptanceGate = targeted && gate(bundle.acceptanceGate, child, declaredGates);
   const finalGate = gate(bundle.finalGate, final, declaredGates);
   const { ancestorReview, deltaReview } = bundle;
   need([ancestorReview, deltaReview].every((review) => review.kind === "review-candidate" &&
     digest(review.expectFileSha256) && digest(review.requestFileSha256) && review.waivers === undefined) &&
-    ancestorReview.verifier === deltaReview.verifier && ancestorReview.verifierSha256 === deltaReview.verifierSha256,
+    (targeted || ancestorReview.verifier === deltaReview.verifier && ancestorReview.verifierSha256 === deltaReview.verifierSha256),
   "PR-fix reviews need matching verifier pins and independent expectation seals");
   const parent = await verifyHandover(ancestorReview);
   const delta = await verifyHandover(deltaReview);
   const host = options.hostConfigurationSha256 ?? parent.reviewConfigurationSha256;
   need(digest(host) && !parent.reviewSnapshot.prFix &&
     [parent, delta].every((review) => [repo, bundle.workspace].every((root) => separate(root, review.result.identity.workspace))) &&
-    range.files.every((file) => withinScope(file, parent.request.scope)) &&
+    range.files.every((file) => withinScope(file, parent.request.scope) && (!targeted || withinScope(file, delta.request.scope))) &&
     ["approvalReference", "executionReference", "authorSession", "orchestrator", "writer"]
       .every((key) => parent.request.authority[key] === delta.request.authority[key]) &&
     ["group", "task", "action"].every((key) => parent.result.identity[key] === delta.result.identity[key]) &&
@@ -149,7 +164,7 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
       review.request.acceptance.includes(`goal-contract:${final.planDigest}`))),
   "PR-fix scope, review isolation or retained authority differs");
   const reviewed = checkReview(parent, original, context, originalGate, plan, host, "ancestor");
-  const reReview = checkReview(delta, final, context, finalGate, original.head, host, "delta");
+  const reReview = checkReview(delta, final, context, finalGate, acceptanceChild ?? original.head, host, "delta");
   const special = delta.reviewSnapshot.prFix;
   need(special && same(special.impacted, impacted) &&
     delta.reviewAttachments[special.declaration] === bundle.declaration.sha256 &&
@@ -157,8 +172,17 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
     reviewed.session !== reReview.session && reviewed.session !== delta.result.identity.implementerSession &&
     reReview.session !== parent.result.identity.implementerSession,
   "Independent exact-delta scope and impacted postimage determination is missing");
-  const proof = { schemaVersion: 1, bundleSha256: ref.sha256, reviewedAncestor: original.head, head, pullRequest, policyTarget: target,
-    revisions: range.edges.map(({ revision }) => revision), impacted, declarationSha256: bundle.declaration.sha256,
+  if (targeted) {
+    need(same(special.acceptance, completion) && same(delta.sessions, [reReview.session]) &&
+      Array.isArray(parent.sessions) && parent.sessions.includes(reviewed.session) &&
+      !parent.sessions.includes(reReview.session) && reviewed.reference !== reReview.reference &&
+      completion.taskIds.includes(parent.result.identity.task),
+    "Targeted PR-fix lacks one fresh packet or matching accepted task authority");
+  } else need(special.acceptance === undefined, "Historical PR-fix cannot contain a checkbox child");
+  const proof = { schemaVersion: bundle.schemaVersion, bundleSha256: ref.sha256, reviewedAncestor: original.head, head, pullRequest, policyTarget: target,
+    ...(targeted ? { acceptanceChild, taskIds: completion.taskIds, acceptanceGate: acceptanceGate.reference } : {}),
+    revisions: [...(targeted ? [acceptanceChild] : []), ...range.edges.map(({ revision }) => revision)],
+    impacted, declarationSha256: bundle.declaration.sha256,
     ancestorReview: reviewed, deltaReview: reReview, ancestorGate: originalGate.reference, finalGate: finalGate.reference };
   return { proof, gateAuthority: authority };
 }

@@ -72,7 +72,7 @@ ledger. Reservations and uncertain charges carry across extension and expiry.
 See `references/review-candidate.md` inside the separate
 `autonomous-implementation-review` package.
 
-An adopting integrated parent uses Direct-CLI review. Select receipt-only proof explicitly in the integrated root contributor contract. Whole-file reads remain the default. Reserve every planned
+An adopting integrated parent uses Direct-CLI review. Select receipt-only proof explicitly in the integrated root contributor contract for later plans. Whole-file reads remain the default without a proof marker. Grok receipt-only hosts with concurrency 2 or 3 require exact separate qualification. Reserve every planned
 packet session under the exact host pin and retained phase authority. Earlier
 parent policies retain their original pinned verifier and spend scope.
 

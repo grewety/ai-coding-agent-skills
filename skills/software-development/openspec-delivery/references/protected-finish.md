@@ -46,8 +46,8 @@ Use UTC timestamps with milliseconds.
   evaluation inputs for live exact candidate finish-readiness verification.
 - For Task-Guided PR fixes, copy `gateAuthority` from accepted finish
   readiness into the separately sealed anchor. Readiness verifies the
-  ordered argv from the frozen group against the ancestor and final gate
-  runs. The authority binds the approved argv to the accepted ancestor
+  ordered argv from the frozen group against the ancestor, final head and
+  acceptance child where applicable. The authority binds the approved argv to the accepted ancestor
   wrapper, workspace, plan, policy parent and target. The integrated grant
   and gate run must use those same ordered gates.
 - A contextual `continue` passes a sealed `finishReply`, a bound
@@ -116,7 +116,10 @@ Use UTC timestamps with milliseconds.
    `reviewProof` in the receipt and retain its report reference and session
    in the receipt's review record. The finish anchor carries the same proof
    and the implementation handover or lineage handover. A task-only child
-   keeps its reviewed parent SHA and separate final-head gates. The archive
+   keeps its reviewed parent SHA and separate final-head gates. A targeted
+   PR-fix receipt carries the schema 2 proof from the finish observation,
+   including the acceptance child, checked task IDs and three gate references.
+   The archive
    review has a distinct finish-bound handover and proof in its readback.
    It follows the receipt commit, which fixes the archive review's exact SHA.
 

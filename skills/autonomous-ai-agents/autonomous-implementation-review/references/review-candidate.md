@@ -61,3 +61,45 @@ On macOS, the unprivileged launcher must prove that `fork` and `posix_spawn`
 are unavailable to the review process. The selected client must complete its
 turn under that limit. Validate the selected installed CLI in an isolated scratch
 profile without inference before seeking live review authority.
+
+
+## Targeted PR fixes and native probes
+
+A schema 2 PR-fix bundle starts with the full reviewed implementation, then
+proves its checkbox-only acceptance child and one fix commit. Use the child
+as the candidate snapshot base. Include `prFix.acceptance` with
+`reviewedParent`, `acceptanceChild` and the changed `taskIds` in native
+order. The export checks both Git edges, allowed paths, declaration, patch and
+postimages. All comparison inputs must fit one packet. A fresh zero-waiver
+receipt applies to that packet, and the original verifier replays the full
+review. Use the separately admitted full review route if any evidence fails.
+
+Set `authentication.mode` to `native-home` with an approved absolute
+`authentication.home` in the private host config for Claude OAuth or Grok
+Level 1. Claude strips both Anthropic credential variables on that route.
+Grok also accepts `xai-api-key` using its disposable profile. Codex and Pi
+retain their qualified host auth. Keep paths and values out of captures.
+
+`--probe-check --host-config HOST` checks version, capability and containment
+without credentials. Use `--probe --host-config HOST --expect EXPECT
+--admission GRANT --output OUTPUT` only with a separately verified one-run
+grant pinned to the host and the offline runtime and bounds. Claude retains
+native dollar and turn caps. Grok, Codex and Pi use Level 1 with a separately
+verified bounded entitlement or provider-side limit. One synthetic file runs
+in one fresh supervised invocation under an outer 30-second deadline through
+settlement. The result is compatibility evidence only.
+
+## Hermes release scan disposition
+
+Use the same unmodified `skills-guard-v16` and negative controls on the complete
+packages from the verified integrated baseline and exact candidate. Retain the
+scanner pin, both raw reports and a finding-level diff. Matching baseline
+findings permit local execution and exact-candidate acceptance when the
+candidate adds no findings, severity or occurrences. Linux process inspection,
+subreaper and pidfd signaling, and termination and reap primitives establish
+original-process containment and settlement. Explicit environment handling
+constructs the bounded child environment and limits credential exposure. Retain
+those controls and record the rationale for each matching finding. Hermes
+community-install refusals still apply. Publication requires
+`npm run test:security` with the approved trusted `HERMES_SOURCE` and compatible
+Python.

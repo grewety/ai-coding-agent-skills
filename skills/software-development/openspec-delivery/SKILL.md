@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.13.0
+version: 1.14.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -359,3 +359,18 @@ or unperformed remote steps remain explicitly pending. Stop at the operator's
 authorized boundary.
 
 Parent-selected charter-v1 convergence uses the bounded operator procedure in `autonomous-implementation-review/references/portable-core.md`; strict review remains the fallback and readiness grants no freeze, approval, execution or remote writes.
+
+## Hermes release scan disposition
+
+Use the same unmodified `skills-guard-v16` and negative controls on the complete
+packages from the verified integrated baseline and exact candidate. Retain the
+scanner pin, both raw reports and a finding-level diff. Matching baseline
+findings permit local execution and exact-candidate acceptance when the
+candidate adds no findings, severity or occurrences. Linux process inspection,
+subreaper and pidfd signaling, and termination and reap primitives establish
+original-process containment and settlement. Explicit environment handling
+constructs the bounded child environment and limits credential exposure. Retain
+those controls and record the rationale for each matching finding. Hermes
+community-install refusals still apply. Publication requires
+`npm run test:security` with the approved trusted `HERMES_SOURCE` and compatible
+Python.

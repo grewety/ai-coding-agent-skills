@@ -23,6 +23,7 @@ export function reviewSpendScope(request, expect, prepared, config, admission) {
   return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
     requestSha256: expect.requestSha256, exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256,
     attempt: identity.attempt, scopeSha256: hash(jsonBytes({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
+      ...(admission.nativeQualification ? { nativeQualificationSha256: hash(jsonBytes(admission.nativeQualification)) } : {}),
       ...(expect.explicit ? { explicit: expect.explicit, generator: expect.generator } : {}),
       ...(expect.schemaVersion === 2 ? { reviewer: expect.runtime, ...(expect.proofLevel ? { proofLevel: expect.proofLevel } : {}) } : {}) })),
     upperUsdMicros, invocations };
@@ -128,14 +129,26 @@ async function syncDirectory(location) {
   try { await handle.sync(); } finally { await handle.close(); }
 }
 
-export async function checkProbeSpend({ file, configurationSha256, maxBudgetUsd, excluded, explicitRuntimeSha256 }) {
+export async function checkProbeSpend({ file, configurationSha256, maxBudgetUsd, excluded, explicitRuntimeSha256, nativeCap = true }) {
   const { value: grant } = await trustedJson(file, excluded);
   fields(grant, ["schemaVersion", "kind", "reference", "verified", "runs", "configurationSha256", "upperUsdMicros", "ledger"],
-    "standalone probe grant", explicitRuntimeSha256 ? ["explicitRuntimeSha256"] : []);
+    "standalone probe grant", [...(explicitRuntimeSha256 ? ["explicitRuntimeSha256"] : []),
+      ...(nativeCap ? [] : ["costControl"])]);
   need(grant.schemaVersion === 1 && grant.kind === "standalone-review-probe" && grant.verified === true &&
     grant.runs === 1 && text(grant.reference) && grant.configurationSha256 === configurationSha256 &&
     grant.upperUsdMicros === usdMicros(maxBudgetUsd) && grant.explicitRuntimeSha256 === explicitRuntimeSha256,
   "Missing exact single-run standalone probe authority");
+  if (!nativeCap) {
+    const control = grant.costControl;
+    fields(control, ["class", "reference", "verified", "explicitRuntimeSha256", "upperUsdMicros", "expiresAt"],
+      "independently verified probe cost control");
+    need(["bounded-entitlement", "provider-side-limit"].includes(control.class) &&
+      text(control.reference) && control.reference !== grant.reference && control.verified === true &&
+      control.explicitRuntimeSha256 === explicitRuntimeSha256 && Number.isSafeInteger(control.upperUsdMicros) &&
+      control.upperUsdMicros >= 0 && control.upperUsdMicros <= grant.upperUsdMicros &&
+      Date.parse(control.expiresAt) > Date.now() + 30_000,
+    "Unverified, expired or excessive external probe cost control");
+  }
   return { grant, excluded: [...excluded, file] };
 }
 
@@ -322,12 +335,27 @@ const reservationName = (record) => hash(jsonBytes([record.change, record.attemp
 export async function checkReviewSpend({ file, policy, request, expect, prepared, config, excluded, extensionFiles }) {
   const { value: admission } = await trustedJson(file, excluded);
   fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", "phaseGrant"],
-    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant"]);
+    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "nativeQualification"]);
   need(admission.schemaVersion === 1 && digest(admission.configurationSha256) &&
     admission.configurationSha256 === expect.configurationSha256, "Trusted host.json configuration pin mismatch");
   need(request.mode === "approach" ? admission.phase === "planning" : ["execution", "finish"].includes(admission.phase),
     "Review purpose differs from its authorized phase");
   await protectedLedger(admission.ledger, excluded);
+  const qualification = admission.nativeQualification;
+  const requiresQualification = expect.schemaVersion === 2 && (config.authentication ||
+    config.client === "grok" && config.proofLevel === "receipt-only" && config.packetConcurrency > 1);
+  if (requiresQualification || qualification !== undefined) {
+    fields(qualification, ["schemaVersion", "kind", "reference", "accountReference", "verified",
+      "runtimeSha256", "configurationSha256", "proofLevel"], "private native reviewer qualification");
+    need(qualification.schemaVersion === 1 && qualification.kind === "native-reviewer-qualification" &&
+      qualification.verified === true && text(qualification.reference) && text(qualification.accountReference) &&
+      qualification.reference !== admission.phaseGrant?.reference &&
+      qualification.reference !== admission.explicitGrant?.reference &&
+      qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
+      qualification.configurationSha256 === expect.configurationSha256 &&
+      qualification.proofLevel === (expect.proofLevel ?? "whole-file-read"),
+    "Native reviewer qualification differs from the exact host, runtime, account or proof level");
+  }
   const scope = reviewSpendScope(request, expect, prepared, config, admission);
   const authority = reviewAuthority(policy, admission);
   need(!expect.explicit || authority.mode === "explicit", "Explicit reviewer binding requires an exact single-run grant");

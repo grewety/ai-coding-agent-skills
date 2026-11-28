@@ -756,7 +756,7 @@ export async function deliveryCommand(command, input, options) {
     }
     case "workspace": return reconcileWorkspace(input);
     case "pr-fix-range": {
-      const range = prFixRange(input.repo, input.reviewedAncestor, input.head);
+      const range = prFixRange(input.repo, input.reviewedAncestor, input.head, input.acceptanceChild);
       return { range, postimages: committedPostimages(input.repo, input.head, [...range.files, ...(input.impacted ?? [])].sort()) };
     }
     case "preflight": {

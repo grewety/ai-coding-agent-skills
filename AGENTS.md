@@ -4,6 +4,7 @@
 <!-- openspec-proposal: propose-to-freeze -->
 <!-- openspec-low-touch: {} -->
 <!-- openspec-reviewer: direct-cli-v1 -->
+<!-- openspec-review-proof: receipt-only -->
 
 ## Purpose
 
@@ -18,7 +19,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 
 ## Local Contracts
 
-- An integrated parent bearing the reviewer marker selects Direct-CLI independent review. Keep fresh sessions, disposable packet inputs, workspace integrity and offline evidence exact. Later plans can select a proof level only through their verified integrated parent. Whole-file reads are the default. Earlier parents keep their original pinned verifier and original authority. See [Direct-CLI review](docs/claude-reviewer.md).
+- An integrated parent bearing the reviewer marker selects Direct-CLI independent review. Keep fresh sessions, disposable packet inputs, workspace integrity and offline evidence exact. Receipt-only applies to future plans whose verified integrated parent contains the marker. Whole-file reads are the default without a proof marker. Earlier plans keep their original pinned reviewer, verifier and authority. See [Direct-CLI review](docs/claude-reviewer.md).
 
 
 - The external role setup and pilot disposition contract lives in `docs/configurable-backends.md`. Setup writes only confirmed external files. Preserve original approved legacy pins and require separate live qualification for explicit pilots.
