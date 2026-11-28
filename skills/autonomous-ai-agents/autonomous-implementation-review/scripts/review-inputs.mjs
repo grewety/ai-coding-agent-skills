@@ -212,13 +212,22 @@ export async function verifiedGitRoot(workspace) {
 }
 
 export function reviewRepositoryRoots(workspace) {
-  const common = path.normalize(utf8(git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")).trimEnd());
+  const windows = process.platform === "win32";
+  const common = path.normalize(utf8(git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    .replace(windows ? /\r?\n$/ : /\n$/, ""));
   need(absolute(common), "Invalid Git common directory");
-  if (path.relative(path.join(workspace, ".git"), common) === "") return [workspace];
-  const [primary] = utf8(git(workspace, "worktree", "list", "--porcelain", "-z")).split("\0", 1);
-  const main = path.normalize(primary.slice("worktree ".length));
-  need(primary.startsWith("worktree ") && absolute(main), "Invalid primary Git worktree");
-  return [main, common];
+  const listing = utf8(git(workspace, "worktree", "list", "--porcelain", "-z"));
+  need(listing.endsWith("\0\0"), "Invalid Git worktree listing");
+  const roots = new Set([workspace, common]);
+  for (const record of listing.slice(0, -2).split("\0\0")) {
+    const [header] = record.split("\0", 1);
+    need(header.startsWith("worktree "), "Invalid Git worktree header");
+    const name = header.slice("worktree ".length);
+    const checkout = windows ? name.replaceAll("/", "\\") : name;
+    need(absolute(checkout), "Invalid Git worktree path");
+    roots.add(checkout);
+  }
+  return [...roots];
 }
 
 export const planningPrefix = (change) => `openspec/changes/${change}/`;

@@ -641,7 +641,7 @@ async function verifyDirect(directory, request, expect, prepared) {
 
 async function directLaunch({ directory, request, expect, prepared, config, executable, python, exportDirectory, excluded, repositoryRoots }) {
   await protectedParent(directory);
-  await createAttempt({ directory, request: request.worker, excludedRoots: excluded });
+  await createAttempt({ directory, request: request.worker, excludedRoots: [...excluded, ...repositoryRoots] });
   const raw = path.join(directory, "raw");
   await mkdir(raw, { mode: 0o700 });
   const cancellation = new AbortController();
@@ -663,7 +663,7 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
       const session = index === 0 ? request.session : randomUUID();
       const prompt = directPacketPrompt(request, context, prepared, index, session, config.reviewer, config.maxBudgetUsd, expect.proofLevel);
       const observation = await runDirectPacket({ request, expect, prepared, config, executable, python, exportDirectory,
-        excluded: [...excluded, ...request.worker.evidenceRoots, ...repositoryRoots], index, session, prompt, begin,
+        excluded: [...excluded, directory, ...request.worker.evidenceRoots, ...repositoryRoots], index, session, prompt, begin,
         signal: AbortSignal.any([cancellation.signal, stop]) });
       if (!observation) return false;
       const { launch } = observation;
@@ -720,6 +720,8 @@ async function directCommand(command, mode, options) {
     await checkPrior(request, expect, prepared);
     return verifyDirect(directory, request, expect, prepared);
   }
+  const repositoryRoots = reviewRepositoryRoots(workspace);
+  need(repositoryRoots.every((root) => separate(exportDirectory, root)), "Export overlaps a Git worktree or common directory");
   const hostFile = options["host-config"];
   need(hostFile, "Direct-CLI preflight requires a pinned external host.json");
   const host = await trustedJson(hostFile, excluded);
@@ -755,7 +757,6 @@ async function directCommand(command, mode, options) {
         candidate: request.snapshot.target, attachment, excluded: [...excluded, hostFile, directory, options.admission].filter(Boolean) });
     } else need(request.snapshot.harness === undefined && expect.harness === undefined, "Unexpected harness result without a host binding");
   };
-  const repositoryRoots = reviewRepositoryRoots(workspace);
   const launchRoots = [...excluded, ...repositoryRoots, hostFile, directory, options.admission, options["operator-key"],
     options["budget-extension"]].filter(Boolean);
   const observed = await observeDirectRuntime(config, launchRoots);
@@ -778,7 +779,7 @@ async function directCommand(command, mode, options) {
     ...(spend?.ledgerIdentity ? { ledgerIdentity: spend.ledgerIdentity } : {}) };
   need(expect.runtime && expect.statusSha256 === undefined && spend, "Missing runtime expectation or durable review reservation");
   need(request.worker.evidenceRoots.includes(directory) &&
-    [workspace, hostFile, exportDirectory, options.request, options.expect, options.admission, observed.executable, python]
+    [...repositoryRoots, hostFile, exportDirectory, options.request, options.expect, options.admission, observed.executable, python]
       .every((root) => separate(directory, root)), "Direct-CLI output overlaps protected host or review paths");
   await protectedParent(directory);
   await newAttemptPath(directory);

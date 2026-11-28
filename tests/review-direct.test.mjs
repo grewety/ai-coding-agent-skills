@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, installedReviewer, invocation,
@@ -799,6 +799,50 @@ test("candidate and probe preflight reject native authentication homes overlappi
     "--output", path.join(host.authentication.home, "not-yet-created"));
   assert.match(error, /authentication home overlaps a protected review path/);
   assert.ok(!error.includes(host.authentication.home));
+});
+
+test("candidate preflight protects all registered worktrees while allowing a trusted ancestor HOME", async (t) => {
+  const f = await directFixture(t, "ok", { proofLevel: "whole-file-read" });
+  const linked = f.file("linked checkout");
+  const sibling = f.file("sibling checkout");
+  const auth = path.join(sibling, "auth");
+  const exported = path.join(sibling, "export");
+  const output = path.join(sibling, "output");
+  for (const checkout of [linked, sibling]) f.git("worktree", "add", "--detach", checkout, f.request.snapshot.target);
+  f.git("worktree", "lock", "--reason", "Fixture lock\nworktree is part of this reason", sibling);
+  await writeFile(path.join(linked, "gate.txt"), await readFile(path.join(f.workspace, "gate.txt")));
+  await mkdir(auth, { mode: 0o700 });
+  f.request.worker.evidenceRoots = [output];
+  f.env.HOME = f.env.USERPROFILE = auth;
+
+  for (const workspace of [f.workspace, linked]) {
+    f.request.worker.identity.workspace = workspace;
+    const request = jsonBytes(f.request);
+    await writeFile(f.file("request.json"), request);
+    f.expect.requestSha256 = hash(request);
+    await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+    const { error } = runFixture(f, "--prepare", ...f.flags, ...f.hostFlags);
+    assert.match(error ?? "", /authentication home overlaps a protected review path/);
+    assert.ok(!error.includes(auth));
+  }
+
+  f.env.HOME = f.env.USERPROFILE = f.root;
+  const exportAttempt = runFixture(f, "--prepare", ...f.flags.slice(0, -1), exported, ...f.hostFlags);
+  assert.match(exportAttempt.error ?? "", /Export overlaps a Git worktree or common directory/);
+  await assert.rejects(lstat(exported), { code: "ENOENT" });
+
+  const prepared = await prepareFixture(f);
+  assert.match(prepared.exportSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(prepared));
+  const admissionFile = f.file("admission.json");
+  const admission = JSON.parse(await readFile(admissionFile, "utf8"));
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256;
+  await writeFile(admissionFile, jsonBytes(admission));
+  const checked = runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags);
+  assert.equal(checked.exportSha256, prepared.exportSha256, JSON.stringify(checked));
+
+  const outputAttempt = runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, "--output", output);
+  assert.match(outputAttempt.error ?? "", /Direct-CLI output overlaps protected host or review paths/);
+  await assert.rejects(lstat(output), { code: "ENOENT" });
 });
 
 test("native packet rechecks authentication home trust immediately before launch", { skip: process.platform === "win32" }, async (t) => {
