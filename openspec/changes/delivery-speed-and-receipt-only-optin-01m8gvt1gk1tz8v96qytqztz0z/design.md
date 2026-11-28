@@ -1,0 +1,39 @@
+---
+metadata_version: 1
+artifact: design
+change: delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z
+---
+
+## Context
+
+The integrated parent of this proposal defaults to whole-file-read and selects Direct-CLI, low-touch and Goal-First planning. Issue #92 holds the change-control request. The current pinned planning reviewer is Claude with packet concurrency 2 and host configuration SHA-256 `107a5213f915ed20b2b0fef37eb26c68ff909b6e5a221e14d9857622be47c4f6`. Integrated standing authority limits entitled phase reviews to ten and $25 per change, with one durable ledger and established retry rules.
+
+## Decisions
+
+### Verify both lineage edges
+
+The full zero-waiver review binds the actual implementation commit and its approved plan and gate evidence. Reuse the task-completion verifier to independently prove the sole acceptance child as a permitted checkbox-only edit, with exact child gates and completion for the accepted task IDs. The check-run source and PR's failing head must identify the child, while the ancestor review names the implementation SHA. Use the child as the diff base for a single subsequent targeted-fix commit. Validate the declaration, impacted postimages, exact committed range and final gates against the fix head. Preserve distinct review sessions and prove full prior coverage and scoped delta coverage. Retain the two edges, three revision identities and gates through readiness, protection, integration and receipt replay. Detect changes to the integrated postimages of both review scopes, including protected task state.
+
+Allow one packet only when the fix modifies 1–3 paths within the approved scope and the complete conservative impacted inventory and provenance fit. Refuse the targeted route for omitted impact, mixed task edits, mode/topology changes, wrong check-run head, failed or substituted gates, findings or waivers, or excess packet size. Use the authorized full exact-candidate route for an ineligible delta. Keep existing direct-parent lineage and historical schema/verifier compatibility. Determine the smallest versioned evidence extension that carries the additional identities without conflating them.
+
+### Qualify native authentication and probes
+
+In the governed Claude OAuth path, pass only the approved native auth home and strip both `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` at the client boundary. Keep structured paired Read, native controls and exact read coverage for Level 2. For Grok Level 1, qualify the bounded prompt-file path with its approved native login or explicit `XAI_API_KEY`. Keep the explicit-key launch isolated where supported. Suppress ambient tools, external configs, profile overrides, hooks, memory, subagents and command/write capabilities as required by the existing client contract. Retain Codex and Pi host authentication and existing tool restrictions. Do not copy login state or retain auth paths or secret values in exports or retained output. Keep previous sealed invocation interpretation and prevent Hermes and hermes-dev from entering reviewer dispatch or probes.
+
+Make `--probe-check` a credential-free version/help and containment check. Bind an independently retained runtime, proof level, host SHA, native controls, timeout and authority to `--probe`. Use one small synthetic file, one invocation, strict framing, fresh identity and the same supervised auth, tool, output and settlement controls. Set an outer 30-second monotonic deadline for the native probe, including startup and settlement, with no timeout reset and fail-closed result on breach. Bound metadata commands too. Retain Claude's native cost/turn caps. For a client without a native cost cap, require a separately verified bounded entitlement or enforceable provider-side limit and explicit single-run authority. Record the actual cost-control class, without asserting that a local timeout or ledger reservation enforces a provider dollar ceiling. Reject missing bounds, unproved capabilities, stale pins or consumed authority. A probe supplies compatibility evidence only. Live qualified use requires the existing separate exact-runtime acceptance, with runtime/host/account bindings and the applicable authority.
+
+### Adopt policy and audit release packages
+
+Add the sole receipt-only marker to the root contributor contract. It takes effect for plans based on the verified integrated revision after this change. The current change retains its integrated parent's Level 2. Test eligible Grok concurrency 2 and 3 within the existing per-change spend, pacing, packet and settlement contract.
+
+Capture exact complete-package reports from the verified integrated `main` commit and the exact candidate, using the same unmodified Hermes skills-guard-v16 scanner and release scan command. Retain the two commit SHAs, scanner hash, raw reports, exit codes, and the finding-level diff. Compare findings as a multiset keyed by package, relative file path, rule ID, category, severity and matched content. Ignore line-number movement for finding identity and retain locations in the evidence. Local acceptance requires zero added findings, including severity increases and extra occurrences, and passing unmodified negative controls.
+
+Record the operator's disposition of matching cautions in the orchestration and delivery packages. Required Linux process inspection, process settlement and environment handling stay in place to preserve containment. Document the rationale for each retained finding and keep every scanner verdict and installer decision in the record. Matching baseline cautions do not block local execution or exact-candidate acceptance. The unchanged `npm run test:security` remains the publication gate, and community-install refusals still apply. Future gate environments must supply the pinned trusted `HERMES_SOURCE` and compatible Python. Keep scanner logic, fixture rules, package completeness and installer enforcement intact.
+
+Bump delivery from 1.13.0 to 1.14.0 and its openspec-development bundle from 1.13.0 to 1.14.0. Bump orchestration from 0.27.0 to 0.28.0 and its autonomous-orchestration bundle from 1.17.0 to 1.18.0. Update the literal and escaped pins in `tests/claude-packaging.test.mjs`, `tests/openspec-routing.test.mjs`, `tests/openspec-integration.test.mjs`, README and the installation, workflow, reviewer and worker-runtime guides listed in the Goal Contract. Recheck all tracked current files for each old/new version. Update the other listed operator, setup and package references where authentication, proof, probes or lineage guidance changes. Keep matching shared package modules byte-identical. Preserve unrelated packages and pins.
+
+## Verification
+
+Exercise synthetic positive and negative lineage through protection and replay, including direct-parent compatibility, unrelated checkbox/mode changes, substituted check/gate/review evidence and missing postimages. Exercise OAuth with conflicting key variables present in the parent, both Grok auth sources, Codex and Pi host-auth, ineligible proof and blocked Hermes aliases, bounded probes with and without native caps, unsettled processes, and credential-free preflight. Separately obtain any live compatibility and qualification grants after approval. Plan-only authority covers no live client qualification.
+
+Run all Goal Contract gates at the exact candidate and independently review it with zero findings, limitations or waivers. Validate a disposable promotion and preserve the integration export at its 62,787-byte baseline below the 63,488-byte cap. The contained review export starts at 19,123 bytes with a 65,536-byte cap. In the metadata regression test, check the new delta exactly and recognize the two explicit supersessions of #89 while continuing to verify the other historical requirement bodies. Preserve archive bytes. If additional files or changed authority are needed, stop for plan disposition.
