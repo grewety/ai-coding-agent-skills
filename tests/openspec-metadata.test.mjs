@@ -57,6 +57,7 @@ const tier1Reviewer = "tier1-non-claude-contained-reviewer-01m8by1bvkhr053edzgtt
 const tieredContainment = "tiered-cross-platform-os-containment-01m8cnxjetveec864xxmbp7vyb";
 const directCli = "direct-cli-reviewer-simplification-01m8deqc2446agfqswc0cb0gex";
 const reviewProof = "review-proof-levels-policy-01m8evnwasn9sct0hwapqfchkt";
+const receiptPreamble = "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw";
 const currentSpecs = path.join(root, "openspec", "specs");
 const requirement = /^### Requirement: ([^\n]+)\n[\s\S]*?(?=^#{1,3} |(?![\s\S]))/gm;
 
@@ -226,7 +227,11 @@ test("proof policy promotion is exact and every current spec fits its pinned exp
   const capability = "contained-independent-review";
   const delta = await readCapabilitySpec(await deltaDirectory(reviewProof), capability);
   const current = await readCapabilitySpec(currentSpecs, capability);
-  assert.equal(checkPromotion({ capability, delta, current }), 6);
+  const hotfix = await readCapabilitySpec(await deltaDirectory(receiptPreamble), capability);
+  const retained = withoutSupersededRequirements(delta, hotfix,
+    "Strict offline review receipt replay", "Actionable private native-output diagnostics");
+  assert.equal(checkPromotion({ capability, delta: retained, current }), 4);
+  assert.equal(checkPromotion({ capability, delta: hotfix, current }), 2);
   const files = (await readdir(currentSpecs, { recursive: true })).filter((name) => path.basename(name) === "spec.md");
   assert.ok(files.includes(path.join("openspec-integration", "spec.md")));
   for (const name of files) {
