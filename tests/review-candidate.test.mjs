@@ -71,6 +71,40 @@ test("candidate receipt admits terminal framing with prose and the legacy bare f
   assert.deepEqual(admitCandidate(`Reviewed the assigned files.\n\n${block(bareReceipt)}\n \t`), expected);
 });
 
+test("bound Direct-CLI receipts require one exact terminal frame and preserve packet binding", () => {
+  const binding = { session: "fixture-reviewer", inventorySha256: "a".repeat(64) };
+  const request = { mode: "candidate" };
+  const context = { target: candidateTarget };
+  const packet = { paths: ["target/a"] };
+  const reference = "candidate-ref";
+  const prompt = reviewPrompt(request, context, packet, 0, 1, reference, { binding });
+  const frame = block(["Verdict: No findings", `Target: ${candidateTarget}`,
+    JSON.stringify({ ...candidateValue, binding })].join("\n"));
+  assert.ok(prompt.endsWith(frame));
+  assert.match(prompt, /Ordinary prose may precede the block/);
+  assert.match(prompt, /Do not use lines beginning with Verdict: outside the block, even if indented/);
+  const admit = (report) => admitReceipt(request, context, report, 0, reference, packet,
+    { framedOnly: true, strictFrame: true, binding });
+  const expected = { ...candidateValue, verdict: "Verdict: No findings" };
+  assert.deepEqual(admit(frame), expected);
+  assert.deepEqual(admit(`Reviewed the assigned files.\n\n${frame}\n`), expected);
+  for (const report of [
+    ` ${beginReceipt}\n${frame}`,
+    `\t${endReceipt}\n${frame}`,
+    frame.replace(/^BEGIN_REVIEW_RECEIPT|END_REVIEW_RECEIPT$/g, (marker) =>
+      marker === beginReceipt ? endReceipt : beginReceipt),
+    `Verdict: No findings\n${frame}`,
+    ` \tVerdict: Findings\n${frame}`,
+    `${frame}\nTrailing text`,
+    `${frame}\n\n`,
+  ]) {
+    assert.throws(() => admit(report), /receipt (markers|framing)/, report);
+  }
+  assert.throws(() => admit(frame.replace(binding.session, "wrong-session")), /inventory or session mismatch/);
+  assert.throws(() => admit(frame.replace(binding.inventorySha256, "b".repeat(64))), /inventory or session mismatch/);
+  assert.throws(() => admit(frame.replace('"packet":1', '"packet":1,"packet":1')), /JSON/);
+});
+
 test("approach receipt admits prose before the terminal block", () => {
   const change = "fixture-change";
   const inputs = Object.fromEntries(["openspec/config.yaml", ...[".openspec.yaml", "proposal.md", "tasks.md"]

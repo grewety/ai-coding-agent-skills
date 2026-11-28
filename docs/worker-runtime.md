@@ -9,7 +9,7 @@ For an adopting parent, use a schema 4 pair with independently pinned schema 2 r
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
    complete delivery 1.13.0 and next 0.9.0 packages from the
    `openspec-development` 1.13.0 bundle and the separately selected
-   orchestration 0.27.0 package from `autonomous-orchestration` 1.17.0.
+   orchestration 0.27.1 package from `autonomous-orchestration` 1.17.1.
    Check the exact CLI and supporting file bytes outside the workspace before
    enabling the project route. Use the normal collision, backup and fresh
    session checks when updating or removing a package.

@@ -46,7 +46,10 @@ Stop new packets after failure and settle original processes before readback.
 Sanitized captures retain packet/session bindings, bounded supervisor results,
 the argument and input digest, before/after workspace and export checks, exact framed receipts and
 findings. Whole-file coverage requires independently matched structured Read
-results. Record receipt-only coverage when the selected policy accepts sealed receipts. Every final reply must consist solely of its one receipt frame. Read-only planning,
+results. Record receipt-only coverage when the selected policy accepts sealed receipts.
+Each final reply ends with one exact five-line receipt frame. Ordinary prose may
+precede it. Use each marker once on its own line and keep verdict lines inside
+the frame, including indented ones. End the reply at the end marker. Read-only planning,
 candidate and finish acceptance remains subject to the applicable coverage policy.
 
 Use native Git and Python. Linux settlement requires procfs and pidfds. Windows

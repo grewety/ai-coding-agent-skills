@@ -1,6 +1,6 @@
 # Direct-CLI independent review
 
-Install core skill 0.27.0 from the optional `autonomous-orchestration` 1.17.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.27.1 from the optional `autonomous-orchestration` 1.17.1 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Under an adopting integrated parent, the independent reviewer runs the selected installed CLI in a fresh session for each assigned packet. Prepare, capability checks and replay remain offline. Linux supervises a kernel subreaper. On macOS the launcher starts an unprivileged session with a hard process creation limit of zero before executing the client. The host probe must observe both `fork` and `posix_spawn` refused. Clients that require child processes to start or complete a turn fail on this route. [Darwin kernel process creation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c).
 
@@ -65,7 +65,7 @@ Use `--mode approach` for an authorized charter-bound review. Use the [operator 
 
 ## Read back evidence
 
-Replay validates the independently pinned status, candidate or planning identity, packet files and digests, fresh sessions, supervisor observations, verdict and finding paths. Each final assistant message must contain exactly one `BEGIN_REVIEW_RECEIPT` and `END_REVIEW_RECEIPT` frame, with the verdict, identity and JSON inside and no surrounding prose. Readbacks retain the selected proof, coverage and zero-waiver decision with the actual reviewed SHA or raw plan identity.
+Replay validates the independently pinned status, candidate or planning identity, packet files and digests, fresh sessions, supervisor observations, verdict and finding paths. Each final assistant message ends with one exact five-line receipt framed by `BEGIN_REVIEW_RECEIPT` and `END_REVIEW_RECEIPT`. Ordinary prose may precede the frame. The verifier rejects duplicate markers, verdict lines outside the frame even if indented, and text after the end marker. Readbacks retain the selected proof, coverage and zero-waiver decision with the actual reviewed SHA or raw plan identity.
 
 Earlier frozen parents retain their original pinned package and sealed captures, including the original transport and receipt schemas. Use the originating verifier for those records. An adopting parent requires Direct-CLI evidence. No profile changes follow from installing or using the reviewer.
 

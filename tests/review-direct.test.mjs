@@ -542,14 +542,27 @@ test("Grok receipt-only rejects native help without --prompt-file before inferen
 test("strict proof requires exact structured bytes and rejects weaker adapter and host pin",
   { skip: process.platform === "win32" }, async (t) => {
     const proofLevel = "whole-file-read";
-    for (const behavior of ["ok", "missing-byte", "preamble", "epilogue"]) {
+    const adversePreambles = new Map([
+      ["duplicate-marker", " \tBEGIN_REVIEW_RECEIPT\n"],
+      ["outside-verdict", " \tVerdict: Findings\n"],
+    ]);
+    for (const behavior of ["ok", "missing-byte", "preamble", "epilogue", ...adversePreambles.keys()]) {
       const f = await directFixture(t, behavior, { proofLevel });
+      if (adversePreambles.has(behavior)) {
+        const script = f.file("fixture.cjs");
+        const source = await readFile(script, "utf8");
+        const fixtureLine = String.raw`if (behavior === "preamble") frame = "Extra prose\n" + frame;`;
+        assert.ok(source.includes(fixtureLine));
+        await writeFile(script, source.replace(fixtureLine,
+          () => `frame = ${JSON.stringify(adversePreambles.get(behavior))} + frame;`));
+      }
       await prepareFixture(f);
-      const phase = behavior === "ok" ? "complete" : behavior === "missing-byte" ? "invalid-native-output" : "receipt-invalid";
+      const complete = behavior === "ok" || behavior === "preamble";
+      const phase = complete ? "complete" : behavior === "missing-byte" ? "invalid-native-output" : "receipt-invalid";
       const { verified } = await replayFixture(f, phase);
       assert.equal(verified.proofLevel, proofLevel);
-      assert.equal(verified.proofComplete, behavior === "ok");
-      assert.equal(verified.coverage, behavior === "ok" ? "whole-file" : null);
+      assert.equal(verified.proofComplete, complete, behavior);
+      assert.equal(verified.coverage, complete ? "whole-file" : null, behavior);
     }
     for (const client of ["agy", "grok"]) {
       const strict = await directFixture(t, "ok", { client, proofLevel });

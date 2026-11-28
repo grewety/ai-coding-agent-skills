@@ -58,9 +58,7 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
       "Check that every hunk addresses a cited fix with no unrelated changes, each disposition is justified, all impacts are identified, and only unaffected ancestor coverage can be retained.",
       'Include prFix with the exact declarationSha256 and determination set to "verified" only when those conditions are established. Otherwise use determination "insufficient" and include the reason in coverageLimitations.',
     ] : []),
-    binding
-      ? "Return ONLY the exact five-line block below as your entire final assistant message, starting on line 1 with BEGIN_REVIEW_RECEIPT and ending with END_REVIEW_RECEIPT. Output no preamble, analysis, or commentary before BEGIN_REVIEW_RECEIPT and nothing after END_REVIEW_RECEIPT."
-      : "End your final assistant message with the exact five-line block below, with each marker on its own line and nothing after END_REVIEW_RECEIPT. Do not use lines beginning with Verdict: outside the block, even if indented.",
+    "End your final assistant message with the exact five-line block below. Ordinary prose may precede the block. Use each marker exactly once on its own line, with nothing after END_REVIEW_RECEIPT. Do not use lines beginning with Verdict: outside the block, even if indented.",
     beginReceipt, clean, header, JSON.stringify(receipt), endReceipt,
   ].join("\n");
 }
@@ -69,7 +67,7 @@ export function admitReceipt(request, context, report, index, reference, packet,
   let lines = (strictFrame ? report.replace(/\n$/, "") : report.trimEnd()).split("\n");
   if (binding) {
     const markers = lines.filter((line) => [beginReceipt, endReceipt].includes(line.trim()));
-    need(equal(markers, [beginReceipt, endReceipt]) && lines[0] === beginReceipt, "Unexpected Direct-CLI receipt markers or preamble");
+    need(equal(markers, [beginReceipt, endReceipt]), "Unexpected Direct-CLI receipt markers");
   }
   const begin = lines.indexOf(beginReceipt);
   const end = lines.indexOf(endReceipt);
