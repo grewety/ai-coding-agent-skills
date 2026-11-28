@@ -119,6 +119,10 @@ test("all native adapters bind the exact configured model and request fresh sess
 
 test("native process passes each adapter argument form and prompt without shell interpretation", async (t) => {
   const f = await directFixture(t);
+  const scratch = f.file("adapter-scratch");
+  const packet = path.join(scratch, "packet");
+  const promptFile = path.join(scratch, "prompt with spaces.txt");
+  await mkdir(packet, { recursive: true, mode: 0o700 });
   const python = supervisorCommand();
   const roots = reviewerEnvironmentRoots(process.execPath, python);
   const credentials = { ANTHROPIC_API_KEY: "fx-claude", OPENAI_API_KEY: "fx-openai",
@@ -130,9 +134,9 @@ test("native process passes each adapter argument form and prompt without shell 
     const config = directReviewHost({ schemaVersion: 3, reviewer: { client, model: "openai/model" }, maxBudgetUsd: 1 });
     const prompt = 'Literal fixture prompt $HOME & "quoted" \\ é';
     const command = invocation({ config, executable: process.execPath, session, prompt, environmentRoots: roots,
-      files, cwd: f.workspace, promptFile: f.file("prompt with spaces.txt"),
+      files, cwd: packet, promptFile,
       env: { ...f.env, ...credentials, GROK_HOME: "ambient-ignored" } });
-    if (command.attachment) await writeFile(f.file("prompt with spaces.txt"), command.attachment);
+    if (command.attachment) await writeFile(promptFile, command.attachment);
     for (const [name, value] of Object.entries(command.config ?? {})) {
       const file = path.join(command.home, name);
       await mkdir(path.dirname(file), { recursive: true });
@@ -142,7 +146,7 @@ test("native process passes each adapter argument form and prompt without shell 
       const fileArgument = (flag) => args.includes(flag) ? f.readFileSync(args[args.indexOf(flag) + 1], 'utf8') : null;
       f.writeSync(1, JSON.stringify({args, input: f.readFileSync(0, 'utf8'), file: fileArgument('--file'), settings: fileArgument('--settings'), env: process.env}));`,
       "--", ...command.args];
-    const captured = await superviseReview(python, { ...command, args }, { cwd: f.workspace, timeoutMs: 3000 });
+    const captured = await superviseReview(python, { ...command, args }, { cwd: packet, timeoutMs: 3000 });
     assert.equal(captured.quiescent, true, client);
     assert.equal(captured.outcome, "exit", client);
     const actual = JSON.parse(captured.stdout);
@@ -861,7 +865,8 @@ test("credential-free probe checks and single-run synthetic probes use exact ext
 });
 
 for (const state of ["x", "X"]) {
-  test(`targeted fix packet binds both Git edges, all three changes and impacted postimages with [${state}]`, async (t) => {
+  const name = state === "x" ? "binds both Git edges, all three changes and impacted postimages with [x]" : "rejects newly checked [X]";
+  test(`targeted fix packet ${name}`, async (t) => {
     const f = await directFixture(t, "ok", { proofLevel: "whole-file-read", count: 3 });
     const request = f.request;
     const reviewedParent = request.snapshot.target;
@@ -892,6 +897,10 @@ for (const state of ["x", "X"]) {
       prFix: { declaration: "fix.json", source: "source.json", impacted,
         acceptance: { reviewedParent, acceptanceChild, taskIds: ["1.1"] } } };
     request.limits.diffBytes = 4096;
+    if (state === "X") {
+      await assert.rejects(buildExport(request), /task states differ/);
+      return;
+    }
     const { manifest } = await buildExport(request);
     assert.equal(manifest.packets.length, 1);
     assert.ok(manifest.packets[0].paths.includes("base/" + tasks));

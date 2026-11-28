@@ -361,7 +361,7 @@ async function exerciseLineage(t, goalFirst) {
 test("sealed Goal-First PR-fix lineage reaches finish, rejects stale evidence and replays from committed archive", (t) => exerciseLineage(t, true));
 test("Task-Guided PR-fix replay requires approved ordered gates through receipt and verified evidence", (t) => exerciseLineage(t, false));
 
-test("targeted Task-Guided finish accepts uppercase progress and binds only newly checked tasks to the packet", async (t) => {
+test("targeted Task-Guided finish accepts lowercase progress and binds only newly checked tasks to the packet", async (t) => {
   const f = await fixture(t, { integratedOptIn: false, lowTouch: true });
   const { repo, workspace } = f;
   const git = (...args) => f.git(workspace, ...args);
@@ -390,7 +390,7 @@ test("targeted Task-Guided finish accepts uppercase progress and binds only newl
     return { file, sha256: sha256(bytes) };
   };
 
-  const partial = unchecked.replace("[ ] 1.2", "[x] 1.2");
+  const partial = unchecked.replace("[ ] 1.2", "[X] 1.2");
   await f.write(workspace, tasks, partial);
   await f.write(workspace, "widget.txt", "new");
   await f.write(workspace, "widget-fix.txt", "Before CI correction\n");
@@ -401,7 +401,7 @@ test("targeted Task-Guided finish accepts uppercase progress and binds only newl
   const result = { action: "accept-result", head: reviewedAncestor, independentZeroWaiver: true,
     gateReference: ancestor.captured.value.wrapperSha256, approvedTaskGates: [gateArgv], acceptedTaskIds };
 
-  const completed = partial.replace("[ ] 1.1", "[X] 1.1");
+  const completed = partial.replace("[ ] 1.1", "[x] 1.1");
   await f.write(workspace, tasks, completed);
   const acceptanceChild = f.commit(workspace, "Accept remaining native task");
   const child = await capture(acceptanceChild, "acceptance");
@@ -468,7 +468,7 @@ test("targeted Task-Guided finish accepts uppercase progress and binds only newl
     /matching accepted task authority/);
 
   git("switch", "--detach", reviewedAncestor);
-  await f.write(workspace, tasks, completed.replace("[x] 1.2", "[X] 1.2"));
+  await f.write(workspace, tasks, completed.replace("[X] 1.2", "[x] 1.2"));
   const recased = f.commit(workspace, "Recase previously accepted task");
   assert.throws(() => proveTaskCompletion({ ...input, head: recased }, reviewedAncestor, acceptedTaskIds), /unchecked-to-checked/);
   git("switch", "--detach", reviewedAncestor);
