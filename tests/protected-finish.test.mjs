@@ -7,9 +7,9 @@ import { fixtureTest as test } from "./test-shards.mjs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
-import { planning, verifyArchive } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { committedPostimages, planning, prFixRange, verifyArchive } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { createRepresentation, sha256, stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
-import { protectedFinish, skillSyncDecision } from "../skills/software-development/openspec-delivery/scripts/protected-finish.mjs";
+import { protectedFinish, replayFinishReviewProvenance, skillSyncDecision } from "../skills/software-development/openspec-delivery/scripts/protected-finish.mjs";
 
 const next = fileURLToPath(new URL("../skills/software-development/openspec-next/scripts/next.mjs", import.meta.url));
 const run = promisify(execFile);
@@ -17,7 +17,9 @@ const git = (cwd, ...argv) => execFileSync("git", argv, { cwd, encoding: "utf8",
 const verified = (reference, fields = {}) => ({ verified: true, reference, ...fields });
 const iso = (time) => new Date(time).toISOString();
 
-function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false) {
+import { finishPrFixReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
+
+function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "protected-finish-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, "repo");
@@ -51,7 +53,8 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   const changeDir = path.join(workspace, active);
   mkdirSync(path.join(changeDir, "specs", "fixture"), { recursive: true });
   writeFileSync(path.join(changeDir, ".openspec.yaml"), "schema: spec-driven\n");
-  writeFileSync(path.join(changeDir, "specs", "fixture", "spec.md"), "# Delta\n");
+  const requirement = "### Requirement: Synthetic behavior\n\nThe fixture SHALL pass.\n\n#### Scenario: Review\n- **WHEN** reviewed\n- **THEN** it passes\n";
+  writeFileSync(path.join(changeDir, "specs", "fixture", "spec.md"), targeted ? "## ADDED Requirements\n\n" + requirement : "# Delta\n");
   writeFileSync(path.join(changeDir, "proposal.md"), "---\ngithub_issue: https://github.com/example/sample/issues/9\n---\n# Proposal\n");
   writeFileSync(path.join(changeDir, "design.md"), "# Design\n");
   const tasks = path.join(changeDir, "tasks.md");
@@ -61,12 +64,22 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   const plan = git(workspace, "rev-parse", "HEAD");
   if (taskChild) {
     writeFileSync(path.join(workspace, "accepted.txt"), "synthetic implementation\n");
+    if (targeted) {
+      const spec = path.join(workspace, "openspec/specs/fixture");
+      mkdirSync(spec, { recursive: true });
+      writeFileSync(path.join(spec, "spec.md"), "---\nmetadata_version: 1\nartifact: spec\ncapability: fixture\n---\n\n" + requirement);
+    }
     git(workspace, "add", ".");
     git(workspace, "commit", "-m", "reviewed source");
   }
   const reviewedParent = git(workspace, "rev-parse", "HEAD");
   writeFileSync(tasks, "## 1. Test\n\n- [x] 1.1 Prove behavior\n");
   git(workspace, "commit", "-am", "candidate");
+  const acceptanceChild = git(workspace, "rev-parse", "HEAD");
+  if (targeted) {
+    writeFileSync(path.join(workspace, "accepted.txt"), "synthetic security fix\n");
+    git(workspace, "commit", "-am", "fix review finding");
+  }
   const head = git(workspace, "rev-parse", "HEAD");
   const repository = "example/sample";
   const url = "https://github.com/" + repository + "/pull/";
@@ -103,23 +116,28 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   const hostConfiguration = proofLevel ? save("host", { schemaVersion: 3, reviewer: { client: "grok", model: "fixture" },
     maxBudgetUsd: 1, proofLevel }) :
     localHarness === undefined ? undefined : save("host", { schemaVersion: 1, localHarness });
-  const makeReview = (target, baseRevision, gateSha, label, finishReference) => {
+  const makeReview = (target, baseRevision, gateSha, label, finishReference, special) => {
     const session = label + "-reviewer";
     const reference = sha256(label + "-report");
     const coverage = proofLevel === "receipt-only" ? "receipt-only" : "whole-file";
     const proof = { proofLevel, coverage, reviewedHead: target, reviewedPlan: plan, reviewedPlanDigest: identity.planDigest,
       statusSha256: sha256(label + "-sealed"), reference, session, zeroWaiver: true };
     const id = { candidate: target, change, workspace: path.join(root, label + "-review-checkout"),
-      inputs: planning(repo, plan, change, true).inputs, task: "1.1" };
+      inputs: planning(repo, plan, change, true).inputs, group: "1", task: "1.1", action: "1.1",
+      implementerSession: label + "-implementer" };
     const replay = { phase: "complete", transport: "direct-cli", coverage, proofLevel, proofComplete: true, reviewProof: proof,
       reviewTransport: "direct-cli", reviewCoverage: coverage, reviewConfigurationSha256: hostConfiguration.sha256,
-      reviewSnapshot: { target, base: baseRevision, plan, planDigest: identity.planDigest },
+      reviewSnapshot: { target, base: baseRevision, plan, planDigest: identity.planDigest, ...(special ? { prFix: special.scope } : {}) },
+      sessions: [session], ...(special ? { reviewAttachments: special.attachments } : {}),
       reviewPolicyBinding: { parent: base, target: base, finishReference },
-      request: { identity: id, acceptance: [`gate-run:${gateSha}`] },
+      request: { identity: id, acceptance: [`gate-run:${gateSha}`], scope: ["accepted.txt"],
+        authority: { approvalReference: "approved-plan", executionReference: "local-grant", authorSession: "author",
+          orchestrator: "orchestrator", writer: "orchestrator" } },
       result: { identity: id, runtime: { session, readOnly: true }, report: { sha256: reference }, status: "completed",
         verdict: "no_findings", nativeVerdict: "Verdict: No findings", findings: [], coverageLimitations: [] } };
     const ref = save(label + "-review-replay", replay);
-    return { proof, session, reference, handover: { kind: "review-candidate", requestFileSha256: ref.sha256, expectFileSha256: ref.sha256,
+    return { proof, session, reference, handover: { kind: "review-candidate", verifier: "fixture-review-verifier",
+      verifierSha256: sha256("fixture-review-verifier"), requestFileSha256: ref.sha256, expectFileSha256: ref.sha256,
       request: ref.file, expect: ref.file, output: ref.file, exportDirectory: ref.file } };
   };
   const verifyHandover = async (handover) => {
@@ -130,11 +148,35 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   const implementationGate = gate(head, "implementation-gate");
   const parentGate = taskChild ? gate(reviewedParent, "reviewed-parent-gate") : implementationGate;
   const opened = proofLevel && makeReview(taskChild ? reviewedParent : head, plan, parentGate.wrapperSha256, "implementation");
+  const lineage = !targeted ? null : (() => {
+    const range = prFixRange(repo, reviewedParent, head, acceptanceChild);
+    const sourceRef = (revision) => save("original-checks", representation("github-check-runs", url + "1", revision,
+      { pullRequest: url + "1", head: revision, checks: [{ id: "fixture-check", head: revision, conclusion: "failure" }] }));
+    const source = sourceRef(acceptanceChild);
+    const impacted = ["AGENTS.md"];
+    const declaration = save("declaration", { schemaVersion: 2, change, plan, planDigest: identity.planDigest, range,
+      sourceSha256: source.sha256, pullRequest: url + "1", impacted,
+      postimages: committedPostimages(repo, head, [...range.files, ...impacted]),
+      findings: [{ id: "fixture-check", kind: "ci", reason: "The synthetic check failed", disposition: "fixed", files: range.files }] });
+    const special = { scope: { declaration: "fix.json", source: "source.json", impacted,
+      acceptance: { reviewedParent, acceptanceChild, taskIds: ["1.1"] } },
+      attachments: { "fix.json": declaration.sha256, "source.json": source.sha256 } };
+    const delta = makeReview(head, acceptanceChild, implementationGate.wrapperSha256, "delta", undefined, special);
+    const acceptanceGate = gate(acceptanceChild, "acceptance-gate");
+    const bundle = { schemaVersion: 2, workspace, reviewedAncestor: reviewedParent, acceptanceChild, acceptedTaskIds: ["1.1"],
+      ancestorGate: parentGate.ref, acceptanceGate: acceptanceGate.ref, finalGate: implementationGate.ref,
+      ancestorReview: opened.handover, deltaReview: delta.handover, declaration, source };
+    const gateAuthority = { schemaVersion: 1, kind: "task-guided-pr-fix-gates", change, plan, planDigest: identity.planDigest,
+      policyTarget: base, policyRevision: base, workspace, reviewedAncestor: reviewedParent,
+      ancestorGate: parentGate.wrapperSha256, gates: [["npm", "test"]] };
+    return { bundle, ref: save("fix-lineage", bundle), gateAuthority, parentGate, acceptanceGate, implementationGate, sourceRef };
+  })();
   const anchor = save("anchor", bound("ready", { kind: "finish-readiness-readback", ready: true, keepWorktree: false,
     implementationReview: opened ? verified(opened.reference, { session: opened.session,
       head: opened.proof.reviewedHead, reviewProof: opened.proof }) :
       verified("review-1", { session: "implementation-reviewer", head }),
-    ...(opened ? taskChild ? { taskCompletion: { reviewedParent, acceptanceChild: head, taskIds: ["1.1"],
+    ...(lineage ? { prFixLineage: lineage.ref, gateAuthority: lineage.gateAuthority } :
+      opened ? taskChild ? { taskCompletion: { reviewedParent, acceptanceChild: head, taskIds: ["1.1"],
       acceptedTaskIds: ["1.1"], reviewedGate: parentGate.ref, reviewedGateReference: parentGate.wrapperSha256,
       handover: opened.handover } } : { implementationHandover: opened.handover } : {}),
     ...(hostConfiguration ? { hostConfigurationSha256: hostConfiguration.sha256 } : {}),
@@ -175,14 +217,16 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
       identity, records, grant: save("grant", { ...grant, ...grantChanges }), anchor, prs, closureHead,
       keepWorktree: grantChanges?.keepWorktree ?? grant.keepWorktree, deadline: grantChanges?.deadline ?? grant.deadline,
       observedAt: iso(now - 10_000), ...phase }));
-    const finishRemote = save("remote", bound("remote", remote));
+    const finishRemote = save("remote", bound("remote", {
+      ...(lineage ? { checkpointSha256: finishCheckpoint.sha256 } : {}), ...remote,
+    }));
     const finishReply = save("reply", bound("continue", { kind: "finish-reply", reply: "continue",
       checkpointSha256: finishCheckpoint.sha256, pullRequest: reply, observedAt: iso(now - 500) }));
     return { repo, change, head, finishCheckpoint, finishRemote, finishReply, skillSync, hostConfiguration };
   }
   const call = (verb, args) => deliveryCommand(verb === "inspect" ? "status" : verb, request(args));
   return { root, repo, workspace, records, change, active, head, identity, request, call, pr, gate, save, bound, url, issue, now, hostConfiguration,
-    opened, makeReview, verifyHandover, reviewedParent };
+    opened, makeReview, verifyHandover, reviewedParent, acceptanceChild, lineage };
 }
 
 test("protected publication reserves the paid PR trigger after both event inventories pass", async (t) => {
@@ -649,4 +693,68 @@ test("post-release sync is advisory and strictly matches profile, installer scop
   const scan = { ...result, selection: hermes, authorityReference: "hub-grant", scanner: "blocked" };
   assert.equal(assess({ ...hermes, authority: hubAuthority, observation: f.save("blocked-scan", scan) }, hub).reason, "SYNC_VERIFICATION_BLOCKED");
   assert.equal(readFileSync(scratchSkill, "utf8"), "prior complete fixture package");
+});
+
+test("protected finish and receipt provenance verify the checkbox child before one targeted delta", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", true, true);
+  const { bundle, ref, gateAuthority, parentGate, sourceRef } = f.lineage;
+  const { plan, planDigest, policyRevision, targetRevision, mode } = f.identity;
+  const input = { repo: f.workspace, change: f.change, head: f.head, base: policyRevision, plan, mode,
+    target: targetRevision, "expect-plan": planDigest };
+  const result = { action: "accept-result", head: f.reviewedParent, independentZeroWaiver: true,
+    gateReference: parentGate.wrapperSha256, acceptedTaskIds: ["1.1"], approvedTaskGates: gateAuthority.gates };
+  const options = { reviewReference: f.opened.reference, hostConfigurationSha256: f.hostConfiguration.sha256 };
+  const check = (lineage, accepted = result) => finishPrFixReadiness(input, accepted, lineage, f.verifyHandover, options);
+  const readiness = await check(ref);
+  assert.equal(readiness.ready, true, JSON.stringify(readiness));
+  assert.deepEqual(readiness.prFixLineage.revisions, [f.acceptanceChild, f.head]);
+  assert.equal(readiness.prFixLineage.acceptanceGate, f.lineage.acceptanceGate.wrapperSha256);
+  assert.equal(readiness.prFixLineage.finalGate, f.lineage.implementationGate.wrapperSha256);
+  assert.equal((await check(ref, { ...result, acceptedTaskIds: ["1.2"] })).predicate, "FULL_EXACT_HEAD_REVIEW_REQUIRED");
+  const swapped = f.save("swapped-gate", { ...bundle, acceptanceGate: bundle.finalGate });
+  assert.match((await check(swapped)).issue, /gate|identity/i);
+  const wrongSource = f.save("wrong-source", { ...bundle, source: sourceRef(f.reviewedParent) });
+  assert.match((await check(wrongSource)).issue, /original check evidence/);
+
+  const remote = { implementation: f.pr("1", f.head, "MERGED", f.head),
+    integrated: f.bound("integrated", { head: f.head, mergeCommit: f.head, gate: f.gate(f.head, "verified-integrated").ref }),
+    closure: f.bound("absent", { state: "ABSENT", complete: true, target: "main", url: null }) };
+  const finish = f.request({ remote });
+  const protectedResult = await protectedFinish(finish, null, f.now, f.verifyHandover);
+  assert.equal(protectedResult.action, "prepare-closure", JSON.stringify(protectedResult));
+  assert.deepEqual(protectedResult.prFixLineage, readiness.prFixLineage);
+  const replay = await replayFinishReviewProvenance({ ...input, repo: f.repo }, { ...finish,
+    prFixLineage: ref, verifyHandover: f.verifyHandover, issue: f.issue, pullRequest: f.url + "1",
+    integrated: f.head, verified: f.head, archiveHead: f.head });
+  assert.deepEqual(replay.prFix.proof, readiness.prFixLineage);
+  assert.equal(replay.reviewProof.reviewedHead, f.reviewedParent);
+
+  const archive = "openspec/changes/archive/2026-11-25-sample";
+  const receiptPath = archive + "/evidence/receipt.json";
+  const archived = path.join(f.root, "targeted-archive");
+  git(f.repo, "worktree", "add", "-b", "closure/targeted", archived, f.head);
+  mkdirSync(path.join(archived, "openspec/changes/archive"));
+  git(archived, "mv", f.active, archive);
+  const gateRows = (commit) => [{ argv: ["npm", "test"], command: "npm test", commit, exitCode: 0, evidence: "synthetic gate" }];
+  const receipt = f.save("targeted-receipt", { schemaVersion: 1, change: f.change, issueUrl: f.issue, head: f.head,
+    plan, planDigest, base: policyRevision, integrated: f.head, verified: f.head, integrationReference: f.url + "1",
+    reviewProof: replay.reviewProof, prFixLineage: readiness.prFixLineage, gates: gateRows(f.head),
+    review: { schemaVersion: 1, change: f.change, issueUrl: f.issue, head: f.reviewedParent, planDigest, verdict: "pass",
+      findings: [], reviewer: f.opened.session, reference: f.opened.reference, gates: gateRows(f.reviewedParent) } });
+  mkdirSync(path.join(archived, archive, "evidence"));
+  writeFileSync(path.join(archived, receiptPath), readFileSync(receipt.file));
+  git(archived, "add", ".");
+  git(archived, "commit", "-m", "Archive targeted receipt");
+  const archivedProof = await verifyArchive({ ...finish, repo: f.repo, head: git(archived, "rev-parse", "HEAD"), archive,
+    verified: f.head, receiptSha256: receipt.sha256, receiptFile: receipt.file, committedReceiptPath: receiptPath,
+    issue: f.issue, policyTarget: policyRevision, integrationReference: f.url + "1", prFixLineage: ref, verifyHandover: f.verifyHandover });
+  assert.deepEqual(archivedProof.prFixLineage, readiness.prFixLineage);
+
+  const changedTasks = path.join(f.workspace, f.active, "tasks.md");
+  writeFileSync(changedTasks, readFileSync(changedTasks, "utf8").replace("[x]", "[X]"));
+  git(f.workspace, "commit", "-am", "Change an accepted task postimage");
+  const substituted = git(f.workspace, "rev-parse", "HEAD");
+  const altered = f.request({ remote: { ...remote, implementation: f.pr("1", f.head, "MERGED", substituted),
+    integrated: f.bound("substituted", { head: substituted, mergeCommit: substituted, gate: f.gate(substituted, "substituted-integrated").ref }) } });
+  await assert.rejects(protectedFinish(altered, null, f.now, f.verifyHandover), /changed a reviewed PR-fix postimage/);
 });

@@ -39,7 +39,7 @@ function privateWindowsRoot(root) {
     { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: root }, timeout: 15000 });
 }
 
-export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel } = {}) {
+export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode } = {}) {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "direct-fixture-"));
   t.after(async () => {
     async function unlock(directory) {
@@ -66,7 +66,15 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     TMPDIR: root, TEMP: root, TMP: root, XDG_CONFIG_HOME: file("home"), XDG_DATA_HOME: file("home"),
     XDG_CACHE_HOME: file("home"), XDG_STATE_HOME: file("home") };
   if (client === "agy") env.GEMINI_API_KEY = "fixture-only";
-  if (client === "grok") env.XAI_API_KEY = "fixture-only";
+  if (client === "grok" && authMode !== "native-home") env.XAI_API_KEY = "fixture-only";
+  if (client === "claude" && authMode === "native-home") {
+    env.ANTHROPIC_API_KEY = "fixture-only";
+    env.ANTHROPIC_AUTH_TOKEN = "fixture-only";
+  }
+  if (authMode === "native-home") {
+    await mkdir(file("approved-login"), { mode: 0o700 });
+    await writeFile(file("approved-login/review-login"), "fixture-host-login");
+  }
   if (["claude", "codex", "pi"].includes(client)) await writeFile(file("home/review-login"), "fixture-host-login");
   const git = (...args) => execFileSync(gitPath, ["-c", "core.hooksPath=" + nullDevice, "-c", "core.autocrlf=false",
     "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
@@ -135,7 +143,8 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     authority: { reference: "execution", write: true, validate: true, review: true }, priorLaunches: [] };
   }
   const host = jsonBytes({ schemaVersion: 3, reviewer: { client, model, timeoutMs: 5000, packetConcurrency: concurrency },
-    runTimeoutMs: 120000, maxBudgetUsd: 1, ...(hostProofLevel ? { proofLevel: hostProofLevel } : {}) });
+    runTimeoutMs: 120000, maxBudgetUsd: 1, ...(hostProofLevel ? { proofLevel: hostProofLevel } : {}),
+    ...(authMode ? { authentication: { mode: authMode, ...(authMode === "native-home" ? { home: file("approved-login") } : {}) } } : {}) });
   const expect = { schemaVersion: 2, requestSha256: hash(jsonBytes(request)), exportSha256: null, configurationSha256: hash(host),
     model };
   await writeFile(file("request.json"), jsonBytes(request), { mode: 0o600 });
@@ -154,28 +163,46 @@ const { spawn } = require("node:child_process");
 const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
 const client = ${JSON.stringify(client)};
 const proofLevel = ${JSON.stringify(proofLevel ?? null)};
+const authMode = ${JSON.stringify(authMode ?? null)};
+const behavior = ${JSON.stringify(behavior)};
+const claudeVersion = "2.1.332";
+const metadata = process.argv.includes("--help") || process.argv.includes("--version");
+if (metadata && ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "XAI_API_KEY", "OPENAI_API_KEY"]
+    .some((name) => Object.hasOwn(process.env, name))) process.exit(33);
 if (process.argv.includes("--version")) {
-  fs.writeSync(1, ({ agy: "agy 1.6.0", codex: "codex-cli 0.130.0", grok: "grok-build 0.2.0", pi: "pi 1.5.2" }[client] ?? "2.1.330 (Claude Code)") + "\\n");
+  if (client === "claude" && process.argv.includes("--max-turns") && arg("--max-turns") !== "1") {
+    if (behavior === "hidden-turns" || behavior === "missing-dollar-cap") {
+      fs.writeSync(2, "error: option '--max-turns <turns>' argument '" + arg("--max-turns") + "' is invalid. Expected an integer.\\n");
+      process.exit(1);
+    }
+    if (behavior === "unrelated-parser-error") {
+      fs.writeSync(2, "error: option '--other <turns>' argument 'SYNTHETIC_NONINTEGER' is invalid.\\n");
+      process.exit(1);
+    }
+  }
+  fs.writeSync(1, ({ agy: "agy 1.6.0", codex: "codex-cli 0.130.0", grok: "grok-build 0.2.0", pi: "pi 1.5.2" }[client] ?? claudeVersion + " (Claude Code)") + "\\n");
   process.exit(0);
 }
 if (process.argv.includes("--help")) {
   fs.writeSync(1, ({ agy: "--settings --input-format --output-format --disable-slash-commands --effort\\n",
      codex: "--sandbox --json --ephemeral --ignore-user-config --ignore-rules\\n",
-     grok: "--single --session-id --tools --allow --no-subagents --disable-web-search\\n",
+     grok: "--single --prompt-file --session-id --tools --allow --no-subagents --disable-web-search\\n",
      pi: "--mode --no-session --session-id --no-tools --no-mcp\\n" }[client]) ??
-    "--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools --effort --max-budget-usd --max-turns\\n");
+    "--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools --effort" +
+    (behavior === "missing-dollar-cap" ? "" : " --max-budget-usd") +
+    (["hidden-turns", "ignored-turns", "unrelated-parser-error", "missing-dollar-cap"].includes(behavior) ? "" : " --max-turns") + "\\n");
   process.exit(0);
 }
 const sid = arg("--session-id");
 const model = arg("--model");
 const cwd = process.cwd();
 const raw = fs.readFileSync(0, "utf8");
-const prompt = client === "agy" ? JSON.parse(raw).message.content : client === "grok" ? process.argv.at(-1) : raw;
+const prompt = client === "agy" ? JSON.parse(raw).message.content :
+  client === "grok" ? proofLevel === "receipt-only" ? fs.readFileSync(arg("--prompt-file"), "utf8") : process.argv.at(-1) : raw;
 const begin = prompt.lastIndexOf("BEGIN_REVIEW_RECEIPT");
 const end = prompt.indexOf("END_REVIEW_RECEIPT", begin) + "END_REVIEW_RECEIPT".length;
 let frame = prompt.slice(begin, end);
 const files = prompt.split("\\n").filter((line) => /^(?:target|base|plan|diff|context)\\//.test(line) || line === "review-context.json");
-const behavior = ${JSON.stringify(behavior)};
 if (behavior === "preamble") frame = "Extra prose\\n" + frame;
 if (behavior === "epilogue") frame += "\\nExtra prose";
 if (behavior === "limitation") {
@@ -185,9 +212,19 @@ if (behavior === "limitation") {
   rows[3] = JSON.stringify(data);
   frame = rows.join("\\n");
 }
-if (["claude", "codex", "pi"].includes(client) &&
-    fs.readFileSync(path.join(process.env.HOME, "review-login"), "utf8") !== "fixture-host-login") process.exit(32);
-if (client === "grok") { fs.writeSync(1, frame); process.exit(0); }
+if (["claude", "codex", "pi"].includes(client)) {
+  if (fs.readFileSync(path.join(process.env.HOME, "review-login"), "utf8") !== "fixture-host-login") process.exit(32);
+  if (authMode === "native-home" && (process.env.HOME !== ${JSON.stringify(file("approved-login"))} ||
+      Object.hasOwn(process.env, "ANTHROPIC_API_KEY") || Object.hasOwn(process.env, "ANTHROPIC_AUTH_TOKEN"))) process.exit(34);
+}
+if (client === "grok") {
+  if (authMode === "native-home") {
+    if (process.env.GROK_HOME !== ${JSON.stringify(file("approved-login"))} || Object.hasOwn(process.env, "XAI_API_KEY") ||
+        fs.readFileSync(path.join(process.env.GROK_HOME, "review-login"), "utf8") !== "fixture-host-login") process.exit(35);
+  } else if (!process.env.XAI_API_KEY || process.env.GROK_HOME !== path.join(path.dirname(cwd), "home", ".grok")) process.exit(36);
+  fs.writeSync(1, frame);
+  process.exit(0);
+}
 if (client === "codex" || client === "pi") {
   const id = require("node:crypto").randomUUID();
   const events = client === "codex" ? [{ type: "thread.started", thread_id: id },
@@ -213,6 +250,8 @@ if (behavior === "rate-limited") {
   fs.writeSync(2, "429 upstream refused synthetic-secret-and-body\\n");
   process.exit(23);
 }
+if (behavior === "hidden-turns" && files.includes("target/smoke.txt") &&
+    (arg("--max-turns") !== "128" || arg("--max-budget-usd") !== "0.01")) process.exit(37);
 if (behavior === "wrong-second-sha" && prompt.includes("Packet: 2 of")) frame = frame.replace(${JSON.stringify(target)}, "f".repeat(40));
 if (behavior === "bare") frame = frame.split("\\n").filter((line) => !/^(?:BEGIN|END)_REVIEW_RECEIPT$/.test(line)).join("\\n");
 if (behavior === "checkout") fs.writeFileSync(${JSON.stringify(path.join(workspace, "untracked.txt"))}, "changed bytes!\\n");
@@ -223,7 +262,7 @@ if (behavior === "descendant" && process.platform !== "win32") {
   child.unref();
 }
 const emit = (event) => console.log(JSON.stringify({ session_id: sid, ...event }));
-emit({ type: "system", subtype: "init", model, cwd, permissionMode: "dontAsk", claude_code_version: "2.1.330",
+emit({ type: "system", subtype: "init", model, cwd, permissionMode: "dontAsk", claude_code_version: claudeVersion,
   tools: ["Read"], mcp_servers: [], skills: [], slash_commands: [], plugins: [] });
 for (const [n, file] of (proofLevel === "receipt-only" ? [] : files).entries()) {
   const file_path = path.join(cwd, file);
@@ -255,6 +294,6 @@ emit({ type: "result", subtype: "success", is_error: false, permission_denials: 
   const flags = ["--request", file("request.json"), "--expect", file("expect.json"), "--export", file("export")];
   const hostFlags = ["--host-config", file("host.json")];
   const evidenceFlags = ["--output", output];
-  return { root, file, env, workspace, expect, flags, hostFlags, evidenceFlags, output, gitDirs, request, changedFiles,
+  return { root, file, env, git, workspace, expect, flags, hostFlags, evidenceFlags, output, gitDirs, request, changedFiles,
     admissionFlags: ["--admission", file("admission.json")] };
 }

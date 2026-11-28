@@ -285,8 +285,8 @@ offline assertions in [evidence-retention.md](evidence-retention.md).
 
 For Task-Guided PR-fix readiness, the accepted result carries
 `approvedTaskGates` from the verified frozen group decision. Lineage
-verification checks those exact ordered argv against both the accepted
-ancestor and final-head captures. A wrapper digest identifies a capture.
+verification checks those exact ordered argv against the accepted ancestor,
+final head and the acceptance child where applicable. A wrapper digest identifies a capture.
 The frozen group decision supplies the gate authority that readiness seals
 for [protected finish and receipt replay](protected-finish.md).
 
@@ -297,3 +297,14 @@ prospective rules. The `run-harness` command is the explicit local adapter
 invocation. Use the retained result on the applicable review and finish
 inputs. Read-only status and finish readiness verify observations without
 launching a harness or reviewer.
+
+
+For a targeted fix after task acceptance, supply schema 2 `prFixLineage` with
+`reviewedAncestor`, `acceptanceChild`, `acceptedTaskIds`, and exact
+`ancestorGate`, `acceptanceGate` and `finalGate` captures. The source is
+the original check-run readback at the child. Use `pr-fix-range` with
+`reviewedAncestor`, `acceptanceChild` and the fix `head` to prepare the
+range and committed postimages. The fix must modify one to three approved
+regular files without topology or mode changes. Retain both sealed review
+handoffs. The targeted packet proves the whole eligible fix, with a separate
+full candidate review required if any evidence is incomplete or oversized.

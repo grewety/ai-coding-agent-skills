@@ -71,7 +71,7 @@ internal static class ReviewFixture
             if (client == "kilo")
                 Console.WriteLine("kilo 2.1.0");
             else
-                Console.WriteLine(client == "agy" ? "agy 1.6.0" : "2.1.330 (Claude Code)");
+                Console.WriteLine(client == "agy" ? "agy 1.6.0" : "2.1.332 (Claude Code)");
             return 0;
         }
 

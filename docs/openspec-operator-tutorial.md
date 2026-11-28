@@ -265,8 +265,9 @@ The one-file compatibility probe has its own authority and evidence contract.
 See [Direct-CLI independent review](claude-reviewer.md).
 
 Pin the external schema 3 `host.json` and the offline runtime readback.
-The reviewer uses normal host authentication and a fresh disposable packet
-workspace. Confirm the exact phase grant and reserve the complete cost before
+The reviewer uses its qualified host authentication and a fresh disposable
+packet workspace. Set the approved native home in the external host pin when
+using Claude OAuth or Grok native login. Confirm the exact phase grant and reserve the complete cost before
 provider contact. These settings show a serial launch with a 300000 ms timeout.
 
 ```json

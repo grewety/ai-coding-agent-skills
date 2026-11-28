@@ -832,14 +832,15 @@ Supervisor handoff and evidence-bound Markdown wiki maintenance. It adds no
 OpenSpec workflow or orchestration prerequisite. Tasks and delivery evidence
 stay with native OpenSpec.
 
-The integrated plan parent governs Direct-CLI review proof. Whole-file read is
-the default. Explicit receipt-only selection carries the exact review identity
-and sealed proof through finish and archive replay. See
+The integrated plan parent governs Direct-CLI review proof. This repository
+adopts receipt-only for future plans based on the adopting integrated parent.
+Whole-file read remains the default on parents without a proof marker. Sealed
+proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.13.0 and `openspec-next` 0.9.0 in
-`openspec-development` 1.13.0, and core skill 0.27.1 in
-`autonomous-orchestration` 1.17.1. The `delivery-operations` bundle and both of
+Current source versions are delivery 1.14.0 and `openspec-next` 0.9.0 in
+`openspec-development` 1.14.0, and core skill 0.28.0 in
+`autonomous-orchestration` 1.18.0. The `delivery-operations` bundle and both of
 its skills are 1.0.1.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account

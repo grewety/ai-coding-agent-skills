@@ -375,14 +375,20 @@ export function changedFiles(repo, before, after) {
 }
 
 // The review reads every edge patch, including changes invisible in the final net diff.
-export function prFixRange(repo, reviewedAncestor, head) {
+export function prFixRange(repo, reviewedAncestor, head, acceptanceChild) {
   repository(repo);
   commit(repo, reviewedAncestor);
   commit(repo, head);
   ancestor(repo, reviewedAncestor, head);
-  const revisions = git(repo, "rev-list", "--reverse", "--max-count=17", `${reviewedAncestor}..${head}`).trim().split(/\s+/);
+  const fixBase = acceptanceChild ?? reviewedAncestor;
+  if (acceptanceChild !== undefined) {
+    commit(repo, acceptanceChild);
+    requireThat(samePaths([reviewedAncestor], commitParents(repo, acceptanceChild)) &&
+      samePaths([acceptanceChild], commitParents(repo, head)), "Targeted PR-fix requires exactly the acceptance child and one fix commit");
+  }
+  const revisions = git(repo, "rev-list", "--reverse", "--max-count=17", `${fixBase}..${head}`).trim().split(/\s+/);
   requireThat(revisions.length > 0 && revisions.length <= 16 && revisions.at(-1) === head, "Unbounded or empty PR-fix ancestry");
-  let previous = reviewedAncestor;
+  let previous = fixBase;
   let bytes = 0;
   const edges = revisions.map((revision) => {
     const parents = commitParents(repo, revision);
@@ -397,9 +403,16 @@ export function prFixRange(repo, reviewedAncestor, head) {
     previous = revision;
     return { revision, files, patch };
   });
-  const files = changedFiles(repo, reviewedAncestor, head);
+  const files = changedFiles(repo, fixBase, head);
   requireThat(files.length > 0 && samePaths(files, edges.flatMap((edge) => edge.files)), "PR-fix edges escape the final fix scope");
-  return { reviewedAncestor, head, files, edges };
+  if (acceptanceChild !== undefined) {
+    requireThat(files.length <= 3, "Targeted PR-fix requires one to three modified files");
+    const before = committedPostimages(repo, fixBase, files);
+    const after = committedPostimages(repo, head, files);
+    requireThat(files.every((file) => before[file] && after[file] && before[file].mode === after[file].mode &&
+      before[file].oid !== after[file].oid), "Targeted PR-fix cannot change file mode or topology");
+  }
+  return { reviewedAncestor, ...(acceptanceChild === undefined ? {} : { acceptanceChild }), head, files, edges };
 }
 function samePaths(files, all) {
   return JSON.stringify(files) === JSON.stringify([...new Set(all)].sort());
@@ -663,23 +676,34 @@ async function receipt(o, requireCheckout = true) {
   ancestor(o.repo, snapshot.head, integrated);
   ancestor(o.repo, integrated, verified);
   ancestor(o.repo, verified, target);
+  const policy = commitParents(o.repo, snapshot.plan).length === 1 ?
+    policyContext({ repo: o.repo, change: o.change, plan: snapshot.plan, target: policyTarget }) : null;
+  const replayRequest = { repo: o.repo, change: o.change, head: snapshot.head, base: snapshot.base,
+    plan: snapshot.plan, mode, target: policyTarget, "expect-plan": snapshot.planDigest };
+  const pullRequest = record.value.integrationReference;
+  let replay;
+  if (policy?.proofLevel) {
+    requireThat(o.finishCheckpoint && o.finishRemote, "Receipt is missing independently retained review proof custody");
+    const { replayFinishReviewProvenance } = await import("./protected-finish.mjs");
+    replay = await replayFinishReviewProvenance(replayRequest,
+      { ...o, pullRequest, integrated, verified, archiveHead: target });
+  }
   let fix;
   let gateAuthority;
   if (lineage) {
     const verifier = await import("./pr-fix-lineage.mjs");
-    const request = { repo: o.repo, change: o.change, head: snapshot.head, base: snapshot.base,
-      plan: snapshot.plan, mode, target: policyTarget, "expect-plan": snapshot.planDigest };
-    const pullRequest = record.value.integrationReference;
-    if (mode === "task-guided") {
-      const { replayTaskGuidedFinish } = await import("./protected-finish.mjs");
-      ({ proof: fix, gateAuthority } = await replayTaskGuidedFinish(request, { ...o, pullRequest, integrated, verified }));
+    if (replay?.prFix) {
+      ({ proof: fix, gateAuthority } = replay.prFix);
+    } else if (mode === "task-guided" || lineage.schemaVersion === 2) {
+      const { replayPrFixFinish } = await import("./protected-finish.mjs");
+      ({ proof: fix, gateAuthority } = await replayPrFixFinish(replayRequest, { ...o, pullRequest, integrated, verified }));
     } else {
-      ({ proof: fix } = await verifier.verifyPrFixLineage(request, o.prFixLineage, o.verifyHandover, { pullRequest }));
+      ({ proof: fix } = await verifier.verifyPrFixLineage(replayRequest, o.prFixLineage, o.verifyHandover, { pullRequest }));
     }
     requireThat(stableJson(fix) === stableJson(lineage), "Receipt PR-fix lineage differs from replay");
     requireThat(record.value.review?.reference === fix.ancestorReview.reference &&
       record.value.review?.reviewer === fix.ancestorReview.session, "Receipt review does not identify the independently reviewed ancestor");
-    verifier.verifyPrFixIntegration(request, fix, integrated, verified);
+    verifier.verifyPrFixIntegration(replayRequest, fix, integrated, verified);
   }
   if (completion) {
     const proof = proveTaskCompletion({ repo: o.repo, change: o.change, head: snapshot.head, base: snapshot.base, plan: snapshot.plan,
@@ -689,16 +713,9 @@ async function receipt(o, requireCheckout = true) {
   }
   const reviewedHead = completion?.reviewedParent ?? fix?.reviewedAncestor ?? snapshot.head;
   review(record.value.review, { ...snapshot, head: reviewedHead }, o);
-  const policy = commitParents(o.repo, snapshot.plan).length === 1 ?
-    policyContext({ repo: o.repo, change: o.change, plan: snapshot.plan, target: policyTarget }) : null;
   let reviewProof;
   let closureReviewProof;
-  if (policy?.proofLevel) {
-    requireThat(o.finishCheckpoint && o.finishRemote, "Receipt is missing independently retained review proof custody");
-    const { replayFinishReviewProvenance } = await import("./protected-finish.mjs");
-    const replay = await replayFinishReviewProvenance({ repo: o.repo, change: o.change, head: snapshot.head, base: snapshot.base,
-      plan: snapshot.plan, mode, target: policyTarget, "expect-plan": snapshot.planDigest },
-    { ...o, pullRequest: record.value.integrationReference, integrated, verified, archiveHead: target });
+  if (replay) {
     ({ reviewProof, closureReviewProof } = replay);
     const anchoredCompletion = replay.completion;
     requireThat(Boolean(completion) === Boolean(anchoredCompletion) &&
