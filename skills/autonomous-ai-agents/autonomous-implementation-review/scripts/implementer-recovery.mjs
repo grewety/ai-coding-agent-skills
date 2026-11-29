@@ -1,13 +1,12 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { effectiveRole } from "./implementer-bindings.mjs";
-import { slotPath } from "./implementer-state.mjs";
+import { privateDirectory, readState, slotPath, writeState } from "./implementer-state.mjs";
 import { auditCodexCapture, captureObservation, verifyPostWorker } from "./implementer-observations.mjs";
 import { operationProcess, supervisorState } from "./implementer-supervisor.mjs";
 import { describeFile } from "./review-direct-receipt.mjs";
 import { digest, equal, hash, jsonBytes, need, parseStrictJson } from "./review-inputs.mjs";
 import { publishResult, readClosed, readHandoff, requestBytes } from "./worker-handoff.mjs";
-import { privateDirectory, readState, writeState } from "./implementer-state.mjs";
 
 export function supervisorBinding(launch) {
   return { claimId: launch.claimId, attempt: launch.attempt, nonce: launch.nonce, requestSha256: launch.requestSha256 };

@@ -5,13 +5,13 @@ import { fileURLToPath } from "node:url";
 import { readClosed, createAttempt, requestBytes, safePath } from "./worker-handoff.mjs";
 import { digest, equal, hash, jsonBytes, need, separate, sha } from "./review-inputs.mjs";
 import { bindPair } from "./implementer-bindings.mjs";
-import { acquireClaim, claimPath, defaultRegistry, exclusiveOperation, openRegistry, repositoryIdentity, reserveSlot,
-  retireReservation, serializedOperation, slotPath } from "./implementer-state.mjs";
+import { acquireClaim, claimPath, defaultRegistry, exclusiveOperation, identifier, newDirectory, openRegistry,
+  privateDirectory, readState, repositoryIdentity, reserveSlot, retireReservation, serializedOperation, slotPath,
+  syncDirectory, trustedJson, writeState } from "./implementer-state.mjs";
 import { verifyPostWorker } from "./implementer-observations.mjs";
 import { currentAttempt, handoffFor, supervisorBinding, verifyTimeoutContinuation } from "./implementer-recovery.mjs";
 import { buildCodexLaunch, smokeCheck } from "./implementer-sandbox.mjs";
 import { cancelSupervisor, operationProcess, startSupervisor } from "./implementer-supervisor.mjs";
-import { identifier, newDirectory, privateDirectory, readState, syncDirectory, trustedJson, writeState } from "./implementer-state.mjs";
 import { attemptWindow, checkCheckout, checkoutProtectedPaths, gitState, loadAuthority, maximumBatch, validateInvocation } from "./worker-runtime-policy.mjs";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/, "");
