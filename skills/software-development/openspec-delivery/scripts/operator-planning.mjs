@@ -68,7 +68,9 @@ export async function charterObservation(input, context, proposal, workspace) {
       reviewProof = { proofLevel: replay.proofLevel, coverage: replay.coverage, reviewedPlan: replay.result.native.identity,
         statusSha256: expect.statusSha256, reference: replay.result.native.reference, session: replay.sessions[0],
         zeroWaiver: replay.approach?.action === "freeze-ready" && replay.result.native.findings.length === 0 &&
-          replay.result.native.coverageLimitations.length === 0 };
+          replay.result.native.coverageLimitations.every(({ class: kind }) =>
+            ["declared-deferral", "containment-boundary"].includes(kind)) &&
+          !replay.approach.record.ledger.some(({ scope, status }) => scope === "in-scope" && status === "open") };
     }
   }
   const accepted = core.acceptConvergenceReview({ ...retained, currentInputs: context.inputs });

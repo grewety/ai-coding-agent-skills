@@ -13,7 +13,7 @@ const marketplacePath = path.join(root, ".claude-plugin/marketplace.json");
 
 const expectedBundles = {
   "openspec-development": {
-    version: "1.14.0",
+    version: "1.14.1",
     skills: ["openspec-delivery", "openspec-next", "git-commit-message", "capability-wireframes"],
   },
   "autonomous-orchestration": {
@@ -48,7 +48,7 @@ test("Claude marketplace selects exact canonical packages for three isolated bun
   const packages = await discoverSkillPackages({ root });
   const delivery = packages.find(({ name }) => name === "openspec-delivery");
   assert.ok(delivery);
-  assert.match(await readFile(path.join(delivery.directory, "SKILL.md"), "utf8"), /^version: 1\.14\.0$/m);
+  assert.match(await readFile(path.join(delivery.directory, "SKILL.md"), "utf8"), /^version: 1\.14\.1$/m);
   const next = packages.find(({ name }) => name === "openspec-next");
   assert.ok(next);
   assert.match(await readFile(path.join(next.directory, "SKILL.md"), "utf8"), /^version: 0\.9\.0$/m);
@@ -205,7 +205,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     const guide = await readFile(path.join(root, file), "utf8");
     const reviewerLink = file === "README.md" ? "(docs/claude-reviewer.md)" : "(claude-reviewer.md)";
     assert.ok(guide.includes(reviewerLink), `${file} links to reviewer setup`);
-    assert.ok(guide.includes("1.14.0"), `${file} lists delivery and workflow bundle versions`);
+    assert.ok(guide.includes("1.14.1"), `${file} lists delivery and workflow bundle versions`);
     assert.ok(guide.includes("0.28.1") && guide.includes("1.18.1"), `${file} lists paired orchestration versions`);
   }
   const reviewerGuide = await readFile(path.join(root, "docs/claude-reviewer.md"), "utf8");
