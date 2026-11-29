@@ -146,7 +146,7 @@ test("native freeze requires the observed custom schema artifact closure and exa
   // Exercise charterObservation's proof calculation through the freeze boundary.
   // The independent replay is a sealed synthetic verifier; its framing is covered by review-direct tests.
   for (const level of ["whole-file-read", "receipt-only"]) {
-    for (const scenario of ["declared", "gap", "open", "finding"]) {
+    for (const scenario of ["declared", "compact", "gap", "open", "finding"]) {
       const root = path.join(f.root, `${level}-${scenario}`);
       mkdirSync(root);
       const file = (name, value) => { const p = path.join(root, name); writeFileSync(p, value); return p; };
@@ -156,12 +156,15 @@ test("native freeze requires the observed custom schema artifact closure and exa
       const native = { identity: { change, inputs: ctx.inputs, reviewerSession: "fixture-reviewer" }, reference: "direct-cli:fixture",
         findings: scenario === "finding" ? [{ id: "F1" }] : [], coverageLimitations: limitations };
       const record = { change, goal: "fixture goal", budget: 1, binding: "binding" };
-      const retained = { record, review: native, planningModes: ctx.modes };
+      const correction = { prior: "fixture" };
+      const packet = scenario === "compact" ? { identity: { ...native.identity, correction } } : undefined;
+      if (packet) Object.assign(native.identity, { receiptSchemaVersion: 2, correctionSha256: sha256(`${JSON.stringify(correction)}\n`) });
+      const retained = { record, review: native, packet, planningModes: ctx.modes };
       const ledger = scenario === "open" ? [{ scope: "in-scope", status: "open" }] : [];
       const replay = { phase: "complete", transport: "direct-cli", proofComplete: true, proofLevel: level,
         coverage: level === "receipt-only" ? "receipt-only" : "whole-file", sessions: ["fixture-reviewer"],
         result: { native }, approach: { action: "freeze-ready", record: { ledger } } };
-      const verifier = file("orchestration-core.mjs", `export function acceptConvergenceReview(x) { return { action: "freeze-ready", policy: "charter-v1", reference: x.review.reference, inputs: x.currentInputs }; }`);
+      const verifier = file("orchestration-core.mjs", `export function acceptConvergenceReview(x) { if (x.packet && x.review.identity.correction?.prior !== "fixture") throw new Error("compact identity not expanded"); return { action: "freeze-ready", policy: "charter-v1", reference: x.review.reference, inputs: x.currentInputs }; }`);
       const reviewVerifier = file("review-candidate.mjs", `export async function reviewCommand() { return ${JSON.stringify(replay)}; }`);
       const request = file("request.json", JSON.stringify({ mode: "approach", policy: { parent: ctx.parent, target: ctx.target, planningModes: ctx.modes },
         worker: { identity: { change, inputs: ctx.inputs } }, snapshot: { record } }));
@@ -176,12 +179,19 @@ test("native freeze requires the observed custom schema artifact closure and exa
           requestSha256: digest(request), expectSha256: digest(expect), verifier: reviewVerifier, verifierSha256: digest(reviewVerifier),
           exportDirectory: path.join(root, "export"), output: path.join(root, "output") } } };
       const observed = await charterObservation(charterInput, ctx, { goal: "fixture goal" }, workspace);
+      if (scenario === "compact") {
+        const tampered = JSON.stringify({ ...retained, packet: { identity: { ...packet.identity, correction: { prior: "tampered" } } } });
+        writeFileSync(observation, tampered);
+        await assert.rejects(charterObservation({ ...charterInput, charter: { ...charterInput.charter,
+          observation: { file: observation, sha256: sha256(tampered) } } }, ctx, { goal: "fixture goal" }, workspace),
+        /Compact correction binding differs/);
+      }
       const bytes = JSON.stringify(validation);
       const validationPath = file("validation.json", bytes);
       const result = proposalFreeze({ input: { ...input, validation: { file: validationPath, sha256: sha256(bytes) } },
         context: ctx, workspace, policy: { ...policy, approachPolicy: "charter-v1", requireApproachReview: true }, proposal, charter: observed });
-      assert.equal(observed.reviewProof.zeroWaiver, scenario === "declared", `${level}/${scenario}`);
-      assert.equal(result.action, scenario === "declared" ? "freeze-ready" : "stop", `${level}/${scenario}`);
+      assert.equal(observed.reviewProof.zeroWaiver, ["declared", "compact"].includes(scenario), `${level}/${scenario}`);
+      assert.equal(result.action, ["declared", "compact"].includes(scenario) ? "freeze-ready" : "stop", `${level}/${scenario}`);
     }
   }
   const adverse = { ...reviewProof, zeroWaiver: false };

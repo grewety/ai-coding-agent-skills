@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { readBounded, separate, sha256 } from "./evidence-retention.mjs";
+import { readBounded, separate, sha256, stableJson } from "./evidence-retention.mjs";
 import { need, observed, same, sealedObservation, text } from "./operator-records.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
@@ -73,7 +73,14 @@ export async function charterObservation(input, context, proposal, workspace) {
           !replay.approach.record.ledger.some(({ scope, status }) => scope === "in-scope" && status === "open") };
     }
   }
-  const accepted = core.acceptConvergenceReview({ ...retained, currentInputs: context.inputs });
+  let review = retained.review;
+  if (review?.identity?.receiptSchemaVersion === 2) {
+    need(retained.packet?.identity && !Object.hasOwn(review.identity, "correction") &&
+      review.identity.correctionSha256 === sha256(`${stableJson(retained.packet.identity.correction)}\n`),
+    "Compact correction binding differs");
+    review = { ...review, identity: { ...retained.packet.identity } };
+  }
+  const accepted = core.acceptConvergenceReview({ ...retained, review, currentInputs: context.inputs });
   if (input.proposal.phase !== "correct") return context.lowTouch ?
     { ...accepted, planningModes: context.modes, ...(reviewProof ? { reviewProof } : {}) } : accepted;
   need(accepted.action !== "freeze-ready", "Accepted charter requires no correction");
