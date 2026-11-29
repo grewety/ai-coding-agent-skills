@@ -4,6 +4,7 @@ import path from "node:path";
 import { gitEnvironment } from "./git-environment.mjs";
 import { readBounded, sha256 } from "./evidence-retention.mjs";
 import { validateDirectHost } from "./agent-role-adapters.mjs";
+import { reviewProofLevels } from "./low-touch-policy.mjs";
 
 const directories = ["assets", "examples", "references", "scripts", "templates"];
 const packages = ["skills/software-development/openspec-delivery", "skills/autonomous-ai-agents/autonomous-implementation-review"];
@@ -75,7 +76,18 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     const maxPackets = options?.maxPackets, maxUsd = options?.maxUsd;
     need(manifest.schemaVersion === 1 && Array.isArray(manifest.packets) && manifest.packets.length > 0 &&
       manifest.packets.every((packet) => Array.isArray(packet.paths) && packet.paths.length > 0 && packet.paths.every(relative)), 'Invalid review packet inventory');
-    validateDirectHost(host);
+    const { proofLevel, authentication, ...baseHost } = host ?? {};
+    const config = validateDirectHost(baseHost);
+    need(proofLevel === undefined || reviewProofLevels.includes(proofLevel), 'Unsupported host review proof level');
+    if (authentication !== undefined) {
+      need(authentication !== null && typeof authentication === 'object' && Object.getPrototypeOf(authentication) === Object.prototype,
+        'Unsupported reviewer authentication binding');
+      const { mode, home } = authentication;
+      need((mode === 'native-home' && typeof home === 'string' && path.isAbsolute(home) && Object.keys(authentication).length === 2 ||
+        mode === 'xai-api-key' && home === undefined && Object.keys(authentication).length === 1) &&
+        (config.reviewer.client === 'claude' && mode === 'native-home' || config.reviewer.client === 'grok' && proofLevel === 'receipt-only'),
+      'Unsupported reviewer authentication binding');
+    }
     need(Number.isSafeInteger(maxPackets) && maxPackets > 0 && Number.isFinite(maxUsd) && maxUsd > 0, 'Missing review cost bounds');
     const packetCount = manifest.packets.length, estimatedUsd = packetCount * host.maxBudgetUsd;
     need(packetCount <= maxPackets && estimatedUsd <= maxUsd, `Review estimate exceeds cap: ${packetCount} packets, ${estimatedUsd} USD`);
