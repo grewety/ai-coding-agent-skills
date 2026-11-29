@@ -1,6 +1,6 @@
 import path from "node:path";
 import { lstatSync } from "node:fs";
-import { ancestor, candidate as candidateSnapshot, committedDocument, exactTree, policyContext, proveTaskCompletion, verifyArchive } from "./change-guard.mjs";
+import { ancestor, candidate as candidateSnapshot, committedDocument, exactTree, goalSnapshot, policyContext, proveTaskCompletion, verifyArchive } from "./change-guard.mjs";
 import { retirementInventory } from "./change-workspace.mjs";
 import { evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, sha256, verifyGateRun, verifyRepresentation, scopedPath, separate, verifyChildGatePolicy } from "./evidence-retention.mjs";
@@ -316,7 +316,7 @@ function readFinishRemote({ checkpoint, grant, identity, read }, ref, now, archi
 }
 
 async function verifyGovernedReview({ policy, identity, records, readback, handover, head, base, gate, host, verifyHandover,
-  finishReference }) {
+  finishReference, requiredAcceptance }) {
   need(verifyHandover && handover?.kind === "review-candidate" && handover.waivers === undefined &&
     digest(handover.requestFileSha256) && digest(handover.expectFileSha256) &&
     ["request", "expect", "output", "exportDirectory"].every((key) => retainedPath(records, { file: handover[key] })),
@@ -337,6 +337,7 @@ async function verifyGovernedReview({ policy, identity, records, readback, hando
     (finishReference === undefined || binding.finishReference === finishReference) &&
     replay.reviewConfigurationSha256 === host && digest(host) &&
     request.acceptance.includes(`gate-run:${gate.reference}`) &&
+    (requiredAcceptance === undefined || request.acceptance.includes(requiredAcceptance)) &&
     (finishReference !== undefined || identity.mode !== "goal-first" ||
       request.acceptance.includes(`goal-contract:${identity.planDigest}`)),
   "Finish review lacks matching proof, zero-waiver evidence or exact retained identity");
@@ -488,6 +489,89 @@ export async function replayFinishReviewProvenance(request, { finishCheckpoint, 
   }
   return { reviewProof, closureReviewProof, completion: anchor.taskCompletion,
     ...(lineage ? { prFix: lineage } : {}) };
+}
+
+// A direct-edit disposition replays independently retained evidence. It does not
+// create or imply a protected-finish checkpoint or grant remote authority.
+export async function replayDirectEditCustody(request, { directEditCustody, directClosure, verifyHandover,
+  issue, pullRequest, integrated, verified, archiveHead, receiptSha256 }) {
+  need(directEditCustody && digest(directEditCustody.sha256) && verifyHandover,
+    "Missing independently pinned direct-edit custody");
+  const custody = sealedObservation(directEditCustody);
+  need(custody.schemaVersion === 1 && custody.kind === "direct-edit-custody" && custody.records && custody.identity &&
+    custody.authority && custody.implementationGate && custody.integratedGate && custody.implementationReview &&
+    custody.handover && custody.mergeReadbacks && digest(custody.hostConfigurationSha256), "Incomplete direct-edit custody");
+  const identity = custody.identity;
+  need(identity.repo === request.repo && identity.change === request.change && identity.plan === request.plan &&
+    identity.planDigest === request["expect-plan"] && identity.mode === request.mode && identity.candidate === request.head &&
+    identity.policyRevision === request.base && identity.targetRevision === request.target && identity.issue === issue &&
+    path.isAbsolute(identity.workspace) && separate(identity.repo, identity.workspace), "Direct-edit identity differs");
+  const records = privateRecords(custody.records, [identity.repo, identity.workspace]);
+  retainedPath(records, directEditCustody);
+  const authority = retainedFile(records, custody.authority);
+  need(authority.schemaVersion === 1 && authority.kind === "direct-edit-authority" && authority.authorized === true &&
+    text(authority.reference) && text(authority.orchestrator) && same(authority.identity, identity) && authority.integrated === integrated &&
+    authority.verified === verified && authority.pullRequest === pullRequest &&
+    authority.hostConfigurationSha256 === custody.hostConfigurationSha256 &&
+    digest(authority.verifierSha256) && authority.verifierSha256 === custody.handover.verifierSha256 &&
+    [identity.repo, identity.workspace, records].every((root) => separate(root, custody.handover.verifier)) &&
+    Array.isArray(authority.closureGates) && authority.closureGates.some((argv) => same(argv, ["npm", "test"])),
+  "Direct-edit authority or exact integration identity differs");
+  ancestor(request.repo, request.head, integrated); ancestor(request.repo, integrated, verified);
+  const policy = policyContext({ repo: request.repo, change: request.change, plan: request.plan, target: request.target });
+  need(policy.proofLevel && ["goal-first", "task-guided"].includes(request.mode), "Unsupported direct-edit policy or mode");
+  const goal = request.mode === "goal-first" ? goalSnapshot(request.repo, request.plan, request.change, request.base) : null;
+  need(goal ? goal.digest === identity.planDigest : policy.planDigest === identity.planDigest,
+    "Direct-edit approved planning identity differs");
+  const approvedGates = goal ? goal.contract.gates : authority.approvedGates;
+  need(Array.isArray(approvedGates) && approvedGates.length > 0 && approvedGates.every((argv) =>
+    Array.isArray(argv) && argv.length > 0 && argv.every(text)), "Missing approved direct-edit gate inventory");
+  const gate = gatePass(custody.implementationGate, records, identity, request.head, approvedGates);
+  need(gate.passed, "Direct-edit candidate gates failed");
+  const integratedGate = gatePass(custody.integratedGate, records, identity, verified, approvedGates);
+  need(integratedGate.passed, "Direct-edit integrated gates failed");
+  async function merged(readbacks, head, merge, url) {
+    need(readbacks && readbacks.pullRequest === url && readbacks.expectedHead === head,
+      "Direct-edit merge readback identity differs");
+    for (const ref of Object.values(readbacks.readbacks ?? {})) retainedPath(records, ref);
+    const checked = await evidenceCommand("assert-closeout", readbacks);
+    need(checked.ok && !checked.pending.includes("PROTECTED_MERGE_PENDING"), "Direct-edit merge readbacks incomplete");
+    const prWrapper = retainedFile(records, readbacks.readbacks.pr);
+    const pr = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(verifyRepresentation(prWrapper)));
+    need(pr.state === "MERGED" && pr.mergeCommit === merge, "Direct-edit merge commit differs");
+    ancestor(request.repo, head, merge);
+  }
+  await merged(custody.mergeReadbacks, request.head, integrated, pullRequest);
+  const reviewProof = await verifyGovernedReview({ policy, identity, records, readback: custody.implementationReview,
+    handover: custody.handover, head: request.head, base: request.plan, gate,
+    host: custody.hostConfigurationSha256, verifyHandover });
+  need(reviewProof.session !== authority.orchestrator && digest(reviewProof.reference), "Direct-edit review is not independent");
+  let closureReviewProof;
+  if (archiveHead) {
+    need(directClosure && digest(directClosure.sha256), "Missing independently pinned direct-edit closure");
+    retainedPath(records, directClosure);
+    const closure = sealedObservation(directClosure);
+    need(digest(receiptSha256) && closure.receiptSha256 === receiptSha256 &&
+      closure.schemaVersion === 1 && closure.kind === "direct-edit-closure" && closure.integrated === verified &&
+      sha(closure.head) && sha(closure.merge) && text(closure.pullRequest) && closure.review?.factual === true &&
+      closure.review.head === closure.head && closure.review.verdict === "pass" &&
+      closure.handover?.verifierSha256 === authority.verifierSha256 &&
+      [identity.repo, identity.workspace, records].every((root) => separate(root, closure.handover.verifier)) &&
+      closure.pullRequest !== pullRequest && closure.pullRequest.replace(/\/pull\/[1-9][0-9]*$/, "") ===
+        pullRequest.replace(/\/pull\/[1-9][0-9]*$/, "") &&
+      Array.isArray(closure.review.findings) && closure.review.findings.length === 0, "Direct-edit closure evidence differs");
+    ancestor(request.repo, verified, closure.head); ancestor(request.repo, closure.merge, archiveHead);
+    await merged(closure.mergeReadbacks, closure.head, closure.merge, closure.pullRequest);
+    const closureGate = gatePass(closure.gate, records, identity, closure.head, authority.closureGates);
+    need(closureGate.passed, "Direct-edit closure gates failed");
+    closureReviewProof = await verifyGovernedReview({ policy, identity, records, readback: closure.review,
+      handover: closure.handover, head: closure.head, base: verified, gate: closureGate,
+      host: custody.hostConfigurationSha256, verifyHandover, requiredAcceptance: `factual-closure:${receiptSha256}` });
+    need(closureReviewProof.session !== reviewProof.session && closureReviewProof.reference !== reviewProof.reference,
+      "Direct-edit closure review is not independent of implementation review");
+  }
+  else need(!directClosure, "Unexpected direct-edit closure evidence");
+  return { reviewProof, closureReviewProof, integratedGateSha256: custody.integratedGate.sha256 };
 }
 
 export async function protectedFinish(input, readiness, now = Date.now(), verifyHandover, triggerCommand) {

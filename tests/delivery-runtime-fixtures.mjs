@@ -7,7 +7,7 @@ import { sha256 } from "../skills/software-development/openspec-delivery/scripts
 import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { roleQualificationBinding } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-bindings.mjs";
-import { claimPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-claims.mjs";
+import { claimPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { observeImplementer, runImplementers, runtimeIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { readState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { privateCheckoutIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";

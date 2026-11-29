@@ -24,7 +24,7 @@ and three plugins. No upstream packages are vendored here.
 Keep companion packages complete when installing or updating: the delivery Git
 helpers import `scripts/git-environment.mjs` and document their allowlist and trusted
 configuration selectors in
-[references/git-environment.md](../skills/software-development/openspec-delivery/references/git-environment.md).
+[references/workspace.md#git-environment](../skills/software-development/openspec-delivery/references/workspace.md#git-environment).
 This adds no upstream skill or runtime dependency. Package installation/validation
 does not establish native Git behavior; missing native macOS/Windows results remain
 hardening completion blockers, and WSL or case simulations do not replace them.
@@ -59,7 +59,7 @@ Keep delivery's `references/delivery-policy.md`, `references/task-authoring.md`
 and `scripts/delivery-policy.mjs`, plus orchestration's `references/portable-core.md`
 and `scripts/orchestration-core.mjs`, plus its required `references/worker-handoff.md`,
 `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
-`scripts/terminal-adapters.mjs` and `references/profile-preparation.md`, in complete copies and generated skill/plugin
+`scripts/terminal-adapters.mjs` and `references/terminal-adapters.md#profile-preparation`, in complete copies and generated skill/plugin
 packages. Handoff support is not disposable worker scratch. Follow the
 [policy protocol](../skills/software-development/openspec-delivery/references/delivery-policy.md)
 for integrated-parent selection and contract-alignment/readiness checks.
@@ -507,9 +507,9 @@ Optional orchestration still needs a qualified terminal adapter and separately
 configured role/model/permission bindings:
 [terminal-adapters.md](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md)
 (`hermes`, `claude-code`, `codex`, `grok-build`), with
-[Herdr](../skills/autonomous-ai-agents/autonomous-implementation-review/references/herdr.md)
+[Herdr](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#herdr)
 serving only as the prequalified same-session human-input fallback and the legacy
-[Claude Code role protocol](../skills/autonomous-ai-agents/autonomous-implementation-review/references/claude-code-roles.md)
+[Claude Code role protocol](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#claude-code-roles)
 retired via `resolveLegacyRouteRequest`. Installing either upstream or companion
 skills does not configure those adapters or authorize execution.
 

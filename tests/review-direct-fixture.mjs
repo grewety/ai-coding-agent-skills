@@ -39,7 +39,7 @@ function privateWindowsRoot(root) {
     { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: root }, timeout: 15000 });
 }
 
-export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false } = {}) {
+export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, compactReceipt = mode === "approach" } = {}) {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "direct-fixture-"));
   t.after(async () => {
     async function unlock(directory) {
@@ -143,6 +143,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
       budget: 2, cumulativeCycles: 0, entries: [], ledger: [] }, correction: null,
     authority: { reference: "execution", write: true, validate: true, review: true }, priorLaunches: [] };
   }
+  if (compactReceipt) request.receiptSchemaVersion = 2;
   const host = jsonBytes({ schemaVersion: 3, reviewer: { client, model, timeoutMs: 5000, packetConcurrency: concurrency },
     runTimeoutMs: 120000, maxBudgetUsd: 1, ...(hostProofLevel ? { proofLevel: hostProofLevel } : {}),
     ...(authMode ? { authentication: { mode: authMode, ...(authMode === "native-home" ? { home: file("approved-login") } : {}) } } : {}) });

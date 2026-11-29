@@ -5,15 +5,15 @@ import { readFile } from "node:fs/promises";
 const read = relative => readFile(new URL(`../skills/${relative}`, import.meta.url), "utf8");
 
 test("transport requires consent before mutation and documents safe lifecycle units", async () => {
-  const s = await read("autonomous-ai-agents/autonomous-implementation-review/references/herdr.md");
-  const watcher = await read("autonomous-ai-agents/autonomous-implementation-review/references/lifecycle-watch.md");
+  const s = await read("autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md");
+  const watcher = await read("autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md");
   assert.match(s, /Before reservation or any mutating pane command/);
   assert.match(s, /timed.out.*cancelled.*unanswered/is);
   assert.match(s, /sole candidate.*exec.*never.*consent/is);
   assert.match(s, /--orchestrator/);
   assert.match(s, /--selection/);
   assert.doesNotMatch(s, /\| python3/);
-  assert.match(s, /lifecycle-watch\.md/);
+  assert.match(s, /terminal-adapters\.md#lifecycle-watch/);
   assert.match(watcher, /herdr_lifecycle_watch\.mjs/);
   assert.match(s, /--inspect/);
   assert.match(s, /resolveLegacyRouteRequest/);

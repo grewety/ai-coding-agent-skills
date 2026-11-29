@@ -6,7 +6,7 @@ import { readClosed, createAttempt, requestBytes, safePath } from "./worker-hand
 import { digest, equal, hash, jsonBytes, need, separate, sha } from "./review-inputs.mjs";
 import { bindPair } from "./implementer-bindings.mjs";
 import { acquireClaim, claimPath, defaultRegistry, exclusiveOperation, openRegistry, repositoryIdentity, reserveSlot,
-  retireReservation, serializedOperation, slotPath } from "./implementer-claims.mjs";
+  retireReservation, serializedOperation, slotPath } from "./implementer-state.mjs";
 import { verifyPostWorker } from "./implementer-observations.mjs";
 import { currentAttempt, handoffFor, supervisorBinding, verifyTimeoutContinuation } from "./implementer-recovery.mjs";
 import { buildCodexLaunch, smokeCheck } from "./implementer-sandbox.mjs";
@@ -19,10 +19,10 @@ const packageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/
 const runtimeSources = [
   "adapter-qualification.mjs", "agent-configuration.mjs", "agent-discovery.mjs", "agent-role-adapters.mjs",
   "agent-role-config.mjs", "agent-setup.mjs", "role-config.mjs", "runtime-version.mjs", "setup.mjs",
-  "bounded-worker.mjs", "bounded-worker.py", "implementer-bindings.mjs", "implementer-claims.mjs",
+  "bounded-worker.mjs", "bounded-worker.py", "implementer-bindings.mjs",
   "implementer-observations.mjs", "implementer-recovery.mjs", "implementer-runtime.mjs", "implementer-sandbox.mjs",
   "implementer-state.mjs", "implementer-supervisor.mjs", "implementer-supervisor.py", "orchestration-core.mjs",
-  "review-admission.mjs", "review-candidate.mjs", "review-inputs.mjs",
+  "review-candidate.mjs", "review-inputs.mjs",
   "review-runtime.mjs",
   "harness-result.mjs", "low-touch-policy.mjs", "planning-inventory.mjs", "review-preflight.mjs",
   "review-spend.mjs",

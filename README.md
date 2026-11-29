@@ -75,7 +75,7 @@ original policy and approval.
 
 The optional [exclusive worker runtime](docs/worker-runtime.md) uses the separate orchestration package. Verify independent native implementer qualification and the exact Direct-CLI reviewer binding.
 
-The delivery Git helpers share an explicit [child environment contract](skills/software-development/openspec-delivery/references/git-environment.md):
+The delivery Git helpers share an explicit [child environment contract](skills/software-development/openspec-delivery/references/workspace.md#git-environment):
 only allowlisted runtime/configuration values reach Git, with global/system selectors
 preserved and topology overrides refused. Configuration remains trusted, not sandboxed.
 Copy complete packages, including the shared constructor; Node 22+ and Git remain
@@ -492,7 +492,7 @@ artifact, use only its documented repository-tracked location.
 #### Fresh-session busy-input protection
 
 When the `hermes` terminal adapter is used, Hermes role profiles are prepared
-offline via `references/profile-preparation.md` (`hermes --profile <name> config set display.busy_input_mode queue`
+offline via `references/terminal-adapters.md#profile-preparation` (`hermes --profile <name> config set display.busy_input_mode queue`
 and `verifyHermesProfilePreparation` two-process readbacks) rather than injecting
 live `/new`, `/busy queue`, `/model`, or `/status` commands into a pane. Queue
 mode keeps any later operator message as the next turn instead of redirecting
@@ -812,7 +812,7 @@ For an adopting integrated parent, select the installed Direct-CLI reviewer and 
 Preserve orchestration's complete `references/portable-core.md`,
 `scripts/orchestration-core.mjs`, `references/worker-handoff.md`,
 `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
-`scripts/terminal-adapters.mjs` and `references/profile-preparation.md` in well-known output, skill/plugin ZIPs and native
+`scripts/terminal-adapters.mjs` and `references/terminal-adapters.md#profile-preparation` in well-known output, skill/plugin ZIPs and native
 copies. The artifact publisher/reader is part of the portable core, not optional
 adapter scratch or a qualification result. Keep delivery's `references/delivery-policy.md`,
 `references/task-authoring.md` and `scripts/delivery-policy.mjs` as well.

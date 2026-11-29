@@ -5,7 +5,7 @@ import { lstat, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
-import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-admission.mjs";
+import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
 import { absolute, buildExport, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
   prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { observeDirectRuntime, runDirectPacket } from "./review-runtime.mjs";
@@ -753,6 +753,8 @@ async function directCommand(command, mode, options) {
     await checkPrior(request, expect, prepared);
     return verifyDirect(directory, request, expect, prepared, false, retry, localParent);
   }
+  need(request.mode !== "approach" || request.receiptSchemaVersion === 2,
+    "New approach reviews require compact receipt schema 2");
   const repositoryRoots = reviewRepositoryRoots(workspace);
   need(repositoryRoots.every((root) => separate(exportDirectory, root)), "Export overlaps a Git worktree or common directory");
   const hostFile = options["host-config"];

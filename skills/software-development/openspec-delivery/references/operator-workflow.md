@@ -211,7 +211,7 @@ is unresolved.
 For a project with an already qualified Herdr checkpoint relay, request a
 separate one-rotation grant for the exact checkpoint and predecessor pane.
 Use the existing pane inspection and identity readback in orchestration's
-`references/herdr.md`. Feed sealed checkpoint evidence and the verified Herdr
+`references/terminal-adapters.md#herdr`. Feed sealed checkpoint evidence and the verified Herdr
 `qualification` to `checkpoint-relay` with `checkpointRelay.authority`
 (`kind: "checkpoint-only-rotation"`, `oneRotation: true`, `checkpointSha256`,
 `predecessor`, `qualificationReference`). The qualification names

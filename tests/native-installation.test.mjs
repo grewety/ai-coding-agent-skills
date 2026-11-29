@@ -43,7 +43,7 @@ test("documented recipes copy seven complete packages to all four native user lo
     for (const name of names) {
       assert.deepEqual(await readFile(path.join(destination, name, "SKILL.md")), await readFile(path.join(root, "skills", packages[name], "SKILL.md")));
     }
-    for (const [name, file] of [["autonomous-implementation-review", "references/environment-passthrough.md"], ["autonomous-implementation-review", "references/herdr.md"], ["autonomous-implementation-review", "references/lifecycle-watch.md"], ["autonomous-implementation-review", "scripts/herdr_lifecycle_watch.mjs"], ["openspec-delivery", "scripts/change-guard.mjs"], ["autonomous-implementation-review", "templates/phase-implementer.md"]]) {
+    for (const [name, file] of [["autonomous-implementation-review", "references/terminal-adapters.md"], ["autonomous-implementation-review", "references/terminal-adapters.md"], ["autonomous-implementation-review", "references/terminal-adapters.md"], ["autonomous-implementation-review", "scripts/herdr_lifecycle_watch.mjs"], ["openspec-delivery", "scripts/change-guard.mjs"], ["autonomous-implementation-review", "templates/phase-implementer.md"]]) {
       assert.deepEqual(await readFile(path.join(destination, name, file)), await readFile(path.join(root, "skills", packages[name], file)));
     }
     for (const name of ["release-train-supervisor", "wiki-delivery-sync"]) {
@@ -66,7 +66,7 @@ test("documented recipes copy seven complete packages to all four native user lo
     }
     // Every existing isolated destination must contain the complete representation pair.
     // These are copy-recipe assertions, not client discovery or scanner approval.
-    for (const file of ["scripts/git-environment.mjs", "references/git-environment.md", "references/evidence-retention.md", "scripts/evidence-retention.mjs"]) {
+    for (const file of ["scripts/git-environment.mjs", "references/workspace.md", "references/evidence-retention.md", "scripts/evidence-retention.mjs"]) {
       assert.deepEqual(await readFile(path.join(destination, "openspec-delivery", file)), await readFile(path.join(root, "skills", packages["openspec-delivery"], file)));
     }
   }

@@ -64,7 +64,7 @@ gate, readback and review evidence. [Evidence retention](references/evidence-ret
 
 - Node 22+ and Git for the packaged read-only `scripts/change-guard.mjs` helper.
   Install the complete package: both Git helpers require `scripts/git-environment.mjs`.
-  Read [references/git-environment.md](references/git-environment.md) for the child
+  Read [references/workspace.md#git-environment](references/workspace.md#git-environment) for the child
   allowlist, trusted configuration selectors and native-platform acceptance limits.
 - A separately reviewed OpenSpec CLI/native workflow installation; this package
   does not install it or assert host execution support.
@@ -257,7 +257,7 @@ otherwise.
 2. Read the contributor contract and selected native change artifacts. Confirm
    explicit authority, approved scope, dependencies, risk and gates. Do not invent
    a second task table or a GitHub ticket. The native `tasks.md` is the task authority.
-3. Check recovery first: use `references/recovery.md` for dirty/unowned work,
+3. Check recovery first: use `references/continuation.md#recovery` for dirty/unowned work,
    competing activation, an existing PR, an uncertain API outcome or a prior merge.
    Preserve work; do not start another executor or replay merged implementation.
 4. Automatically prepare/reuse a separate clone/worktree through

@@ -296,9 +296,11 @@ function inventory(value) {
 }
 
 export function validateReviewRequest(request) {
-  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry"]);
+  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry", "receiptSchemaVersion"]);
   need(request.reviewProtocol === undefined || request.reviewProtocol === "incremental-v1" && request.policy,
     "Unsupported or unbound review protocol");
+  need(request.receiptSchemaVersion === undefined || request.receiptSchemaVersion === 2 && request.mode === "approach",
+    "Unsupported receipt schema version");
   if (request.packetRetry !== undefined) {
     const retry = request.packetRetry;
     fields(retry, ["priorDirectory", "priorStatusSha256", "priorRequestPath", "priorRequestSha256", "packets"], "packet retry");
@@ -745,7 +747,8 @@ export async function buildExport(request) {
     }
     if (custom) need(equal(modes, request.policy.planningModes), "Planning worktree file mode drift");
     const { charter, ledger, goal, binding, budget, cumulativeCycles } = request.snapshot.record;
-    common.push(remember("review-context.json", jsonBytes({ charter, ledger, goal, binding, budget, cumulativeCycles })));
+    common.push(remember("review-context.json", jsonBytes({ charter, ledger, goal, binding, budget, cumulativeCycles,
+      ...(request.receiptSchemaVersion === 2 ? { correction: request.snapshot.correction } : {}) })));
     packets = [{ paths: common.sort(), units: [] }];
   }
   for (const entry of request.fileAcceptance ?? []) {

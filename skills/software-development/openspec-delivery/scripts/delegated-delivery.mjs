@@ -19,10 +19,10 @@ const exists = async (file) => {
 
 // This allowlist is local to delivery so verification never loads companion code.
 const runtimeSources = [
-  "bounded-worker.mjs", "bounded-worker.py", "implementer-bindings.mjs", "implementer-claims.mjs",
+  "bounded-worker.mjs", "bounded-worker.py", "implementer-bindings.mjs",
   "implementer-observations.mjs", "implementer-recovery.mjs", "implementer-runtime.mjs", "implementer-sandbox.mjs",
   "implementer-state.mjs", "implementer-supervisor.mjs", "implementer-supervisor.py", "orchestration-core.mjs",
-  "review-admission.mjs", "review-candidate.mjs", "review-inputs.mjs", "review-relay.mjs",
+  "review-candidate.mjs", "review-inputs.mjs", "review-relay.mjs",
   "review-runtime-scratch.mjs", "review-runtime.mjs", "review-sandbox-bridge.mjs",
   "run-implementer.mjs", "terminal-adapters.mjs", "worker-handoff.mjs", "worker-runtime-policy.mjs",
 ];
@@ -80,7 +80,7 @@ export async function readDelegation(input, { context, policy, identity, impleme
   const inventory = verifyRuntimeInventory(selected, scripts);
   const load = (name) => import(pathToFileURL(path.join(scripts, name + ".mjs")).href);
   const [runtime, state, claims, worker, bindings, handover, recovery, observations, encoding, reviewer] = await Promise.all(
-    ["implementer-runtime", "implementer-state", "implementer-claims", "worker-runtime-policy", "implementer-bindings",
+    ["implementer-runtime", "implementer-state", "implementer-state", "worker-runtime-policy", "implementer-bindings",
       "worker-handoff", "implementer-recovery", "implementer-observations", "review-inputs", "review-candidate"].map(load));
   const registry = registryOverride ?? claims.defaultRegistry();
   await handover.safePath(registry, true);

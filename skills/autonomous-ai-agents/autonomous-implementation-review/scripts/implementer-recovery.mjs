@@ -1,10 +1,10 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { effectiveRole } from "./implementer-bindings.mjs";
-import { slotPath } from "./implementer-claims.mjs";
+import { slotPath } from "./implementer-state.mjs";
 import { auditCodexCapture, captureObservation, verifyPostWorker } from "./implementer-observations.mjs";
 import { operationProcess, supervisorState } from "./implementer-supervisor.mjs";
-import { describeFile } from "./review-admission.mjs";
+import { describeFile } from "./review-direct-receipt.mjs";
 import { digest, equal, hash, jsonBytes, need, parseStrictJson } from "./review-inputs.mjs";
 import { publishResult, readClosed, readHandoff, requestBytes } from "./worker-handoff.mjs";
 import { privateDirectory, readState, writeState } from "./implementer-state.mjs";

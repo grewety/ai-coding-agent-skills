@@ -430,6 +430,14 @@ test("native approach readback binds the charter without approving the plan", as
   assert.match(runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags).error ?? "", /identity mismatch/i);
 });
 
+test("compact approach receipt survives sealed export and offline replay", async (t) => {
+  const f = await directFixture(t, "ok", { mode: "approach", compactReceipt: true });
+  await prepareFixture(f);
+  const { verified } = await replayFixture(f, "complete");
+  assert.equal(verified.approach.action, "freeze-ready");
+  assert.equal(verified.approach.record.cumulativeCycles, 0);
+});
+
 test("approach replay preserves declared limitations and blocks gaps or open ledger", async (t) => {
   for (const proofLevel of ["whole-file-read", "receipt-only"]) {
     for (const scenario of ["declared", "gap", "open"]) {

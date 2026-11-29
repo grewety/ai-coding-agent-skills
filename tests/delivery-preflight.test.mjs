@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { deliveryFeasibility } from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
+
+test('local feasibility measures package and script bounds and refuses bad evidence', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'feasibility-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', root]);
+  for (const name of ['skills/software-development/openspec-delivery', 'skills/autonomous-ai-agents/autonomous-implementation-review']) {
+    mkdirSync(path.join(root, name, 'scripts'), { recursive: true });
+    writeFileSync(path.join(root, name, 'SKILL.md'), 'fixture');
+    writeFileSync(path.join(root, name, 'scripts', 'x.mjs'), 'ok');
+  }
+  const source = path.join(root, 'hermes'); mkdirSync(path.join(source, 'tools'), { recursive: true });
+  writeFileSync(path.join(source, 'tools', 'skills_guard.py'), '# fixture');
+  const ref = (name, value) => { const file = path.join(root, name), bytes = Buffer.from(JSON.stringify(value)); writeFileSync(file, bytes); return { file, sha256: createHash('sha256').update(bytes).digest('hex') }; };
+  const manifest = ref('manifest.json', { schemaVersion: 1, packets: [{ paths: ['plan/file.md'] }] });
+  const host = ref('host.json', { schemaVersion: 3, maxBudgetUsd: 2.5 });
+  const env = { ...process.env, HERMES_SOURCE: source, PYTHONPATH: source };
+  const input = { repo: root, feasibility: { manifest, host, maxPackets: 1, maxUsd: 2.5 } };
+  const run = () => deliveryFeasibility(input, { env, probe: () => true });
+  assert.equal(run().ok, true);
+  input.feasibility.maxUsd = 2.49;
+  assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, false);
+  input.feasibility.maxUsd = 2.5;
+  const script = path.join(root, 'skills/software-development/openspec-delivery/scripts/x.mjs');
+  writeFileSync(script, Buffer.alloc(65536));
+  assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
+  writeFileSync(script, Buffer.alloc(65537));
+  assert.equal(run().checks.find((v) => v.id === 'scripts').ok, false);
+  for (let i = 0; i < 48; i++) writeFileSync(path.join(root, 'skills/autonomous-ai-agents/autonomous-implementation-review/scripts', `f${i}`), 'x');
+  assert.equal(run().checks.find((v) => v.id === 'packages').ok, true);
+  writeFileSync(path.join(root, 'skills/autonomous-ai-agents/autonomous-implementation-review/scripts', 'overflow'), 'x');
+  assert.equal(run().checks.find((v) => v.id === 'packages').ok, false);
+  delete env.PYTHONPATH;
+  assert.equal(run().checks.find((v) => v.id === 'hermes').ok, false);
+  writeFileSync(manifest.file, '{}');
+  assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, false);
+});

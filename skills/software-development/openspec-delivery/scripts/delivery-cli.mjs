@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { deliveryFeasibility } from "./delivery-preflight.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ import { cardDisplay, currentCard, narrowRestrictions, observed, recordCard, rec
 import { checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoint } from "./operator-status.mjs";
 import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
-import { protectedFinish, verifyReviewHostHarness } from "./protected-finish.mjs";
+import { protectedFinish, replayDirectEditCustody, verifyReviewHostHarness } from "./protected-finish.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
 
 export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
@@ -633,6 +634,7 @@ export async function deliveryCommand(command, input, options) {
   if (command === "finish-preflight") return deliveryCommand("finish-readiness", input, options);
   switch (command) {
     case "pr-watch": return watchPullRequest(input);
+    case "direct-edit-custody": return replayDirectEditCustody(input.request, { ...input.evidence, verifyHandover });
     case "finish":
     case "reserve-finish-trigger":
     case "settle-finish-trigger":
@@ -706,6 +708,7 @@ export async function deliveryCommand(command, input, options) {
       return { range, postimages: committedPostimages(input.repo, input.head, [...range.files, ...(input.impacted ?? [])].sort()) };
     }
     case "preflight": {
+      if (input.feasibility !== undefined) return deliveryFeasibility(input);
       let policy;
       try {
         if (input.plan) policy = inspectPolicy(input).policy;

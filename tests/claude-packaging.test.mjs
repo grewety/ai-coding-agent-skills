@@ -165,7 +165,6 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const reviewFiles = [
     "references/review-candidate.md",
     "references/run-implementer.md",
-    "references/worker-runtime.md",
     "scripts/implementer-runtime.mjs",
     "scripts/implementer-sandbox.mjs",
     "scripts/worker-runtime-policy.mjs",
@@ -183,7 +182,6 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     "scripts/adapter-qualification.mjs",
     "scripts/low-touch-policy.mjs",
     "scripts/planning-inventory.mjs",
-    "scripts/review-admission.mjs",
     "scripts/review-inputs.mjs",
     "scripts/review-preflight.mjs",
     "scripts/review-runtime.mjs",
@@ -227,7 +225,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   }
   assert.ok(integrationArchive["skills/openspec-delivery/scripts/change-guard.mjs"], "OpenSpec ZIP must ship its guard");
   assert.ok(integrationArchive["skills/openspec-delivery/scripts/git-environment.mjs"], "OpenSpec ZIP must ship the shared Git environment constructor");
-  assert.ok(integrationArchive["skills/openspec-delivery/references/git-environment.md"], "OpenSpec ZIP must ship the environment contract");
+  assert.ok(integrationArchive["skills/openspec-delivery/references/workspace.md"], "OpenSpec ZIP must ship the environment contract");
   assert.ok(integrationArchive["skills/openspec-delivery/scripts/change-name.mjs"], "OpenSpec ZIP must ship its naming helper");
   assert.ok(integrationArchive["skills/openspec-delivery/references/naming.md"], "OpenSpec ZIP must ship its naming procedure");
   assert.deepEqual(

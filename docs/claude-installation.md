@@ -116,8 +116,8 @@ The orchestration path uses an explicitly selected qualified terminal adapter
 (`claude-code`, `hermes`, `codex`, `grok-build`) in
 [terminal-adapters.md](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md).
 The legacy `code-tab-phase-roles` subagent route documented in the
-[Claude Code host reference](../skills/autonomous-ai-agents/autonomous-implementation-review/references/claude-code-host.md)
-and [role protocol](../skills/autonomous-ai-agents/autonomous-implementation-review/references/claude-code-roles.md)
+[Claude Code host reference](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#claude-code-host)
+and [role protocol](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#claude-code-roles)
 is retired (`resolveLegacyRouteRequest` stops with `status: "retired-route"`,
 without copying `.claude/agents` templates). Installing a plugin neither
 configures an adapter nor authorizes commits, checkout creation, publication, or
@@ -184,7 +184,7 @@ See [external AI roles and backend setup](configurable-backends.md) for host set
 
 The source catalog's `openspec-development` 1.14.4 includes `openspec-delivery`
 1.14.4 with its shared `scripts/git-environment.mjs` and
-`references/git-environment.md` for the Git guard/workspace helpers. Also preserve
+`references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
@@ -200,7 +200,7 @@ Preserve delivery's policy/task-authoring references and `delivery-policy.mjs`,
 and orchestration's `references/portable-core.md`, `scripts/orchestration-core.mjs`,
 `references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
 `references/terminal-adapters.md`, `scripts/terminal-adapters.mjs` and
-`references/profile-preparation.md`, in full copies and
+`references/terminal-adapters.md#profile-preparation`, in full copies and
 generated skill/plugin packages. Keep `scripts/run-implementer.mjs`, the
 worker supervision helpers and `scripts/review-preflight.mjs` in the
 separate orchestration package. The handoff pair is required portable support,

@@ -16,7 +16,7 @@ For an adopting parent, use a schema 4 pair with independently pinned schema 2 r
    enabling the project route. Use the normal collision, backup and fresh
    session checks when updating or removing a package.
    [Claude installation](claude-installation.md),
-   [Hermes and Codex profile controls](../skills/autonomous-ai-agents/autonomous-implementation-review/references/profile-preparation.md).
+   [Hermes and Codex profile controls](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#profile-preparation).
 2. Use Node 22+, Git, Python 3, procfs and pidfds on Linux. Use one private
    host registry under the OS account's passwd home, shared by all known
    clones and worktrees. The implementer keeps a dedicated persistent Codex
@@ -24,7 +24,7 @@ For an adopting parent, use a schema 4 pair with independently pinned schema 2 r
    executable, qualification, authority and evidence outside the mutable
    checkout. The separately bound Direct-CLI reviewer uses the installed client and its
    normal authentication.
-   [Role binding schema](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-runtime.md),
+   [Role binding schema](../skills/autonomous-ai-agents/autonomous-implementation-review/references/run-implementer.md#worker-runtime),
    [reviewer setup](claude-reviewer.md).
 3. Pin the exact package inventories, role client, version, generating
    model, provider, native route and effective settings. Select an explicit
@@ -109,7 +109,7 @@ has adopted the new requirements, Goal-First defaults to 30 minutes subject to
 the pinned host setting and tighter held limits. One productive supervisor
 timeout can lead to a fresh attempt after sealed checkout progress, original
 process settlement and slot release are verified. The assignment retains its
-wall-clock and correction usage. See the [timeout evidence contract](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-runtime.md#goal-first-supervisor-timeout).
+wall-clock and correction usage. See the [timeout evidence contract](../skills/autonomous-ai-agents/autonomous-implementation-review/references/run-implementer.md#goal-first-supervisor-timeout).
 
 The dedicated implementer makes the scoped edits. Delivery checks sealed output
 scope before the orchestrator prepares the exact candidate. The orchestrator

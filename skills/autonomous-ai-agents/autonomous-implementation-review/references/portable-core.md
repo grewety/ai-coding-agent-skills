@@ -6,7 +6,7 @@ It runs without Hermes or Herdr or any AI client installed. Node 22+ can import
 The explicit adapter-only artifact exports perform local I/O under
 [worker-handoff.md](worker-handoff.md) and qualified adapter checks under
 [terminal-adapters.md](terminal-adapters.md) (with Hermes profile preparation in
-[profile-preparation.md](profile-preparation.md)); none writes Git/tasks or
+[terminal-adapters.md#profile-preparation](terminal-adapters.md#profile-preparation)); none writes Git/tasks or
 makes network requests. The module does not authenticate authority, reviewer identity,
 report truth or live external state. The orchestrator must read back retained
 observations before supplying them. A passing check is not permission to act.

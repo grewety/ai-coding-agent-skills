@@ -14,7 +14,7 @@ versioned probe outcome for every candidate in the design:
 
 | Candidate | Status | Version range | Non-argv transport | Roles | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `hermes` | `qualified` (`supported: true`) | `>=0.23.0 <1.0.0` | `--query-file <path>` or `--query-file -` (`stdin`) | `implementer`, `reviewer`, `approach-reviewer` | Explicit `--profile` + `--in <workspace>`; enables [profile-preparation.md](profile-preparation.md). |
+| `hermes` | `qualified` (`supported: true`) | `>=0.23.0 <1.0.0` | `--query-file <path>` or `--query-file -` (`stdin`) | `implementer`, `reviewer`, `approach-reviewer` | Explicit `--profile` + `--in <workspace>`; enables [terminal-adapters.md#profile-preparation](terminal-adapters.md#profile-preparation). |
 | `claude-code` | `qualified` (`supported: true`) | `>=2.1.273 <3.0.0` | `--print` with `stdin` | `implementer`, `reviewer`, `approach-reviewer` | Standalone CLI (`--session-id`, `--permission-mode`, `--tools`, `--disallowed-tools`); excludes `--bg` auto-respawn; retires `code-tab-phase-roles`. |
 | `codex` | `qualified` (`supported: true`) | `>=0.167.0 <1.0.0` | `codex exec -` (`stdin`) | `implementer`, `reviewer`, `approach-reviewer` | `-C <workspace>`, `-s read-only` or `workspace-write`, `--json`, `-o <captureDir>/last-message.txt`. |
 | `grok-build` | `qualified` (`supported: true`) | `>=1.0.89 <2.0.0` | `--prompt-file <path>` | `implementer`, `reviewer`, `approach-reviewer` | `--cwd <workspace>`, `-s <id>`, `--no-subagents`, `--no-leader`, `--permission-mode plan` or `default`, `--disallowed-tools`. |
@@ -68,7 +68,7 @@ not qualify a new contained-review route.
 
 | Advertised client | Supported versions (probed) | Role / client / provider / model selectors & profile paths |
 | --- | --- | --- |
-| `hermes` | `>=0.23.0 <1.0.0` (`0.23.2`) | Launch argv `--profile <verified-profile> chat --query-file <-\|prompt.md> --oneshot --format stream-json --pass-session-id --in <workspace> -t <file\|file,terminal>` (`cliMode: "chat --oneshot"`); profile keys `model.default`, `model.provider`, `display.busy_input_mode = queue` in `<hermes-home>/profiles/<verified-profile>/` ([profile-preparation.md](profile-preparation.md)); declarative skill frontmatter keys `autonomous_ai_agents.implementer` and `autonomous_ai_agents.reviewer`; scratch isolation via `HOME=<scratchRoot>` and `TMPDIR=<scratchRoot>`. |
+| `hermes` | `>=0.23.0 <1.0.0` (`0.23.2`) | Launch argv `--profile <verified-profile> chat --query-file <-\|prompt.md> --oneshot --format stream-json --pass-session-id --in <workspace> -t <file\|file,terminal>` (`cliMode: "chat --oneshot"`); profile keys `model.default`, `model.provider`, `display.busy_input_mode = queue` in `<hermes-home>/profiles/<verified-profile>/` ([terminal-adapters.md#profile-preparation](terminal-adapters.md#profile-preparation)); declarative skill frontmatter keys `autonomous_ai_agents.implementer` and `autonomous_ai_agents.reviewer`; scratch isolation via `HOME=<scratchRoot>` and `TMPDIR=<scratchRoot>`. |
 | `claude-code` | `>=2.1.273 <3.0.0` (`2.1.327`) | Launch argv `--print --output-format json --session-id <session> --permission-mode <plan\|manual> --tools <Read,Glob,Grep\|Read,Edit,Write,Glob,Grep,Bash> --disallowed-tools <...>` with `stdin` (`plan` for read-only reviewers, `manual` for implementers); scratch isolation via `HOME=<scratchRoot>` and `TMPDIR=<scratchRoot>`; model/provider selection is verified via caller-supplied `effectiveReadback` in `resolveRoleConfiguration` rather than injected into `preparePromptTransport` argv. |
 | `codex` | `>=0.167.0 <1.0.0` (`0.169.0`) | Launch argv `exec - -C <workspace> -s <read-only\|workspace-write> --json -o <captureDir>/last-message.txt` with `stdin`; scratch isolation via `HOME=<scratchRoot>` and `TMPDIR=<scratchRoot>`; model/provider selection is verified via caller-supplied `effectiveReadback` in `resolveRoleConfiguration` rather than injected into `preparePromptTransport` argv. |
 | `grok-build` | `>=1.0.89 <2.0.0` (`1.0.89`) | Launch argv `--prompt-file <captureDir>/prompt.md --cwd <workspace> -s <session> --no-subagents --no-leader --output-format json --permission-mode <plan\|default> --disallowed-tools <...>` (`plan` for read-only reviewers, `default` for implementers); scratch isolation via `HOME=<scratchRoot>` and `TMPDIR=<scratchRoot>`; model/provider selection is verified via caller-supplied `effectiveReadback` in `resolveRoleConfiguration` rather than injected into `preparePromptTransport` argv. |
@@ -304,7 +304,471 @@ the bound same-session interaction fallback.
 ## Exclusive candidate runtime
 
 [run-implementer.md](run-implementer.md) uses the existing adapter role
-and stdin transport checks, and [worker-runtime.md](worker-runtime.md)
+and stdin transport checks, and [run-implementer.md#worker-runtime](run-implementer.md#worker-runtime)
 defines its host claim, slot and supervisor bindings. Require independent
 qualification for that exact packaged runtime and both roles before use.
 Legacy adapter records and bootstrap evidence do not transfer qualification.
+
+
+<a id="claude-code-host"></a>
+
+# Claude Code host (retired `code-tab-phase-roles` route)
+
+With `replacementReadiness` verified, `code-tab-phase-roles` is retired:
+`resolveLegacyRouteRequest({ route: "code-tab-phase-roles" })` stops with
+`status: "retired-route"` and redirects to the standalone `claude-code` terminal
+adapter in [terminal-adapters.md](terminal-adapters.md) only when `claude-code`
+is qualified (otherwise recording `claudeCodeSupported: false` and naming only
+qualified adapters), without launching a fallback or modifying installed
+`.claude/agents` files.
+
+## Retired subagent templates
+
+The legacy files `templates/phase-implementer.md` and `templates/phase-reviewer.md`
+remain in the package inventory solely so existing distributions and migration
+audits stay deterministic. Do not copy them into `.claude/agents/`, edit
+installed `.claude/agents/phase-implementer.md` or
+`.claude/agents/phase-reviewer.md`, or dispatch subagents for role execution.
+
+## Legacy command token
+
+If an operator sends `/openspec-delivery <name> code-tab-phase-roles`, do not
+dispatch subagents; return the `resolveLegacyRouteRequest` retired-route stop.
+
+
+<a id="claude-code-roles"></a>
+
+# Code-tab role loop (retired)
+
+With `replacementReadiness` verified, the `code-tab-phase-roles` subagent route
+is retired. Calling `resolveLegacyRouteRequest({ route: "code-tab-phase-roles" })`
+stops immediately with `status: "retired-route"`, `launched: false`, and
+`modifiedInstalledAgents: false`.
+
+## Migration and boundaries
+
+- When `claude-code` is qualified in `scripts/terminal-adapters.mjs`, the
+  retired-route result sets `redirectAdapter: "claude-code"` and points to
+  explicit standalone `claude-code` terminal adapter selection in
+  [terminal-adapters.md](terminal-adapters.md).
+- If `claude-code` is not qualified in the supplied qualification records, it
+  records `claudeCodeSupported: false`, `redirectAdapter: null`, and lists only
+  the qualified terminal adapters (`qualifiedAdapters`), without launching a
+  fallback.
+- Never dispatch `.claude/agents/phase-implementer.md` or
+  `.claude/agents/phase-reviewer.md` subagents, require distinct subagent
+  `model` fields there, or modify existing `.claude/agents` files in a project.
+- The orchestrator remains the sole Git and `tasks.md` writer through
+  `openspec-delivery`. Do not mix `code-tab-phase-roles` with Herdr or
+  `delegate_task`.
+
+
+<a id="environment-passthrough"></a>
+
+# Hermes environment passthrough for Herdr executors
+
+Load this only when a selected executor must run `terminal` or `execute_code`
+with Herdr context. It configures child-process visibility; it does not create
+variables missing from the Hermes process or grant a new Herdr pane lifecycle.
+
+## Boundary
+
+Hermes deliberately sanitizes child environments. A local `terminal` command
+may inherit ordinary `HERDR_*` values, but `execute_code` and remote backends
+need an explicit allowlist. The allowlist contains exact names only: there is
+no wildcard for `HERDR_*`.
+
+Do not pass through `HERMES_HOME`, provider credentials, gateway tokens, or the
+entire inherited environment. `HERMES_HOME` selects profile state and must be
+bound when the executor process starts, not forwarded to a child command.
+
+## Configure the executor profile
+
+1. Identify the smallest set of values the role actually needs. The standard
+   Herdr transport needs `HERDR_ENV` and `HERDR_WORKSPACE_ID`; add
+   `HERDR_PANE_ID`, `HERDR_TAB_ID`, `HERDR_SOCKET_PATH`, or `HERDR_BIN_PATH`
+   only when the invoked tool reads that exact value. Completion: every name has
+   a named consumer and no credential is included.
+2. In the selected executor's Hermes profile, use `terminal` to run:
+
+   ```text
+   hermes config set terminal.env_passthrough '["HERDR_ENV", "HERDR_WORKSPACE_ID"]'
+   hermes config get terminal.env_passthrough
+   ```
+
+   Extend the JSON list only with the approved exact names from step 1.
+   Completion: the read-back lists precisely the approved names for that
+   profile.
+3. Restart the executor session or gateway after the configuration change, then
+   start a fresh role session. Completion: the running process has reloaded its
+   profile configuration; do not assume an existing session's cached allowlist
+   changed in place.
+4. Use `terminal` to run a boolean-only probe before task delivery. For example:
+
+   ```text
+   python3 -c 'import os; names=("HERDR_ENV", "HERDR_WORKSPACE_ID"); print({name: bool(os.getenv(name)) for name in names})'
+   ```
+
+   If the role uses `execute_code`, run the equivalent boolean-only probe there
+   as well. Completion: each required name is `True` in every tool surface the
+   role will use; never print its value into a transcript.
+
+## Failure handling
+
+- If `terminal` cannot see a required name after a fresh executor start, Hermes
+  cannot recover it. Stop and require Herdr's guarded per-agent launch path to
+  export that named value into the executor process. Do not synthesize it with
+  shell interpolation or copy it from another pane/profile.
+- If `terminal` sees it but `execute_code` does not, verify the selected
+  executor profile's `terminal.env_passthrough` read-back, then restart the
+  affected session. Do not weaken Hermes's global secret filtering.
+- Configure each live executor profile independently. A value declared for one
+  profile must not become a reason to reuse another profile's `HERMES_HOME` or
+  credentials.
+
+
+<a id="profile-preparation"></a>
+
+# Hermes role-profile preparation
+
+Run this only under a separately authorized profile-preparation grant, after
+`hermes` is qualified in `scripts/terminal-adapters.mjs`, and before any Hermes
+role session is created. It is not pane-selection, packet, review, or
+publication authority. If `hermes` is not qualified, `verifyHermesProfilePreparation`
+refuses preparation and this procedure does not apply.
+
+## Required values
+
+Prepare every named Hermes profile that will orchestrate or execute a role.
+Through `terminal`, set these explicit values with
+`hermes --profile <name> config set`:
+
+```text
+auxiliary.background_review.enabled = false
+curator.enabled = false
+curator.consolidate = false
+skills.write_approval = true
+memory.write_approval = true
+display.busy_input_mode = queue
+model.default = <operator-selected exact role model>
+model.provider = <matching provider>
+```
+
+The first three values disable automatic post-turn skill review and curator
+maintenance. The approval values stage any remaining skill or memory write.
+Queue mode is a persistent profile preference that keeps later operator input
+as the next turn instead of redirecting active role work. Pin the exact role
+model and provider here rather than switching them in a live pane.
+
+Hermes `metadata.hermes.config` frontmatter fields are declarative non-secret
+inputs only; they never select a Hermes profile or CLI operation mode implicitly.
+External CLI adapters (`claude-code`, `codex`, `grok-build`) use their own
+launch-scoped flags and config paths and never claim or inherit a Hermes profile.
+
+## Verification
+
+For each required key, use two fresh processes and require the same result from:
+
+```text
+hermes --profile <name> config get --json <key>
+hermes --profile <name> config get --json --raw <key>
+```
+
+Pass the collected readbacks to `verifyHermesProfilePreparation` from
+`scripts/orchestration-core.mjs`. Start fresh role sessions only after all
+readbacks match. Under this profile-prepared terminal adapter route, do not
+send `/busy queue`, `/model`, or `/status` into a live pane during setup. A
+later config mismatch or package-hash drift is a profile-integrity stop, not a
+repair warrant.
+
+## Hermes skill maintenance
+
+Under separate operator profile authority, verify the installed complete
+upstream OpenSpec and companion inventories. On Hermes versions with user
+skill locks, use `hermes --profile <name> curator lock <skill>` or the Desktop
+lock switch for each upstream package. Confirm the selected profile's locks
+with `hermes --profile <name> curator status`. A lock blocks Hermes agent
+mutation paths. Preserve filesystem isolation for arbitrary local processes.
+[Hermes lock implementation](https://github.com/NousResearch/hermes-agent/blob/a3e4e721e60f87319d272a50554cde8c11f22628/tools/skill_lock.py).
+
+For companion packages independently verify
+`skills.write_approval = true`, `skills.creation_nudge_interval = 0`,
+`curator.enabled = false` and
+`auxiliary.background_review.enabled = false` in the selected profile.
+Read back the exact effective and raw values in fresh processes. An operator
+update needs separate authority, collision checks and a complete backup
+outside discovery. Start a fresh session and compare active package bytes
+with the reviewed inventory after any approved update.
+
+## Dedicated Codex and contained Claude
+
+For the pending exclusive route, use the separate
+[worker bindings](run-implementer.md#worker-runtime). An operator prepares the persistent,
+pre-authenticated dedicated Codex home and isolated HOME/XDG directories
+under separate setup authority. Package pins point to reviewed complete
+bytes outside the mutable workspace. Preserve any replaced Codex package in
+a private backup outside skill discovery. Compare the complete inventory
+against fresh-session discovery before relying on a verified package pin.
+The dedicated runner disables host skill discovery and ambient config.
+Claude uses its own read-only reviewer configuration and fresh exact session.
+Role binding and worker recovery read the pins. Profile installation, login,
+update and removal require their own operator action.
+
+
+<a id="herdr"></a>
+
+# Herdr interaction fallback and pane helpers
+
+With `replacementReadiness` verified, operator-selected Herdr pane dispatch
+(`herdr-pane-dispatch`) is retired (`resolveLegacyRouteRequest({ route: "herdr-pane-dispatch" })`
+stops with `status: "retired-route"`, `herdrRole: "interaction-fallback-only"`,
+`herdrForcedByEnv: false`). `$HERDR_ENV=1` neither selects nor forces a role
+transport: launch implementer and reviewer workers through the qualified
+terminal adapters in [terminal-adapters.md](terminal-adapters.md). Load
+[terminal-adapters.md#environment-passthrough](terminal-adapters.md#environment-passthrough) only for child-tool
+context.
+
+Herdr remains in the package for two bounded purposes:
+1. The prequalified same-session human-input fallback (`exposeOperatorInteraction`
+   with `boundRoute: "herdr-fallback"`).
+2. Read-only pane inspection/selection helpers (`scripts/herdr_panes.py`,
+   `scripts/herdr-pane-state.mjs`, `scripts/herdr_lifecycle_watch.mjs`) and
+   retained legacy-host audits (see Hermes issue
+   [#141194](https://github.com/NousResearch/hermes-agent/issues/141194)).
+
+## Same-session human-input fallback (`herdr-fallback`)
+
+When a terminal worker launched under [terminal-adapters.md](terminal-adapters.md)
+enters a native human-input wait (`approval`, `credentials`, `clarify`, `input`)
+and its bound interaction route is `herdr-fallback`:
+
+- The orchestrator creates a fresh Herdr pane (`freshPaneCreated: true`) and
+  attaches to the waiting worker session (`mode: "attach"`) or natively resumes
+  that exact session (`mode: "resume"`) after verifying the prior process
+  terminated (`previousProcessStopped: true`, recording `oldPid` and `newPid`).
+- No per-pane operator approval (`perPaneApprovalRequired: false`), manual
+  operator pane setup (`operatorSetupRequired: false`), historical pane reuse,
+  task replay, or live `/new`, `/busy queue`, `/model`, or `/status` injection
+  is used on this fallback route.
+- Wait for the native decision (`waiting` -> `resumed` or `blocked`/`stopped`)
+  under [terminal-adapters.md#lifecycle-watch](terminal-adapters.md#lifecycle-watch). Afterwards, `cleanupInteractionView`
+  removes only an adapter-owned view after immediate identity verification.
+
+## Read-only pane inspection and retained legacy selection guard
+
+Before reservation or any mutating pane command on a retained legacy Herdr
+surface, require explicit operator selection. A timed-out, cancelled, skipped,
+unanswered, or undelivered form is a blocker. A sole candidate, an existing
+`exec` name, or broad autonomous authority never supplies consent.
+
+1. Capture pane inventory without mutating panes:
+
+   ```sh
+   herdr pane list --workspace "$HERDR_WORKSPACE_ID" > <scratch>/panes.json
+   python3 <this-skill-dir>/scripts/herdr_panes.py --workspace "$HERDR_WORKSPACE_ID" --orchestrator "$HERDR_PANE_ID" < <scratch>/panes.json
+   ```
+
+2. Validate any supplied selection evidence against a fresh `--inspect` readback:
+
+   ```sh
+   node <this-skill-dir>/scripts/herdr_lifecycle_watch.mjs --inspect --pane <pane-id> --workspace "$HERDR_WORKSPACE_ID" > <scratch>/inspection.json
+   python3 <this-skill-dir>/scripts/herdr_panes.py --workspace "$HERDR_WORKSPACE_ID" --orchestrator "$HERDR_PANE_ID" --selection <scratch>/selection.json --inspection <scratch>/inspection.json < <scratch>/panes.json
+   ```
+
+3. Why legacy pane-dispatch is retired: under issue #141194, pane output cannot
+   prove session binding, so legacy Herdr role dispatch required per-handoff
+   operator approval as the only handoff authority and live slash setup. With
+   qualified terminal adapters (`hermes`, `claude-code`, `codex`, `grok-build`),
+   do not use `herdr agent prompt` to deliver role packets or inject `/new`,
+   `/busy`, `/model`, or `/status`; `resolveLegacyRouteRequest` stops
+   `herdr-pane-dispatch` with `status: "retired-route"`.
+4. Do not install `herdr integration install hermes` for monitoring: it modifies
+   profile state and cannot replace adapter-owned artifact handoffs.
+5. An operator stop request pauses the orchestrator goal first (`/goal pause`);
+   `/stop` is not an immediate foreground-turn interrupt.
+
+
+<a id="openspec"></a>
+
+# OpenSpec change orchestration
+
+Load this when the operator has authorized execution of one OpenSpec change.
+Selecting or approving a change grants nothing by itself.
+
+For projects selecting exclusive delegation, use the
+[packaged runtime](run-implementer.md) and its [role binding](run-implementer.md#worker-runtime).
+The pinned Linux pair passed sealed synthetic Task-Guided and Goal-First
+trials. Delivery owns readback of the original claim and session, exact file
+allowlist admission for settled outputs, exact gates and sealed independent
+review. A dependent Task-Guided group waits for exact predecessor acceptance.
+Goal-First binds the approved Goal Contract digest and single outcome to the
+exact candidate. Require the bounded local grant and separate per-run inference
+authority. This route blocks on missing qualification or uncertain ownership.
+
+For agent-neutral packets and review, use [portable-core.md](portable-core.md),
+[terminal-adapters.md](terminal-adapters.md), and
+[terminal-adapters.md#profile-preparation](terminal-adapters.md#profile-preparation).
+It follows delivery-owned policy selection and continuation, with one group per
+worker packet. Once `replacementReadiness` is verified, `resolveLegacyRouteRequest`
+stops `code-tab-phase-roles` and operator-selected `herdr-pane-dispatch` with
+`status: "retired-route"`, redirecting only to qualified terminal adapters
+(`hermes`, `claude-code`, `codex`, `grok-build`) without modifying `.claude/agents`
+or launching a fallback. The host-specific recipe below applies only to retained legacy
+routes until replacement readiness is proved; it does not qualify a terminal
+adapter. Do not infer a route from an environment marker or fall back silently.
+
+## Unit and hosts
+
+- The unit is one authorized native OpenSpec change and one named task group from
+  its `tasks.md`. Never a second change, an unapproved task, or a whole backlog.
+- Use only the qualified terminal adapters in [terminal-adapters.md](terminal-adapters.md)
+  (`hermes`, `claude-code`, `codex`, `grok-build`). Legacy requests for operator-selected
+  Herdr pane dispatch (`$HERDR_ENV=1`, see `references/terminal-adapters.md#herdr`) or the
+  `code-tab-phase-roles` command (see `references/terminal-adapters.md#claude-code-roles` and
+  `references/terminal-adapters.md#claude-code-host`) stop at `resolveLegacyRouteRequest` with
+  `status: "retired-route"` and name only qualified adapters without launching a
+  fallback or modifying `.claude/agents`.
+  This reference defines no new host, CLI launcher, wrapper script or apply driver.
+  A missing, unqualified or unclear adapter is a blocker.
+- The `/goal draft` launch template in `SKILL.md` is the only persisted-goal
+  example. Do not dispatch `code-tab-phase-roles` (`references/terminal-adapters.md#claude-code-host`
+  retains it only to document the retired-route redirect).
+
+## Roles and writes
+
+- The orchestrator is the sole Git and `tasks.md` writer, and it uses
+  `openspec-delivery` for committed candidate, review and receipt
+  checks. Stock OpenSpec apply checkbox writes are mediated: the implementer
+  reports evidence and never edits `tasks.md`; the orchestrator checks a task only
+  after verifying the implementation evidence. Include those ticks in the final
+  frozen commit reviewed by the independent reviewer. A later checkbox commit
+  changes the SHA and requires renewed candidate review.
+- Review binds the immutable candidate commit and the approved plan content
+  digest. The reviewer is a fresh read-only session distinct from the implementer
+  and orchestrator; one qualified client and the same model may be used
+  sequentially unless project policy sets `requireDistinctModels: true`.
+  A changed head, changed planning content or changed gate evidence
+  invalidates review. Per-group verdicts never substitute for review of the final
+  delivery SHA. Correct confirmed in-scope findings in the same unit and
+  stop at eight correction/review cycles (two only for already-frozen legacy-host
+  work) before operator escalation.
+- A pull request must not be merged, and its branch must not be deleted, until
+  this independent verdict exists for that SHA and findings are dispositioned.
+  The verdict is not a GitHub approval and not risk acceptance. This loop does
+  not merge or delete the branch.
+- GitHub issues and pull requests, when the operator asks for them, document and
+  review the change. They are not the task list and not permission to start.
+- Integration, receipts and archival stay with the orchestrator through the
+  integration skill. This loop stops after the named task group; push, merge,
+  documentation writes and any next change need new authority.
+
+
+<a id="lifecycle-watch"></a>
+
+# Passive Herdr lifecycle watcher (fallback and retained surfaces)
+
+Use only when observing a prequalified Herdr same-session fallback pane
+(`herdr-fallback`) or a retained Herdr surface; role packets are launched only
+through a qualified terminal adapter in [terminal-adapters.md](terminal-adapters.md),
+while `resolveLegacyRouteRequest` stops `herdr-pane-dispatch` with
+`status: "retired-route"`. The watcher observes one surface, never sends pane
+input, and never decides that the task succeeded.
+
+## Arm and observe
+
+1. Start one background watcher with a fresh absolute receipt outside the target checkout:
+
+```text
+node <this-skill-dir>/scripts/herdr_lifecycle_watch.mjs --pane <pane-id> --workspace <workspace-id> --receipt <fresh-scratch>/lifecycle.jsonl
+```
+
+Use `background=true`, `persist_on_release=true`, and `notify=true`. That notification means process exit, not readiness. Do not use a notify pattern or an immediate receipt read: the process exits later, and stdout can stay buffered.
+
+2. In the same turn, wait only for arming. Run this in the foreground, not as a background job:
+
+```text
+node <this-skill-dir>/scripts/herdr_lifecycle_watch.mjs --wait-armed --receipt <same-receipt> --timeout-ms 10000
+```
+
+Require exit 0 and JSON `outcome` `armed`. The baseline is visibly `idle`, with literal pane, workspace, and terminal IDs and `source: pane-output`. Any other result blocks observation: stop that background process with `process_manage`, and do not start another watcher.
+
+3. For a retained Herdr observation, never poll, run `herdr agent wait`, or inject input. The watcher never runs `agent prompt`, `/new`, `/busy`, `/model`, `/goal`, or `/status`. Qualified terminal adapters prepare Hermes profiles offline via `references/terminal-adapters.md#profile-preparation` rather than live pane slash setup; while this watcher runs, pane input stays forbidden.
+
+4. On the exit notification, read the receipt once with `read_file`. The last JSON object is the verdict; earlier `unreadable` lines are samples and can precede `settled`. If the watcher ended `inconclusive`, the role may still be running. Run one fresh `--inspect` and compare its literal pane, workspace, and terminal IDs with the receipt's `final` identity. A verdict that followed `unreadable` events means frames could not be parsed, not that the pane looked unfamiliar: the recorded excerpt shows what was on screen. Only when all three match and the status is `working` may you resume:
+
+```text
+node <this-skill-dir>/scripts/herdr_lifecycle_watch.mjs --pane <pane-id> --workspace <workspace-id> --receipt <new-fresh-scratch>/lifecycle.jsonl --resume-from <prior-receipt-path>
+```
+
+`--resume-from` takes the earlier receipt path. The watcher reads that receipt itself, inherits its terminal identity and observed `working` evidence, and re-checks every sample against the same terminal. It never trusts a fresh `--inspect` alone: identity drift, a changed terminal, or a non-`inconclusive` prior outcome fails closed. Use a new receipt path; the resumed watcher writes a new receipt and never overwrites the prior one. Resume only once per `inconclusive` receipt. Do not review, close out, or send a status prompt while a role is unresolved.
+
+The default watch has no lifecycle deadline. Add `--deadline-ms <operator-approved-ms>` only for a real task deadline, never as a retry interval. Reads are bounded by the remaining deadline, so a stalled Herdr call cannot turn into a late outcome.
+
+## Outcomes
+
+It uses `herdr agent get <pane-id>` before and after `agent read <pane-id> --source detection`.
+The packaged `herdr-pane-state.mjs` binds literal identities and reads activity
+from the current bottom composer/footer. `agent_status`, `state_change_seq`, and
+`completion_seq` are not activity evidence: they can remain frozen while Hermes works.
+Nor can pane output identify the bound Hermes session: under issue #141194, a
+watcher receipt never authorizes a role handoff, and historical per-pane
+approval on legacy Herdr role dispatch is why `herdr-pane-dispatch` is retired
+via `resolveLegacyRouteRequest` (current role continuations use qualified
+terminal adapters and `workerContinuationDecision`).
+`settled` requires observed post-baseline visible `working`, then two matching
+visible `idle` samples. Stable `blocked` is not completion. Identity drift or an
+API error fails closed; unfamiliar UI is inconclusive. Never use old transcript
+`Working`/`∴ Thought for` lines to infer live activity.
+
+The supported English CLI has either a `☤ ❯` composer or a named-session prompt
+ending in `❯`, plus a `☤` status footer. Working needs the busy-queue placeholder
+plus a live `⏱`/spinner or `ctrl+c stop` hint; idle needs an empty composer and
+frozen `⏲` without that stop hint. Drafts, queued input and live subagents are
+reported as ambiguous rather than idle. Other skins, locales, TUI layouts, truncation or overlays
+require operator recovery, not an automatic fallback to metadata.
+
+An `unknown` status carries a `reason` in two classes, and the watcher treats them
+differently. `composer-text` and `queued-input` are readable screens whose input is
+ambiguous: they stop the watch at once, because no observation can prove such a
+pane idle. `no-composer`, `no-footer` and `no-activity-marker` mean
+the frame itself could not be read. A repaint in flight hides the composer and
+footer rows for milliseconds, so one such sample is not evidence of an unfamiliar
+UI: the watcher tolerates `--unknown-tolerance <n>` consecutive unreadable frames
+(default 3, minimum 1), records each as an `unreadable` event, and resets the
+streak on the next recognized sample. A streak that reaches the tolerance still
+stops the watch, so an unrecognized pane cannot be monitored forever.
+
+Every recorded unreadable sample keeps a bounded `frame` excerpt, at most six
+control-free lines. The pane repaints within milliseconds, so a later `agent read`
+cannot reproduce the frame: without that excerpt a receipt asserts a state no
+surviving evidence supports. Receipts are created mode 0600, and the excerpt is the
+same visible tail the operator already sees.
+
+A pending human prompt is detected by the glyph Hermes puts in front of the
+composer, not by panel prose. The glyphs are the same in every locale, while the
+panel titles are translated: `🔐` password, `🔑` credential, `⚠` approval,
+`✎`/`?` clarify, `⚙` connection. A `blocked` status carries the matching
+`reason`: `password-prompt`, `credential-prompt`, `approval`, `clarify` or
+`connection`. Prose in the transcript that merely names a prompt is not a
+pending prompt and remains `idle` when the composer is empty.
+
+| Outcome | Meaning | Action |
+| --- | --- | --- |
+| `settled` | Working seen, then stable completion. | Verify artifacts. Not success by itself. |
+| `blocked` | Stable post-baseline block. | Stop. Use the native approval surface. |
+| `timed_out` | Explicit deadline elapsed. | Stop. Do not resend. |
+| `inconclusive` | Ambiguous input, or unreadable frames past the tolerance. | Stop, or resume once with `--resume-from`. |
+| `monitor_failed` | Identity or API failure. | Stop. |
+
+A fast task that is never sampled working cannot settle. With frozen metadata,
+there is no reliable `inconclusive_fast` counter signal: the watcher stays armed
+until visible work, an explicit deadline, or operator stop. Do not resend a packet.
+
+A resumed watch inherits the earlier working evidence, so it can settle without
+re-observing `working` in its own samples; it still requires the same terminal
+and two matching stable terminal samples. It sends no input and starts no new
+role. A later `inconclusive` is not success, and the same receipt cannot be
+resumed twice. Any new role attempt is launched through a qualified terminal
+adapter after factual verification.
+
+For every non-`settled` outcome, read the recorded events first: a transient unreadable frame is already preserved there with its excerpt, and a later `agent read` cannot reproduce it. Then capture `herdr agent get`, `herdr agent read`, and external artifacts. Never inject a status request while watching. Waiting is an external process, so it spends neither executor tokens nor goal turns. A deadline bounds polling and debounce; it cannot become a late `settled`.

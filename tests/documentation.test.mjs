@@ -51,14 +51,14 @@ test("current installation guidance matches package versions and preserves hando
       new RegExp(`\x60openspec-development\x60(?: plugin)?\\s+${escaped(plugin("openspec-development"))}\\b`),
       new RegExp(`\x60autonomous-orchestration\x60(?: plugin)?(?: is)?\\s+${escaped(plugin("autonomous-orchestration"))}\\b`),
     ]) assert.match(source, pattern, relative);
-    for (const file of ["references/worker-handoff.md", "scripts/worker-handoff.mjs", "references/terminal-adapters.md", "scripts/terminal-adapters.mjs", "references/profile-preparation.md"]) assert.ok(source.includes(file), `${relative} omits ${file}`);
+    for (const file of ["references/worker-handoff.md", "scripts/worker-handoff.mjs", "references/terminal-adapters.md", "scripts/terminal-adapters.mjs", "references/terminal-adapters.md#profile-preparation"]) assert.ok(source.includes(file), `${relative} omits ${file}`);
   }
 });
 
 test("exclusive runtime guides document the observed qualification limits and required operator controls", async () => {
   const root = new URL("../", import.meta.url);
   const guide = await readFile(new URL("docs/worker-runtime.md", root), "utf8");
-  const profiles = await readFile(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/references/profile-preparation.md", root), "utf8");
+  const profiles = await readFile(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md", root), "utf8");
   for (const [file, qualification] of [
     ["README.md", /exact Direct-CLI reviewer binding/],
     ["docs/openspec-installation.md", /exact Direct-CLI reviewer binding/],
@@ -268,7 +268,7 @@ test("autonomous goal documentation distinguishes orchestration from polling", a
 });
 
 test("operational documentation has no research dependencies or adoption-history claims", async () => {
-  for (const relative of ["README.md", "AGENTS.md", "docs/openspec-workflow.md", "docs/claude-installation.md", "openspec/config.yaml", "scripts/AGENTS.md", "skills/AGENTS.md", "skills/software-development/AGENTS.md", "skills/autonomous-ai-agents/AGENTS.md", "skills/software-development/git-commit-message/references/openspec.md", "skills/software-development/capability-wireframes/references/openspec.md", "skills/autonomous-ai-agents/autonomous-implementation-review/references/openspec.md"]) {
+  for (const relative of ["README.md", "AGENTS.md", "docs/openspec-workflow.md", "docs/claude-installation.md", "openspec/config.yaml", "scripts/AGENTS.md", "skills/AGENTS.md", "skills/software-development/AGENTS.md", "skills/autonomous-ai-agents/AGENTS.md", "skills/software-development/git-commit-message/references/openspec.md", "skills/software-development/capability-wireframes/references/openspec.md", "skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md"]) {
     const source = await readFile(new URL(`../${relative}`, import.meta.url), "utf8");
     assert.equal(/docs\/research\/|openspec-adoption\.md|adoption branch|predates|subsequently authorized|previous adoption/i.test(source), false, relative);
   }

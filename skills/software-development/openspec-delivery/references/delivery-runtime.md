@@ -78,6 +78,10 @@ inventory. Select one by matching `verificationWorkspace` and `verificationSha`.
 A missing, repinned, locked or ambiguous selected workspace needs recovery. See
 [workspace.md](workspace.md) for authorized lifecycle commands.
 
+## Local feasibility inventory
+
+`preflight` also accepts a separate `feasibility` request with an absolute `repo`, pinned `{file, sha256}` references named `manifest` and `host`, and positive `maxPackets` and `maxUsd` bounds. It counts the two complete package inventories and repository scripts, estimates packet cost from the pinned manifest and host limit, and probes the configured `HERMES_SOURCE` and `PYTHONPATH` for a usable v16 scanner. The result is an estimate and grants neither execution nor spending authority. Failure or missing evidence returns `ok: false`. This mode does not replace P1–P8 admission. Compare raw v16 reports with the integrated baseline; the preflight does not run the scan.
+
 ## Preflight observations
 
 Supply a `preflight` object of independently retained observations. With a
