@@ -237,6 +237,8 @@ test("proof policy promotion is exact and every current spec fits its pinned exp
   assert.equal(checkPromotion({ capability, delta: retained, current }), 2);
   assert.equal(checkPromotion({ capability, delta: hotfix, current }), 2);
   assert.equal(checkPromotion({ capability, delta: targeted, current }), 3);
+  const approachHotfix = await readCapabilitySpec(await deltaDirectory("approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx"), capability);
+  assert.equal(checkPromotion({ capability, delta: approachHotfix, current }), 1);
   assert.equal((await readFile(path.join(currentSpecs, "openspec-integration", "spec.md"))).length, 62_787);
   const files = (await readdir(currentSpecs, { recursive: true })).filter((name) => path.basename(name) === "spec.md");
   assert.ok(files.includes(path.join("openspec-integration", "spec.md")));

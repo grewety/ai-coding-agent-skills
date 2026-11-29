@@ -6,7 +6,7 @@ import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { candidate, draftPolicyContext, planning, policyContext, proveTaskCompletion } from
   "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
-import { proposalFreeze } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
+import { charterObservation, proposalFreeze } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
 import { finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { evidenceCommand } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
 import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
@@ -87,7 +87,7 @@ test("draft and committed inventories share custom coverage and exclusions under
   assert.throws(() => candidate(candidateInput(f, plan, changed)), /frozen planning package/);
 });
 
-test("native freeze requires the observed custom schema artifact closure and exact file modes", (t) => {
+test("native freeze requires the observed custom schema artifact closure and exact file modes", async (t) => {
   const proofLevel = "receipt-only";
   const f = fixture(t, true, true, proofLevel);
   for (const excluded of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, excluded), { recursive: true });
@@ -143,6 +143,47 @@ test("native freeze requires the observed custom schema artifact closure and exa
   const acceptedCharter = assess(validation, undefined, "charter-v1", charter);
   assert.equal(acceptedCharter.action, "freeze-ready");
   assert.deepEqual(acceptedCharter.reviewProof, reviewProof);
+  // Exercise charterObservation's proof calculation through the freeze boundary.
+  // The independent replay is a sealed synthetic verifier; its framing is covered by review-direct tests.
+  for (const level of ["whole-file-read", "receipt-only"]) {
+    for (const scenario of ["declared", "gap", "open", "finding"]) {
+      const root = path.join(f.root, `${level}-${scenario}`);
+      mkdirSync(root);
+      const file = (name, value) => { const p = path.join(root, name); writeFileSync(p, value); return p; };
+      const ctx = { ...context, proofLevel: level };
+      const limitations = scenario === "declared" ? [{ class: "declared-deferral" }, { class: "containment-boundary" }] :
+        scenario === "gap" ? [{ class: "packet-gap" }] : [];
+      const native = { identity: { change, inputs: ctx.inputs, reviewerSession: "fixture-reviewer" }, reference: "direct-cli:fixture",
+        findings: scenario === "finding" ? [{ id: "F1" }] : [], coverageLimitations: limitations };
+      const record = { change, goal: "fixture goal", budget: 1, binding: "binding" };
+      const retained = { record, review: native, planningModes: ctx.modes };
+      const ledger = scenario === "open" ? [{ scope: "in-scope", status: "open" }] : [];
+      const replay = { phase: "complete", transport: "direct-cli", proofComplete: true, proofLevel: level,
+        coverage: level === "receipt-only" ? "receipt-only" : "whole-file", sessions: ["fixture-reviewer"],
+        result: { native }, approach: { action: "freeze-ready", record: { ledger } } };
+      const verifier = file("orchestration-core.mjs", `export function acceptConvergenceReview(x) { return { action: "freeze-ready", policy: "charter-v1", reference: x.review.reference, inputs: x.currentInputs }; }`);
+      const reviewVerifier = file("review-candidate.mjs", `export async function reviewCommand() { return ${JSON.stringify(replay)}; }`);
+      const request = file("request.json", JSON.stringify({ mode: "approach", policy: { parent: ctx.parent, target: ctx.target, planningModes: ctx.modes },
+        worker: { identity: { change, inputs: ctx.inputs } }, snapshot: { record } }));
+      const expect = file("expect.json", JSON.stringify({ proofLevel: level, statusSha256: "a".repeat(64) }));
+      const observationBytes = JSON.stringify(retained);
+      const observation = file("observation.json", observationBytes);
+      const digest = (p) => sha256(readFileSync(p));
+      const charterInput = { repo: f.repo, workspace: f.repo, proposal: {}, planningGrant: { ...input.planningGrant,
+        review: true, reviewBinding: "binding" }, charter: { verifier, verifierSha256: digest(verifier),
+        inventory: { verified: true, reference: "inventory", match: true, verifierSha256: digest(verifier) },
+        observation: { file: observation, sha256: sha256(observationBytes) }, reviewEvidence: { request, expect,
+          requestSha256: digest(request), expectSha256: digest(expect), verifier: reviewVerifier, verifierSha256: digest(reviewVerifier),
+          exportDirectory: path.join(root, "export"), output: path.join(root, "output") } } };
+      const observed = await charterObservation(charterInput, ctx, { goal: "fixture goal" }, workspace);
+      const bytes = JSON.stringify(validation);
+      const validationPath = file("validation.json", bytes);
+      const result = proposalFreeze({ input: { ...input, validation: { file: validationPath, sha256: sha256(bytes) } },
+        context: ctx, workspace, policy: { ...policy, approachPolicy: "charter-v1", requireApproachReview: true }, proposal, charter: observed });
+      assert.equal(observed.reviewProof.zeroWaiver, scenario === "declared", `${level}/${scenario}`);
+      assert.equal(result.action, scenario === "declared" ? "freeze-ready" : "stop", `${level}/${scenario}`);
+    }
+  }
   const adverse = { ...reviewProof, zeroWaiver: false };
   const blockedCharter = assess(validation, undefined, "charter-v1", { ...charter, reviewProof: adverse });
   assert.equal(blockedCharter.reason, "APPROACH_REVIEW_PENDING");

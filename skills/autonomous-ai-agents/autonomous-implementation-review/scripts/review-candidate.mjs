@@ -593,7 +593,7 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
       if (wholeFile || proofLevel === "receipt-only") {
         approach = accepted.admission;
         if (proofLevel && approach.action === "freeze-ready" &&
-            (accepted.receipt.coverageLimitations.length || approach.record.ledger.some(({ scope, status }) =>
+            (accepted.receipt.coverageLimitations.some(({ class: kind }) => !["declared-deferral", "containment-boundary"].includes(kind)) || approach.record.ledger.some(({ scope, status }) =>
               scope === "in-scope" && status === "open"))) approach = { ...approach, action: "blocked" };
       }
       files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: [accepted.receipt] });

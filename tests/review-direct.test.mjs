@@ -430,6 +430,36 @@ test("native approach readback binds the charter without approving the plan", as
   assert.match(runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags).error ?? "", /identity mismatch/i);
 });
 
+test("approach replay preserves declared limitations and blocks gaps or open ledger", async (t) => {
+  for (const proofLevel of ["whole-file-read", "receipt-only"]) {
+    for (const scenario of ["declared", "gap", "open"]) {
+      const f = await directFixture(t, "ok", { mode: "approach", proofLevel });
+      const script = f.file("fixture.cjs");
+      const source = await readFile(script, "utf8");
+      const mutation = scenario === "declared" ? { coverageLimitations: [
+        { class: "declared-deferral", task: "1.1" }, { class: "containment-boundary", boundary: "fixture" }] } :
+        scenario === "gap" ? { coverageLimitations: [{ class: "packet-gap", detail: "missing evidence" }] } :
+        { verdict: "Verdict: Findings", findings: [{ id: "F1", severity: "Low", path: "openspec/changes/review-fixture/proposal.md", line: 1,
+          impact: "impact", trigger: "trigger", remedy: "remedy", clause: "scope", scopeDisposition: "in-scope" }] };
+      await writeFile(script, source.replace('if (behavior === "preamble")', `{
+        const rows = frame.split("\\n");
+        const data = JSON.parse(rows[3]);
+        Object.assign(data, ${JSON.stringify(mutation)});
+        if (data.verdict === "Verdict: Findings") rows[1] = data.verdict;
+        rows[3] = JSON.stringify(data);
+        frame = rows.join("\\n");
+      }
+if (behavior === "preamble")`));
+      await prepareFixture(f);
+      const { verified } = await replayFixture(f, "complete");
+      if (scenario === "gap") assert.notEqual(verified.approach.action, "freeze-ready", `${proofLevel}/${scenario}`);
+      else assert.equal(verified.approach.action, scenario === "declared" ? "freeze-ready" : "blocked", `${proofLevel}/${scenario}`);
+      if (scenario === "declared") assert.equal(verified.result.native.coverageLimitations.length, 2);
+      if (scenario === "open") assert.ok(verified.approach.record.ledger.some((item) => item.scope === "in-scope" && item.status === "open"));
+    }
+  }
+});
+
 test("synthetic Antigravity dispatch uses the sealed strict settings and admits receipt-only replay", async (t) => {
   const f = await directFixture(t, "limitation", { client: "agy", proofLevel: "receipt-only" });
   const prep = await prepareFixture(f);
