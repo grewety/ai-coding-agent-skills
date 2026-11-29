@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { test } from "node:test";
-import { acquireClaim, claimPath, normalizeRepository, openRegistry, reserveSlot, retireReservation, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-claims.mjs";
+import { acquireClaim, claimPath, normalizeRepository, openRegistry, reserveSlot, retireReservation, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 
-const claimsModule = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-claims.mjs", import.meta.url).href;
+const claimsModule = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs", import.meta.url).href;
 const change = "fixture-01m84dt53xh6x16nwwqebacz8m";
 
 async function root(t) {

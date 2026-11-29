@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { schedulePackets, replayPacketSchedule } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-packet-scheduler.mjs";
+import { schedulePackets, replayPacketSchedule } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 
 export const startupLabels = ["claude", "Explore", "general-purpose", "Plan", "statusline-setup"];
 

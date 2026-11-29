@@ -1,3 +1,4 @@
+import { registerDirectEditTests } from "./direct-edit-custody-fixtures.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, chmodSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { fixtureTest as test } from "./test-shards.mjs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
-import { committedPostimages, planning, prFixRange, verifyArchive } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { committedPostimages, goalSnapshot, planning, prFixRange, verifyArchive } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { createRepresentation, sha256, stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { protectedFinish, replayFinishReviewProvenance, skillSyncDecision } from "../skills/software-development/openspec-delivery/scripts/protected-finish.mjs";
 
@@ -19,7 +20,7 @@ const iso = (time) => new Date(time).toISOString();
 
 import { finishPrFixReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 
-function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false, reduced = false) {
+function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false, reduced = false, goalFirst = false) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "protected-finish-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, "repo");
@@ -38,6 +39,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   git(repo, "config", "user.name", "Fixture");
   git(repo, "config", "user.email", "fixture@example.invalid");
   writeFileSync(path.join(repo, "AGENTS.md"), "# Fixture\n" +
+    (goalFirst ? "<!-- openspec-delivery-mode: goal-first -->\n" : "") +
     (standingTriggers ? `<!-- openspec-low-touch: ${JSON.stringify({ standingTriggers })} -->\n` : "") +
     (proofLevel ? `<!-- openspec-reviewer: direct-cli-v1 -->\n<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
   writeFileSync(path.join(repo, ".gitignore"), "*.ignored\n");
@@ -59,7 +61,11 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   writeFileSync(path.join(changeDir, ".openspec.yaml"), "schema: spec-driven\n");
   const requirement = "### Requirement: Synthetic behavior\n\nThe fixture SHALL pass.\n\n#### Scenario: Review\n- **WHEN** reviewed\n- **THEN** it passes\n";
   writeFileSync(path.join(changeDir, "specs", "fixture", "spec.md"), targeted ? "## ADDED Requirements\n\n" + requirement : "# Delta\n");
-  writeFileSync(path.join(changeDir, "proposal.md"), "---\ngithub_issue: https://github.com/example/sample/issues/9\n---\n# Proposal\n");
+  const goal = { schemaVersion: 1, outcome: "Fixture outcome", scope: ["accepted.txt"], invariants: ["No drift"],
+    nonGoals: ["External writes"], adaptableAssumptions: [], acceptance: ["Verified outcome"], gates: [["npm", "test"]],
+    localAuthority: { commits: true, stop: "Stop on drift" }, budgets: { minutes: 30, corrections: 3 } };
+  writeFileSync(path.join(changeDir, "proposal.md"), "---\ngithub_issue: https://github.com/example/sample/issues/9\n---\n# Proposal\n" +
+    (goalFirst ? "\n```openspec-goal-contract\n" + JSON.stringify(goal) + "\n```\n" : ""));
   writeFileSync(path.join(changeDir, "design.md"), "# Design\n");
   const tasks = path.join(changeDir, "tasks.md");
   writeFileSync(tasks, "## 1. Test\n\n- [ ] 1.1 Prove behavior\n");
@@ -89,7 +95,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   const url = "https://github.com/" + repository + "/pull/";
   const issue = "https://github.com/" + repository + "/issues/9";
   const identity = { repo, workspace, repository, branch, change, candidate: head, policyRevision: base,
-    mode: "task-guided", plan, planDigest: planning(repo, plan, change, Boolean(proofLevel)).digest, target: "main", targetRevision: base, issue };
+    mode: goalFirst ? "goal-first" : "task-guided", plan, planDigest: goalFirst ? goalSnapshot(repo, plan, change, base).digest : planning(repo, plan, change, Boolean(proofLevel)).digest, target: "main", targetRevision: base, issue };
   const now = Date.now();
   const startedAt = iso(now - 20_000);
   const observedAt = iso(now - 100);
@@ -119,21 +125,21 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   const hostConfiguration = proofLevel ? save("host", { schemaVersion: 3, reviewer: { client: "grok", model: "fixture" },
     maxBudgetUsd: 1, proofLevel }) :
     localHarness === undefined ? undefined : save("host", { schemaVersion: 1, localHarness });
-  const makeReview = (target, baseRevision, gateSha, label, finishReference, special) => {
+  const makeReview = (target, baseRevision, gateSha, label, finishReference, special, requiredAcceptance) => {
     const session = label + "-reviewer";
     const reference = sha256(label + "-report");
     const coverage = proofLevel === "receipt-only" ? "receipt-only" : "whole-file";
-    const proof = { proofLevel, coverage, reviewedHead: target, reviewedPlan: plan, reviewedPlanDigest: identity.planDigest,
+    const proof = { proofLevel, coverage, reviewedHead: target, reviewedPlan: plan, reviewedPlanDigest: goalFirst ? planning(repo, plan, change, true).digest : identity.planDigest,
       statusSha256: sha256(label + "-sealed"), reference, session, zeroWaiver: true };
     const id = { candidate: target, change, workspace: path.join(root, label + "-review-checkout"),
       inputs: planning(repo, plan, change, true).inputs, group: "1", task: "1.1", action: "1.1",
       implementerSession: label + "-implementer" };
     const replay = { phase: "complete", transport: "direct-cli", coverage, proofLevel, proofComplete: true, reviewProof: proof,
       reviewTransport: "direct-cli", reviewCoverage: coverage, reviewConfigurationSha256: hostConfiguration.sha256,
-      reviewSnapshot: { target, base: baseRevision, plan, planDigest: identity.planDigest, ...(special ? { prFix: special.scope } : {}) },
+      reviewSnapshot: { target, base: baseRevision, plan, planDigest: goalFirst ? planning(repo, plan, change, true).digest : identity.planDigest, ...(special ? { prFix: special.scope } : {}) },
       sessions: [session], ...(special ? { reviewAttachments: special.attachments } : {}),
       reviewPolicyBinding: { parent: base, target: base, finishReference },
-      request: { identity: id, acceptance: [`gate-run:${gateSha}`], scope: ["accepted.txt"],
+      request: { identity: id, acceptance: [`gate-run:${gateSha}`, ...(goalFirst ? [`goal-contract:${identity.planDigest}`] : []), ...(requiredAcceptance ? [requiredAcceptance] : [])], scope: ["accepted.txt"],
         authority: { approvalReference: "approved-plan", executionReference: "local-grant", authorSession: "author",
           orchestrator: "orchestrator", writer: "orchestrator" } },
       result: { identity: id, runtime: { session, readOnly: true }, report: { sha256: reference }, status: "completed",
@@ -785,3 +791,7 @@ test("protected finish and receipt provenance verify the checkbox child before o
     integrated: f.bound("substituted", { head: substituted, mergeCommit: substituted, gate: f.gate(substituted, "substituted-integrated").ref }) } });
   await assert.rejects(protectedFinish(altered, null, f.now, f.verifyHandover), /changed a reviewed PR-fix postimage/);
 });
+
+
+
+registerDirectEditTests({ test, fixture, git });

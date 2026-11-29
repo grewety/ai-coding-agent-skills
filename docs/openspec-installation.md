@@ -24,14 +24,14 @@ and three plugins. No upstream packages are vendored here.
 Keep companion packages complete when installing or updating: the delivery Git
 helpers import `scripts/git-environment.mjs` and document their allowlist and trusted
 configuration selectors in
-[references/git-environment.md](../skills/software-development/openspec-delivery/references/git-environment.md).
+[references/workspace.md#git-environment](../skills/software-development/openspec-delivery/references/workspace.md#git-environment).
 This adds no upstream skill or runtime dependency. Package installation/validation
 does not establish native Git behavior; missing native macOS/Windows results remain
 hardening completion blockers, and WSL or case simulations do not replace them.
 
 For explicit role setup and version policy, see [external AI roles and backend setup](configurable-backends.md).
 
-Delivery 1.14.3 (in `openspec-development` 1.14.3) also includes
+Delivery 1.14.4 (in `openspec-development` 1.14.4) also includes
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
@@ -39,7 +39,7 @@ Delivery 1.14.3 (in `openspec-development` 1.14.3) also includes
 evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.9.0
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
-`autonomous-orchestration` plugin is 1.19.0 (core skill 0.29.0). Installation, account sync and
+`autonomous-orchestration` plugin is 1.19.1 (core skill 0.29.1). Installation, account sync and
 host execution verification remain separate; package byte checks establish none
 of native client discovery, Desktop acceptance or scanner approval.
 
@@ -59,8 +59,8 @@ Keep delivery's `references/delivery-policy.md`, `references/task-authoring.md`
 and `scripts/delivery-policy.mjs`, plus orchestration's `references/portable-core.md`
 and `scripts/orchestration-core.mjs`, plus its required `references/worker-handoff.md`,
 `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
-`scripts/terminal-adapters.mjs` and `references/profile-preparation.md`, in complete copies and generated skill/plugin
-packages. Handoff support is not disposable worker scratch. Follow the
+`scripts/terminal-adapters.mjs` in complete copies and generated skill/plugin
+packages. The terminal-adapters reference includes profile preparation. Handoff support is not disposable worker scratch. Follow the
 [policy protocol](../skills/software-development/openspec-delivery/references/delivery-policy.md)
 for integrated-parent selection and contract-alignment/readiness checks.
 Goal-First applies to eligible local work with integrated parent opt-in.
@@ -507,9 +507,9 @@ Optional orchestration still needs a qualified terminal adapter and separately
 configured role/model/permission bindings:
 [terminal-adapters.md](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md)
 (`hermes`, `claude-code`, `codex`, `grok-build`), with
-[Herdr](../skills/autonomous-ai-agents/autonomous-implementation-review/references/herdr.md)
+[Herdr](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#herdr)
 serving only as the prequalified same-session human-input fallback and the legacy
-[Claude Code role protocol](../skills/autonomous-ai-agents/autonomous-implementation-review/references/claude-code-roles.md)
+[Claude Code role protocol](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#claude-code-roles)
 retired via `resolveLegacyRouteRequest`. Installing either upstream or companion
 skills does not configure those adapters or authorize execution.
 

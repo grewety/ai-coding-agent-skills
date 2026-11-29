@@ -117,7 +117,7 @@ implementation-review session.
 
 Use [guard.md](guard.md) for immutable plan/candidate/review/receipt identity. For an explicitly selected Direct-CLI level, retain the finish checkpoint and readback so archive replay can verify the receipt's `reviewProof` against the sealed handover and recover the separate closure proof. Use the receipt guard's `--policy-target` to name the original exact integrated target when replaying an explicitly governed receipt.
 Use [integration.md](integration.md) for protected publication, actual named-gate
-retention, and target readbacks. Use [recovery.md](recovery.md) when evidence is
+retention, and target readbacks. Use [continuation.md#recovery](continuation.md#recovery) when evidence is
 missing, a gate fails, or a review is rejected. Use [continuation.md](continuation.md)
 to select the next authorized delivery boundary. Those references retain their
 existing authority rules; this file does not widen them.
@@ -183,3 +183,12 @@ references, any remaining predicates, or the precise refused assertion.
 Capture actual command output and preserve provenance when extracting fields;
 keep incomplete, restricted and incompatible historical observations explicit.
 This command performs no collection, polling, repair, publication or remote write.
+
+
+## Direct-edit custody
+
+A receipt may select `directEditCustody` with `{schemaVersion: 1, kind: "direct-edit", custodySha256, integratedGateSha256}` only under an independently retained explicit direct-edit authority. Supply the independently pinned `directEditCustody: {file, sha256}` to the receipt or archive verifier. The retained record has `schemaVersion: 1`, `kind: "direct-edit-custody"`, an owner-private `records` directory, exact `identity`, and separately pinned `authority`, `implementationGate` and `integratedGate` references. It also contains the independently sealed candidate `handover`, matching `implementationReview`, `hostConfigurationSha256`, and complete `mergeReadbacks`.
+
+The authority record is `kind: "direct-edit-authority"`, with `authorized: true`, a stable `reference`, the exact identity, `orchestrator`, candidate integration and verified SHAs, PR URL, reviewer verifier and host configuration hashes, and approved `closureGates`; Task-Guided authority also pins `approvedGates`. Replay verifies the approved gates at the candidate and integrated revision, the exact merged PR readbacks, and a fresh zero-waiver review with the retained request, report and status hashes. It checks Git ancestry and never synthesizes a protected-finish checkpoint. A direct-edit record cannot be mixed with protected-finish, task-completion inheritance, or PR-fix lineage.
+
+For archive replay, supply a separate pinned `directClosure` record of `kind: "direct-edit-closure"`. It names the exact integrated revision, closure candidate and merge, PR readbacks, receipt SHA-256, gate bundle and independent factual reviewer handover. The closure review acceptance includes `factual-closure:<receipt-sha256>`; its session and report must differ from the implementation review. These retained files and hashes are evidence inputs, not permission to publish, integrate or close an issue.

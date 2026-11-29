@@ -769,7 +769,7 @@ subject to the separate named finish grant.
 `/openspec-delivery` ships the read-only package-relative `scripts/change-guard.mjs`
 helper. Its [guard](../skills/software-development/openspec-delivery/references/guard.md),
 [integration](../skills/software-development/openspec-delivery/references/integration.md)
-and [recovery](../skills/software-development/openspec-delivery/references/recovery.md)
+and [recovery](../skills/software-development/openspec-delivery/references/continuation.md#recovery)
 references own the commands and recovery table.
 
 The helper validates committed identities, plan continuity, review binding and
@@ -780,7 +780,7 @@ dirty work and uncertain API outcomes. Read back before retrying a write.
 
 The packaged Git environment contract governs allowlisted paths, explicit
 config selectors, protected object topology and Windows path handling.
-[Git child environment](../skills/software-development/openspec-delivery/references/git-environment.md).
+[Git child environment](../skills/software-development/openspec-delivery/references/workspace.md#git-environment).
 
 The separate `references/evidence-retention.md` and
 `scripts/evidence-retention.mjs` pair is local representation support, not a Git
@@ -838,9 +838,9 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.14.3 and `openspec-next` 0.9.0 in
-`openspec-development` 1.14.3, and core skill 0.29.0 in
-`autonomous-orchestration` 1.19.0. The `delivery-operations` bundle and both of
+Current source versions are delivery 1.14.4 and `openspec-next` 0.9.0 in
+`openspec-development` 1.14.4, and core skill 0.29.1 in
+`autonomous-orchestration` 1.19.1. The `delivery-operations` bundle and both of
 its skills are 1.0.1.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
@@ -855,9 +855,9 @@ references, `scripts/delivery-policy.mjs`, `scripts/delegated-delivery.mjs`,
 `scripts/finish-trigger-credits.mjs` and `scripts/pr-fix-lineage.mjs`, plus orchestration's
 `references/portable-core.md`, `scripts/orchestration-core.mjs`,
 `references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
-`references/terminal-adapters.md`, `scripts/terminal-adapters.mjs` and
-`references/profile-preparation.md`, `scripts/run-implementer.mjs`,
-its runtime helpers and `scripts/review-packet-scheduler.mjs`.
+`references/terminal-adapters.md`, `scripts/terminal-adapters.mjs`,
+`scripts/run-implementer.mjs`, its runtime helpers and `scripts/review-preflight.mjs`.
+The terminal-adapters reference includes profile preparation.
 The handoff pair is required portable support; it does not qualify a client or
 replace protected publication, independent review or delivery acceptance.
 
@@ -885,7 +885,7 @@ execution, protected integration or deployment acceptance. Publication, live
 issues, protection settings and installed profiles need separate authorization.
 
 For Git environment hardening, also run the focused command in the
-[environment contract](../skills/software-development/openspec-delivery/references/git-environment.md)
+[environment contract](../skills/software-development/openspec-delivery/references/workspace.md#git-environment)
 on native Linux, macOS and Windows and retain each platform's actual command/results.
 WSL is Linux evidence, not native Windows evidence; case simulations and scratch
 plugin validation are supplementary. Missing native results block hardening

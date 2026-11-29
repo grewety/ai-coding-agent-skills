@@ -4,8 +4,7 @@ import { captureLimit } from "./bounded-worker.mjs";
 import { absolute, digest, equal, fields, git, hash, jsonBytes, need, normalizeTasks, parseStrictJson, planFiles,
   planningPrefix, relative, separate, sha, tree, utf8, verifiedGitRoot, within } from "./review-inputs.mjs";
 import { readClosed, requestBytes, safePath, validateRequest } from "./worker-handoff.mjs";
-import { identifier, privateDirectory, trustedJson } from "./implementer-state.mjs";
-import { repositoryIdentity } from "./implementer-claims.mjs";
+import { identifier, privateDirectory, repositoryIdentity, trustedJson } from "./implementer-state.mjs";
 
 export const maximumBatch = 4;
 export const maximumAttemptMs = 10800000;

@@ -151,3 +151,8 @@ those controls and record the rationale for each matching finding. Hermes
 community-install refusals still apply. Publication requires
 `npm run test:security` with the approved trusted `HERMES_SOURCE` and compatible
 Python.
+
+
+## Compact approach receipts
+
+New Direct-CLI approach review requests set `receiptSchemaVersion: 2`. The sealed request and exported review context retain the complete correction; the terminal identity carries `correctionSha256`, the SHA-256 of recursively key-sorted canonical JSON plus LF, rather than copying the correction object. Offline replay compares the exported correction with the sealed request, reconstructs the full identity, and rechecks the before and amended planning inventories. Mixed forms and unknown versions fail. An absent version identifies a legacy receipt for offline replay; launch of a new approach requires version 2. This does not alter candidate receipt identity or grant review authority.

@@ -5,7 +5,7 @@ import { lstat, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
-import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-admission.mjs";
+import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
 import { absolute, buildExport, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
   prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { observeDirectRuntime, runDirectPacket } from "./review-runtime.mjs";
@@ -15,11 +15,11 @@ import { checkProbeSpend, checkReviewSpend, withDirectReviewSettlement, withProb
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
 import { auditVersion } from "./runtime-version.mjs";
-import { upstreamClasses } from "./review-upstream-status.mjs";
+import { upstreamClasses } from "./review-preflight.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
-import { auditClaudeStream, auditPiStream } from "./review-stream.mjs";
+import { auditClaudeStream, auditPiStream } from "./review-preflight.mjs";
 import { createAttempt, legacyReviewFields, legacyReviewIdentity, publishResult, readClosed, readHandoff, requestBytes as workerRequestBytes, writeClosed } from "./worker-handoff.mjs";
-import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-packet-scheduler.mjs";
+import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-preflight.mjs";
 
 import { directReviewSettings } from "./agent-role-adapters.mjs";
 import { directReviewHost, invocation, reviewerAuthHome, reviewerHelp, reviewerProvider } from "./review-direct-adapters.mjs";
@@ -753,6 +753,8 @@ async function directCommand(command, mode, options) {
     await checkPrior(request, expect, prepared);
     return verifyDirect(directory, request, expect, prepared, false, retry, localParent);
   }
+  need(request.mode !== "approach" || request.receiptSchemaVersion === 2,
+    "New approach reviews require compact receipt schema 2");
   const repositoryRoots = reviewRepositoryRoots(workspace);
   need(repositoryRoots.every((root) => separate(exportDirectory, root)), "Export overlaps a Git worktree or common directory");
   const hostFile = options["host-config"];

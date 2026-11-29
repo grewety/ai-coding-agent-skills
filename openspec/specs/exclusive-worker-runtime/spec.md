@@ -141,3 +141,14 @@ The runtime SHALL allow at most one automatic same-outcome continuation after a 
 - **WHEN** evidence is missing or stale, the checkout has no attributable progress or contains disallowed changes, the prior process can still write, ownership conflicts, authority has expired, or the automatic continuation was already consumed
 - **THEN** recovery preserves work and evidence, refuses a successor and never resets budgets or releases an unsettled slot.
 - **AND** neither a timeout nor a progress checkpoint can tick tasks or substitute for an accepted handover. Existing native approval waits and native turn-cap continuation retain their separate checks and share the original execution budgets.
+
+### Requirement: Codex schema-4 qualification compatibility
+The implementer adapter SHALL support schema-4 qualification for Codex 0.172.0 and later compatible versions while retaining the existing qualified-route admission controls.
+
+#### Scenario: Compatible qualified Codex
+- **WHEN** the observed Codex version and schema-4 evidence satisfy every applicable qualification control
+- **THEN** worker-backed execution can be admitted without a direct-edit fallback.
+
+#### Scenario: Qualification evidence is inadequate
+- **WHEN** version, effective settings, native containment, controls or evidence are unsupported, missing or mismatched
+- **THEN** dispatch remains blocked with the actual failed predicate and no automatic fallback.

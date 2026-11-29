@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,6 +65,40 @@ test('sequential fallback runs the complete inventory in fresh snapshots', async
   assert.equal(bundle.results.length, 2);
   assert.notEqual(bundle.results[0].checkout, bundle.results[1].checkout);
   assert.equal(verifyGateBundle(bundle, { head: f.parent, gates }).passed, true);
+});
+
+test('security baseline disposition verifies captured reports and controls', async t => {
+  const f = fixture(t);
+  const bin = path.join(f.root, 'bin'); mkdirSync(bin);
+  const npm = path.join(bin, 'npm');
+  const previous = process.env.PATH; process.env.PATH = `${bin}${path.delimiter}${previous}`;
+  t.after(() => { process.env.PATH = previous; });
+  const gates = [{ argv: ['npm', 'run', 'test:security'], timeoutMs: 5000 }];
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+  const scanner = 'b'.repeat(64);
+  const finding = { pattern_id: 'p', severity: 'medium', category: 'test', file: 'x', match: 'm' };
+  const report = findings => JSON.stringify({ scanner_version: 'skills-guard-v16', scanner_sha256: scanner,
+    packages: [{ name: 'sample', findings }], ok: false }, null, 2) + '\n';
+  const install = output => { writeFileSync(npm, `#!/bin/sh\nprintf 'build\n'\nprintf '%s' '${output}'\nprintf 'Ran 3 tests in 0.1s\n\nOK\n' >&2\nexit 1\n`); chmodSync(npm, 0o755); };
+  const capture = async (name, disposition) => captureGateBundle({ repo: f.repo, head: f.parent, gates,
+    output: path.join(f.root, name), ...(disposition ? { securityBaselineDisposition: disposition } : {}) });
+  install(report([finding]));
+  const baseline = await capture('baseline.json');
+  const baselineRecord = read(baseline.output).results[0].record;
+  const disposition = { verified: true, authorityReference: 'operator-decision/test', baselineSha: f.parent,
+    scannerSha256: scanner, baselineReportSha256: hash(report([finding])), candidateReportSha256: hash(report([finding])),
+    negativeControlsPassed: 3, addedFindings: 0, baselineRecord };
+  const valid = await capture('valid.json', disposition);
+  assert.equal(valid.ok, true);
+  assert.equal(verifyGateBundle(read(valid.output), { head: f.parent, gates }).passed, true);
+  install(report([finding, finding]));
+  const added = await capture('added.json', { ...disposition, candidateReportSha256: hash(report([finding, finding])) });
+  assert.equal(added.ok, false);
+  assert.throws(() => verifyGateBundle(read(added.output), { head: f.parent, gates }), /added findings/);
+  writeFileSync(npm, '#!/bin/sh\nexit 1\n'); chmodSync(npm, 0o755);
+  const fake = await capture('fake.json', disposition);
+  assert.equal(fake.ok, false);
+  assert.throws(() => verifyGateBundle(read(fake.output), { head: f.parent, gates }), /negative controls/);
 });
 
 test('checkbox inheritance requires a direct eligible child and matching passing parent', async t => {

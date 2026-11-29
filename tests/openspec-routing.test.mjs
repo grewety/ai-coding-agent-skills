@@ -22,8 +22,9 @@ test("companion skills route OpenSpec work before generic procedure", async () =
   for (const [name, directory] of Object.entries(entry)) {
     if (name === "integration") continue;
     const source = await read(`${directory}SKILL.md`);
-    assert.match(source, /references\/openspec\.md/, `${name} does not route to its OpenSpec reference`);
-    const route = source.indexOf("references/openspec.md");
+    const referencePath = name === "orchestration" ? "references/terminal-adapters.md#openspec" : "references/openspec.md";
+    assert.ok(source.includes(referencePath), `${name} does not route to its OpenSpec reference`);
+    const route = source.indexOf(referencePath);
     const procedure = source.indexOf("## Procedure");
     assert.ok(route > 0 && route < procedure, `${name} must route before its procedure`);
     assert.doesNotMatch(source, /phased-plan-|application-records/);
@@ -80,7 +81,7 @@ test("capability-wireframes uses stable keys and change-owned proposals", async 
 
 test("autonomous-implementation-review bounds orchestration to one change and supported hosts", async () => {
   const source = await read(`${entry.orchestration}SKILL.md`);
-  assert.match(source, /^version: 0\.29\.0$/m);
+  assert.match(source, /^version: 0\.29\.1$/m);
   assert.match(source, /A planning-only request stops after proposal\/spec\/design\/tasks/);
   assert.match(source, /qualified terminal adapter/);
   assert.match(source, /resolveLegacyRouteRequest/);
@@ -89,7 +90,7 @@ test("autonomous-implementation-review bounds orchestration to one change and su
   assert.match(source, /\/goal draft \/openspec-delivery <name>/);
   assert.equal([...source.matchAll(/^\s*\/goal draft \/openspec-delivery .+$/gm)].length, 1);
   assert.doesNotMatch(source, /phased-plan-|application-records/);
-  const reference = await read(`${entry.orchestration}references/openspec.md`);
+  const reference = await read(`${entry.orchestration}references/terminal-adapters.md`);
   assert.ok(reference.length > 900, "OpenSpec orchestration reference must stay substantive");
   for (const expected of [
     /one authorized native OpenSpec change/,
@@ -121,7 +122,7 @@ test("integration treats GitHub as documentation and review, not a task lock", a
 
 test("the autonomous category contract owns the OpenSpec orchestration boundary", async () => {
   const contract = await read("autonomous-ai-agents/AGENTS.md");
-  assert.match(contract, /references\/openspec\.md/);
+  assert.match(contract, /references\/terminal-adapters\.md#openspec/);
   assert.match(contract, /openspec-delivery/);
   assert.match(contract, /sole\s+Git\/`tasks\.md`/);
   assert.match(contract, /`code-tab-phase-roles`/);

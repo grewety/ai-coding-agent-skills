@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { packetize, parseStrictJson } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
-import { auditClaudeStream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-stream.mjs";
-import { admitReceipt, reviewPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-admission.mjs";
+import { auditClaudeStream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import { admitReceipt, reviewPrompt, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { convergencePacket, startConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 
 const beginReceipt = "BEGIN_REVIEW_RECEIPT";
@@ -434,4 +434,34 @@ test("archive rejects changed bytes or modes, additions, omissions, unsafe dates
     const f = await archivedCandidate(t, variant);
     await assert.rejects(buildExport(f.request), message, variant);
   }
+});
+
+
+test("compact approach receipts bind correction and reject mixed or changed inputs", () => {
+  const change = "fixture-change";
+  const inputs = Object.fromEntries(["openspec/config.yaml", ...[".openspec.yaml", "proposal.md", "tasks.md"]
+    .map((name) => `openspec/changes/${change}/${name}`)].map((name) => [name, "a".repeat(64)]));
+  const record = startConvergenceReview({ change, goal: "Review", passRule: "charter-v1", budget: 2,
+    charter: { clauses: ["scope"], boundaries: ["fixture"], tasks: ["1.1"], gates: ["test"] },
+    binding: { route: "terminal-adapter", client: "claude-code", model: "fixture", qualified: true,
+      independent: true, readOnly: true, permissions: ["read"] } });
+  const packet = { paths: ["plan/proposal.md"] };
+  const first = convergencePacket({ record, inputs, packetHashes: { "packet-1": "b".repeat(64) },
+    authorSession: "author", reviewerSession: "reviewer-1" });
+  const firstRequest = { mode: "approach", snapshot: { record }, worker: { identity: { inputs } } };
+  const initial = admitReceipt(firstRequest, first, reviewPrompt(firstRequest, first, packet, 0, 1, "ref-1").split("\n").slice(-5).join("\n"), 0, "ref-1", packet).admission.record;
+  const amended = { ...inputs, "openspec/config.yaml": "c".repeat(64) };
+  const correction = { verified: true, reference: "validation", strictExitCode: 0, metadataExitCode: 0, beforeInputs: inputs, amendedInputs: amended };
+  const request = { mode: "approach", receiptSchemaVersion: 2, session: "reviewer-2", snapshot: { record: initial, correction },
+    worker: { identity: { inputs: amended }, authority: { authorSession: "author" } } };
+  const prepared = { manifest: { files: [], packets: [packet] }, files: new Map([["review-context.json", jsonBytes({ correction })]]) };
+  const context = receiptContext(request, prepared);
+  assert.equal(context.identity.correctionSha256, hash(jsonBytes(correction)));
+  assert.equal(Object.hasOwn(context.identity, "correction"), false);
+  const report = reviewPrompt(request, context, packet, 0, 1, "ref-2").split("\n").slice(-5).join("\n");
+  assert.equal(admitReceipt(request, context, report, 0, "ref-2", packet).admission.action, "freeze-ready");
+  assert.throws(() => admitReceipt(request, context, report.replace(context.identity.correctionSha256, "f".repeat(64)), 0, "ref-2", packet), /identity mismatch/);
+  assert.throws(() => admitReceipt(request, context, report.replace('"correctionSha256":', '"correction":null,"correctionSha256":'), 0, "ref-2", packet), /identity mismatch/);
+  prepared.files.set("review-context.json", jsonBytes({ correction: { ...correction, reference: "changed" } }));
+  assert.throws(() => receiptContext(request, prepared), /Exported correction differs/);
 });

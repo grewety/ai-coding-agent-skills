@@ -624,7 +624,7 @@ function fresh(repo, verified, target, change, limit) {
   if (archives.length) requireThat(![...after.keys()].some((file) => file.startsWith(root(change))), "Both active and archived canonical change exist");
 }
 export async function verifyArchive({ repo, change, verified, head, archive, receiptSha256, receiptFile, committedReceiptPath,
-  issue, policyTarget, integrationReference, prFixLineage, verifyHandover, finishCheckpoint, finishRemote }) {
+  issue, policyTarget, integrationReference, prFixLineage, verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }) {
   repository(repo);
   root(change);
   requireThat(archivePattern(change).test(archive + "/"), "Archive identity mismatch");
@@ -638,7 +638,7 @@ export async function verifyArchive({ repo, change, verified, head, archive, rec
     "Committed archive receipt identity mismatch");
   return receipt({ repo, change, target: head, receipt: receiptFile, issue, allowIssueAbsent: true,
     "receipt-path": committedReceiptPath, limit: MAX_CLOSURE_COMMITS, policyTarget, integrationReference, prFixLineage,
-    verifyHandover, finishCheckpoint, finishRemote }, false);
+    verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }, false);
 }
 export function exactTree(repo, head) {
   repository(repo);
@@ -669,6 +669,9 @@ async function receipt(o, requireCheckout = true) {
     "expect-plan": record.value.planDigest }, false);
   requireThat(snapshot.tasksComplete, "Incomplete implementation tasks cannot complete a change");
   const completion = record.value.taskCompletion;
+  const direct = record.value.directEditCustody;
+  requireThat(!(direct && (completion || lineage || o.finishCheckpoint || o.finishRemote)) &&
+    Boolean(direct) === Boolean(o.directEditCustody) && (!o.directClosure || direct), "Direct-edit custody conflicts or is missing");
   requireThat(!(completion && lineage) && Boolean(lineage) === Boolean(o.prFixLineage), "Receipt PR-fix custody is missing or conflicts with task completion");
   const integrated = commit(o.repo, record.value.integrated);
   const verified = commit(o.repo, record.value.verified);
@@ -683,11 +686,21 @@ async function receipt(o, requireCheckout = true) {
   const pullRequest = record.value.integrationReference;
   let replay;
   if (policy?.proofLevel) {
-    requireThat(o.finishCheckpoint && o.finishRemote, "Receipt is missing independently retained review proof custody");
-    const { replayFinishReviewProvenance } = await import("./protected-finish.mjs");
-    replay = await replayFinishReviewProvenance(replayRequest,
-      { ...o, pullRequest, integrated, verified, archiveHead: target });
-  }
+    if (direct) {
+      requireThat(direct.schemaVersion === 1 && direct.kind === "direct-edit" &&
+        Object.keys(direct).sort().join(",") === "custodySha256,integratedGateSha256,kind,schemaVersion" &&
+        direct.custodySha256 === o.directEditCustody.sha256, "Invalid direct-edit receipt disposition");
+      const { replayDirectEditCustody } = await import("./protected-finish.mjs");
+      replay = await replayDirectEditCustody(replayRequest, { ...o, pullRequest, integrated, verified,
+        archiveHead: archivePattern(o.change).test(o["receipt-path"] ?? "") ? target : null, receiptSha256: record.sha256 });
+      requireThat(direct.integratedGateSha256 === replay.integratedGateSha256, "Direct-edit integrated gate hash differs");
+    } else {
+      requireThat(o.finishCheckpoint && o.finishRemote, "Receipt is missing independently retained review proof custody");
+      const { replayFinishReviewProvenance } = await import("./protected-finish.mjs");
+      replay = await replayFinishReviewProvenance(replayRequest,
+        { ...o, pullRequest, integrated, verified, archiveHead: target });
+    }
+  } else requireThat(!direct, "Direct-edit custody requires an adopting review policy");
   let fix;
   let gateAuthority;
   if (lineage) {
@@ -736,6 +749,12 @@ async function receipt(o, requireCheckout = true) {
     requireThat(digest === snapshot.planDigest && current.complete, "Integrated planning content changed or tasks incomplete");
   }
   gates(record.value.gates, verified);
+  if (replay?.hermes) requireThat(record.value.hermes?.command === "npm run test:security" &&
+    record.value.hermes.commit === verified && record.value.hermes.exitCode === 1 &&
+    record.value.hermes.baselineDisposition?.baselineSha === snapshot.base &&
+    stableJson(record.value.hermes.baselineDisposition) === stableJson(replay.hermes),
+    "Receipt Hermes disposition differs from independently verified gates");
+  else if (direct) requireThat(record.value.hermes === undefined, "Unexpected Hermes baseline disposition");
   if (gateAuthority) {
     const { gates: approved } = gateAuthority;
     for (const rows of [record.value.review.gates, record.value.gates]) {
@@ -756,6 +775,8 @@ async function receipt(o, requireCheckout = true) {
   return { ...snapshot, integrated, verified, target, receiptSha256: record.sha256, ...(reviewProof ? { reviewProof } : {}),
     ...(closureReviewProof ? { closureReviewProof } : {}), ...(completion ? { taskCompletion: completion } : {}), ...(fix ? { prFixLineage: fix } : {}) };
 }
+export { receipt as verifyReceiptEvidence };
+
 export function integratedPolicyContext(repo, parent, target, allowUnintegratedParent = false) {
   repository(repo);
   commit(repo, parent);
@@ -829,7 +850,7 @@ async function main() {
   const command = process.argv[2];
   requireThat(["planning", "planning-worktree", "policy-context", "candidate", "review", "receipt"].includes(command), "Expected planning, planning-worktree, policy-context, candidate, review or receipt command");
   const args = process.argv.slice(3);
-  const receiptRefs = ["pr-fix-lineage", "finish-checkpoint", "finish-readback"];
+  const receiptRefs = ["pr-fix-lineage", "finish-checkpoint", "finish-readback", "direct-edit-custody", "direct-edit-closure"];
   const receiptOptions = receiptRefs.flatMap((key) => [key, `${key}-sha256`]);
   const names = ["repo", "change", ...(command === "planning-worktree" ? ["parent", "target"] : command === "policy-context" ? ["plan", "target"] : command === "planning" ? ["head", "plan", "target"] : command === "receipt" ? ["target", "receipt", "issue", "receipt-path", "policy-target", "max-closure-commits", ...receiptOptions] : ["base", "head", "plan", "expect-plan", "gate-run", "gate-run-sha256", "mode", "target", ...(command === "review" ? ["issue", "review"] : [])])];
   const seen = new Set();
@@ -870,14 +891,14 @@ async function main() {
   }
   const limit = o["max-closure-commits"] === undefined ? MAX_CLOSURE_COMMITS : Number(o["max-closure-commits"]);
   requireThat(Number.isInteger(limit) && limit > 0 && limit <= MAX_CLOSURE_COMMITS, `--max-closure-commits must be an integer from 1 to ${MAX_CLOSURE_COMMITS}`);
-  const [prFixLineage, finishCheckpoint, finishRemote] = receiptRefs.map((key) => {
+  const [prFixLineage, finishCheckpoint, finishRemote, directEditCustody, directClosure] = receiptRefs.map((key) => {
     const file = o[key];
     const sha256 = o[`${key}-sha256`];
     requireThat(Boolean(file) === Boolean(sha256), `Supply both --${key} and --${key}-sha256`);
     return file && { file, sha256 };
   });
-  const verifyHandover = prFixLineage || finishCheckpoint ? (await import("./delivery-cli.mjs")).verifyHandover : undefined;
-  writeFileSync(1, `${JSON.stringify({ ok: true, ...await receipt({ ...o, limit, prFixLineage, verifyHandover, finishCheckpoint, finishRemote }) })}\n`);
+  const verifyHandover = prFixLineage || finishCheckpoint || directEditCustody ? (await import("./delivery-cli.mjs")).verifyHandover : undefined;
+  writeFileSync(1, `${JSON.stringify({ ok: true, ...await receipt({ ...o, limit, prFixLineage, verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }) })}\n`);
 }
 function isMain() {
   try { return realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url)); }

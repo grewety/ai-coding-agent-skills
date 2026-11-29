@@ -12,7 +12,7 @@ import { fixtureTest as test } from "./test-shards.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { roleQualificationBinding } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-bindings.mjs";
 import { checkoutStatus, privateCheckoutIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
-import { claimPath, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-claims.mjs";
+import { claimPath, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { observeImplementer, runImplementers, runtimeIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { readState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { operationProcess } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
@@ -97,7 +97,7 @@ emit("item.completed", item={"type": "agent_message", "text": "Synthetic native 
 emit("turn.completed", usage={"input_tokens": 1, "output_tokens": 6})
 `;
 
-async function fixture(t, label = "first", mode = "task-guided", prospective = false) {
+async function fixture(t, label = "first", mode = "task-guided", prospective = false, codexVersion = "0.171.0") {
   const source = { ...taskGuidedSource };
   const contract = { schemaVersion: 1, outcome: "valid", scope: ["allowed.txt"],
     invariants: ["Fixture isolation"], nonGoals: ["Publication"], adaptableAssumptions: [],
@@ -134,7 +134,7 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
-  if (["explicit", "stale"].includes(label)) {
+  if (["explicit", "explicit-172", "stale"].includes(label)) {
     await writeFile(path.join(workspace, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n");
   }
   git(workspace, "init", "-q", "-b", "change/runtime");
@@ -163,7 +163,7 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
   };
   const runtimeSha256 = await runtimeIdentity();
   // These pins and qualification records are fixtures only. They cannot qualify the candidate.
-  const executable = await pin("worker", shim, 0o700);
+  const executable = await pin("worker", shim.replace("codex-cli 0.171.0", "codex-cli " + codexVersion), 0o700);
   const reviewExecutable = await pin("review-bin", "synthetic reviewer pin", 0o700);
   const implementerInventory = [await pin("worker-skill.md", "synthetic worker skill"), await pin("worker-helper.mjs", "synthetic worker helper")];
   const reviewerInventory = [await pin("review-skill.md", "synthetic review skill"), await pin("review-helper.mjs", "synthetic reviewer helper")];
@@ -174,7 +174,7 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
     disableHostDiscovery: true, permissionMode: "named-workspace-write" });
   const reviewerConfiguration = await locator("review-settings.json", reviewerSettings);
   const initialPair = {
-    implementer: { client: "codex", model: "fixture-codex", provider: "openai", version: "0.171.0", route: "codex-native-named-workspace-write",
+    implementer: { client: "codex", model: "fixture-codex", provider: "openai", version: codexVersion, route: "codex-native-named-workspace-write",
       configuration: codexSettings, inventory: implementerInventory, slot: codexHome, executable, home, xdg, codexHome },
     reviewer: { client: "claude-code", model: reviewerSettings.model, provider: "anthropic", version: "2.1.330", route: "claude-bubblewrap-read-only",
       configuration: reviewerConfiguration, inventory: reviewerInventory, slot: reviewSlot, session: randomUUID() },
@@ -234,7 +234,7 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
 const implementerControls = ["effectiveSettings", "workspaceWrite", "isolatedHomeAndXdg", "ambientDiscoverySuppressed",
   "exclusiveClaim", "protectedPathsDenied", "publicationDenied", "nonInteractive", "originalProcessTreeSettled",
   "sealedFileHandover", "inventoryUnchanged"];
-async function explicitHost(t, f, fault, client = "claude") {
+async function explicitHost(t, f, fault, client = "claude", checkedVersion = false) {
   const pair = structuredClone(f.pair);
   const runtimeSha256 = f.hostValue.runtimeSha256;
   const claude = client === "claude";
@@ -260,7 +260,7 @@ esac
     });
   }
   const implementer = { client: "codex", provider: "openai", model: pair.implementer.model, reasoningEffort: "high",
-    executable: pair.implementer.executable, versionPolicy: "exact", exactVersion: "0.999.0", versionCheck: false };
+    executable: pair.implementer.executable, versionPolicy: "exact", exactVersion: fault === "version" ? "0.171.0" : checkedVersion ? pair.implementer.version : "0.999.0", versionCheck: checkedVersion };
   const directory = f.dir("role-setup");
   await mkdir(directory, { mode: 0o700 });
   const setup = { schemaVersion: 2, directory, roles: { orchestrator: implementer, implementer, helper: null },
@@ -777,4 +777,26 @@ test("a timeout with empty or out-of-scope checkout output seals no reusable pro
     else assert.match(result.reason, /out-of-scope/);
     assert.equal(await readState(attemptDirectory(f, name), "timeout-progress.json", true), null);
   }
+});
+
+
+test("schema-4 explicit Codex 0.172 uses its checked version and qualified identity", async (t) => {
+  const f = await fixture(t, "explicit-172", "goal-first", false, "0.172.0");
+  const hostPin = await explicitHost(t, f, undefined, "claude", true);
+  const entry = await f.assignment("explicit-172", "valid", { hostPin });
+  const [result] = await run(f, [entry], { standalone: true });
+  assert.equal(result.phase, "completed", result.reason);
+  const launch = await readState(attemptDirectory(f, "explicit-172"), "launch.json");
+  assert.equal(launch.roleAudit.implementer.runtimeVersion.observedVersion, "0.172.0");
+  assert.equal(launch.roleAudit.implementer.runtimeVersion.comparison, "passed");
+});
+
+
+test("schema-4 rejects a checked Codex version mismatch", async (t) => {
+  const f = await fixture(t, "explicit-172", "goal-first", false, "0.172.0");
+  const hostPin = await explicitHost(t, f, "version", "claude", true);
+  const entry = await f.assignment("explicit-172-mismatch", "valid", { hostPin });
+  const [result] = await run(f, [entry], { standalone: true });
+  assert.equal(result.phase, "unsupported");
+  assert.match(result.reason, /version/i);
 });

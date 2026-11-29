@@ -19,11 +19,11 @@ const exists = async (file) => {
 
 // This allowlist is local to delivery so verification never loads companion code.
 const runtimeSources = [
-  "bounded-worker.mjs", "bounded-worker.py", "implementer-bindings.mjs", "implementer-claims.mjs",
+  "bounded-worker.mjs", "bounded-worker.py", "implementer-bindings.mjs",
   "implementer-observations.mjs", "implementer-recovery.mjs", "implementer-runtime.mjs", "implementer-sandbox.mjs",
   "implementer-state.mjs", "implementer-supervisor.mjs", "implementer-supervisor.py", "orchestration-core.mjs",
-  "review-admission.mjs", "review-archive.mjs", "review-candidate.mjs", "review-inputs.mjs", "review-packet-scheduler.mjs", "review-relay.mjs",
-  "review-runtime-scratch.mjs", "review-runtime.mjs", "review-sandbox-bridge.mjs", "review-stream.mjs",
+  "review-candidate.mjs", "review-inputs.mjs", "review-relay.mjs",
+  "review-runtime-scratch.mjs", "review-runtime.mjs", "review-sandbox-bridge.mjs",
   "run-implementer.mjs", "terminal-adapters.mjs", "worker-handoff.mjs", "worker-runtime-policy.mjs",
 ];
 
@@ -34,7 +34,7 @@ const configurableRuntimeSources = [
 
 const lowTouchRuntimeSources = [
   "harness-result.mjs", "low-touch-policy.mjs", "planning-inventory.mjs", "review-preflight.mjs",
-  "review-spend.mjs", "review-upstream-status.mjs",
+  "review-spend.mjs",
 ];
 
 const directRuntimeSources = ["review-direct-adapters.mjs", "review-direct-receipt.mjs", "review-direct-supervisor.mjs",
@@ -79,10 +79,10 @@ export async function readDelegation(input, { context, policy, identity, impleme
     [input.repo, identity.workspace].every((root) => separate(root, scripts)), "Independent implementer package is outside its allowed location");
   const inventory = verifyRuntimeInventory(selected, scripts);
   const load = (name) => import(pathToFileURL(path.join(scripts, name + ".mjs")).href);
-  const [runtime, state, claims, worker, bindings, handover, recovery, observations, encoding, reviewer] = await Promise.all(
-    ["implementer-runtime", "implementer-state", "implementer-claims", "worker-runtime-policy", "implementer-bindings",
+  const [runtime, state, worker, bindings, handover, recovery, observations, encoding, reviewer] = await Promise.all(
+    ["implementer-runtime", "implementer-state", "worker-runtime-policy", "implementer-bindings",
       "worker-handoff", "implementer-recovery", "implementer-observations", "review-inputs", "review-candidate"].map(load));
-  const registry = registryOverride ?? claims.defaultRegistry();
+  const registry = registryOverride ?? state.defaultRegistry();
   await handover.safePath(registry, true);
   if (await exists(registry)) await state.privateDirectory(registry);
   const entry = await state.trustedJson(selected.assignment);
@@ -93,7 +93,7 @@ export async function readDelegation(input, { context, policy, identity, impleme
   worker.validateInvocation(assignment);
   const request = assignment.request;
   const id = request.identity;
-  const repository = claims.repositoryIdentity(identity.workspace);
+  const repository = state.repositoryIdentity(identity.workspace);
   need([input.repo, identity.workspace, ...request.evidenceRoots, registry].every((root) =>
     separate(root, selected.assignment.path) && separate(root, scripts)), "Runtime or assignment overlaps protected or mutable state");
   need(id.change === identity.change && id.workspace === identity.workspace && id.plan === identity.plan &&
@@ -123,7 +123,7 @@ export async function readDelegation(input, { context, policy, identity, impleme
       shortAuthority.roles[role].runtimeBindingSha256 === bindings.roleQualificationBinding(roles.pair[role], roles.roleAudit?.[role])),
     "Exclusive runtime selected a different pair than the short approval card");
   }
-  const directory = claims.claimPath(registry, repository, id.change);
+  const directory = state.claimPath(registry, repository, id.change);
   const owner = await exists(directory) ? await state.readState(directory, "owner.json") : null;
   const reviewerInventorySha256 = sha256(encoding.jsonBytes(roles.pair.reviewer.inventory));
   const verifiedApproval = { ...identity, schemaVersion: 1, verified: true, approved: approval.approved,
@@ -176,7 +176,7 @@ export async function readDelegation(input, { context, policy, identity, impleme
       need(prospective && owner && typeof runtime.predecessorCheck === "function",
         "Integrated policy does not select timeout continuation");
       ({ timeoutContinuation } = await runtime.predecessorCheck(assignment, grant, roles, registry, directory, data.history));
-      need(!await exists(claims.slotPath(registry, roles.physicalSlot)), "Physical role slot is occupied");
+      need(!await exists(state.slotPath(registry, roles.physicalSlot)), "Physical role slot is occupied");
     }
     await worker.checkCheckout(request, grant, { allowRetainedProgress: Boolean(timeoutContinuation) });
     return { ...data, phase: "dispatch", continuation, timeoutContinuation, timeoutMs: window?.timeoutMs };
@@ -191,7 +191,7 @@ export async function readDelegation(input, { context, policy, identity, impleme
   need(view.phase === observation.phase && (view.state.session?.session ?? null) === observation.session,
     "Original attempt changed during readback");
   data.phase = view.phase;
-  const slot = claims.slotPath(registry, launch.slot);
+  const slot = state.slotPath(registry, launch.slot);
   const release = await state.readState(attemptDirectory, "slot-release.json", true);
   const reservation = release ? `${slot}-retired-${launch.claimId}-${launch.attempt}` : slot;
   need(same(await state.readState(reservation, "reservation.json"), launch.reservation), "Original role reservation differs");

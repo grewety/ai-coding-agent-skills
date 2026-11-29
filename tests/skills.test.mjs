@@ -52,12 +52,13 @@ test("autonomous-implementation-review packages its selection helper", async () 
   const directory = path.join(skillsRoot, "autonomous-ai-agents", "autonomous-implementation-review");
   const source = await readFile(path.join(directory, "SKILL.md"), "utf8");
   const helper = await readFile(path.join(directory, "scripts", "herdr_panes.py"), "utf8");
-  const transport = await readFile(path.join(directory, "references", "herdr.md"), "utf8");
-  const lifecycle = await readFile(path.join(directory, "references", "lifecycle-watch.md"), "utf8");
-  const environment = await readFile(path.join(directory, "references", "environment-passthrough.md"), "utf8");
+  const combined = await readFile(path.join(directory, "references", "terminal-adapters.md"), "utf8");
+  const transport = combined.split('<a id="herdr"></a>')[1].split('<a id="openspec"></a>')[0];
+  const lifecycle = combined.split('<a id="lifecycle-watch"></a>')[1];
+  const environment = combined.split('<a id="environment-passthrough"></a>')[1].split('<a id="profile-preparation"></a>')[0];
   assert.ok(source.length < 6500, "keep the normal orchestration path compact");
   assert.ok(transport.length < 6500, "transport reference must not accumulate duplicated procedures");
-  assert.match(source, /references\/herdr\.md/);
+  assert.match(source, /references\/terminal-adapters\.md#herdr/);
   assert.match(source, /\/goal draft \/openspec-delivery <name>/);
   assert.match(source, /qualified terminal adapter/);
   assert.match(source, /resolveLegacyRouteRequest/);
@@ -80,13 +81,13 @@ test("autonomous-implementation-review packages its selection helper", async () 
     /interaction-fallback-only/,
     /herdr-fallback/,
     /scripts\/herdr_panes\.py/,
-    /lifecycle-watch\.md/,
+    /terminal-adapters\.md#lifecycle-watch/,
     /not an immediate\s+foreground-turn interrupt/,
     /Do not install `herdr integration install hermes`/,
   ]) {
     assert.match(transport, expected);
   }
-  assert.match(lifecycle, /profile-preparation\.md/);
+  assert.match(lifecycle, /terminal-adapters\.md#profile-preparation/);
   assert.match(lifecycle, /Never inject a status request while watching/);
   for (const expected of [/herdr_lifecycle_watch\.mjs/, /never runs `agent prompt`/,
     /inconclusive_fast/, /--resume-from/, /no lifecycle deadline/, /state_change_seq/, /completion_seq/]) {

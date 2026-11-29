@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { deliveryFeasibility } from "./delivery-preflight.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ import { cardDisplay, currentCard, narrowRestrictions, observed, recordCard, rec
 import { checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoint } from "./operator-status.mjs";
 import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
-import { protectedFinish, verifyReviewHostHarness } from "./protected-finish.mjs";
+import { protectedFinish, replayDirectEditCustody, verifyReviewHostHarness } from "./protected-finish.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
 
 export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
@@ -633,6 +634,7 @@ export async function deliveryCommand(command, input, options) {
   if (command === "finish-preflight") return deliveryCommand("finish-readiness", input, options);
   switch (command) {
     case "pr-watch": return watchPullRequest(input);
+    case "direct-edit-custody": return replayDirectEditCustody(input.request, { ...input.evidence, verifyHandover });
     case "finish":
     case "reserve-finish-trigger":
     case "settle-finish-trigger":
@@ -706,6 +708,7 @@ export async function deliveryCommand(command, input, options) {
       return { range, postimages: committedPostimages(input.repo, input.head, [...range.files, ...(input.impacted ?? [])].sort()) };
     }
     case "preflight": {
+      if (input.feasibility !== undefined) return deliveryFeasibility(input);
       let policy;
       try {
         if (input.plan) policy = inspectPolicy(input).policy;
@@ -823,9 +826,12 @@ export async function deliveryCommand(command, input, options) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const [command, ...args] = process.argv.slice(2);
-    const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" } } });
+    const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" }, "settle-all": { type: "boolean" } } });
     need(values.input?.length === 1, "Expected one --input JSON file");
-    const result = await deliveryCommand(command, readJson(values.input[0]));
+    need(!values["settle-all"] || command === "pr-watch", "--settle-all is only valid for pr-watch");
+    const input = readJson(values.input[0]);
+    need(!values["settle-all"] || input.settleAll !== false, "Conflicting settle-all selection");
+    const result = await deliveryCommand(command, values["settle-all"] ? { ...input, settleAll: true } : input);
     writeFileSync(1, `${JSON.stringify(result)}\n`);
     if (result.ok === false) process.exitCode = 1;
   } catch (error) {

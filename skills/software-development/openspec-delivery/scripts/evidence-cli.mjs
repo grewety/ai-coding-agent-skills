@@ -26,26 +26,44 @@ const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(v
 // This observes an already existing PR. It never starts checks or changes remote state.
 export async function watchPullRequest(input, { observe = observePullRequest, now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
-  const { repository, number, head, timeoutMs, intervalMs } = input;
+  const { repository, number, head, timeoutMs, intervalMs, settleAll = false, requiredChecks } = input;
+  need(typeof settleAll === "boolean" && (!settleAll || Array.isArray(requiredChecks) && requiredChecks.length > 0 &&
+    requiredChecks.every((name) => typeof name === "string" && name.trim()) && new Set(requiredChecks).size === requiredChecks.length),
+  "Invalid settle-all required checks");
   need(typeof repository === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
     Number.isSafeInteger(number) && number > 0 && watchSha(head), 'Invalid PR identity');
   need(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600000 &&
     Number.isSafeInteger(intervalMs) && intervalMs >= 1000 && intervalMs <= 60000, 'Invalid finite watch bounds');
   const deadline = now() + timeoutMs;
   let observations = 0;
+  let lastChecks;
   for (;;) {
     const remaining = deadline - now();
-    if (remaining <= 0) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations };
+    if (remaining <= 0) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations, ...(settleAll && lastChecks ? { checks: lastChecks } : {}) };
     let result;
     try { result = await observe({ repository, number, timeoutMs: Math.min(remaining, 30000) }); }
     catch (error) { return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: String(error.message) }; }
     observations++;
-    if (now() >= deadline) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations };
+    if (now() >= deadline) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations,
+      ...(settleAll && lastChecks ? { checks: lastChecks } : {}) };
     if (!result || !watchSha(result.head) || !Array.isArray(result.checks))
       return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
     if (result.head !== head) return { schemaVersion: 1, state: 'changed-head', repository, number, head, observedHead: result.head, observations };
     if (!['OPEN', 'CLOSED', 'MERGED'].includes(result.prState)) return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
     if (result.prState !== 'OPEN') return { schemaVersion: 1, state: 'closed', repository, number, head, observations, prState: result.prState };
+    if (settleAll) {
+      const named = result.namedChecks;
+      if (!Array.isArray(named) || requiredChecks.some((name) => named.filter((check) => check.name === name).length !== 1))
+        return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: 'Required check missing or ambiguous' };
+      lastChecks = requiredChecks.map((name) => named.find((check) => check.name === name));
+      if (lastChecks.some((check) => !['pending', 'success', 'failure'].includes(check.state)))
+        return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, checks: lastChecks };
+      if (lastChecks.every((check) => check.state !== 'pending'))
+        return { schemaVersion: 1, state: lastChecks.some((check) => check.state === 'failure') ? 'failure' : 'complete', repository, number, head, observations, checks: lastChecks };
+      const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
+      if (delay) await sleep(delay);
+      continue;
+    }
     if (!result.checks.length || result.checks.some((check) => !['pending', 'success', 'failure'].includes(check)))
       return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
     if (result.checks.includes('failure')) return { schemaVersion: 1, state: 'failure', repository, number, head, observations };
@@ -66,7 +84,8 @@ async function observePullRequest({ repository, number, timeoutMs }) {
     if (item.status !== 'COMPLETED') return ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(item.status) ? 'pending' : undefined;
     return ({ SUCCESS: 'success', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
   });
-  return { head: value.headRefOid, prState: value.state, checks };
+  const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index] }));
+  return { head: value.headRefOid, prState: value.state, checks, namedChecks };
 }
 
 const hash = value => sha256(stableJson(value));
@@ -132,7 +151,8 @@ export async function captureGateBundle(request, { prepareSnapshot = snapshot } 
       try { results[i].final = checkoutObservation(snapshots[i].dir, head, { detached: true, generated }); }
       catch (error) { results[i].final = null; results[i].error = error.message; }
     }
-    const bundle = seal({ schemaVersion: 1, kind: 'exact-gate-bundle', head, tree, identity, generated, execution: mode, gates, results });
+    const bundle = seal({ schemaVersion: 1, kind: 'exact-gate-bundle', head, tree, identity, generated, execution: mode, gates, results,
+      ...(request.securityBaselineDisposition ? { securityBaselineDisposition: request.securityBaselineDisposition } : {}) });
     let passed = false;
     try { passed = verifyGateBundle(bundle, { head, tree, gates }).passed; } catch { /* Retain incomplete results as failure. */ }
     const bytes = Buffer.from(`${JSON.stringify(bundle)}\n`);

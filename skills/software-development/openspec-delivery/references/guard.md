@@ -17,7 +17,7 @@ commands below validate committed evidence, not policy selection or grant author
 
 ## Inputs and trust
 
-Every Git child uses the shared [environment contract](git-environment.md): explicit
+Every Git child uses the shared [environment contract](workspace.md#git-environment): explicit
 runtime/configuration allowlists, name-only override refusal (including empty
 values), fixed safety controls and locale. Present global/system selectors retain
 their exact values; absence preserves normal Git discovery. This is not a sandbox.
@@ -233,3 +233,6 @@ does not demonstrate execution. Goal-First snapshot checks use
 `--mode goal-first --target <verified-target-sha> --expect-plan <goal-digest>`.
 For either mode, [delivery-runtime.md](delivery-runtime.md) uses the applicable
 gate commands and exact read-only handover before it reports a verified result.
+
+
+For an explicitly authorized direct-edit disposition, the receipt command accepts the independently pinned `--direct-edit-custody` and `--direct-edit-custody-sha256` pair. Archive replay additionally requires `--direct-edit-closure` and `--direct-edit-closure-sha256`; see the direct-edit custody section of [evidence retention](evidence-retention.md). Do not combine these inputs with protected-finish checkpoint or PR-fix lineage evidence. These read-only checks do not authorize any remote action.

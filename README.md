@@ -75,7 +75,7 @@ original policy and approval.
 
 The optional [exclusive worker runtime](docs/worker-runtime.md) uses the separate orchestration package. Verify independent native implementer qualification and the exact Direct-CLI reviewer binding.
 
-The delivery Git helpers share an explicit [child environment contract](skills/software-development/openspec-delivery/references/git-environment.md):
+The delivery Git helpers share an explicit [child environment contract](skills/software-development/openspec-delivery/references/workspace.md#git-environment):
 only allowlisted runtime/configuration values reach Git, with global/system selectors
 preserved and topology overrides refused. Configuration remains trusted, not sandboxed.
 Copy complete packages, including the shared constructor; Node 22+ and Git remain
@@ -492,7 +492,7 @@ artifact, use only its documented repository-tracked location.
 #### Fresh-session busy-input protection
 
 When the `hermes` terminal adapter is used, Hermes role profiles are prepared
-offline via `references/profile-preparation.md` (`hermes --profile <name> config set display.busy_input_mode queue`
+offline via `references/terminal-adapters.md#profile-preparation` (`hermes --profile <name> config set display.busy_input_mode queue`
 and `verifyHermesProfilePreparation` two-process readbacks) rather than injecting
 live `/new`, `/busy queue`, `/model`, or `/status` commands into a pane. Queue
 mode keeps any later operator message as the next turn instead of redirecting
@@ -782,6 +782,8 @@ npm test
 npm run build
 ```
 
+After building, a separately authorized live check can compare every built file with the deployed project endpoint: `node scripts/verify-pages-parity.mjs "$PWD/dist" https://grewety.github.io/ai-coding-agent-skills/`. This reads the endpoint and reports missing files or byte differences; it does not publish.
+
 Canonical source is `skills/<category>/<name>/`. `dist/` is generated and ignored. The generator emits the complete `.well-known/skills/` inventory, with an explicit file list for each package.
 
 The same build emits `dist/downloads/`: seven complete skill ZIPs, three plugin ZIPs,
@@ -792,9 +794,9 @@ OpenSpec companion workflow from the opt-in orchestration and delivery operation
 bundles. Bump every affected plugin's version when its bundled content changes.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.14.3 and its affected
-`openspec-development` plugin 1.14.3; `openspec-next` is 0.9.0 and
-`autonomous-orchestration` is 1.19.0 (core skill 0.29.0). The `delivery-operations`
+Current source versions are delivery 1.14.4 and its affected
+`openspec-development` plugin 1.14.4; `openspec-next` is 0.9.0 and
+`autonomous-orchestration` is 1.19.1 (core skill 0.29.1). The `delivery-operations`
 bundle and its two skills are 1.0.1. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
@@ -810,8 +812,8 @@ For an adopting integrated parent, select the installed Direct-CLI reviewer and 
 Preserve orchestration's complete `references/portable-core.md`,
 `scripts/orchestration-core.mjs`, `references/worker-handoff.md`,
 `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
-`scripts/terminal-adapters.mjs` and `references/profile-preparation.md` in well-known output, skill/plugin ZIPs and native
-copies. The artifact publisher/reader is part of the portable core, not optional
+`scripts/terminal-adapters.mjs` in well-known output, skill/plugin ZIPs and native
+copies. The terminal-adapters reference includes profile preparation. The artifact publisher/reader is part of the portable core, not optional
 adapter scratch or a qualification result. Keep delivery's `references/delivery-policy.md`,
 `references/task-authoring.md` and `scripts/delivery-policy.mjs` as well.
 

@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.29.0
+version: 0.29.1
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -31,7 +31,7 @@ Integrated-parent charter-v1 readiness grants no freeze, approval, execution or 
 ## Optional worker runtime and reviewer
 
 Bind roles with `scripts/detect-agents.mjs` and `scripts/setup.mjs`.
-[Worker runtime](references/worker-runtime.md) and [Direct-CLI review](references/review-candidate.md)
+[Worker runtime](references/run-implementer.md#worker-runtime) and [Direct-CLI review](references/review-candidate.md)
 require qualification and separate inference authority. For Codex Auto-review,
 use the direct command with retained admission.
 
@@ -42,15 +42,15 @@ node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export E
 ## Legacy host execution
 
 `replacementReadiness` is satisfied. `resolveLegacyRouteRequest` stops
-[`code-tab-phase-roles`](references/claude-code-roles.md) and `herdr-pane-dispatch` with `status: "retired-route"`,
+[`code-tab-phase-roles`](references/terminal-adapters.md#claude-code-roles) and `herdr-pane-dispatch` with `status: "retired-route"`,
 without fallback or `.claude/agents` edits. `HERDR_ENV` selects no role transport;
-[references/herdr.md](references/herdr.md) and `references/lifecycle-watch.md`
+[Herdr](references/terminal-adapters.md#herdr) and `references/terminal-adapters.md#lifecycle-watch`
 govern only the Herdr interaction fallback.
 
 ## Preconditions and roles
 
 - Read the contributor contract, `openspec/changes/<name>/` artifacts,
-  code/tests, branch/status, gates and authority. Load `references/openspec.md`
+  code/tests, branch/status, gates and authority. Load `references/terminal-adapters.md#openspec`
   before dispatch. A planning-only request stops after proposal/spec/design/tasks;
   do not dispatch implementation.
 - Require explicit execution authority before step 1. The orchestrator is the sole
@@ -88,15 +88,13 @@ Reuse evidence. Stop discovery once authority, ownership and gates resolve.
 
 1. Confirm recovery and an isolated checkout through `openspec-delivery`.
    Do not start a second writer for the same change.
-2. Via `references/terminal-adapters.md` (`references/profile-preparation.md` for
-   `hermes`), bind role config (`resolveRoleConfiguration`), prepare non-argv
+2. Via `references/terminal-adapters.md` (profile preparation for `hermes`), bind role config (`resolveRoleConfiguration`), prepare non-argv
    transport (`preparePromptTransport`), and launch a fresh implementer session
    (`superviseWorkerLaunch`, `createAttempt`) with outcome, scope/non-goals,
    workspace/base, paths, gates and budget; require focused tests and a report.
 3. Admit worker output via `readHandoff` (`references/worker-handoff.md`).
    On human-input waits, `exposeOperatorInteraction` exposes the same session
-   natively or via a fresh Herdr fallback pane (`references/herdr.md`,
-   `references/lifecycle-watch.md`, `--resume-from` once on `inconclusive`). Worker
+   natively or via a fresh Herdr fallback pane (`--resume-from` once on `inconclusive`). Worker
    caps use turn-cap recovery below. Use the worker runtime reference for
    an eligible Goal-First supervisor timeout; other incomplete outcomes stop.
    Dispatch failed prerequisites to a fresh implementer session;

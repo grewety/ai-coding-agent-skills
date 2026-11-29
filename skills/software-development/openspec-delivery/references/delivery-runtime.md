@@ -28,7 +28,7 @@ same admission checks; it does not grant finish authority. `pr-watch` takes
 `repository` (`owner/name`), positive PR `number`, exact 40-character `head`,
 `timeoutMs` (at most 600000), and `intervalMs` (1000–60000). It reads the PR
 with `gh`, stops on changed head, failed check, closure, incomplete observations
-or timeout, and reports a structured result. A complete rollup is advisory: it
+or timeout, and reports a structured result. Set `settleAll: true` in the request (or pass `--settle-all` on the CLI) and provide a nonempty, unique `requiredChecks` array of exact check names to wait until all named checks settle, including after a failure. Missing, ambiguous or unknown checks remain unverified; the result includes the observed named outcomes. A complete rollup is advisory: it
 is not a protected-check or finish-readiness decision and does not authorize a
 remote mutation. Unknown or empty check states fail closed.
 
@@ -77,6 +77,10 @@ match the verified implementation checkout. Detached entries have their own
 inventory. Select one by matching `verificationWorkspace` and `verificationSha`.
 A missing, repinned, locked or ambiguous selected workspace needs recovery. See
 [workspace.md](workspace.md) for authorized lifecycle commands.
+
+## Local feasibility inventory
+
+`preflight` also accepts a separate `feasibility` request with an absolute `repo`, pinned `{file, sha256}` references named `manifest` and `host`, and positive `maxPackets` and `maxUsd` bounds. It counts the two complete package inventories and repository scripts, estimates packet cost from the pinned manifest and host limit, and probes the configured `HERMES_SOURCE` and `PYTHONPATH` for a usable v16 scanner. The result is an estimate and grants neither execution nor spending authority. Failure or missing evidence returns `ok: false`. This mode does not replace P1–P8 admission. Compare raw v16 reports with the integrated baseline; the preflight does not run the scan.
 
 ## Preflight observations
 
