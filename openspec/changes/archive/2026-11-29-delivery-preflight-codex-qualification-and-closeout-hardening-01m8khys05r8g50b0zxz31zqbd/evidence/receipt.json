@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "change": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/104",
+  "mode": "goal-first",
+  "base": "cc1bdf60cb08e13671149fe3dc945fd40301aa80",
+  "head": "60a1a33e3344c1b4aca4bded1d4f7285dfe7a2cd",
+  "plan": "c300f4d0ab6b14980e8c936380f065337014bb50",
+  "planDigest": "44d6d02fa6dd20fbf0b42e263b168e3f9875e76edbbedd26e7b03c56a867eda7",
+  "integrated": "fafb2535033e6b2c8e21bc81de10762932fe7e3e",
+  "verified": "fafb2535033e6b2c8e21bc81de10762932fe7e3e",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/105",
+  "review": {
+    "head": "61c68255bdfb1bf02f93b125a4586e1d87899b4d",
+    "acceptanceChild": "8f2dc6a75ff01b38d1b320484f157268718bb4a0",
+    "verdict": "pass",
+    "findings": [],
+    "coverage": "receipt-only",
+    "coverageLimitations": [],
+    "packets": 10,
+    "report": {
+      "record": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/candidate-review-04/output/report.md",
+      "sha256": "8f597364ace852e8e94b32b75043b5b948c5c1975b28394d349ff12b9e3f6970"
+    },
+    "statusSha256": "5964642058434a1a505fb40669a9caab38af4961bf96f55464a62edf082056d5"
+  },
+  "prFixReview": {
+    "reviews": [
+      {
+        "base": "8f2dc6a75ff01b38d1b320484f157268718bb4a0",
+        "head": "15d99561cc62f23c5edb6e1c6a18af144f2a11a7",
+        "verdict": "pass",
+        "findings": [],
+        "coverage": "receipt-only",
+        "coverageLimitations": [],
+        "packets": 1,
+        "report": {
+          "record": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix-review/output/report.md",
+          "sha256": "7a536042325e990a31e6e1bb0ae6d6f4973a1b58abdf20c462422dfa22759755"
+        },
+        "statusSha256": "a857a89ce97799b39814825f44d8e57755248cb9529c1f46b570945fa62e1cb7",
+        "gates": [
+          {
+            "command": "npm test",
+            "commit": "15d99561cc62f23c5edb6e1c6a18af144f2a11a7",
+            "exitCode": 0,
+            "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix-npm-test.log",
+            "sha256": "87c6c3d71965232e1fbdd51ef59302f618bd1544a6a7ce43bdd2b77007a70293"
+          },
+          {
+            "command": "npm run build",
+            "commit": "15d99561cc62f23c5edb6e1c6a18af144f2a11a7",
+            "exitCode": 0,
+            "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix-build.log",
+            "sha256": "62d967f624658e69b913a9ed2eced9995ae83680ab888411a5a3ae3a0494e254"
+          },
+          {
+            "command": "openspec validate --all --strict",
+            "commit": "15d99561cc62f23c5edb6e1c6a18af144f2a11a7",
+            "exitCode": 0,
+            "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix-openspec.log",
+            "sha256": "20a822f95af401d30a93b71ebe69638e1e28677ed05d468075f50513d55074f6"
+          },
+          {
+            "command": "npm run validate:openspec -- --require-issue",
+            "commit": "15d99561cc62f23c5edb6e1c6a18af144f2a11a7",
+            "exitCode": 0,
+            "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix-metadata.log",
+            "sha256": "9c755c35b169f848bcb15f6333ded5a6c8b974d3570fee910b565d8f2a57906b"
+          }
+        ]
+      },
+      {
+        "base": "15d99561cc62f23c5edb6e1c6a18af144f2a11a7",
+        "head": "60a1a33e3344c1b4aca4bded1d4f7285dfe7a2cd",
+        "verdict": "pass",
+        "findings": [],
+        "coverage": "receipt-only",
+        "coverageLimitations": [],
+        "packets": 1,
+        "report": {
+          "record": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix2-review/output/report.md",
+          "sha256": "f36c985a084e58a5dd161c3c094dbc64f3939acac91967dd1371c786ed132a89"
+        },
+        "statusSha256": "f1b3f1948fc77dd1d0aac2afcea916583adf1f2f789f666249ee5886846366a6",
+        "gates": [
+          {
+            "command": "npm test",
+            "commit": "60a1a33e3344c1b4aca4bded1d4f7285dfe7a2cd",
+            "exitCode": 0,
+            "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix2-npm-test.log",
+            "sha256": "cd99de2f4e20681d036bac3cceb0540b9e86672773021a294543f76c3f23c6d5"
+          },
+          {
+            "command": "npm run build",
+            "commit": "60a1a33e3344c1b4aca4bded1d4f7285dfe7a2cd",
+            "exitCode": 0,
+            "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix2-build.log",
+            "sha256": "62d967f624658e69b913a9ed2eced9995ae83680ab888411a5a3ae3a0494e254"
+          },
+          {
+            "command": "openspec validate --all --strict",
+            "commit": "60a1a33e3344c1b4aca4bded1d4f7285dfe7a2cd",
+            "exitCode": 0,
+            "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix2-openspec.log",
+            "sha256": "20a822f95af401d30a93b71ebe69638e1e28677ed05d468075f50513d55074f6"
+          },
+          {
+            "command": "npm run validate:openspec -- --require-issue",
+            "commit": "60a1a33e3344c1b4aca4bded1d4f7285dfe7a2cd",
+            "exitCode": 0,
+            "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/pr105-fix2-metadata.log",
+            "sha256": "9c755c35b169f848bcb15f6333ded5a6c8b974d3570fee910b565d8f2a57906b"
+          }
+        ]
+      }
+    ],
+    "head": "60a1a33e3344c1b4aca4bded1d4f7285dfe7a2cd"
+  },
+  "gates": [
+    {
+      "command": "npm test",
+      "commit": "fafb2535033e6b2c8e21bc81de10762932fe7e3e",
+      "exitCode": 0,
+      "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/integrated-npm-test.log",
+      "sha256": "caf60b5597d36fd118f7578817efae0dfe64309f51ce1097b6c1a5c5cee40511"
+    },
+    {
+      "command": "npm run build",
+      "commit": "fafb2535033e6b2c8e21bc81de10762932fe7e3e",
+      "exitCode": 0,
+      "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/integrated-build.log",
+      "sha256": "699795c743da8fccc6e8281866beabf9986e648782d7947ed22c3157df196868"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "commit": "fafb2535033e6b2c8e21bc81de10762932fe7e3e",
+      "exitCode": 0,
+      "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/integrated-openspec.log",
+      "sha256": "20a822f95af401d30a93b71ebe69638e1e28677ed05d468075f50513d55074f6"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "commit": "fafb2535033e6b2c8e21bc81de10762932fe7e3e",
+      "exitCode": 0,
+      "evidence": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/integrated-metadata.log",
+      "sha256": "9c755c35b169f848bcb15f6333ded5a6c8b974d3570fee910b565d8f2a57906b"
+    }
+  ],
+  "hermes": {
+    "command": "npm run test:security",
+    "commit": "fafb2535033e6b2c8e21bc81de10762932fe7e3e",
+    "exitCode": 1,
+    "evidence": {
+      "record": "delivery-preflight-codex-qualification-and-closeout-hardening-01m8khys05r8g50b0zxz31zqbd/integrated-security.log",
+      "sha256": "2342f3ac3e7b2540ad00d24c686bb6bd0e98186b6d2e87aed9d66d59f4f2b514"
+    },
+    "negativeControlsPassed": 3,
+    "baseline": "cc1bdf60cb08e13671149fe3dc945fd40301aa80",
+    "findingComparison": "zero added and one removed by package, pattern, severity, category, file, match and multiplicity; line-only shifts excluded",
+    "disposition": "Operator accepted baseline cautions; scanner did not return a safe verdict for every package."
+  },
+  "mergedAt": "2026-11-29T18:18:31Z",
+  "bootstrapDisposition": "The operator authorized direct-edit execution and explicit bootstrap closure, including retained candidate review and PR review thread dispositions. This schemaVersion 1 receipt does not claim protected receipt guard replay passed. Operator accepted the advisory preflight and serverless local CLI trust boundary dispositions under operator-decision/2026-11-29T18:16:02Z/issue-104-pr105-disposition-option-1.",
+  "pendingAtReceipt": [
+    "Closure gates and independent factual review",
+    "Protected closure merge and archive acceptance",
+    "Issue closure",
+    "GitHub Pages parity and local skill sync"
+  ]
+}
