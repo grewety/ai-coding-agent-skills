@@ -182,8 +182,8 @@ Bump the affected plugin version in the catalog whenever its selected skills or
 support files change; skill versions alone do not update the enclosing plugin.
 See [external AI roles and backend setup](configurable-backends.md) for host setup and qualification status after installation.
 
-The source catalog's `openspec-development` 1.14.2 includes `openspec-delivery`
-1.14.2 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.14.3 includes `openspec-delivery`
+1.14.3 with its shared `scripts/git-environment.mjs` and
 `references/git-environment.md` for the Git guard/workspace helpers. Also preserve
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
