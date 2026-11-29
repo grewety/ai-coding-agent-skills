@@ -420,6 +420,40 @@ function gateOutcome(record, disposition) {
     [disposition.scannerSha256, disposition.baselineReportSha256, disposition.candidateReportSha256].every(digest) &&
     disposition.negativeControlsPassed === 3 && disposition.addedFindings === 0,
   "Invalid security baseline disposition");
+  const baseline = disposition.baselineRecord;
+  verifyCapture(baseline);
+  requireThat(baseline.complete && [0, 1].includes(baseline.exitStatus) &&
+    stableJson(baseline.argv) === stableJson(record.argv) && baseline.revision === disposition.baselineSha,
+  "Invalid security baseline capture");
+  const controls = /\bRan 3 tests in [0-9.]+s\s+OK\b/;
+  const decode = representation => utf8.decode(verifyRepresentation(representation));
+  requireThat(controls.test(decode(baseline.stderr)) && controls.test(decode(record.stderr)), "Missing security negative controls");
+  const report = (capture, expectedHash) => {
+    const output = decode(capture.stdout), start = output.lastIndexOf('\n{\n  "scanner_version":');
+    requireThat(start >= 0, "Missing security report");
+    const bytes = output.slice(start + 1);
+    requireThat(sha256(Buffer.from(bytes, 'utf8')) === expectedHash, "Security report hash mismatch");
+    const value = JSON.parse(bytes);
+    requireThat(value.scanner_sha256 === disposition.scannerSha256 && value.error === undefined &&
+      Array.isArray(value.packages) && value.packages.length > 0, "Invalid security report");
+    return value;
+  };
+  const before = report(baseline, disposition.baselineReportSha256), after = report(record, disposition.candidateReportSha256);
+  requireThat(after.ok === false, "Expected a non-safe candidate report");
+  const counts = value => {
+    const result = new Map();
+    for (const pkg of value.packages) {
+      requireThat(typeof pkg.name === 'string' && Array.isArray(pkg.findings), "Invalid security findings");
+      for (const f of pkg.findings) {
+        requireThat(f && ['pattern_id', 'severity', 'category', 'file', 'match'].every(key => typeof f[key] === 'string'), "Invalid security finding");
+        const key = stableJson([pkg.name, f.pattern_id, f.severity, f.category, f.file, f.match]);
+        result.set(key, (result.get(key) ?? 0) + 1);
+      }
+    }
+    return result;
+  };
+  const prior = counts(before), current = counts(after);
+  requireThat([...current].every(([key, count]) => count <= (prior.get(key) ?? 0)), "Security baseline has added findings");
   return true;
 }
 

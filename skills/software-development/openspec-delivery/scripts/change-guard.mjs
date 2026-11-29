@@ -751,6 +751,7 @@ async function receipt(o, requireCheckout = true) {
   gates(record.value.gates, verified);
   if (replay?.hermes) requireThat(record.value.hermes?.command === "npm run test:security" &&
     record.value.hermes.commit === verified && record.value.hermes.exitCode === 1 &&
+    record.value.hermes.baselineDisposition?.baselineSha === snapshot.base &&
     stableJson(record.value.hermes.baselineDisposition) === stableJson(replay.hermes),
     "Receipt Hermes disposition differs from independently verified gates");
   else if (direct) requireThat(record.value.hermes === undefined, "Unexpected Hermes baseline disposition");

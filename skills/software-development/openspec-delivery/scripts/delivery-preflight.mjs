@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gitEnvironment } from "./git-environment.mjs";
 import { readBounded, sha256 } from "./evidence-retention.mjs";
+import { validateDirectHost } from "./agent-role-adapters.mjs";
 
 const directories = ["assets", "examples", "references", "scripts", "templates"];
 const packages = ["skills/software-development/openspec-delivery", "skills/autonomous-ai-agents/autonomous-implementation-review"];
@@ -74,8 +75,8 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     const maxPackets = options?.maxPackets, maxUsd = options?.maxUsd;
     need(manifest.schemaVersion === 1 && Array.isArray(manifest.packets) && manifest.packets.length > 0 &&
       manifest.packets.every((packet) => Array.isArray(packet.paths) && packet.paths.length > 0 && packet.paths.every(relative)), 'Invalid review packet inventory');
-    need(host.schemaVersion === 3 && Number.isFinite(host.maxBudgetUsd) && host.maxBudgetUsd > 0 &&
-      Number.isSafeInteger(maxPackets) && maxPackets > 0 && Number.isFinite(maxUsd) && maxUsd > 0, 'Missing review cost bounds');
+    validateDirectHost(host);
+    need(Number.isSafeInteger(maxPackets) && maxPackets > 0 && Number.isFinite(maxUsd) && maxUsd > 0, 'Missing review cost bounds');
     const packetCount = manifest.packets.length, estimatedUsd = packetCount * host.maxBudgetUsd;
     need(packetCount <= maxPackets && estimatedUsd <= maxUsd, `Review estimate exceeds cap: ${packetCount} packets, ${estimatedUsd} USD`);
     return { packetCount, maxPackets, estimatedUsd, maxUsd, estimateOnly: true };

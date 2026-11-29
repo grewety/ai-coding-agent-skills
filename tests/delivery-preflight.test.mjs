@@ -20,7 +20,7 @@ test('local feasibility measures package and script bounds and refuses bad evide
   writeFileSync(path.join(source, 'tools', 'skills_guard.py'), '# fixture');
   const ref = (name, value) => { const file = path.join(root, name), bytes = Buffer.from(JSON.stringify(value)); writeFileSync(file, bytes); return { file, sha256: createHash('sha256').update(bytes).digest('hex') }; };
   const manifest = ref('manifest.json', { schemaVersion: 1, packets: [{ paths: ['plan/file.md'] }] });
-  const host = ref('host.json', { schemaVersion: 3, maxBudgetUsd: 2.5 });
+  const host = ref('host.json', { schemaVersion: 3, reviewer: { client: 'claude', model: 'test' }, maxBudgetUsd: 2.5 });
   const env = { ...process.env, HERMES_SOURCE: source, PYTHONPATH: source };
   const input = { repo: root, feasibility: { manifest, host, maxPackets: 1, maxUsd: 2.5 } };
   const run = () => deliveryFeasibility(input, { env, probe: () => true });
@@ -28,6 +28,9 @@ test('local feasibility measures package and script bounds and refuses bad evide
   input.feasibility.maxUsd = 2.49;
   assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, false);
   input.feasibility.maxUsd = 2.5;
+  input.feasibility.host = ref('bad-host.json', { schemaVersion: 3, reviewer: { client: 'claude', model: 'test' }, maxBudgetUsd: 10.1 });
+  assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, false);
+  input.feasibility.host = host;
   const script = path.join(root, 'skills/software-development/openspec-delivery/scripts/x.mjs');
   writeFileSync(script, Buffer.alloc(65536));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
