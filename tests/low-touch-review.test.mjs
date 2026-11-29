@@ -128,7 +128,7 @@ test("settlement releases only verified cost and is immutable and idempotent", a
   await assert.rejects(settleReviewRun(first, { ...result, costTelemetry: [{ state: "present", usdMicros: 1_000_001 }] }), /Malformed/);
   const second = { ...first, scope: scope("absent", "execution", 2_000_000, "c".repeat(40)) };
   await withDirectReviewSettlement(second, async () => ({ ...result, costTelemetry: [{ state: "absent" }] }));
-  await assert.rejects(claimReviewRun({ ...first, scope: scope("over", "execution", 1_500_001, "d".repeat(40)) }), /cost cap/);
+  await assert.rejects(claimReviewRun({ ...first, scope: scope("over", "execution", 500_001, "d".repeat(40)) }), /cost cap/);
   const third = { ...first, scope: scope("malformed", "execution", 500_000, "d".repeat(40)) };
   await assert.rejects(withDirectReviewSettlement(third, async () => ({ ...result, costTelemetry: [{ state: "malformed" }] })), /Malformed/);
   await assert.rejects(withDirectReviewSettlement({ ...first, scope: scope("still-held", "execution", 2, "e".repeat(40)) }, async () => result),
@@ -152,8 +152,15 @@ test("halted reviews charge launched packets and retain uncertain settlement mar
   await assert.rejects(settleReviewRun(spend, { ...result, costTelemetry: Array(2) }), /Malformed/);
   await assert.rejects(settleReviewRun(spend, { ...result, costTelemetry: Array(5).fill({ state: "absent" }) }), /Malformed/);
   const unknown = { ...spend, scope: { ...spend.scope, attempt: "unknown", target: "c".repeat(40) } };
-  await withDirectReviewSettlement(unknown, async () => ({ ...result, costTelemetry: [] }));
-  assert.equal((await settleReviewRun(unknown, { ...result, costTelemetry: [] })).settledUsdMicros, 4_000_000);
+  const noCost = { ...result, costTelemetry: [{ state: "absent" }, { state: "absent" }] };
+  await withDirectReviewSettlement(unknown, async () => noCost);
+  const retained = await settleReviewRun(unknown, noCost);
+  assert.equal(retained.settledUsdMicros, 4_000_000);
+  assert.equal(retained.telemetry, "absent");
+  const zero = { ...spend, scope: { ...spend.scope, attempt: "zero", target: "d".repeat(40) } };
+  const zeroCost = { ...result, costTelemetry: [{ state: "present", usdMicros: 0 }, { state: "absent" }] };
+  await withDirectReviewSettlement(zero, async () => zeroCost);
+  assert.equal((await settleReviewRun(zero, zeroCost)).settledUsdMicros, 1_000_000);
 });
 
 test("automatic recoveries use a separate bounded count and retain spend limits", async (t) => {

@@ -411,9 +411,9 @@ export async function settleReviewRun({ root, excluded, scope }, result) {
     !["present", "absent"].includes(packet.state) || packet.state === "present" &&
     (!Number.isSafeInteger(packet.usdMicros) || packet.usdMicros < 0 ||
       packet.usdMicros > maxPacketMicros))) throw new Error("Malformed review cost telemetry");
-  const hasPackets = Array.isArray(packets) && packets.length > 0;
-  const reported = hasPackets && packets.every((packet) => packet.state === "present");
-  const settledUsdMicros = hasPackets ? packets.reduce((total, packet) =>
+  const hasReported = Array.isArray(packets) && packets.some((packet) => packet.state === "present");
+  const reported = hasReported && packets.every((packet) => packet.state === "present");
+  const settledUsdMicros = hasReported ? packets.reduce((total, packet) =>
     total + (packet.state === "present" ? packet.usdMicros : maxPacketMicros), 0) : scope.upperUsdMicros;
   const telemetry = reported ? "reported" : settledUsdMicros === scope.upperUsdMicros ? "absent" : "partial";
   need(Number.isSafeInteger(settledUsdMicros) && settledUsdMicros <= scope.upperUsdMicros, "Malformed review cost telemetry");
