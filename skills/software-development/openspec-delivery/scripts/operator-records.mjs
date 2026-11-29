@@ -89,6 +89,48 @@ export function sealBrief({ records, repo, workspace, change, policyRevision, pr
   return { file, sha256: sha256(content) };
 }
 
+// One immutable reservation per finish grant; failed or interrupted work is
+// deliberately not released and cannot create a second automatic cycle.
+export function claimPrRemediation({ records, identity, grant, finding, spend, remoteSha256, decision, hostConfigurationSha256,
+  finishCheckpoint, finishRemote }) {
+  const dir = privateRecords(records, [identity.repo, identity.workspace]);
+  need(decision?.action === "reserve-remediation" && decision.grantReference === grant.reference &&
+    decision.head === identity.candidate && decision.upperUsdMicros === spend.upperUsdMicros && digest(hostConfigurationSha256),
+  "Missing exact remediation admission");
+  const record = { schemaVersion: 1, kind: "pr-remediation-reservation", identity, grantReference: grant.reference,
+    records: dir, finding, spend, remoteSha256, decision, hostConfigurationSha256, finishCheckpoint, finishRemote,
+    reservedAt: new Date().toISOString() };
+  const content = bytes(record);
+  const file = path.join(dir, `pr-remediation-${sha256(stableJson(grant.reference))}.json`);
+  try {
+    const fd = openSync(file, "wx", 0o600);
+    try { writeFileSync(fd, content); fsyncSync(fd); } finally { closeSync(fd); }
+    if (process.platform !== "win32") { const parent = openSync(dir, "r"); try { fsyncSync(parent); } finally { closeSync(parent); } }
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error("The finish grant already consumed its remediation cycle");
+    throw error;
+  }
+  return { file, sha256: sha256(content) };
+}
+
+export function completePrRemediation({ reservationRef, reservation, head, proof }) {
+  need(digest(reservationRef?.sha256) && reservation?.kind === "pr-remediation-reservation" &&
+    reservationRef.file === path.join(reservation.records, `pr-remediation-${sha256(stableJson(reservation.grantReference))}.json`) &&
+    /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(head) && proof?.head === head,
+  "Invalid remediation completion");
+  const file = reservationRef.file.replace(/\.json$/, "-completed.json");
+  const record = { schemaVersion: 1, kind: "pr-remediation-completed", reservationSha256: reservationRef.sha256, head, proof };
+  try {
+    const fd = openSync(file, "wx", 0o600);
+    try { writeFileSync(fd, bytes(record)); fsyncSync(fd); } finally { closeSync(fd); }
+    if (process.platform !== "win32") { const parent = openSync(reservation.records, "r"); try { fsyncSync(parent); } finally { closeSync(parent); } }
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error("The remediation cycle already has a completion");
+    throw error;
+  }
+  return { file, sha256: sha256(bytes(record)) };
+}
+
 function journal(control, identity) {
   need(id(control.thread) && id(control.operator), "Missing verified operator and conversation identity");
   const dir = privateRecords(control.records, [identity.repo, identity.workspace]);

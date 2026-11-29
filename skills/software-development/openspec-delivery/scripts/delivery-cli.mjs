@@ -643,7 +643,8 @@ async function evaluateFinishReadiness(input, options) {
   }
   const reviewReference = e.handoff?.result?.report?.sha256;
   const checked = fix ? await finishPrFixReadiness(request, e.decision, fix, verifyHandover,
-    { hostConfigurationSha256: input.hostConfiguration?.sha256, reviewReference, workspace: request.repo }) :
+    { hostConfigurationSha256: input.hostConfiguration?.sha256, reviewReference, workspace: request.repo,
+      remediationEvidence: input.remediationEvidence }) :
     finishReadiness(request, e.decision, completion);
   return { e, readiness: { ...checked, plan: e.context.plan, planDigest: e.identity.planDigest,
     mode: e.policy.mode, policyRevision: e.policy.policyRevision, workspace: e.implementation?.workspace,
@@ -677,7 +678,7 @@ export async function deliveryCommand(command, input, options) {
       let closeout;
       try {
         let readiness;
-        if (["finish", "reserve-finish-trigger"].includes(command) && input.plan) {
+        if (["finish", "reserve-finish-trigger"].includes(command) && input.plan && !input.remediation) {
           ({ readiness } = await evaluateFinishReadiness(input, options));
         }
         closeout = await protectedFinish({ ...input, resume: command === "continue" ? "continue" : null },

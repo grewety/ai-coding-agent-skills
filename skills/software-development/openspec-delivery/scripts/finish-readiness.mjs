@@ -1,5 +1,5 @@
 import { candidate, committedDocument, planning, proveTaskCompletion } from "./change-guard.mjs";
-import { verifyPrFixLineage } from "./pr-fix-lineage.mjs";
+import { verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
@@ -146,9 +146,11 @@ export async function finishPrFixReadiness(input, result, ref, verifyHandover, o
   try {
     need(result?.action === "accept-result" && result.independentZeroWaiver === true,
       "Accepted ancestor review or gates differ");
-    const { proof, gateAuthority } = await verifyPrFixLineage(input, ref, verifyHandover,
-      { ...options, acceptedAncestorGate: result.gateReference, approvedTaskGates: result.approvedTaskGates,
-        requireAcceptedTaskIds: true, acceptedTaskIds: result.acceptedTaskIds });
+    const { proof, gateAuthority } = options.remediationEvidence ?
+      await verifyRemediationEvidence(input, options.remediationEvidence, ref, verifyHandover) :
+      await verifyPrFixLineage(input, ref, verifyHandover,
+        { ...options, acceptedAncestorGate: result.gateReference, approvedTaskGates: result.approvedTaskGates,
+          requireAcceptedTaskIds: true, acceptedTaskIds: result.acceptedTaskIds });
     need(result.head === proof.reviewedAncestor && result.gateReference === proof.ancestorGate &&
       options.reviewReference === proof.ancestorReview.reference, "Accepted ancestor review or gates differ");
     return { ...readiness, prFixLineage: proof, ...(proof.ancestorReview.reviewProof ? { reviewProof: proof.ancestorReview.reviewProof } : {}), ...(gateAuthority ? { gateAuthority } : {}) };

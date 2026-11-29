@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
@@ -13,11 +14,11 @@ import { runReview } from "../skills/autonomous-ai-agents/autonomous-implementat
 import { createRepresentation, sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { committedPostimages, policyContext, prFixRange, proveTaskCompletion } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { finishPrFixReadiness, finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
-import { verifyPrFixIntegration, verifyPrFixLineage } from "../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs";
+import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationCompletion, verifyRemediationEvidence } from "../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs";
 import { verifyHandover } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
 
 async function scopedHandover(f, workspace, head, gates, attempt, {
-  base, declaration, source, configurationSha256, determination = "verified",
+  base, declaration, source, configurationSha256, determination = "verified", remediationGate,
 } = {}) {
   const session = randomUUID();
   const root = path.join(f.root, attempt);
@@ -34,6 +35,10 @@ async function scopedHandover(f, workspace, head, gates, attempt, {
     "--src-prefix=a/", "--dst-prefix=b/", base, head, "--"]);
   assert.equal(diff.status, 0, diff.stderr);
   const worker = workerRequest(f, head, gates.captured.value.wrapperSha256, attempt, output);
+  if (remediationGate) {
+    worker.scope = f.contract.scope;
+    worker.acceptance.push(`regression-gate:${remediationGate}`, "remediation:regression-covered", "remediation:safeguards-preserved");
+  }
   if (f.policy.mode === "goal-first") worker.acceptance.push(`goal-contract:${f.planDigest}`);
   const planDigest = f.evaluated.context.planDigest;
   Object.assign(worker.identity, { workspace, planDigest });
@@ -85,8 +90,8 @@ async function scopedHandover(f, workspace, head, gates, attempt, {
     request, requestFileSha256: sha256(bytes), expect, expectFileSha256: sha256(expectationBytes), exportDirectory, output };
 }
 
-async function exerciseLineage(t, goalFirst) {
-  const f = await fixture(t, { lowTouch: true, integratedOptIn: goalFirst });
+async function exerciseLineage(t, goalFirst, remediation = false) {
+  const f = await fixture(t, { lowTouch: true, integratedOptIn: goalFirst, extraScope: remediation ? ["tests"] : [] });
   const records = path.join(f.root, "records");
   await mkdir(records, { mode: 0o700 });
   const retained = { ...f, root: records };
@@ -111,10 +116,17 @@ async function exerciseLineage(t, goalFirst) {
   f.git(f.repo, "worktree", "add", "--detach", reviewer, reviewedAncestor);
   const configurationSha256 = hostConfiguration.sha256;
   const ancestorReview = await containedHandover(retained, reviewer, reviewedAncestor, ancestorGate, "ancestor-review",
-    { configurationSha256, goalDigest: goalFirst ? f.planDigest : undefined });
+    { configurationSha256, goalDigest: goalFirst ? f.planDigest : undefined,
+      ...(remediation ? { work: { outcome: "Review the widget", scope: f.contract.scope, nonGoals: ["Publish"], acceptance: [] } } : {}) });
   await chmod(path.join(f.workspace, "widget.txt"), 0o755);
+  if (remediation) {
+    await f.write(f.workspace, "tests/widget.test.mjs", "import { test } from 'node:test'; import { strict as assert } from 'node:assert'; import { statSync } from 'node:fs'; test('widget is executable', () => assert.ok(statSync('widget.txt').mode & 0o111));\n");
+    f.git(f.workspace, "add", "tests/widget.test.mjs");
+  }
   const head = f.commit(f.workspace, "Fix CI executable mode");
   const finalGate = await gateFixture(retained, head, "final", approvedGates);
+  const regressionArgv = [process.execPath, "--test", "tests/widget.test.mjs"];
+  const regression = remediation ? await gateFixture(retained, head, "regression", [regressionArgv]) : null;
   const forgedFinal = goalFirst ? null : await gateFixture(retained, head, "forged-final", unrelated);
   const pullRequest = "https://github.com/Example/Fixture/pull/1";
   const issue = "https://github.com/Example/Fixture/issues/2";
@@ -131,16 +143,103 @@ async function exerciseLineage(t, goalFirst) {
   const declarationValue = { schemaVersion: 1, change, plan: f.plan, planDigest: f.planDigest, pullRequest,
     sourceSha256: source.sha256, range, impacted: [current],
     postimages: committedPostimages(f.repo, head, [...range.files, current]),
-    findings: [{ id: "fixture-ci", kind: "ci", reason: "The check could not execute the widget.",
-      disposition: "fixed", files: ["widget.txt"] }] };
+    findings: [{ id: "fixture-ci", kind: remediation ? "logic" : "ci", reason: "The check could not execute the widget.",
+      disposition: "fixed", files: remediation ? range.files : ["widget.txt"] }] };
   const declaration = await save("declaration", declarationValue);
   const deltaCheckout = path.join(f.root, "delta-checkout");
   f.git(f.repo, "worktree", "add", "--detach", deltaCheckout, head);
   const deltaReview = await scopedHandover(retained, deltaCheckout, head, finalGate, "delta-review",
-    { base: reviewedAncestor, declaration, source, configurationSha256 });
+    { base: reviewedAncestor, declaration, source, configurationSha256,
+      ...(remediation ? { remediationGate: regression.captured.value.wrapperSha256 } : {}) });
   const bundle = { schemaVersion: 1, workspace: f.workspace, reviewedAncestor, declaration, source,
     ancestorReview, deltaReview, ancestorGate: ancestorGate.gateRun, finalGate: finalGate.gateRun };
   const prFixLineage = await save("bundle", bundle);
+  if (remediation) {
+    const identity = { repo: f.repo, workspace: f.workspace, change, mode: "goal-first", candidate: reviewedAncestor,
+      plan: f.plan, planDigest: f.planDigest, policyRevision: f.base, targetRevision: f.base };
+    const reservation = { kind: "pr-remediation-reservation", identity, records, hostConfigurationSha256: configurationSha256,
+      finding: { checkId: "fixture-ci", kind: "logic", regressionArgv }, decision: { action: "reserve-remediation",
+        files: range.files, regressionPaths: ["tests/widget.test.mjs"] } };
+    const request = { repo: f.repo, change, head, base: f.base, plan: f.plan, mode: "goal-first", target: f.base, "expect-plan": f.planDigest };
+    const verified = await verifyRemediationCompletion({ input: request, reservation, lineage: prFixLineage,
+      regressionGate: regression.gateRun, verifyHandover });
+    assert.equal(verified.proof.head, head);
+    assert.equal(verified.regressionGate, regression.captured.value.wrapperSha256);
+    await assert.rejects(verifyRemediationCompletion({ input: request, reservation, lineage: prFixLineage,
+      regressionGate: finalGate.gateRun, verifyHandover }), /Gate commands differ/);
+    const missingSafeguard = async (ref) => {
+      const handoff = await verifyHandover(ref);
+      if (ref.request === deltaReview.request) handoff.request.acceptance = handoff.request.acceptance.filter((item) => item !== "remediation:safeguards-preserved");
+      return handoff;
+    };
+    await assert.rejects(verifyRemediationCompletion({ input: request, reservation, lineage: prFixLineage,
+      regressionGate: regression.gateRun, verifyHandover: missingSafeguard }), /safeguard coverage/);
+    await assert.rejects(verifyRemediationCompletion({ input: request, reservation: { ...reservation,
+      decision: { ...reservation.decision, files: ["widget.txt"] } }, lineage: prFixLineage,
+    regressionGate: regression.gateRun, verifyHandover }), /bounded source/);
+    const grant = { schemaVersion: 1, kind: "protected-finish", verified: true, reference: "finish-grant", identity,
+      deadline: new Date(Date.now() + 60000).toISOString(), remediationBudget: { maxCycles: 1, maxUsdMicros: 5_000_000, maxMinutes: 10 } };
+    const ledger = path.join(f.root, "remediation-ledger");
+    await mkdir(ledger, { mode: 0o700 });
+    const hold = { schemaVersion: 1, mode: "auto-approved", change, phase: "finish", purpose: "candidate", target: reviewedAncestor,
+      upperUsdMicros: 2_000_000, attempt: "reserved", invocations: 1, reservedAt: new Date().toISOString(),
+      requestSha256: "a".repeat(64), exportSha256: "b".repeat(64), configurationSha256, scopeSha256: "d".repeat(64) };
+    const holdBytes = jsonBytes(hold);
+    const holdFile = path.join(ledger, sha256(jsonBytes([change, hold.attempt])) + ".json");
+    await writeFile(holdFile, holdBytes, { mode: 0o400 });
+    const remote = { verified: true, reference: "remote", identity, grantReference: grant.reference,
+      implementation: { url: pullRequest, state: "OPEN", head: reviewedAncestor, protectionReadback: {
+        checks: { verified: true, complete: true, head: reviewedAncestor, pullRequest,
+          entries: [{ id: "fixture-ci", head: reviewedAncestor, state: "failed" }] } } } };
+    const finishRemote = await save("remediation-remote", remote);
+    const remoteSha256 = finishRemote.sha256;
+    const finishGrant = await save("remediation-finish-grant", grant);
+    const finishAnchor = await save("remediation-anchor", { kind: "finish-readiness-readback", verified: true,
+      reference: "anchor", ready: true, identity, grantReference: grant.reference, hostConfigurationSha256: configurationSha256 });
+    const finishCheckpoint = await save("remediation-checkpoint", { schemaVersion: 1, kind: "protected-finish-checkpoint", verified: true,
+      reference: "checkpoint", identity, records, grant: finishGrant, anchor: finishAnchor, deadline: grant.deadline,
+      prs: { implementation: pullRequest, closure: null } });
+    const finding = await save("remediation-finding", { verified: true, reference: "finding", grantReference: grant.reference,
+      change, head: reviewedAncestor, remoteSha256, pullRequest, kind: "logic", classification: "genuine", disposition: "fix",
+      safeguardWeakening: false, checkId: "fixture-ci", files: range.files, regressionPaths: ["tests/widget.test.mjs"], regressionArgv });
+    const spend = await save("remediation-spend", { verified: true, reference: "spend", ledgerReference: ledger, holdFile,
+      grantReference: grant.reference, change, head: reviewedAncestor, processesSettled: true, holdVerified: true,
+      holdSha256: sha256(holdBytes), heldUsdMicros: 2_000_000, maxUsdMicros: 5_000_000,
+      usedUsdMicros: 1_000_000, upperUsdMicros: 2_000_000, usedMinutes: 1, upperMinutes: 2 });
+    const state = { identity, records, grant, read: (ref) => { const data = readFileSync(ref.file); assert.equal(sha256(data), ref.sha256); return JSON.parse(data); } };
+    const baseInput = { finishRemote, finishCheckpoint };
+    const admitted = await protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend } },
+      state, policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover });
+    assert.equal(admitted.action, "remediation-ready");
+    const settlement = await save("remediation-settlement", { verified: true, reference: "settlement", grantReference: grant.reference,
+      reservationSha256: admitted.reservation.sha256, processesSettled: true, usedUsdMicros: 1_000_000, usedMinutes: 1,
+      head, reviewReference: verified.proof.deltaReview.reference, regressionGate: verified.regressionGate });
+    const control = { action: "verify", reservation: admitted.reservation, settlement, head, lineage: prFixLineage, regressionGate: regression.gateRun };
+    const earlySettlement = path.join(ledger, "settlement-" + path.basename(holdFile));
+    await writeFile(earlySettlement, "{}", { mode: 0o400 });
+    await assert.rejects(protectedRemediation({ input: { ...baseInput, remediation: control }, state,
+      policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover }), /hold is untrusted, settled/);
+    await rm(earlySettlement);
+    const completed = await protectedRemediation({ input: { ...baseInput, remediation: control }, state,
+      policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover });
+    assert.equal(completed.action, "remediation-complete");
+    const evidence = { reservation: admitted.reservation, completion: completed.completion, regressionGate: regression.gateRun };
+    const replay = await verifyRemediationEvidence(request, evidence, prFixLineage, verifyHandover, { finishReference: grant.reference });
+    assert.equal(replay.proof.head, head);
+    await assert.rejects(verifyRemediationEvidence(request, evidence, prFixLineage, verifyHandover, { finishReference: "other" }), /finish reservation/);
+    const successor = { ...grant, identity: { ...identity, candidate: head } };
+    await verifyRemediationEvidence(request, evidence, prFixLineage, verifyHandover,
+      { finishReference: grant.reference, finishGrant: successor });
+    await assert.rejects(verifyRemediationEvidence(request, evidence, prFixLineage, verifyHandover,
+      { finishReference: grant.reference, finishGrant: { ...successor, deadline: new Date(Date.now() + 120000).toISOString() } }), /expands/);
+    const ready = await finishPrFixReadiness({ ...request, repo: f.workspace }, { action: "accept-result", head: reviewedAncestor,
+      independentZeroWaiver: true, gateReference: verified.proof.ancestorGate }, prFixLineage, verifyHandover,
+    { remediationEvidence: evidence, reviewReference: verified.proof.ancestorReview.reference });
+    assert.equal(ready.ready, true, JSON.stringify(ready));
+    await assert.rejects(protectedRemediation({ input: { ...baseInput, remediation: control }, state,
+      policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover }), /already has a completion/);
+    return;
+  }
   const input = { ...f.request, head, hostConfiguration, taskGuidance, deliveryPhase: "result", handover: ancestorReview,
     gateRun: ancestorGate.gateRun, attempt: { id: "ancestor-review" }, prFixLineage };
   const readiness = (await f.run("finish-readiness", input)).value;
@@ -359,6 +458,7 @@ async function exerciseLineage(t, goalFirst) {
 }
 
 test("sealed Goal-First PR-fix lineage reaches finish, rejects stale evidence and replays from committed archive", (t) => exerciseLineage(t, true));
+test("bounded PR remediation verifies regression and independent exact-head delta review", (t) => exerciseLineage(t, true, true));
 test("Task-Guided PR-fix replay requires approved ordered gates through receipt and verified evidence", (t) => exerciseLineage(t, false));
 
 test("targeted Task-Guided finish accepts lowercase progress and binds only newly checked tasks to the packet", async (t) => {

@@ -8,7 +8,7 @@ import { verifyLocalHarness } from "./local-harness.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { validateDirectHost } from "./agent-role-adapters.mjs";
 import { parseStrictJson } from "./agent-configuration.mjs";
-import { verifyPrFixIntegration, verifyPrFixLineage } from "./pr-fix-lineage.mjs";
+import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { finishReadiness } from "./finish-readiness.mjs";
 import { pushTriggerDecision, standingTriggerDecision, retainedExternalReservation, uiAcceptanceDecision } from "./external-verification.mjs";
 import { finishCreditDecision, finishCreditGrant, finishCreditJournal, paidFinishTrigger,
@@ -379,17 +379,22 @@ async function verifyGovernedImplementation(state, policy, anchor, implementatio
     handover: completion?.handover ?? anchor.implementationHandover, host: anchor.hostConfigurationSha256, verifyHandover });
 }
 
-async function verifyFinishPrFix(request, { checkpoint, records, identity }, anchor, implementationGate, verifyHandover) {
+async function verifyFinishPrFix(request, { checkpoint, records, identity, grant }, anchor, implementationGate, verifyHandover) {
   need(checkpoint.prs.implementation && digest(anchor.hostConfigurationSha256),
     "PR-fix finish requires the retained implementation PR and host pin");
-  const lineage = await verifyPrFixLineage(request, anchor.prFixLineage, verifyHandover, { workspace: identity.workspace, records,
-    hostConfigurationSha256: anchor.hostConfigurationSha256, pullRequest: checkpoint.prs.implementation,
-    gateAuthority: anchor.gateAuthority });
+  const lineage = anchor.remediationEvidence ? await verifyRemediationEvidence(request, anchor.remediationEvidence,
+    anchor.prFixLineage, verifyHandover, { finishReference: grant.reference, finishGrant: grant, requireCheckout: false }) :
+    await verifyPrFixLineage(request, anchor.prFixLineage, verifyHandover, { workspace: identity.workspace, records,
+      hostConfigurationSha256: anchor.hostConfigurationSha256, pullRequest: checkpoint.prs.implementation,
+      gateAuthority: anchor.gateAuthority });
   const { proof } = lineage;
+  if (anchor.remediationEvidence) need(lineage.hostConfigurationSha256 === anchor.hostConfigurationSha256,
+    "Remediation finish host pin differs from the original grant");
   need(implementationGate.passed && proof.finalGate === anchor.implementationGateSha256 &&
     proof.finalGate === implementationGate.reference && proof.reviewedAncestor === anchor.implementationReview.head &&
     proof.ancestorReview.session === anchor.implementationReview.session &&
-    proof.ancestorReview.reference === anchor.implementationReview.reference, "PR-fix reviews or final gates differ from finish readiness");
+    proof.ancestorReview.reference === anchor.implementationReview.reference && proof.pullRequest === checkpoint.prs.implementation,
+  "PR-fix reviews or final gates differ from finish readiness");
   return lineage;
 }
 
@@ -701,6 +706,11 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
     ...(policy.proofLevel ? { proofLevel: policy.proofLevel, reviewProof, ...(closureReviewProof ? { closureReviewProof } : {}) } : {}), checkpoint: input.finishCheckpoint.file, checkpointSha256: input.finishCheckpoint.sha256,
     records, grantReference: grant.reference, deadline: checkpoint.deadline,
     readback: input.finishRemote.file, ...(fix ? { prFixLineage: fix } : {}), keepWorktree: checkpoint.keepWorktree || input.restrictions?.keepWorktree === true });
+  if (input.remediation) {
+    need(!triggerCommand, "Trigger reservation cannot start remediation");
+    return observe(await protectedRemediation({ input, state, policy, remote, now,
+      hostConfigurationSha256: anchor.hostConfigurationSha256, verifyHandover }));
+  }
   const triggerPolicy = credits ? { standingTriggers: [], ...policy.lowTouch, strictInventory: true } : policy.lowTouch;
   const checkedDecision = (decision) => {
     if (triggerCommand === "reserve" && !["publish-ready", "retry-check-ready"].includes(decision.action)) {

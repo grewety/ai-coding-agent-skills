@@ -25,6 +25,57 @@ export function contractChangePaths({ declared, changed, designations }) {
   return [...candidates].filter((name) => nativeContract(name) || known.has(name)).sort();
 }
 
+// Admission only: the caller must durably reserve before directing any work.
+export function prRemediationAdmission({ policy, identity, grant, finding, spend, remote, remoteSha256, goal, now }) {
+  const deny = (reason) => ({ action: "pause", reason, remoteWrites: false });
+  const budget = grant?.remediationBudget;
+  const positive = (value) => Number.isSafeInteger(value) && value > 0;
+  const nonnegative = (value) => Number.isSafeInteger(value) && value >= 0;
+  if (!policy?.lowTouch || identity?.mode !== "goal-first" || grant?.kind !== "protected-finish" ||
+      grant.verified !== true || !text(grant.reference) || !budget || budget.maxCycles !== 1 ||
+      !positive(budget.maxUsdMicros) || !positive(budget.maxMinutes) || !Number.isFinite(now) ||
+      !(Date.parse(grant.deadline) > now)) return deny("REMEDIATION_AUTHORITY_UNVERIFIED");
+  if (!spend || spend.verified !== true || !text(spend.reference) || !text(spend.ledgerReference) ||
+      spend.grantReference !== grant.reference || spend.change !== identity.change || spend.head !== identity.candidate ||
+      spend.processesSettled !== true || spend.holdVerified !== true || !digest(spend.holdSha256) ||
+      !nonnegative(spend.heldUsdMicros) || spend.heldUsdMicros < spend.upperUsdMicros || spend.maxUsdMicros !== budget.maxUsdMicros ||
+      !nonnegative(spend.usedUsdMicros) || !positive(spend.upperUsdMicros) ||
+      !Number.isSafeInteger(spend.usedUsdMicros + spend.upperUsdMicros) ||
+      spend.usedUsdMicros + spend.upperUsdMicros > budget.maxUsdMicros ||
+      !Number.isFinite(spend.usedMinutes) || spend.usedMinutes < 0 || !Number.isFinite(spend.upperMinutes) ||
+      spend.upperMinutes <= 0 || spend.usedMinutes + spend.upperMinutes > budget.maxMinutes)
+    return deny("REMEDIATION_BUDGET_UNVERIFIED");
+  const checks = remote?.implementation?.protectionReadback?.checks;
+  const pr = remote?.implementation;
+  if (!digest(remoteSha256) || !finding || finding.verified !== true || !text(finding.reference) ||
+      finding.grantReference !== grant.reference || finding.change !== identity.change || finding.head !== identity.candidate ||
+      finding.remoteSha256 !== remoteSha256 || finding.pullRequest !== pr?.url || pr?.state !== "OPEN" || pr.head !== identity.candidate ||
+      !["logic", "custody"].includes(finding.kind) || finding.classification !== "genuine" ||
+      finding.disposition !== "fix" || finding.safeguardWeakening !== false || !text(finding.checkId) ||
+      checks?.verified !== true || checks.complete !== true || checks.head !== identity.candidate || checks.pullRequest !== pr.url ||
+      !Array.isArray(checks.entries) || checks.entries.some((entry) => !text(entry?.id) || entry.head !== identity.candidate) ||
+      new Set(checks.entries.map((entry) => entry.id)).size !== checks.entries.length ||
+      checks.entries.filter((entry) => entry.id === finding.checkId &&
+        entry.head === identity.candidate && entry.state === "failed").length !== 1)
+    return deny("REMEDIATION_FINDING_UNVERIFIED");
+  const files = finding.files;
+  const tests = finding.regressionPaths;
+  const scope = goal?.contract?.scope;
+  const inScope = (file) => safePath(file) && !["openspec", "openspec/changes", "openspec/config.yaml"].includes(file) &&
+    !file.startsWith("openspec/changes/") && scope.some((root) => file === root || file.startsWith(root + "/"));
+  const testPath = (file) => /(?:^|\/)(?:tests?|__tests__)\//.test(file) ||
+    /(?:^|\/)(?:test_[^/]+|[^/]+(?:[._-]test|[._-]spec))\.[a-z0-9]+$/i.test(file);
+  if (!Array.isArray(scope) || !Array.isArray(files) || !files.length || new Set(files).size !== files.length ||
+      !files.every(inScope) || !Array.isArray(tests) || !tests.length || new Set(tests).size !== tests.length ||
+      !tests.every((file) => files.includes(file) && inScope(file) && testPath(file)) ||
+      !Array.isArray(finding.regressionArgv) || !finding.regressionArgv.length ||
+      !finding.regressionArgv.every((arg) => typeof arg === "string" && arg.length > 0 && !arg.includes("\0")))
+    return deny("REMEDIATION_SCOPE_UNVERIFIED");
+  return { action: "reserve-remediation", reason: null, remoteWrites: false,
+    head: identity.candidate, pullRequest: pr.url, grantReference: grant.reference,
+    upperUsdMicros: spend.upperUsdMicros, files: [...files].sort(), regressionPaths: [...tests].sort() };
+}
+
 function checkGrant({ change, inputs, paths, grant, customPlanning }) {
   const declared = canonicalPaths(paths);
   validatePlanningInputs(change, inputs, undefined, customPlanning === true);

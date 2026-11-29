@@ -13,7 +13,8 @@ import { deliveryCommand } from "../skills/software-development/openspec-deliver
 import { harnessConfiguration, verifyLocalHarness } from "../skills/software-development/openspec-delivery/scripts/local-harness.mjs";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { standingTriggerDecision } from "../skills/software-development/openspec-delivery/scripts/external-verification.mjs";
-import { rebindContentAuthority, sealBrief } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
+import { claimPrRemediation, completePrRemediation, rebindContentAuthority, sealBrief } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
+import { prRemediationAdmission } from "../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs";
 import { buildExport, changedEntries, git as reviewGit, jsonBytes, tree } from
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 
@@ -159,6 +160,49 @@ test("finish-ready proposal mode is selected only by the integrated parent", (t)
   assert.equal(selected.proposeToFinishReady, true);
   assert.equal(selected.proposeToFreeze, true);
   assert.equal(integratedPolicyContext(f.repo, f.parent, parent).proposeToFinishReady, undefined);
+});
+
+test("one PR remediation requires verified scope, a genuine finding and held spend", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "pr-remediation-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const records = path.join(root, "records");
+  mkdirSync(records, { mode: 0o700 });
+  const head = "a".repeat(40);
+  const hash = "a".repeat(64);
+  const identity = { repo: path.join(root, "repo"), workspace: path.join(root, "workspace"), change, mode: "goal-first", candidate: head };
+  const grant = { kind: "protected-finish", verified: true, reference: "finish", deadline: "2030-01-01T00:10:00.000Z",
+    remediationBudget: { maxCycles: 1, maxUsdMicros: 5_000_000, maxMinutes: 10 } };
+  const url = "https://github.com/example/repo/pull/1";
+  const checks = { verified: true, complete: true, pullRequest: url, head, entries: [{ id: "verify", head, state: "failed" }] };
+  const remote = { implementation: { url, state: "OPEN", head, protectionReadback: { checks } } };
+  const finding = { verified: true, reference: "finding", grantReference: "finish", change, head, remoteSha256: hash,
+    pullRequest: url, kind: "logic", classification: "genuine", disposition: "fix", safeguardWeakening: false,
+    checkId: "verify", files: ["src/fix.mjs", "tests/fix.test.mjs"], regressionPaths: ["tests/fix.test.mjs"],
+    regressionArgv: ["node", "--test", "tests/fix.test.mjs"] };
+  const spend = { verified: true, reference: "budget", ledgerReference: "ledger", grantReference: "finish", change, head,
+    processesSettled: true, holdVerified: true, holdSha256: hash, heldUsdMicros: 2_000_000,
+    maxUsdMicros: 5_000_000, usedUsdMicros: 1_000_000, upperUsdMicros: 2_000_000, usedMinutes: 1, upperMinutes: 2 };
+  const args = { policy: { lowTouch: {} }, identity, grant, finding, spend, remote, remoteSha256: hash,
+    goal: { contract: { scope: ["src", "tests"] } }, now: Date.parse("2030-01-01T00:00:00.000Z") };
+  const decision = prRemediationAdmission(args);
+  assert.equal(decision.action, "reserve-remediation");
+  for (const update of [
+    { finding: { ...finding, kind: "unknown" } }, { finding: { ...finding, disposition: "false-positive" } },
+    { finding: { ...finding, safeguardWeakening: true } }, { finding: { ...finding, files: ["other/file"] } },
+    { finding: { ...finding, files: ["openspec/changes/other/tasks.md"] } },
+    { finding: { ...finding, regressionPaths: [] } }, { spend: { ...spend, holdVerified: false } },
+    { spend: { ...spend, upperUsdMicros: 5_000_000 } }, { spend: { ...spend, upperMinutes: 10 } },
+    { grant: { ...grant, remediationBudget: { ...grant.remediationBudget, maxCycles: 2 } } },
+  ]) assert.equal(prRemediationAdmission({ ...args, ...update }).action, "pause");
+  const claim = { records, identity, grant, finding, spend, remoteSha256: hash, decision, hostConfigurationSha256: hash };
+  const reserved = claimPrRemediation(claim);
+  const retained = JSON.parse(readFileSync(reserved.file));
+  assert.equal(retained.decision.upperUsdMicros, 2_000_000);
+  assert.throws(() => claimPrRemediation(claim), /already consumed/);
+  const head2 = "b".repeat(40);
+  const completion = { reservationRef: reserved, reservation: retained, head: head2, proof: { head: head2 } };
+  completePrRemediation(completion);
+  assert.throws(() => completePrRemediation({ ...completion, head: "c".repeat(40), proof: { head: "c".repeat(40) } }), /already has a completion/);
 });
 
 function candidateInput(f, plan, head) {
