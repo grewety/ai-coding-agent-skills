@@ -7,7 +7,7 @@ import { readLowTouchPolicy, reviewAuthority } from "../skills/software-developm
 import { checkReviewSpend, claimReviewRun, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { checkPacketTurns, reviewClock } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
-import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-upstream-status.mjs";
+import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { admitReceipt, reviewPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-admission.mjs";
 
 const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(fields)} -->`);

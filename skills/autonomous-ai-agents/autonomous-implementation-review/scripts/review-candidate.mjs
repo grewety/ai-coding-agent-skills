@@ -15,11 +15,11 @@ import { checkProbeSpend, checkReviewSpend, withDirectReviewSettlement, withProb
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
 import { auditVersion } from "./runtime-version.mjs";
-import { upstreamClasses } from "./review-upstream-status.mjs";
+import { upstreamClasses } from "./review-preflight.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
 import { auditClaudeStream, auditPiStream } from "./review-stream.mjs";
 import { createAttempt, legacyReviewFields, legacyReviewIdentity, publishResult, readClosed, readHandoff, requestBytes as workerRequestBytes, writeClosed } from "./worker-handoff.mjs";
-import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-packet-scheduler.mjs";
+import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-preflight.mjs";
 
 import { directReviewSettings } from "./agent-role-adapters.mjs";
 import { directReviewHost, invocation, reviewerAuthHome, reviewerHelp, reviewerProvider } from "./review-direct-adapters.mjs";

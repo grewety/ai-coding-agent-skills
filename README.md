@@ -782,6 +782,8 @@ npm test
 npm run build
 ```
 
+After building, a separately authorized live check can compare every built file with the deployed project endpoint: `node scripts/verify-pages-parity.mjs "$PWD/dist" https://grewety.github.io/ai-coding-agent-skills/`. This reads the endpoint and reports missing files or byte differences; it does not publish.
+
 Canonical source is `skills/<category>/<name>/`. `dist/` is generated and ignored. The generator emits the complete `.well-known/skills/` inventory, with an explicit file list for each package.
 
 The same build emits `dist/downloads/`: seven complete skill ZIPs, three plugin ZIPs,
@@ -792,9 +794,9 @@ OpenSpec companion workflow from the opt-in orchestration and delivery operation
 bundles. Bump every affected plugin's version when its bundled content changes.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.14.3 and its affected
-`openspec-development` plugin 1.14.3; `openspec-next` is 0.9.0 and
-`autonomous-orchestration` is 1.19.0 (core skill 0.29.0). The `delivery-operations`
+Current source versions are delivery 1.14.4 and its affected
+`openspec-development` plugin 1.14.4; `openspec-next` is 0.9.0 and
+`autonomous-orchestration` is 1.19.1 (core skill 0.29.1). The `delivery-operations`
 bundle and its two skills are 1.0.1. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's

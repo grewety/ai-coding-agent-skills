@@ -838,9 +838,9 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.14.3 and `openspec-next` 0.9.0 in
-`openspec-development` 1.14.3, and core skill 0.29.0 in
-`autonomous-orchestration` 1.19.0. The `delivery-operations` bundle and both of
+Current source versions are delivery 1.14.4 and `openspec-next` 0.9.0 in
+`openspec-development` 1.14.4, and core skill 0.29.1 in
+`autonomous-orchestration` 1.19.1. The `delivery-operations` bundle and both of
 its skills are 1.0.1.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
@@ -857,7 +857,7 @@ references, `scripts/delivery-policy.mjs`, `scripts/delegated-delivery.mjs`,
 `references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
 `references/terminal-adapters.md`, `scripts/terminal-adapters.mjs` and
 `references/profile-preparation.md`, `scripts/run-implementer.mjs`,
-its runtime helpers and `scripts/review-packet-scheduler.mjs`.
+its runtime helpers and `scripts/review-preflight.mjs`.
 The handoff pair is required portable support; it does not qualify a client or
 replace protected publication, independent review or delivery acceptance.
 

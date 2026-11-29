@@ -97,7 +97,6 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/low-touch-policy.mjs",
       "scripts/planning-inventory.mjs",
       "scripts/review-admission.mjs",
-      "scripts/review-archive.mjs",
       "scripts/review-candidate.mjs",
       "scripts/review-direct-adapters.mjs",
       "scripts/review-direct-receipt.mjs",
@@ -106,12 +105,10 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/review-direct-worktree.mjs",
       "scripts/review-inputs.mjs",
       "scripts/review-preflight.mjs",
-      "scripts/review-packet-scheduler.mjs",
-      "scripts/review-runtime.mjs",
+        "scripts/review-runtime.mjs",
       "scripts/review-spend.mjs",
       "scripts/review-stream.mjs",
-      "scripts/review-upstream-status.mjs",
-    ];
+      ];
     const implementerFiles = [
       "references/run-implementer.md",
       "references/worker-runtime.md",

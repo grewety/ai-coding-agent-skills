@@ -45,3 +45,22 @@ test('checkbox-child reduced gates require adopting parent and the exact two com
   assert.throws(() => verifyChildGatePolicy({ integratedSpec, childArgv: childArgv.slice(0, 1) }), /requires strict/);
   assert.throws(() => verifyChildGatePolicy({ integratedSpec, childArgv: childArgv.toReversed() }), /requires strict/);
 });
+
+test('settle-all waits for pending required checks after a failure', async () => {
+  let time = 0;
+  let calls = 0;
+  const requiredChecks = ['verify', 'Aikido: check code'];
+  const result = await watchPullRequest({ ...input, settleAll: true, requiredChecks }, {
+    now: () => time, sleep: async (ms) => { time += ms; },
+    observe: async () => ({ ...observation(['failure', calls++ ? 'success' : 'pending']), namedChecks: [
+      { name: requiredChecks[0], state: 'failure' }, { name: requiredChecks[1], state: calls > 1 ? 'success' : 'pending' },
+    ] }),
+  });
+  assert.equal(result.state, 'failure');
+  assert.equal(calls, 2);
+  assert.deepEqual(result.checks.map((check) => check.state), ['failure', 'success']);
+  const missing = await watchPullRequest({ ...input, settleAll: true, requiredChecks }, {
+    observe: async () => ({ ...observation(['success']), namedChecks: [{ name: 'verify', state: 'success' }] }),
+  });
+  assert.equal(missing.state, 'unverified');
+});

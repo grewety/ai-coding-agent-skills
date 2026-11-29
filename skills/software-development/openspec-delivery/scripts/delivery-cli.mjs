@@ -823,9 +823,12 @@ export async function deliveryCommand(command, input, options) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const [command, ...args] = process.argv.slice(2);
-    const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" } } });
+    const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" }, "settle-all": { type: "boolean" } } });
     need(values.input?.length === 1, "Expected one --input JSON file");
-    const result = await deliveryCommand(command, readJson(values.input[0]));
+    need(!values["settle-all"] || command === "pr-watch", "--settle-all is only valid for pr-watch");
+    const input = readJson(values.input[0]);
+    need(!values["settle-all"] || input.settleAll !== false, "Conflicting settle-all selection");
+    const result = await deliveryCommand(command, values["settle-all"] ? { ...input, settleAll: true } : input);
     writeFileSync(1, `${JSON.stringify(result)}\n`);
     if (result.ok === false) process.exitCode = 1;
   } catch (error) {
