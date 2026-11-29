@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "change": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/98",
+  "mode": "task-guided",
+  "base": "e876cf2a133b972595f1dccaea38713ce9ec5f57",
+  "head": "5331268754a6424f23e8c0bd9da5c44aa9740cf2",
+  "plan": "9f0b843879dfcf92031d4065f5183d88d2e25ab7",
+  "planDigest": "53e5405225c4c1ac069274cb08c7cc9aaefae9d317ba80f7dc0cd8955437d3fe",
+  "integrated": "c44d601b02d585900c913f8fac95af80d85a2eae",
+  "verified": "c44d601b02d585900c913f8fac95af80d85a2eae",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/102",
+  "review": {
+    "schemaVersion": 1,
+    "change": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p",
+    "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/98",
+    "head": "5a3259b954d4e6680d7c7cf7a7f4e6b58f9b73fb",
+    "planDigest": "53e5405225c4c1ac069274cb08c7cc9aaefae9d317ba80f7dc0cd8955437d3fe",
+    "verdict": "pass",
+    "findings": [],
+    "coverage": "receipt-only",
+    "report": {
+      "record": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/candidate-compact/output/report.md",
+      "sha256": "07d48554c6a089787b1f091ce42b16722c18b4e01f3426f3fe6b65d735733eae"
+    },
+    "statusSha256": "1b9e077756c12295e46b846312bb26849a3d84304a02d5a3dd38d2daa7acca02",
+    "coverageLimitations": [],
+    "packets": 6
+  },
+  "prFixReview": {
+    "head": "5331268754a6424f23e8c0bd9da5c44aa9740cf2",
+    "base": "23a1920e826b72a69d2256f72f526510ab366cfc",
+    "verdict": "pass",
+    "findings": [],
+    "coverage": "receipt-only",
+    "coverageLimitations": [],
+    "report": {
+      "record": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/pr102-fix-review/output/report.md",
+      "sha256": "eb8c0bbcff9132331e906b95973628d2e1cbd018362581b60073a3a02b9fd6af"
+    },
+    "statusSha256": "2a17b428eced5cc245545a2d03c214889d6c7d40918443b7b1469638ba9c8e6b",
+    "session": "618ef4ae-7f8a-4d80-8d8b-196d8a25ca41",
+    "gates": [
+      {
+        "command": "npm test",
+        "commit": "5331268754a6424f23e8c0bd9da5c44aa9740cf2",
+        "exitCode": 0,
+        "evidence": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/pr102-fix-npm-test.log",
+        "sha256": "e557aac61e20530c8bc6d4aa96cc7903a475e6184ea5ab985f5be9da88d291e7"
+      },
+      {
+        "command": "npm run build",
+        "commit": "5331268754a6424f23e8c0bd9da5c44aa9740cf2",
+        "exitCode": 0,
+        "evidence": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/pr102-fix-build.log",
+        "sha256": "9f375b83391daaa004c2f77baf385ec2212dd396975cd7139fbab5cec7440cee"
+      },
+      {
+        "command": "openspec validate --all --strict",
+        "commit": "5331268754a6424f23e8c0bd9da5c44aa9740cf2",
+        "exitCode": 0,
+        "evidence": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/pr102-fix-openspec.log",
+        "sha256": "9561ec23c2d309b68ef154a01892e0ae95e8ea1af3f79037d94cc69c3d56b883"
+      },
+      {
+        "command": "npm run validate:openspec -- --require-issue",
+        "commit": "5331268754a6424f23e8c0bd9da5c44aa9740cf2",
+        "exitCode": 0,
+        "evidence": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/pr102-fix-metadata.log",
+        "sha256": "741f3481e470dbc4d85cf093b74e675d4c479759e6348a224a7214c4540fe5e1"
+      }
+    ]
+  },
+  "gates": [
+    {
+      "command": "npm test",
+      "commit": "c44d601b02d585900c913f8fac95af80d85a2eae",
+      "exitCode": 0,
+      "evidence": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/integrated-npm-test.log",
+      "sha256": "e2c5f6e63b5efbe0b012815593dcb7636b6b81298510531457bd7d9e66840f51"
+    },
+    {
+      "command": "npm run build",
+      "commit": "c44d601b02d585900c913f8fac95af80d85a2eae",
+      "exitCode": 0,
+      "evidence": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/integrated-build.log",
+      "sha256": "820f1ba3f7576eb463f44bd4b299da0cf29b6cd34203dfa7a30a8a190b087dbd"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "commit": "c44d601b02d585900c913f8fac95af80d85a2eae",
+      "exitCode": 0,
+      "evidence": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/integrated-openspec.log",
+      "sha256": "9561ec23c2d309b68ef154a01892e0ae95e8ea1af3f79037d94cc69c3d56b883"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "commit": "c44d601b02d585900c913f8fac95af80d85a2eae",
+      "exitCode": 0,
+      "evidence": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/integrated-metadata.log",
+      "sha256": "741f3481e470dbc4d85cf093b74e675d4c479759e6348a224a7214c4540fe5e1"
+    }
+  ],
+  "hermes": {
+    "command": "npm run test:security",
+    "commit": "c44d601b02d585900c913f8fac95af80d85a2eae",
+    "exitCode": 1,
+    "evidence": {
+      "record": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/integrated-security.log",
+      "sha256": "828b8495015f9eda70dd31fdadd902f2738d2764116401803d7a5b54b2c01918"
+    },
+    "negativeControlsPassed": 3,
+    "baseline": "e876cf2a133b972595f1dccaea38713ce9ec5f57",
+    "findingComparison": "zero added and zero removed by package, pattern, severity, file, match and multiplicity; line-only shifts excluded",
+    "disposition": "Operator accepted unchanged baseline cautions; scanner did not return a safe verdict for every package."
+  },
+  "performance": {
+    "baseline": "e876cf2a133b972595f1dccaea38713ce9ec5f57",
+    "candidate": "5dc1cc1ca953073bddc7239f3e3242ca48e479b7",
+    "reductionPercent": 44.05,
+    "evidence": {
+      "record": "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p/perf-comparison.json",
+      "sha256": "3055bce4ba3697dec2c3e8e7ef488d482f96db28f6aaa303c5f729aab73659ba"
+    },
+    "disposition": "Operator explicitly accepted predecessor timing and serial evidence for the later reviewed candidate."
+  },
+  "mergedAt": "2026-11-29T11:15:35Z",
+  "bootstrapDisposition": "The operator authorized direct-edit execution and explicit bootstrap closure. Independently retained protected-finish checkpoint, post-merge readback and PR-fix lineage were not available; this receipt does not claim protected receipt guard replay passed.",
+  "pendingAtReceipt": [
+    "Closure gates and independent factual review",
+    "Protected closure merge and archive acceptance",
+    "Issue closure",
+    "GitHub Pages parity and local skill sync"
+  ]
+}
