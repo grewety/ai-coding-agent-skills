@@ -384,15 +384,11 @@ export function goalContractContentDigest(repo, ref, change, policyRevision, tar
     requireThat(entry?.type === "blob" && ["100644", "100755"].includes(entry.mode), "Invalid Goal Contract content file");
     return { path: file, mode: entry.mode, sha256: file === task ? snapshot.normalizedTasksSha256 : snapshot.inputs[file] };
   });
-  const rootFile = Object.hasOwn(policy.contractInputs, "AGENTS.md") ? "AGENTS.md" : "CLAUDE.md";
-  const rootSource = committedDocument(repo, policyRevision, rootFile);
-  const markerSource = rootSource.replace(/^ {0,3}(`{3,}|~{3,}).*\r?\n[\s\S]*?^ {0,3}\1[ \t]*\r?$/gm, "");
-  const markers = markerSource.split(/\r?\n/).filter((line) => /^<!-- openspec-[^\r\n]* -->$/.test(line));
   const { contract } = goal;
   return sha256(stableJson({ domain: "openspec-goal-contract-content-v1", change, files, contract,
     policy: { goalFirstOptIn: policy.goalFirstOptIn, delegatedRuntime: policy.delegatedRuntime,
       proposeToFreeze: policy.proposeToFreeze, lowTouch: policy.lowTouch ?? null,
-      directReviewer: policy.directReviewer ?? false, proofLevel: policy.proofLevel ?? null, markers } }));
+      directReviewer: policy.directReviewer ?? false, proofLevel: policy.proofLevel ?? null, markers: policy.contractMarkers } }));
 }
 export function committedDocument(repo, ref, file) {
   requireThat(safePlanningPath(file), "Invalid committed document path");
@@ -834,6 +830,7 @@ export function integratedPolicyContext(repo, parent, target, allowUnintegratedP
     }
   }
   const source = rootContractSource.replace(/^ {0,3}(`{3,}|~{3,}).*\r?\n[\s\S]*?^ {0,3}\1[ \t]*\r?$/gm, "");
+  const contractMarkers = source.split(/\r?\n/).filter((line) => /^<!-- openspec-[^\r\n]* -->$/.test(line));
   const markers = [...source.matchAll(/^<!-- openspec-delivery-mode: ([a-z-]+) -->\r?$/gm)];
   const goalFirstOptIn = markers.length === 1 && markers[0][1] === "goal-first";
   const workers = [...source.matchAll(/^<!-- openspec-worker-runtime: ([^\r\n]*?) -->\r?$/gm)];
@@ -846,7 +843,7 @@ export function integratedPolicyContext(repo, parent, target, allowUnintegratedP
   const lowTouch = integrated ? readLowTouchPolicy(rootContractSource) : null;
   const directReviewer = Boolean(lowTouch && directReviewAdopted(rootContractSource));
   const proofLevel = integrated ? readReviewProofLevel(rootContractSource, directReviewer) : undefined;
-  return { ok: integrated, parent, target, contractInputs, ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
+  return { ok: integrated, parent, target, contractInputs, contractMarkers, ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
     ...(directReviewer ? { directReviewer } : {}), goalFirstOptIn: integrated && goalFirstOptIn, delegatedRuntime, proposeToFreeze,
     ...(proposeToFinishReady ? { proposeToFinishReady: true } : {}) };
 }

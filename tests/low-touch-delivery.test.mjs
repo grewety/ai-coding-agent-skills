@@ -74,6 +74,8 @@ test("Goal Contract content identity survives equivalent parent commits and bind
     localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 1 } };
   f.write(dir + "/proposal.md", "# Proposal\n\n```openspec-goal-contract\n" + JSON.stringify(contract) + "\n```\n");
   const plan = f.save("Freeze goal");
+  assert.deepEqual(integratedPolicyContext(f.repo, f.parent, f.parent).contractMarkers,
+    ["<!-- openspec-delivery-mode: goal-first -->", "<!-- openspec-low-touch: {} -->"]);
   const identity = goalContractContentDigest(f.repo, plan, change, f.parent, f.parent);
   const newerParent = f.git("commit-tree", `${f.parent}^{tree}`, "-p", f.parent, "-m", "Unrelated integration");
   const rebased = f.git("commit-tree", `${plan}^{tree}`, "-p", newerParent, "-m", "Rebased goal");
@@ -98,6 +100,10 @@ test("Goal Contract content identity survives equivalent parent commits and bind
   const changed = f.save("Change spec");
   assert.notEqual(goalContractContentDigest(f.repo, changed, change, f.parent, f.parent), identity);
   f.git("switch", "main");
+  f.write("AGENTS.md", "<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-low-touch: {} -->\n```md\n<!-- openspec-example: ignored -->\n```\n");
+  const fencedPolicy = f.save("Document an example marker");
+  const fencedPlan = f.git("commit-tree", `${plan}^{tree}`, "-p", fencedPolicy, "-m", "Rebased goal");
+  assert.equal(goalContractContentDigest(f.repo, fencedPlan, change, fencedPolicy, fencedPolicy), identity);
   f.write("AGENTS.md", "<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-low-touch: {\"maxReviews\":2} -->\n");
   const changedPolicy = f.save("Change policy");
   const policyPlan = f.git("commit-tree", `${plan}^{tree}`, "-p", changedPolicy, "-m", "Rebased goal");
