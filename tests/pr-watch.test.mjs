@@ -64,3 +64,20 @@ test('settle-all waits for pending required checks after a failure', async () =>
   });
   assert.equal(missing.state, 'unverified');
 });
+
+test('settle-all requires distinct, exact-head identities for duplicate check names', async () => {
+  const watch = (namedChecks) => watchPullRequest({ ...input, settleAll: true, requiredChecks: ['verify'] }, {
+    observe: async () => observation(['success', 'success'], { namedChecks }),
+  });
+  const checks = [
+    { name: 'verify', state: 'success', detailsUrl: 'https://example.test/run/1', head },
+    { name: 'verify', state: 'failure', detailsUrl: 'https://example.test/run/2', head },
+  ];
+  const result = await watch(checks);
+  assert.equal(result.state, 'failure');
+  assert.equal(result.checks.length, 2);
+  assert.equal((await watch([checks[0], { ...checks[1], head: 'b'.repeat(40) }])).state, 'unverified');
+  assert.equal((await watch([checks[0], { ...checks[1], detailsUrl: checks[0].detailsUrl }])).state, 'unverified');
+  assert.equal((await watch([checks[0], { name: 'verify', state: 'success', head }])).state, 'unverified');
+  assert.equal((await watch(checks.map(({ detailsUrl, ...check }, index) => ({ ...check, runId: String(index + 1) })))).state, 'failure');
+});
