@@ -59,6 +59,7 @@ const directCli = "direct-cli-reviewer-simplification-01m8deqc2446agfqswc0cb0gex
 const reviewProof = "review-proof-levels-policy-01m8evnwasn9sct0hwapqfchkt";
 const receiptPreamble = "review-receipt-preamble-hotfix-01m8h81t7eb2bb1yme8ddqachw";
 const targetedReview = "delivery-speed-and-receipt-only-optin-01m8gvt1gk1tz8v96qytqztz0z";
+const incrementalReview = "parallel-gates-and-incremental-review-speedup-01m8hr9dsxmnrvz3ate0esbq6p";
 const currentSpecs = path.join(root, "openspec", "specs");
 const requirement = /^### Requirement: ([^\n]+)\n[\s\S]*?(?=^#{1,3} |(?![\s\S]))/gm;
 
@@ -214,12 +215,15 @@ test("tiered containment promotes all three frozen deltas within the review expo
 test("Direct-CLI promotes each frozen requirement and keeps the integration export within its budget", async () => {
   const deltaRoot = await deltaDirectory(directCli);
   const superseding = await readCapabilitySpec(await deltaDirectory(reviewProof), "contained-independent-review");
+  const incremental = await readCapabilitySpec(await deltaDirectory(incrementalReview), "contained-independent-review");
   for (const [capability, expected] of [["contained-independent-review", 12], ["exclusive-worker-runtime", 2], ["openspec-integration", 11]]) {
     const delta = await readCapabilitySpec(deltaRoot, capability);
     const current = await readCapabilitySpec(currentSpecs, capability);
-    const retained = capability === "contained-independent-review" ?
+    let retained = capability === "contained-independent-review" ?
       withoutSupersededRequirements(delta, superseding, "Strict offline review receipt replay") : delta;
-    assert.equal(checkPromotion({ capability, delta: retained, current }) + (retained === delta ? 0 : 1), expected, capability);
+    if (capability === "contained-independent-review") retained = withoutSupersededRequirements(retained, incremental,
+      "Bounded inter-packet pacing and private diagnostics");
+    assert.equal(checkPromotion({ capability, delta: retained, current }) + (capability === "contained-independent-review" ? 2 : 0), expected, capability);
     assert.ok(current.startsWith(header("spec", `capability: ${capability}\n`)));
     assert.ok(Buffer.byteLength(current) <= (capability === "openspec-integration" ? 63488 : 65536), capability);
   }
@@ -230,12 +234,16 @@ test("proof policy promotion is exact and every current spec fits its pinned exp
   const current = await readCapabilitySpec(currentSpecs, capability);
   const hotfix = await readCapabilitySpec(await deltaDirectory(receiptPreamble), capability);
   const targeted = await readCapabilitySpec(await deltaDirectory(targetedReview), capability);
+  const incremental = await readCapabilitySpec(await deltaDirectory(incrementalReview), capability);
   const beforeHotfix = withoutSupersededRequirements(delta, hotfix,
     "Strict offline review receipt replay", "Actionable private native-output diagnostics");
   const retained = withoutSupersededRequirements(beforeHotfix, targeted,
     "Private host authentication for Direct-CLI reviewers", "Separately authorized reviewer smoke probe");
   assert.equal(checkPromotion({ capability, delta: retained, current }), 2);
-  assert.equal(checkPromotion({ capability, delta: hotfix, current }), 2);
+  const replacedHotfix = withoutSupersededRequirements(hotfix, incremental,
+    "Strict offline review receipt replay", "Actionable private native-output diagnostics");
+  assert.doesNotMatch(replacedHotfix, /^### Requirement: /m);
+  assert.equal(checkPromotion({ capability, delta: incremental, current }), 6);
   assert.equal(checkPromotion({ capability, delta: targeted, current }), 3);
   const approachHotfix = await readCapabilitySpec(await deltaDirectory("approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx"), capability);
   assert.equal(checkPromotion({ capability, delta: approachHotfix, current }), 1);
