@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/pr-watch.mjs';
+import { watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
 
 const head = 'a'.repeat(40);
 const input = { repository: 'owner/repo', number: 42, head, timeoutMs: 5000, intervalMs: 1000 };

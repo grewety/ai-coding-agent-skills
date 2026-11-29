@@ -4,11 +4,11 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { captureGateBundle, verifyGateBundle, verifyCheckboxInheritance } from '../skills/software-development/openspec-delivery/scripts/gate-capture.mjs';
+import { captureGateBundle, verifyCheckboxInheritance } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
 import { evidenceCommand } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { deliveryCommand } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
 import { finishReadiness } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
-import { verifyGateRun } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
+import { verifyGateBundle, verifyGateRun } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
 import { policyContext } from '../skills/software-development/openspec-delivery/scripts/change-guard.mjs';
 
 function fixture(t) {

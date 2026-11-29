@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
-import { writeFileSync } from "node:fs";
-import { parseArgs } from "node:util";
-import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import os from "node:os";
+import { parseArgs, promisify } from "node:util";
+import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, proveTaskCompletion, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
 import { contractChangePaths, resolveDeliveryPolicy, workerContinuationDecision } from "./delivery-policy.mjs";
 import { deliveryDecision, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 import { deliveryStatus, preflight } from "./delivery-status.mjs";
-import { evidenceCommand } from "./evidence-cli.mjs";
-import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
+import { captureCommand, evidenceCommand } from "./evidence-cli.mjs";
+import { gitEnvironment } from "./git-environment.mjs";
+import { maxCommands, readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy, verifyGateBundle } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 import { finishPrFixReadiness, finishReadiness } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
@@ -21,13 +24,146 @@ import { checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoin
 import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, verifyReviewHostHarness } from "./protected-finish.mjs";
-import { watchPullRequest } from "./pr-watch.mjs";
-import { captureGateBundle, verifyCheckboxInheritance } from "./gate-capture.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
 
 export { verifyChildGatePolicy } from "./evidence-retention.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
+const runFile = promisify(execFile);
+const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+
+// This observes an already existing PR. It never starts checks or changes remote state.
+export async function watchPullRequest(input, { observe = observePullRequest, now = Date.now,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  const { repository, number, head, timeoutMs, intervalMs } = input;
+  need(typeof repository === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
+    Number.isSafeInteger(number) && number > 0 && watchSha(head), 'Invalid PR identity');
+  need(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600000 &&
+    Number.isSafeInteger(intervalMs) && intervalMs >= 1000 && intervalMs <= 60000, 'Invalid finite watch bounds');
+  const deadline = now() + timeoutMs;
+  let observations = 0;
+  for (;;) {
+    const remaining = deadline - now();
+    if (remaining <= 0) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations };
+    let result;
+    try { result = await observe({ repository, number, timeoutMs: Math.min(remaining, 30000) }); }
+    catch (error) { return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: String(error.message) }; }
+    observations++;
+    if (now() >= deadline) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations };
+    if (!result || !watchSha(result.head) || !Array.isArray(result.checks))
+      return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
+    if (result.head !== head) return { schemaVersion: 1, state: 'changed-head', repository, number, head, observedHead: result.head, observations };
+    if (!['OPEN', 'CLOSED', 'MERGED'].includes(result.prState)) return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
+    if (result.prState !== 'OPEN') return { schemaVersion: 1, state: 'closed', repository, number, head, observations, prState: result.prState };
+    if (!result.checks.length || result.checks.some((check) => !['pending', 'success', 'failure'].includes(check)))
+      return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
+    if (result.checks.includes('failure')) return { schemaVersion: 1, state: 'failure', repository, number, head, observations };
+    if (result.checks.every((check) => check === 'success')) return { schemaVersion: 1, state: 'complete', repository, number, head, observations };
+    const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
+    if (delay) await sleep(delay);
+  }
+}
+
+async function observePullRequest({ repository, number, timeoutMs }) {
+  const { stdout } = await runFile('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefOid,state,statusCheckRollup'],
+    { timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true });
+  const value = JSON.parse(stdout);
+  need(Array.isArray(value.statusCheckRollup), 'Missing check rollup');
+  const checks = value.statusCheckRollup.map((item) => {
+    if (item.__typename === 'StatusContext') return ({ SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure', PENDING: 'pending', EXPECTED: 'pending' })[item.state];
+    if (item.__typename !== 'CheckRun') return undefined;
+    if (item.status !== 'COMPLETED') return ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(item.status) ? 'pending' : undefined;
+    return ({ SUCCESS: 'success', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
+  });
+  return { head: value.headRefOid, prState: value.state, checks };
+}
+
+const sha = value => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+const hash = value => sha256(stableJson(value));
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: gitEnvironment(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const seal = payload => ({ ...payload, wrapperSha256: hash(payload) });
+
+// Every command gets its own clone and scratch home. This isolates filesystem
+// output; it is not an OS sandbox or evidence of network/process containment.
+function snapshot(repo, head, root, index) {
+  const dir = path.join(root, `gate-${index}`);
+  const home = path.join(root, `home-${index}`);
+  mkdirSync(home, { mode: 0o700 });
+  git(root, 'clone', '--quiet', '--no-hardlinks', '--no-local', '--', repo, dir);
+  git(dir, 'checkout', '--quiet', '--detach', head);
+  const initial = checkoutObservation(dir, head, { detached: true });
+  return { dir, home, initial };
+}
+
+export async function captureGateBundle(request, { prepareSnapshot = snapshot } = {}) {
+  const { repo, head, gates, output, generated = [], execution = 'parallel' } = request;
+  scopedPath(repo); scopedPath(output, true);
+  need(separate(repo, output) && sha(head) && ['parallel', 'sequential'].includes(execution) &&
+    Array.isArray(gates) && gates.length > 0 && gates.length <= maxCommands &&
+    gates.every(g => Array.isArray(g.argv) && g.argv.length && g.argv.every(a => typeof a === 'string' && !a.includes('\0')) &&
+      Number.isSafeInteger(g.timeoutMs) && g.timeoutMs > 0 && g.timeoutMs <= 3600000), 'Invalid gate capture request');
+  const tree = git(repo, 'rev-parse', `${head}^{tree}`);
+  let identity = null;
+  if (request.plan !== undefined) {
+    const checked = candidate({ ...request, 'expect-plan': request.planDigest }, false);
+    need(checked.tree === tree, 'Candidate tree mismatch');
+    identity = { implementation: repo, change: request.change, plan: request.plan, planDigest: checked.planDigest, mode: request.mode ?? 'task-guided' };
+  }
+  need(git(repo, 'rev-parse', `${head}^{commit}`) === head, 'Revision must be an exact commit SHA');
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'delivery-gates-')));
+  let mode = execution;
+  let snapshots = [];
+  try {
+    if (mode === 'parallel') {
+      try { snapshots = gates.map((_, i) => prepareSnapshot(repo, head, root, i)); }
+      catch {
+        // Discard every prepared tree before attempting the complete sequential route.
+        rmSync(root, { recursive: true, force: true });
+        mkdirSync(root, { mode: 0o700 });
+        mode = 'sequential'; snapshots = [];
+      }
+    }
+    const run = async (spec, i) => {
+      let snap;
+      try {
+        snap = snapshots[i] ?? snapshot(repo, head, root, i);
+        need(snap.initial.tree === tree, 'Snapshot tree mismatch');
+        const env = { ...process.env, HOME: snap.home, TMPDIR: snap.home, TMP: snap.home, TEMP: snap.home,
+          XDG_CACHE_HOME: path.join(snap.home, 'cache'), XDG_CONFIG_HOME: path.join(snap.home, 'config') };
+        const record = await captureCommand({ ...spec, cwd: snap.dir, revision: head, scope: 'gate', environmentScope: 'isolated-snapshot', env });
+        const final = checkoutObservation(snap.dir, head, { detached: true, generated });
+        return { checkout: snap.dir, initial: snap.initial, final, record };
+      } catch (error) { return { checkout: snap?.dir ?? null, initial: snap?.initial ?? null, final: null, record: null, error: error.message }; }
+    };
+    const results = mode === 'parallel' ? await Promise.all(gates.map(run)) : [];
+    if (mode === 'sequential') for (let i = 0; i < gates.length; i++) results.push(await run(gates[i], i));
+    // Recheck every tree after all parallel commands settle, not only on each exit.
+    if (mode === 'parallel') for (let i = 0; i < results.length; i++) {
+      try { results[i].final = checkoutObservation(snapshots[i].dir, head, { detached: true, generated }); }
+      catch (error) { results[i].final = null; results[i].error = error.message; }
+    }
+    const bundle = seal({ schemaVersion: 1, kind: 'exact-gate-bundle', head, tree, identity, generated, execution: mode, gates, results });
+    let passed = false;
+    try { passed = verifyGateBundle(bundle, { head, tree, gates }).passed; } catch { /* Retain incomplete results as failure. */ }
+    const bytes = Buffer.from(`${JSON.stringify(bundle)}\n`);
+    writeFileSync(output, bytes, { flag: 'wx', mode: 0o600 });
+    return { ok: passed, head, execution: mode, output, fileSha256: sha256(bytes), wrapperSha256: bundle.wrapperSha256 };
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+// Proof remains governed by the existing candidate/plan and native task guard.
+export function verifyCheckboxInheritance({ parentBundle, expectedParent, parentGates, childBundle, childGates, candidate, acceptedTaskIds }) {
+  need(expectedParent !== candidate.head, 'Parent and child must differ');
+  const parent = verifyGateBundle(parentBundle, { head: expectedParent, gates: parentGates, tree: git(candidate.repo, 'rev-parse', `${expectedParent}^{tree}`) });
+  need(parent.passed, 'Parent full gates did not pass');
+  const required = [['openspec', 'validate', '--all', '--strict'], ['npm', 'run', 'validate:openspec', '--', '--require-issue']];
+  need(stableJson(childGates.map(g => g.argv)) === stableJson(required), 'Incorrect checkbox-child gate inventory');
+  const child = verifyGateBundle(childBundle, { head: candidate.head, gates: childGates, tree: git(candidate.repo, 'rev-parse', `${candidate.head}^{tree}`) });
+  need(child.passed, 'Child gates did not pass');
+  const proof = proveTaskCompletion(candidate, expectedParent, acceptedTaskIds);
+  return { ok: true, ...proof, parentGate: parent.reference, childGate: child.reference };
+}
+
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function retainedJson({ file, sha256: expected }) {

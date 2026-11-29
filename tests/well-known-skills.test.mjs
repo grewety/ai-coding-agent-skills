@@ -188,7 +188,6 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/delivery-policy.mjs",
       "scripts/delivery-status.mjs",
       "scripts/evidence-cli.mjs",
-      "scripts/gate-capture.mjs",
       "scripts/evidence-retention.mjs",
       "scripts/external-verification.mjs",
       "scripts/finish-readiness.mjs",
@@ -202,10 +201,10 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/operator-status.mjs",
       "scripts/planning-inventory.mjs",
       "scripts/pr-fix-lineage.mjs",
-      "scripts/pr-watch.mjs",
       "scripts/protected-finish.mjs",
       "SKILL.md",
     ].sort((left, right) => left.localeCompare(right)));
+    assert.ok(integration.files.length <= 50, "delivery package exceeds the Hermes file threshold");
     // Independent of dynamic package discovery: both representation files are required.
     for (const file of roleFiles) {
       assert.deepEqual(await readFile(path.join(endpoint, "openspec-delivery", file)),
