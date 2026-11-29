@@ -841,12 +841,14 @@ export function integratedPolicyContext(repo, parent, target, allowUnintegratedP
     "Ambiguous or unsupported exclusive worker runtime selection");
   const delegatedRuntime = integrated && workers.length === 1;
   const proposals = [...source.matchAll(/^<!-- openspec-proposal: ([^\r\n]*?) -->\r?$/gm)];
-  const proposeToFreeze = integrated && proposals.length === 1 && proposals[0][1] === "propose-to-freeze";
+  const proposeToFinishReady = integrated && proposals.length === 1 && proposals[0][1] === "propose-to-finish-ready";
+  const proposeToFreeze = integrated && proposals.length === 1 && ["propose-to-freeze", "propose-to-finish-ready"].includes(proposals[0][1]);
   const lowTouch = integrated ? readLowTouchPolicy(rootContractSource) : null;
   const directReviewer = Boolean(lowTouch && directReviewAdopted(rootContractSource));
   const proofLevel = integrated ? readReviewProofLevel(rootContractSource, directReviewer) : undefined;
   return { ok: integrated, parent, target, contractInputs, ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
-    ...(directReviewer ? { directReviewer } : {}), goalFirstOptIn: integrated && goalFirstOptIn, delegatedRuntime, proposeToFreeze };
+    ...(directReviewer ? { directReviewer } : {}), goalFirstOptIn: integrated && goalFirstOptIn, delegatedRuntime, proposeToFreeze,
+    ...(proposeToFinishReady ? { proposeToFinishReady: true } : {}) };
 }
 
 function commitParents(repo, ref) {

@@ -4,15 +4,16 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import os from "node:os";
 import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { candidate, draftPolicyContext, goalContractContentDigest, planning, policyContext, proveTaskCompletion } from
+import { candidate, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, policyContext, proveTaskCompletion } from
   "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
-import { charterObservation, proposalFreeze } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
+import { charterObservation, proposalFreeze, verifyBriefContinuation } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
 import { finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { evidenceCommand } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
 import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
 import { harnessConfiguration, verifyLocalHarness } from "../skills/software-development/openspec-delivery/scripts/local-harness.mjs";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { standingTriggerDecision } from "../skills/software-development/openspec-delivery/scripts/external-verification.mjs";
+import { rebindContentAuthority, sealBrief } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
 import { buildExport, changedEntries, git as reviewGit, jsonBytes, tree } from
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 
@@ -76,6 +77,19 @@ test("Goal Contract content identity survives equivalent parent commits and bind
   const newerParent = f.git("commit-tree", `${f.parent}^{tree}`, "-p", f.parent, "-m", "Unrelated integration");
   const rebased = f.git("commit-tree", `${plan}^{tree}`, "-p", newerParent, "-m", "Rebased goal");
   assert.equal(goalContractContentDigest(f.repo, rebased, change, newerParent, newerParent), identity);
+  const originalDigest = goalSnapshot(f.repo, plan, change, f.parent).digest;
+  const nextDigest = goalSnapshot(f.repo, rebased, change, newerParent).digest;
+  const binding = { change, workspace: f.repo, mode: "goal-first", plan, planDigest: originalDigest, policyRevision: f.parent, contentDigest: identity };
+  const approval = { ...binding, schemaVersion: 1, kind: "exact-goal-approval", verified: true, approved: true, reference: "approval" };
+  const grant = { ...binding, schemaVersion: 1, kind: "local-execution-grant", verified: true, localOnly: true,
+    reference: "grant", approvalReference: "approval" };
+  const request = { repo: f.repo, target: newerParent, identity: { change, workspace: f.repo, plan: rebased, planDigest: nextDigest },
+    policyRevision: newerParent, approval, grant };
+  const rebound = rebindContentAuthority(request);
+  assert.equal(rebound.approval.plan, rebased);
+  assert.equal(rebound.grant.planDigest, nextDigest);
+  assert.throws(() => rebindContentAuthority({ ...request, approval: { ...approval, contentDigest: undefined } }), /content-bound/);
+  assert.throws(() => rebindContentAuthority({ ...request, grant: { ...grant, approvalReference: "different" } }), /original approval/);
   f.write(dir + "/tasks.md", tasks.replace("[ ] 1.1", "[x] 1.1"));
   const checked = f.save("Record progress");
   assert.equal(goalContractContentDigest(f.repo, checked, change, f.parent, f.parent), identity);
@@ -87,7 +101,64 @@ test("Goal Contract content identity survives equivalent parent commits and bind
   const changedPolicy = f.save("Change policy");
   const policyPlan = f.git("commit-tree", `${plan}^{tree}`, "-p", changedPolicy, "-m", "Rebased goal");
   assert.notEqual(goalContractContentDigest(f.repo, policyPlan, change, changedPolicy, changedPolicy), identity);
+  assert.throws(() => rebindContentAuthority({ ...request, target: changedPolicy, policyRevision: changedPolicy,
+    identity: { ...request.identity, plan: policyPlan, planDigest: goalSnapshot(f.repo, policyPlan, change, changedPolicy).digest } }), /content or policy/);
   assert.throws(() => goalContractContentDigest(f.repo, plan, change, changedPolicy, changedPolicy), /ancestry/i);
+});
+
+test("sealed brief continues only a reviewed exact freeze within its scope and budget", (t) => {
+  const f = fixture(t, true, false, undefined, true);
+  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
+  const records = path.join(f.root, "records");
+  mkdirSync(records, { mode: 0o700 });
+  const proposal = { verified: true, reference: "proposal-authority", goal: "Deliver result" };
+  const limits = { scope: ["src"], invariants: ["Preserve safety"], nonGoals: ["Publish"], maxMinutes: 45, maxTotalUsd: 5 };
+  const options = { records, repo: f.repo, workspace: f.repo, change, policyRevision: f.parent, proposal, brief: limits };
+  const sealed = sealBrief(options);
+  assert.deepEqual(sealBrief(options), sealed);
+  assert.throws(() => sealBrief({ ...options, brief: { ...limits, maxTotalUsd: 6 } }), /different proposal brief/);
+  const brief = JSON.parse(readFileSync(sealed.file));
+  const contract = { schemaVersion: 1, outcome: "Deliver result", scope: ["src/module"], invariants: ["Preserve safety"],
+    nonGoals: ["Publish"], adaptableAssumptions: [], acceptance: ["Works"], gates: [["npm", "test"]],
+    localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 1 } };
+  f.write(dir + "/proposal.md", "# Proposal\n\n```openspec-goal-contract\n" + JSON.stringify(contract) + "\n```\n");
+  const plan = f.save("Freeze goal");
+  const context = policyContext({ ...f, plan });
+  const goal = goalSnapshot(f.repo, plan, change, f.parent);
+  const policy = { proposeToFinishReady: true, mode: "goal-first", approachPolicy: "charter-v1", requireApproachReview: true };
+  const workspace = { workspace: f.repo, branch: "change/sample-low-touch", head: plan, dirty: false };
+  const freeze = { action: "freeze-ready", change, policyRevision: f.parent, inputs: context.inputs, modes: context.modes,
+    proposal: { briefSha256: sealed.sha256, goal: proposal.goal, draftOnly: false }, policy,
+    workspace: { ...workspace, head: f.parent }, validationReference: "strict-validation", reviewReference: "charter-review" };
+  const spend = { verified: true, reference: "ledger", change, plan, briefSha256: sealed.sha256, totalUsd: 1, minutesUsed: 3 };
+  const args = { brief, briefSha256: sealed.sha256, freeze, freezeSha256: "f".repeat(64), context, policy, goal, workspace, spend };
+  const result = verifyBriefContinuation(args);
+  assert.equal(result.executionAuthorized, true);
+  assert.equal(result.finishAuthorized, false);
+  assert.equal(result.grant.approvalReference, result.approval.reference);
+  assert.equal(result.grant.maxTotalUsd, 4);
+  for (const altered of [
+    { goal: { ...goal, contract: { ...contract, outcome: "Different outcome" } } },
+    { goal: { ...goal, contract: { ...contract, scope: ["other"] } } },
+    { goal: { ...goal, contract: { ...contract, invariants: ["Changed"] } } },
+    { goal: { ...goal, contract: { ...contract, nonGoals: ["Changed"] } } },
+    { goal: { ...goal, contract: { ...contract, budgets: { ...contract.budgets, minutes: 46 } } } },
+    { freeze: { ...freeze, reviewReference: null } },
+    { freeze: { ...freeze, inputs: {} } },
+    { spend: { ...spend, totalUsd: 5 } },
+    { workspace: { ...workspace, dirty: true } },
+  ]) assert.throws(() => verifyBriefContinuation({ ...args, ...altered }));
+});
+
+test("finish-ready proposal mode is selected only by the integrated parent", (t) => {
+  const f = fixture(t, true, false, undefined, true);
+  f.git("switch", "main");
+  f.write("AGENTS.md", "<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-proposal: propose-to-finish-ready -->\n<!-- openspec-low-touch: {} -->\n");
+  const parent = f.save("Adopt proposal mode");
+  const selected = integratedPolicyContext(f.repo, parent, parent);
+  assert.equal(selected.proposeToFinishReady, true);
+  assert.equal(selected.proposeToFreeze, true);
+  assert.equal(integratedPolicyContext(f.repo, f.parent, parent).proposeToFinishReady, undefined);
 });
 
 function candidateInput(f, plan, head) {

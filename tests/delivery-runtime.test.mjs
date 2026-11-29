@@ -181,6 +181,30 @@ test("Goal-First local dispatch, correction and acceptance require separate auth
   assert.equal(sha256(await readFile(failedGate.gateRun.file)), failedGate.gateRun.sha256);
 });
 
+test("content-bound approval can dispatch after an equivalent clean rebase, but legacy approval cannot", async (t) => {
+  const f = await fixture(t);
+  const contentDigest = f.evaluated.contentDigest;
+  assert.match(contentDigest, /^[a-f0-9]{64}$/);
+  const approval = { ...f.request.approval, contentDigest };
+  const grant = { ...f.request.grant, contentDigest };
+  f.git(f.repo, "commit", "--allow-empty", "-m", "New integrated parent");
+  const parent = f.git(f.repo, "rev-parse", "HEAD");
+  f.git(f.repo, "update-ref", "refs/remotes/origin/main", parent);
+  f.git(f.workspace, "rebase", parent);
+  const plan = f.git(f.workspace, "rev-parse", "HEAD");
+  const base = { ...f.request, plan, target: parent, selection: { ...f.request.selection, revision: parent },
+    preflight: { ...f.request.preflight, live: { ...f.request.preflight.live, head: parent },
+      checkpoint: { ...f.request.preflight.checkpoint, head: parent, policyRevision: parent } } };
+  const current = (await f.run("policy", base)).value;
+  const request = { ...base, approval, grant, observed: { ...base.observed, plan, planDigest: current.planDigest } };
+  const dispatched = (await f.run("decision", request)).value;
+  assert.equal(dispatched.action, "dispatch", JSON.stringify(dispatched));
+  const legacy = await f.run("decision", { ...request, approval: f.request.approval, grant: f.request.grant });
+  assert.equal(legacy.value.reason, "EXACT_APPROVAL_PENDING");
+  const bad = await f.run("decision", { ...request, approval: { ...approval, contentDigest: "0".repeat(64) } });
+  assert.equal(bad.value.reason, "CONTENT_APPROVAL_UNVERIFIED");
+});
+
 test("native Task-Guided ordering and an unintegrated mode edit keep local and external authority separate", async (t) => {
   const f = await fixture(t, { integratedOptIn: false, staged: true });
   const taskGuidance = twoGroupGuidance(f.planDigest);

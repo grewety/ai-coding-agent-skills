@@ -15,9 +15,9 @@ import { planningLayout } from "./planning-inventory.mjs";
 import { finishPrFixReadiness, finishReadiness } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
 import { readDelegation, verifyPairedReview, verifyWorkerScope } from "./delegated-delivery.mjs";
-import { proposalInput, charterObservation, proposalFreeze } from "./operator-planning.mjs";
+import { proposalInput, charterObservation, proposalFreeze, verifyBriefContinuation } from "./operator-planning.mjs";
 import { cardDisplay, currentCard, narrowRestrictions, observed, recordCard, recordReply,
-  readPlanningFeedback, readSeparateGrant, readShortAuthority, same, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
+  privateRecords, readPlanningFeedback, readSeparateGrant, readShortAuthority, rebindContentAuthority, same, sealBrief, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
 import { checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoint } from "./operator-status.mjs";
 import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
@@ -63,17 +63,24 @@ function operatorIdentity(input, { context, policy, planDigest }, workspace) {
   need(workspace && observed(input.repositoryObservation) && input.repositoryObservation.repo === input.repo &&
     typeof input.repositoryObservation.repository === "string" && input.repositoryObservation.repository.trim(),
   "Missing verified repository identity or registered dedicated workspace");
+  const contentDigest = input.contentApproval === true && policy.mode === "goal-first" && context.ok ?
+    goalContractContentDigest(input.repo, context.plan, context.change, context.parent, context.target) : undefined;
   return { repo: input.repo, repository: input.repositoryObservation.repository, change: context.change,
     mode: policy.mode, policyRevision: policy.policyRevision, workspace: workspace.workspace,
-    branch: workspace.branch, plan: context.plan, planDigest, inputs: context.inputs };
+    branch: workspace.branch, plan: context.plan, planDigest, inputs: context.inputs, ...(contentDigest ? { contentDigest } : {}) };
 }
 
 async function assessProposal(input) {
   const parent = integratedPolicyContext(input.repo, input.parent, input.target);
   const proposal = proposalInput(input, parent);
   need(["prepare", "assess", "correct"].includes(input.proposal.phase), "Unknown proposal phase");
-  if (input.proposal.phase === "prepare") return { action: "prepare-native-draft", proposal,
-    workspace: workspacePreview("prepare", { ...input, base: parent.parent }) };
+  if (input.proposal.phase === "prepare") {
+    const workspace = workspacePreview("prepare", { ...input, base: parent.parent });
+    const briefSeal = parent.proposeToFinishReady ? sealBrief({ records: input.briefRecords, repo: input.repo,
+      workspace: input.workspace, change: input.change, policyRevision: parent.parent,
+      proposal: { verified: true, reference: input.proposal.reference, goal: proposal.goal }, brief: input.proposal.brief }) : undefined;
+    return { action: "prepare-native-draft", proposal, workspace, ...(briefSeal ? { briefSeal } : {}) };
+  }
   const { implementation: workspace } = reconcileWorkspace({ ...input, base: parent.parent });
   need(workspace, "Prepare and verify the registered draft workspace before native scaffolding");
   let revision;
@@ -90,6 +97,15 @@ async function assessProposal(input) {
   const revisionProposal = { ...proposal, revision, draftOnly: proposal.draftOnly || restrictions?.noCommits === true };
   const evaluation = inspectPolicy(request);
   const { context, policy } = evaluation;
+  if (parent.proposeToFinishReady) {
+    const records = privateRecords(input.briefRecords, [input.repo, workspace.workspace]);
+    need(input.briefSeal?.file === path.join(records, `brief-${sha256(stableJson([input.change, parent.parent]))}.json`), "Missing sealed proposal brief");
+    const brief = sealedObservation(input.briefSeal);
+    need(brief.kind === "proposal-brief" && brief.change === input.change && brief.policyRevision === parent.parent &&
+      brief.workspace === workspace.workspace && brief.goal === proposal.goal && brief.proposalReference === input.proposal.reference,
+    "Proposal differs from its sealed brief");
+    revisionProposal.briefSha256 = input.briefSeal.sha256;
+  }
   const charterRequired = policy.approachPolicy === "charter-v1" && (policy.requireApproachReview || proposal.reviewRequested);
   if (input.proposal.phase === "correct" || charterRequired && input.charter) {
     need(charterRequired, "Charter corrections require selected charter-v1 policy");
@@ -388,10 +404,20 @@ async function deliveryEvaluation(input, options) {
           "Working planning inputs differ from the complete frozen bytes");
       }
       const authority = readShortAuthority(input.shortDecision, bound, implementation.head,
-        input.deliveryPhase, !options?.observationsOnly && input.restrictions?.inspect !== true);
+        input.deliveryPhase, !options?.observationsOnly && input.restrictions?.inspect !== true, (prior) => {
+          need(policy.mode === "goal-first" && bound.contentDigest,
+            "Content rebase requires a retained content-bound authority");
+          return rebindContentAuthority({ repo: input.repo, target: context.target, identity,
+            policyRevision: policy.policyRevision, ...prior });
+        });
       authorityEvidence = authority.replyFile;
       if (!authority.grant && input.shortDecision.localGrant) {
-        authority.grant = readSeparateGrant(input.shortDecision.localGrant, authority, bound);
+        if (authority.rebased) {
+          const original = readSeparateGrant(input.shortDecision.localGrant,
+            { ...authority, approval: authority.sourceApproval }, authority.sourceIdentity);
+          authority.grant = rebindContentAuthority({ repo: input.repo, target: context.target, identity,
+            policyRevision: policy.policyRevision, approval: authority.sourceApproval, grant: original }).grant;
+        } else authority.grant = readSeparateGrant(input.shortDecision.localGrant, authority, bound);
         authority.roles = authority.grant.roles;
       }
       const pair = authority.grant ? verifyShortRoles(authority.roles, input.roleBindings) : null;
@@ -414,6 +440,14 @@ async function deliveryEvaluation(input, options) {
     }
   } else if ([input.approval, input.grant].some((item) => item?.reference?.startsWith("operator:"))) {
     shortFailure = { action: "stop", reason: "SHORT_AUTHORITY_UNVERIFIED", detail: "Load the original short decision journal" };
+  }
+  if (!input.shortDecision && input.approval?.contentDigest && input.approval.plan !== identity.plan && !shortFailure) {
+    try {
+      need(policy.mode === "goal-first" && !input.delegation && implementation, "Content rebase requires direct Goal-First authority");
+      const rebound = rebindContentAuthority({ repo: input.repo, target: context.target, identity,
+        policyRevision: policy.policyRevision, approval: input.approval, grant: input.grant });
+      input = { ...input, ...rebound };
+    } catch (error) { shortFailure = { action: "stop", reason: "CONTENT_APPROVAL_UNVERIFIED", detail: error.message }; }
   }
   const candidateRequest = implementation && input.head ? { repo: implementation.workspace, base: context.parent,
     head: input.head, plan: context.plan, change: context.change, mode: policy.mode, target: context.target, "expect-plan": planDigest } : null;
@@ -697,6 +731,26 @@ export async function deliveryCommand(command, input, options) {
         const status = decorateStatus(deliveryStatus({ change: input.change, failure: true }), input, null, { detail: error.message });
         return { schemaVersion: 1, ok: false, error: error.message, status };
       }
+    }
+    case "brief-continue": {
+      const evaluation = inspectPolicy({ ...input, phase: "execute" });
+      const { context, policy, goal } = evaluation;
+      const { implementation: workspace } = reconcileWorkspace({ ...input, base: context.parent });
+      need(workspace, "Brief continuation requires a registered workspace");
+      const working = planningWorktree(workspace.workspace, context.change, Boolean(context.lowTouch));
+      need(same(working.inputs, context.inputs) && (!context.lowTouch || same(working.modes, context.modes)),
+        "Brief continuation requires exact frozen working inputs and modes");
+      const records = privateRecords(input.briefRecords, [input.repo, workspace.workspace]);
+      const expected = path.join(records, `brief-${sha256(stableJson([context.change, context.parent]))}.json`);
+      need(input.briefSeal?.file === expected && [input.freeze, input.briefBudget].every((entry) =>
+        typeof entry?.file === "string" && entry.file.startsWith(records + path.sep)), "Brief continuation evidence is outside retained records");
+      const brief = sealedObservation(input.briefSeal);
+      const freeze = sealedObservation(input.freeze);
+      const spend = sealedObservation(input.briefBudget);
+      const result = verifyBriefContinuation({ brief, briefSha256: input.briefSeal.sha256, freeze, freezeSha256: input.freeze.sha256,
+        context, policy, goal, workspace, spend });
+      const contentDigest = goalContractContentDigest(input.repo, context.plan, context.change, context.parent, context.target);
+      return { ...result, approval: { ...result.approval, contentDigest }, grant: { ...result.grant, contentDigest } };
     }
     case "policy": {
       const { context, policy, planDigest, goal } = inspectPolicy(input);

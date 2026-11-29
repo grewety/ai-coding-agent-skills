@@ -191,6 +191,67 @@ test("short proposal replays pinned charter convergence with grounded correction
   });
 });
 
+test("brief-bound proposal seals before planning and continues only its reviewed frozen bytes", async (t) => {
+  let sealed;
+  let freezeRef;
+  let reviewed;
+  let records;
+  const f = await fixture(t, { proposeToFinishReady: true, beforeFreeze: async ({ root, repo, workspace, base, run, draft, contract }) => {
+    records = path.join(root, "brief-records");
+    await mkdir(records, { mode: 0o700 });
+    const verified = { verified: true, reference: "retained:proposal" };
+    const brief = { scope: ["openspec/specs", "widget.txt"], invariants: contract.invariants,
+      nonGoals: contract.nonGoals, maxMinutes: 45, maxTotalUsd: 5 };
+    const proposal = { ...verified, kind: "short-proposal", phase: "prepare", goal: contract.outcome, brief };
+    const baseRequest = { repo, workspace, change, parent: base, target: base, proposal, briefRecords: records,
+      selection: { revision: base, reference: "retained:policy", preExecutionReview: true, approachConvergence: true, continuousGoal: false },
+      deliveryBoundary: boundary, declaredContractPaths: [], orchestrationAvailable: true,
+      baseline: { ...verified, head: base, upstreamVerified: true }, issue: { ...verified, change, bound: true } };
+    const prepared = (await run("proposal", baseRequest)).value;
+    assert.equal(prepared.action, "prepare-native-draft", JSON.stringify(prepared));
+    sealed = prepared.briefSeal;
+    const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs", import.meta.url));
+    const verifierSha256 = sha256(await readFile(verifier));
+    const binding = { route: "terminal-adapter", qualified: true, independent: true, readOnly: true,
+      client: "codex", model: "fixture-reviewer", permissions: ["read"] };
+    const record = startConvergenceReview({ change, goal: proposal.goal, charter: {
+      clauses: ["goal"], boundaries: ["execution"], tasks: ["1.1"], gates: ["widget"],
+    }, binding, passRule: "charter-v1", budget: 1 });
+    const packetHashes = { fixture: "a".repeat(64) };
+    const packet = convergencePacket({ record, inputs: draft.context.inputs, packetHashes,
+      authorSession: "author", reviewerSession: "reviewer" });
+    const review = { identity: packet.identity, readOnly: true, reference: "retained:review", verdict: "Verdict: No findings",
+      findings: [], observations: [], coverageLimitations: [], ledgerChecks: [] };
+    const observation = await sealedFixture(records, "charter", { record, packet, review, currentInputs: draft.context.inputs,
+      currentPacketHashes: packetHashes, recordIntegrityVerified: true });
+    const validation = await sealedFixture(records, "validation", { ...verified, change, policyRevision: base,
+      inputs: draft.context.inputs, nativeReady: true, strictExitCode: 0, metadataExitCode: 0, issueReference: verified.reference });
+    const assessment = { ...baseRequest, briefSeal: sealed, validation, proposal: { ...proposal, phase: "assess" },
+      planningGrant: { ...verified, workspace, change, policyRevision: base, commits: true, stopReached: false,
+        write: true, validate: true, review: true, reviewBinding: binding, paths: [`${own}/proposal.md`],
+        minutes: 20, minutesUsed: 1, corrections: 1, stop: "Frozen plan" },
+      charter: { verifier, verifierSha256, inventory: { ...verified, match: true, verifierSha256 }, observation } };
+    const freeze = (await run("proposal", assessment)).value;
+    assert.equal(freeze.action, "freeze-ready", JSON.stringify(freeze));
+    reviewed = { action: "freeze-ready", reference: freeze.reviewReference, inputs: freeze.inputs, policy: "charter-v1" };
+    freezeRef = await sealedFixture(records, "freeze", freeze);
+  } });
+  const briefBudget = await sealedFixture(records, "budget", { verified: true, reference: "retained:ledger", change,
+    plan: f.plan, briefSha256: sealed.sha256, totalUsd: 1, minutesUsed: 2 });
+  const request = { ...f.request, selection: { ...f.request.selection, preExecutionReview: true, approachConvergence: true },
+    orchestrationAvailable: true, reviewAcceptance: reviewed, briefRecords: records, briefSeal: sealed, freeze: freezeRef, briefBudget };
+  const continued = await f.run("brief-continue", request);
+  assert.equal(continued.value.executionAuthorized, true, continued.stdout);
+  assert.equal(continued.value.finishAuthorized, false);
+  assert.match(continued.value.approval.contentDigest, /^[a-f0-9]{64}$/);
+  const dispatch = await f.run("decision", { ...request, approval: continued.value.approval, grant: continued.value.grant });
+  assert.equal(dispatch.value.action, "dispatch", dispatch.stdout);
+  const failedBudget = await sealedFixture(records, "exhausted-budget", { verified: true, reference: "retained:ledger", change,
+    plan: f.plan, briefSha256: sealed.sha256, totalUsd: 5, minutesUsed: 2 });
+  const stopped = await f.run("brief-continue", { ...request, briefBudget: failedBudget });
+  assert.notEqual(stopped.value.executionAuthorized, true);
+});
+
 test("strict proposal review accepts matching evidence and rejects a crossed approach policy", async (t) => {
   await operatorFixture(t, true, async ({ draft, request, run }) => {
     const reviewed = { ...request, proposal: { ...request.proposal, review: true } };
@@ -243,6 +304,52 @@ test("unique displayed approval yields separately retained approval and bounded 
   const incomplete = JSON.stringify({ ...recorded.value.entry, grant: null });
   await writeFile(recorded.value.file, incomplete);
   assert.equal((await f.route("next", request)).value.reason, "SHORT_AUTHORITY_UNVERIFIED");
+});
+
+test("content-bound short approval replays its original journal after a clean rebase", async (t) => {
+  const f = await operatorFixture(t);
+  f.request.contentApproval = true;
+  const card = await displayCard(f);
+  const reply = await f.run("approval-reply", shortReply(f, card));
+  assert.match(reply.value.entry.approval.contentDigest, /^[a-f0-9]{64}$/);
+  f.git(f.repo, "commit", "--allow-empty", "-m", "New integrated parent");
+  const parent = f.git(f.repo, "rev-parse", "HEAD");
+  f.git(f.repo, "update-ref", "refs/remotes/origin/main", parent);
+  f.git(f.workspace, "rebase", parent);
+  const plan = f.git(f.workspace, "rev-parse", "HEAD");
+  const base = { ...f.request, plan, target: parent, selection: { ...f.request.selection, revision: parent },
+    preflight: { ...f.request.preflight, live: { ...f.request.preflight.live, head: parent },
+      checkpoint: { ...f.request.preflight.checkpoint, head: parent, policyRevision: parent } },
+    shortDecision: { ...f.operator, replySha256: reply.value.sha256, at: cardTime(4) } };
+  const current = (await f.run("policy", base)).value;
+  const request = { ...base, observed: { ...base.observed, plan, planDigest: current.planDigest } };
+  const result = await f.route("next", request);
+  assert.equal(result.value.action, "dispatch", result.stdout);
+  assert.equal(result.value.commits, false);
+  const legacy = await f.route("next", { ...request, contentApproval: false });
+  assert.equal(legacy.value.reason, "SHORT_AUTHORITY_UNVERIFIED");
+});
+
+test("content-bound short approval retains a separately sealed execution grant across rebase", async (t) => {
+  const f = await operatorFixture(t);
+  f.request.contentApproval = true;
+  const card = await displayCard(f);
+  const reply = await f.run("approval-reply", shortReply(f, card, "approve"));
+  const approval = reply.value.entry.approval;
+  const localGrant = await sealedFixture(f.records, "rebase-separate-grant", { ...approval, ...f.request.cardSummary.local,
+    kind: "local-execution-grant", reference: "retained:separate-grant", approvalReference: approval.reference, localOnly: true });
+  f.git(f.repo, "commit", "--allow-empty", "-m", "New integrated parent");
+  const parent = f.git(f.repo, "rev-parse", "HEAD");
+  f.git(f.repo, "update-ref", "refs/remotes/origin/main", parent);
+  f.git(f.workspace, "rebase", parent);
+  const plan = f.git(f.workspace, "rev-parse", "HEAD");
+  const base = { ...f.request, plan, target: parent, selection: { ...f.request.selection, revision: parent },
+    preflight: { ...f.request.preflight, live: { ...f.request.preflight.live, head: parent },
+      checkpoint: { ...f.request.preflight.checkpoint, head: parent, policyRevision: parent } },
+    shortDecision: { ...f.operator, replySha256: reply.value.sha256, at: cardTime(4), localGrant } };
+  const current = (await f.run("policy", base)).value;
+  const result = await f.route("next", { ...base, observed: { ...base.observed, plan, planDigest: current.planDigest } });
+  assert.equal(result.value.action, "dispatch", result.stdout);
 });
 
 test("Task-Guided short approval retains its ordered group and leaves unqualified or external routes pending", async (t) => {

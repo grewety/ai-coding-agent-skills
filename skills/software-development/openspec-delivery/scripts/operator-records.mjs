@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readBounded, scopedPath, separate, sha256, stableJson } from "./evidence-retention.mjs";
+import { ancestor, goalContractContentDigest, goalSnapshot, policyContext } from "./change-guard.mjs";
+import { safePlanningPath } from "./planning-inventory.mjs";
 
 export const need = (condition, message) => { if (!condition) throw new Error(message); };
 export const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -18,6 +20,35 @@ const bytes = (value) => `${stableJson(value)}\n`;
 const hour = 60 * 60 * 1000;
 const maxEntries = 500;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
+const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+
+// Derive a new plan binding only from the original verified authority and two
+// independently inspected Git revisions. Review and gate evidence is untouched.
+export function rebindContentAuthority({ repo, target, identity, policyRevision, approval, grant }) {
+  need(identity?.change && identity.plan && identity.planDigest && identity.workspace &&
+    approval?.schemaVersion === 1 && approval.verified === true && approval.approved === true &&
+    approval.kind === "exact-goal-approval" && approval.mode === "goal-first" && text(approval.reference) &&
+    digest(approval.contentDigest) && approval.change === identity.change && approval.workspace === identity.workspace,
+  "Missing content-bound Goal-First approval");
+  const previous = policyContext({ repo, change: identity.change, plan: approval.plan, target });
+  const current = policyContext({ repo, change: identity.change, plan: identity.plan, target });
+  need(previous.ok && current.ok && previous.parent === approval.policyRevision && current.parent === policyRevision &&
+    previous.goalFirstOptIn && current.goalFirstOptIn, "Rebase policy provenance is unverified");
+  ancestor(repo, previous.parent, current.parent);
+  const oldGoal = goalSnapshot(repo, approval.plan, identity.change, previous.parent);
+  const newGoal = goalSnapshot(repo, identity.plan, identity.change, current.parent);
+  const oldContent = goalContractContentDigest(repo, approval.plan, identity.change, previous.parent, target);
+  const newContent = goalContractContentDigest(repo, identity.plan, identity.change, current.parent, target);
+  need(oldGoal.digest === approval.planDigest && newGoal.digest === identity.planDigest &&
+    oldContent === approval.contentDigest && newContent === oldContent, "Goal Contract content or policy changed across rebase");
+  if (grant) need(grant.schemaVersion === 1 && grant.verified === true && grant.kind === "local-execution-grant" &&
+    grant.localOnly === true && text(grant.reference) && grant.reference !== approval.reference &&
+    grant.approvalReference === approval.reference && ["change", "workspace", "mode", "plan", "planDigest", "policyRevision", "contentDigest"]
+      .every((field) => grant[field] === approval[field]), "Execution grant does not bind the original approval");
+  const binding = { ...identity, mode: "goal-first", policyRevision, contentDigest: newContent };
+  const rebase = { plan: approval.plan, planDigest: approval.planDigest, policyRevision: approval.policyRevision };
+  return { approval: { ...approval, ...binding, rebase }, grant: grant ? { ...grant, ...binding, rebase } : null };
+}
 
 export function sealedObservation({ file, sha256: expected }) {
   const raw = readBounded(file, 1024 * 1024);
@@ -31,6 +62,31 @@ export function privateRecords(directory, roots) {
   need(info.isDirectory() && (process.getuid === undefined || info.uid === process.getuid() && (info.mode & 0o077) === 0) &&
     roots.every((root) => separate(root, dir)), "Operator records must be owner-private and outside the source and change checkouts");
   return dir;
+}
+
+export function sealBrief({ records, repo, workspace, change, policyRevision, proposal, brief }) {
+  const dir = privateRecords(records, [repo, workspace]);
+  const list = (items, predicate) => Array.isArray(items) && items.length > 0 && items.every(predicate) &&
+    new Set(items).size === items.length;
+  need(observed(proposal) && text(proposal.goal) && text(change) && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(policyRevision) &&
+    brief && Object.keys(brief).sort().join(",") === "invariants,maxMinutes,maxTotalUsd,nonGoals,scope" &&
+    list(brief.scope, safePlanningPath) && brief.scope.every((file) => !file.startsWith("openspec/changes/") && !["openspec", "openspec/changes"].includes(file)) &&
+    list(brief.invariants, text) && list(brief.nonGoals, text) && Number.isFinite(brief.maxMinutes) && brief.maxMinutes > 0 &&
+    Number.isFinite(brief.maxTotalUsd) && brief.maxTotalUsd > 0 && /^\d+(?:\.\d{1,6})?$/.test(String(brief.maxTotalUsd)),
+  "Invalid brief or proposal authority");
+  const record = { schemaVersion: 1, kind: "proposal-brief", change, policyRevision, workspace,
+    proposalReference: proposal.reference, goal: proposal.goal.trim(), ...brief };
+  const content = bytes(record);
+  const file = path.join(dir, `brief-${sha256(stableJson([change, policyRevision]))}.json`);
+  try {
+    const fd = openSync(file, "wx", 0o600);
+    try { writeFileSync(fd, content); fsyncSync(fd); } finally { closeSync(fd); }
+    if (process.platform !== "win32") { const parent = openSync(dir, "r"); try { fsyncSync(parent); } finally { closeSync(parent); } }
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    need(readBounded(file, 1024 * 1024).toString("utf8") === content, "A different proposal brief was already sealed");
+  }
+  return { file, sha256: sha256(content) };
 }
 
 function journal(control, identity) {
@@ -195,6 +251,7 @@ export function cardDisplay(control, identity, summary) {
     `${identity.repository} · ${identity.change} · ${identity.mode}`,
     `Policy ${identity.policyRevision} · ${identity.branch} · ${identity.workspace}`,
     `Frozen SHA ${identity.plan} · digest ${identity.planDigest}`,
+    ...(identity.contentDigest ? [`Rebase content digest ${identity.contentDigest}`] : []),
     `Outcome ${summary.outcome}`,
     `Gates ${stableJson(summary.gates)} · exclusions ${stableJson(summary.exclusions)}`,
     `Restrictions ${stableJson(held)}`,
@@ -230,9 +287,11 @@ export function recordReply(control, identity, head) {
     turn: evidence.id, evidence, ...authority(card, evidence.id, replyText) });
 }
 
-export function readShortAuthority(control, identity, head, phase, live) {
+export function readShortAuthority(control, identity, head, phase, live, verifyRebase) {
   const { current: card, reply } = journal(control, identity);
-  need(card && reply && reply.sha256 === control.replySha256 && same(card.identity, identity) &&
+  const exact = card && same(card.identity, identity);
+  need(card && reply && reply.sha256 === control.replySha256 && (exact || typeof verifyRebase === "function" &&
+    ["repo", "repository", "change", "mode", "workspace", "branch"].every((key) => card.identity[key] === identity[key])) &&
     observed(reply.evidence) && reply.evidence.thread === control.thread && reply.evidence.operator === control.operator &&
     reply.evidence.id === reply.turn && reply.evidence.inReplyTo === card.turn && reply.evidence.immediate === true,
   "Short decision is superseded, missing or bound to another context");
@@ -242,12 +301,14 @@ export function readShortAuthority(control, identity, head, phase, live) {
     "Reply does not carry exact approval");
   const expected = authority(card, reply.turn, action);
   need(same(reply.approval, expected.approval) && same(reply.grant, expected.grant), "Partial or inconsistent short approval transaction");
+  const rebound = exact ? expected : verifyRebase(expected);
   if (phase === "dispatch" && (!control.resumeCheckpoint || live)) {
     if (!control.resumeCheckpoint) need(head === identity.plan, "Initial short-approved dispatch requires the exact frozen HEAD");
     fresh(card, control.at, live);
     need(instant(control.at) >= instant(reply.evidence.at), "Dispatch observation precedes the approval reply");
   }
-  return { ...expected, restrictions: card.restrictions, roles: card.local?.roles, replyFile: reply.file };
+  return { ...rebound, restrictions: card.restrictions, roles: card.local?.roles, replyFile: reply.file,
+    ...(exact ? {} : { rebased: true, sourceApproval: expected.approval, sourceIdentity: card.identity }) };
 }
 
 export function readSeparateGrant(entry, authority, identity) {
