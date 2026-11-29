@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createRepresentation, verifyRepresentation, assertCloseoutReadbacks, maxInput, maxCommands, maxStream,
-  readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyCapture, verifyGateRun } from "./evidence-retention.mjs";
+  readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyCapture, verifyGateRun, verifyGateBundle } from "./evidence-retention.mjs";
 export { sha256 } from "./evidence-retention.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 
@@ -139,6 +139,10 @@ export async function evidenceCommand(command, input) {
     requireThat(digest(input.sha256) && sha256(bytes) === input.sha256, "Retained evidence file identity mismatch");
     const record = JSON.parse(utf8.decode(bytes));
     if (record.kind === "command-capture") return { ok: record.complete, passed: verifyCapture(record), fileSha256: input.sha256, revision: record.revision };
+    if (record.kind === "exact-gate-bundle") {
+      const verified = verifyGateBundle(record, input.expected);
+      return { ok: verified.passed, ...verified, fileSha256: input.sha256 };
+    }
     if (record.kind === "disposable-gate-run") {
       const verified = verifyGateRun(record, input.expected);
       return { ok: record.commands.every(({ complete }) => complete), ...verified, fileSha256: input.sha256 };

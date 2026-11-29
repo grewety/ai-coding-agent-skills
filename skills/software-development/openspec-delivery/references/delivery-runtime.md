@@ -21,6 +21,38 @@ invocation. Read the structured state or predicate even on a successful
 invocation. These inspection commands execute no worktree, task, commit,
 reviewer, profile, or remote mutation. Positive decisions are advisory.
 
+## Bounded driver observations
+
+`finish-preflight` accepts the same inputs as `finish-readiness` and runs the
+same admission checks; it does not grant finish authority. `pr-watch` takes
+`repository` (`owner/name`), positive PR `number`, exact 40-character `head`,
+`timeoutMs` (at most 600000), and `intervalMs` (1000–60000). It reads the PR
+with `gh`, stops on changed head, failed check, closure, incomplete observations
+or timeout, and reports a structured result. A complete rollup is advisory: it
+is not a protected-check or finish-readiness decision and does not authorize a
+remote mutation. Unknown or empty check states fail closed.
+
+## Exact revision gate bundles
+
+`gate-capture` accepts `repo`, exact `head`, `base`, `plan`, `target`,
+`change`, `mode`, `planDigest`, `gates` (ordered objects with `argv` and
+`timeoutMs`), a fresh absolute `output`, and optional `generated` paths. Each
+gate runs in a separate disposable clone with a separate HOME and temporary
+folder. If parallel snapshot preparation fails, capture retries the complete
+inventory sequentially in fresh snapshots; an executed gate failure remains a
+failure. The sealed bundle retains each command, output, status and checkout
+observations. Keep the output and file SHA-256 outside the worktree, and supply
+it as the existing `gateRun` evidence reference. Admission verifies candidate
+identity, the exact approved commands, every result and the bundle seal.
+
+For an adopting integrated parent, `taskCompletion.gateInheritance` may be
+`checkbox-child`: retain the accepted parent's full bundle and a separate child
+bundle for strict OpenSpec and issue-required metadata validation. Finish
+readiness proves the direct native checkbox-only edge and verifies the child
+bundle at its exact SHA. The child record does not claim skipped parent gates
+ran again. Missing or mismatched evidence requires full child gates. These
+operations do not grant execution or finish authority.
+
 ## Policy and workspace inputs
 
 `policy` takes `repo` (the primary checkout), `change`, `plan`, `target`,

@@ -19,7 +19,7 @@ const iso = (time) => new Date(time).toISOString();
 
 import { finishPrFixReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 
-function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false) {
+function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false, reduced = false) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "protected-finish-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, "repo");
@@ -43,6 +43,10 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   writeFileSync(path.join(repo, ".gitignore"), "*.ignored\n");
   mkdirSync(path.join(repo, "openspec"));
   writeFileSync(path.join(repo, "openspec", "config.yaml"), "schema: spec-driven\n");
+  if (reduced) {
+    mkdirSync(path.join(repo, "openspec/specs/openspec-integration"), { recursive: true });
+    writeFileSync(path.join(repo, "openspec/specs/openspec-integration/spec.md"), "### Requirement: Verified checkbox-only gate inheritance\n");
+  }
   git(repo, "add", ".");
   git(repo, "commit", "-m", "base");
   const base = git(repo, "rev-parse", "HEAD");
@@ -96,20 +100,19 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
     createRepresentation({ original: Buffer.from(JSON.stringify(value)), provenance: { source, revision, scope,
       command: ["synthetic", "read"], environmentScope: "fixture", exitStatus: 0, pagination: "complete", observedAt: at, readbackType },
     labels: { representation: readbackType, completeness: "complete", confidentiality: "publishable" } });
-  const gate = (revision, label, exitStatus = 0) => {
+  const gate = (revision, label, exitStatus = 0, vectors = [["npm", "test"]]) => {
     const checkout = path.join(root, "isolated-gate");
     const tree = git(repo, "rev-parse", revision + "^{tree}");
-    const argv = ["npm", "test"];
     const observedAt = iso(now - 1_000);
-    const stream = (name) => createRepresentation({ original: Buffer.from("synthetic output"),
+    const stream = (name, argv) => createRepresentation({ original: Buffer.from("synthetic output"),
       provenance: { source: "command-" + name, revision, scope: "gate", environmentScope: "disposable-checkout",
         command: argv, exitStatus, pagination: "complete", observedAt, readbackType: "lossless-representation" },
       labels: { representation: "lossless-representation", completeness: "complete", confidentiality: "restricted" } });
     const observation = { head: revision, tree, ignoredGenerated: [] };
     const payload = { schemaVersion: 1, kind: "disposable-gate-run", implementation: workspace, checkout,
       head: revision, tree, plan, planDigest: identity.planDigest, mode: identity.mode, change, generated: [],
-      initial: observation, final: observation, bootstrapCount: 0, commands: [{ schemaVersion: 1, kind: "command-capture",
-        complete: true, interruption: null, cwd: checkout, argv, revision, exitStatus, observedAt, stdout: stream("stdout"), stderr: stream("stderr") }] };
+      initial: observation, final: observation, bootstrapCount: 0, commands: vectors.map(argv => ({ schemaVersion: 1, kind: "command-capture",
+        complete: true, interruption: null, cwd: checkout, argv, revision, exitStatus, observedAt, stdout: stream("stdout", argv), stderr: stream("stderr", argv) })) };
     const wrapperSha256 = sha256(stableJson(payload));
     return { ref: save(label, { ...payload, wrapperSha256 }), wrapperSha256 };
   };
@@ -145,7 +148,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
     assert.equal(sha256(bytes), handover.expectFileSha256);
     return JSON.parse(bytes);
   };
-  const implementationGate = gate(head, "implementation-gate");
+  const implementationGate = gate(head, "implementation-gate", 0, reduced ? [["openspec", "validate", "--all", "--strict"], ["npm", "run", "validate:openspec", "--", "--require-issue"]] : undefined);
   const parentGate = taskChild ? gate(reviewedParent, "reviewed-parent-gate") : implementationGate;
   const opened = proofLevel && makeReview(taskChild ? reviewedParent : head, plan, parentGate.wrapperSha256, "implementation");
   const lineage = !targeted ? null : (() => {
@@ -177,7 +180,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
       verified("review-1", { session: "implementation-reviewer", head }),
     ...(lineage ? { prFixLineage: lineage.ref, gateAuthority: lineage.gateAuthority } :
       opened ? taskChild ? { taskCompletion: { reviewedParent, acceptanceChild: head, taskIds: ["1.1"],
-      acceptedTaskIds: ["1.1"], reviewedGate: parentGate.ref, reviewedGateReference: parentGate.wrapperSha256,
+      acceptedTaskIds: ["1.1"], ...(reduced ? { gateInheritance: "checkbox-child" } : {}), reviewedGate: parentGate.ref, reviewedGateReference: parentGate.wrapperSha256,
       handover: opened.handover } } : { implementationHandover: opened.handover } : {}),
     ...(hostConfiguration ? { hostConfigurationSha256: hostConfiguration.sha256 } : {}),
     implementationGate: implementationGate.ref, implementationGateSha256: implementationGate.wrapperSha256 }));
@@ -577,6 +580,16 @@ async function closureFixture(t, adopted = false) {
   assert.equal(selected.sync.action, "offer-sync");
   assert.equal(selected.profileWrites, false);
 }
+
+test("protected finish replays a prospective reduced checkbox child against its reviewed parent", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", true, false, true);
+  const implementation = f.pr(1, f.head, "MERGED", f.head);
+  const integrated = f.bound("integrated", { head: f.head, mergeCommit: f.head, gate: f.gate(f.head, "integrated-gates").ref });
+  const closure = f.bound("closure-absent", { state: "ABSENT", complete: true, url: null, target: "main" });
+  const ready = await protectedFinish(f.request({ remote: { implementation, integrated, closure } }), undefined, f.now, f.verifyHandover);
+  assert.equal(ready.action, "prepare-closure");
+  assert.equal(ready.reviewProof.reviewedHead, f.reviewedParent);
+});
 
 test("protected finish preserves explicit review proof through exact head, task child and committed archive replay", async (t) => {
   for (const taskChild of [false, true]) {

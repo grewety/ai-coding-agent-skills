@@ -838,8 +838,8 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.14.1 and `openspec-next` 0.9.0 in
-`openspec-development` 1.14.1, and core skill 0.28.1 in
+Current source versions are delivery 1.14.2 and `openspec-next` 0.9.0 in
+`openspec-development` 1.14.2, and core skill 0.28.1 in
 `autonomous-orchestration` 1.18.1. The `delivery-operations` bundle and both of
 its skills are 1.0.1.
 Representation support adds no upstream workflow, runtime dependency or
@@ -900,3 +900,16 @@ Local authority is defined above, not attributed to upstream:
 - [OpenSpec skill actions by host](#lifecycle-picture) for the direct-directory Claude Code and Hermes routes and Codex skill mentions.
 - [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/0c737dc1b543249b38b0f4716816fcf493d894dd/skills/openspec-verify-change/SKILL.md)
 - [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/0c737dc1b543249b38b0f4716816fcf493d894dd/docs/customization.md)
+
+## Exact revision gate bundles
+
+For an authorized gate capture, the delivery runtime can run the declared full
+set in separate temporary clones and scratch homes at the exact revision, or
+fall back to the complete sequential route when parallel preparation cannot be
+proved. Retain the sealed bundle and its file hash for acceptance. A failed or
+incomplete result does not pass. Under the adopting integrated policy, a direct
+native checkbox-only child may retain the verified parent bundle and run the
+strict OpenSpec and issue-required metadata checks on the exact child; finish
+readiness verifies both identities and the task-completion proof. Other changes
+require the full exact-child gates. See the delivery runtime reference for
+inputs and the separate authority boundary.

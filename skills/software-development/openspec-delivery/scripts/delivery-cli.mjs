@@ -3,13 +3,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages } from "./change-guard.mjs";
+import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
 import { contractChangePaths, resolveDeliveryPolicy, workerContinuationDecision } from "./delivery-policy.mjs";
 import { deliveryDecision, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 import { deliveryStatus, preflight } from "./delivery-status.mjs";
 import { evidenceCommand } from "./evidence-cli.mjs";
-import { readBounded, readJson, scopedPath, separate, sha256, stableJson } from "./evidence-retention.mjs";
+import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 import { finishPrFixReadiness, finishReadiness } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
@@ -21,7 +21,11 @@ import { checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoin
 import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, verifyReviewHostHarness } from "./protected-finish.mjs";
+import { watchPullRequest } from "./pr-watch.mjs";
+import { captureGateBundle, verifyCheckboxInheritance } from "./gate-capture.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
+
+export { verifyChildGatePolicy } from "./evidence-retention.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -641,6 +645,7 @@ async function deliveryEvaluation(input, options) {
     grant: shortFailure ? null : input.shortDecision ? shortAuthority.grant : delegation?.verifiedGrant ?? input.grant };
 }
 
+
 async function evaluateFinishReadiness(input, options) {
   const completion = input.taskCompletion;
   const fix = input.prFixLineage;
@@ -660,10 +665,22 @@ async function evaluateFinishReadiness(input, options) {
     "gate-run-sha256": completion.childGate.sha256 } : e.candidateRequest;
   if (completion && e.decision.action === "accept-result") {
     need(e.decision.commits === true, "The accepted local grant did not authorize the task completion commit");
-    const { bootstrapCount: parentBootstrap, commands: parentCommands } = retainedJson(input.gateRun);
-    const { bootstrapCount: childBootstrap, commands: childCommands } = retainedJson(completion.childGate);
-    need(same(parentCommands.slice(parentBootstrap).map(({ argv }) => argv), childCommands.slice(childBootstrap).map(({ argv }) => argv)),
+    const gateArgv = run => run.kind === "exact-gate-bundle" ? run.gates.map(({ argv }) => argv) :
+      run.commands.slice(run.bootstrapCount).map(({ argv }) => argv);
+    const parentArgv = gateArgv(retainedJson(input.gateRun));
+    const childArgv = gateArgv(retainedJson(completion.childGate));
+    if (completion.gateInheritance === "checkbox-child") {
+      // This prospective exception is controlled by the integrated parent, never
+      // by a spec changed in the candidate currently being checked.
+      const policySpec = committedDocument(input.repo, e.context.parent, "openspec/specs/openspec-integration/spec.md");
+      verifyChildGatePolicy({ integratedSpec: policySpec, childArgv });
+      // finishReadiness independently proves the direct checkbox-only edge and
+      // verifies the child's exact-SHA evidence after the parent result passed.
+    } else {
+      need(completion.gateInheritance === undefined &&
+        same(parentArgv, childArgv),
       "The exact child gates differ from the accepted parent's declared gates");
+    }
   }
   const reviewReference = e.handoff?.result?.report?.sha256;
   const checked = fix ? await finishPrFixReadiness(request, e.decision, fix, verifyHandover,
@@ -674,7 +691,8 @@ async function evaluateFinishReadiness(input, options) {
     branch: e.implementation?.branch, targetRevision: e.context.target, keepWorktree: e.restrictions?.keepWorktree,
     gateReference: checked.prFixLineage?.finalGate ?? (completion && checked.ready ? retainedJson(completion.childGate).wrapperSha256 : e.decision.gateReference),
     reviewReference,
-    ...(checked.taskCompletion ? { reviewedGateReference: e.decision.gateReference, acceptedTaskIds: e.decision.acceptedTaskIds } : {}) } };
+    ...(checked.taskCompletion ? { reviewedGateReference: e.decision.gateReference, acceptedTaskIds: e.decision.acceptedTaskIds,
+      ...(completion.gateInheritance === "checkbox-child" ? { gateInheritance: "checkbox-child" } : {}) } : {}) } };
 }
 
 function decorateStatus(base, input, evaluation, extras = {}) {
@@ -686,7 +704,11 @@ function decorateStatus(base, input, evaluation, extras = {}) {
 }
 
 export async function deliveryCommand(command, input, options) {
+  if (command === "gate-capture") return captureGateBundle(input);
+  if (command === "verify-checkbox-inheritance") return verifyCheckboxInheritance(input);
+  if (command === "finish-preflight") return deliveryCommand("finish-readiness", input, options);
   switch (command) {
+    case "pr-watch": return watchPullRequest(input);
     case "finish":
     case "reserve-finish-trigger":
     case "settle-finish-trigger":

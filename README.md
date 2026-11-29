@@ -792,8 +792,8 @@ OpenSpec companion workflow from the opt-in orchestration and delivery operation
 bundles. Bump every affected plugin's version when its bundled content changes.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.14.1 and its affected
-`openspec-development` plugin 1.14.1; `openspec-next` is 0.9.0 and
+Current source versions are delivery 1.14.2 and its affected
+`openspec-development` plugin 1.14.2; `openspec-next` is 0.9.0 and
 `autonomous-orchestration` is 1.18.1 (core skill 0.28.1). The `delivery-operations`
 bundle and its two skills are 1.0.1. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support

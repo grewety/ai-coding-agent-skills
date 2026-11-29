@@ -408,8 +408,42 @@ export function verifyCapture(record) {
   return record.complete && record.exitStatus === 0;
 }
 
+export function verifyGateBundle(bundle, expected = {}) {
+  const { wrapperSha256, ...value } = bundle ?? {};
+  requireThat(value.kind === "exact-gate-bundle" && value.schemaVersion === 1 && digest(wrapperSha256) &&
+    sha256(stableJson(value)) === wrapperSha256 && sha(value.head) && value.head === expected.head &&
+    (!expected.tree || value.tree === expected.tree) && Array.isArray(value.gates) && value.gates.length > 0 &&
+    value.gates.length <= maxCommands && Array.isArray(value.results) && value.results.length === value.gates.length &&
+    ["parallel", "sequential"].includes(value.execution) && Array.isArray(value.generated) &&
+    value.generated.every(safePlanningPath), "Gate bundle identity or inventory mismatch");
+  const argv = value.gates.map(g => g.argv);
+  if (expected.gates) {
+    const expectedArgv = expected.gates.map(g => Array.isArray(g) ? g : g.argv);
+    requireThat(stableJson(argv) === stableJson(expectedArgv), "Gate commands differ from approved acceptance");
+    if (expected.gates.every(g => !Array.isArray(g))) requireThat(stableJson(value.gates) === stableJson(expected.gates), "Gate bundle inventory mismatch");
+  }
+  for (const key of ["implementation", "change", "plan", "planDigest", "mode"]) {
+    if (expected[key] !== undefined) requireThat(value.identity?.[key] === expected[key], "Gate bundle candidate identity mismatch");
+  }
+  const checkouts = new Set();
+  const outcomes = value.results.map((entry, i) => {
+    requireThat(typeof entry.checkout === "string" && path.isAbsolute(entry.checkout) && !checkouts.has(entry.checkout) &&
+      entry.initial?.head === value.head && entry.initial.tree === value.tree &&
+      Array.isArray(entry.initial.ignoredGenerated) && entry.initial.ignoredGenerated.length === 0 &&
+      entry.final?.head === value.head && entry.final.tree === value.tree && Array.isArray(entry.final.ignoredGenerated) &&
+      entry.final.ignoredGenerated.every(file => safePlanningPath(file) && value.generated.some(root => file === root || file.startsWith(`${root}/`))) &&
+      entry.record?.revision === value.head && stableJson(entry.record.argv) === stableJson(argv[i]) &&
+      entry.record.cwd === entry.checkout && entry.record.stdout?.provenance.scope === "gate" &&
+      entry.record.stdout?.provenance.environmentScope === "isolated-snapshot", "Gate result provenance mismatch");
+    checkouts.add(entry.checkout);
+    return verifyCapture(entry.record);
+  });
+  return { passed: outcomes.every(Boolean), reference: wrapperSha256, head: value.head, tree: value.tree, gateCommands: argv };
+}
+
 function gatePayload({ wrapperSha256, ...value }) { return value; }
 export function verifyGateRun(run, expected) {
+  if (run?.kind === "exact-gate-bundle") return verifyGateBundle(run, expected);
   requireThat(run?.kind === "disposable-gate-run" && run.schemaVersion === 1 && digest(run.wrapperSha256) &&
     sha256(stableJson(gatePayload(run))) === run.wrapperSha256, "Gate evidence seal mismatch");
   requireThat(expected && sha(run.plan) && digest(run.planDigest) &&
@@ -437,4 +471,27 @@ export function verifyGateRun(run, expected) {
   const gateCommands = run.commands.slice(run.bootstrapCount).map((record) => record.argv);
   if (expected.gates) requireThat(stableJson(gateCommands) === stableJson(expected.gates), "Gate commands differ from approved acceptance");
   return { passed: outcomes.every(Boolean), reference: run.wrapperSha256, gateCommands };
+}
+
+export function verifyChildGatePolicy({ integratedSpec, childArgv }) {
+  // Reject illustrative headings in fenced examples or comments. Adoption must
+  // be a real top-level requirement in the committed current spec.
+  let fence = null;
+  let comment = false;
+  let adopted = false;
+  for (const line of typeof integratedSpec === "string" ? integratedSpec.split(/\r?\n/) : []) {
+    if (comment) { if (line.includes("-->")) comment = false; continue; }
+    if (/^\s*<!--/.test(line)) { comment = !line.includes("-->"); continue; }
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (!fence && line === "### Requirement: Verified checkbox-only gate inheritance") adopted = true;
+  }
+  requireThat(adopted && !fence && !comment, "The integrated parent does not adopt checkbox-child gate inheritance");
+  requireThat(stableJson(childArgv) === stableJson( [["openspec", "validate", "--all", "--strict"],
+    ["npm", "run", "validate:openspec", "--", "--require-issue"]]),
+  "The checkbox child requires strict OpenSpec and issue-required metadata checks");
 }
