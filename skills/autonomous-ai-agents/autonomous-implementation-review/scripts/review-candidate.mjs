@@ -17,7 +17,7 @@ import { checkRoleIndependence, validatePin } from "./role-config.mjs";
 import { auditVersion } from "./runtime-version.mjs";
 import { upstreamClasses } from "./review-preflight.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
-import { auditClaudeStream, auditPiStream } from "./review-stream.mjs";
+import { auditClaudeStream, auditPiStream } from "./review-preflight.mjs";
 import { createAttempt, legacyReviewFields, legacyReviewIdentity, publishResult, readClosed, readHandoff, requestBytes as workerRequestBytes, writeClosed } from "./worker-handoff.mjs";
 import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-preflight.mjs";
 

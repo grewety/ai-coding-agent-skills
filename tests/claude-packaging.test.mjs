@@ -188,7 +188,6 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     "scripts/review-preflight.mjs",
     "scripts/review-runtime.mjs",
     "scripts/review-spend.mjs",
-    "scripts/review-stream.mjs",
     "scripts/bounded-worker.mjs",
     "scripts/bounded-worker.py",
   ];

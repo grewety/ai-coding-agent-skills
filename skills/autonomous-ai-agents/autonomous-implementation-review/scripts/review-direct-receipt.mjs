@@ -2,7 +2,7 @@ import path from "node:path";
 import { admitReceipt, ReceiptFramingError, reviewPrompt } from "./review-admission.mjs";
 import { directAdapter, invocation } from "./review-direct-adapters.mjs";
 import { digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, scanExport, text, utf8, uuid } from "./review-inputs.mjs";
-import { auditClaudeStream } from "./review-stream.mjs";
+import { auditClaudeStream } from "./review-preflight.mjs";
 
 // Only errors emitted by the receipt frame parser qualify for a framing retry.
 // Proof, process, binding, JSON and coverage failures must never be retried as

@@ -107,8 +107,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/review-preflight.mjs",
         "scripts/review-runtime.mjs",
       "scripts/review-spend.mjs",
-      "scripts/review-stream.mjs",
-      ];
+        ];
     const implementerFiles = [
       "references/run-implementer.md",
       "references/worker-runtime.md",
