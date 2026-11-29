@@ -99,9 +99,15 @@ test("native cost telemetry is extracted independently of receipt validity", () 
   const event = (cost) => `{"type":"result","session_id":"session","total_cost_usd":${cost},"result":"bad receipt"}\n`;
   assert.deepEqual(read(event("0")), { state: "present", usdMicros: 0 });
   assert.deepEqual(read(event("2.123456")), { state: "present", usdMicros: 2_123_456 });
+  assert.deepEqual(read(event("1.0000001")), { state: "present", usdMicros: 1_000_001 });
+  assert.deepEqual(read(event("0.00000000001")), { state: "present", usdMicros: 1 });
+  assert.deepEqual(read('{"type":"result","subtype":"error_max_budget_usd","session_id":"session","total_cost_usd":2.5000427}\n'),
+    { state: "present", usdMicros: 2_500_000 });
+  assert.deepEqual(read('{"type":"result","subtype":"error_max_budget_usd","session_id":"session","total_cost_usd":2.4999999}\n'),
+    { state: "present", usdMicros: 2_500_000 });
   assert.deepEqual(read('{"type":"result","session_id":"session"}\n'), { state: "absent" });
   assert.deepEqual(extractCostTelemetry(Buffer.from("anything"), "text", 2.5, "session"), { state: "absent" });
-  for (const bad of ["-1", "2.500001", "1.0000001", "1e0", '"1"', "null", "NaN"]) {
+  for (const bad of ["-1", "2.500001", "1e0", '"1"', "null", "NaN"]) {
     assert.deepEqual(read(event(bad)), { state: "malformed" }, bad);
   }
   assert.deepEqual(read(event("1") + event("1")), { state: "malformed" });
@@ -122,10 +128,32 @@ test("settlement releases only verified cost and is immutable and idempotent", a
   await assert.rejects(settleReviewRun(first, { ...result, costTelemetry: [{ state: "present", usdMicros: 1_000_001 }] }), /Malformed/);
   const second = { ...first, scope: scope("absent", "execution", 2_000_000, "c".repeat(40)) };
   await withDirectReviewSettlement(second, async () => ({ ...result, costTelemetry: [{ state: "absent" }] }));
-  await assert.rejects(claimReviewRun({ ...first, scope: scope("over", "execution", 500_001, "d".repeat(40)) }), /cost cap/);
+  await assert.rejects(claimReviewRun({ ...first, scope: scope("over", "execution", 1_500_001, "d".repeat(40)) }), /cost cap/);
   const third = { ...first, scope: scope("malformed", "execution", 500_000, "d".repeat(40)) };
   await assert.rejects(withDirectReviewSettlement(third, async () => ({ ...result, costTelemetry: [{ state: "malformed" }] })), /Malformed/);
-  await assert.rejects(claimReviewRun({ ...first, scope: scope("still-held", "execution", 1, "e".repeat(40)) }), /cost cap/);
+  await assert.rejects(withDirectReviewSettlement({ ...first, scope: scope("still-held", "execution", 2, "e".repeat(40)) }, async () => result),
+    /process settlement/);
+});
+
+test("halted reviews charge launched packets and retain uncertain settlement markers", async (t) => {
+  const root = await mkdtemp("/tmp/review-halted-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policy = reviewAuthority(optIn({ maxReviews: 5, maxTotalUsd: 10 }), { phase: "execution" });
+  const spend = { root, excluded: [], policy, scope: { ...scope("halted", "execution", 4_000_000), invocations: 4 } };
+  const result = { settled: true, statusSha256: digest, costTelemetry: [
+    { state: "present", usdMicros: 300_001 }, { state: "absent" }, { state: "present", usdMicros: 500_000 },
+  ] };
+  await withDirectReviewSettlement(spend, async () => result);
+  const record = await settleReviewRun(spend, result);
+  assert.equal(record.settledUsdMicros, 1_800_001);
+  assert.equal(record.telemetry, "partial");
+  assert.equal((await settleReviewRun(spend, result)).settledUsdMicros, 1_800_001);
+  await assert.rejects(settleReviewRun(spend, { ...result, costTelemetry: [{ state: "present", usdMicros: -1 }] }), /Malformed/);
+  await assert.rejects(settleReviewRun(spend, { ...result, costTelemetry: Array(2) }), /Malformed/);
+  await assert.rejects(settleReviewRun(spend, { ...result, costTelemetry: Array(5).fill({ state: "absent" }) }), /Malformed/);
+  const unknown = { ...spend, scope: { ...spend.scope, attempt: "unknown", target: "c".repeat(40) } };
+  await withDirectReviewSettlement(unknown, async () => ({ ...result, costTelemetry: [] }));
+  assert.equal((await settleReviewRun(unknown, { ...result, costTelemetry: [] })).settledUsdMicros, 4_000_000);
 });
 
 test("automatic recoveries use a separate bounded count and retain spend limits", async (t) => {

@@ -10,6 +10,7 @@ import { checkExport, equal, fileLimit, hash, jsonBytes, need, parseStrictJson, 
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import { inspectPinnedFile, privatePath } from "./agent-configuration.mjs";
 import { reportedVersion } from "./runtime-version.mjs";
+import { usdMicros } from "./low-touch-policy.mjs";
 
 const directDiagnostic = (proc) => {
   const message = proc.stderr.toString("utf8");
@@ -38,12 +39,15 @@ export function extractCostTelemetry(stdout, format, maxBudgetUsd, session) {
   const { event, line } = result;
   const match = /"total_cost_usd"\s*:\s*([^,}\s]+)/.exec(line);
   const value = event.total_cost_usd;
-  if (event.session_id !== session || !match || !/^\d+(?:\.\d{1,6})?$/.test(match[1]) ||
+  if (event.session_id !== session || !match || !/^\d+(?:\.\d+)?$/.test(match[1]) ||
       typeof value !== "number" || !Number.isFinite(value) || Number(match[1]) !== value ||
-      value < 0 || value > maxBudgetUsd) return { state: "malformed" };
-  const [whole, fraction = ""] = match[1].split(".");
-  const usdMicros = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, "0"));
-  return Number.isSafeInteger(usdMicros) ? { state: "present", usdMicros } : { state: "malformed" };
+      value < 0) return { state: "malformed" };
+  let maxPacketMicros;
+  try { maxPacketMicros = usdMicros(maxBudgetUsd); } catch { return { state: "malformed" }; }
+  if (event.subtype === "error_max_budget_usd" && value >= maxBudgetUsd) return { state: "present", usdMicros: maxPacketMicros };
+  if (value > maxBudgetUsd) return { state: "malformed" };
+  const cost = Math.min(Math.ceil(value * 1_000_000), maxPacketMicros);
+  return Number.isSafeInteger(cost) ? { state: "present", usdMicros: cost } : { state: "malformed" };
 }
 
 async function rejectAmbientConfiguration(client, scratch, { SystemRoot }) {

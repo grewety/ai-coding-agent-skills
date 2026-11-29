@@ -215,8 +215,10 @@ export async function withDirectReviewSettlement(spend, run) {
     await claimReviewRun({ ...spend, [ownedMarker]: true });
     remove = false;
     const result = await run();
-    remove = result.settled === true;
-    if (remove) await settleReviewRun(spend, result);
+    if (result.settled === true) {
+      await settleReviewRun(spend, result);
+      remove = true;
+    }
     return result;
   } finally {
     // Interrupted or unproved settlements leave the marker for operator disposition.
@@ -388,7 +390,7 @@ function validateSettlement(entry, record) {
     entry.requestSha256 === record.requestSha256 && digest(entry.statusSha256) &&
     entry.reservedUsdMicros === record.upperUsdMicros && Number.isSafeInteger(entry.settledUsdMicros) &&
     entry.settledUsdMicros >= 0 && entry.settledUsdMicros <= record.upperUsdMicros &&
-    ["reported", "absent"].includes(entry.telemetry) &&
+    ["reported", "partial", "absent"].includes(entry.telemetry) &&
     (entry.telemetry !== "absent" || entry.settledUsdMicros === record.upperUsdMicros), "Invalid retained review settlement");
   timestamp(entry.settledAt);
 }
@@ -396,18 +398,24 @@ function validateSettlement(entry, record) {
 export async function settleReviewRun({ root, excluded, scope }, result) {
   need(result.settled === true && digest(result.statusSha256), "Unverified review process settlement");
   const packets = result.costTelemetry;
+  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0 &&
+    Number.isSafeInteger(scope.upperUsdMicros) && scope.upperUsdMicros > 0 &&
+    scope.upperUsdMicros % scope.invocations === 0, "Invalid review reservation cost");
+  const maxPacketMicros = scope.upperUsdMicros / scope.invocations;
   if (packets !== undefined && !Array.isArray(packets)) throw new Error("Malformed review cost telemetry");
   if (Array.isArray(packets) && packets.length > scope.invocations) throw new Error("Malformed review cost telemetry");
   if (Array.isArray(packets) && packets.some((packet) => packet?.state === "malformed")) {
     throw new Error("Malformed review cost telemetry");
   }
-  const reported = Array.isArray(packets) && packets.length === scope.invocations &&
-    Array.from(packets).every((packet) => packet?.state === "present" && Number.isSafeInteger(packet.usdMicros) && packet.usdMicros >= 0);
-  if (Array.isArray(packets) && packets.some((packet) => !packet ||
+  if (Array.isArray(packets) && Array.from(packets).some((packet) => !packet ||
     !["present", "absent"].includes(packet.state) || packet.state === "present" &&
     (!Number.isSafeInteger(packet.usdMicros) || packet.usdMicros < 0 ||
-      packet.usdMicros * scope.invocations > scope.upperUsdMicros))) throw new Error("Malformed review cost telemetry");
-  const settledUsdMicros = reported ? packets.reduce((total, packet) => total + packet.usdMicros, 0) : scope.upperUsdMicros;
+      packet.usdMicros > maxPacketMicros))) throw new Error("Malformed review cost telemetry");
+  const hasPackets = Array.isArray(packets) && packets.length > 0;
+  const reported = hasPackets && packets.every((packet) => packet.state === "present");
+  const settledUsdMicros = hasPackets ? packets.reduce((total, packet) =>
+    total + (packet.state === "present" ? packet.usdMicros : maxPacketMicros), 0) : scope.upperUsdMicros;
+  const telemetry = reported ? "reported" : settledUsdMicros === scope.upperUsdMicros ? "absent" : "partial";
   need(Number.isSafeInteger(settledUsdMicros) && settledUsdMicros <= scope.upperUsdMicros, "Malformed review cost telemetry");
   await protectedLedger(root, excluded);
   const directory = path.join(root, scope.change);
@@ -422,7 +430,7 @@ export async function settleReviewRun({ root, excluded, scope }, result) {
       scopeFields.every((field) => record[field] === scope[field]), "Review settlement reservation differs");
     const entry = { schemaVersion: 1, attempt: scope.attempt, requestSha256: scope.requestSha256,
       statusSha256: result.statusSha256, reservedUsdMicros: scope.upperUsdMicros, settledUsdMicros,
-      telemetry: reported ? "reported" : "absent", settledAt: new Date().toISOString() };
+      telemetry, settledAt: new Date().toISOString() };
     const file = path.join(directory, settlementName(record));
     try {
       const existing = await readJson(file, 4096, true);
