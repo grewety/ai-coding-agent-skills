@@ -749,6 +749,11 @@ async function receipt(o, requireCheckout = true) {
     requireThat(digest === snapshot.planDigest && current.complete, "Integrated planning content changed or tasks incomplete");
   }
   gates(record.value.gates, verified);
+  if (replay?.hermes) requireThat(record.value.hermes?.command === "npm run test:security" &&
+    record.value.hermes.commit === verified && record.value.hermes.exitCode === 1 &&
+    stableJson(record.value.hermes.baselineDisposition) === stableJson(replay.hermes),
+    "Receipt Hermes disposition differs from independently verified gates");
+  else if (direct) requireThat(record.value.hermes === undefined, "Unexpected Hermes baseline disposition");
   if (gateAuthority) {
     const { gates: approved } = gateAuthority;
     for (const rows of [record.value.review.gates, record.value.gates]) {

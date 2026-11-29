@@ -408,6 +408,21 @@ export function verifyCapture(record) {
   return record.complete && record.exitStatus === 0;
 }
 
+// A scanner's unchanged, explicitly accepted baseline is the sole permitted
+// nonzero gate result. Capture validation still runs before this disposition.
+function gateOutcome(record, disposition) {
+  const passed = verifyCapture(record);
+  if (!disposition) return passed;
+  requireThat(!passed && record.complete && record.exitStatus === 1 &&
+    stableJson(record.argv) === stableJson(["npm", "run", "test:security"]) &&
+    disposition.verified === true && text(disposition.authorityReference) &&
+    /^[a-f0-9]{40}$/.test(disposition.baselineSha ?? "") &&
+    [disposition.scannerSha256, disposition.baselineReportSha256, disposition.candidateReportSha256].every(digest) &&
+    disposition.negativeControlsPassed === 3 && disposition.addedFindings === 0,
+  "Invalid security baseline disposition");
+  return true;
+}
+
 export function verifyGateBundle(bundle, expected = {}) {
   const { wrapperSha256, ...value } = bundle ?? {};
   requireThat(value.kind === "exact-gate-bundle" && value.schemaVersion === 1 && digest(wrapperSha256) &&
@@ -436,9 +451,15 @@ export function verifyGateBundle(bundle, expected = {}) {
       entry.record.cwd === entry.checkout && entry.record.stdout?.provenance.scope === "gate" &&
       entry.record.stdout?.provenance.environmentScope === "isolated-snapshot", "Gate result provenance mismatch");
     checkouts.add(entry.checkout);
-    return verifyCapture(entry.record);
+    return gateOutcome(entry.record, entry.record.baselineDisposition ??
+      (stableJson(entry.record.argv) === stableJson(["npm", "run", "test:security"]) ? value.securityBaselineDisposition : undefined));
   });
-  return { passed: outcomes.every(Boolean), reference: wrapperSha256, head: value.head, tree: value.tree, gateCommands: argv };
+  if (value.securityBaselineDisposition) requireThat(value.results.filter(({ record }) =>
+    stableJson(record?.argv) === stableJson(["npm", "run", "test:security"])).length === 1 &&
+    !value.results.some(({ record }) => record?.baselineDisposition), "Unused or conflicting security baseline disposition");
+  const security = value.securityBaselineDisposition ?? value.results.find(({ record }) => record?.baselineDisposition)?.record.baselineDisposition;
+  return { passed: outcomes.every(Boolean), reference: wrapperSha256, head: value.head, tree: value.tree, gateCommands: argv,
+    ...(security ? { securityBaselineDisposition: security } : {}) };
 }
 
 function gatePayload({ wrapperSha256, ...value }) { return value; }
@@ -466,11 +487,17 @@ export function verifyGateRun(run, expected) {
     requireThat(record.cwd === run.checkout && record.revision === run.head &&
       record.stdout?.provenance.scope === (index < run.bootstrapCount ? "bootstrap" : "gate") &&
       record.stdout?.provenance.environmentScope === "disposable-checkout", "Gate command provenance mismatch");
-    return verifyCapture(record);
+    return gateOutcome(record, record.baselineDisposition ??
+      (index >= run.bootstrapCount && stableJson(record.argv) === stableJson(["npm", "run", "test:security"]) ? run.securityBaselineDisposition : undefined));
   });
+  if (run.securityBaselineDisposition) requireThat(run.commands.slice(run.bootstrapCount).filter(record =>
+    stableJson(record.argv) === stableJson(["npm", "run", "test:security"])).length === 1 &&
+    !run.commands.some(record => record.baselineDisposition), "Unused or conflicting security baseline disposition");
   const gateCommands = run.commands.slice(run.bootstrapCount).map((record) => record.argv);
   if (expected.gates) requireThat(stableJson(gateCommands) === stableJson(expected.gates), "Gate commands differ from approved acceptance");
-  return { passed: outcomes.every(Boolean), reference: run.wrapperSha256, gateCommands };
+  const security = run.securityBaselineDisposition ?? run.commands.find(record => record.baselineDisposition)?.baselineDisposition;
+  return { passed: outcomes.every(Boolean), reference: run.wrapperSha256, gateCommands,
+    ...(security ? { securityBaselineDisposition: security } : {}) };
 }
 
 export function verifyChildGatePolicy({ integratedSpec, childArgv }) {

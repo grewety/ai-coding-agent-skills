@@ -571,7 +571,8 @@ export async function replayDirectEditCustody(request, { directEditCustody, dire
       "Direct-edit closure review is not independent of implementation review");
   }
   else need(!directClosure, "Unexpected direct-edit closure evidence");
-  return { reviewProof, closureReviewProof, integratedGateSha256: custody.integratedGate.sha256 };
+  return { reviewProof, closureReviewProof, integratedGateSha256: custody.integratedGate.sha256,
+    ...(integratedGate.securityBaselineDisposition ? { hermes: integratedGate.securityBaselineDisposition } : {}) };
 }
 
 export async function protectedFinish(input, readiness, now = Date.now(), verifyHandover, triggerCommand) {

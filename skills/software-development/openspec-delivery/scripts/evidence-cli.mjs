@@ -151,7 +151,8 @@ export async function captureGateBundle(request, { prepareSnapshot = snapshot } 
       try { results[i].final = checkoutObservation(snapshots[i].dir, head, { detached: true, generated }); }
       catch (error) { results[i].final = null; results[i].error = error.message; }
     }
-    const bundle = seal({ schemaVersion: 1, kind: 'exact-gate-bundle', head, tree, identity, generated, execution: mode, gates, results });
+    const bundle = seal({ schemaVersion: 1, kind: 'exact-gate-bundle', head, tree, identity, generated, execution: mode, gates, results,
+      ...(request.securityBaselineDisposition ? { securityBaselineDisposition: request.securityBaselineDisposition } : {}) });
     let passed = false;
     try { passed = verifyGateBundle(bundle, { head, tree, gates }).passed; } catch { /* Retain incomplete results as failure. */ }
     const bytes = Buffer.from(`${JSON.stringify(bundle)}\n`);

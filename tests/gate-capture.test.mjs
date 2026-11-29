@@ -66,6 +66,34 @@ test('sequential fallback runs the complete inventory in fresh snapshots', async
   assert.equal(verifyGateBundle(bundle, { head: f.parent, gates }).passed, true);
 });
 
+test('security baseline disposition permits only the explicitly accepted scanner result', async t => {
+  const f = fixture(t);
+  const bin = path.join(f.root, 'bin'); mkdirSync(bin);
+  const npm = path.join(bin, 'npm'); writeFileSync(npm, '#!/bin/sh\nexit 1\n'); chmodSync(npm, 0o755);
+  const previous = process.env.PATH; process.env.PATH = `${bin}${path.delimiter}${previous}`;
+  t.after(() => { process.env.PATH = previous; });
+  const gates = [{ argv: ['npm', 'run', 'test:security'], timeoutMs: 5000 }];
+  const disposition = { verified: true, authorityReference: 'operator-decision/2026-11-29T15:04:06Z/issue-104-hermes-baseline-cautions',
+    baselineSha: 'a'.repeat(40), scannerSha256: 'b'.repeat(64), baselineReportSha256: 'c'.repeat(64),
+    candidateReportSha256: 'd'.repeat(64), negativeControlsPassed: 3, addedFindings: 0 };
+  const capture = async (name, securityBaselineDisposition, inventory = gates) => captureGateBundle({
+    repo: f.repo, head: f.parent, gates: inventory, output: path.join(f.root, name), securityBaselineDisposition });
+  const raw = await capture('raw.json');
+  assert.equal(verifyGateRun(read(raw.output), { head: f.parent, gates }).passed, false);
+  const valid = await capture('valid.json', disposition);
+  assert.equal(valid.ok, true);
+  assert.deepEqual(verifyGateRun(read(valid.output), { head: f.parent, gates }).securityBaselineDisposition, disposition);
+  for (const [name, bad] of Object.entries({ added: { addedFindings: 1 }, controls: { negativeControlsPassed: 2 },
+    authority: { authorityReference: '' }, digest: { scannerSha256: 'invalid' }, verified: { verified: false } })) {
+    const result = await capture(`${name}.json`, { ...disposition, ...bad });
+    assert.equal(result.ok, false);
+    assert.throws(() => verifyGateRun(read(result.output), { head: f.parent, gates }), /disposition/);
+  }
+  const other = [{ argv: ['npm', 'run', 'other'], timeoutMs: 5000 }];
+  const wrong = await capture('wrong.json', disposition, other);
+  assert.throws(() => verifyGateRun(read(wrong.output), { head: f.parent, gates: other }), /disposition/);
+});
+
 test('checkbox inheritance requires a direct eligible child and matching passing parent', async t => {
   const f = fixture(t);
   const bin = path.join(f.root, 'bin'); mkdirSync(bin);
