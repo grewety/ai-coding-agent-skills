@@ -11,25 +11,20 @@ Defines the current OpenSpec integration contract for controlled change delivery
 ## Requirements
 
 ### Requirement: Explicit workflow authority
-The integration package SHALL act only for explicitly adopted OpenSpec scope and
-SHALL NOT create a second CAP/CHG task tracker or infer authority from installation.
-
+The package SHALL act only for explicitly adopted OpenSpec scope; it SHALL NOT infer authority from installation or create another CAP/CHG task tracker.
 #### Scenario: Untransferred project
-- **WHEN** a project already keeps older installed skills or records
-- **THEN** this distribution does not transfer that project or rewrite those records
-
+- WHEN a project retains old skills or records
+- THEN neither transfer it nor rewrite its records
 #### Scenario: Planning-only request
-- **WHEN** the operator approves only planning
-- **THEN** no executor, Git publication, integration or task execution is authorized
-
+- WHEN only planning is approved
+- THEN no executor, Git publication, integration or task execution is authorized
 #### Scenario: Authorized short proposal setup
-- **WHEN** an authorized short proposal proceeds to scaffolding
-- **THEN** prepare the isolated workspace before scaffolding
-- **AND** allow a plan-only commit only within the limits of the selected proposal policy
-
+- WHEN an authorized proposal reaches scaffolding
+- THEN first prepare an isolated workspace
+- AND allow a plan-only commit only under selected proposal policy
 #### Scenario: Implementation and publication authority
-- **WHEN** a proposal is ready for implementation or publication
-- **THEN** check separate authority for implementation and for publication before proceeding with either action
+- WHEN implementation or publication is ready
+- THEN check separate authority before either action
 
 ### Requirement: Immutable review identity
 
@@ -52,99 +47,75 @@ The guard SHALL bind approval to committed Task-Guided planning content or an im
 ### Requirement: Truthful integrated evidence
 The guard SHALL require successful exact-revision gate evidence, candidate integration
 ancestry and conservative freshness before accepting a post-merge receipt structurally.
-
 #### Scenario: Independent clone
-- **WHEN** the required Git objects are present in another clone
-- **THEN** evidence validation does not require a shared Git common directory
-
+- WHEN the required Git objects are present in another clone
+- THEN evidence validation does not require a shared Git common directory
 #### Scenario: Failed or stale verification
-- **WHEN** a gate failed or unverified product content changed after verification
-- **THEN** receipt validation fails without repairing or discarding work
+- WHEN a gate failed or unverified product content changed after verification
+- THEN receipt validation fails without repairing or discarding work
 
 ### Requirement: Isolated package choice
-The distribution SHALL ship OpenSpec, orchestration and opt-in delivery-operations. Existing bundles SHALL gain no prerequisites, selections or activation. No second phase skill set SHALL ship.
-
+The distribution SHALL ship OpenSpec, orchestration and opt-in delivery-operations. Existing bundles SHALL gain no prerequisites, selections or activation; no second phase skill set SHALL ship.
 #### Scenario: Catalog inventory
 - WHEN built
 - THEN ship openspec-delivery, openspec-next, git-commit-message, capability-wireframes, autonomous-implementation-review, release-train-supervisor and wiki-delivery-sync, with complete ZIPs and endpoint packages per operations skill
-
 #### Scenario: OpenSpec bundle inventory
 - WHEN building the OpenSpec ZIP
-- THEN include only delivery, next, commit and wireframe packages byte-for-byte
-
+- THEN include only byte-identical delivery, next, commit and wireframe packages
 #### Scenario: Optional bundle inventories
 - WHEN building marketplace and plugin ZIPs
-- THEN autonomous-orchestration selects only autonomous-implementation-review and delivery-operations selects only release-train-supervisor and wiki-delivery-sync
-- AND match canonical bytes and keep delivery-operations out of existing bundles
-
+- THEN autonomous-orchestration selects only autonomous-implementation-review; delivery-operations selects only release-train-supervisor and wiki-delivery-sync
+- AND match canonical bytes; exclude delivery-operations from existing bundles
 #### Scenario: Operations versions
 - WHEN bumping delivery-operations or either skill
-- THEN sync marketplace, skill metadata, packaging test and current doc versions together and generate complete canonical packages at source versions
+- THEN synchronize marketplace, metadata, packaging tests and current docs, and generate complete canonical packages at source versions
 
 ### Requirement: Documentation records are not the task authority
-GitHub issues and pull requests SHALL be documentation and review records. They
-SHALL NOT be the specification authority, a task list, or an admission lock.
-Independent OpenSpec changes MAY be specified concurrently.
-
+GitHub issues and PRs SHALL document and review, not serve as specification authority, task list or admission lock. Independent changes MAY be specified concurrently.
 #### Scenario: Offline or unauthorized issue creation
-- **WHEN** local specification proceeds without authority or connectivity for its required issue
-- **THEN** the proposal keeps `github_issue: null` and remains pending before plan approval, without creating a pull request or fabricating an issue
-
+- WHEN specification lacks authority or connectivity for its required issue
+- THEN retain `github_issue: null` pending plan approval; do not create a PR or fabricate an issue
 #### Scenario: Overlapping specifications
-- **WHEN** two active changes modify the same capability spec
-- **THEN** merge waits for explicit reconciliation
+- WHEN active changes modify the same capability spec
+- THEN merge waits for explicit reconciliation
 
 ### Requirement: Risk-focused documentation issue
-For projects selecting proposal-time documentation, an authorized new proposal
-SHALL create or reuse one verified issue before approval. The issue body SHALL
-follow the risk-focused template and SHALL NOT claim ISO/IEC 27001 conformity.
-Installation and metadata migration SHALL NOT grant issue-write authority.
-
+Where proposal-time documentation is selected, an authorized new proposal SHALL create or reuse one verified issue before approval. Its body SHALL follow the risk-focused template and MUST NOT claim ISO/IEC 27001 conformity. Installation and metadata migration MUST NOT grant issue-write authority.
 #### Scenario: Documented request
-- **WHEN** the operator sends the documentation prompt
-- **THEN** the issue records impact and authorization fields, and does not copy `tasks.md`
-
+- WHEN the operator sends the documentation prompt
+- THEN record impact and authorization fields, without copying `tasks.md`
 #### Scenario: Proposal issue content
-- **WHEN** creating or updating the proposal issue
-- **THEN** record request, blast radius, risk and authority
-- **AND** exclude prospective review, merge and closure evidence and keep the issue editable
-
+- WHEN creating or updating an issue
+- THEN record request, blast radius, risk and authority
+- AND exclude prospective review, merge and closure evidence; keep it editable
 #### Scenario: Retained approval
-- **WHEN** binding approval for a documented proposal
-- **THEN** bind approval to the retained revisions
+- WHEN binding approval for a documented proposal
+- THEN bind it to the retained revisions
 
 ### Requirement: Change name is the identity
-
-The full name identifies paths, issues, PRs and evidence. Adopters SHALL generate `<slug>-<lowercase-ulid>` once, use `change/<full-name>` through review and preserve existing names. A proposal explicitly supplied with a valid new pre-minted full name SHALL verify identity and absence of a conflict and reuse it verbatim.
-
+The full name identifies paths, issues, PRs and evidence. Adopters SHALL generate `<slug>-<lowercase-ulid>` once, use `change/<full-name>` through review and preserve existing names. Verify identity and conflicts for a valid pre-minted name explicitly supplied; reuse it verbatim.
 #### Scenario: Short proposal
-- **WHEN** a short proposal starts with a slug
-- **THEN** generate the suffix before scaffolding without prompting. Naming grants no writes. The selected proposal policy supplies the authorized setup and planning boundary.
-
+- WHEN a short proposal has a slug
+- THEN generate its suffix before scaffolding without prompting. Naming grants no writes; policy bounds setup and planning.
 #### Scenario: Authorized proposal from a pre-minted brief
-- **WHEN** a proposal explicitly supplies the new full name from a verified Change Brief
-- **THEN** validate the lowercase ULID, confirm no conflicting active or archived change, and use the unchanged full name for the worktree, branch, OpenSpec change and proposal-time issue
-- **AND** refuse a mismatch or collision without generating another suffix
-
+- WHEN a proposal supplies a verified Change Brief's full name
+- THEN validate its lowercase ULID and no active or archived conflicts; use it unchanged for worktree, branch, change and proposal issue
+- AND refuse mismatches and collisions without another suffix
 #### Scenario: Resume
-- **WHEN** resuming by slug or context
-- **THEN** reuse the full name and ask on ambiguity.
-
+- WHEN resuming by slug or context
+- THEN reuse the name; ask on ambiguity.
 #### Scenario: Naming helper
-- **WHEN** naming or resolving active changes
-- **THEN** report name, path and branch read-only and reject malformed input, repeated options and discovery symlinks.
-
+- WHEN naming or resolving active changes
+- THEN report name, path and branch read-only; reject malformed input, repeated options and discovery symlinks.
 #### Scenario: Second clone
-- **WHEN** another checkout edits the capability
-- **THEN** stop for reconciliation regardless of name.
-
+- WHEN another checkout edits the capability
+- THEN stop for reconciliation regardless of name.
 #### Scenario: Archive reference
-- **WHEN** citing a change
-- **THEN** cite full name and optional artifact role. Claim archive lookup only if performed.
-
+- WHEN citing a change
+- THEN cite its full name and optional artifact role; claim archive lookup only if performed.
 #### Scenario: Proposal issue
-- **WHEN** documenting the proposal
-- **THEN** use the same full name as the stable issue reference and avoid moving active or guessed archive links.
+- WHEN documenting the proposal
+- THEN use its full name as the stable issue reference, not active or guessed archive links.
 
 ### Requirement: Independent reviewer before merge
 
@@ -155,27 +126,17 @@ A pull request SHALL require an independent review with dispositioned findings f
 - **THEN** merge and branch deletion stop
 
 ### Requirement: Queryable identity metadata
-Proposals, designs, task files and current specs SHALL use versioned YAML
-frontmatter. Delta specs SHALL remain native Markdown without frontmatter by
-repository policy. Their identity is path-derived, and the local metadata checker
-rejects delta frontmatter independently of upstream strict validation. Metadata
-SHALL describe identity and navigation, not task
-progress, approval or PR state, and SHALL remain included in the existing planning
-digest.
-
+Proposals, designs, tasks and current specs SHALL use versioned YAML frontmatter. Delta specs SHALL remain native Markdown without frontmatter; identity is path-derived and the local checker rejects frontmatter independently of upstream strict validation. Metadata SHALL describe identity and navigation, not task progress, approval or PR state, and remain in the planning digest.
 #### Scenario: Stable proposal association
-- **WHEN** the proposal's documentation issue is read back successfully
-- **THEN** its full URL is recorded only on the proposal and remains unchanged by default
-- **AND** correcting metadata after plan approval requires reapproval
-
+- WHEN the documentation issue is read back
+- THEN record its full URL only on the proposal, unchanged by default
+- AND correcting metadata after approval requires reapproval
 #### Scenario: Archive and current spec identities
-- **WHEN** OpenSpec moves a completed change to its archive and updates current specs
-- **THEN** archived artifacts retain their original change identity and current specs carry only their capability identity
-- **AND** a same-files vault can query the new location without a second mutable tracker
-
+- WHEN OpenSpec archives a change and updates current specs
+- THEN archived artifacts retain change identity, current specs carry only capability identity, and a same-files vault can query the new location without another mutable tracker
 #### Scenario: Invalid metadata
-- **WHEN** metadata has duplicate YAML keys, wrong types, unsupported fields, identities inconsistent with its native path, or delta-spec frontmatter
-- **THEN** the read-only metadata check fails without repairing files or bypassing upstream validation
+- WHEN metadata has duplicate keys, wrong types, unsupported fields, identities inconsistent with native paths, or delta-spec frontmatter
+- THEN the read-only check fails without repair or bypassing upstream validation
 
 ### Requirement: Short bounded delivery invocations
 
@@ -203,323 +164,250 @@ Projects explicitly adopting the invocation contract SHALL let the orchestrator 
 - **AND** the run stays in the same dedicated worktree and within held restrictions and budgets
 
 ### Requirement: Recoverable isolated workspace lifecycle
-
-The delivery package SHALL supply read-only creation, reuse, location, same-change inventory reconciliation, and retirement previews, leaving execution and exact readback to the authorized orchestrator.
-
+Delivery SHALL provide read-only creation, reuse, location, same-change inventory reconciliation and retirement previews; authorized orchestrator executes and reads back.
 #### Scenario: Automatic workspace preparation
-- **WHEN** authorized setup begins from a captured clean base without collisions
-- **THEN** the helper emits exact worktree creation arguments outside existing checkouts without writing files or refs
-- **AND** preparation precedes parallel proposal scaffolding and bootstrap uses the project's actual documented recipe
-
+- WHEN authorized setup starts from a captured clean base without collisions
+- THEN emit exact worktree creation arguments outside existing checkouts without writing files or refs
+- AND prepare before parallel proposal scaffolding and use the project's documented bootstrap recipe
 #### Scenario: Resume and retirement
-- **WHEN** the selected branch already has one verified registered dedicated worktree
-- **THEN** the agent reuses it and preserves dirty or interrupted work
-- **AND** removal requires exact clean head and reachable closure evidence, ignored-file inspection, no force and verified absence. Branch refs remain recoverable and earlier worktrees are individually reconciled against the same-change ownership evidence
+- WHEN the branch has one verified registered dedicated worktree
+- THEN reuse it, preserving dirty or interrupted work
+- AND removal requires exact clean head, reachable closure evidence, ignored-file inspection, no force and verified absence. Keep branch refs recoverable and reconcile earlier worktrees individually against same-change ownership evidence.
 
 ### Requirement: Prospective proposal-to-freeze adoption
-
 Only explicit verified integrated-parent adoption SHALL enable `propose-to-freeze`, with one authorized plan-only freeze and card per accepted revision.
-
 #### Scenario: Freeze a short proposal
-- **WHEN** a short proposal or `/goal draft` with inline goal or readable note passes policy and gates
-- **THEN** verify baseline and upstream facts, select mode, prepare the ULID worktree before scaffolding, bind the authorized issue and validate native artifacts
-- **AND** run the packaged charter when selected or explicitly permitted and requested. Revalidate and re-review grounded corrections and new artifacts within authority and budget.
-- **AND** commit accepted planning only and show full SHA and mode digest. Exclude implementation, launch and publication.
-
+- WHEN a short proposal or `/goal draft` with inline goal or readable note passes policy and gates
+- THEN verify baseline and upstream facts, select mode, prepare the ULID worktree before scaffolding, bind authorized issue and validate native artifacts
+- AND run the packaged charter when selected or explicitly permitted and requested; revalidate and re-review grounded corrections and new artifacts within authority and budget
+- AND commit accepted planning only and show full SHA and mode digest; exclude implementation, launch and publication
 #### Scenario: Draft-only or absent adoption
-- **WHEN** adoption is absent or self-selected, or draft-only or no commits applies
-- **THEN** stop uncommitted without a card. Allow separately authorized review and report missing bindings, blockers, scope conflict or exhausted budget.
-
+- WHEN adoption is absent or self-selected, or draft-only or no commits applies
+- THEN stop uncommitted without a card; allow separately authorized review and report missing bindings, blockers, scope conflict or exhausted budget
 #### Scenario: Breaking upgrade
-- **WHEN** material upgrade uncertainty remains
-- **THEN** record authorized disposable probes before lock to distinguish invariants from adaptable legacy layouts, flags or assertions. Exclude real profiles, paid verification and exact-candidate gate credit.
-
+- WHEN material upgrade uncertainty remains
+- THEN record authorized disposable probes before lock to distinguish invariants from adaptable legacy layouts, flags or assertions; exclude real profiles, paid verification and exact-candidate gate credit
 #### Scenario: Revise a draft
-- **WHEN** authorized feedback arrives, including `changes: <feedback>`
-- **THEN** revise, revalidate and re-review native planning. Replace the card at authorized freeze. Ask on scope changes.
+- WHEN authorized feedback arrives, including `changes: <feedback>`
+- THEN revise, revalidate and re-review native planning; replace the card at authorized freeze and ask on scope changes
 
 ### Requirement: Bound short approval decisions
 
 The card SHALL bind repo, change, mode, integrated policy revision, registered worktree, frozen SHA and mode digest. Retain card, reply, scope and restrictions.
-
 #### Scenario: Approval only
-- **WHEN** authenticated `approve` matches one current card, HEAD and frozen bytes
-- **THEN** record exact plan or Goal Contract approval. Stop before execution.
-
+- WHEN authenticated `approve` matches one current card, HEAD and frozen bytes
+- THEN record exact plan or Goal Contract approval. Stop before execution.
 #### Scenario: Approve and run
-- **WHEN** `approve and run` matches that context
-- **THEN** durably record exact approval and a separate bounded local grant before dispatch
-- **AND** reuse qualified bindings for finite local gates, corrections, independent review and previewed commits within restrictions. Stop before external work.
-
+- WHEN `approve and run` matches that context
+- THEN durably record exact approval and a separate bounded local grant before dispatch
+- AND reuse qualified bindings for finite local gates, corrections, independent review and previewed commits within restrictions. Stop before external work.
 #### Scenario: Invalid reply
-- **WHEN** a reply is unbound, ambiguous, stale, mismatched or unverifiable
-- **THEN** withhold approval, grant and dispatch. Report the predicate and retain the exact-identity approval route.
+- WHEN a reply is unbound, ambiguous, stale, mismatched or unverifiable
+- THEN withhold approval, grant and dispatch. Report the predicate and retain the exact-identity approval route.
 
 ### Requirement: Context-aware next steps
-
-Non-terminal stops SHALL use versioned status and retained observations for a compact Next-Step Footer with one ready input or two to four genuine choices, without policy relay.
-
+Non-terminal stops SHALL use versioned status and retained observations for a compact Next-Step Footer offering one ready input or two to four genuine choices, without policy relay.
 #### Scenario: Inspect a checkpoint
-- **WHEN** inspecting a change or stopping a phase
-- **THEN** report change, mode, branch, exact HEAD, frozen digest, attempt/checkpoint/handoff location, PR/checks, P1–P8, first unresolved predicate, restrictions, invariants/drift, missing evidence and next action
-- **AND** keep inspect/init read-only. Paid probes and profile updates require separate authority.
-
+- WHEN inspecting a change or stopping a phase
+- THEN report change, mode, branch, exact HEAD, frozen digest, attempt/checkpoint/handoff location, PR/checks, P1–P8, first unresolved predicate, restrictions, invariants/drift, missing evidence and next action
+- AND keep inspect/init read-only; paid probes and profile updates need separate authority.
 #### Scenario: Resume in context
-- **WHEN** a phase boundary, context limit or wait needs a new session
-- **THEN** offer a self-contained starter with exact change, state and scoped worktree and record access
-- **AND** retain the predecessor until the successor confirms exact HEAD, digest, ownership, pane and grant. Rotate only at a safe checkpoint with separate authority and original settlement checks.
-
+- WHEN a boundary, context limit or wait needs a new session
+- THEN offer a self-contained starter with exact change, state, scoped worktree and record access
+- AND retain the predecessor until the successor confirms exact HEAD, digest, ownership, pane and grant; rotate only at a safe checkpoint with separate authority and original settlement checks.
 #### Scenario: Blocked route
-- **WHEN** a package or binding is absent or mismatched, or the phase is blocked
-- **THEN** report predicate, safe choice and evidence. Exclude substitutes, launchers and profile edits.
+- WHEN a package or binding is absent or mismatched, or the phase is blocked
+- THEN report predicate, safe choice and evidence; exclude substitutes, launchers and profile edits.
 
 ### Requirement: Bounded protected closeout resume
-
-Under `finish`, delivery SHALL bound waits for exact reviewed PR head checks, reuse PRs and advance eligible chapters once. `continue` reuses grant and verified remote state.
-
+Under `finish`, delivery SHALL bound waits for exact reviewed PR head checks, reuse PRs and advance eligible chapters once. `continue` reuses the grant and verified remote state.
 #### Scenario: Same-head checks complete
-- **WHEN** authorized PR checks and reviews pass on the reviewed SHA
-- **THEN** perform protected merge, integrated gates, scope-bound spec promotion, record-only archive, acceptance-bound issue closure and cleanup
-- **AND** run full tests and fresh exact-closure review before archive publication. Skip completed merges.
-
+- WHEN authorized checks and reviews pass on the reviewed SHA
+- THEN perform protected merge, integrated gates, scope-bound spec promotion, record-only archive, acceptance-bound issue closure and cleanup
+- AND run full tests and fresh exact-closure review before archive publication; skip completed merges
 #### Scenario: Wait stops
-- **WHEN** a required check or deploy gate fails, human action is needed, head changes or time expires
-- **THEN** pause with exact head, evidence, reason and checks required by protection and rulesets. Seek bounded disposition for optional queues without requiring them or rerunning.
-
+- WHEN required checks or deploy gates fail, human action is needed, head changes or time expires
+- THEN pause with exact head, evidence, reason and protection/ruleset checks; seek bounded disposition for optional queues without requiring or rerunning them
 #### Scenario: External verification and preview
-- **WHEN** a push could trigger external automation, external or paid tests are requested, or a deploy preview needs review
-- **THEN** require a per-run grant before activation with target, cases, built-artifact-only exposure and cost/credits
-- **AND** show the preview URL, honor human pauses, use loopback, tear down tunnels immediately and separately authorize retries.
+- WHEN a push could trigger external automation, external or paid tests are requested, or a preview needs review
+- THEN require a per-run grant before activation with target, cases, built-artifact-only exposure and cost/credits
+- AND show the preview URL, honor human pauses, use loopback, tear down tunnels immediately and separately authorize retries
 
 ### Requirement: Retire verified worktrees across resumed runs
-
 Authorized `finish` SHALL retire proven eligible same-change worktrees after verified archive and authorized issue closure where applicable, preserving evidence, refs and restrictions.
-
 #### Scenario: Retire earlier worktrees
-- **WHEN** finish finds earlier dedicated worktrees
-- **THEN** match repository, change, canonical path, role and ref/detached SHA to live registration and creation/handoff evidence
-- **AND** check exact HEAD, containing closure reachability, no writers, tracked/untracked cleanliness, ignored data and submodules. Remove without force, verify path and registration absence and refs.
-
+- WHEN finish finds earlier dedicated worktrees
+- THEN match repository, change, canonical path, role and ref/detached SHA to live registration and creation/handoff evidence
+- AND check exact HEAD, containing closure reachability, no writers, tracked/untracked cleanliness, ignored data and submodules; remove without force and verify path and registration absence and refs
 #### Scenario: Preserve protected worktrees
-- **WHEN** ownership is unproved, or a worktree is primary, independent, unrelated, live, locked, dirty, unmerged, holds valuable ignored data or is operator-retained
-- **THEN** preserve it and its refs. Suffix, role or ancestry alone cannot prove ownership.
-- **AND** report removed, retained and blocked paths with reasons, separately from archive/issue state. Resume cleanup without publication or new checkouts.
+- WHEN ownership is unproved or a worktree is primary, independent, unrelated, live, locked, dirty, unmerged, holds valuable ignored data or is operator-retained
+- THEN preserve it and its refs; suffix, role or ancestry alone cannot prove ownership
+- AND report removed, retained and blocked paths with reasons separately from archive/issue state; resume cleanup without publication or new checkouts
 
 ### Requirement: Separate post-release skill sync
-
 After canonical release or accepted non-deployed integration, `sync-skills` SHALL require explicit client/profile, revision and scope authority.
-
 #### Scenario: Approved sync
-- **WHEN** authorized
-- **THEN** use the supported route with collision checks, backups and Hermes scanning or Codex copy provenance
-- **AND** verify complete bytes and versions against immutable source and load in a fresh session. Test with scratch profiles/homes and commit-pinned upstream.
-
+- WHEN authorized
+- THEN use the supported route with collision checks, backups and Hermes scanning or Codex copy provenance
+- AND verify complete bytes and versions against immutable source; load in a fresh session. Test with scratch profiles/homes and commit-pinned upstream.
 #### Scenario: Blocked sync
-- **WHEN** authority is absent or drift, curator conflict, scanning or collisions block sync
-- **THEN** retain installation and report options. Target-project work SHALL NOT edit shared installations.
+- WHEN authority is absent or drift, curator conflict, scans or collisions block sync
+- THEN retain the installation and report options. Target-project work MUST NOT edit shared installations.
 
 ### Requirement: Restricted Git child environment
-The evidence and workspace helpers SHALL read and forward inherited environment
-values only from a documented execution allowlist. They SHALL refuse inherited
-topology and command-config injection overrides before launching Git, even when
-those overrides have empty values.
-
+Evidence and workspace helpers SHALL read and forward only documented allowlisted inherited environment values, refusing topology and command-config injection overrides before Git even when empty.
 #### Scenario: Forbidden override presence
-- **WHEN** any previously refused Git override is present, including an empty value or a Windows case variant
-- **THEN** either helper fails before launching Git without reading the override value or silently dropping it and continuing
-
+- WHEN any previously refused Git override is present, including empty values or Windows case variants
+- THEN fail before Git without reading its value or silently dropping it and continuing
 #### Scenario: Unrelated inherited values
-- **WHEN** the inherited environment includes unrelated credential or execution-injection values
-- **THEN** neither helper reads those values or forwards them to a Git child
-- **AND** synthetic getter tests and actual child-environment tests demonstrate that restriction without accessing real credentials
-
+- WHEN inherited environment includes unrelated credential or execution-injection values
+- THEN neither helper reads or forwards them to Git
+- AND synthetic getter and actual child-environment tests demonstrate this without accessing real credentials
 #### Scenario: Platform-specific names
-- **WHEN** a supported platform resolves inherited allowlisted names
-- **THEN** Windows matching is case-insensitive and ambiguous aliases are refused; Linux and macOS matching is case-sensitive
-- **AND** simulated Windows matching alone does not establish native Windows support
+- WHEN a supported platform resolves allowlisted names
+- THEN Windows matching is case-insensitive and ambiguous aliases are refused; Linux and macOS matching is case-sensitive
+- AND simulated Windows matching alone does not establish native support
 
 ### Requirement: Explicit Git configuration compatibility
-Both helpers SHALL retain present `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and
-`GIT_CONFIG_NOSYSTEM` values as trusted configuration selectors. Absent selectors
-SHALL remain absent. Configuration selection SHALL NOT permit topology or
-command-config injection overrides or be described as a sandbox.
-
+Both helpers SHALL preserve present `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM` as trusted selectors, leaving absent selectors absent. Selection MUST NOT allow topology or command-config injection overrides or be called a sandbox.
 #### Scenario: Explicit fixture configuration
-- **WHEN** isolated fixtures select synthetic global/system configuration or disable its use through the documented selectors
-- **THEN** both helpers preserve those values, including empty values, for Git to interpret rather than silently reverting to host configuration
-
+- WHEN fixtures select synthetic global/system config or disable it through documented selectors
+- THEN both helpers preserve values, including empty ones, for Git instead of reverting to host config
 #### Scenario: Default configuration discovery
-- **WHEN** configuration selectors are absent
-- **THEN** both helpers leave them absent and retain documented runtime/home configuration discovery inputs
-- **AND** executable search paths, home/config locations and Git configuration remain explicit trust inputs
+- WHEN selectors are absent
+- THEN leave them absent and retain documented runtime/home discovery inputs
+- AND executable search paths, home/config locations and Git configuration remain explicit trust inputs
 
 ### Requirement: Preserved Git integrity controls
-Environment hardening SHALL preserve fixed replacement-object and optional-lock
-controls, fsmonitor neutralization, and existing topology, identity, ancestry and
-dirty-work protections in both helpers. It SHALL NOT turn a refusal into permission
-to repair, discard or redirect repository state.
-
+Environment hardening SHALL preserve fixed replacement-object and optional-lock controls, fsmonitor neutralization, and both helpers' topology, identity, ancestry and dirty-work protections. Refusal MUST NOT authorize repair, discard or redirection of repository state.
 #### Scenario: Conflicting inherited controls
-- **WHEN** inherited values conflict with replacement-object or optional-lock safety settings or the fixed output locale
-- **THEN** Git children receive `GIT_NO_REPLACE_OBJECTS=1`, `GIT_OPTIONAL_LOCKS=0` and `LC_ALL=C` independently of those values, with fsmonitor still neutralized
-
+- WHEN inherited values conflict with replacement-object, optional-lock or fixed locale controls
+- THEN Git children receive `GIT_NO_REPLACE_OBJECTS=1`, `GIT_OPTIONAL_LOCKS=0` and `LC_ALL=C`, with fsmonitor neutralized
 #### Scenario: Existing integrity failure
-- **WHEN** a repository fails an existing replacement-ref/graft, topology, identity, ancestry or dirty-work check
-- **THEN** the relevant helper continues to refuse the operation and preserves the work
+- WHEN a repository fails a replacement-ref/graft, topology, identity, ancestry or dirty-work check
+- THEN the helper still refuses and preserves the work
 
 ### Requirement: Equivalent workspace path rejection
-Workspace validation SHALL reject C0 control characters and DEL without broadening
-or weakening the existing character restriction. Absolute, normalized and canonical
-path requirements, symlink refusal and workspace-overlap checks SHALL remain intact.
-
+Workspace validation SHALL reject C0 controls and DEL without weakening or broadening the existing character restriction. Absolute, normalized and canonical paths, symlink refusal and overlap checks SHALL remain required.
 #### Scenario: Control-character equivalence
-- **WHEN** every UTF-16 code unit and representative multicharacter Unicode paths are compared against the original character restriction
-- **THEN** the replacement predicate has identical results, rejecting character codes below 32 or equal to 127
-- **AND** other path-validation failures remain failures independently of the character predicate
+- WHEN every UTF-16 code unit and representative multicharacter Unicode paths are compared against the original restriction
+- THEN the replacement matches it, rejecting codes below 32 or equal to 127
+- AND other path-validation failures remain independent failures
 
 ### Requirement: Complete-package security acceptance
-Hardening acceptance SHALL require safe community verdicts for all seven complete
-packages using the unchanged trusted scanner with negative controls. It SHALL NOT
-rely on exclusions, suppressed findings, bypass flags or a prototype-only scan.
-Authorization wording changes SHALL preserve existing side-effect boundaries.
-
+Hardening acceptance SHALL require safe community verdicts for all seven complete packages using the unchanged trusted scanner and negative controls, without exclusions, suppressed findings, bypass flags or prototype-only scans. Authorization wording changes SHALL preserve side-effect boundaries.
 #### Scenario: Safe prototype but blocked distribution
-- **WHEN** a scratch prototype scans safe but a complete package remains blocked
-- **THEN** the security gate and hardening acceptance remain incomplete, and historical failures are retained rather than rewritten
-
+- WHEN a scratch prototype is safe but a complete package is blocked
+- THEN security and hardening acceptance remain incomplete; retain past failures
 #### Scenario: Clarified authorization wording
-- **WHEN** scanner-flagged issue-authorization prose is clarified
-- **THEN** explicit project adoption and bounded issue-write authority remain required, and installation or a planning-only request grants no additional side effects
-
+- WHEN clarifying scanner-flagged issue-authorization prose
+- THEN explicit project adoption and bounded issue-write authority remain required; installation or planning-only requests grant no other side effects
 #### Scenario: Candidate acceptance evidence
-- **WHEN** a hardened candidate is presented for completion
-- **THEN** its complete package inventory, affected versions/documentation, native Linux/macOS/Windows results, full-package scanner output and independent exact-candidate review are verified
-- **AND** missing native platform evidence or unresolved findings block completion rather than being replaced with simulated results or release claims
+- WHEN presenting a hardened candidate for completion
+- THEN verify its complete package inventory, affected versions/documentation, native Linux/macOS/Windows results, full-package scanner output and independent exact-candidate review
+- AND missing native evidence or unresolved findings block completion; simulations and release claims cannot replace them
 
 ### Requirement: Integrated opt-in for bounded approach review
 
 The bounded approach gate SHALL apply only to a later change whose verified integrated plan parent explicitly selects it. It SHALL preserve the applicable approval, candidate review, publication and operator authority gates.
-
 #### Scenario: Strict path retained
-- **WHEN** a pre-execution review applies but the integrated parent has not selected convergence, including the change introducing it
-- **THEN** the existing literal `Verdict: No findings` rule with empty findings and coverage limitations remains in force, and an unintegrated edit cannot select the new gate
-
+- WHEN a pre-execution review applies but the integrated parent has not selected convergence, including the change introducing it
+- THEN existing literal `Verdict: No findings` rule with empty findings and coverage limitations remains in force, and an unintegrated edit cannot select the new gate
 #### Scenario: Readiness is not authority
-- **WHEN** the bounded gate reports freeze-ready for a Task-Guided plan
-- **THEN** freeze still requires separate commit authority, and exact-plan approval binds the frozen SHA and plan digest without granting execution or remote writes
-- **AND** an explicitly reviewed Goal-First draft still requires exact Goal Contract approval and a local execution grant before work
+- WHEN the bounded gate reports freeze-ready for a Task-Guided plan
+- THEN freeze still requires separate commit authority, and exact-plan approval binds the frozen SHA and plan digest without granting execution or remote writes
+- AND an explicitly reviewed Goal-First draft still requires exact Goal Contract approval and a local execution grant before work
 
 ### Requirement: Fixed independent approach review and retained finding history
-Before review #1 the orchestrator SHALL fix a review charter, pass rule, budget and qualified independent read-only reviewer binding. It SHALL admit that binding before launch and retain a change-owned record from review #1 with a zero initial correction count. Each accepted receipt SHALL bind the complete, unchanged planning inputs and expected fresh reviewer session.
-
+Before review #1 the orchestrator SHALL fix the charter, pass rule, budget and qualified independent read-only reviewer binding, admit that binding before launch and retain a change-owned record with zero initial corrections. Each accepted receipt SHALL bind unchanged complete planning inputs and the expected fresh reviewer session.
 #### Scenario: Unqualified route or stale evidence
-- **WHEN** the requested route is a subagent, unknown, or broader than allowed, or the receipt has wrong identity, partial coverage or input drift
-- **THEN** the route is refused before launch or the receipt is rejected, respectively; no substitute or backfilled credit is allowed
-
+- WHEN the route is a subagent, unknown or too broad, or a receipt has wrong identity, partial coverage or input drift
+- THEN refuse the route before launch or reject the receipt; allow no substitute or backfilled credit
 #### Scenario: Fresh review carries the ledger
-- **WHEN** a later reviewer receives the retained ledger
-- **THEN** the reviewer first checks open stable IDs for resolution, persistence or regression, then reports new findings with stable IDs, severity, path and line, impact, trigger and remedy
-- **AND** an empty verdict does not erase unresolved findings and any applied finding retains its re-review reference
+- WHEN a later reviewer receives the ledger
+- THEN first check open stable IDs for resolution, persistence or regression; report new findings with stable IDs, severity, path and line, impact, trigger and remedy
+- AND an empty verdict cannot erase unresolved findings; applied findings retain their re-review reference
 
 ### Requirement: Charter-based approach acceptance
-The reviewer SHALL classify each coverage limitation as `packet-gap`, `declared-deferral`, `containment-boundary`, or `unclassified`. The newest complete receipt SHALL pass only for `Verdict: No findings` or a verdict with only advisory Low findings, no open in-scope High or Medium findings, and only verified `declared-deferral` or `containment-boundary` limitations. Neither the operator nor the orchestrator may reclassify a limitation or downgrade a finding.
-
+The reviewer SHALL classify each limitation as `packet-gap`, `declared-deferral`, `containment-boundary`, or `unclassified`. The newest complete receipt SHALL pass only for `Verdict: No findings` or advisory Low findings alone, no open in-scope High or Medium findings, and verified `declared-deferral` or `containment-boundary` limitations only. Neither operator nor orchestrator may reclassify limitations or downgrade findings.
 #### Scenario: Advisory findings and verified exceptions
-- **WHEN** a fresh receipt reports only Low findings with stable IDs, and all limitations are `declared-deferral` entries citing existing reviewed task IDs or their named executable gates, or `containment-boundary` entries matching the fixed charter
-- **THEN** retain the Low findings without reopening the loop; retain the deferrals for closure by later task evidence before candidate acceptance and allow freeze readiness
-
+- WHEN a fresh receipt has only Low findings with stable IDs and limitations are `declared-deferral` entries citing existing reviewed task IDs or named executable gates, or `containment-boundary` entries matching the fixed charter
+- THEN retain Low findings without reopening the loop and deferrals for closure by task evidence before candidate acceptance; allow freeze readiness
 #### Scenario: Out-of-scope observation
-- **WHEN** a reviewer records a High or Medium observation outside the charter with no violated in-scope clause
-- **THEN** retain it as advisory in the ledger with original severity and explicit scope disposition; the reviewer records it separately from in-scope verdict findings, and a failing native verdict is not rewritten
-
+- WHEN a reviewer records a High or Medium observation outside the charter without a violated in-scope clause
+- THEN retain it as advisory with original severity and explicit scope disposition in the ledger; the reviewer separates it from in-scope verdict findings and does not rewrite a failing native verdict
 #### Scenario: Blockers and invalid exceptions
-- **WHEN** an in-scope High or Medium finding remains open, a deferral lacks an existing task or executable gate, a containment boundary is undeclared, a limitation is `unclassified`, or a report contradicts its verdict or classifications
-- **THEN** readiness is rejected without rewriting the report or weakening the pass rule
-
+- WHEN an in-scope High or Medium finding remains open, a deferral lacks an existing task or executable gate, a boundary is undeclared, a limitation is `unclassified`, or a report contradicts its verdict or classifications
+- THEN reject readiness without rewriting the report or weakening the pass rule
 #### Scenario: Packet-only failure
-- **WHEN** the reviewer classifies a limitation as `packet-gap`: missing packet evidence needed for an in-scope claim, or inconsistent packet-only metadata (for example, conflicting disposition references in the evidence packet rather than in the planning artifacts)
-- **THEN** readiness stays blocked until a fresh review verifies the repair. Allow one packet-only repair and re-review per unchanged planning snapshot without consuming a plan correction cycle; if the rerun still identifies a packet gap, stop without charging a plan cycle.
+- WHEN the reviewer classifies missing packet evidence for an in-scope claim or inconsistent packet-only metadata as a `packet-gap`
+- THEN block readiness until fresh review verifies repair. Allow one packet-only repair and re-review per unchanged planning snapshot without a plan correction cycle; stop without charging one if the gap remains.
 
 ### Requirement: Finite routine planning corrections
-Within an existing grant the orchestrator SHALL apply only grounded routine draft corrections in authorized planning paths, run native strict and metadata validation, re-hash the complete inputs, and re-review without an operator relay. The default ceiling is three automatic plan correction cycles; narrower grants prevail and resuming never resets a count.
-
+Within an existing grant the orchestrator SHALL apply only grounded routine draft corrections in authorized planning paths, run native strict and metadata validation, re-hash complete inputs, and re-review without an operator relay. The default ceiling is three automatic plan correction cycles; narrower grants prevail and resuming never resets a count.
 #### Scenario: Convergent draft
-- **WHEN** a synthetic chartered draft has only routine blockers and verified repairs within budget
-- **THEN** it reaches freeze-ready within three automatic corrections without intervening operator turns
-
+- WHEN a synthetic chartered draft has only routine blockers and verified repairs within budget
+- THEN it reaches freeze-ready within three automatic corrections without intervening operator turns
 #### Scenario: Stop without fallback
-- **WHEN** budget is exhausted, a non-routine or repeated unresolved conflict occurs, validation or preflight fails, or the same binding fails to launch twice in succession
-- **THEN** stop with one decision card and preserve authority restrictions, work and evidence; a failed launch is an attempt, not a correction, and a different route or fourth cycle is not implied
+- WHEN budget is exhausted, a non-routine or repeated unresolved conflict occurs, validation or preflight fails, or the same binding fails to launch twice in succession
+- THEN stop with one decision card and preserve authority restrictions, work and evidence; a failed launch is an attempt, not a correction, and a different route or fourth cycle is not implied
 
 ### Requirement: Explicit Goal-First adoption
 
-Delivery SHALL derive Goal-First eligibility from the verified integrated parent. It SHALL use Task-Guided for mandated sequence, prescribed method or staged authority, and SHALL preserve existing frozen plan authority.
-
+Delivery SHALL derive Goal-First eligibility from verified integrated parent. It SHALL use Task-Guided for mandated sequence, prescribed method or staged authority, and SHALL preserve existing frozen plan authority.
 #### Scenario: Future parent opts in
-- **WHEN** a later reversible local change has an integrated parent explicitly selecting Goal-First and no ordered or staged boundary
-- **THEN** Goal-First is the default
-- **AND** the orchestrator requires an approved Goal Contract and a bounded local execution grant
-
+- WHEN a later reversible local change has an integrated parent explicitly selecting Goal-First and no ordered or staged boundary
+- THEN Goal-First is the default
+- AND the orchestrator requires an approved Goal Contract and a bounded local execution grant
 #### Scenario: Parent lacks opt-in or boundary requires order
-- **WHEN** opt-in is absent, appears only in the change's own contract edits, or the change requires ordered or staged control
-- **THEN** exact frozen plan approval and the applicable Task-Guided group gates remain required
-- **AND** a later review, continuation request or contract edit cannot widen an already frozen change's grant
+- WHEN opt-in is absent, appears only in the change's own contract edits, or the change requires ordered or staged control
+- THEN exact frozen plan approval and the applicable Task-Guided group gates remain required
+- AND a later review, continuation request or contract edit cannot widen an already frozen change's grant
 
 ### Requirement: Bounded Goal Contract
 
 A Goal Contract SHALL state the outcome, allowed scope, hard operator invariants, explicit non-goals, adaptable legacy assumptions, executable acceptance and finite time and correction budgets. Native tasks SHALL hold one local outcome checkbox as the sole mutable progress record, with any explicit external closeout gate kept separate from local authority.
-
 #### Scenario: Valid local approval
-- **WHEN** the integrated parent permits Goal-First and approval binds every required contract field with an explicit local execution grant
-- **THEN** the orchestrator can advance the verified outcome with adaptations confined to the approved boundary
-
+- WHEN the integrated parent permits Goal-First and approval binds every required contract field with an explicit local execution grant
+- THEN the orchestrator can advance verified outcome with adaptations confined to the approved boundary
 #### Scenario: Missing or altered contract field
-- **WHEN** a required invariant, exclusion, acceptance gate, budget or exact approval binding is missing or changed
-- **THEN** execution is refused until the contract and required authority are resolved
+- WHEN a required invariant, exclusion, acceptance gate, budget or exact approval binding is missing or changed
+- THEN execution is refused until the contract and required authority are resolved
 
 ### Requirement: Goal alignment and correction
-
-Delivery SHALL verify goal alignment at every phase boundary and after each correction. It SHALL enter bounded correction automatically for actionable in-scope routine failures, and SHALL stop for material drift, exhausted budgets, unknown ownership, missing authority or unrecoverable environment failures.
-
+Delivery SHALL verify alignment at each phase boundary and after corrections, automatically correct actionable in-scope routine failures within budget, and stop for material drift, exhausted budgets, unknown ownership, missing authority or unrecoverable environment failures.
 #### Scenario: Routine failure or obsolete assumption
-- **WHEN** a gate or review finds a correctable in-scope defect, or empirical evidence invalidates an adaptable legacy assumption, and correction budget remains
-- **THEN** the orchestrator corrects locally, revalidates and re-reviews without an operator turn or refreezing an unchanged Goal Contract
-
+- WHEN a gate or review finds a correctable in-scope defect or evidence invalidates an adaptable legacy assumption, with correction budget remaining
+- THEN the orchestrator corrects locally, revalidates and re-reviews without an operator turn or refreezing an unchanged Goal Contract
 #### Scenario: Material conflict
-- **WHEN** continuing would change a hard invariant, exclusion, acceptance boundary or authority
-- **THEN** delivery returns `DIRECTION_DRIFT_CHOICE` with the affected contract clause and stops before further mutation
-
+- WHEN continuing changes a hard invariant, exclusion, acceptance boundary or authority
+- THEN return `DIRECTION_DRIFT_CHOICE` with the affected clause and stop before further mutation
 #### Scenario: Result verification
-- **WHEN** final tests pass but independent review is missing, stale, limited or has unresolved findings
-- **THEN** the result remains unverified and the outcome checkbox is not completed
-- **AND** positive verification binds the executable gate evidence and a fresh independent read-only result review to the same exact candidate
+- WHEN final tests pass but independent review is missing, stale, limited or has unresolved findings
+- THEN the result stays unverified and the outcome checkbox incomplete
+- AND positive verification binds executable gate evidence and fresh independent read-only review to the same exact candidate
 
 ### Requirement: Bounded breaking-upgrade discovery
 
 Planning SHALL allow bounded, disposable-scratch empirical verification of declared breaking dependency, runtime and CLI assumptions before contract lock, within local planning authority and disposable configuration.
-
 #### Scenario: Observe real behavior
-- **WHEN** static sources disagree or are incomplete about a breaking upgrade
-- **THEN** an authorized bounded probe uses isolated scratch home, configuration and caches, with no repository or installed-profile writes
-- **AND** observations inform planning and cannot satisfy execution acceptance or grant external action
+- WHEN static sources disagree or are incomplete about a breaking upgrade
+- THEN an authorized bounded probe uses isolated scratch home, configuration and caches, with no repository or installed-profile writes
+- AND observations inform planning and cannot satisfy execution acceptance or grant external action
 
 ### Requirement: Structured preflight and delivery status
-
-Delivery SHALL provide runnable preflight, policy, workspace reconciliation, status and verified handover commands with deterministic JSON results. Read-only inspection SHALL preserve repository, profile, remote and worker state and SHALL report paid or write-dependent checks as explicit pending steps unless separate authority and verified evidence are available.
-
+Delivery SHALL provide runnable preflight, policy, workspace reconciliation, status and verified handover commands with deterministic JSON. Read-only inspection SHALL preserve repository, profile, remote and worker state, reporting paid or write-dependent checks pending absent separate authority and verified evidence.
 #### Scenario: Read-only status
-- **WHEN** an operator or consumer inspects the selected change with `--json`
-- **THEN** the versioned envelope reports the change, mode, state, candidateSha, planDigest, activeAttemptId, stopPredicate, contextHint and recommendedNextAction from verified observations
-- **AND** missing or uncertain evidence is explicit, identical observations yield identical output, and no recommendation executes automatically
-
+- WHEN inspecting a change with `--json`
+- THEN the versioned envelope reports change, mode, state, candidateSha, planDigest, activeAttemptId, stopPredicate, contextHint and recommendedNextAction from verified observations
+- AND explicitly report missing or uncertain evidence; identical observations yield identical output and recommendations never execute automatically
 #### Scenario: Startup and recovery
-- **WHEN** the operator invokes read-only preflight or reconciles resumed work
-- **THEN** the command reports each P1–P8 observation and readiness, validates integrated-parent and skill identity, and reports candidate, ownership or unfinished-attempt uncertainties before dispatch
-- **AND** any fresh paid probe stays subject to its separate execution grant
-
+- WHEN invoking read-only preflight or reconciling resumed work
+- THEN report each P1–P8 observation and readiness, validate integrated-parent and skill identity, and report candidate, ownership or unfinished-attempt uncertainties before dispatch
+- AND fresh paid probes need separate execution grants
 #### Scenario: Sealed handover
-- **WHEN** a consumer reads role handover or active-attempt evidence
-- **THEN** it verifies the exact identity and sealed files before reporting state or eligibility, and blocks on incomplete or mismatched evidence
+- WHEN reading role handover or active-attempt evidence
+- THEN verify exact identity and sealed files before reporting state or eligibility; block incomplete or mismatched evidence
 
 ### Requirement: External verification authority and data boundary
 
@@ -558,11 +446,10 @@ Candidate guards SHALL include ignored content in cleanliness assessment and req
 ### Requirement: Finish readiness for current specs
 
 The orchestrator SHALL verify that the candidate's native delta requirements are promoted into the corresponding current specs with valid current-spec identity metadata before declaring finish ready.
-
 #### Scenario: Missing or mismatched promotion
-- **WHEN** a delta remains unapplied, is semantically mismatched, or its current spec has invalid identity metadata
-- **THEN** readiness reports the exact deficiency and blocks terminal delivery until the implementation candidate is corrected and reverified
-- **AND** record-only closure preserves product and current-spec content
+- WHEN a delta remains unapplied, is semantically mismatched, or its current spec has invalid identity metadata
+- THEN readiness reports exact deficiency and blocks terminal delivery until the implementation candidate is corrected and reverified
+- AND record-only closure preserves product and current-spec content
 
 ### Requirement: Evidence-backed delegated delivery
 
@@ -803,27 +690,66 @@ The packaged workflow SHALL use one default Direct-CLI review route, synchronize
 
 ### Requirement: Intent-first operator prompting guidance
 The public tutorial SHALL teach intent-first prompts, bounded goals and Change Briefs, exceptions and verified resumption.
-
 #### Scenario: Short turns
 - WHEN following proposal and local delivery
-- THEN show 3–4 typical turns through protected finish with authority per stop, including approval alone and a separate bounded local grant
-- AND explain policy for `draft only`, `no commits`, `group 1`, `keep the worktree`, `task-guided` and `explicit`, and agent policy and SHA checks without pasting or lookups
-
+- THEN show 3–4 typical turns through protected finish and each stop's authority, including approval alone and a separate bounded local grant
+- AND explain `draft only`, `no commits`, `group 1`, `keep the worktree`, `task-guided` and `explicit`, and agent policy and SHA checks without pasting or lookups
 #### Scenario: Briefs
 - WHEN drafting a brief
-- THEN put fail-closed fallback in the goal, distinguish hard invariants from adaptable legacy assumptions and limit mechanisms to essential boundaries
-- AND separate planning and execution acceptance, verify pins read-only before proposing, explain Goal-First and Task-Guided eligibility and distinguish stops from permitted, budgeted recovery
-
+- THEN put fail-closed fallback in the goal, distinguish hard invariants from adaptable legacy assumptions, and limit mechanisms to essential boundaries
+- AND separate planning and execution acceptance, verify pins read-only before proposing, explain Goal-First and Task-Guided eligibility, and distinguish stops from budgeted recovery
 #### Scenario: Exceptions
 - WHEN facing failure or handoff
-- THEN pair existing visuals with plain-language exception flow and a Never Auto-Approves list for exact approval, material scope or safeguard changes, separate spend and external work grants, protected publication and post-release profile changes
+- THEN pair existing visuals with plain-language exception flow and a Never Auto-Approves list covering exact approval, material scope or safeguard changes, separate spend and external grants, protected publication and post-release profile changes
 - AND cover bounded fixes, evidence-backed escalation and resumption, fresh sessions at settled phases or ~60% context, and skill bytes and fresh-session loading after authorized sync
 
 ### Requirement: Codex CLI approval ergonomics
 The runbook SHALL link to portable Codex CLI launch and approval troubleshooting in the tutorial.
-
 #### Scenario: Scoped launch
 - WHEN launching Codex
 - THEN show `codex --approve-for-me -C "$CHANGE_WORKTREE" --add-dir "$CHANGE_RECORDS"`, `/status` for writable roots and sandbox approvals versus delivery authority
 - AND prefer `apply_patch` and direct `review-candidate.mjs` calls and explain prefix mismatches from heredocs, redirects and compound wrappers
 - AND show approval-based rechecks of misleading `gh auth status` failures in network-blocked workspace-write before auth changes
+
+### Requirement: Isolated parallel gate capture
+The delivery runtime SHALL capture a complete declared gate bundle for one exact revision with independent gates running concurrently in isolated snapshots and seal their individual results and provenance.
+
+#### Scenario: Capture independent gates
+- **WHEN** the authorized gate bundle includes tests, build, strict OpenSpec validation, issue-required metadata validation and the configured Hermes v16 scan
+- **THEN** each gate runs against the same exact revision in an isolated snapshot and the sealed bundle binds commands, revision, outputs and exit statuses
+- **AND** acceptance requires every required gate to pass and isolation and snapshot integrity to be verified
+
+#### Scenario: Incomplete or unsafe capture
+- **WHEN** a gate fails, is omitted, interferes with another gate, cannot be bound to the revision, or its isolation cannot be proved
+- **THEN** the bundle cannot pass and the workflow retains the failure and uses the complete sequential fallback when eligible
+
+### Requirement: Verified checkbox-only gate inheritance
+The delivery runtime SHALL permit a narrow fast path for a direct task-completion child only with a verified passing full-gate parent and a proof that the sole change is authorized native task checkbox completion.
+
+#### Scenario: Proven task-only child
+- **WHEN** the exact direct parent has a verified passing full gate bundle and task completion proves the child's sole diff is eligible checkboxes in tasks.md
+- **THEN** run strict OpenSpec validation, issue-required metadata validation and task-completion proof on the exact child, retaining the parent bundle and both revision identities
+- **AND** the fast path does not claim that skipped gates ran on the child
+
+#### Scenario: Any unproved edge
+- **WHEN** the child includes a code, mode, other file or ineligible task change, or the parent evidence or proof is missing or stale
+- **THEN** refuse inheritance and require a full exact-child gate bundle
+
+### Requirement: Measured test-suite performance
+The project SHALL preserve its complete test inventory and baseline assertions while measuring test performance on comparable baseline and candidate runners.
+
+#### Scenario: Performance acceptance
+- **WHEN** the full test suite is profiled and optimized
+- **THEN** retain the five slowest file timings and exact baseline and candidate full-suite timings on a comparable runner
+- **AND** require all baseline assertions to pass and at least 40 percent lower full-suite wall time before claiming the target
+
+### Requirement: Bounded driver commands
+The delivery runtime SHALL provide deterministic gate-capture, PR-watch and finish-preflight commands with explicit inputs, bounded operation and machine-readable results.
+
+#### Scenario: Observe a PR
+- **WHEN** an authorized operator watches a specified PR and exact head
+- **THEN** polling observes a finite deadline and reports changed head, failure, completion or timeout without granting publication, merge or retry authority
+
+#### Scenario: Preflight and capture
+- **WHEN** a driver requests finish preflight or gate capture
+- **THEN** the command validates identity and held authority, reports missing evidence, and does not bypass existing protected finish admission

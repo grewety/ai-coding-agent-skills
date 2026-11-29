@@ -2,8 +2,8 @@ import { constants } from "node:fs";
 import { createHash } from "node:crypto";
 import { lstat, open, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
-import { absolute, git, hash, jsonBytes, need, relative, utf8, verifiedGitRoot } from "./review-inputs.mjs";
-import { safePath } from "./worker-handoff.mjs";
+import { absolute, checkExport, digest, equal, git, hash, jsonBytes, need, parseStrictJson, relative, separate, totalLimit, utf8, validateReviewRequest, verifiedGitRoot } from "./review-inputs.mjs";
+import { readClosed, safePath } from "./worker-handoff.mjs";
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
@@ -93,4 +93,78 @@ export async function observeWorktree(workspace) {
   "Git identity changed during worktree observation");
   return { head: before.head, statusSha256: before.status,
     contentSha256: hash(jsonBytes({ symbolic: before.symbolic, stage: before.stage, index, files })) };
+}
+
+export async function retainedPacketRetry(request, expect, exportDirectory, verifyDirect) {
+  const binding = request.packetRetry;
+  need(binding && expect.proofLevel && digest(expect.exportSha256), "Packet retry requires pinned proof and export");
+  const priorBytes = await readClosed(binding.priorRequestPath, totalLimit);
+  const prior = parseStrictJson(priorBytes);
+  need(priorBytes.equals(jsonBytes(prior)) && hash(priorBytes) === binding.priorRequestSha256,
+    "Prior request changed after its independent pin");
+  validateReviewRequest(prior);
+  const strip = (value) => {
+    const copy = structuredClone(value);
+    delete copy.packetRetry;
+    delete copy.session;
+    delete copy.worker.identity.attempt;
+    delete copy.worker.identity.predecessor;
+    delete copy.worker.evidenceRoots;
+    return copy;
+  };
+  need(!prior.packetRetry && prior.reviewProtocol === "incremental-v1" &&
+    equal(strip(prior), strip(request)) && prior.worker.evidenceRoots.includes(binding.priorDirectory) &&
+    request.worker.identity.predecessor === prior.worker.identity.attempt && request.session !== prior.session,
+  "Packet retry differs from its original review identity");
+  const priorExpect = { ...expect, requestSha256: binding.priorRequestSha256, statusSha256: binding.priorStatusSha256 };
+  delete priorExpect.packetRetry;
+  const prepared = await checkExport(exportDirectory, expect.exportSha256, prior);
+  const verified = await verifyDirect(binding.priorDirectory, prior, priorExpect, prepared, true);
+  const observations = verified.replay.observations;
+  const nativeSessions = observations.flatMap((item) => item.nativeSession ? [item.nativeSession] : []);
+  need(verified.phase === "receipt-invalid" && observations.length === prepared.manifest.packets.length &&
+    !verified.sessions.includes(request.session) && !nativeSessions.includes(request.session) &&
+    new Set(nativeSessions).size === nativeSessions.length &&
+    equal(observations.flatMap((item, index) => item.failure ? [index + 1] : []), binding.packets) &&
+    observations.every((item) => item.failure ? item.failure === "receipt-invalid" && item.reason === "receipt-framing" :
+      item.receipt?.findings?.length === 0 && item.receipt?.coverageLimitations?.length === 0 &&
+      (expect.proofLevel === "receipt-only" || item.coverage === "whole-file")),
+  "Prior packets are incomplete, unclean, or failed for a reason other than framing");
+  return { prior, priorExpect, prepared, verified };
+}
+
+export async function retainedLocalFix(request, expect, prepared, verifyDirect) {
+  const fix = request.snapshot.localFix;
+  need(fix && expect.runtime && expect.proofLevel && [fix.parentDirectory, fix.parentRequestPath, fix.parentExport]
+    .every((item) => separate(item, request.worker.identity.workspace)), "Local fix requires separate pinned parent review and proof level");
+  const bytes = await readClosed(fix.parentRequestPath, totalLimit);
+  const prior = parseStrictJson(bytes);
+  need(bytes.equals(jsonBytes(prior)) && hash(bytes) === fix.parentRequestSha256, "Local fix parent request pin differs");
+  validateReviewRequest(prior);
+  const w = request.worker;
+  const p = prior.worker;
+  need(prior.mode === "candidate" && prior.reviewProtocol === "incremental-v1" && !prior.packetRetry &&
+    !prior.snapshot.localFix && prior.snapshot.target === fix.parent && prior.snapshot.plan === request.snapshot.plan &&
+    prior.snapshot.planDigest === request.snapshot.planDigest && equal(prior.policy, request.policy) &&
+    p.identity.workspace === w.identity.workspace && p.identity.change === w.identity.change &&
+    p.identity.group === w.identity.group && p.identity.task === w.identity.task && p.identity.action === w.identity.action &&
+    equal(p.identity.inputs, w.identity.inputs) && equal(p.authority, w.authority) &&
+    equal(p.scope, w.scope) && equal(p.acceptance, w.acceptance) && equal(p.outcome, w.outcome) && equal(p.nonGoals, w.nonGoals) &&
+    equal(prior.fileAcceptance, request.fileAcceptance) &&
+    p.evidenceRoots.includes(fix.parentDirectory), "Local fix parent review binding differs");
+  const parentExpect = { ...expect, requestSha256: fix.parentRequestSha256, exportSha256: fix.parentExportSha256,
+    statusSha256: fix.parentStatusSha256 };
+  delete parentExpect.packetRetry;
+  const parentExport = await checkExport(fix.parentExport, fix.parentExportSha256, prior);
+  const verified = await verifyDirect(fix.parentDirectory, prior, parentExpect, parentExport, true);
+  const findings = verified.result?.findings;
+  const declaration = parseStrictJson(prepared.files.get("context/" + fix.declaration));
+  need(verified.phase === "complete" && verified.proofComplete === true && verified.result?.verdict === "findings" &&
+    Array.isArray(findings) && findings.length >= 1 && findings.length <= 2 && findings.every((finding) => finding.severity === "low") &&
+    verified.result.coverageLimitations.length === 0 &&
+    equal(declaration.dispositions.map(({ finding }) => finding), findings) &&
+    !verified.sessions.includes(request.session) &&
+    !verified.replay.observations.some((item) => item.nativeSession === request.session),
+  "Local fix parent findings, disposition or zero-waiver coverage are unproved");
+  return verified;
 }

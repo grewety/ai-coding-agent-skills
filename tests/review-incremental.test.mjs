@@ -1,0 +1,275 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { admitDirectReceipt, ReceiptFramingError } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { directFixture } from "./review-direct-fixture.mjs";
+import { directReviewHost } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { checkConcurrencyQualification, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { spawnFixtureSync } from "./test-shards.mjs";
+import { randomUUID } from "node:crypto";
+import { chmod, readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { committedPostimages } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+
+test("incremental framing classification excludes binding and JSON failures", () => {
+  const request = { mode: "candidate", reviewProtocol: "incremental-v1" };
+  const target = "a".repeat(40);
+  const binding = { session: "session", inventorySha256: "b".repeat(64) };
+  const frame = (value) => ["BEGIN_REVIEW_RECEIPT", "Verdict: No findings", `Target: ${target}`,
+    value, "END_REVIEW_RECEIPT"].join("\n");
+  const json = JSON.stringify({ target, packet: 1, findings: [], coverageLimitations: [], binding });
+  const admit = (value, req = request) => admitDirectReceipt(req, { target }, value, 0, "ref",
+    { paths: ["target/file"] }, { framedOnly: true, strictFrame: true, binding });
+  assert.equal(admit(`Verdict: preliminary\n${frame(json)}`).verdict, "Verdict: No findings");
+  assert.throws(() => admit(`${frame(json)}\nextra`), ReceiptFramingError);
+  assert.throws(() => admit(`${frame(json)}\nBEGIN_REVIEW_RECEIPT`), ReceiptFramingError);
+  assert.throws(() => admit("no receipt"), ReceiptFramingError);
+  assert.throws(() => admit(frame(json).replace("Verdict: No findings", "Verdict: Maybe")), ReceiptFramingError);
+  for (const invalid of [frame("{"), frame(json.replace('"session"', '"wrong"'))]) {
+    assert.throws(() => admit(invalid), (error) => !(error instanceof ReceiptFramingError));
+  }
+  for (const receipt of [
+    { target: "c".repeat(40), packet: 1, findings: [], coverageLimitations: [], binding },
+    { target, packet: 2, findings: [], coverageLimitations: [], binding },
+    { target, packet: 1, findings: [{ severity: "low", path: "elsewhere", line: 1,
+      impact: "impact", trigger: "trigger", remedy: "remedy" }], coverageLimitations: [], binding },
+  ]) {
+    assert.throws(() => admit(frame(JSON.stringify(receipt))),
+      (error) => !(error instanceof ReceiptFramingError));
+  }
+  const gap = admit(frame(JSON.stringify({ target, packet: 1, findings: [],
+    coverageLimitations: ["assigned file could not be read"], binding })));
+  assert.deepEqual(gap.coverageLimitations, ["assigned file could not be read"]);
+  assert.throws(() => admit(`Verdict: preliminary\n${frame(json)}`, { mode: "candidate" }),
+    (error) => !(error instanceof ReceiptFramingError));
+});
+
+test("packet retry declaration requires exact ordered packet and evidence pins", async (t) => {
+  const { request, file } = await directFixture(t);
+  request.reviewProtocol = "incremental-v1";
+  request.packetRetry = { priorDirectory: file("prior"), priorStatusSha256: "a".repeat(64),
+    priorRequestPath: file("prior-request.json"), priorRequestSha256: "b".repeat(64), packets: [1, 3] };
+  assert.doesNotThrow(() => validateReviewRequest(request));
+  for (const packets of [[], [1, 1], [3, 1], [0], [33]]) {
+    assert.throws(() => validateReviewRequest({ ...request, packetRetry: { ...request.packetRetry, packets } }), /packet retry/i);
+  }
+  assert.throws(() => validateReviewRequest({ ...request, packetRetry: { ...request.packetRetry,
+    priorRequestPath: file("prior/request.json") } }), /packet retry/i);
+  assert.throws(() => validateReviewRequest({ ...request, packetRetry: { ...request.packetRetry,
+    priorStatusSha256: "invalid" } }), /packet retry/i);
+});
+
+const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+test("incremental concurrency three requires exact separate qualification", () => {
+  const request = { reviewProtocol: "incremental-v1" };
+  const expect = { configurationSha256: "a".repeat(64), runtime: { client: "fixture" } };
+  const config = { packetConcurrency: 3 };
+  const qualification = { schemaVersion: 1, kind: "review-concurrency-qualification", verified: true,
+    reference: "qualification", containmentReference: "isolation", rateLimitsReference: "rate-limit",
+    configurationSha256: expect.configurationSha256, runtimeSha256: hash(jsonBytes(expect.runtime)), packetConcurrency: 3 };
+  assert.throws(() => checkConcurrencyQualification(request, expect, config));
+  assert.doesNotThrow(() => checkConcurrencyQualification(request, expect, config, qualification));
+  assert.throws(() => checkConcurrencyQualification(request, expect, config, qualification,
+    { phaseGrant: { reference: "qualification" } }));
+  for (const altered of [{ packetConcurrency: 2 }, { runtimeSha256: "b".repeat(64) },
+    { containmentReference: "rate-limit" }, { verified: false }]) {
+    assert.throws(() => checkConcurrencyQualification(request, expect, config, { ...qualification, ...altered }));
+  }
+  assert.doesNotThrow(() => checkConcurrencyQualification(request, expect, { packetConcurrency: 2 }));
+  assert.doesNotThrow(() => checkConcurrencyQualification({}, expect, config));
+});
+function run(f, ...args) {
+  const result = spawnFixtureSync(process.execPath, [cli, ...args], { env: f.env, encoding: "utf8", timeout: 120000 });
+  if (!result.stdout) return { error: result.stderr };
+  return JSON.parse(result.stdout);
+}
+
+async function priorAndRetry(t, behavior) {
+  const f = await directFixture(t, behavior, { count: 2, concurrency: 2, proofLevel: "receipt-only", incremental: true });
+  f.request.reviewProtocol = "incremental-v1";
+  f.expect.requestSha256 = hash(jsonBytes(f.request));
+  const admission = JSON.parse(await readFile(f.file("admission.json")));
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256;
+  await writeFile(f.file("request.json"), jsonBytes(f.request));
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  await writeFile(f.file("admission.json"), jsonBytes(admission));
+  const prep = run(f, "--prepare", ...f.flags, ...f.hostFlags);
+  assert.ok(prep.exportSha256, JSON.stringify(prep));
+  Object.assign(f.expect, prep);
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const prior = run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  assert.equal(prior.phase, "receipt-invalid", JSON.stringify(prior));
+  const priorRequestPath = f.file("prior-request.json");
+  await writeFile(priorRequestPath, jsonBytes(f.request));
+  const request = structuredClone(f.request);
+  request.session = randomUUID();
+  request.worker.identity.predecessor = request.worker.identity.attempt;
+  request.worker.identity.attempt = "review-2";
+  request.worker.evidenceRoots = [f.file("retry-output")];
+  request.packetRetry = { priorDirectory: f.output, priorStatusSha256: prior.statusSha256,
+    priorRequestPath, priorRequestSha256: hash(jsonBytes(f.request)), packets: [2] };
+  const expect = { ...f.expect, requestSha256: hash(jsonBytes(request)), packetRetry: request.packetRetry };
+  admission.phaseGrant.requestSha256 = expect.requestSha256;
+  const host = JSON.parse(await readFile(f.file("host.json")));
+  const prepared = await buildExport(f.request);
+  const scope = reviewSpendScope(request, expect, prepared, directReviewHost(host), admission);
+  admission.retryGrant = { kind: "contained-review-retry", reference: "retry-once", verified: true, runs: 1, ...scope };
+  await writeFile(f.file("retry-request.json"), jsonBytes(request));
+  await writeFile(f.file("retry-expect.json"), jsonBytes(expect));
+  await writeFile(f.file("admission.json"), jsonBytes(admission));
+  await writeFile(f.file("retry-ready"), "retry");
+  const flags = ["--request", f.file("retry-request.json"), "--expect", f.file("retry-expect.json"),
+    "--export", f.file("export"), "--output", f.file("retry-output")];
+  return { f, expect, flags };
+}
+
+test("packet retry replays clean siblings and rejects a tampered prior status", async (t) => {
+  const { f, expect, flags } = await priorAndRetry(t, "retry-framing");
+  const result = run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags);
+  assert.equal(result.phase, "complete", JSON.stringify(result));
+  const launch = JSON.parse(await readFile(f.file("retry-output/launch.json")));
+  assert.deepEqual(launch.launches.map((item) => item.packet), [2]);
+  const priorLaunch = JSON.parse(await readFile(f.file("output/launch.json")));
+  assert.ok(priorLaunch.launches.every((item) => item.session !== launch.launches[0].session));
+  const receipts = JSON.parse(await readFile(f.file("retry-output/receipt.json")));
+  assert.deepEqual(receipts.packets.map((packet) => packet.packet), [1, 2]);
+  assert.equal(receipts.packets[0].target, f.request.snapshot.target);
+  expect.statusSha256 = result.statusSha256;
+  await writeFile(f.file("retry-expect.json"), jsonBytes(expect));
+  assert.equal(run(f, "--verify", ...flags).phase, "complete");
+  const priorRequest = await readFile(f.file("prior-request.json"));
+  await writeFile(f.file("prior-request.json"), "{}\n");
+  assert.match(run(f, "--verify", ...flags).error, /prior request changed/i);
+  await writeFile(f.file("prior-request.json"), priorRequest);
+  const sibling = f.file("output/raw/1.jsonl");
+  const original = await readFile(sibling);
+  await chmod(f.output, 0o700);
+  await chmod(f.file("output/raw"), 0o700);
+  await chmod(sibling, 0o600);
+  await writeFile(sibling, "{}\n");
+  await chmod(sibling, 0o400);
+  await chmod(f.file("output/raw"), 0o500);
+  await chmod(f.output, 0o500);
+  assert.ok(run(f, "--verify", ...flags).error, "changed sibling capture must fail replay");
+  await chmod(f.output, 0o700);
+  await chmod(f.file("output/raw"), 0o700);
+  await chmod(sibling, 0o600);
+  await writeFile(sibling, original);
+  await chmod(sibling, 0o400);
+  await chmod(f.file("output/raw"), 0o500);
+  await chmod(f.file("output/status.json"), 0o600);
+  await writeFile(f.file("output/status.json"), "{}\n");
+  await chmod(f.file("output/status.json"), 0o400);
+  await chmod(f.output, 0o500);
+  assert.match(run(f, "--verify", ...flags).error, /status changed/i);
+});
+
+test("packet retry rejects a prior binding failure", async (t) => {
+  const { f, flags } = await priorAndRetry(t, "retry-binding");
+  assert.match(run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags).error,
+    /reason other than framing/i);
+});
+
+test("local fix verifies parent findings, exact child and offline replay", async (t) => {
+  const f = await directFixture(t, "local-findings", { count: 4, proofLevel: "receipt-only", incremental: true });
+  f.request.reviewProtocol = "incremental-v1";
+  f.request.limits.diffBytes = 4096;
+  f.expect.requestSha256 = hash(jsonBytes(f.request));
+  const admission = JSON.parse(await readFile(f.file("admission.json")));
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256;
+  await writeFile(f.file("request.json"), jsonBytes(f.request));
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  await writeFile(f.file("admission.json"), jsonBytes(admission));
+  const prep = run(f, "--prepare", ...f.flags, ...f.hostFlags);
+  assert.ok(prep.exportSha256, JSON.stringify(prep));
+  Object.assign(f.expect, prep);
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const parent = run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  assert.equal(parent.phase, "complete", JSON.stringify(parent));
+  const parentResult = JSON.parse(await readFile(f.file("output/result.json")));
+  assert.equal(parentResult.verdict, "findings");
+  assert.equal(parentResult.findings.length, 1);
+  await writeFile(f.file("parent-request.json"), jsonBytes(f.request));
+  await writeFile(f.file("fix-ready"), "ready");
+  const parentHead = f.request.snapshot.target;
+  const changed = f.changedFiles.slice(0, 3);
+  for (const name of changed) await writeFile(path.join(f.workspace, name), "corrected " + name + "\n");
+  f.git("commit", "-qam", "Correct fixture findings");
+  const head = f.git("rev-parse", "HEAD").trim();
+  const diff = f.git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames=50%",
+    "--diff-algorithm=myers", "--no-indent-heuristic", "--patch", "--text", "--full-index", "--unified=3",
+    "--src-prefix=a/", "--dst-prefix=b/", parentHead, head, "--");
+  const declaration = { schemaVersion: 1, change: f.request.worker.identity.change, plan: f.request.snapshot.plan,
+    parent: parentHead, head, files: changed, edges: [{ revision: head, files: changed, patch: diff }], impacted: [],
+    postimages: committedPostimages(f.workspace, head, changed),
+    dispositions: parentResult.findings.map((finding) => ({ finding, disposition: "fixed", evidence: "Corrected the fixture." })) };
+  const request = structuredClone(f.request);
+  request.session = randomUUID();
+  request.worker.identity.predecessor = request.worker.identity.attempt;
+  request.worker.identity.attempt = "local-fix";
+  request.worker.identity.candidate = head;
+  request.worker.evidenceRoots = [f.file("local-output")];
+  request.snapshot = { ...request.snapshot, base: parentHead, target: head, diffSha256: hash(diff),
+    gates: request.snapshot.gates.map((gate) => ({ ...gate, commit: head })),
+    localFix: { declaration: "local-fix.json", parent: parentHead, parentDirectory: f.output,
+      parentStatusSha256: parent.statusSha256, parentRequestPath: f.file("parent-request.json"),
+      parentRequestSha256: hash(jsonBytes(f.request)), parentExport: f.file("export"),
+      parentExportSha256: prep.exportSha256, impacted: [] } };
+  const setDeclaration = async (value) => {
+    await writeFile(path.join(f.workspace, "local-fix.json"), jsonBytes(value));
+    request.attachments["local-fix.json"] = hash(jsonBytes(value));
+  };
+  await setDeclaration({ ...declaration, dispositions: [] });
+  await assert.rejects(buildExport(request), /dispositions/i);
+  await setDeclaration(declaration);
+  const badLineage = structuredClone(request);
+  badLineage.snapshot.base = f.request.snapshot.plan;
+  badLineage.snapshot.localFix.parent = badLineage.snapshot.base;
+  const badDiff = f.git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames=50%",
+    "--diff-algorithm=myers", "--no-indent-heuristic", "--patch", "--text", "--full-index", "--unified=3",
+    "--src-prefix=a/", "--dst-prefix=b/", badLineage.snapshot.base, head, "--");
+  badLineage.snapshot.diffSha256 = hash(badDiff);
+  await assert.rejects(buildExport(badLineage), /direct child/i);
+  const expect = { ...f.expect, requestSha256: hash(jsonBytes(request)), exportSha256: null };
+  const flags = ["--request", f.file("local-request.json"), "--expect", f.file("local-expect.json"), "--export", f.file("local-export")];
+  admission.phaseGrant.requestSha256 = expect.requestSha256;
+  await writeFile(f.file("local-request.json"), jsonBytes(request));
+  await writeFile(f.file("local-expect.json"), jsonBytes(expect));
+  await writeFile(f.file("admission.json"), jsonBytes(admission));
+  const localPrep = run(f, "--prepare", ...flags, ...f.hostFlags);
+  assert.ok(localPrep.exportSha256, JSON.stringify(localPrep));
+  Object.assign(expect, localPrep);
+  await writeFile(f.file("local-expect.json"), jsonBytes(expect));
+  const output = ["--output", f.file("local-output")];
+  const result = run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags, ...output);
+  assert.equal(result.phase, "complete", JSON.stringify(result));
+  const localResult = JSON.parse(await readFile(f.file("local-output/result.json")));
+  assert.equal(localResult.verdict, "no_findings");
+  assert.deepEqual(localResult.coverageLimitations, []);
+  const receipts = JSON.parse(await readFile(f.file("local-output/receipt.json")));
+  assert.equal(receipts.packets.length, 1);
+  assert.equal(receipts.packets[0].localFix.determination, "verified");
+  expect.statusSha256 = result.statusSha256;
+  await writeFile(f.file("local-expect.json"), jsonBytes(expect));
+  assert.equal(run(f, "--verify", ...flags, ...output).phase, "complete");
+  await writeFile(path.join(f.workspace, f.changedFiles[3]), "a fourth changed file\n");
+  f.git("commit", "-qam", "Change a fourth file");
+  const fourTree = f.git("rev-parse", "HEAD^{tree}").trim();
+  const fourHead = f.git("commit-tree", fourTree, "-p", parentHead, "-m", "Synthetic four-file child").trim();
+  const fourDiff = f.git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames=50%",
+    "--diff-algorithm=myers", "--no-indent-heuristic", "--patch", "--text", "--full-index", "--unified=3",
+    "--src-prefix=a/", "--dst-prefix=b/", parentHead, fourHead, "--");
+  const four = structuredClone(request);
+  four.worker.identity.candidate = fourHead;
+  four.snapshot.target = fourHead;
+  four.snapshot.diffSha256 = hash(fourDiff);
+  four.snapshot.gates = four.snapshot.gates.map((gate) => ({ ...gate, commit: fourHead }));
+  await assert.rejects(buildExport(four), /three files/i);
+  await chmod(f.output, 0o700);
+  await chmod(f.file("output/status.json"), 0o600);
+  await writeFile(f.file("output/status.json"), "{}\n");
+  await chmod(f.file("output/status.json"), 0o400);
+  await chmod(f.output, 0o500);
+  assert.match(run(f, "--verify", ...flags, ...output).error, /status changed/i);
+});

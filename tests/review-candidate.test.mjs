@@ -105,6 +105,26 @@ test("bound Direct-CLI receipts require one exact terminal frame and preserve pa
   assert.throws(() => admit(frame.replace('"packet":1', '"packet":1,"packet":1')), /JSON/);
 });
 
+test("prospective framing tolerates preamble verdicts without weakening the terminal frame", () => {
+  const binding = { session: "fixture-reviewer", inventorySha256: "a".repeat(64) };
+  const packet = { paths: ["target/a"] };
+  const request = { mode: "candidate", reviewProtocol: "incremental-v1" };
+  const context = { target: candidateTarget };
+  const frame = block(["Verdict: No findings", `Target: ${candidateTarget}`,
+    JSON.stringify({ ...candidateValue, binding })].join("\n"));
+  const admit = (report, current = request) => admitReceipt(current, context, report, 0, "ref", packet,
+    { framedOnly: true, strictFrame: true, binding });
+  assert.deepEqual(admit(`Verdict: Findings\n  Verdict: prose\n${frame}\n`),
+    { ...candidateValue, verdict: "Verdict: No findings" });
+  assert.throws(() => admit(`Verdict: Findings\n${frame}`, { mode: "candidate" }), /framing/);
+  for (const invalid of [`${beginReceipt}\n${frame}`, `${frame}\nextra`, `${frame}\n\n`,
+    frame.replace(binding.session, "tampered"), frame.replace('"packet":1', '"packet":2')]) {
+    assert.throws(() => admit(invalid));
+  }
+  assert.doesNotMatch(reviewPrompt(request, context, packet, 0, 1, "ref", { binding }),
+    /Do not use lines beginning with Verdict:/);
+});
+
 test("approach receipt admits prose before the terminal block", () => {
   const change = "fixture-change";
   const inputs = Object.fromEntries(["openspec/config.yaml", ...[".openspec.yaml", "proposal.md", "tasks.md"]

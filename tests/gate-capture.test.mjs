@@ -1,0 +1,111 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { captureGateBundle, verifyCheckboxInheritance } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
+import { evidenceCommand } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
+import { deliveryCommand } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
+import { finishReadiness } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
+import { verifyGateBundle, verifyGateRun } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
+import { policyContext } from '../skills/software-development/openspec-delivery/scripts/change-guard.mjs';
+
+function fixture(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'gates-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo'); mkdirSync(repo);
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const write = (name, value) => { const file = path.join(repo, name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, value); };
+  const commit = message => { git('add', '-A'); git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message); return git('rev-parse', 'HEAD'); };
+  git('init', '-q', '-b', 'main');
+  write('AGENTS.md', '<!-- openspec-low-touch: {} -->\n');
+  write('openspec/config.yaml', 'schema: spec-driven\n');
+  const base = commit('base'); git('switch', '-q', '-c', 'change/sample');
+  const dir = 'openspec/changes/sample';
+  write(`${dir}/.openspec.yaml`, 'schema: spec-driven\n');
+  write(`${dir}/proposal.md`, '# Proposal\n');
+  write(`${dir}/tasks.md`, '# Tasks\n\n- [ ] 1.1 Result\n');
+  write(`${dir}/specs/result/spec.md`, '## ADDED Requirements\n\n### Requirement: Result\nThe result SHALL pass.\n\n#### Scenario: Pass\n- **WHEN** read\n- **THEN** passes\n');
+  const plan = commit('plan');
+  write('openspec/specs/result/spec.md', '---\nmetadata_version: 1\nartifact: spec\ncapability: result\n---\n# Result\n\n## Requirements\n\n### Requirement: Result\nThe result SHALL pass.\n\n#### Scenario: Pass\n- **WHEN** read\n- **THEN** passes\n');
+  const parent = commit('result');
+  return { root, repo, dir, write, git, commit, base, plan, parent };
+}
+const spec = (code, timeoutMs = 5000) => ({ argv: [process.execPath, '-e', code], timeoutMs });
+const read = file => JSON.parse(readFileSync(file, 'utf8'));
+
+test('parallel isolated capture binds the exact revision and retains failures', async t => {
+  const f = fixture(t);
+  const gates = [spec("setTimeout(()=>console.log('a'),300)"), spec("setTimeout(()=>console.log('b'),300)")];
+  const output = path.join(f.root, 'parallel.json');
+  const start = Date.now();
+  const result = await deliveryCommand('gate-capture', { repo: f.repo, head: f.parent, gates, output });
+  assert.equal(result.ok, true); assert.equal(result.execution, 'parallel');
+  const bundle = read(output);
+  assert.notEqual(bundle.results[0].checkout, bundle.results[1].checkout);
+  assert.ok(Date.now() - start < 1800);
+  assert.equal(verifyGateBundle(bundle, { head: f.parent, gates }).passed, true);
+  assert.equal((await evidenceCommand("verify", { file: output, sha256: result.fileSha256, expected: { head: f.parent, gates } })).ok, true);
+  assert.throws(() => verifyGateBundle(bundle, { head: f.plan, gates }), /identity/);
+  const failGates = [spec('process.exit(4)'), spec("console.log('still ran')")];
+  const failed = await captureGateBundle({ repo: f.repo, head: f.parent, gates: failGates, output: path.join(f.root, 'fail.json') });
+  assert.equal(failed.ok, false);
+  assert.equal(read(failed.output).results.length, 2);
+  assert.equal(verifyGateBundle(read(failed.output), { head: f.parent, gates: failGates }).passed, false);
+});
+
+test('sequential fallback runs the complete inventory in fresh snapshots', async t => {
+  const f = fixture(t);
+  const gates = [spec("console.log('one')"), spec("console.log('two')")];
+  const result = await captureGateBundle({ repo: f.repo, head: f.parent, gates, output: path.join(f.root, 'seq.json') }, { prepareSnapshot: () => { throw new Error('isolation unavailable'); } });
+  assert.equal(result.ok, true); assert.equal(result.execution, 'sequential');
+  const bundle = read(result.output);
+  assert.equal(bundle.results.length, 2);
+  assert.notEqual(bundle.results[0].checkout, bundle.results[1].checkout);
+  assert.equal(verifyGateBundle(bundle, { head: f.parent, gates }).passed, true);
+});
+
+test('checkbox inheritance requires a direct eligible child and matching passing parent', async t => {
+  const f = fixture(t);
+  const bin = path.join(f.root, 'bin'); mkdirSync(bin);
+  for (const name of ['openspec', 'npm']) { const file = path.join(bin, name); writeFileSync(file, '#!/bin/sh\nexit 0\n'); chmodSync(file, 0o755); }
+  const previous = process.env.PATH; process.env.PATH = `${bin}${path.delimiter}${previous}`; t.after(() => { process.env.PATH = previous; });
+  const parentGates = [spec('process.exit(0)')];
+  const childGates = [{ argv: ['openspec', 'validate', '--all', '--strict'], timeoutMs: 5000 },
+    { argv: ['npm', 'run', 'validate:openspec', '--', '--require-issue'], timeoutMs: 5000 }];
+  const parent = await captureGateBundle({ repo: f.repo, head: f.parent, gates: parentGates, output: path.join(f.root, 'parent.json') });
+  f.write(`${f.dir}/tasks.md`, '# Tasks\n\n- [x] 1.1 Result\n');
+  const child = f.commit('checkbox');
+  const childCapture = await captureGateBundle({ repo: f.repo, head: child, gates: childGates, output: path.join(f.root, 'child.json') });
+  const planDigest = policyContext({ repo: f.repo, change: 'sample', plan: f.plan, target: f.base }).planDigest;
+  const candidate = { repo: f.repo, change: 'sample', base: f.base, target: f.base, plan: f.plan, head: child, 'expect-plan': planDigest };
+  const input = { parentBundle: read(parent.output), expectedParent: f.parent, parentGates, childBundle: read(childCapture.output), childGates, candidate, acceptedTaskIds: ['1.1'] };
+  assert.equal(verifyCheckboxInheritance(input).ok, true);
+  assert.throws(() => verifyCheckboxInheritance({ ...input, expectedParent: f.plan }), /identity/);
+  f.git('reset', '--hard', f.parent);
+  f.write(`${f.dir}/tasks.md`, '# Tasks\n\n- [x] 1.1 Result\n');
+  f.write('extra.txt', 'extra'); const bad = f.commit('other change');
+  const badCapture = await captureGateBundle({ repo: f.repo, head: bad, gates: childGates, output: path.join(f.root, 'bad.json') });
+  assert.throws(() => verifyCheckboxInheritance({ ...input, candidate: { ...candidate, head: bad }, childBundle: read(badCapture.output) }), /direct parent|only the native/);
+});
+
+test('bound bundles pass candidate admission and checkbox-child finish proof', async t => {
+  const f = fixture(t);
+  const gates = [spec('process.exit(0)')];
+  const planDigest = policyContext({ repo: f.repo, change: 'sample', plan: f.plan, target: f.base }).planDigest;
+  const identity = { repo: f.repo, change: 'sample', base: f.base, target: f.base, plan: f.plan, planDigest, mode: 'task-guided' };
+  const parent = await captureGateBundle({ ...identity, head: f.parent, gates, output: path.join(f.root, 'bound-parent.json') });
+  const parentBundle = read(parent.output);
+  assert.equal(verifyGateRun(parentBundle, { implementation: f.repo, change: 'sample', plan: f.plan, planDigest, mode: 'task-guided', head: f.parent, tree: parentBundle.tree, gates: gates.map(g => g.argv) }).passed, true);
+  assert.throws(() => verifyGateRun(parentBundle, { implementation: f.repo, change: 'wrong', head: f.parent }), /identity/);
+  f.write(`${f.dir}/tasks.md`, '# Tasks\n\n- [x] 1.1 Result\n');
+  const head = f.commit('accepted task');
+  const child = await captureGateBundle({ ...identity, head, gates, output: path.join(f.root, 'bound-child.json') });
+  const input = { ...identity, head, 'expect-plan': planDigest, 'gate-run': child.output, 'gate-run-sha256': child.fileSha256 };
+  const decision = { action: 'accept-result', head: f.parent, acceptedTaskIds: ['1.1'], independentZeroWaiver: true };
+  const result = finishReadiness(input, decision, { reviewedParent: f.parent });
+  assert.notEqual(result.predicate, 'CANDIDATE_UNVERIFIED', JSON.stringify(result));
+  assert.deepEqual(result.taskCompletion, { reviewedParent: f.parent, acceptanceChild: head, taskIds: ['1.1'] });
+  assert.equal(finishReadiness({ ...input, 'gate-run': parent.output, 'gate-run-sha256': parent.fileSha256 }, decision, { reviewedParent: f.parent }).predicate, 'CANDIDATE_UNVERIFIED');
+});

@@ -792,9 +792,9 @@ OpenSpec companion workflow from the opt-in orchestration and delivery operation
 bundles. Bump every affected plugin's version when its bundled content changes.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.14.1 and its affected
-`openspec-development` plugin 1.14.1; `openspec-next` is 0.9.0 and
-`autonomous-orchestration` is 1.18.1 (core skill 0.28.1). The `delivery-operations`
+Current source versions are delivery 1.14.3 and its affected
+`openspec-development` plugin 1.14.3; `openspec-next` is 0.9.0 and
+`autonomous-orchestration` is 1.19.0 (core skill 0.29.0). The `delivery-operations`
 bundle and its two skills are 1.0.1. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
@@ -851,7 +851,7 @@ use `--force` to bypass security findings; `--yes` only skips the install questi
 
 Pull requests run credential-free checks. Pushes to main and manual publishing runs build and test before deploying dist/ to GitHub Pages. Deployment packages dot-directories explicitly because the stock upload-pages-artifact action omits them.
 
-The build tests cover metadata, workflow contracts, complete inventories, forbidden paths, symlinks, and deployment packaging. On Linux, `npm test` isolates selected fixture suites in private processes and scratch paths. `npm test -- --serial` runs the complete inventory serially. Release verification must additionally fetch the live index and every advertised file and exercise actual Hermes discovery/installation in an isolated scratch home.
+The build tests cover metadata, workflow contracts, complete inventories, forbidden paths, symlinks, and deployment packaging. On Linux, `npm test` runs selected fixture suites in isolated process shards and schedules historically slow jobs first; each shard has private scratch paths. `npm test -- --serial` runs the complete inventory serially without sharding. Release verification must additionally fetch the live index and every advertised file and exercise actual Hermes discovery/installation in an isolated scratch home.
 
 ## Provenance and license
 

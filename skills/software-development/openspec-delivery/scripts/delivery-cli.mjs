@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages } from "./change-guard.mjs";
+import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
 import { contractChangePaths, resolveDeliveryPolicy, workerContinuationDecision } from "./delivery-policy.mjs";
 import { deliveryDecision, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 import { deliveryStatus, preflight } from "./delivery-status.mjs";
-import { evidenceCommand } from "./evidence-cli.mjs";
-import { readBounded, readJson, scopedPath, separate, sha256, stableJson } from "./evidence-retention.mjs";
+import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
+import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 import { finishPrFixReadiness, finishReadiness } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
@@ -22,6 +22,9 @@ import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, verifyReviewHostHarness } from "./protected-finish.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
+
+export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
+export { verifyChildGatePolicy } from "./evidence-retention.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -132,84 +135,6 @@ function approvalCardCommand(command, input) {
   if (summary.local) verifyShortRoles(summary.local.roles, input.roleBindings);
   return command === "approval-card" ? cardDisplay(input.operator, identity, summary) :
     recordCard(input.operator, identity, summary, workspace.head, freeze.proposal?.revision?.plan);
-}
-
-async function companion(entry, filename) {
-  const selected = scopedPath(entry.verifier);
-  need(path.basename(selected) === filename && digest(entry.verifierSha256) &&
-    sha256(readBounded(selected, 1024 * 1024)) === entry.verifierSha256, "Companion verifier identity mismatch");
-  return import(pathToFileURL(selected).href);
-}
-
-function candidateReviewProof({ result, coverage, proofLevel }, expectation) {
-  return { proofLevel, coverage, reviewedHead: result.identity.candidate, reviewedPlan: result.identity.plan,
-    reviewedPlanDigest: result.identity.planDigest, statusSha256: expectation.statusSha256,
-    reference: result.report.sha256, session: result.runtime.session,
-    zeroWaiver: result.status === "completed" && result.verdict === "no_findings" &&
-      result.nativeVerdict === "Verdict: No findings" && result.findings.length === 0 &&
-      result.coverageLimitations.length === 0 && result.waivers === undefined };
-}
-
-export async function verifyHandover(input, pinnedReviewCommand) {
-  if (input.kind === "review-candidate") {
-    const reviewCommand = pinnedReviewCommand ?? (await companion(input, "review-candidate.mjs")).reviewCommand;
-    const { request, expect, exportDirectory, output } = input;
-    const requestBytes = readBounded(request, 1024 * 1024);
-    need(digest(input.requestFileSha256) && sha256(requestBytes) === input.requestFileSha256,
-      "Reviewer request file identity mismatch");
-    const requestRecord = JSON.parse(utf8.decode(requestBytes));
-    const expectBytes = readBounded(expect, 1024 * 1024);
-    if (input.expectFileSha256 !== undefined) {
-      need(digest(input.expectFileSha256) && sha256(expectBytes) === input.expectFileSha256, "Reviewer expectation file identity mismatch");
-    }
-    const expectation = JSON.parse(utf8.decode(expectBytes));
-    need(requestRecord.mode === "candidate" && expectation.requestSha256 === sha256(`${stableJson(requestRecord)}\n`),
-      "Expected independently retained candidate review request");
-    const verified = await reviewCommand(["--verify", "--request", request, "--expect", expect, "--export", exportDirectory, "--output", output]);
-    need(verified.phase === "complete" && verified.result?.identity?.role === "reviewer" &&
-      stableJson(requestRecord.worker.identity) === stableJson(verified.result.identity) &&
-      verified.result.runtime?.session === requestRecord.session &&
-      verified.sessions?.[expectation.schemaVersion === 2 ? 0 : 1] === requestRecord.session &&
-      (expectation.schemaVersion !== 2 || digest(input.expectFileSha256) &&
-        verified.transport === "direct-cli" && ["whole-file", "receipt-only"].includes(verified.coverage)) &&
-      readBounded(request, 1024 * 1024).equals(requestBytes) && readBounded(expect, 1024 * 1024).equals(expectBytes),
-    "Reviewer request or runtime identity differs from its handover");
-    need(verified.proofLevel === expectation.proofLevel &&
-      (!expectation.proofLevel || verified.proofComplete === true && digest(expectation.statusSha256)),
-    "Sealed review proof differs from its independent expectation");
-    const reviewProof = expectation.proofLevel ? candidateReviewProof(verified, expectation) : undefined;
-    return { ...verified, ...(reviewProof ? { reviewProof } : {}), request: requestRecord.worker, reviewSnapshot: requestRecord.snapshot,
-      reviewPolicyBinding: requestRecord.policy, reviewConfigurationSha256: expectation.configurationSha256,
-      reviewExplicitBinding: expectation.explicit, reviewGenerator: expectation.generator,
-      reviewTransport: verified.transport, reviewCoverage: verified.coverage, reviewRuntime: expectation.runtime,
-      reviewAttachments: requestRecord.attachments,
-      reviewHarnessReferenceSha256: expectation.harness === undefined ? undefined : sha256(stableJson(expectation.harness)),
-      reviewStatusSha256: expectation.statusSha256 };
-  }
-  const { readClosed, readHandoff, requestBytes, validateRequest } = await companion(input, "worker-handoff.mjs");
-  const { expected, runtime } = input;
-  if (input.kind === "active-attempt") {
-    validateRequest(expected.request);
-    const identity = expected.request.identity;
-    const directory = scopedPath(expected.directory);
-    need(expected.request.evidenceRoots.includes(directory) && input.activeFile === path.join(directory, "active.json"),
-      "Active attempt is outside its retained evidence root");
-    const req = await readClosed(path.join(directory, "request.md"), 1024 * 1024, true);
-    need(sha256(req) === expected.requestSha256 && req.equals(requestBytes(expected.request)), "Active request identity mismatch");
-    const bytes = await readClosed(input.activeFile, 1024 * 1024, true);
-    need(sha256(bytes) === input.activeSha256, "Active observation seal mismatch");
-    const active = JSON.parse(utf8.decode(bytes));
-    need(active.schemaVersion === 1 && active.kind === "active-attempt-observation" &&
-      ["working", "waiting"].includes(active.state) &&
-      stableJson(active.identity) === stableJson(identity) && active.requestSha256 === expected.requestSha256 &&
-      active.session === runtime?.session && typeof active.session === "string" && active.session.length > 0 &&
-      active.session !== expected.request.authority.orchestrator &&
-      (identity.role === "implementer" || (runtime.readOnly === true && active.session !== identity.implementerSession &&
-        active.session !== expected.request.authority.authorSession)), "Active observation identity or provenance mismatch");
-    return { request: expected.request, active, deliveryAccepted: false };
-  }
-  need(input.kind === "portable-role", "Unknown handover route");
-  return { ...await readHandoff({ expected, runtime }), request: expected.request };
 }
 
 function nativeGroups(input, evaluation, workspace) {
@@ -641,6 +566,7 @@ async function deliveryEvaluation(input, options) {
     grant: shortFailure ? null : input.shortDecision ? shortAuthority.grant : delegation?.verifiedGrant ?? input.grant };
 }
 
+
 async function evaluateFinishReadiness(input, options) {
   const completion = input.taskCompletion;
   const fix = input.prFixLineage;
@@ -658,12 +584,27 @@ async function evaluateFinishReadiness(input, options) {
   if (!e.candidateRequest) return { e, readiness: null };
   const request = completion ? { ...e.candidateRequest, "gate-run": completion.childGate.file,
     "gate-run-sha256": completion.childGate.sha256 } : e.candidateRequest;
+  let reviewedGateCommands;
   if (completion && e.decision.action === "accept-result") {
     need(e.decision.commits === true, "The accepted local grant did not authorize the task completion commit");
-    const { bootstrapCount: parentBootstrap, commands: parentCommands } = retainedJson(input.gateRun);
-    const { bootstrapCount: childBootstrap, commands: childCommands } = retainedJson(completion.childGate);
-    need(same(parentCommands.slice(parentBootstrap).map(({ argv }) => argv), childCommands.slice(childBootstrap).map(({ argv }) => argv)),
+    const gateArgv = run => run.kind === "exact-gate-bundle" ? run.gates.map(({ argv }) => argv) :
+      run.commands.slice(run.bootstrapCount).map(({ argv }) => argv);
+    const parentArgv = gateArgv(retainedJson(input.gateRun));
+    const childArgv = gateArgv(retainedJson(completion.childGate));
+    if (completion.gateInheritance === "checkbox-child") {
+      // This prospective exception is controlled by the integrated parent, never
+      // by a spec changed in the candidate currently being checked.
+      const policySpec = committedDocument(input.repo, e.context.parent, "openspec/specs/openspec-integration/spec.md");
+      verifyChildGatePolicy({ integratedSpec: policySpec, childArgv });
+      need(parentArgv.length > 0 && !same(parentArgv, childArgv), "Missing distinct approved parent gates");
+      reviewedGateCommands = parentArgv;
+      // finishReadiness independently proves the direct checkbox-only edge and
+      // verifies the child's exact-SHA evidence after the parent result passed.
+    } else {
+      need(completion.gateInheritance === undefined &&
+        same(parentArgv, childArgv),
       "The exact child gates differ from the accepted parent's declared gates");
+    }
   }
   const reviewReference = e.handoff?.result?.report?.sha256;
   const checked = fix ? await finishPrFixReadiness(request, e.decision, fix, verifyHandover,
@@ -674,7 +615,8 @@ async function evaluateFinishReadiness(input, options) {
     branch: e.implementation?.branch, targetRevision: e.context.target, keepWorktree: e.restrictions?.keepWorktree,
     gateReference: checked.prFixLineage?.finalGate ?? (completion && checked.ready ? retainedJson(completion.childGate).wrapperSha256 : e.decision.gateReference),
     reviewReference,
-    ...(checked.taskCompletion ? { reviewedGateReference: e.decision.gateReference, acceptedTaskIds: e.decision.acceptedTaskIds } : {}) } };
+    ...(checked.taskCompletion ? { reviewedGateReference: e.decision.gateReference, acceptedTaskIds: e.decision.acceptedTaskIds,
+      ...(completion.gateInheritance === "checkbox-child" ? { gateInheritance: "checkbox-child", reviewedGateCommands } : {}) } : {}) } };
 }
 
 function decorateStatus(base, input, evaluation, extras = {}) {
@@ -686,7 +628,11 @@ function decorateStatus(base, input, evaluation, extras = {}) {
 }
 
 export async function deliveryCommand(command, input, options) {
+  if (command === "gate-capture") return captureGateBundle(input);
+  if (command === "verify-checkbox-inheritance") return verifyCheckboxInheritance(input);
+  if (command === "finish-preflight") return deliveryCommand("finish-readiness", input, options);
   switch (command) {
+    case "pr-watch": return watchPullRequest(input);
     case "finish":
     case "reserve-finish-trigger":
     case "settle-finish-trigger":

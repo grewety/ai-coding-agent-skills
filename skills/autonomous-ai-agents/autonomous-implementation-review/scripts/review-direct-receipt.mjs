@@ -1,8 +1,17 @@
 import path from "node:path";
-import { admitReceipt, reviewPrompt } from "./review-admission.mjs";
+import { admitReceipt, ReceiptFramingError, reviewPrompt } from "./review-admission.mjs";
 import { directAdapter, invocation } from "./review-direct-adapters.mjs";
 import { digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, scanExport, text, utf8, uuid } from "./review-inputs.mjs";
 import { auditClaudeStream } from "./review-stream.mjs";
+
+// Only errors emitted by the receipt frame parser qualify for a framing retry.
+// Proof, process, binding, JSON and coverage failures must never be retried as
+// framing failures, even when their diagnostic happens to contain that word.
+export { ReceiptFramingError };
+
+export function admitDirectReceipt(request, context, report, index, reference, packet, options) {
+  return admitReceipt(request, context, report, index, reference, packet, options);
+}
 
 export function packetIdentity(prepared, index, session) {
   const packet = prepared.manifest.packets[index];
@@ -302,8 +311,14 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
       "Retained native evidence differs from selected adapter");
   }
   need(proofLevel !== "whole-file-read" || coverage === "whole-file", "Missing structured whole-file proof");
-  const receipt = admitReceipt(request, context, report, index, reference, prepared.manifest.packets[index], {
-    framedOnly: true, strictFrame: Boolean(proofLevel), binding: packetIdentity(prepared, index, launch.session),
-  });
+  let receipt;
+  try {
+    receipt = admitDirectReceipt(request, context, report, index, reference, prepared.manifest.packets[index], {
+      framedOnly: true, strictFrame: Boolean(proofLevel), binding: packetIdentity(prepared, index, launch.session),
+    });
+  } catch (error) {
+    if (error instanceof ReceiptFramingError) error.nativeSession = nativeSession;
+    throw error;
+  }
   return { coverage, nativeSession, report, receipt };
 }

@@ -297,7 +297,20 @@ function inventory(value) {
 }
 
 export function validateReviewRequest(request) {
-  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance"]);
+  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry"]);
+  need(request.reviewProtocol === undefined || request.reviewProtocol === "incremental-v1" && request.policy,
+    "Unsupported or unbound review protocol");
+  if (request.packetRetry !== undefined) {
+    const retry = request.packetRetry;
+    fields(retry, ["priorDirectory", "priorStatusSha256", "priorRequestPath", "priorRequestSha256", "packets"], "packet retry");
+    need(request.reviewProtocol === "incremental-v1" && request.mode === "candidate" &&
+      absolute(retry.priorDirectory) && absolute(retry.priorRequestPath) &&
+      separate(retry.priorDirectory, retry.priorRequestPath) && digest(retry.priorStatusSha256) &&
+      digest(retry.priorRequestSha256) && Array.isArray(retry.packets) && retry.packets.length > 0 &&
+      retry.packets.length <= maxPackets && retry.packets.every((packet, index) =>
+        Number.isSafeInteger(packet) && packet >= 1 && packet <= maxPackets &&
+        (index === 0 || retry.packets[index - 1] < packet)), "Invalid packet retry binding");
+  }
   need(request.schemaVersion === 1 && ["candidate", "approach"].includes(request.mode) && uuid(request.session), "Invalid review request version, mode or session");
   const w = request.worker;
   validateRequest(w);
@@ -328,8 +341,20 @@ export function validateReviewRequest(request) {
     request.limits.diffBytes <= fileLimit, "Invalid diff packet limit");
   const s = request.snapshot;
   if (request.mode === "candidate") {
-    fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix"]);
+    fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix", "localFix"]);
     if (s.archiveEvidence !== undefined) inventory(s.archiveEvidence);
+    if (s.localFix !== undefined) {
+      const fix = s.localFix;
+      fields(fix, ["declaration", "parent", "parentDirectory", "parentStatusSha256", "parentRequestPath", "parentRequestSha256", "parentExport", "parentExportSha256", "impacted"], "local fix scope");
+      need(request.reviewProtocol === "incremental-v1" && !request.packetRetry && !s.prFix && !s.archiveEvidence &&
+        relative(fix.declaration) && Object.hasOwn(request.attachments, fix.declaration) && sha(fix.parent) && fix.parent === s.base &&
+        [fix.parentDirectory, fix.parentRequestPath, fix.parentExport].every(absolute) &&
+        separate(fix.parentDirectory, fix.parentRequestPath) && separate(fix.parentDirectory, fix.parentExport) &&
+        separate(fix.parentRequestPath, fix.parentExport) &&
+        [fix.parentStatusSha256, fix.parentRequestSha256, fix.parentExportSha256].every(digest) &&
+        Array.isArray(fix.impacted) && fix.impacted.length <= 256 && fix.impacted.every(relative) &&
+        equal(fix.impacted, [...new Set(fix.impacted)].sort()), "Invalid local fix scope");
+    }
     if (s.prFix !== undefined) {
       fields(s.prFix, ["declaration", "source", "impacted"], "PR-fix review scope", ["acceptance"]);
       need(request.policy && s.base !== s.plan && !s.archiveEvidence && relative(s.prFix.declaration) &&
@@ -460,6 +485,10 @@ export async function reviewPolicy(request) {
   const size = Number(utf8(git(workspace, "cat-file", "-s", entry.oid)).trim());
   need(Number.isSafeInteger(size) && size <= 4 * 1024 * 1024, "Root policy exceeds planning bounds");
   const rootContract = utf8(git(workspace, "cat-file", "blob", entry.oid));
+  if (request.reviewProtocol === "incremental-v1") {
+    need(rootContract.split("\n").includes("<!-- openspec-review-protocol: incremental-v1 -->"),
+      "Integrated parent has not adopted the incremental review protocol");
+  }
   const policy = readLowTouchPolicy(rootContract);
   const directReviewer = Boolean(policy && directReviewAdopted(rootContract));
   const proofLevel = readReviewProofLevel(rootContract, directReviewer);
@@ -593,6 +622,33 @@ function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
   return [["base/" + task, accepted], ["plan/reviewed-parent-tasks.md", before]];
 }
 
+function localFixInputs(request, oldTree, newTree, entries, diff, files) {
+  const { snapshot: s, worker: w } = request;
+  const fix = s.localFix;
+  const parents = utf8(git(w.identity.workspace, "rev-list", "--parents", "-n", "1", s.target)).trim().split(" ");
+  need(equal(parents, [s.target, fix.parent]), "Local fix is not a direct child of its reviewed parent");
+  const names = [...new Set([...oldTree.keys(), ...newTree.keys()])].filter((name) =>
+    oldTree.get(name)?.oid !== newTree.get(name)?.oid || oldTree.get(name)?.mode !== newTree.get(name)?.mode).sort();
+  need(names.length >= 1 && names.length <= 3 && equal(entries.map(({ after }) => after).sort(), names) &&
+    entries.every(({ status, after }) => status === "M" && oldTree.get(after)?.mode === newTree.get(after)?.mode &&
+      !after.startsWith(planningPrefix(w.identity.change)) && after !== "openspec/config.yaml" &&
+      w.scope.some((scope) => after === scope || after.startsWith(scope + "/"))),
+  "Local fix changed an unapproved path, mode, topology or more than three files");
+  need(fix.impacted.every((name) => !names.includes(name) && !name.startsWith(planningPrefix(w.identity.change))),
+    "Local fix impacted inventory conflicts with the diff");
+  const declaration = parseStrictJson(files.get("context/" + fix.declaration));
+  fields(declaration, ["schemaVersion", "change", "plan", "parent", "head", "files", "edges", "impacted", "postimages", "dispositions"], "local fix declaration");
+  need(declaration.schemaVersion === 1 && declaration.change === w.identity.change && declaration.plan === s.plan &&
+    declaration.parent === fix.parent && declaration.head === s.target && equal(declaration.files, names) &&
+    equal(declaration.edges, [{ revision: s.target, files: names, patch: diff }]) && equal(declaration.impacted, fix.impacted) &&
+    equal(declaration.postimages, Object.fromEntries([...names, ...fix.impacted].map((name) => [name, newTree.get(name)]))) &&
+    Array.isArray(declaration.dispositions) && declaration.dispositions.length >= 1 && declaration.dispositions.length <= 2 &&
+    declaration.dispositions.every((item) => {
+      fields(item, ["finding", "disposition", "evidence"], "local fix disposition");
+      return item.disposition === "fixed" && text(item.evidence);
+    }), "Local fix declaration, postimages or dispositions differ from the packet");
+}
+
 export async function buildExport(request) {
   validateReviewRequest(request);
   const w = request.worker;
@@ -650,11 +706,12 @@ export async function buildExport(request) {
         common.push(remember(name, bytes));
       }
     }
+    if (s.localFix) localFixInputs(request, oldTree, newTree, entries, diff, files);
     for (const entry of entries) for (const name of entry.paths) {
       const file = name.slice(name.indexOf("/") + 1);
       remember(name, blob(workspace, (name.startsWith("base/") ? oldTree : newTree).get(file), file));
     }
-    for (const name of s.prFix?.impacted ?? []) {
+    for (const name of s.prFix?.impacted ?? s.localFix?.impacted ?? []) {
       need(exportable(name, change), "Excluded PR-fix impacted path");
       common.push(remember("target/" + name, blob(workspace, newTree.get(name), name)));
     }
@@ -669,7 +726,7 @@ export async function buildExport(request) {
     }).map((part, index) => ({
       paths: [...new Set([...common, ...part.paths, remember(`diff/packet-${index + 1}.patch`, Buffer.from(part.diff))])].sort(), units: part.units,
     }));
-    if (s.prFix?.acceptance) need(packets.length === 1 && packets[0].units.length > 0,
+    if (s.prFix?.acceptance || s.localFix) need(packets.length === 1 && packets[0].units.length > 0,
       "Complete targeted PR-fix evidence must fit one packet");
   } else {
     const prefix = planningPrefix(change);
@@ -704,6 +761,7 @@ export async function buildExport(request) {
       "File-specific acceptance must name an applicable packet, not global acceptance");
   }
   const manifest = { schemaVersion: 1, mode: request.mode, requestSha256: hash(jsonBytes(request)),
+    ...(request.reviewProtocol ? { reviewProtocol: request.reviewProtocol } : {}),
     files: [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
       .map(([name, bytes]) => ({ name, bytes: bytes.length, sha256: hash(bytes) })), packets };
   for (const packet of packets) {

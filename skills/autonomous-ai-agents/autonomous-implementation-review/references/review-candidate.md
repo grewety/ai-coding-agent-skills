@@ -48,8 +48,9 @@ the argument and input digest, before/after workspace and export checks, exact f
 findings. Whole-file coverage requires independently matched structured Read
 results. Record receipt-only coverage when the selected policy accepts sealed receipts.
 Each final reply ends with one exact five-line receipt frame. Ordinary prose may
-precede it. Use each marker once on its own line and keep verdict lines inside
-the frame, including indented ones. End the reply at the end marker. Read-only planning,
+precede it. Use each marker once on its own line. With `incremental-v1`, a
+`Verdict:` line in the preamble is prose; earlier pinned protocols reject it.
+End the reply at the end marker. Read-only planning,
 candidate and finish acceptance remains subject to the applicable coverage policy.
 
 Use native Git and Python. Linux settlement requires procfs and pidfds. Windows
@@ -61,6 +62,53 @@ On macOS, the unprivileged launcher must prove that `fork` and `posix_spawn`
 are unavailable to the review process. The selected client must complete its
 turn under that limit. Validate the selected installed CLI in an isolated scratch
 profile without inference before seeking live review authority.
+
+## Incremental-v1
+
+The verified integrated root parent must contain the standalone marker
+`<!-- openspec-review-protocol: incremental-v1 -->`; set the request's
+`reviewProtocol` to `incremental-v1`. Earlier sealed attempts retain their
+original protocol and verifier. This selection grants no paid run or retry.
+
+For a candidate packet framing retry, put identical `packetRetry` objects in
+the request and its independent expectation. Supply `priorDirectory`,
+`priorStatusSha256`, `priorRequestPath`, `priorRequestSha256` and sorted unique
+one-based `packets`. Keep the canonical original request and the original
+sealed export: do not prepare a replacement export. The prior attempt must
+have settled every packet; the named packets must have failed only receipt
+framing and every sibling must have clean, complete zero-waiver evidence.
+The new attempt has its own worker identity, independent session and separately
+reserved retry authority. The runner launches only the named packets and
+offline `--verify` replays both the prior attempt and replacement captures.
+Any mismatch, unproved coverage, outstanding finding or non-framing failure
+requires a full independently admitted review.
+
+For a local fix, use `snapshot.localFix` with `declaration`, `parent`,
+`parentDirectory`, `parentStatusSha256`, `parentRequestPath`,
+`parentRequestSha256`, `parentExport`, `parentExportSha256`, and sorted
+`impacted` paths. The declaration attachment has `schemaVersion: 1`, `change`,
+`plan`, `parent`, `head`, sorted changed `files`, `edges` containing the exact
+child revision, file list and ordered Git `patch`, `impacted`, committed
+`postimages`, and `dispositions`. Each disposition carries the exact parent
+`finding`, `disposition: "fixed"`, and nonempty `evidence`. The parent must
+have one or two low-severity findings and no coverage limitations. The child
+must directly modify one to three in-scope files and the declaration, diff
+and postimages must fit one packet. The fresh receipt includes `localFix` with
+the declaration SHA-256 and `determination: "verified"`. Replay checks the
+parent seal and finding dispositions as well as the child packet; the final
+review and exact-child gates still require zero waivers. Any missing proof or
+uncovered change requires full review.
+
+Concurrency defaults to one and the current implementation accepts at most
+three; four and five are refused. For `incremental-v1`, a selection of three
+requires `concurrencyQualification` in the private admission record, with
+`schemaVersion: 1`, `kind: "review-concurrency-qualification"`,
+`verified: true`, a `reference`, exact `configurationSha256`, canonical
+`runtimeSha256`, `packetConcurrency: 3`, `containmentReference`, and
+`rateLimitsReference`. The three references must be distinct. Independently
+qualify containment and rate limits for that host and value, and reserve the
+bounded spend before launch. Lower or legacy settings retain their own pins;
+no integer alone proves qualification.
 
 
 ## Targeted PR fixes and native probes

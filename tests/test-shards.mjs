@@ -15,6 +15,8 @@ const shardCounts = new Map([
   ["openspec-integration.test.mjs", 6],
   ["implementer-runtime.test.mjs", 5],
   ["git-environment.test.mjs", 4],
+  ["review-direct.test.mjs", 8],
+  ["item55-pr-fix-lineage.test.mjs", 3],
 ]);
 
 let nextFixture = 0;
@@ -55,33 +57,39 @@ export function execFixtureSync(executable, args, options) {
 }
 
 function testFiles(filenames, root) {
-  return filenames.flatMap((name) => {
+  const weight = new Map([
+    ["delivery-runtime.test.mjs", 111], ["review-direct.test.mjs", 88],
+    ["item55-pr-fix-lineage.test.mjs", 69], ["operator-workflow.test.mjs", 64],
+    ["protected-finish.test.mjs", 63],
+  ]);
+  const jobs = filenames.flatMap((name) => {
+    const count = shardCounts.get(name) ?? 1;
+    return Array.from({ length: count }, (_, index) => ({ name, count, index, sharded: shardCounts.has(name) }));
+  }).sort((a, b) => (weight.get(b.name) ?? 0) / b.count - (weight.get(a.name) ?? 0) / a.count || a.name.localeCompare(b.name) || a.index - b.index);
+  return jobs.map(({ name, count, index, sharded }, order) => {
     const source = path.join(directory, name);
-    const count = shardCounts.get(name);
-    if (!count) return [source];
-    return Array.from({ length: count }, (_, index) => {
-      const scratch = mkdtempSync(path.join(root, "s"));
-      const home = path.join(scratch, "home");
-      const temporary = path.join(scratch, "tmp");
-      mkdirSync(home, { mode: 0o700 });
-      mkdirSync(temporary, { mode: 0o700 });
-      const env = {
-        PATH: "/usr/bin:/bin", LC_ALL: "C",
-        HOME: home, XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
-        XDG_CACHE_HOME: path.join(home, "cache"), XDG_STATE_HOME: path.join(home, "state"),
-        TMPDIR: temporary, TMP: temporary, TEMP: temporary,
-        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
-      };
-      const wrapper = path.join(scratch, name);
-      writeFileSync(wrapper, [
-        // Preserve the native test reporter's parent/child protocol.
-        `process.env = { ...${JSON.stringify(env)}, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT };`,
-        `globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`,
-        `await import(${JSON.stringify(pathToFileURL(source).href)});`,
-        "",
-      ].join("\n"), { mode: 0o600, flag: "wx" });
-      return wrapper;
-    });
+    const scratch = path.join(root, String(order).padStart(5, "0"));
+    mkdirSync(scratch, { mode: 0o700 });
+    const home = path.join(scratch, "home");
+    const temporary = path.join(scratch, "tmp");
+    mkdirSync(home, { mode: 0o700 });
+    mkdirSync(temporary, { mode: 0o700 });
+    const env = {
+      PATH: "/usr/bin:/bin", LC_ALL: "C",
+      HOME: home, XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
+      XDG_CACHE_HOME: path.join(home, "cache"), XDG_STATE_HOME: path.join(home, "state"),
+      TMPDIR: temporary, TMP: temporary, TEMP: temporary,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    };
+    const wrapper = path.join(scratch, name);
+    writeFileSync(wrapper, [
+      // Preserve the native test reporter's parent/child protocol.
+      ...(sharded ? [`process.env = { ...${JSON.stringify(env)}, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT };`,
+        `globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : []),
+      `await import(${JSON.stringify(pathToFileURL(source).href)});`,
+      "",
+    ].join("\n"), { mode: 0o600, flag: "wx" });
+    return wrapper;
   });
 }
 
@@ -112,6 +120,7 @@ async function main() {
     if (info.uid !== process.getuid() || (info.mode & 0o777) !== 0o700) {
       throw new Error("Fixture shard directory is not owner-private");
     }
+    // Node sorts file paths, so ordinal wrapper paths preserve the job order.
     shardFiles = testFiles(filenames, root);
   } catch (error) {
     if (root) rmSync(root, { recursive: true, force: true });
