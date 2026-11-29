@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "change": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/99",
+  "mode": "goal-first",
+  "base": "4267850126346d60d87bdd7aa5cd54352d891332",
+  "head": "556f7aa3f4b5ea51f1f0203928f6c61f7e66ae65",
+  "plan": "5ea87131199ff4e49fc7f2969c5984e4caf60682",
+  "planDigest": "7b77daee75bcf5305bfebf06b2e5f7b24f8defeb7a07d1f92260c0569d39cdd6",
+  "integrated": "1dea0231056c1a7b2262f59178ad3a4a1f48376f",
+  "verified": "1dea0231056c1a7b2262f59178ad3a4a1f48376f",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/100",
+  "review": {
+    "schemaVersion": 1,
+    "change": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx",
+    "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/99",
+    "head": "556f7aa3f4b5ea51f1f0203928f6c61f7e66ae65",
+    "planDigest": "7b77daee75bcf5305bfebf06b2e5f7b24f8defeb7a07d1f92260c0569d39cdd6",
+    "verdict": "pass",
+    "findings": [],
+    "reviewer": "467903d8-e454-437b-bc4e-eb0f5e8089f9",
+    "reference": "0091341e9989e890215a6200154bb4e895aa2521d5c75d03b89e6275325aa52d",
+    "coverage": "receipt-only",
+    "gates": [
+      {
+        "command": "npm test",
+        "commit": "556f7aa3f4b5ea51f1f0203928f6c61f7e66ae65",
+        "exitCode": 0,
+        "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/pr-fix-exact-npm-rerun.log",
+        "sha256": "2970f4966a63a931698aa64e81eac9714ae2f4f4753af0fd038f8f070c7e8d08"
+      },
+      {
+        "command": "npm run build",
+        "commit": "556f7aa3f4b5ea51f1f0203928f6c61f7e66ae65",
+        "exitCode": 0,
+        "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/pr-fix-exact-build.log",
+        "sha256": "e119f91c69811df174adf5326f25e2d3ceba0d59950c59a3856044c6afe4bb47"
+      },
+      {
+        "command": "openspec validate --all --strict",
+        "commit": "556f7aa3f4b5ea51f1f0203928f6c61f7e66ae65",
+        "exitCode": 0,
+        "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/pr-fix-exact-openspec-rerun.log",
+        "sha256": "7797b4fd7c16bce98b2123d7b526d08352ff9f6aad1c0631da630a91711baf20"
+      },
+      {
+        "command": "npm run validate:openspec -- --require-issue",
+        "commit": "556f7aa3f4b5ea51f1f0203928f6c61f7e66ae65",
+        "exitCode": 0,
+        "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/pr-fix-exact-metadata-rerun.log",
+        "sha256": "fa5a6cd078b05213f16589ebfcedf3afc3633f85cd19f4cc52275c94999fa67a"
+      },
+      {
+        "command": "python3 -B tests/security_scan_test.py",
+        "commit": "556f7aa3f4b5ea51f1f0203928f6c61f7e66ae65",
+        "exitCode": 0,
+        "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/pr-fix-exact-security-rerun.log",
+        "sha256": "6f01bbdaa0cabcd3c5931e8a6815335a73a4ee1fc88702e5db06e66cb8ca92bc"
+      }
+    ],
+    "report": {
+      "record": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/full-candidate-review/output/report.md",
+      "sha256": "0091341e9989e890215a6200154bb4e895aa2521d5c75d03b89e6275325aa52d"
+    },
+    "statusSha256": "613e2886f0268f5795d41a57798ee78347dd0d7d946ee10174f8ad348d0cf32f",
+    "coverageLimitations": [],
+    "sessions": [
+      "467903d8-e454-437b-bc4e-eb0f5e8089f9",
+      "18f170ad-a7e8-4fba-97e0-701f4cafe3fb",
+      "260b8532-76d2-460c-bc56-abd758586c3d"
+    ]
+  },
+  "gates": [
+    {
+      "command": "npm test",
+      "commit": "1dea0231056c1a7b2262f59178ad3a4a1f48376f",
+      "exitCode": 0,
+      "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/integrated-test.log",
+      "sha256": "29fcb521b56adfb2a9a4f1681da0b2684b9a83f7cc9431a28e1d3a3a59651278"
+    },
+    {
+      "command": "npm run build",
+      "commit": "1dea0231056c1a7b2262f59178ad3a4a1f48376f",
+      "exitCode": 0,
+      "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/integrated-build.log",
+      "sha256": "2e31507eeca216d988e23211c2dd6efc1b0ca7df6e4ac87094462192627519e7"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "commit": "1dea0231056c1a7b2262f59178ad3a4a1f48376f",
+      "exitCode": 0,
+      "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/integrated-openspec.log",
+      "sha256": "7797b4fd7c16bce98b2123d7b526d08352ff9f6aad1c0631da630a91711baf20"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "commit": "1dea0231056c1a7b2262f59178ad3a4a1f48376f",
+      "exitCode": 0,
+      "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/integrated-metadata.log",
+      "sha256": "fa5a6cd078b05213f16589ebfcedf3afc3633f85cd19f4cc52275c94999fa67a"
+    },
+    {
+      "command": "python3 -B tests/security_scan_test.py",
+      "commit": "1dea0231056c1a7b2262f59178ad3a4a1f48376f",
+      "exitCode": 0,
+      "evidence": "approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx/integrated-security-controls.log",
+      "sha256": "e1ec4b870c054b8ba3ccfb26f57aea318c9ec2f6f367384c25b7ddc20c57df7c"
+    }
+  ],
+  "mergedAt": "2026-11-29T05:43:42Z",
+  "bootstrapDisposition": "The operator authorized the Aikido correction outside the frozen Goal Contract and approved bootstrap closure. The receipt guard reported Goal Contract scope drift and the protected-finish proof custody was not retained; this receipt does not claim that guard passed.",
+  "pendingAtReceipt": [
+    "Closure gates and independent factual review",
+    "Protected closure merge and archive acceptance",
+    "Issue closure",
+    "GitHub Pages parity and local skill sync"
+  ]
+}
