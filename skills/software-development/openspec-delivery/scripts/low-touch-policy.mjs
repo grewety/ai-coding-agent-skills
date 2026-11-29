@@ -1,6 +1,6 @@
 // This contract is also shipped with the independently installable reviewer.
 export const reviewPhases = Object.freeze(["planning", "execution", "finish"]);
-export const reviewDefaults = Object.freeze({ maxReviews: 10, maxTotalUsd: 25 });
+export const reviewDefaults = Object.freeze({ maxReviews: 10, maxAutoRecoveries: 3, maxTotalUsd: 25 });
 const need = (ok, reason) => { if (!ok) throw new Error(reason); };
 const object = (value) => value && Object.getPrototypeOf(value) === Object.prototype;
 const keys = (value, allowed) => object(value) && Object.keys(value).every((key) => allowed.includes(key));
@@ -103,28 +103,32 @@ export function readLowTouchPolicy(source) {
   const match = /^<!-- openspec-low-touch: (\{.*\}) -->$/.exec(markers[0]);
   need(markers.length === 1 && match, "Ambiguous or invalid low-touch policy marker");
   const value = policyJson(match[1]);
-  need(keys(value, ["mode", "phases", "maxReviews", "maxTotalUsd", "standingTriggers"]), "Invalid low-touch policy");
+  need(keys(value, ["mode", "phases", "maxReviews", "maxAutoRecoveries", "maxTotalUsd", "standingTriggers"]), "Invalid low-touch policy");
   const { mode = "auto-approved", phases = reviewPhases, maxReviews = reviewDefaults.maxReviews,
-    maxTotalUsd = reviewDefaults.maxTotalUsd, standingTriggers = [] } = value;
+    maxAutoRecoveries = reviewDefaults.maxAutoRecoveries, maxTotalUsd = reviewDefaults.maxTotalUsd, standingTriggers = [] } = value;
   need(["auto-approved", "explicit"].includes(mode) && Array.isArray(phases) && phases.length > 0 &&
     phases.every((phase) => reviewPhases.includes(phase)) && new Set(phases).size === phases.length &&
-    Number.isSafeInteger(maxReviews) && maxReviews > 0, "Invalid integrated review mode, phases or count ceiling");
+    Number.isSafeInteger(maxReviews) && maxReviews > 0 && Number.isSafeInteger(maxAutoRecoveries) && maxAutoRecoveries > 0,
+  "Invalid integrated review mode, phases or count ceiling");
   usdMicros(maxTotalUsd);
   need(Array.isArray(standingTriggers) && standingTriggers.length <= 64 && standingTriggers.every(zeroTrigger) &&
     new Set(standingTriggers.map(({ id, repository, event, target }) => JSON.stringify([id, repository, event, target]))).size === standingTriggers.length,
   "Invalid or duplicate standing trigger");
-  return { mode, phases, maxReviews, maxTotalUsd, standingTriggers };
+  return { mode, phases, maxReviews, maxAutoRecoveries, maxTotalUsd, standingTriggers };
 }
 
 export function reviewAuthority(policy, { mode, phase, caps = {} }) {
   need(mode === undefined || mode === "explicit", "Only an explicit per-run override is supported");
   need(!policy || policy.phases.includes(phase), "Review phase is outside the integrated phase allowlist");
   if (!policy || policy.mode === "explicit" || mode === "explicit") return { mode: "explicit" };
-  need(keys(caps, ["maxReviews", "maxTotalUsd"]), "Automatic review caps are unverified");
+  need(keys(caps, ["maxReviews", "maxAutoRecoveries", "maxTotalUsd"]), "Automatic review caps are unverified");
   const { maxReviews = Math.min(reviewDefaults.maxReviews, policy.maxReviews),
+    maxAutoRecoveries = policy.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries,
     maxTotalUsd = Math.min(reviewDefaults.maxTotalUsd, policy.maxTotalUsd) } = caps;
   const limitMicros = usdMicros(maxTotalUsd);
   need(Number.isSafeInteger(maxReviews) && maxReviews > 0 && maxReviews <= policy.maxReviews &&
+    Number.isSafeInteger(maxAutoRecoveries) && maxAutoRecoveries > 0 &&
+    maxAutoRecoveries <= (policy.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries) &&
     limitMicros <= usdMicros(policy.maxTotalUsd), "Automatic review caps exceed the integrated ceilings");
-  return { mode: "auto-approved", maxReviews, maxTotalUsd, limitMicros };
+  return { mode: "auto-approved", maxReviews, maxAutoRecoveries, maxTotalUsd, limitMicros };
 }

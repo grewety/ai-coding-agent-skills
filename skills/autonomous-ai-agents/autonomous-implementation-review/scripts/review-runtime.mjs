@@ -6,7 +6,7 @@ import { installedReviewer, invocation, reviewerAuthHome, reviewerAuthVariable, 
 import { classifyNativeOutputError, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
 import { observeWorktree } from "./review-direct-worktree.mjs";
-import { checkExport, equal, fileLimit, hash, jsonBytes, need, separate } from "./review-inputs.mjs";
+import { checkExport, equal, fileLimit, hash, jsonBytes, need, parseStrictJson, separate } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import { inspectPinnedFile, privatePath } from "./agent-configuration.mjs";
 import { reportedVersion } from "./runtime-version.mjs";
@@ -18,6 +18,33 @@ const directDiagnostic = (proc) => {
   if (/\b40[13]\b|unauthenticated|authentication (?:required|failed)/i.test(message)) return "upstream-auth-failed";
   return proc.outcome === "exit" ? "client-failed" : proc.outcome;
 };
+
+// Read private cost evidence before receipt projection can reject the stream.
+export function extractCostTelemetry(stdout, format, maxBudgetUsd, session) {
+  if (format !== "claude-read") return { state: "absent" };
+  let lines;
+  try { lines = new TextDecoder("utf-8", { fatal: true }).decode(stdout).trimEnd().split(/\r?\n/); }
+  catch { return { state: "absent" }; }
+  let result;
+  for (const line of lines) {
+    let event;
+    try { event = parseStrictJson(Buffer.from(line)); }
+    catch { if (line.includes('"total_cost_usd"')) return { state: "malformed" }; else continue; }
+    if (event?.type !== "result") continue;
+    if (result) return { state: "malformed" };
+    result = { event, line };
+  }
+  if (!result || !Object.hasOwn(result.event, "total_cost_usd")) return { state: "absent" };
+  const { event, line } = result;
+  const match = /"total_cost_usd"\s*:\s*([^,}\s]+)/.exec(line);
+  const value = event.total_cost_usd;
+  if (event.session_id !== session || !match || !/^\d+(?:\.\d{1,6})?$/.test(match[1]) ||
+      typeof value !== "number" || !Number.isFinite(value) || Number(match[1]) !== value ||
+      value < 0 || value > maxBudgetUsd) return { state: "malformed" };
+  const [whole, fraction = ""] = match[1].split(".");
+  const usdMicros = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, "0"));
+  return Number.isSafeInteger(usdMicros) ? { state: "present", usdMicros } : { state: "malformed" };
+}
 
 async function rejectAmbientConfiguration(client, scratch, { SystemRoot }) {
   const names = {
@@ -156,6 +183,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
     before: null, after: null, exportBefore: false, exportAfter: false, copyBefore: false, copyAfter: false,
     process: { ...unavailableProcess, outcome: "not-started", quiescent: true }, diagnostic: null };
   let stdout = Buffer.alloc(0);
+  let costTelemetry = { state: "absent" };
   let settlementUncertain = false;
   try {
     const supportFiles = new Map();
@@ -209,6 +237,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       } else {
         launch.timeoutMs = remaining;
         const proc = await superviseReview(python, command, { cwd, timeoutMs: remaining, signal, noFork });
+        costTelemetry = extractCostTelemetry(proc.stdout, command.format, config.maxBudgetUsd, session);
         settlementUncertain = !proc.quiescent;
         const { code, quiescent, signal: processSignal, outcome } = proc;
         launch.process = { code, quiescent, signal: processSignal, outcome };
@@ -251,7 +280,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         stdout = Buffer.alloc(0);
       }
     }
-    return { launch, stdout };
+    return { launch, stdout, costTelemetry };
   } finally {
     if (!settlementUncertain) await rm(scratch, { recursive: true, force: true, maxRetries: 2 });
   }

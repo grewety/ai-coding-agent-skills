@@ -674,6 +674,7 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
   const clock = reviewClock({ ...config, runTimeoutMs: Math.min(config.runTimeoutMs ?? defaultLimit, heldLimit) },
     count, { signal: cancellation.signal });
   const launches = [];
+  const costTelemetry = [];
   const packetRequest = retry?.prior ?? request;
   const context = receiptContext(packetRequest, prepared);
   let baseline;
@@ -689,6 +690,7 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
         signal: AbortSignal.any([cancellation.signal, stop]) });
       if (!observation) return false;
       const { launch } = observation;
+      costTelemetry[ordinal] = observation.costTelemetry;
       let { stdout } = observation;
       baseline ??= launch.before;
       if (launch.diagnostic === null && !equal(baseline, launch.before)) {
@@ -717,7 +719,7 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
     const verified = await verifyDirect(directory, request, { ...expect, statusSha256 }, prepared, false, retry, localParent);
     return { phase: verified.phase, transport: verified.transport, coverage: verified.coverage, ...replay.proof, statusSha256,
       ...(verified.rejection ? { rejection: verified.rejection } : {}),
-      settled: launches.every(({ process }) => process.quiescent === true), deliveryAccepted: false };
+      settled: launches.every(({ process }) => process.quiescent === true), costTelemetry, deliveryAccepted: false };
   } finally {
     for (const name of signalNames) process.off(name, cancel);
   }

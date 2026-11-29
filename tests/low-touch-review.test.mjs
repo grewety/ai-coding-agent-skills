@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { readFile, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
-import { checkReviewSpend, claimReviewRun, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { checkReviewSpend, claimReviewRun, reviewSpendScope, settleReviewRun, withDirectReviewSettlement } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { extractCostTelemetry } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { checkPacketTurns, reviewClock } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
@@ -22,9 +23,9 @@ const grant = (kind, reference, binding) => ({ kind, reference, ...binding, veri
 test("verified policy defaults, phase ceilings and explicit override stay bounded", async () => {
   const phases = ["planning", "execution", "finish"];
   const policy = optIn({});
-  assert.deepEqual(policy, { mode: "auto-approved", maxReviews: 10, maxTotalUsd: 25, phases, standingTriggers: [] });
+  assert.deepEqual(policy, { mode: "auto-approved", maxReviews: 10, maxAutoRecoveries: 3, maxTotalUsd: 25, phases, standingTriggers: [] });
   for (const phase of phases) assert.deepEqual(reviewAuthority(policy, { phase }),
-    { mode: "auto-approved", maxReviews: 10, maxTotalUsd: 25, limitMicros: 25_000_000 });
+    { mode: "auto-approved", maxReviews: 10, maxAutoRecoveries: 3, maxTotalUsd: 25, limitMicros: 25_000_000 });
   assert.deepEqual(reviewAuthority(policy, { phase: "execution", mode: "explicit" }), { mode: "explicit" });
   assert.equal(reviewAuthority(null, { phase: "execution" }).mode, "explicit");
   assert.equal(reviewAuthority(optIn({ mode: "explicit" }), { phase: "execution" }).mode, "explicit");
@@ -41,6 +42,8 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
   assert.equal(reviewAuthority(optIn({ maxReviews: 20, maxTotalUsd: 50 }), { phase: "execution" }).maxReviews, 10);
   assert.throws(() => readLowTouchPolicy('<!-- openspec-low-touch: {"mode":"explicit","mode":"auto-approved"} -->'), /Duplicate/);
   assert.throws(() => optIn({ maxReviews: 0 }), /ceiling/);
+  assert.throws(() => optIn({ maxAutoRecoveries: 0 }), /ceiling/);
+  assert.throws(() => reviewAuthority(policy, { phase: "execution", caps: { maxAutoRecoveries: 4 } }), /ceiling/);
   assert.equal(readLowTouchPolicy("```md\n<!-- openspec-low-touch: {} -->\n```"), null);
   for (const file of ["planning-inventory.mjs", "low-touch-policy.mjs", "harness-result.mjs"]) {
     const delivery = new URL(`../skills/software-development/openspec-delivery/scripts/${file}`, import.meta.url);
@@ -89,6 +92,71 @@ test("review cost includes all packets and probe, and a durable per-change claim
     assert.equal(reviewSpendScope(input, { configurationSha256: digest },
       { manifest: { packets: Array(packets).fill({}) } }, { maxBudgetUsd: 2.50 }, { phase: "execution" }).upperUsdMicros, fullCost);
   }
+});
+
+test("native cost telemetry is extracted independently of receipt validity", () => {
+  const read = (value) => extractCostTelemetry(Buffer.from(value), "claude-read", 2.5, "session");
+  const event = (cost) => `{"type":"result","session_id":"session","total_cost_usd":${cost},"result":"bad receipt"}\n`;
+  assert.deepEqual(read(event("0")), { state: "present", usdMicros: 0 });
+  assert.deepEqual(read(event("2.123456")), { state: "present", usdMicros: 2_123_456 });
+  assert.deepEqual(read('{"type":"result","session_id":"session"}\n'), { state: "absent" });
+  assert.deepEqual(extractCostTelemetry(Buffer.from("anything"), "text", 2.5, "session"), { state: "absent" });
+  for (const bad of ["-1", "2.500001", "1.0000001", "1e0", '"1"', "null", "NaN"]) {
+    assert.deepEqual(read(event(bad)), { state: "malformed" }, bad);
+  }
+  assert.deepEqual(read(event("1") + event("1")), { state: "malformed" });
+});
+
+test("settlement releases only verified cost and is immutable and idempotent", async (t) => {
+  const root = await mkdtemp("/tmp/review-settlement-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policy = reviewAuthority(optIn({ maxReviews: 5, maxTotalUsd: 3 }), { phase: "execution" });
+  const first = { root, excluded: [], policy, scope: scope("settled", "execution", 2_000_000) };
+  const result = { settled: true, statusSha256: digest, costTelemetry: [{ state: "present", usdMicros: 0 }, { state: "present", usdMicros: 500_000 }] };
+  await withDirectReviewSettlement(first, async () => result);
+  const settled = await settleReviewRun(first, result);
+  assert.equal(settled.settledUsdMicros, 500_000);
+  assert.equal(settled.telemetry, "reported");
+  await assert.rejects(settleReviewRun(first, { ...result, statusSha256: "b".repeat(64) }), /Conflicting/);
+  await assert.rejects(settleReviewRun(first, { ...result, costTelemetry: [{ state: "malformed" }] }), /Malformed/);
+  await assert.rejects(settleReviewRun(first, { ...result, costTelemetry: [{ state: "present", usdMicros: 1_000_001 }] }), /Malformed/);
+  const second = { ...first, scope: scope("absent", "execution", 2_000_000, "c".repeat(40)) };
+  await withDirectReviewSettlement(second, async () => ({ ...result, costTelemetry: [{ state: "absent" }] }));
+  await assert.rejects(claimReviewRun({ ...first, scope: scope("over", "execution", 500_001, "d".repeat(40)) }), /cost cap/);
+  const third = { ...first, scope: scope("malformed", "execution", 500_000, "d".repeat(40)) };
+  await assert.rejects(withDirectReviewSettlement(third, async () => ({ ...result, costTelemetry: [{ state: "malformed" }] })), /Malformed/);
+  await assert.rejects(claimReviewRun({ ...first, scope: scope("still-held", "execution", 1, "e".repeat(40)) }), /cost cap/);
+});
+
+test("automatic recoveries use a separate bounded count and retain spend limits", async (t) => {
+  const root = await mkdtemp("/tmp/review-recovery-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policy = reviewAuthority(optIn({ maxReviews: 1, maxAutoRecoveries: 1, maxTotalUsd: 3 }), { phase: "execution" });
+  const first = { root, excluded: [], policy, scope: scope("primary", "execution", 1_000_000) };
+  await withDirectReviewSettlement(first, async () => ({ settled: true, statusSha256: digest, costTelemetry: [] }));
+  const recovery = { kind: "framing-retry", priorAttempt: "primary", diagnostic: "invalid-receipt", statusSha256: digest, verified: true };
+  const next = { ...first, scope: scope("recovery", "execution", 1_000_000), recovery };
+  await assert.rejects(claimReviewRun({ ...next, recovery: { ...recovery, statusSha256: "b".repeat(64) } }), /Invalid automatic/);
+  await assert.rejects(claimReviewRun({ ...next, recovery: { ...recovery, diagnostic: "integrity-failed" } }), /Invalid automatic/);
+  const marker = path.join(root, ".direct-review-" + hash(jsonBytes(first.scope.change)));
+  await mkdir(marker);
+  await assert.rejects(claimReviewRun(next), /process settlement/);
+  await rm(marker, { recursive: true });
+  await claimReviewRun(next);
+  await assert.rejects(claimReviewRun({ ...next, scope: scope("another", "execution", 1_000_000) }), /count or cost/);
+});
+
+test("approach baseline reset requires a cleared correction and unchanged target", async (t) => {
+  const root = await mkdtemp("/tmp/review-reset-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policy = reviewAuthority(optIn({ maxReviews: 1 }), { phase: "planning" });
+  const primary = { root, excluded: [], policy, scope: { ...scope("initial", "planning"), purpose: "approach" } };
+  await withDirectReviewSettlement(primary, async () => ({ settled: true, statusSha256: digest, costTelemetry: [] }));
+  const recovery = { kind: "cycle1-baseline-reset", priorAttempt: "initial", diagnostic: "baseline-reset", statusSha256: digest, verified: true };
+  const next = { ...primary, scope: { ...primary.scope, attempt: "reset" }, recovery };
+  await assert.rejects(claimReviewRun(next), /Invalid automatic/);
+  await assert.rejects(claimReviewRun({ ...next, correctionCleared: true, scope: { ...next.scope, target: "c".repeat(40) } }), /Invalid automatic/);
+  await claimReviewRun({ ...next, correctionCleared: true });
 });
 
 async function extensionFixture(t) {
