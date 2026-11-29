@@ -343,6 +343,14 @@ async function verifyGovernedReview({ policy, identity, records, readback, hando
   return proof;
 }
 
+function approvedParentGates(completion, childCommands, grant) {
+  const commands = completion.reviewedGateCommands;
+  need(Array.isArray(commands) && commands.length > 0 &&
+    commands.every(argv => Array.isArray(argv) && argv.length > 0 && argv.every(text)) &&
+    !same(commands, childCommands) && same(commands, grant.integratedGates), "Approved parent gate inventory mismatch");
+  return commands;
+}
+
 async function verifyGovernedImplementation(state, policy, anchor, implementationGate, fix, verifyHandover) {
   const { identity, records } = state;
   if (!policy.proofLevel) return undefined;
@@ -357,12 +365,13 @@ async function verifyGovernedImplementation(state, policy, anchor, implementatio
   }
   const completion = anchor.taskCompletion;
   if (completion?.gateInheritance === "checkbox-child") {
+    approvedParentGates(completion, implementationGate.gateCommands, state.grant);
     verifyChildGatePolicy({ integratedSpec: committedDocument(identity.repo, identity.policyRevision, "openspec/specs/openspec-integration/spec.md"),
       childArgv: implementationGate.gateCommands });
   } else need(completion?.gateInheritance === undefined, "Unknown task gate inheritance");
   const head = completion?.reviewedParent ?? identity.candidate;
   const gate = completion ? gatePass(completion.reviewedGate, records, identity, head,
-    completion.gateInheritance === "checkbox-child" ? undefined : implementationGate.gateCommands) : implementationGate;
+    completion.gateInheritance === "checkbox-child" ? completion.reviewedGateCommands : implementationGate.gateCommands) : implementationGate;
   need(gate.passed && (!completion || completion.reviewedGateReference === gate.reference),
     "Actual reviewed SHA lacks its exact original gates");
   return verifyGovernedReview({ policy, identity, records, readback, head, base: identity.plan, gate,
@@ -545,11 +554,12 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
     const proof = proveTaskCompletion(request, completion.reviewedParent, completion.acceptedTaskIds);
     need(same(proof.taskIds, completion.taskIds), "Task-completion IDs differ from Git");
     if (completion.gateInheritance === "checkbox-child") {
+      approvedParentGates(completion, implementationGate.gateCommands, grant);
       verifyChildGatePolicy({ integratedSpec: committedDocument(repo, identity.policyRevision, "openspec/specs/openspec-integration/spec.md"),
         childArgv: implementationGate.gateCommands });
     } else need(completion.gateInheritance === undefined, "Unknown task gate inheritance");
     const parentGate = gatePass(completion.reviewedGate, records, identity, proof.reviewedParent,
-      completion.gateInheritance === "checkbox-child" ? undefined : implementationGate.gateCommands);
+      completion.gateInheritance === "checkbox-child" ? completion.reviewedGateCommands : implementationGate.gateCommands);
     const parent = await verifyHandover(completion.handover);
     const reviewed = parent.result;
     need((!policy.directReviewer || reviewProofMatches(policy, { transport: parent.reviewTransport, coverage: parent.reviewCoverage,
@@ -588,7 +598,8 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
       (!policy.proofLevel || same(readiness.reviewProof, reviewProof)) &&
       (!readiness.keepWorktree || checkpoint.keepWorktree) &&
       (completion ? readiness.reviewedGateReference === completion.reviewedGateReference &&
-        (readiness.gateInheritance ?? null) === (completion.gateInheritance ?? null) && readiness.taskCompletion && same(readiness.taskCompletion, {
+        (readiness.gateInheritance ?? null) === (completion.gateInheritance ?? null) &&
+        (completion.gateInheritance !== "checkbox-child" || same(readiness.reviewedGateCommands, completion.reviewedGateCommands)) && readiness.taskCompletion && same(readiness.taskCompletion, {
         reviewedParent: completion.reviewedParent, acceptanceChild: completion.acceptanceChild, taskIds: completion.taskIds,
       }) : !readiness.taskCompletion),
       "Exact candidate finish readiness is required before publication");

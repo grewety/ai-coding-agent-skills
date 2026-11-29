@@ -584,6 +584,7 @@ async function evaluateFinishReadiness(input, options) {
   if (!e.candidateRequest) return { e, readiness: null };
   const request = completion ? { ...e.candidateRequest, "gate-run": completion.childGate.file,
     "gate-run-sha256": completion.childGate.sha256 } : e.candidateRequest;
+  let reviewedGateCommands;
   if (completion && e.decision.action === "accept-result") {
     need(e.decision.commits === true, "The accepted local grant did not authorize the task completion commit");
     const gateArgv = run => run.kind === "exact-gate-bundle" ? run.gates.map(({ argv }) => argv) :
@@ -595,6 +596,8 @@ async function evaluateFinishReadiness(input, options) {
       // by a spec changed in the candidate currently being checked.
       const policySpec = committedDocument(input.repo, e.context.parent, "openspec/specs/openspec-integration/spec.md");
       verifyChildGatePolicy({ integratedSpec: policySpec, childArgv });
+      need(parentArgv.length > 0 && !same(parentArgv, childArgv), "Missing distinct approved parent gates");
+      reviewedGateCommands = parentArgv;
       // finishReadiness independently proves the direct checkbox-only edge and
       // verifies the child's exact-SHA evidence after the parent result passed.
     } else {
@@ -613,7 +616,7 @@ async function evaluateFinishReadiness(input, options) {
     gateReference: checked.prFixLineage?.finalGate ?? (completion && checked.ready ? retainedJson(completion.childGate).wrapperSha256 : e.decision.gateReference),
     reviewReference,
     ...(checked.taskCompletion ? { reviewedGateReference: e.decision.gateReference, acceptedTaskIds: e.decision.acceptedTaskIds,
-      ...(completion.gateInheritance === "checkbox-child" ? { gateInheritance: "checkbox-child" } : {}) } : {}) } };
+      ...(completion.gateInheritance === "checkbox-child" ? { gateInheritance: "checkbox-child", reviewedGateCommands } : {}) } : {}) } };
 }
 
 function decorateStatus(base, input, evaluation, extras = {}) {

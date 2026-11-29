@@ -180,7 +180,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
       verified("review-1", { session: "implementation-reviewer", head }),
     ...(lineage ? { prFixLineage: lineage.ref, gateAuthority: lineage.gateAuthority } :
       opened ? taskChild ? { taskCompletion: { reviewedParent, acceptanceChild: head, taskIds: ["1.1"],
-      acceptedTaskIds: ["1.1"], ...(reduced ? { gateInheritance: "checkbox-child" } : {}), reviewedGate: parentGate.ref, reviewedGateReference: parentGate.wrapperSha256,
+      acceptedTaskIds: ["1.1"], ...(reduced ? { gateInheritance: "checkbox-child", reviewedGateCommands: [["npm", "test"]] } : {}), reviewedGate: parentGate.ref, reviewedGateReference: parentGate.wrapperSha256,
       handover: opened.handover } } : { implementationHandover: opened.handover } : {}),
     ...(hostConfiguration ? { hostConfigurationSha256: hostConfiguration.sha256 } : {}),
     implementationGate: implementationGate.ref, implementationGateSha256: implementationGate.wrapperSha256 }));
@@ -589,6 +589,20 @@ test("protected finish replays a prospective reduced checkbox child against its 
   const ready = await protectedFinish(f.request({ remote: { implementation, integrated, closure } }), undefined, f.now, f.verifyHandover);
   assert.equal(ready.action, "prepare-closure");
   assert.equal(ready.reviewProof.reviewedHead, f.reviewedParent);
+});
+
+test("resumed checkbox-child finish rejects a mismatched reviewed parent gate inventory", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", true, false, true);
+  const implementation = f.pr(1, f.head, "OPEN");
+  const input = f.request({ remote: { implementation } });
+  const checkpoint = JSON.parse(readFileSync(input.finishCheckpoint.file));
+  const anchor = JSON.parse(readFileSync(checkpoint.anchor.file));
+  const wrong = f.gate(f.reviewedParent, "wrong-parent-gate", 0, [["npm", "run", "build"]]);
+  anchor.taskCompletion.reviewedGate = wrong.ref;
+  anchor.taskCompletion.reviewedGateReference = wrong.wrapperSha256;
+  checkpoint.anchor = f.save("wrong-anchor", anchor);
+  input.finishCheckpoint = f.save("wrong-checkpoint", checkpoint);
+  await assert.rejects(protectedFinish(input, undefined, f.now, f.verifyHandover), /gate|command/i);
 });
 
 test("protected finish preserves explicit review proof through exact head, task child and committed archive replay", async (t) => {
