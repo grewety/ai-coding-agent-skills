@@ -89,9 +89,9 @@ claim shared across that change's configured phases. A run can select
 framing and transport retries, and an unchanged Cycle-1 approach reset,
 consume the separate automatic recovery allowance; other retries require a
 fresh distinct grant. Every attempt still reserves its worst-case cost before
-launch. A settled run records each launched packet's reported cost or its full
-packet hold when cost is absent; unlaunched packets are not charged. Missing
-run-level telemetry retains the full reservation; malformed telemetry fails
+launch. When any cost is reported, a settled run records each launched packet's
+reported cost or its full packet hold when absent; unlaunched packets are not
+charged. No reported cost retains the full reservation; malformed telemetry fails
 closed without a lower settlement.
 During automatic candidate execution, an
 operator-signed grant can raise lower caps under the original plan parent's

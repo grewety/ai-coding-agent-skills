@@ -95,10 +95,10 @@ If automatic candidate execution reaches a lower review cap, a signed
 extension can raise that cap within the original integrated limits and
 existing ledger. Follow the [signed extension procedure](openspec-review-configuration.md#signed-execution-cap-extension).
 
-The ledger reserves worst-case cost before launch. Settlement charges reported
-cost for launched packets and each launched packet's full hold when its cost
-is absent; a settled halted run does not charge unlaunched packets. Missing
-run-level telemetry retains the full hold, and malformed data stops without
+The ledger reserves worst-case cost before launch. When any cost is reported,
+settlement charges launched packets' reported costs or full packet holds when
+absent; a settled halted run does not charge unlaunched packets. No reported
+cost retains the full hold, and malformed data stops without
 releasing it. Eligible verified framing or
 transport retries and unchanged Cycle-1 approach resets consume the separate
 automatic recovery allowance. Other retries retain their distinct-grant rule.
