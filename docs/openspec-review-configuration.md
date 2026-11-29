@@ -94,8 +94,9 @@ packet feasibility. Claude reserves ten of 128 native turns. The standalone
 reservation before the first provider contact. Direct-CLI reserves the
 supportable per-session `maxBudgetUsd` multiplied by the packet count.
 With an independently supported USD 2.50 bound, six sessions reserve USD 15.00.
-Completed runs with valid per-packet telemetry settle append-only to reported
-cost; missing telemetry retains the full reservation and malformed telemetry
+Settled runs charge each launched packet's reported cost or its full packet
+hold when telemetry is absent; unlaunched packets are not charged. Missing
+run-level telemetry retains the full reservation, and malformed telemetry
 stops without releasing it. The ledger preserves uncertain amounts and refuses replay or excess. A partial
 ledger publication requires host reconciliation and preservation of original entries.
 Use the [reviewer guide](claude-reviewer.md) for host setup and replay.

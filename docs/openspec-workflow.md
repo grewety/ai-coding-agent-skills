@@ -51,8 +51,10 @@ remain bound to the exact resulting SHA.
 
 For an adopting low-touch parent, review reservations are made at worst-case
 cost before launch and can settle append-only to verified reported cost.
-Absent or malformed telemetry retains the full reservation; malformed data
-stops. Eligible verified retries and Cycle-1 resets use a separate bounded
+Each launched packet without telemetry retains its packet hold; unlaunched
+packets in a settled halted run are not charged. Missing run-level telemetry
+retains the full reservation, and malformed data stops without releasing it.
+Eligible verified retries and Cycle-1 resets use a separate bounded
 recovery allowance. One held, in-scope PR logic or custody remediation cycle
 may be admitted under a bounded finish grant, with a regression gate and
 independent exact-head delta review. The held review reservation remains
@@ -859,9 +861,9 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.14.5 and `openspec-next` 0.9.0 in
-`openspec-development` 1.14.5, and core skill 0.29.2 in
-`autonomous-orchestration` 1.19.2. The `delivery-operations` bundle and both of
+Current source versions are delivery 1.14.6 and `openspec-next` 0.9.0 in
+`openspec-development` 1.14.6, and core skill 0.29.3 in
+`autonomous-orchestration` 1.19.3. The `delivery-operations` bundle and both of
 its skills are 1.0.1.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
