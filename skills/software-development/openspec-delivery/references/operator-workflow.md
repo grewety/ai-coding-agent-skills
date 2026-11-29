@@ -1,7 +1,8 @@
 # Short proposal and operator checkpoints
 
 This procedure applies to new plans whose verified integrated parent has exactly
-one root contract marker `<!-- openspec-proposal: propose-to-freeze -->`.
+one root contract marker `<!-- openspec-proposal: propose-to-freeze -->` or
+`<!-- openspec-proposal: propose-to-finish-ready -->`.
 `AGENTS.md` takes precedence over `CLAUDE.md`. Working files, a marker introduced
 by the selected change, and caller preferences cannot select the policy.
 Existing plans and the exact-identity approval and recovery route retain their
@@ -22,7 +23,13 @@ node "$delivery_runtime" checkpoint-relay --input "$request" --json
 
 Use only the command for the current boundary and its matching request.
 Recording a verified display or reply appends a local observation. The other
-commands read observations. These examples supply no authority by themselves.
+commands read observations, except that an opted-in proposal `prepare` seals its
+brief in private records. These examples supply no authority by themselves.
+
+For `propose-to-finish-ready`, follow the brief seal and `brief-continue`
+boundary in [integrated low-touch delivery](low-touch.md#planning-and-approved-identity).
+The continuation emits local authority only after the reviewed plan-only freeze;
+it does not itself dispatch work or authorize protected finish.
 
 ## Launch independent review
 
@@ -74,7 +81,9 @@ Use the original single-run authority procedure under inherited policy.
    artifacts, and repeat validation and independent review. Carry the same role
    and consumed cycles. Use the integrated review authority for an eligible
    adopting plan. Under the inherited or explicit mode, each paid launch
-   requires a separate single-run grant. A retry always needs distinct authority.
+   requires a separate single-run grant. Verified eligible automatic framing or
+   transport recovery and unchanged Cycle-1 resets consume the separate bounded
+   recovery allowance; other retries need distinct authority.
    [Integrated review authority](low-touch.md#host-configuration-and-finish-triggers).
 4. Call `proposal` with `phase: "assess"`. Only `freeze-ready` permits
    proceeding to the authorized plan-only commit. Preview the exact inspected

@@ -55,6 +55,7 @@ Herdr pane-selection helper.
 
 - The Direct-CLI reviewer owns offline packet feasibility, one-packet admission for a targeted checkbox-child fix, packet-scoped acceptance, host pin and atomic per-change review admission, and private upstream status evidence. The reviewer uses the verified integrated planning policy and retains the old interpretation for sealed attempts. Keep shared planning, policy and harness interfaces byte-identical with delivery. No host configuration, ledger or credentials belong in reviewer exports.
 - `scripts/review-preflight.mjs` owns pinned concurrency, launch pacing and sibling settlement with packet-bound replay. `scripts/review-spend.mjs` owns atomic reservations and exact signed extensions within integrated ceilings. Supervisor recovery owns identity-bound timeout settlement and progress evidence. Delivery applies the remaining grant, scope and continuation bounds before a successor can launch.
+- The review spend ledger retains immutable worst-case holds and append-only reported-cost settlements. Verified eligible automatic recoveries use their own finite count while retaining the shared spend cap and process-settlement boundary.
 
 ## Verification
 

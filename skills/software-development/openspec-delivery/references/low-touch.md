@@ -3,9 +3,9 @@
 Read the root contract at the frozen plan's verified integrated parent.
 Only a top-level `<!-- openspec-low-touch: {} -->` marker selects this policy.
 Legacy plans and sealed reviews retain their original interpretation.
-The marker can carry `mode`, `phases`, `maxReviews`, `maxTotalUsd` and
+The marker can carry `mode`, `phases`, `maxReviews`, `maxAutoRecoveries`, `maxTotalUsd` and
 `standingTriggers`. Defaults are `auto-approved`, all of
-`["planning","execution","finish"]`, 10 reviews and USD 25 per change,
+`["planning","execution","finish"]`, 10 primary reviews, 3 automatic recoveries and USD 25 per change,
 and an empty standing list. The file is authoritative only for a verified
 integrated parent. A candidate marker confers no authority for its own change.
 
@@ -33,6 +33,28 @@ checkbox state normalized. The adopting Goal-First identity also binds each
 path, mode and normalized hash. The raw inventory still identifies exact
 bytes for planning review and mode-bound approval. For closure, preserve
 the full relative layout and Git modes, including custom artifacts.
+
+An opted-in Goal-First approval can record `contentDigest` by setting
+`contentApproval: true` when displaying and replaying its approval card.
+The helper rechecks the old and new integrated parents and the covered
+proposal, specs, normalized task state, contract and policy markers. Legacy
+approvals remain SHA-bound. Direct non-journal delegated rebase authority
+still requires a separately matching runtime assignment. Candidate, gate,
+review and finish evidence continue to name the exact resulting SHA.
+
+An integrated parent can explicitly select `openspec-proposal:
+propose-to-finish-ready`. Before drafting, the authorized `proposal`
+`prepare` call seals the goal, scope, invariants, non-goals and finite USD
+and minute ceilings in private `briefRecords`. Carry the returned `briefSeal`
+through charter review and plan-only freeze. After committing the plan,
+`brief-continue` checks the sealed freeze, exact clean planning bytes and
+modes, scope, invariant and non-goal preservation, and a retained budget
+observation. It emits a brief-bound local approval and grant with
+`finishAuthorized: false`; the caller still performs local dispatch and gates.
+The frozen outcome must exactly match the sealed goal. Any drift, missing
+validation or review, or exhausted ceiling stops. Finish remains separately
+authorized. The remaining USD ceiling is recorded in the grant; later paid
+reviews still need their normal ledger admission and configured cap.
 
 ## Exact task child
 
@@ -63,8 +85,14 @@ A separately authorized planning, local execution or protected finish phase
 must be in force before a paid review. For an adopting parent, the contained
 runner uses the external host configuration hash and a durable pre-launch
 claim shared across that change's configured phases. A run can select
-`explicit` with its own separate exact single-run grant. A retry always
-requires a fresh distinct grant. During automatic candidate execution, an
+`explicit` with its own separate exact single-run grant. Eligible verified
+framing and transport retries, and an unchanged Cycle-1 approach reset,
+consume the separate automatic recovery allowance; other retries require a
+fresh distinct grant. Every attempt still reserves its worst-case cost before
+launch. A completed run with valid per-packet cost telemetry settles to the
+reported amount in an append-only record. Absent telemetry retains the full
+reservation; malformed telemetry fails closed without a lower settlement.
+During automatic candidate execution, an
 operator-signed grant can raise lower caps under the original plan parent's
 ceilings. The reviewer verifies the independent operator key pin and binds
 the grant to the exact approval, execution authority, plan and existing
@@ -95,6 +123,23 @@ represented as null. Any nonmatch, paid job, deploy preview, tunnel or retry
 requires the applicable distinct single-run approval and reservation. Keep the
 complete inventory and the observed matches. Local execution does not
 authorize activation.
+
+## One bounded PR remediation
+
+An adopted low-touch Goal-First finish grant may carry a finite
+`remediationBudget` with `maxCycles: 1`. Protected finish can reserve one
+genuine logic or custody fix against an exact failed PR check, verified scope,
+regression-test paths, a settled-process observation and an unsettled finish
+review-ledger hold under the pinned host. The durable reservation is not
+released on failure. The caller supplies the local fix and a passing exact-head
+regression gate; finish then verifies the complete PR-fix lineage and fresh
+independent delta review, including regression and safeguard coverage, before
+recording one completion. Scope expansion, planning edits, uncertain or
+false-positive disposition, safeguard weakening and repeated cycles stop.
+The hold is conservative: the actual review still needs its normal ledger
+admission and may require additional available budget while the hold remains
+charged. Retain the completion and regression evidence for finish-readiness
+and protected-finish replay. No push or merge is granted by remediation alone.
 
 ## Optional candidate harness
 

@@ -13,6 +13,22 @@ approval. Installation does not select the workflow in another repository. Use t
 [review configuration](openspec-review-configuration.md) for integrated policy,
 review budgets, host pins and harness bindings.
 
+An integrated parent may instead opt into `propose-to-finish-ready`. Its
+authorized proposal `prepare` call seals the brief in private records before
+planning. Carry that seal through strict validation, independent charter review
+and the plan-only commit. The `brief-continue` command verifies the frozen
+inputs, exact outcome, scope, invariants, non-goals and retained budget
+observation, then returns local approval and a bounded grant with no finish
+authority. It does not itself dispatch work. The grant records the remaining
+USD ceiling; later paid reviews still require normal ledger admission and its
+configured cap. A mismatch or exhausted ceiling stops.
+
+For a content-bound Goal-First card, use `contentApproval: true` when
+displaying and replaying it. A clean rebase requires matching covered bytes and
+integrated policy markers. Legacy approvals stay SHA-bound; exact-head gates,
+candidate review and finish still bind the new SHA. Direct non-journal
+delegated authority requires a separately matching runtime assignment.
+
 ## Prepare, approve and deliver
 
 1. Use `$openspec-next inspect <full-change>` in Codex for P1–P8, exact HEAD,
@@ -79,6 +95,12 @@ If automatic candidate execution reaches a lower review cap, a signed
 extension can raise that cap within the original integrated limits and
 existing ledger. Follow the [signed extension procedure](openspec-review-configuration.md#signed-execution-cap-extension).
 
+The ledger reserves worst-case cost before launch. Complete, valid packet cost
+telemetry settles append-only to the reported total; absent or malformed data
+retains the full hold, and malformed data stops. Eligible verified framing or
+transport retries and unchanged Cycle-1 approach resets consume the separate
+automatic recovery allowance. Other retries retain their distinct-grant rule.
+
 ## Finish and recover
 
 After exact-candidate finish readiness, enter
@@ -118,6 +140,15 @@ authority. From another host use the equivalent activation syntax above.
    complete coverage. Retain the lineage through integration and archive.
    Use full exact-head review when the targeted evidence is insufficient.
    Unknown write outcomes require readback before any retry.
+   An adopting low-touch Goal-First finish grant with a bounded
+   `remediationBudget` can reserve one genuine in-scope logic or custody fix.
+   Retain its original failed-check readback, held review-ledger reservation,
+   regression gate and zero-waiver independent delta review. Preserve the
+   completion record for readiness and finish replay. The held review amount
+   remains charged while the actual review seeks its normal ledger admission,
+   so extra available budget may be needed. A changed scope, planning edit,
+   weakened safeguard, uncertain classification or false-positive disposition
+   stops the automatic path.
 4. Once protected merge is verified, run the declared integrated gates on
    the actual containing revision. Prepare the receipt and record-only
    archive. Run full `npm test` on the exact archived tree using the packaged

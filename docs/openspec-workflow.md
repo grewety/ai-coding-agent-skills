@@ -38,6 +38,27 @@ Goal-First and low-touch markers apply through a verified adopting integrated
 parent. Existing frozen approvals retain their original boundaries.
 [Operator tutorial](openspec-operator-tutorial.md).
 
+A later parent may opt into `propose-to-finish-ready` instead of this
+repository's `propose-to-freeze` policy. Seal the authorized brief before
+planning; strict validation and accepted charter review precede the plan-only
+freeze. `brief-continue` compares the committed Goal Contract with the seal
+and retained budget observation and emits bounded local approval and a grant,
+not finish authority. The caller performs local dispatch. Covered changes or
+budget exhaustion stop continuation. Content-bound Goal-First approvals can
+survive a verified clean rebase with matching covered content and policy
+markers; legacy approvals stay SHA-bound. Candidate reviews, gates and finish
+remain bound to the exact resulting SHA.
+
+For an adopting low-touch parent, review reservations are made at worst-case
+cost before launch and can settle append-only to verified reported cost.
+Absent or malformed telemetry retains the full reservation; malformed data
+stops. Eligible verified retries and Cycle-1 resets use a separate bounded
+recovery allowance. One held, in-scope PR logic or custody remediation cycle
+may be admitted under a bounded finish grant, with a regression gate and
+independent exact-head delta review. The held review reservation remains
+charged while the actual review obtains normal ledger admission, which can
+require additional available budget. See the [operator runbook](openspec-operator-runbook.md).
+
 | Mode | Select when | Local approval and execution |
 | --- | --- | --- |
 | Goal-First | The verified integrated parent opts in, work is reversible and local, and the boundary has no prescribed method, ordered dependencies or staged authority. | Approve the exact committed Goal Contract and its digest. Record a separate bounded local grant. Advance one native local outcome checkbox through verification and independent result review. |
@@ -838,9 +859,9 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.14.4 and `openspec-next` 0.9.0 in
-`openspec-development` 1.14.4, and core skill 0.29.1 in
-`autonomous-orchestration` 1.19.1. The `delivery-operations` bundle and both of
+Current source versions are delivery 1.14.5 and `openspec-next` 0.9.0 in
+`openspec-development` 1.14.5, and core skill 0.29.2 in
+`autonomous-orchestration` 1.19.2. The `delivery-operations` bundle and both of
 its skills are 1.0.1.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
