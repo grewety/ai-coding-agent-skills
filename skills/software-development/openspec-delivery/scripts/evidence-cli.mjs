@@ -1,20 +1,236 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { existsSync, lstatSync, writeFileSync } from "node:fs";
+import { spawn, execFile, execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs, promisify } from "node:util";
 import { createRepresentation, verifyRepresentation, assertCloseoutReadbacks, maxInput, maxCommands, maxStream,
   readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyCapture, verifyGateRun, verifyGateBundle } from "./evidence-retention.mjs";
 export { sha256 } from "./evidence-retention.mjs";
+import os from "node:os";
+import { candidate, checkoutObservation, proveTaskCompletion } from "./change-guard.mjs";
+import { gitEnvironment } from "./git-environment.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 
+const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const noNul = (value) => typeof value === "string" && !value.includes("\0");
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+const runFile = promisify(execFile);
+const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+
+// This observes an already existing PR. It never starts checks or changes remote state.
+export async function watchPullRequest(input, { observe = observePullRequest, now = Date.now,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  const { repository, number, head, timeoutMs, intervalMs } = input;
+  need(typeof repository === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
+    Number.isSafeInteger(number) && number > 0 && watchSha(head), 'Invalid PR identity');
+  need(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600000 &&
+    Number.isSafeInteger(intervalMs) && intervalMs >= 1000 && intervalMs <= 60000, 'Invalid finite watch bounds');
+  const deadline = now() + timeoutMs;
+  let observations = 0;
+  for (;;) {
+    const remaining = deadline - now();
+    if (remaining <= 0) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations };
+    let result;
+    try { result = await observe({ repository, number, timeoutMs: Math.min(remaining, 30000) }); }
+    catch (error) { return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: String(error.message) }; }
+    observations++;
+    if (now() >= deadline) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations };
+    if (!result || !watchSha(result.head) || !Array.isArray(result.checks))
+      return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
+    if (result.head !== head) return { schemaVersion: 1, state: 'changed-head', repository, number, head, observedHead: result.head, observations };
+    if (!['OPEN', 'CLOSED', 'MERGED'].includes(result.prState)) return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
+    if (result.prState !== 'OPEN') return { schemaVersion: 1, state: 'closed', repository, number, head, observations, prState: result.prState };
+    if (!result.checks.length || result.checks.some((check) => !['pending', 'success', 'failure'].includes(check)))
+      return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
+    if (result.checks.includes('failure')) return { schemaVersion: 1, state: 'failure', repository, number, head, observations };
+    if (result.checks.every((check) => check === 'success')) return { schemaVersion: 1, state: 'complete', repository, number, head, observations };
+    const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
+    if (delay) await sleep(delay);
+  }
+}
+
+async function observePullRequest({ repository, number, timeoutMs }) {
+  const { stdout } = await runFile('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefOid,state,statusCheckRollup'],
+    { timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true });
+  const value = JSON.parse(stdout);
+  need(Array.isArray(value.statusCheckRollup), 'Missing check rollup');
+  const checks = value.statusCheckRollup.map((item) => {
+    if (item.__typename === 'StatusContext') return ({ SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure', PENDING: 'pending', EXPECTED: 'pending' })[item.state];
+    if (item.__typename !== 'CheckRun') return undefined;
+    if (item.status !== 'COMPLETED') return ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(item.status) ? 'pending' : undefined;
+    return ({ SUCCESS: 'success', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
+  });
+  return { head: value.headRefOid, prState: value.state, checks };
+}
+
+const hash = value => sha256(stableJson(value));
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: gitEnvironment(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const seal = payload => ({ ...payload, wrapperSha256: hash(payload) });
+
+// Every command gets its own clone and scratch home. This isolates filesystem
+// output; it is not an OS sandbox or evidence of network/process containment.
+function snapshot(repo, head, root, index) {
+  const dir = path.join(root, `gate-${index}`);
+  const home = path.join(root, `home-${index}`);
+  mkdirSync(home, { mode: 0o700 });
+  git(root, 'clone', '--quiet', '--no-hardlinks', '--no-local', '--', repo, dir);
+  git(dir, 'checkout', '--quiet', '--detach', head);
+  const initial = checkoutObservation(dir, head, { detached: true });
+  return { dir, home, initial };
+}
+
+export async function captureGateBundle(request, { prepareSnapshot = snapshot } = {}) {
+  const { repo, head, gates, output, generated = [], execution = 'parallel' } = request;
+  scopedPath(repo); scopedPath(output, true);
+  need(separate(repo, output) && sha(head) && ['parallel', 'sequential'].includes(execution) &&
+    Array.isArray(gates) && gates.length > 0 && gates.length <= maxCommands &&
+    gates.every(g => Array.isArray(g.argv) && g.argv.length && g.argv.every(a => typeof a === 'string' && !a.includes('\0')) &&
+      Number.isSafeInteger(g.timeoutMs) && g.timeoutMs > 0 && g.timeoutMs <= 3600000), 'Invalid gate capture request');
+  const tree = git(repo, 'rev-parse', `${head}^{tree}`);
+  let identity = null;
+  if (request.plan !== undefined) {
+    const checked = candidate({ ...request, 'expect-plan': request.planDigest }, false);
+    need(checked.tree === tree, 'Candidate tree mismatch');
+    identity = { implementation: repo, change: request.change, plan: request.plan, planDigest: checked.planDigest, mode: request.mode ?? 'task-guided' };
+  }
+  need(git(repo, 'rev-parse', `${head}^{commit}`) === head, 'Revision must be an exact commit SHA');
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'delivery-gates-')));
+  let mode = execution;
+  let snapshots = [];
+  try {
+    if (mode === 'parallel') {
+      try { snapshots = gates.map((_, i) => prepareSnapshot(repo, head, root, i)); }
+      catch {
+        // Discard every prepared tree before attempting the complete sequential route.
+        rmSync(root, { recursive: true, force: true });
+        mkdirSync(root, { mode: 0o700 });
+        mode = 'sequential'; snapshots = [];
+      }
+    }
+    const run = async (spec, i) => {
+      let snap;
+      try {
+        snap = snapshots[i] ?? snapshot(repo, head, root, i);
+        need(snap.initial.tree === tree, 'Snapshot tree mismatch');
+        const env = { ...process.env, HOME: snap.home, TMPDIR: snap.home, TMP: snap.home, TEMP: snap.home,
+          XDG_CACHE_HOME: path.join(snap.home, 'cache'), XDG_CONFIG_HOME: path.join(snap.home, 'config') };
+        const record = await captureCommand({ ...spec, cwd: snap.dir, revision: head, scope: 'gate', environmentScope: 'isolated-snapshot', env });
+        const final = checkoutObservation(snap.dir, head, { detached: true, generated });
+        return { checkout: snap.dir, initial: snap.initial, final, record };
+      } catch (error) { return { checkout: snap?.dir ?? null, initial: snap?.initial ?? null, final: null, record: null, error: error.message }; }
+    };
+    const results = mode === 'parallel' ? await Promise.all(gates.map(run)) : [];
+    if (mode === 'sequential') for (let i = 0; i < gates.length; i++) results.push(await run(gates[i], i));
+    // Recheck every tree after all parallel commands settle, not only on each exit.
+    if (mode === 'parallel') for (let i = 0; i < results.length; i++) {
+      try { results[i].final = checkoutObservation(snapshots[i].dir, head, { detached: true, generated }); }
+      catch (error) { results[i].final = null; results[i].error = error.message; }
+    }
+    const bundle = seal({ schemaVersion: 1, kind: 'exact-gate-bundle', head, tree, identity, generated, execution: mode, gates, results });
+    let passed = false;
+    try { passed = verifyGateBundle(bundle, { head, tree, gates }).passed; } catch { /* Retain incomplete results as failure. */ }
+    const bytes = Buffer.from(`${JSON.stringify(bundle)}\n`);
+    writeFileSync(output, bytes, { flag: 'wx', mode: 0o600 });
+    return { ok: passed, head, execution: mode, output, fileSha256: sha256(bytes), wrapperSha256: bundle.wrapperSha256 };
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+// Proof remains governed by the existing candidate/plan and native task guard.
+export function verifyCheckboxInheritance({ parentBundle, expectedParent, parentGates, childBundle, childGates, candidate, acceptedTaskIds }) {
+  need(expectedParent !== candidate.head, 'Parent and child must differ');
+  const parent = verifyGateBundle(parentBundle, { head: expectedParent, gates: parentGates, tree: git(candidate.repo, 'rev-parse', `${expectedParent}^{tree}`) });
+  need(parent.passed, 'Parent full gates did not pass');
+  const required = [['openspec', 'validate', '--all', '--strict'], ['npm', 'run', 'validate:openspec', '--', '--require-issue']];
+  need(stableJson(childGates.map(g => g.argv)) === stableJson(required), 'Incorrect checkbox-child gate inventory');
+  const child = verifyGateBundle(childBundle, { head: candidate.head, gates: childGates, tree: git(candidate.repo, 'rev-parse', `${candidate.head}^{tree}`) });
+  need(child.passed, 'Child gates did not pass');
+  const proof = proveTaskCompletion(candidate, expectedParent, acceptedTaskIds);
+  return { ok: true, ...proof, parentGate: parent.reference, childGate: child.reference };
+}
+
+async function companion(entry, filename) {
+  const selected = scopedPath(entry.verifier);
+  need(path.basename(selected) === filename && digest(entry.verifierSha256) &&
+    sha256(readBounded(selected, 1024 * 1024)) === entry.verifierSha256, "Companion verifier identity mismatch");
+  return import(pathToFileURL(selected).href);
+}
+
+function candidateReviewProof({ result, coverage, proofLevel }, expectation) {
+  return { proofLevel, coverage, reviewedHead: result.identity.candidate, reviewedPlan: result.identity.plan,
+    reviewedPlanDigest: result.identity.planDigest, statusSha256: expectation.statusSha256,
+    reference: result.report.sha256, session: result.runtime.session,
+    zeroWaiver: result.status === "completed" && result.verdict === "no_findings" &&
+      result.nativeVerdict === "Verdict: No findings" && result.findings.length === 0 &&
+      result.coverageLimitations.length === 0 && result.waivers === undefined };
+}
+
+export async function verifyHandover(input, pinnedReviewCommand) {
+  if (input.kind === "review-candidate") {
+    const reviewCommand = pinnedReviewCommand ?? (await companion(input, "review-candidate.mjs")).reviewCommand;
+    const { request, expect, exportDirectory, output } = input;
+    const requestBytes = readBounded(request, 1024 * 1024);
+    need(digest(input.requestFileSha256) && sha256(requestBytes) === input.requestFileSha256,
+      "Reviewer request file identity mismatch");
+    const requestRecord = JSON.parse(utf8.decode(requestBytes));
+    const expectBytes = readBounded(expect, 1024 * 1024);
+    if (input.expectFileSha256 !== undefined) {
+      need(digest(input.expectFileSha256) && sha256(expectBytes) === input.expectFileSha256, "Reviewer expectation file identity mismatch");
+    }
+    const expectation = JSON.parse(utf8.decode(expectBytes));
+    need(requestRecord.mode === "candidate" && expectation.requestSha256 === sha256(`${stableJson(requestRecord)}\n`),
+      "Expected independently retained candidate review request");
+    const verified = await reviewCommand(["--verify", "--request", request, "--expect", expect, "--export", exportDirectory, "--output", output]);
+    need(verified.phase === "complete" && verified.result?.identity?.role === "reviewer" &&
+      stableJson(requestRecord.worker.identity) === stableJson(verified.result.identity) &&
+      verified.result.runtime?.session === requestRecord.session &&
+      verified.sessions?.[expectation.schemaVersion === 2 ? 0 : 1] === requestRecord.session &&
+      (expectation.schemaVersion !== 2 || digest(input.expectFileSha256) &&
+        verified.transport === "direct-cli" && ["whole-file", "receipt-only"].includes(verified.coverage)) &&
+      readBounded(request, 1024 * 1024).equals(requestBytes) && readBounded(expect, 1024 * 1024).equals(expectBytes),
+    "Reviewer request or runtime identity differs from its handover");
+    need(verified.proofLevel === expectation.proofLevel &&
+      (!expectation.proofLevel || verified.proofComplete === true && digest(expectation.statusSha256)),
+    "Sealed review proof differs from its independent expectation");
+    const reviewProof = expectation.proofLevel ? candidateReviewProof(verified, expectation) : undefined;
+    return { ...verified, ...(reviewProof ? { reviewProof } : {}), request: requestRecord.worker, reviewSnapshot: requestRecord.snapshot,
+      reviewPolicyBinding: requestRecord.policy, reviewConfigurationSha256: expectation.configurationSha256,
+      reviewExplicitBinding: expectation.explicit, reviewGenerator: expectation.generator,
+      reviewTransport: verified.transport, reviewCoverage: verified.coverage, reviewRuntime: expectation.runtime,
+      reviewAttachments: requestRecord.attachments,
+      reviewHarnessReferenceSha256: expectation.harness === undefined ? undefined : sha256(stableJson(expectation.harness)),
+      reviewStatusSha256: expectation.statusSha256 };
+  }
+  const { readClosed, readHandoff, requestBytes, validateRequest } = await companion(input, "worker-handoff.mjs");
+  const { expected, runtime } = input;
+  if (input.kind === "active-attempt") {
+    validateRequest(expected.request);
+    const identity = expected.request.identity;
+    const directory = scopedPath(expected.directory);
+    need(expected.request.evidenceRoots.includes(directory) && input.activeFile === path.join(directory, "active.json"),
+      "Active attempt is outside its retained evidence root");
+    const req = await readClosed(path.join(directory, "request.md"), 1024 * 1024, true);
+    need(sha256(req) === expected.requestSha256 && req.equals(requestBytes(expected.request)), "Active request identity mismatch");
+    const bytes = await readClosed(input.activeFile, 1024 * 1024, true);
+    need(sha256(bytes) === input.activeSha256, "Active observation seal mismatch");
+    const active = JSON.parse(utf8.decode(bytes));
+    need(active.schemaVersion === 1 && active.kind === "active-attempt-observation" &&
+      ["working", "waiting"].includes(active.state) &&
+      stableJson(active.identity) === stableJson(identity) && active.requestSha256 === expected.requestSha256 &&
+      active.session === runtime?.session && typeof active.session === "string" && active.session.length > 0 &&
+      active.session !== expected.request.authority.orchestrator &&
+      (identity.role === "implementer" || (runtime.readOnly === true && active.session !== identity.implementerSession &&
+        active.session !== expected.request.authority.authorSession)), "Active observation identity or provenance mismatch");
+    return { request: expected.request, active, deliveryAccepted: false };
+  }
+  need(input.kind === "portable-role", "Unknown handover route");
+  return { ...await readHandoff({ expected, runtime }), request: expected.request };
+}
 
 function retain(file, value) {
   scopedPath(file, true);
