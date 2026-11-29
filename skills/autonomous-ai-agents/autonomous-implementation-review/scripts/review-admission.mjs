@@ -25,13 +25,15 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
   const candidate = request.mode === "candidate";
   const packetNumber = index + 1;
   const fix = request.snapshot?.prFix;
+  const localFix = request.snapshot?.localFix;
   const header = candidate ? `Target: ${context.target}` : "Policy: charter-v1";
   const schema = candidate
     ? 'JSON object with target (the exact SHA), packet (the integer below), findings (array of objects with severity critical/high/medium/low, path, line, impact, trigger, remedy), and coverageLimitations (array of strings).'
     : 'JSON object with identity (copy the exact supplied identity), readOnly (true), reference (exact supplied reference), verdict (copy the verdict line), findings, observations, coverageLimitations and ledgerChecks. Findings and observations have id, severity (High/Medium/Low), path, line, impact, trigger, remedy, scopeDisposition, clause, and optional boolean regression. Every findings item must use scopeDisposition "in-scope" and a clause copied exactly from charter.clauses. Every observations item must use scopeDisposition "outside-charter" and clause null. For coverageLimitations, use the following fields. For declared-deferral, use class and exactly one of task (copied exactly from charter.tasks) or gate (copied exactly from charter.gates). For containment-boundary, use class and boundary copied exactly from charter.boundaries. For packet-gap, use class and detail. Ledger checks have id and status (persistent, regression or resolved). Resolved checks include disposition (applied with evidence and reReviewReference, or unfounded with evidence and reason).';
   const receipt = candidate
     ? { target: context.target, packet: packetNumber, findings: [], coverageLimitations: [],
-      ...(fix ? { prFix: { declarationSha256: request.attachments[fix.declaration], determination: "verified" } } : {}) }
+      ...(fix ? { prFix: { declarationSha256: request.attachments[fix.declaration], determination: "verified" } } : {}),
+      ...(localFix ? { localFix: { declarationSha256: request.attachments[localFix.declaration], determination: "verified" } } : {}) }
     : { identity: context.identity, readOnly: true, reference, verdict: clean, findings: [], observations: [],
       coverageLimitations: [], ledgerChecks: [] };
   if (binding) receipt.binding = binding;
@@ -59,27 +61,44 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
       "Check that every hunk addresses a cited fix with no unrelated changes, each disposition is justified, all impacts are identified, and only unaffected ancestor coverage can be retained.",
       'Include prFix with the exact declarationSha256 and determination set to "verified" only when those conditions are established. Otherwise use determination "insufficient" and include the reason in coverageLimitations.',
     ] : []),
-    "End your final assistant message with the exact five-line block below. Ordinary prose may precede the block. Use each marker exactly once on its own line, with nothing after END_REVIEW_RECEIPT. Do not use lines beginning with Verdict: outside the block, even if indented.",
+    ...(localFix ? [
+      `Read context/${localFix.declaration}, the ordered fix patch, and every assigned postimage. Verify each parent finding was fixed without unrelated changes or uncovered impacts.`,
+      'Include localFix with the exact declarationSha256 and determination "verified" only if all dispositions and coverage are established. Report any gap in coverageLimitations.',
+    ] : []),
+    "End your final assistant message with the exact five-line block below. Ordinary prose may precede the block. Use each marker exactly once on its own line, with nothing after END_REVIEW_RECEIPT." +
+      (request.reviewProtocol === "incremental-v1" ? "" : " Do not use lines beginning with Verdict: outside the block, even if indented."),
     beginReceipt, clean, header, JSON.stringify(receipt), endReceipt,
   ].join("\n");
 }
 
+export class ReceiptFramingError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "ReceiptFramingError";
+  }
+}
+
 export function admitReceipt(request, context, report, index, reference, packet, { framedOnly = false, strictFrame = false, binding } = {}) {
+  const frame = (condition, message) => {
+    if (!condition && request.reviewProtocol === "incremental-v1") throw new ReceiptFramingError(message);
+    need(condition, message);
+  };
   let lines = (strictFrame ? report.replace(/\n$/, "") : report.trimEnd()).split("\n");
   if (binding) {
     const markers = lines.filter((line) => [beginReceipt, endReceipt].includes(line.trim()));
-    need(equal(markers, [beginReceipt, endReceipt]), "Unexpected Direct-CLI receipt markers");
+    frame(equal(markers, [beginReceipt, endReceipt]), "Unexpected Direct-CLI receipt markers");
   }
   const begin = lines.indexOf(beginReceipt);
   const end = lines.indexOf(endReceipt);
   if (framedOnly || begin !== -1 || end !== -1) {
-    need(begin !== -1 && begin === lines.lastIndexOf(beginReceipt) && end === lines.length - 1 &&
-      end === begin + 4 && !lines.slice(0, begin).some((line) => line.trimStart().startsWith("Verdict:")),
+    frame(begin !== -1 && begin === lines.lastIndexOf(beginReceipt) && end === lines.length - 1 &&
+      end === begin + 4 && (request.reviewProtocol === "incremental-v1" ||
+        !lines.slice(0, begin).some((line) => line.trimStart().startsWith("Verdict:"))),
       "Invalid native receipt framing");
     lines = lines.slice(begin + 1, end);
   }
   const [verdict, header, json, ...rest] = lines;
-  need([clean, findings].includes(verdict) && json && rest.length === 0, "Invalid native receipt framing");
+  frame([clean, findings].includes(verdict) && json && rest.length === 0, "Invalid native receipt framing");
   const receipt = parseStrictJson(Buffer.from(json));
   if (binding) {
     need(equal(receipt?.binding, binding), "Receipt packet inventory or session mismatch");
@@ -87,7 +106,13 @@ export function admitReceipt(request, context, report, index, reference, packet,
   }
   if (request.mode === "candidate") {
     const fix = request.snapshot?.prFix;
-    fields(receipt, ["target", "packet", "findings", "coverageLimitations", ...(fix ? ["prFix"] : [])], "candidate receipt");
+    const localFix = request.snapshot?.localFix;
+    fields(receipt, ["target", "packet", "findings", "coverageLimitations", ...(fix ? ["prFix"] : []), ...(localFix ? ["localFix"] : [])], "candidate receipt");
+    if (localFix) {
+      fields(receipt.localFix, ["declarationSha256", "determination"], "local fix determination");
+      need(receipt.localFix.declarationSha256 === request.attachments[localFix.declaration] &&
+        receipt.localFix.determination === "verified", "Local fix determination is not verified");
+    }
     if (fix) {
       fields(receipt.prFix, ["declarationSha256", "determination"], "PR-fix determination");
       need(receipt.prFix.declarationSha256 === request.attachments[fix.declaration] &&

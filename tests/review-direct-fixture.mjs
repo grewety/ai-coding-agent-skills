@@ -39,7 +39,7 @@ function privateWindowsRoot(root) {
     { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: root }, timeout: 15000 });
 }
 
-export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode } = {}) {
+export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false } = {}) {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "direct-fixture-"));
   t.after(async () => {
     async function unlock(directory) {
@@ -83,6 +83,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
   }).toString();
   git("init", "-q");
   await writeFile(path.join(workspace, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
+    (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") +
     (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
   git("add", ".");
   git("commit", "-qm", "adopt direct review");
@@ -205,6 +206,21 @@ let frame = prompt.slice(begin, end);
 const files = prompt.split("\\n").filter((line) => /^(?:target|base|plan|diff|context)\\//.test(line) || line === "review-context.json");
 if (behavior === "preamble") frame = "Extra prose\\n" + frame;
 if (behavior === "epilogue") frame += "\\nExtra prose";
+if (behavior === "local-findings" && !fs.existsSync(${JSON.stringify(file("fix-ready"))})) {
+  const rows = frame.split("\\n");
+  const data = JSON.parse(rows[3]);
+  rows[1] = "Verdict: Findings";
+  data.findings = [{ severity: "low", path: ${JSON.stringify(changedFiles[0])}, line: 1,
+    impact: "Fixture issue", trigger: "Fixture input", remedy: "Correct the fixture" }];
+  rows[3] = JSON.stringify(data);
+  frame = rows.join("\\n");
+}
+if (["retry-framing", "retry-binding"].includes(behavior) && prompt.includes("Packet: 2 of") &&
+    !fs.existsSync(${JSON.stringify(file("retry-ready"))})) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  if (behavior === "retry-framing") frame += "\\nExtra prose";
+  else frame = frame.replace(${JSON.stringify(target)}, "f".repeat(40));
+}
 if (behavior === "limitation") {
   const rows = frame.split("\\n");
   const data = JSON.parse(rows[3]);

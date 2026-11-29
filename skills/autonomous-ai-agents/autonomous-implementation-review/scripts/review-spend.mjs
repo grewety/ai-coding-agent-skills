@@ -24,6 +24,7 @@ export function reviewSpendScope(request, expect, prepared, config, admission) {
     requestSha256: expect.requestSha256, exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256,
     attempt: identity.attempt, scopeSha256: hash(jsonBytes({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
       ...(admission.nativeQualification ? { nativeQualificationSha256: hash(jsonBytes(admission.nativeQualification)) } : {}),
+      ...(admission.concurrencyQualification ? { concurrencyQualificationSha256: hash(jsonBytes(admission.concurrencyQualification)) } : {}),
       ...(expect.explicit ? { explicit: expect.explicit, generator: expect.generator } : {}),
       ...(expect.schemaVersion === 2 ? { reviewer: expect.runtime, ...(expect.proofLevel ? { proofLevel: expect.proofLevel } : {}) } : {}) })),
     upperUsdMicros, invocations };
@@ -332,14 +333,32 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
 
 const reservationName = (record) => hash(jsonBytes([record.change, record.attempt])) + ".json";
 
+export function checkConcurrencyQualification(request, expect, config, qualification, admission = {}) {
+  if (request.reviewProtocol !== "incremental-v1" || config.packetConcurrency < 3) {
+    need(qualification === undefined, "Unexpected concurrency qualification");
+    return;
+  }
+  fields(qualification, ["schemaVersion", "kind", "verified", "reference", "configurationSha256", "runtimeSha256",
+    "packetConcurrency", "containmentReference", "rateLimitsReference"], "review concurrency qualification");
+  need(qualification.schemaVersion === 1 && qualification.kind === "review-concurrency-qualification" &&
+    qualification.verified === true && [qualification.reference, qualification.containmentReference,
+      qualification.rateLimitsReference].every(text) &&
+    new Set([qualification.reference, qualification.containmentReference, qualification.rateLimitsReference]).size === 3 &&
+    ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference]
+      .includes(qualification.reference) &&
+    qualification.configurationSha256 === expect.configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
+    qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
+}
+
 export async function checkReviewSpend({ file, policy, request, expect, prepared, config, excluded, extensionFiles }) {
   const { value: admission } = await trustedJson(file, excluded);
   fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", "phaseGrant"],
-    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "nativeQualification"]);
+    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "nativeQualification", "concurrencyQualification"]);
   need(admission.schemaVersion === 1 && digest(admission.configurationSha256) &&
     admission.configurationSha256 === expect.configurationSha256, "Trusted host.json configuration pin mismatch");
   need(request.mode === "approach" ? admission.phase === "planning" : ["execution", "finish"].includes(admission.phase),
     "Review purpose differs from its authorized phase");
+  checkConcurrencyQualification(request, expect, config, admission.concurrencyQualification, admission);
   await protectedLedger(admission.ledger, excluded);
   const qualification = admission.nativeQualification;
   const requiresQualification = expect.schemaVersion === 2 && (config.authentication ||
