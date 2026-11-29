@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { deliveryFeasibility } from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
+import { deliveryFeasibility, pythonProbe } from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
 
 test('local feasibility measures package and script bounds and refuses bad evidence', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'feasibility-'));
@@ -41,4 +41,18 @@ test('local feasibility measures package and script bounds and refuses bad evide
   assert.equal(run().checks.find((v) => v.id === 'hermes').ok, false);
   writeFileSync(manifest.file, '{}');
   assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, false);
+});
+
+
+test('scanner probe forwards only the required environment', () => {
+  let observed;
+  const ok = pythonProbe('/trusted', { PATH: '/bin', PYTHONPATH: '/trusted', SECRET_TOKEN: 'secret',
+    NODE_OPTIONS: '--require malicious', PYTHONSTARTUP: '/bad' }, { spawn: (command, args, options) => {
+    observed = { command, args, environment: options.env }; return { status: 0, stdout: 'skills-guard-v16\n' };
+  } });
+  assert.equal(ok, true);
+  assert.equal(observed.command, 'python3');
+  assert.deepEqual(Object.keys(observed.environment).sort(), ['HERMES_SOURCE', 'HOME', 'LC_ALL', 'PATH',
+    'PYTHONDONTWRITEBYTECODE', 'PYTHONNOUSERSITE', 'PYTHONPATH'].sort());
+  assert.equal(observed.environment.HOME, '/nonexistent');
 });

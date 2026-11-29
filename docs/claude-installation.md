@@ -199,9 +199,8 @@ skills is 1.0.1. Check the public marketplace and downloads for published versio
 Preserve delivery's policy/task-authoring references and `delivery-policy.mjs`,
 and orchestration's `references/portable-core.md`, `scripts/orchestration-core.mjs`,
 `references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
-`references/terminal-adapters.md`, `scripts/terminal-adapters.mjs` and
-`references/terminal-adapters.md#profile-preparation`, in full copies and
-generated skill/plugin packages. Keep `scripts/run-implementer.mjs`, the
+`references/terminal-adapters.md` and `scripts/terminal-adapters.mjs` in full copies and
+generated skill/plugin packages. The terminal-adapters reference includes profile preparation. Keep `scripts/run-implementer.mjs`, the
 worker supervision helpers and `scripts/review-preflight.mjs` in the
 separate orchestration package. The handoff pair is required portable support,
 not disposable worker scratch or evidence of adapter qualification.

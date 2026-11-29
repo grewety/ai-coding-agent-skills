@@ -855,9 +855,9 @@ references, `scripts/delivery-policy.mjs`, `scripts/delegated-delivery.mjs`,
 `scripts/finish-trigger-credits.mjs` and `scripts/pr-fix-lineage.mjs`, plus orchestration's
 `references/portable-core.md`, `scripts/orchestration-core.mjs`,
 `references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
-`references/terminal-adapters.md`, `scripts/terminal-adapters.mjs` and
-`references/terminal-adapters.md#profile-preparation`, `scripts/run-implementer.mjs`,
-its runtime helpers and `scripts/review-preflight.mjs`.
+`references/terminal-adapters.md`, `scripts/terminal-adapters.mjs`,
+`scripts/run-implementer.mjs`, its runtime helpers and `scripts/review-preflight.mjs`.
+The terminal-adapters reference includes profile preparation.
 The handoff pair is required portable support; it does not qualify a client or
 replace protected publication, independent review or delivery acceptance.
 

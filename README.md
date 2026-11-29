@@ -812,8 +812,8 @@ For an adopting integrated parent, select the installed Direct-CLI reviewer and 
 Preserve orchestration's complete `references/portable-core.md`,
 `scripts/orchestration-core.mjs`, `references/worker-handoff.md`,
 `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
-`scripts/terminal-adapters.mjs` and `references/terminal-adapters.md#profile-preparation` in well-known output, skill/plugin ZIPs and native
-copies. The artifact publisher/reader is part of the portable core, not optional
+`scripts/terminal-adapters.mjs` in well-known output, skill/plugin ZIPs and native
+copies. The terminal-adapters reference includes profile preparation. The artifact publisher/reader is part of the portable core, not optional
 adapter scratch or a qualification result. Keep delivery's `references/delivery-policy.md`,
 `references/task-authoring.md` and `scripts/delivery-policy.mjs` as well.
 

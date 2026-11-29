@@ -38,9 +38,11 @@ function pinned(ref) {
   need(sha256(bytes) === ref.sha256, "Review input hash mismatch");
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
-function pythonProbe(source, env) {
+export function pythonProbe(source, env, { spawn = spawnSync } = {}) {
   const command = 'import importlib.util,sys; p=sys.argv[1]+"/tools/skills_guard.py"; s=importlib.util.spec_from_file_location("guard",p); m=importlib.util.module_from_spec(s); sys.modules[s.name]=m; s.loader.exec_module(m); print(m.SCANNER_VERSION)';
-  const result = spawnSync('python3', ['-B', '-c', command, source], { env, encoding: 'utf8', timeout: 1200, maxBuffer: 65536 });
+  const childEnv = { PATH: env.PATH || '/usr/bin:/bin', HOME: '/nonexistent', LC_ALL: 'C',
+    PYTHONPATH: env.PYTHONPATH, HERMES_SOURCE: source, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' };
+  const result = spawn('python3', ['-B', '-c', command, source], { env: childEnv, encoding: 'utf8', timeout: 1200, maxBuffer: 65536 });
   return result.status === 0 && result.stdout.trim() === 'skills-guard-v16';
 }
 export function deliveryFeasibility(input, { env = process.env, probe = pythonProbe } = {}) {

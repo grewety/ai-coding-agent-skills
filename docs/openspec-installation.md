@@ -59,8 +59,8 @@ Keep delivery's `references/delivery-policy.md`, `references/task-authoring.md`
 and `scripts/delivery-policy.mjs`, plus orchestration's `references/portable-core.md`
 and `scripts/orchestration-core.mjs`, plus its required `references/worker-handoff.md`,
 `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
-`scripts/terminal-adapters.mjs` and `references/terminal-adapters.md#profile-preparation`, in complete copies and generated skill/plugin
-packages. Handoff support is not disposable worker scratch. Follow the
+`scripts/terminal-adapters.mjs` in complete copies and generated skill/plugin
+packages. The terminal-adapters reference includes profile preparation. Handoff support is not disposable worker scratch. Follow the
 [policy protocol](../skills/software-development/openspec-delivery/references/delivery-policy.md)
 for integrated-parent selection and contract-alignment/readiness checks.
 Goal-First applies to eligible local work with integrated parent opt-in.
