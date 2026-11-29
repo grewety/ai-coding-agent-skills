@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
+import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
 import { contractChangePaths, resolveDeliveryPolicy, workerContinuationDecision } from "./delivery-policy.mjs";
 import { deliveryDecision, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
@@ -700,7 +700,9 @@ export async function deliveryCommand(command, input, options) {
     }
     case "policy": {
       const { context, policy, planDigest, goal } = inspectPolicy(input);
-      return { schemaVersion: 1, context, policy, planDigest, goalContractDigest: goal?.digest ?? null };
+      const contentDigest = goal && context.plan && context.ok && policy.policyRevision === context.parent ?
+        goalContractContentDigest(input.repo, context.plan, context.change, context.parent, context.target) : null;
+      return { schemaVersion: 1, context, policy, planDigest, goalContractDigest: goal?.digest ?? null, contentDigest };
     }
     case "workspace": return reconcileWorkspace(input);
     case "pr-fix-range": {

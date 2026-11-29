@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import os from "node:os";
 import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { candidate, draftPolicyContext, planning, policyContext, proveTaskCompletion } from
+import { candidate, draftPolicyContext, goalContractContentDigest, planning, policyContext, proveTaskCompletion } from
   "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { charterObservation, proposalFreeze } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
 import { finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
@@ -24,7 +24,7 @@ const current = "---\nmetadata_version: 1\nartifact: spec\ncapability: result\n-
 const tasks = "# Tasks\r\n\r\n- [ ] 1.1 Réal outcome\r\n\r\n```md\r\n- [ ] 1.2 example\r\n```\r\n";
 const gateArgv = ["/usr/bin/true"];
 
-function fixture(t, adopt = true, direct = false, proofLevel) {
+function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false) {
   const root = mkdtempSync(path.join(os.tmpdir(), "lt-"));
   t.after(() => {
     const entries = (dir) => {
@@ -48,7 +48,7 @@ function fixture(t, adopt = true, direct = false, proofLevel) {
   git("config", "core.autocrlf", "false");
   git("config", "user.name", "Synthetic Fixture");
   git("config", "user.email", "fixture@example.invalid");
-  write("AGENTS.md", adopt ? "<!-- openspec-low-touch: {} -->\n" +
+  write("AGENTS.md", adopt ? (goalFirst ? "<!-- openspec-delivery-mode: goal-first -->\n" : "") + "<!-- openspec-low-touch: {} -->\n" +
     (direct ? "<!-- openspec-reviewer: direct-cli-v1 -->\n" : "") +
     (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : "") : "# Legacy baseline\n");
   write("openspec/config.yaml", "schema: spec-driven\n");
@@ -64,6 +64,31 @@ function fixture(t, adopt = true, direct = false, proofLevel) {
   write(dir + "/vault/.private", "Reserved planning file\n");
   return { root, repo, git, write, head, save, parent, target: parent, change };
 }
+
+test("Goal Contract content identity survives equivalent parent commits and binds content and policy", (t) => {
+  const f = fixture(t, true, false, undefined, true);
+  const contract = { schemaVersion: 1, outcome: "Deliver result", scope: ["src"], invariants: ["Preserve safety"],
+    nonGoals: ["Publish"], adaptableAssumptions: [], acceptance: ["Works"], gates: [["npm", "test"]],
+    localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 1 } };
+  f.write(dir + "/proposal.md", "# Proposal\n\n```openspec-goal-contract\n" + JSON.stringify(contract) + "\n```\n");
+  const plan = f.save("Freeze goal");
+  const identity = goalContractContentDigest(f.repo, plan, change, f.parent, f.parent);
+  const newerParent = f.git("commit-tree", `${f.parent}^{tree}`, "-p", f.parent, "-m", "Unrelated integration");
+  const rebased = f.git("commit-tree", `${plan}^{tree}`, "-p", newerParent, "-m", "Rebased goal");
+  assert.equal(goalContractContentDigest(f.repo, rebased, change, newerParent, newerParent), identity);
+  f.write(dir + "/tasks.md", tasks.replace("[ ] 1.1", "[x] 1.1"));
+  const checked = f.save("Record progress");
+  assert.equal(goalContractContentDigest(f.repo, checked, change, f.parent, f.parent), identity);
+  f.write(dir + "/specs/result/spec.md", delta + "\nAdditional requirement.\n");
+  const changed = f.save("Change spec");
+  assert.notEqual(goalContractContentDigest(f.repo, changed, change, f.parent, f.parent), identity);
+  f.git("switch", "main");
+  f.write("AGENTS.md", "<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-low-touch: {\"maxReviews\":2} -->\n");
+  const changedPolicy = f.save("Change policy");
+  const policyPlan = f.git("commit-tree", `${plan}^{tree}`, "-p", changedPolicy, "-m", "Rebased goal");
+  assert.notEqual(goalContractContentDigest(f.repo, policyPlan, change, changedPolicy, changedPolicy), identity);
+  assert.throws(() => goalContractContentDigest(f.repo, plan, change, changedPolicy, changedPolicy), /ancestry/i);
+});
 
 function candidateInput(f, plan, head) {
   const context = policyContext({ repo: f.repo, plan, target: f.target, change });
