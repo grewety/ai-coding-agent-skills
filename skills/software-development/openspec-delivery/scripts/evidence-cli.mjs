@@ -81,7 +81,7 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
     if (!result.checks.length || result.checks.some((check) => !['pending', 'success', 'failure', 'skipped'].includes(check)))
       return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
     if (result.checks.includes('failure')) return { schemaVersion: 1, state: 'failure', repository, number, head, observations };
-    if (result.checks.every((check) => ['success', 'skipped'].includes(check))) return { schemaVersion: 1, state: 'complete', repository, number, head, observations, ...(threads ? { reviewThreads: threads } : {}) };
+    if (result.checks.every((check) => check === 'success')) return { schemaVersion: 1, state: 'complete', repository, number, head, observations, ...(threads ? { reviewThreads: threads } : {}) };
     const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
     if (delay) await sleep(delay);
   }
@@ -101,7 +101,7 @@ export async function observePullRequest({ repository, number, timeoutMs }, run 
   const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index],
     ...(item.detailsUrl ? { detailsUrl: item.detailsUrl } : {}) }));
   const duplicates = namedChecks.filter((item) => namedChecks.filter((other) => other.name === item.name).length > 1);
-  if (duplicates.length) {
+  if (value.statusCheckRollup.some((item) => item.__typename === 'CheckRun')) {
     need(watchSha(value.headRefOid), 'Missing check head');
     const response = await run('gh', ['api', '--paginate', '--jq', '{total_count, check_runs} | @json',
       `repos/${repository}/commits/${value.headRefOid}/check-runs?per_page=100`],
@@ -111,6 +111,8 @@ export async function observePullRequest({ repository, number, timeoutMs }, run 
       Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
     const runs = pages.flatMap((page) => page.check_runs);
     need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
+    need(runs.length === value.statusCheckRollup.filter((item) => item.__typename === 'CheckRun').length,
+      'Incomplete check-run rollup');
     for (const check of duplicates) {
       const matches = runs.filter((run) => run.name === check.name && check.detailsUrl && run.details_url === check.detailsUrl);
       need(matches.length === 1 && matches[0].head_sha === value.headRefOid &&

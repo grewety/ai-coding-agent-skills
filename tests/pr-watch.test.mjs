@@ -93,6 +93,10 @@ test('optional skipped checks settle but required skipped checks and unresolved 
   ] });
   const watch = (value, requiredChecks = ['verify']) => watchPullRequest({ ...input, settleAll: true, requiredChecks }, { observe: async () => value });
   assert.equal((await watch(optional)).state, 'complete');
+  let time = 0;
+  const legacy = await watchPullRequest(input, { now: () => time, sleep: async (ms) => { time += ms; },
+    observe: async () => observation(['skipped']) });
+  assert.equal(legacy.state, 'timeout');
   assert.equal((await watch(optional, ['optional'])).state, 'failure');
   const threads = { totalUnresolved: 1, unresolvedThreads: [{ id: 'thread', isOutdated: false, comments: [{ url: 'https://example.test/comment', commitOid: head }] }] };
   const result = await watch({ ...optional, reviewThreads: threads });
@@ -126,4 +130,19 @@ test('PR observation reads complete gh-compatible pages and rejects incomplete r
   assert.ok(calls.some((args) => args.includes('--paginate') && !args.includes('--slurp')));
   truncate = true;
   await assert.rejects(observePullRequest({ repository: 'owner/repo', number: 42, timeoutMs: 5000 }, run), /pagination/);
+});
+
+test('PR observation verifies paginated check-run completeness for unique names', async () => {
+  const calls = [];
+  const rollup = [{ __typename: 'CheckRun', name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+  const run = async (_command, args) => {
+    calls.push(args);
+    if (args[0] === 'pr') return { stdout: JSON.stringify({ headRefOid: head, state: 'OPEN', statusCheckRollup: rollup }) };
+    if (args.includes('--paginate')) return { stdout: JSON.stringify({ total_count: 2, check_runs: [
+      { name: 'verify', head_sha: head, id: 1 }, { name: 'security', head_sha: head, id: 2 },
+    ] }) + '\n' };
+    throw new Error('Unexpected thread readback');
+  };
+  await assert.rejects(observePullRequest({ repository: 'owner/repo', number: 42, timeoutMs: 5000 }, run), /Incomplete check-run rollup/);
+  assert.ok(calls.some((args) => args.includes('--paginate')));
 });
