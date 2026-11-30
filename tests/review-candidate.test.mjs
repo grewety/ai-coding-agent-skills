@@ -493,6 +493,22 @@ test("automatic detached workspace verifies candidate and quarantines only its o
   await writeFile(path.join(destination, "unowned.txt"), "preserve");
   await assert.rejects(autoDetachedWorkspace(f.request, f.workspace), /unowned changes/);
   assert.equal((await stat(path.join(destination, "unowned.txt"))).isFile(), true);
+  await assert.rejects(autoDetachedWorkspace({ ...f.request, mode: "approach" }, f.workspace), /identity/);
+  await assert.rejects(autoDetachedWorkspace(f.request, destination), /identity/);
+  await assert.rejects(autoDetachedWorkspace({ ...f.request, snapshot: { ...f.request.snapshot, target: "bad" } }, f.workspace), /identity/);
+});
+
+test("automatic workspace preserves unidentified paths and rejects changed attachments", async (t) => {
+  const f = await gitCandidate(t);
+  const destination = path.join(f.root, "unowned-workspace");
+  f.request.worker.identity.workspace = destination;
+  await mkdir(destination);
+  await writeFile(path.join(destination, "keep.txt"), "preserve");
+  await assert.rejects(autoDetachedWorkspace(f.request, f.workspace));
+  assert.equal((await stat(path.join(destination, "keep.txt"))).isFile(), true);
+  f.request.worker.identity.workspace = path.join(f.root, "another-workspace");
+  f.request.attachments["gate.txt"] = "f".repeat(64);
+  await assert.rejects(autoDetachedWorkspace(f.request, f.workspace), /attachment source differs/i);
 });
 
 test("archive closure checks and replays identical bytes and modes in logical planning coordinates", async (t) => {

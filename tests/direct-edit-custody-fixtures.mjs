@@ -124,12 +124,18 @@ test("direct-edit custody replays independent exact evidence and rejects tamperi
   assert.equal((await verifyReceiptEvidence(guard, false)).reviewProof.zeroWaiver, true);
   const verify = async (ref) => ({ ...await f.verifyHandover(ref), deliveryAccepted: false });
   const common = { request, records, workspace, verification: { issue, pullRequest: f.url + "1", integrated: head, verified: head } };
+  await assert.rejects(sealDirectEdit({ ...common, kind: "unknown", output: path.join(records, "invalid-kind.json") }, verify), /seal request/);
+  await assert.rejects(sealDirectEdit({ ...common, kind: "authority", authoritySource: authority,
+    output: path.join(workspace, "invalid-output.json") }, verify), /private records/);
   const sealedAuthority = await sealDirectEdit({ ...common, kind: "authority", authoritySource: authority,
     output: path.join(records, "sealed-authority.json") }, verify);
   const sealedAuthorityRef = { file: sealedAuthority.output, sha256: sealedAuthority.sha256 };
   const sealedCustody = await sealDirectEdit({ ...common, kind: "custody", output: path.join(records, "sealed-custody.json"),
     payload: { ...custody, authority: sealedAuthorityRef } }, verify);
   const sealedCustodyRef = { file: sealedCustody.output, sha256: sealedCustody.sha256 };
+  await assert.rejects(sealDirectEdit({ ...common, kind: "custody", output: path.join(records, "bad-review.json"),
+    payload: { ...custody, authority: sealedAuthorityRef } }, async (ref) => { const result = await verify(ref);
+    result.reviewProof.zeroWaiver = false; return result; }), /zero-waiver/);
   const sealedReceipt = await sealDirectEdit({ ...common, kind: "receipt", output: path.join(records, "sealed-receipt.json"),
     verification: { ...guard, ...common.verification, directEditCustody: sealedCustodyRef } }, verify);
   assert.equal(JSON.parse(readFileSync(sealedReceipt.output)).schemaVersion, 2);
