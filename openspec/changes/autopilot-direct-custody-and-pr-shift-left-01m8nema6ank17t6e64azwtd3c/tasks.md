@@ -9,7 +9,7 @@ Delivery mode: goal-first.
 
 ## 1. Verified local outcome
 
-- [ ] 1.1 Deliver the complete direct-edit schema 2 custody, detached review and deduplication, portable PR observation and pre-PR shift-left outcome, including regression tests, current specs, synchronized versions and documentation; verify every Goal Contract acceptance criterion and gate, baseline-to-candidate scanner disposition and independent exact-candidate zero-waiver review.
+- [x] 1.1 Deliver the complete direct-edit schema 2 custody, detached review and deduplication, portable PR observation and pre-PR shift-left outcome, including regression tests, current specs, synchronized versions and documentation; verify every Goal Contract acceptance criterion and gate, baseline-to-candidate scanner disposition and independent exact-candidate zero-waiver review.
 
 ## Workflow follow-up
 
