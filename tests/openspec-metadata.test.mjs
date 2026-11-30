@@ -35,11 +35,19 @@ function invoke(repo, ...args) {
 
 const currentSpecs = path.join(root, "openspec", "specs");
 
-test("active performance delta is promoted and current specs fit review exports", async () => {
+test("promotion checks added and modified requirements against synthetic current specs", () => {
+  const capability = "example";
+  const current = header("spec", "capability: example\n") + "# Example\n\n### Requirement: Added\nAdded body.\n\n### Requirement: Modified\nModified body.\n";
+  for (const [action, name, body] of [["ADDED", "Added", "Added body."], ["MODIFIED", "Modified", "Modified body."]]) {
+    const delta = `## ${action} Requirements\n\n### Requirement: ${name}\n${body}\n`;
+    assert.equal(checkPromotion({ capability, delta, current }), 1);
+    assert.throws(() => checkPromotion({ capability, delta, current: current.replace(`### Requirement: ${name}`, `### Requirement: Missing ${name}`) }), /missing or differs/);
+    assert.throws(() => checkPromotion({ capability, delta, current: current.replace(body, "Drifted body.") }), /missing or differs/);
+  }
+});
+
+test("current specs fit review exports", async () => {
   const capability = "openspec-integration";
-  const delta = await readFile(path.join(root, "openspec/changes/test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/specs", capability, "spec.md"), "utf8");
-  const current = await readFile(path.join(currentSpecs, capability, "spec.md"), "utf8");
-  assert.equal(checkPromotion({ capability, delta, current }), 1);
   const files = (await readdir(currentSpecs, { recursive: true })).filter((name) => path.basename(name) === "spec.md");
   assert.ok(files.includes(path.join(capability, "spec.md")));
   for (const name of files) {
