@@ -63,6 +63,8 @@ test("well-known build publishes every skill and all advertised files", async ()
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
       "references/herdr.md",
+      "references/orca.md",
+      "scripts/orca-driver-adapter.mjs",
       "templates/decision-card.md",
       "templates/hot.md",
       "templates/state.md",

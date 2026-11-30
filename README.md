@@ -796,8 +796,8 @@ See the [Claude release checks](docs/claude-installation.md#maintainer-verificat
 
 Current source versions are delivery 1.14.9 and its affected
 `openspec-development` plugin 1.14.9; `openspec-next` is 0.9.0 and
-`autonomous-orchestration` is 1.19.7 (core skill 0.29.7). The `delivery-operations`
-bundle and its two skills are 1.0.1. Complete well-known output,
+`autonomous-orchestration` is 1.19.8 (core skill 0.29.8). The `delivery-operations`
+bundle and Supervisor are 1.0.2; wiki sync is 1.0.1. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Include `scripts/delegated-delivery.mjs`

@@ -25,7 +25,7 @@ const expectedBundles = {
 const sharedSkills = [];
 const operationsFiles = {
   "release-train-supervisor": [
-    "SKILL.md", "references/herdr.md", "templates/decision-card.md", "templates/hot.md", "templates/state.md",
+    "SKILL.md", "references/herdr.md", "references/orca.md", "scripts/orca-driver-adapter.mjs", "templates/decision-card.md", "templates/hot.md", "templates/state.md",
   ],
   "wiki-delivery-sync": [
     "SKILL.md", "references/closeout.md", "templates/change-brief.md", "templates/decisions.md",

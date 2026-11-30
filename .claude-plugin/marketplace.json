@@ -20,7 +20,7 @@
     },
     {
       "name": "autonomous-orchestration",
-      "version": "1.19.7",
+      "version": "1.19.8",
       "description": "Optional implementation/review orchestration. Requires openspec-development and separately configured execution roles.",
       "source": "./",
       "strict": false,
@@ -30,7 +30,7 @@
     },
     {
       "name": "delivery-operations",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "description": "Optional release-train supervision and evidence-bound Markdown wiki coordination for adopting projects.",
       "source": "./",
       "strict": false,

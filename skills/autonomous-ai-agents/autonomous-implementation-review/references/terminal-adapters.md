@@ -7,6 +7,12 @@ dedicated worktree. Neither `delegate_task` nor client-native subagents execute
 an implementation or review role, and workers must not start `tmux`, `screen`,
 `zellij`, `orca`, or another multiplexer.
 
+An existing Orca environment does not alter this worker boundary. Direct-CLI
+workers remain available under their existing qualification. Orca same-session
+worker interaction requires its own verified native process, identity,
+read-only and human-input qualification before it can be advertised or selected.
+Orca Driver supervision qualification does not qualify a worker route.
+
 ## Candidate qualification and replacement readiness
 
 `CANDIDATE_RECORDS` and `qualifyCandidateAdapter(probe)` record the exact
