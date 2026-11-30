@@ -82,6 +82,8 @@ A missing, repinned, locked or ambiguous selected workspace needs recovery. See
 
 `preflight` also accepts a separate `feasibility` request with an absolute `repo`, pinned `{file, sha256}` references named `manifest` and `host`, and positive `maxPackets` and `maxUsd` bounds. It counts the two complete package inventories and repository scripts, estimates packet cost from the pinned manifest and host limit, and probes the configured `HERMES_SOURCE` and `PYTHONPATH` for a usable v16 scanner. The result is an estimate and grants neither execution nor spending authority. Failure or missing evidence returns `ok: false`. This mode does not replace P1–P8 admission. Compare raw v16 reports with the integrated baseline; the preflight does not run the scan.
 
+The estimate reports `costSettlement`: `reported` identifies a reviewer whose native stream can report cost, while `retained-upper-bound` indicates no native cost telemetry. A missing, malformed or unverified report still retains the applicable hold. Before an authorized PR creation an operator may explicitly run an optional local scanner through `evidence-cli.mjs pre-pr-hook --input REQUEST`. The request pins a separate `pre-pr-local-hook` authority for the exact detached checkout, head, argv and timeout, plus a fresh evidence output outside the checkout. A failed or incomplete capture blocks the workflow; displaying the command grants no execution or remote authority. The caller authenticates the authority and any external effects independently.
+
 ## Preflight observations
 
 Supply a `preflight` object of independently retained observations. With a

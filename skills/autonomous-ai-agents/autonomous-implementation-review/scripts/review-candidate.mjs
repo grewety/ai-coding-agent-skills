@@ -10,7 +10,7 @@ import { absolute, buildExport, checkExport, checkSealedDirectory, digest, equal
   prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { observeDirectRuntime, runDirectPacket } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
-import { checkPacketTurns, reviewClock, trustedJson } from "./review-preflight.mjs";
+import { autoDetachedWorkspace, checkPacketTurns, reviewClock, trustedJson } from "./review-preflight.mjs";
 import { checkProbeSpend, checkReviewSpend, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
@@ -439,7 +439,7 @@ function cli(argv) {
   need(Object.hasOwn(commands, command), "Invalid CLI option");
   const budgetOptions = ["budget-extension", "operator-key", "operator-key-sha256"];
   const optional = {
-    "--prepare": ["host-config"], "--check": ["host-config", "admission", ...budgetOptions],
+    "--prepare": ["host-config", "auto-detached-workspace"], "--check": ["host-config", "admission", ...budgetOptions],
     "--mode": ["admission", ...budgetOptions], "--verify": [], "--probe-check": [], "--probe": [],
   }[command];
   const args = arguments_.slice();
@@ -727,6 +727,8 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
 
 async function directCommand(command, mode, options) {
   const { request, expect } = await loadDirectInputs(options.request, options.expect);
+  const autoWorkspace = command === "--prepare" && options["auto-detached-workspace"] ?
+    await autoDetachedWorkspace(request, options["auto-detached-workspace"]) : null;
   need(!request.packetRetry || command !== "--prepare", "Packet retry reuses the original sealed export");
   need(mode === null || request.mode === mode, "CLI mode differs from Direct-CLI request");
   const exportDirectory = options.export;
@@ -802,7 +804,8 @@ async function directCommand(command, mode, options) {
   const runtimeReadback = { runtime: observed.runtime, maxBudgetUsd: config.maxBudgetUsd, ...(proofLevel ? { proofLevel } : {}) };
   if (command === "--prepare") {
     if (localFix) await retainedLocalFix(request, { ...expect, ...runtimeReadback }, await buildExport(request), verifyDirect);
-    return { exportSha256: await prepareExport(exportDirectory, request, expect.exportSha256, preflight), ...runtimeReadback };
+    return { exportSha256: await prepareExport(exportDirectory, request, expect.exportSha256, preflight), ...runtimeReadback,
+      ...(autoWorkspace ? { autoDetachedWorkspace: autoWorkspace } : {}) };
   }
   const retry = request.packetRetry ? await retainedPacketRetry(request, expect, exportDirectory, verifyDirect) : null;
   const prepared = retry?.prepared ?? await checkExport(exportDirectory, expect.exportSha256, request);
@@ -899,6 +902,7 @@ export async function reviewCommand(argv) {
   const { command, mode, options } = cli(argv);
   if (["--probe-check", "--probe"].includes(command)) return directProbe(command, options);
   const schemaVersion = (await readJson(options.expect)).schemaVersion;
+  need(schemaVersion === 2 || !options["auto-detached-workspace"], "Automatic detached workspace requires Direct-CLI review");
   if (schemaVersion === 2) return directCommand(command, mode, options);
   const { request, expect } = await loadInputs(options.request, options.expect);
   need(!(await reviewPolicy(request))?.directReviewer, "The integrated parent requires Direct-CLI evidence");

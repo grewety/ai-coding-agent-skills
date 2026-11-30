@@ -20,11 +20,14 @@ The launch reserves cost for every assigned packet before exposing approved inpu
 
 ```text
 node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST
+node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --auto-detached-workspace SOURCE
 node "$review_cli" --check --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 node "$review_cli" --mode approach --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 node "$review_cli" --verify --request REQUEST --expect EXPECT --export EXPORT --output OUTPUT
 ```
+
+The optional second preparation form creates the request's pinned reviewer workspace from `SOURCE` at the exact candidate SHA, verifies the clean detached clone, and copies only hash-matched attachment inputs. The workspace parent must be owner-private and outside all source worktrees. A previously created, unchanged automatic workspace is moved to a same-filesystem private `openspec-trash` quarantine; unknown or modified workspaces stop preparation. This local operation grants no paid review or remote authority.
 
 Use a schema 2 expectation with `requestSha256`, `configurationSha256`,
 `exportSha256` (null before preparation), and `model`. Retain the returned
@@ -35,6 +38,8 @@ the exact base, plan and target, complete diff, gate evidence and assigned
 files. Approach mode binds the raw planning inventory, charter, author and
 reviewer identities, and retained ledger. Keep expectations external to the run.
 Add the returned `statusSha256` to the independent expectation before `--verify`.
+
+Candidate preparation reports `deduplicatedAttachments` in the manifest when an attachment's bytes already appear in its reviewed file inventory. Gate and targeted-fix evidence remain separately named. The request and manifest remain independently pinned, and replay rebuilds the inventory before accepting it.
 
 Use a schema 3 host with `reviewer` settings (client, model, optional
 reasoning effort, timeout and concurrency) and a supportable per-session

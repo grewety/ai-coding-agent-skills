@@ -51,6 +51,12 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
     if (result.head !== head) return { schemaVersion: 1, state: 'changed-head', repository, number, head, observedHead: result.head, observations };
     if (!['OPEN', 'CLOSED', 'MERGED'].includes(result.prState)) return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
     if (result.prState !== 'OPEN') return { schemaVersion: 1, state: 'closed', repository, number, head, observations, prState: result.prState };
+    const threads = result.reviewThreads;
+    if (settleAll && (!threads || !Number.isSafeInteger(threads.totalUnresolved) ||
+        !Array.isArray(threads.unresolvedThreads) || threads.totalUnresolved !== threads.unresolvedThreads.length))
+      return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: 'Review threads unavailable' };
+    if (threads?.totalUnresolved > 0)
+      return { schemaVersion: 1, state: 'unresolved-threads', repository, number, head, observations, reviewThreads: threads };
     if (settleAll) {
       const named = result.namedChecks;
       if (!Array.isArray(named) || requiredChecks.some((name) => {
@@ -64,25 +70,25 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
       }))
         return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: 'Required check missing or ambiguous' };
       lastChecks = requiredChecks.flatMap((name) => named.filter((check) => check.name === name));
-      if (lastChecks.some((check) => !['pending', 'success', 'failure'].includes(check.state)))
+      if (lastChecks.some((check) => !['pending', 'success', 'failure', 'skipped'].includes(check.state)))
         return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, checks: lastChecks };
       if (lastChecks.every((check) => check.state !== 'pending'))
-        return { schemaVersion: 1, state: lastChecks.some((check) => check.state === 'failure') ? 'failure' : 'complete', repository, number, head, observations, checks: lastChecks };
+        return { schemaVersion: 1, state: lastChecks.some((check) => ['failure', 'skipped'].includes(check.state)) ? 'failure' : 'complete', repository, number, head, observations, checks: lastChecks, reviewThreads: threads };
       const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
       if (delay) await sleep(delay);
       continue;
     }
-    if (!result.checks.length || result.checks.some((check) => !['pending', 'success', 'failure'].includes(check)))
+    if (!result.checks.length || result.checks.some((check) => !['pending', 'success', 'failure', 'skipped'].includes(check)))
       return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
     if (result.checks.includes('failure')) return { schemaVersion: 1, state: 'failure', repository, number, head, observations };
-    if (result.checks.every((check) => check === 'success')) return { schemaVersion: 1, state: 'complete', repository, number, head, observations };
+    if (result.checks.every((check) => check === 'success')) return { schemaVersion: 1, state: 'complete', repository, number, head, observations, ...(threads ? { reviewThreads: threads } : {}) };
     const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
     if (delay) await sleep(delay);
   }
 }
 
-async function observePullRequest({ repository, number, timeoutMs }) {
-  const { stdout } = await runFile('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefOid,state,statusCheckRollup'],
+export async function observePullRequest({ repository, number, timeoutMs }, run = runFile) {
+  const { stdout } = await run('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefOid,state,statusCheckRollup'],
     { timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true });
   const value = JSON.parse(stdout);
   need(Array.isArray(value.statusCheckRollup), 'Missing check rollup');
@@ -90,21 +96,23 @@ async function observePullRequest({ repository, number, timeoutMs }) {
     if (item.__typename === 'StatusContext') return ({ SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure', PENDING: 'pending', EXPECTED: 'pending' })[item.state];
     if (item.__typename !== 'CheckRun') return undefined;
     if (item.status !== 'COMPLETED') return ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(item.status) ? 'pending' : undefined;
-    return ({ SUCCESS: 'success', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
+    return ({ SUCCESS: 'success', SKIPPED: 'skipped', NEUTRAL: 'skipped', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
   });
   const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index],
     ...(item.detailsUrl ? { detailsUrl: item.detailsUrl } : {}) }));
   const duplicates = namedChecks.filter((item) => namedChecks.filter((other) => other.name === item.name).length > 1);
-  if (duplicates.length) {
+  if (value.statusCheckRollup.some((item) => item.__typename === 'CheckRun')) {
     need(watchSha(value.headRefOid), 'Missing check head');
-    const response = await runFile('gh', ['api', '--paginate', '--slurp',
+    const response = await run('gh', ['api', '--paginate', '--jq', '{total_count, check_runs} | @json',
       `repos/${repository}/commits/${value.headRefOid}/check-runs?per_page=100`],
     { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-    const pages = JSON.parse(response.stdout);
+    const pages = response.stdout.trim().split('\n').map((line) => JSON.parse(line));
     need(Array.isArray(pages) && pages.length > 0 && pages.every((page) => Array.isArray(page.check_runs) &&
       Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
     const runs = pages.flatMap((page) => page.check_runs);
     need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
+    need(runs.length === value.statusCheckRollup.filter((item) => item.__typename === 'CheckRun').length,
+      'Incomplete check-run rollup');
     for (const check of duplicates) {
       const matches = runs.filter((run) => run.name === check.name && check.detailsUrl && run.details_url === check.detailsUrl);
       need(matches.length === 1 && matches[0].head_sha === value.headRefOid &&
@@ -113,7 +121,38 @@ async function observePullRequest({ repository, number, timeoutMs }) {
       check.runId = String(matches[0].id);
     }
   }
-  return { head: value.headRefOid, prState: value.state, checks, namedChecks };
+  const reviewThreads = await readReviewThreads(repository, number, timeoutMs, run);
+  return { head: value.headRefOid, prState: value.state, checks, namedChecks, reviewThreads };
+}
+
+async function readReviewThreads(repository, number, timeoutMs, run) {
+  const [owner, name] = repository.split('/');
+  const query = 'query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved isOutdated path line comments(first:100){nodes{url commit{oid}} pageInfo{hasNextPage}}} pageInfo{hasNextPage endCursor}}}}}';
+  const unresolvedThreads = [], seen = new Set(); let cursor = null;
+  for (let page = 0; page < 100; page++) {
+    const args = ['api', 'graphql', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`];
+    if (cursor !== null) args.push('-f', `cursor=${cursor}`);
+    const { stdout } = await run('gh', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    const data = JSON.parse(stdout); const threads = data.data?.repository?.pullRequest?.reviewThreads;
+    need(!data.errors && Array.isArray(threads?.nodes) && typeof threads.pageInfo?.hasNextPage === 'boolean', 'Incomplete review-thread readback');
+    for (const thread of threads.nodes) {
+      need(typeof thread.id === 'string' && !seen.has(thread.id) && typeof thread.isResolved === 'boolean' &&
+        typeof thread.isOutdated === 'boolean' && Array.isArray(thread.comments?.nodes) && thread.comments.pageInfo?.hasNextPage === false,
+      'Incomplete review-thread data');
+      seen.add(thread.id);
+      if (!thread.isResolved) {
+        need(thread.comments.nodes.length > 0 && thread.comments.nodes.every((comment) => typeof comment.url === 'string' &&
+          (comment.commit === null || watchSha(comment.commit?.oid))), 'Incomplete review-thread comments');
+        unresolvedThreads.push({ id: thread.id, path: thread.path, line: thread.line, isOutdated: thread.isOutdated,
+          url: thread.comments.nodes[0].url, commitOid: thread.comments.nodes[0].commit?.oid ?? null,
+          comments: thread.comments.nodes.map((comment) => ({ url: comment.url, commitOid: comment.commit?.oid ?? null })) });
+      }
+    }
+    if (!threads.pageInfo.hasNextPage) return { totalUnresolved: unresolvedThreads.length, unresolvedThreads };
+    need(typeof threads.pageInfo.endCursor === 'string' && threads.pageInfo.endCursor && threads.pageInfo.endCursor !== cursor, 'Invalid review-thread cursor');
+    cursor = threads.pageInfo.endCursor;
+  }
+  throw new Error('Review-thread pagination limit exceeded');
 }
 
 const hash = value => sha256(stableJson(value));
@@ -378,6 +417,9 @@ export async function captureGates(request) {
 }
 
 export async function evidenceCommand(command, input) {
+  if (command === "pre-pr-hook") return (await import("./delivery-preflight.mjs")).runPrePrHook(input);
+  if (command === "direct-edit-readiness") return (await import("./finish-readiness.mjs")).directEditReadiness(input, verifyHandover);
+  if (command === "direct-edit-seal") return (await import("./finish-readiness.mjs")).sealDirectEdit(input, verifyHandover);
   if (command === "gate-capture") return captureGates(input);
   if (command === "capture") {
     const { cwd, revision = null, output, argv, timeoutMs, scope, environmentScope } = input;

@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gitEnvironment } from "./git-environment.mjs";
-import { readBounded, sha256 } from "./evidence-retention.mjs";
+import { readBounded, separate, sha256 } from "./evidence-retention.mjs";
 import { validateDirectHost } from "./agent-role-adapters.mjs";
 import { reviewProofLevels } from "./low-touch-policy.mjs";
 
@@ -91,7 +91,10 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     need(Number.isSafeInteger(maxPackets) && maxPackets > 0 && Number.isFinite(maxUsd) && maxUsd > 0, 'Missing review cost bounds');
     const packetCount = manifest.packets.length, estimatedUsd = packetCount * host.maxBudgetUsd;
     need(packetCount <= maxPackets && estimatedUsd <= maxUsd, `Review estimate exceeds cap: ${packetCount} packets, ${estimatedUsd} USD`);
-    return { packetCount, maxPackets, estimatedUsd, maxUsd, estimateOnly: true };
+    // Native Claude result streams can report cost; missing or invalid telemetry
+    // still retains the applicable reservation during actual settlement.
+    const costSettlement = config.reviewer.client === 'claude' ? 'reported' : 'retained-upper-bound';
+    return { packetCount, maxPackets, estimatedUsd, maxUsd, costSettlement, estimateOnly: true };
   });
   add('hermes', () => {
     const source = env.HERMES_SOURCE, pythonPath = env.PYTHONPATH;
@@ -102,4 +105,23 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     return { source, pythonPath, scannerSha256: sha256(readFileSync(scanner)), baselineDiff: 'diff -u "$BASELINE_REPORT" "$CANDIDATE_REPORT"' };
   });
   return { schemaVersion: 1, ok: checks.every((check) => check.ok), checks, executionAuthorized: false, spendingAuthorized: false };
+}
+
+// A hook is opt-in and binds a single command and checkout to a separately
+// retained authority. The caller still authenticates that authority.
+export async function runPrePrHook(input, capture) {
+  const authority = pinned(input.authority);
+  need(authority.schemaVersion === 1 && authority.kind === 'pre-pr-local-hook' && authority.authorized === true &&
+    typeof authority.reference === 'string' && authority.reference.trim() && authority.checkout === input.checkout &&
+    authority.head === input.head && JSON.stringify(authority.argv) === JSON.stringify(input.argv) &&
+    authority.timeoutMs === input.timeoutMs && /^[a-f0-9]{40}$/.test(input.head) && path.isAbsolute(input.checkout) &&
+    path.isAbsolute(input.output) && separate(input.authority.file, input.checkout) && separate(input.authority.file, input.output) &&
+    Array.isArray(input.argv) && input.argv.length > 0 && input.argv.every((v) => typeof v === 'string' && v && !v.includes('\0')) &&
+    Number.isSafeInteger(input.timeoutMs) && input.timeoutMs > 0 && input.timeoutMs <= 3600000,
+  'Missing exact pre-PR hook authority');
+  const run = capture ?? (await import('./evidence-cli.mjs')).evidenceCommand;
+  const result = await run('capture', { cwd: input.checkout, revision: input.head, detached: true,
+    output: input.output, argv: input.argv, timeoutMs: input.timeoutMs, scope: 'pre-pr-local-hook',
+    environmentScope: 'authorized-detached-checkout' });
+  return { ...result, authorityReference: authority.reference };
 }

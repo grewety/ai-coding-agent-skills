@@ -8,6 +8,7 @@ import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readF
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readClosed, safePath, validateRequest, writeClosed } from "./worker-handoff.mjs";
+import { deduplicateAttachments } from "./review-preflight.mjs";
 
 export const need = (condition, message) => { if (!condition) throw new Error(message); };
 export const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -894,7 +895,7 @@ export async function buildExport(request) {
   for (const name of Object.keys(request.attachments).sort()) {
     common.push(remember("context/" + name, await readApproved(workspace, name, request.attachments[name])));
   }
-  let packets;
+  let packets, deduplicatedAttachments = [];
   if (request.mode === "candidate") {
     const s = request.snapshot;
     await verifiedGitRoot(workspace);
@@ -943,6 +944,7 @@ export async function buildExport(request) {
       need(exportable(name, change), "Excluded PR-fix impacted path");
       common.push(remember("target/" + name, blob(workspace, newTree.get(name), name)));
     }
+    deduplicatedAttachments = deduplicateAttachments(request, files, common);
     common.push(remember("review-context.json", jsonBytes({
       base: s.base, target: s.target, plan: s.plan, planDigest: s.planDigest,
       acceptance: w.acceptance, outcome: w.outcome, scope: w.scope, nonGoals: w.nonGoals, gates: s.gates,
@@ -990,6 +992,7 @@ export async function buildExport(request) {
       "File-specific acceptance must name an applicable packet, not global acceptance");
   }
   const manifest = { schemaVersion: 1, mode: request.mode, requestSha256: hash(jsonBytes(request)),
+    ...(request.mode === "candidate" ? { deduplicatedAttachments } : {}),
     ...(request.reviewProtocol ? { reviewProtocol: request.reviewProtocol } : {}),
     files: [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
       .map(([name, bytes]) => ({ name, bytes: bytes.length, sha256: hash(bytes) })), packets };

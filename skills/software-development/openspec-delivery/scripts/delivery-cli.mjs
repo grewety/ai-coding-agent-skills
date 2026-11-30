@@ -427,8 +427,7 @@ async function deliveryEvaluation(input, options) {
         restrictions = narrowRestrictions(checkpoint.restrictions, restrictions);
       }
       if (input.delegation && authority.grant) {
-        // The exclusive runtime consumes its own pinned file-backed authority
-        // format. It must retain the short transaction and stay within it.
+        // Retain the short transaction in the pinned runtime authority.
         need(input.runtimeAuthority?.approvalReference === authority.approval.reference &&
           input.runtimeAuthority?.grantReference === authority.grant.reference &&
           observed(input.runtimeAuthority), "Runtime authority is not bound to the short operator transaction");
@@ -649,14 +648,12 @@ async function evaluateFinishReadiness(input, options) {
     const parentArgv = gateArgv(retainedJson(input.gateRun));
     const childArgv = gateArgv(retainedJson(completion.childGate));
     if (completion.gateInheritance === "checkbox-child") {
-      // This prospective exception is controlled by the integrated parent, never
-      // by a spec changed in the candidate currently being checked.
+      // The integrated parent controls this exception.
       const policySpec = committedDocument(input.repo, e.context.parent, "openspec/specs/openspec-integration/spec.md");
       verifyChildGatePolicy({ integratedSpec: policySpec, childArgv });
       need(parentArgv.length > 0 && !same(parentArgv, childArgv), "Missing distinct approved parent gates");
       reviewedGateCommands = parentArgv;
-      // finishReadiness independently proves the direct checkbox-only edge and
-      // verifies the child's exact-SHA evidence after the parent result passed.
+      // The child still needs its exact gates and checkbox proof.
     } else {
       need(completion.gateInheritance === undefined &&
         same(parentArgv, childArgv),
@@ -686,6 +683,7 @@ function decorateStatus(base, input, evaluation, extras = {}) {
 }
 
 export async function deliveryCommand(command, input, options) {
+  if (command === "finish-readiness" && input.directEdit) return (await import("./finish-readiness.mjs")).directEditReadiness(input.directEdit, verifyHandover);
   if (command === "gate-capture") return captureGateBundle(input);
   if (command === "verify-checkbox-inheritance") return verifyCheckboxInheritance(input);
   if (command === "finish-preflight") return deliveryCommand("finish-readiness", input, options);
@@ -856,8 +854,7 @@ export async function deliveryCommand(command, input, options) {
           const checked = await evidenceCommand("assert-closeout", closeout);
           if (checked.ok && checked.assertions.some(({ predicate }) => predicate === "CLOSURE_PREDICATES_MET")) {
             const { context, policy } = e;
-            // After retirement the immutable candidate can still be read by ID
-            // from the primary checkout's shared object history.
+            // Retired candidates remain readable by ID from shared history.
             snapshot ??= { ...candidate({ repo: input.repo, base: context.parent, plan: context.plan, mode: policy.mode,
               target: context.target, head: input.head, change: context.change, "expect-plan": e.identity.planDigest }, false), change: context.change };
             if (snapshot.tasksComplete && !context.proofLevel) closure = { verified: true, change: e.identity.change, candidateSha: snapshot.head };

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { scratch } from "./item55-review-concurrency.test.mjs?fixtures";
@@ -13,6 +13,24 @@ import { auditClaudeStream, auditPiStream } from "../skills/autonomous-ai-agents
 import { piReviewer } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-role-adapters.mjs";
 import { admitReceipt, reviewPrompt, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { convergencePacket, startConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
+import { autoDetachedWorkspace, deduplicateAttachments } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+
+test("deduplication requires identical reviewed postimage and retains protected evidence", () => {
+  const request = { attachments: { "same": "x", "different": "y", "gate": "z" }, snapshot: { gates: [{ evidence: "gate" }] } };
+  const files = new Map([["context/same", Buffer.from("a")], ["target/same", Buffer.from("a")],
+    ["context/different", Buffer.from("a")], ["target/different", Buffer.from("b")],
+    ["context/gate", Buffer.from("a")], ["target/gate", Buffer.from("a")]]);
+  const common = ["context/same", "context/different", "context/gate"];
+  assert.deepEqual(deduplicateAttachments(request, files, common), ["same"]);
+  assert.deepEqual(common, ["context/different", "context/gate"]);
+  assert.equal(files.has("target/same"), true);
+  assert.equal(files.has("context/gate"), true);
+  const missing = new Map([["context/same", Buffer.from("a")], ["target/same", Buffer.from("a")]]);
+  const unrelated = ["context/other"];
+  assert.throws(() => deduplicateAttachments({ attachments: { same: "x" }, snapshot: {} }, missing, unrelated), /missing from the common inventory/);
+  assert.deepEqual(unrelated, ["context/other"]);
+  assert.equal(missing.has("context/same"), true);
+});
 
 const beginReceipt = "BEGIN_REVIEW_RECEIPT";
 const endReceipt = "END_REVIEW_RECEIPT";
@@ -450,6 +468,53 @@ async function archivedCandidate(t, variant) {
   f.request.limits.diffBytes = 8192;
   return { ...f, active, archive, target };
 }
+
+test("candidate export removes redundant attachment bytes while preserving reviewed postimages", async (t) => {
+  const f = await gitCandidate(t);
+  const name = f.changeFiles[0];
+  const content = "new " + name.repeat(14) + "\n";
+  f.request.attachments[name] = hash(content);
+  const { manifest, files } = await buildExport(f.request);
+  assert.deepEqual(manifest.deduplicatedAttachments, [name]);
+  assert.equal(files.has("context/" + name), false);
+  assert.equal(files.get("target/" + name).toString(), content);
+  assert.ok(manifest.packets.some((packet) => packet.paths.includes("target/" + name)));
+  assert.ok(manifest.packets.every((packet) => packet.paths.includes("context/gate.txt")));
+});
+
+test("automatic detached workspace verifies candidate and quarantines only its own unchanged clone", async (t) => {
+  const f = await gitCandidate(t);
+  const destination = path.join(f.root, "detached-review");
+  f.request.worker.identity.workspace = destination;
+  const first = await autoDetachedWorkspace(f.request, f.workspace);
+  assert.equal(first.target, f.target);
+  assert.deepEqual(first.copiedAttachments, ["gate.txt"]);
+  const exported = await buildExport(f.request);
+  assert.equal(exported.files.get("context/gate.txt").toString(), "synthetic test passed\n");
+  await autoDetachedWorkspace(f.request, f.workspace);
+  const trash = path.join(f.root, "openspec-trash");
+  assert.equal((await stat(trash)).mode & 0o777, 0o700);
+  assert.equal((await readdir(trash)).filter((name) => name.startsWith("obsolete-fixture-change-")).length, 2);
+  await writeFile(path.join(destination, "unowned.txt"), "preserve");
+  await assert.rejects(autoDetachedWorkspace(f.request, f.workspace), /unowned changes/);
+  assert.equal((await stat(path.join(destination, "unowned.txt"))).isFile(), true);
+  await assert.rejects(autoDetachedWorkspace({ ...f.request, mode: "approach" }, f.workspace), /identity/);
+  await assert.rejects(autoDetachedWorkspace(f.request, destination), /identity/);
+  await assert.rejects(autoDetachedWorkspace({ ...f.request, snapshot: { ...f.request.snapshot, target: "bad" } }, f.workspace), /identity/);
+});
+
+test("automatic workspace preserves unidentified paths and rejects changed attachments", async (t) => {
+  const f = await gitCandidate(t);
+  const destination = path.join(f.root, "unowned-workspace");
+  f.request.worker.identity.workspace = destination;
+  await mkdir(destination);
+  await writeFile(path.join(destination, "keep.txt"), "preserve");
+  await assert.rejects(autoDetachedWorkspace(f.request, f.workspace));
+  assert.equal((await stat(path.join(destination, "keep.txt"))).isFile(), true);
+  f.request.worker.identity.workspace = path.join(f.root, "another-workspace");
+  f.request.attachments["gate.txt"] = "f".repeat(64);
+  await assert.rejects(autoDetachedWorkspace(f.request, f.workspace), /attachment source differs/i);
+});
 
 test("archive closure checks and replays identical bytes and modes in logical planning coordinates", async (t) => {
   const f = await archivedCandidate(t, "authorized-receipt");

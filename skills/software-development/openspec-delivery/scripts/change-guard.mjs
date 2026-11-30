@@ -22,8 +22,7 @@ const childEnv = () => gitEnvironment(process.env);
 const MAX_EVIDENCE_BYTES = 1024 * 1024;
 const MAX_CLOSURE_COMMITS = 200;
 
-// Replacement objects are disabled and repository-configured fsmonitor commands are
-// neutralized for every child process; the helper never runs repository hooks.
+// Git subprocesses disable replacement objects, fsmonitor and hooks.
 const immutableReads = new Map();
 let immutableBytes = 0;
 function rememberImmutable(key, bytes) {
@@ -182,9 +181,7 @@ const fenceMark = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const indentedCode = /^(?: {4,}|\t)/;
 const bulletList = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/;
 
-// Strict task grammar: a list checkbox at 0-3 leading spaces, optionally blockquoted.
-// Fenced blocks, indented code and HTML comments are not tasks; anything else that
-// still looks like a checkbox is ambiguous, so it fails closed instead of being skipped.
+// Strict task grammar excludes code and comments and rejects ambiguity.
 function taskLines(source) {
   const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
   source = source.slice(bom.length);
@@ -453,8 +450,7 @@ export function goalSnapshot(repo, ref, change, policyRevision, snapshot = plann
   return { ...inputs, digest: goalContractIdentity({ change, policyRevision, ...inputs }) };
 }
 
-// This digest is observational: existing approvals and all candidate evidence
-// remain SHA-bound until a separately verified continuation admits it.
+// This digest does not change existing approval or evidence bindings.
 export function goalContractContentDigest(repo, ref, change, policyRevision, target) {
   const policy = integratedPolicyContext(repo, policyRevision, target);
   requireThat(policy.ok && policy.goalFirstOptIn, "Content identity requires verified integrated Goal-First policy");
@@ -650,7 +646,7 @@ export function proveTaskCompletion(input, reviewedParent, acceptedTaskIds) {
   return { reviewedParent, acceptanceChild: head, taskIds };
 }
 
-function evidence(file) {
+function evidence(file, versions = [1]) {
   const absolute = path.resolve(file);
   const before = lstatSync(absolute);
   requireThat(before.isFile() && !before.isSymbolicLink() && before.size <= MAX_EVIDENCE_BYTES, "Expected a regular bounded evidence JSON file");
@@ -674,7 +670,7 @@ function evidence(file) {
     const source = decode(bytes, "Evidence file is not valid UTF-8");
     let value;
     try { value = JSON.parse(source); } catch { throw new Error("Evidence file is not valid JSON"); }
-    requireThat(value && typeof value === "object" && !Array.isArray(value) && value.schemaVersion === 1, "Unsupported evidence schema");
+    requireThat(value && typeof value === "object" && !Array.isArray(value) && versions.includes(value.schemaVersion), "Unsupported evidence schema");
     return { value, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
   } finally { closeSync(descriptor); }
 }
@@ -694,7 +690,7 @@ function review(value, snapshot, o) {
   requireThat(value.head === snapshot.head && value.planDigest === snapshot.planDigest, "Review names a stale candidate or plan");
   requireThat(value.verdict === "pass" && Array.isArray(value.findings) && value.findings.length === 0, "Unresolved review findings");
   requireThat(text(value.reviewer) && text(value.reference), "Missing independent review references");
-  gates(value.gates, snapshot.head);
+  if (!o.directGates) gates(value.gates, snapshot.head);
 }
 const sameEntry = (a, b) => Boolean(a && b && a.oid === b.oid && a.mode === b.mode && a.type === b.type);
 const isEvidence = (relative) => relative.startsWith("evidence/") && /\.(?:json|md|txt|log)$/.test(relative);
@@ -728,8 +724,7 @@ function delta(before, after, change, label) {
     requireThat((isRegular(current) && isEvidence(relative)) || sameEntry(current, before.get(active + relative)), `Unverified target content: ${file} (${label})`);
   }
 }
-// Every closure commit is checked against its in-range parents, not only the net
-// verified..target diff, so evidence added and later rewritten cannot disappear.
+// Check every in-range closure edge, not only the net diff.
 function fresh(repo, verified, target, change, limit) {
   const commits = git(repo, "rev-list", `${verified}..${target}`).trim().split("\n").filter(Boolean);
   requireThat(commits.length <= limit, `Closure history is too large to verify (${commits.length} commits > ${limit})`);
@@ -783,13 +778,13 @@ function receiptPath(value, change) {
   return value;
 }
 async function receipt(o, requireCheckout = true) {
-  const record = evidence(o.receipt);
+  const record = evidence(o.receipt, [1, 2]);
   identity(record.value, o);
   const mode = record.value.mode ?? "task-guided";
   const lineage = record.value.prFixLineage;
   const policyTarget = o.policyTarget ?? o["policy-target"] ?? lineage?.policyTarget ?? o.target;
   if (lineage) {
-    requireThat(archivePattern(o.change).test(o["receipt-path"] ?? ""), "PR-fix receipt must be read back from committed archive custody");
+    requireThat(record.value.directEditCustody && o["receipt-path"] === undefined || archivePattern(o.change).test(o["receipt-path"] ?? ""), "PR-fix receipt requires archive custody");
     ancestor(o.repo, commit(o.repo, policyTarget), commit(o.repo, o.target));
   }
   const snapshot = candidate({ ...o, target: policyTarget, mode, base: record.value.base, head: record.value.head, plan: record.value.plan,
@@ -797,9 +792,10 @@ async function receipt(o, requireCheckout = true) {
   requireThat(snapshot.tasksComplete, "Incomplete implementation tasks cannot complete a change");
   const completion = record.value.taskCompletion;
   const direct = record.value.directEditCustody;
-  requireThat(!(direct && (completion || lineage || o.finishCheckpoint || o.finishRemote)) &&
+  requireThat(record.value.schemaVersion !== 2 || direct && record.value.bootstrapDisposition === undefined, "Receipt schema 2 requires direct-edit custody");
+  requireThat(!(direct && (o.finishCheckpoint || o.finishRemote)) &&
     Boolean(direct) === Boolean(o.directEditCustody) && (!o.directClosure || direct), "Direct-edit custody conflicts or is missing");
-  requireThat(!(completion && lineage) && Boolean(lineage) === Boolean(o.prFixLineage), "Receipt PR-fix custody is missing or conflicts with task completion");
+  requireThat((direct || !(completion && lineage)) && Boolean(lineage) === Boolean(o.prFixLineage), "Receipt PR-fix custody is missing or conflicts with task completion");
   const integrated = commit(o.repo, record.value.integrated);
   const verified = commit(o.repo, record.value.verified);
   const target = commit(o.repo, o.target);
@@ -846,13 +842,13 @@ async function receipt(o, requireCheckout = true) {
     verifier.verifyPrFixIntegration(replayRequest, fix, integrated, verified);
   }
   if (completion) {
-    const proof = proveTaskCompletion({ repo: o.repo, change: o.change, head: snapshot.head, base: snapshot.base, plan: snapshot.plan,
+    const proof = proveTaskCompletion({ repo: o.repo, change: o.change, head: direct && lineage ? completion.acceptanceChild : snapshot.head, base: snapshot.base, plan: snapshot.plan,
       mode, target: o.policyTarget ?? o.target, "expect-plan": snapshot.planDigest }, completion.reviewedParent, completion.taskIds);
     requireThat(proof.acceptanceChild === completion.acceptanceChild && JSON.stringify(proof.taskIds) === JSON.stringify(completion.taskIds),
       "Receipt task completion differs from Git proof");
   }
   const reviewedHead = completion?.reviewedParent ?? fix?.reviewedAncestor ?? snapshot.head;
-  review(record.value.review, { ...snapshot, head: reviewedHead }, o);
+  review(record.value.review, { ...snapshot, head: reviewedHead }, { ...o, directGates: Boolean(direct) });
   let reviewProof;
   let closureReviewProof;
   if (replay) {
@@ -875,7 +871,8 @@ async function receipt(o, requireCheckout = true) {
     const digest = mode === "goal-first" ? goalSnapshot(o.repo, ref, o.change, snapshot.base, current).digest : current.digest;
     requireThat(digest === snapshot.planDigest && current.complete, "Integrated planning content changed or tasks incomplete");
   }
-  gates(record.value.gates, verified);
+  if (direct) (await import("./finish-readiness.mjs")).verifyDirectReceiptRows(record.value, o.directEditCustody, replayRequest, replay);
+  else gates(record.value.gates, verified);
   if (replay?.hermes) requireThat(record.value.hermes?.command === "npm run test:security" &&
     record.value.hermes.commit === verified && record.value.hermes.exitCode === 1 &&
     record.value.hermes.baselineDisposition?.baselineSha === snapshot.base &&

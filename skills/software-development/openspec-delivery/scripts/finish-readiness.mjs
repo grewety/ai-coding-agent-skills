@@ -1,6 +1,11 @@
-import { candidate, committedDocument, planning, proveTaskCompletion } from "./change-guard.mjs";
+import { candidate, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion } from "./change-guard.mjs";
 import { verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
+import { readBounded, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
+import { privateRecords, sealedObservation } from "./operator-records.mjs";
+import { linkSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const capabilityName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -157,4 +162,201 @@ export async function finishPrFixReadiness(input, result, ref, verifyHandover, o
   } catch (error) {
     return { ...readiness, ready: false, predicate: "FULL_EXACT_HEAD_REVIEW_REQUIRED", issue: error.message };
   }
+}
+
+// Compose existing exact-edge verifiers without allowing the direct-edit route
+// to substitute a worker checkpoint or weaken either review or gate proof.
+export async function directEditReview({ request, custody, identity, records, policy, gate, approvedGates,
+  pullRequest, integrated, verified, verifyHandover, gatePass, verifyReview, verifyIntegration }) {
+  const completion = custody.taskCompletion;
+  if (completion) {
+    need(completion.acceptanceChild === request.head || custody.prFixLineage, 'Direct-edit completion child is not the candidate');
+    const proof = proveTaskCompletion({ ...request, head: completion.acceptanceChild }, completion.reviewedParent, completion.taskIds);
+    need(proof.acceptanceChild === completion.acceptanceChild &&
+      JSON.stringify(proof.taskIds) === JSON.stringify(completion.taskIds), 'Direct-edit task completion differs');
+  }
+  if (custody.prFixLineage) {
+    const lineage = await verifyPrFixLineage(request, custody.prFixLineage, verifyHandover, {
+      workspace: identity.workspace, records, hostConfigurationSha256: custody.hostConfigurationSha256, pullRequest,
+      ...(request.mode === 'task-guided' ? { acceptedAncestorGate: custody.ancestorGate,
+        approvedTaskGates: approvedGates } : {}),
+      ...(completion ? { requireAcceptedTaskIds: true, acceptedTaskIds: completion.taskIds } : {}),
+    });
+    const proof = lineage.proof;
+    need(proof.finalGate === gate.reference && (!completion || proof.reviewedAncestor === completion.reviewedParent &&
+      proof.acceptanceChild === completion.acceptanceChild && JSON.stringify(proof.taskIds) === JSON.stringify(completion.taskIds)),
+    'Direct-edit PR-fix lineage differs from completion or final gates');
+    verifyIntegration(request, proof, integrated, verified);
+    need(proof.ancestorReview.session === custody.implementationReview.session &&
+      proof.ancestorReview.reference === custody.implementationReview.reference &&
+      stableJson(proof.ancestorReview.reviewProof) === stableJson(custody.implementationReview.reviewProof),
+      'Direct-edit ancestor review differs from the retained review');
+    return { reviewProof: proof.ancestorReview.reviewProof, completion, prFix: lineage };
+  }
+  const head = completion?.reviewedParent ?? request.head;
+  const reviewedGate = completion ? gatePass(completion.reviewedGate, records, identity, head, approvedGates) : gate;
+  need(reviewedGate.passed, 'Direct-edit reviewed parent gates failed');
+  const reviewProof = await verifyReview({ policy, identity, records, readback: custody.implementationReview,
+    handover: custody.handover, head, base: request.plan, gate: reviewedGate,
+    host: custody.hostConfigurationSha256, verifyHandover });
+  return { reviewProof, completion };
+}
+
+// Local readiness is not a merge receipt: it binds the reviewed parent and
+// exact child gates, and leaves protected finish under separate authority.
+export async function directEditReadiness(input, verifyHandover) {
+  try {
+    const { repo, head, plan, change, base, review, parentGate, childGate, acceptedTaskIds } = input;
+    need(input.mode === 'goal-first' && repo === input.workspace && typeof verifyHandover === 'function' && Array.isArray(acceptedTaskIds) &&
+      acceptedTaskIds.length > 0 && review && parentGate && childGate, 'Missing direct-edit local evidence');
+    need(['verifier', 'request', 'expect', 'exportDirectory', 'output'].every((key) =>
+      typeof review[key] === 'string' && separate(repo, review[key])), 'Direct-edit review evidence overlaps the implementation');
+    const snapshot = candidate(input, false), goal = goalSnapshot(repo, plan, change, base);
+    need(goal.digest === input['expect-plan'] && snapshot.tasksComplete, 'Direct-edit candidate identity differs');
+    const frozen = planning(repo, plan, change, snapshot.customPlanning);
+    const replay = await verifyHandover(review);
+    const proof = replay.reviewProof, parent = proof?.reviewedHead;
+    need(replay.phase === 'complete' && replay.deliveryAccepted === false && proof?.zeroWaiver === true &&
+      proof.reviewedPlan === plan && proof.reviewedPlanDigest === frozen.digest &&
+      replay.result?.identity?.change === change && replay.reviewSnapshot?.target === parent &&
+      replay.reviewSnapshot?.base === plan && replay.reviewSnapshot?.plan === plan && replay.reviewSnapshot?.planDigest === frozen.digest &&
+      stableJson(replay.result.identity.inputs) === stableJson(frozen.inputs) &&
+      replay.reviewPolicyBinding?.parent === base && replay.reviewPolicyBinding?.target === input.target &&
+      /^[a-f0-9]{64}$/.test(input.hostConfigurationSha256 ?? '') && replay.reviewConfigurationSha256 === input.hostConfigurationSha256 &&
+      replay.result?.runtime?.readOnly === true && replay.result.runtime.session !== replay.request?.authority?.authorSession &&
+      replay.result.runtime.session !== replay.request?.authority?.orchestrator &&
+      replay.result?.findings?.length === 0 && replay.result?.coverageLimitations?.length === 0 &&
+      replay.request?.acceptance?.includes(`goal-contract:${goal.digest}`) &&
+      [repo, input.workspace].every((root) => root && separate(root, replay.result.identity.workspace)),
+    'Direct-edit review identity or zero-waiver proof differs');
+    const gate = (ref, revision) => {
+      need(ref && typeof ref.file === 'string' && separate(repo, ref.file) && separate(input.workspace, ref.file), 'Gate overlaps checkout');
+      const bytes = readBounded(ref.file); need(sha256(bytes) === ref.sha256, 'Gate file pin differs');
+      const run = JSON.parse(bytes);
+      const result = verifyGateRun(run, { implementation: input.workspace, head: revision, tree: exactTree(repo, revision),
+        mode: input.mode, change, plan, planDigest: goal.digest, gates: goal.contract.gates });
+      need(result.passed, 'Direct-edit gates failed'); return result;
+    };
+    const reviewedGate = gate(parentGate, parent);
+    need(replay.request.acceptance.includes(`gate-run:${reviewedGate.reference}`), 'Review does not bind the parent gate');
+    gate(childGate, head);
+    return finishReadiness({ ...input, 'gate-run': childGate.file, 'gate-run-sha256': childGate.sha256 },
+      { action: 'accept-result', head: parent, acceptedTaskIds, independentZeroWaiver: true, reviewProof: proof },
+      { reviewedParent: parent }, false);
+  } catch (error) {
+    return { schemaVersion: 1, change: input.change, head: input.head, ready: false,
+      predicate: 'DIRECT_EDIT_EVIDENCE_UNVERIFIED', issue: error.message };
+  }
+}
+
+function directGateRows(records, ref, revision) {
+  need(ref?.file?.startsWith(records + path.sep), 'Direct-edit gate is outside records');
+  const bytes = readBounded(ref.file); need(sha256(bytes) === ref.sha256, 'Direct-edit gate pin differs');
+  const run = JSON.parse(bytes);
+  const commands = run.kind === 'exact-gate-bundle' ? run.results.map(({ record }) => record) :
+    run.kind === 'disposable-gate-run' ? run.commands.slice(run.bootstrapCount) : null;
+  need(Array.isArray(commands) && commands.length && commands.every((record) => record?.complete && record.revision === revision &&
+    Array.isArray(record.argv) && Number.isInteger(record.exitStatus)), 'Direct-edit gate records are incomplete');
+  return commands.map((record) => ({ command: record.argv.join(' '), argv: record.argv,
+    commit: revision, exitCode: record.exitStatus, evidence: ref.file }));
+}
+
+// Called only after the direct custody replay has verified each gate bundle.
+export function verifyDirectReceiptRows(record, custodyRef, request, replay) {
+  const custody = sealedObservation(custodyRef), records = custody.records;
+  const lineage = custody.prFixLineage ? sealedObservation(custody.prFixLineage) : null;
+  const parent = replay.completion?.reviewedParent ?? replay.prFix?.proof.reviewedAncestor ?? request.head;
+  const parentRef = lineage?.ancestorGate ?? custody.taskCompletion?.reviewedGate ?? custody.implementationGate;
+  const expected = [directGateRows(records, parentRef, parent), directGateRows(records, custody.integratedGate, record.verified)];
+  for (const [actual, rows] of [[record.review?.gates, expected[0]], [record.gates, expected[1]]]) {
+    need(Array.isArray(actual) && actual.length === rows.length && actual.every((item, i) =>
+      item?.command === rows[i].command && item.commit === rows[i].commit && item.exitCode === rows[i].exitCode &&
+      typeof item.evidence === 'string' && item.evidence.trim() &&
+      (item.argv === undefined || stableJson(item.argv) === stableJson(rows[i].argv))), 'Direct-edit receipt gates differ from retained captures');
+  }
+  return { reviewGates: expected[0], integratedGates: expected[1] };
+}
+
+// Package retained operator facts, then replay the same verification used by
+// closeout before publishing a no-overwrite record. Authority is authenticated
+// independently by the caller; this function does not grant remote actions.
+export async function sealDirectEdit(input, verifyHandover) {
+  const { kind, request, output, payload = {}, verification = {} } = input;
+  need(['authority', 'custody', 'closure', 'receipt'].includes(kind) && request && typeof verifyHandover === 'function',
+    'Invalid direct-edit seal request');
+  const workspace = payload.identity?.workspace ?? input.workspace;
+  const records = privateRecords(input.records, [request.repo, workspace]);
+  need(path.isAbsolute(output) && path.dirname(output) === records, 'Direct-edit seal output must be a direct child of private records');
+  let value;
+  if (kind === 'authority') {
+    need(typeof input.authoritySource?.file === 'string' && input.authoritySource.file.startsWith(records + path.sep),
+      'Authority source must be retained in private records');
+    value = sealedObservation(input.authoritySource);
+    need(value.schemaVersion === 1 && value.kind === 'direct-edit-authority' && value.authorized === true &&
+      value.identity?.repo === request.repo && value.identity.workspace === workspace && value.identity.change === request.change &&
+      value.identity.plan === request.plan && value.identity.planDigest === request['expect-plan'] &&
+      value.identity.candidate === request.head && value.identity.policyRevision === request.base && value.identity.targetRevision === request.target &&
+      typeof value.reference === 'string' && value.reference.trim() && typeof value.orchestrator === 'string' && value.orchestrator.trim() &&
+      /^[a-f0-9]{64}$/.test(value.hostConfigurationSha256 ?? '') && /^[a-f0-9]{64}$/.test(value.verifierSha256 ?? '') &&
+      Array.isArray(value.closureGates) && value.closureGates.length > 0,
+    'Retained direct-edit authority differs from request');
+  } else if (kind === 'custody' || kind === 'closure') {
+    const handover = payload.handover;
+    const replay = await verifyHandover(handover), proof = replay.reviewProof;
+    need(replay.phase === 'complete' && replay.deliveryAccepted === false && proof?.zeroWaiver === true &&
+      replay.result?.findings?.length === 0 && replay.result?.coverageLimitations?.length === 0,
+    'Direct-edit seal needs an independent zero-waiver review');
+    const review = { session: proof.session, reference: proof.reference, reviewProof: proof };
+    if (kind === 'custody') {
+      value = { schemaVersion: 1, kind: 'direct-edit-custody', records, identity: payload.identity,
+        authority: payload.authority, implementationGate: payload.implementationGate, integratedGate: payload.integratedGate,
+        implementationReview: review, handover, mergeReadbacks: payload.mergeReadbacks,
+        hostConfigurationSha256: payload.hostConfigurationSha256,
+        ...(payload.taskCompletion ? { taskCompletion: payload.taskCompletion } : {}),
+        ...(payload.prFixLineage ? { prFixLineage: payload.prFixLineage } : {}),
+        ...(payload.ancestorGate ? { ancestorGate: payload.ancestorGate } : {}) };
+    } else {
+      value = { schemaVersion: 1, kind: 'direct-edit-closure', integrated: payload.integrated, head: payload.head,
+        merge: payload.merge, receiptSha256: payload.receiptSha256, pullRequest: payload.pullRequest, gate: payload.gate,
+        handover, mergeReadbacks: payload.mergeReadbacks,
+        review: { factual: true, head: payload.head, verdict: 'pass', findings: [], ...review } };
+    }
+  } else {
+    const { replayDirectEditCustody } = await import('./protected-finish.mjs');
+    const custodyRef = verification.directEditCustody, custody = sealedObservation(custodyRef);
+    const replay = await replayDirectEditCustody(request, { ...verification, verifyHandover });
+    const parent = replay.completion?.reviewedParent ?? replay.prFix?.proof.reviewedAncestor ?? request.head;
+    const lineage = custody.prFixLineage ? sealedObservation(custody.prFixLineage) : null;
+    const parentRef = lineage?.ancestorGate ?? custody.taskCompletion?.reviewedGate ?? custody.implementationGate;
+    const reviewGates = directGateRows(records, parentRef, parent), gates = directGateRows(records, custody.integratedGate, verification.verified);
+    const completion = replay.completion && { reviewedParent: replay.completion.reviewedParent,
+      acceptanceChild: replay.completion.acceptanceChild, taskIds: replay.completion.taskIds };
+    value = { schemaVersion: 2, change: request.change, issueUrl: verification.issue, mode: request.mode,
+      base: request.base, head: request.head, plan: request.plan, planDigest: request['expect-plan'],
+      integrated: verification.integrated, verified: verification.verified, integrationReference: verification.pullRequest, gates,
+      review: { schemaVersion: 1, change: request.change, issueUrl: verification.issue, head: parent, planDigest: request['expect-plan'],
+        verdict: 'pass', findings: [], reviewer: replay.reviewProof.session, reference: replay.reviewProof.reference, gates: reviewGates },
+      reviewProof: replay.reviewProof, directEditCustody: { schemaVersion: 1, kind: 'direct-edit',
+        custodySha256: custodyRef.sha256, integratedGateSha256: replay.integratedGateSha256 },
+      ...(completion ? { taskCompletion: completion } : {}), ...(replay.prFix ? { prFixLineage: replay.prFix.proof } : {}),
+      ...(replay.hermes ? { hermes: { command: 'npm run test:security', commit: verification.verified,
+        exitCode: 1, baselineDisposition: replay.hermes } } : {}) };
+  }
+  const bytes = Buffer.from(stableJson(value) + '\n');
+  const temporary = path.join(records, `.direct-edit-seal-${randomUUID()}.json`);
+  writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o600 });
+  const ref = { file: temporary, sha256: sha256(bytes) };
+  if (kind === 'custody' || kind === 'closure') {
+    const { replayDirectEditCustody } = await import('./protected-finish.mjs');
+    await replayDirectEditCustody(request, { ...verification, verifyHandover,
+      ...(kind === 'custody' ? { directEditCustody: ref } : { directClosure: ref }) });
+  } else if (kind === 'receipt') {
+    const { verifyReceiptEvidence } = await import('./change-guard.mjs');
+    const checked = await verifyReceiptEvidence({ ...verification, repo: request.repo, change: request.change, receipt: temporary, verifyHandover,
+      integrationReference: verification.pullRequest }, false);
+    need(checked.head === request.head && checked.plan === request.plan && checked.base === request.base &&
+      checked.planDigest === request['expect-plan'], 'Receipt differs from the direct-edit request');
+  }
+  linkSync(temporary, output); unlinkSync(temporary);
+  return { ok: true, kind, output, sha256: ref.sha256, remoteAuthorized: false };
 }

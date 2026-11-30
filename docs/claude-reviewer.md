@@ -1,6 +1,6 @@
 # Direct-CLI independent review
 
-Install core skill 0.29.6 from the optional `autonomous-orchestration` 1.19.6 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.29.7 from the optional `autonomous-orchestration` 1.19.7 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Under an adopting integrated parent, the independent reviewer runs the selected installed CLI in a fresh session for each assigned packet. Prepare, capability checks and replay remain offline. Linux supervises a kernel subreaper. On macOS the launcher starts an unprivileged session with a hard process creation limit of zero before executing the client. The host probe must observe both `fork` and `posix_spawn` refused. Clients that require child processes to start or complete a turn fail on this route. [Darwin kernel process creation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c).
 
@@ -55,11 +55,14 @@ For Codex Auto-review, run these commands with absolute paths and the standalone
 
 ```text
 node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST
+node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --auto-detached-workspace SOURCE
 node "$review_cli" --check --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 node "$review_cli" --mode approach --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 node "$review_cli" --verify --request REQUEST --expect EXPECT --export EXPORT --output OUTPUT
 ```
+
+The optional second preparation form creates the request's pinned reviewer workspace from `SOURCE` at the exact candidate SHA, verifies the clean detached clone, and copies only hash-matched attachment inputs. The workspace parent must be owner-private and outside all source worktrees. A previously created, unchanged automatic workspace is moved to a same-filesystem private `openspec-trash` quarantine; unknown or modified workspaces stop preparation. This local operation grants no paid review or remote authority.
 
 Use `--mode approach` for an authorized charter-bound review. Use the [operator runbook](openspec-operator-runbook.md#launch-independent-review) and the [review configuration](openspec-review-configuration.md) for exact phase authority, pacing, retries and signed caps. Scope checks and worktree snapshots run on failed launches and timeouts. Preserve any changed checkout for the operator.
 

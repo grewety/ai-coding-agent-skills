@@ -61,7 +61,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   writeFileSync(path.join(changeDir, ".openspec.yaml"), "schema: spec-driven\n");
   const requirement = "### Requirement: Synthetic behavior\n\nThe fixture SHALL pass.\n\n#### Scenario: Review\n- **WHEN** reviewed\n- **THEN** it passes\n";
   writeFileSync(path.join(changeDir, "specs", "fixture", "spec.md"), targeted ? "## ADDED Requirements\n\n" + requirement : "# Delta\n");
-  const goal = { schemaVersion: 1, outcome: "Fixture outcome", scope: ["accepted.txt", ...(remediation ? ["tests"] : [])], invariants: ["No drift"],
+  const goal = { schemaVersion: 1, outcome: "Fixture outcome", scope: ["accepted.txt", ...(targeted ? ["openspec/specs"] : []), ...(remediation ? ["tests"] : [])], invariants: ["No drift"],
     nonGoals: ["External writes"], adaptableAssumptions: [], acceptance: ["Verified outcome"], gates: [["npm", "test"]],
     localAuthority: { commits: true, stop: "Stop on drift" }, budgets: { minutes: 30, corrections: 3 } };
   writeFileSync(path.join(changeDir, "proposal.md"), "---\ngithub_issue: https://github.com/example/sample/issues/9\n---\n# Proposal\n" +
