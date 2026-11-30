@@ -2,7 +2,7 @@ import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, realpath, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +36,7 @@ test("OpenSpec package documents explicit authority, writer separation and read-
 async function fixture(t, options = {}) {
   const name = options.name ?? change;
   const changeRoot = `openspec/changes/${name}`;
-  const scratch = await mkdtemp(path.join(os.tmpdir(), "openspec-guard-"));
+  const scratch = await mkdtemp(path.join(await realpath(os.tmpdir()), "openspec-guard-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const repo = path.join(scratch, "source");
   await copyGitTemplate(JSON.stringify(["openspec-empty", options.objectFormat ?? "sha1"]), repo, async (template) => {
@@ -67,6 +67,12 @@ test("repeated immutable planning reads retain live topology checks", async (t) 
   const previous = process.env;
   try {
     process.env = { ...env, PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: gitNullDevice };
+    // Use a simple fixture config even when Git detected a case-insensitive disk.
+    const fixtureConfig = await readFile(path.join(f.repo, ".git/config"), "utf8");
+    const bareConfig = fixtureConfig.replace(/^[ \t]*(?:ignorecase|precomposeunicode)[ \t]*=.*\n/gm, "");
+    if (bareConfig !== fixtureConfig) {
+      await writeFile(path.join(f.repo, ".git/config"), bareConfig);
+    }
     repository(f.repo);
     if (process.platform !== "win32") assert.ok(inspectImmutableStore(f.repo, gitEnvironment(process.env)));
     const first = planning(f.repo, f.base, f.name);

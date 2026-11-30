@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -15,7 +15,7 @@ import { checkRoleIndependence, verifyEffectiveRole } from "../skills/software-d
 import { auditVersion, reportedVersion } from "../skills/software-development/openspec-delivery/scripts/runtime-version.mjs";
 
 function fixture(t) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "agent-setup-"));
+  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "agent-setup-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const directory = path.join(root, "host");
   const workspace = path.join(root, "workspace");

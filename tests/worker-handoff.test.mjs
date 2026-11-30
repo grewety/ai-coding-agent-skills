@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, readdir, chmod, stat } from "node:fs/promises";
+import { mkdtemp, realpath, mkdir, readFile, rm, writeFile, symlink, readdir, chmod, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -10,7 +10,7 @@ import { syncBuiltinESMExports } from "node:module";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 async function fixture(t, role = "implementer") {
-  const root = await mkdtemp(path.join(tmpdir(), "handoff-"));
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "handoff-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = path.join(root, "checkout");
   const scratch = path.join(root, "worker-scratch");

@@ -1,5 +1,5 @@
 import { chmodSync, readdirSync, rmSync, statSync } from "node:fs";
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, realpath, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -54,7 +54,7 @@ export async function copyGitTemplate(key, destination, initialize) {
         return { directory: path.join(ready, "repo"), value };
       } finally { await import("node:fs/promises").then(fs => fs.rm(lock, { recursive: true, force: true })); }
     }
-    const directory = await mkdtemp(path.join(tmpdir(), "git-fixture-template-"));
+    const directory = await mkdtemp(path.join(await realpath(tmpdir()), "git-fixture-template-"));
     templateDirectories.add(directory);
     const value = await initialize(directory);
     await permissions(directory, false);

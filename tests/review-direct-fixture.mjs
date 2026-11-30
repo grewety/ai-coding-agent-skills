@@ -11,6 +11,12 @@ import { copyGitTemplate } from "./git-fixture-template.mjs";
 export const session = "bbfc24d7-10be-4db1-9bf0-6d17803ceb6b";
 const windows = process.platform === "win32";
 
+export function fixturePythonPath(python = resolveInstalledExecutable(windows ? "python" : "python3")) {
+  if (process.platform !== "darwin" || python !== "/usr/bin/python3") return python;
+  // Apple's /usr/bin/python3 selects an Xcode interpreter by launching a tool.
+  return execFileSync(python, ["-I", "-B", "-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
+}
+
 export const windowsDescendant = `
 import subprocess, sys
 
@@ -60,6 +66,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
   const file = (name) => path.join(root, name);
   const gitPath = resolveInstalledExecutable("git");
   const pythonPath = resolveInstalledExecutable(windows ? "python" : "python3");
+  const interpreter = fixturePythonPath(pythonPath);
   const gitDirs = path.dirname(gitPath);
   const dirs = [file("bin"), gitDirs, path.dirname(pythonPath), path.dirname(process.execPath)];
   const env = { PATH: [...new Set(dirs)].join(path.delimiter), HOME: file("home"), USERPROFILE: file("home"),
@@ -361,7 +368,13 @@ if behavior == 'wrong-second-sha' and 'Packet: 2 of' in prompt: frame = frame.re
 if behavior == 'bare': frame = '\\n'.join(line for line in frame.split('\\n') if line not in ('BEGIN_REVIEW_RECEIPT', 'END_REVIEW_RECEIPT'))
 if behavior == 'checkout': pathlib.Path(c['workspace'], 'untracked.txt').write_text('changed bytes!\\n')
 if behavior == 'packet': pathlib.Path(cwd, 'unexpected.txt').write_text('unexpected')
-if behavior == 'descendant': subprocess.Popen([c['node'], '-e', 'setInterval(() => {}, 1000)'], start_new_session=sys.platform.startswith('linux'), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if behavior == 'descendant':
+    import errno
+    try:
+        subprocess.Popen([c['node'], '-e', 'setInterval(() => {}, 1000)'], start_new_session=sys.platform.startswith('linux'), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as error:
+        if sys.platform != 'darwin' or error.errno != errno.EAGAIN: raise
+        sys.exit(31)
 def event(value): emit(dict(session_id=sid, **value))
 event(dict(type='system', subtype='init', model=model, cwd=cwd, permissionMode='dontAsk', claude_code_version='2.1.332', tools=['Read'], mcp_servers=[], skills=[], slash_commands=[], plugins=[]))
 for n, file in enumerate([] if proof == 'receipt-only' else files):
@@ -390,7 +403,6 @@ event(dict(type='result', subtype='success', is_error=False, permission_denials=
     const launcher = file("bin/" + client);
     if (!["claude", "codex", "grok", "pi", "agy"].includes(client)) await writeFile(launcher, `#!${process.execPath}\nrequire(${JSON.stringify(script)});\n`, { mode: 0o700 });
     else {
-      const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
       const claudeHelp = "--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools --effort" +
         (behavior === "missing-dollar-cap" ? "" : " --max-budget-usd") +
         (["hidden-turns", "ignored-turns", "unrelated-parser-error", "missing-dollar-cap"].includes(behavior) ? "" : " --max-turns");
@@ -399,10 +411,35 @@ event(dict(type='result', subtype='success', is_error=False, permission_denials=
         grok: "--single --prompt-file --session-id --tools --allow --no-subagents --disable-web-search",
         pi: "--mode --no-session --session-id --no-tools --no-mcp" }[client];
       const version = { claude: "2.1.332 (Claude Code)", agy: "agy 1.6.0", codex: "codex-cli 0.130.0", grok: "grok-build 0.2.0", pi: "pi 1.5.2" }[client];
-      const parser = ["hidden-turns", "missing-dollar-cap"].includes(behavior) ?
-        "printf \"error: option '--max-turns <turns>' argument '%s' is invalid. Expected an integer.\\n\" \"$turns\" >&2; exit 1" :
-        behavior === "unrelated-parser-error" ? "printf \"error: option '--other <turns>' argument 'SYNTHETIC_NONINTEGER' is invalid.\\n\" >&2; exit 1" : ":";
-      await writeFile(launcher, `#!/bin/sh\nmetadata=; version=; turns=; previous=\nfor arg do\n  [ "$previous" = --max-turns ] && turns="$arg"\n  case "$arg" in --version) metadata=1; version=1;; --help) metadata=1;; esac\n  previous="$arg"\ndone\nif [ -n "$metadata" ]; then\n  if [ "\${ANTHROPIC_API_KEY+x}\${ANTHROPIC_AUTH_TOKEN+x}\${XAI_API_KEY+x}\${OPENAI_API_KEY+x}" ]; then exit 33; fi\n  if [ -n "$version" ]; then\n    if [ -n "$turns" ] && [ "$turns" != 1 ]; then ${parser}; fi\n    printf '%s\\n' ${quote(version)}\n  else printf '%s\\n' ${quote(help)}; fi\n  exit 0\nfi\nif /usr/bin/cmp -s ${quote(script)} ${quote(originalScript)}; then exec ${quote(pythonPath)} -I -B ${quote(pythonScript)} "$@"; fi\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`, { mode: 0o700 });
+      // The macOS supervisor prohibits creating processes. Compare the fixture
+      // bytes in the launcher itself and replace the process for either runtime.
+      await writeFile(launcher, `#!${interpreter} -I
+import os, pathlib, sys
+args = sys.argv[1:]
+behavior = ${JSON.stringify(behavior)}
+if '--version' in args or '--help' in args:
+    if any(key in os.environ for key in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'XAI_API_KEY', 'OPENAI_API_KEY')):
+        sys.exit(33)
+    if '--version' in args:
+        turns = args[args.index('--max-turns') + 1] if '--max-turns' in args else None
+        if turns not in (None, '1'):
+            if behavior in ('hidden-turns', 'missing-dollar-cap'):
+                print("error: option '--max-turns <turns>' argument '" + turns + "' is invalid. Expected an integer.", file=sys.stderr)
+                sys.exit(1)
+            if behavior == 'unrelated-parser-error':
+                print("error: option '--other <turns>' argument 'SYNTHETIC_NONINTEGER' is invalid.", file=sys.stderr)
+                sys.exit(1)
+        print(${JSON.stringify(version)})
+    else:
+        print(${JSON.stringify(help)})
+    sys.exit(0)
+source = pathlib.Path(${JSON.stringify(script)})
+if source.read_bytes() == pathlib.Path(${JSON.stringify(originalScript)}).read_bytes():
+    python = ${JSON.stringify(interpreter)}
+    os.execv(python, [python, '-I', '-B', ${JSON.stringify(pythonScript)}, *args])
+node = ${JSON.stringify(process.execPath)}
+os.execv(node, [node, str(source), *args])
+`, { mode: 0o700 });
     }
   }
   // Scratch packet roots are siblings of the real checkout, exported files and evidence.

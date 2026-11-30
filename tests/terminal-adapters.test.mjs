@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -85,7 +85,7 @@ test("candidate qualification records cover all eight design candidates plus cha
     assert.equal(evidence.candidates[name].supported, core.CANDIDATE_RECORDS[name].supported, name);
   }
 
-  const scratchChanges = await mkdtemp(path.join(os.tmpdir(), "qual-archive-resolve-"));
+  const scratchChanges = await mkdtemp(path.join(await realpath(os.tmpdir()), "qual-archive-resolve-"));
   try {
     const archivedEvidencePath = path.join(
       scratchChanges,
@@ -700,8 +700,9 @@ test("supervision, process-boundary violations, interaction exposure, view clean
   assert.equal(retiredHerdr.herdrForcedByEnv, false);
 });
 
-test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/evidence files, persistent turn-end, and resolved native waits", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "terminal-adapter-exec-"));
+test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/evidence files, persistent turn-end, and resolved native waits",
+  { skip: process.platform !== "linux" && "bounded-worker requires Linux" }, async (t) => {
+  const root = await mkdtemp(path.join(await realpath(os.tmpdir()), "terminal-adapter-exec-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = path.join(root, "worktree");
   const profile = path.join(root, "profile");

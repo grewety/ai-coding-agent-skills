@@ -865,8 +865,8 @@ proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
 Current source versions are delivery 1.14.10 and `openspec-next` 0.9.0 in
-`openspec-development` 1.14.10, and core skill 0.29.8 in
-`autonomous-orchestration` 1.19.8. The `delivery-operations` bundle and Supervisor
+`openspec-development` 1.14.10, and core skill 0.29.9 in
+`autonomous-orchestration` 1.19.9. The `delivery-operations` bundle and Supervisor
 are 1.1.0, as is wiki sync.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account

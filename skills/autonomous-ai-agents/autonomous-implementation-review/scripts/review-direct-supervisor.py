@@ -236,10 +236,22 @@ def windows_run(spec, canceled):
 
 
 def macos_run(spec, canceled):
-    # Live callers also constrain process creation before exec. Groups alone
-    # are only sufficient for fixtures whose child behavior is controlled.
+    def spawn(payload):
+        return start_worker(payload, start_new_session=True)
+
     if spec.get("noFork"):
+        # The leader applies the hard process-creation limit before exec. Use
+        # the original Popen child for custody: Darwin group signals can fail
+        # with EPERM as the leader exits, independently of wait and pipe EOF.
         spec = {**spec, "argv": [sys.executable, "-I", "-B", __file__, "--macos-leader", *spec["argv"]]}
+
+        def kill_child(worker):
+            if worker.poll() is None:
+                worker.kill()
+
+        return supervise(spec, canceled, spawn, lambda worker: worker.poll() is None, kill_child)
+
+    # Groups alone are only sufficient for fixtures whose child behavior is controlled.
     def active(worker):
         try:
             os.killpg(worker.pid, 0)
@@ -253,7 +265,7 @@ def macos_run(spec, canceled):
         except ProcessLookupError:
             pass
 
-    return supervise(spec, canceled, lambda payload: start_worker(payload, start_new_session=True), active, kill)
+    return supervise(spec, canceled, spawn, active, kill)
 
 
 def macos_no_fork():

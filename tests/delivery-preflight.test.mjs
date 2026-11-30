@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { deliveryFeasibility, pythonProbe, runPrePrHook } from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
 
 test('local feasibility measures package and script bounds and refuses bad evidence', (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'feasibility-'));
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'feasibility-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   execFileSync('git', ['init', '-q', root]);
   for (const name of ['skills/software-development/openspec-delivery', 'skills/autonomous-ai-agents/autonomous-implementation-review']) {
@@ -73,7 +73,7 @@ test('scanner probe forwards only the required environment', () => {
 });
 
 test('pre-PR hook binds the exact command and reports a failed capture', async (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'hook-'));
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'hook-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const checkout = path.join(root, 'checkout'); mkdirSync(checkout);
   const head = 'a'.repeat(40), argv = ['scanner', '--local'], timeoutMs = 5000;

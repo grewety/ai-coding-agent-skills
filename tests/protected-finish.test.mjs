@@ -513,7 +513,12 @@ async function closureFixture(t, adopted = false) {
   const integrated = f.bound("integrated", { head, mergeCommit: head, gate: f.gate(head, "integrated-gates").ref });
   const closureCandidate = f.bound("closure-candidate", { head: closureHead, archive, integrated: head,
     receiptSha256, receipt: f.save("closure-receipt", receiptRecord), receiptPath: archive + "/evidence/receipt.json" });
-  const call = (remote, args) => f.call("finish", { remote: { implementation, ...remote }, ...args });
+  const call = async (remote, args, verb = "finish") => {
+    // This fixture replays a single observation window across several decisions.
+    const clock = t.mock.method(Date, "now", () => f.now);
+    try { return await f.call(verb, { remote: { implementation, ...remote }, ...args }); }
+    finally { clock.mock.restore(); }
+  };
   assert.equal((await call({})).action, "verify-integrated");
   assert.equal((await call({ integrated, closure: closureAbsent })).action, "prepare-closure");
   assert.equal((await call({ integrated, closureCandidate })).action, "verify-closure");
@@ -619,8 +624,8 @@ async function closureFixture(t, adopted = false) {
   remote.release = verified("accepted-release", { identity: f.identity, acceptance, source, packages,
     state: "deployment-inapplicable", reviewed: true, nativeUpdatePackages: packages });
   assert.equal((await call(remote, pinned)).sync.action, "select-sync");
-  const selected = await f.call("sync-skills", { ...pinned, remote: { implementation, ...remote },
-    skillSync: { client: "codex", profile: path.join(f.root, "fixture-codex-home"), source, packages } });
+  const selected = await call(remote, { ...pinned,
+    skillSync: { client: "codex", profile: path.join(f.root, "fixture-codex-home"), source, packages } }, "sync-skills");
   assert.equal(selected.action, "sync-assessment");
   assert.equal(selected.sync.action, "offer-sync");
   assert.equal(selected.profileWrites, false);

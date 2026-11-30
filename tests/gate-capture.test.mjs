@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureGateBundle, verifyCheckboxInheritance } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
@@ -13,7 +13,7 @@ import { verifyGateBundle, verifyGateRun } from '../skills/software-development/
 import { policyContext } from '../skills/software-development/openspec-delivery/scripts/change-guard.mjs';
 
 function fixture(t) {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'gates-test-'));
+  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'gates-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo'); mkdirSync(repo);
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -38,14 +38,19 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
 test('parallel isolated capture binds the exact revision and retains failures', async t => {
   const f = fixture(t);
-  const gates = [spec("setTimeout(()=>console.log('a'),300)"), spec("setTimeout(()=>console.log('b'),300)")];
+  const ready = ['first', 'second'].map(name => JSON.stringify(path.join(f.root, name)));
+  const gates = ready.map((file, index) => spec(`
+    const fs = require('node:fs');
+    fs.writeFileSync(${file}, 'ready');
+    const wait = setInterval(() => {
+      if (fs.existsSync(${ready[1 - index]})) clearInterval(wait);
+    }, 10);
+  `));
   const output = path.join(f.root, 'parallel.json');
-  const start = Date.now();
   const result = await deliveryCommand('gate-capture', { repo: f.repo, head: f.parent, gates, output });
   assert.equal(result.ok, true); assert.equal(result.execution, 'parallel');
   const bundle = read(output);
   assert.notEqual(bundle.results[0].checkout, bundle.results[1].checkout);
-  assert.ok(Date.now() - start < 1800);
   assert.equal(verifyGateBundle(bundle, { head: f.parent, gates }).passed, true);
   assert.equal((await evidenceCommand("verify", { file: output, sha256: result.fileSha256, expected: { head: f.parent, gates } })).ok, true);
   assert.throws(() => verifyGateBundle(bundle, { head: f.plan, gates }), /identity/);
