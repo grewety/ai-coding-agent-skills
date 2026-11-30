@@ -8,6 +8,8 @@ The Windows launcher assigns the suspended client to a no-breakaway Job Object b
 
 The selected installed build must expose the required native CLI controls. The offline probe reads version and help in an isolated home without credentials. The worker retains the executable, capability and supervisor pins, then binds the exact argument form, stdin or attachment, and any per-packet settings into each launch. Synthetic fixtures exercise the transport and evidence contract on the native operating systems. Live qualification requires separate evidence for the installed build and platform.
 
+For release `4214628870d08fcb91f390d82e6ec9dd3a1a6a8a`, one arm64 macOS 26.7.3 runner passed the unprivileged process-creation denial probe, but the focused Direct-CLI synthetic fixture failed 38 of 59 tests. The full native suite also failed. Claude Code 2.1.332 was reported unauthenticated by the operator; no live smoke was run and no credentials were copied. The denial probe alone does not qualify a live reviewer. See the [native qualification observation](configurable-backends.md#native-apple-silicon-observation).
+
 | Client | Native input and configured effort | Admission and evidence |
 | --- | --- | --- |
 | `claude` | Print-mode stdin with `--effort` when selected | Fresh UUID, safe and restricted mode, structured whole-file Read or receipt-only proof |
