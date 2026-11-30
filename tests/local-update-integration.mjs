@@ -62,6 +62,6 @@ try {
   console.log(`Verified ${result.packages.length} local registrations; real hermes skills update fetched git-commit-message from its public endpoint, preserved its category, ran scanning, and protected post-install local edits.`);
   success = true;
 } finally {
-  if (success) await rm(scratch, { recursive: true, force: true });
+  if (success) await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   else console.error(`Failed probe retained for inspection: ${scratch}`);
 }

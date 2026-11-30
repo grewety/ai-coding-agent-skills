@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { copyGitTemplate } from "./git-fixture-template.mjs";
 
 export const session = "bbfc24d7-10be-4db1-9bf0-6d17803ceb6b";
 const windows = process.platform === "win32";
@@ -53,7 +54,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     await rm(root, { recursive: true, force: true });
   });
   if (windows) privateWindowsRoot(root);
-  await Promise.all(["home", "bin", "workspace", "ledger"].map((name) => mkdir(path.join(root, name), { mode: 0o700 })));
+  await Promise.all(["home", "bin", "ledger"].map((name) => mkdir(path.join(root, name), { mode: 0o700 })));
   const workspace = path.join(root, "workspace");
   const nullDevice = windows ? "NUL" : "/dev/null";
   const file = (name) => path.join(root, name);
@@ -76,42 +77,46 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     await writeFile(file("approved-login/review-login"), "fixture-host-login");
   }
   if (["claude", "codex", "pi"].includes(client)) await writeFile(file("home/review-login"), "fixture-host-login");
-  const git = (...args) => execFileSync(gitPath, ["-c", "core.hooksPath=" + nullDevice, "-c", "core.autocrlf=false",
+  const gitAt = (cwd, ...args) => execFileSync(gitPath, ["-c", "core.hooksPath=" + nullDevice, "-c", "core.autocrlf=false",
     "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
-    cwd: workspace, stdio: ["ignore", "pipe", "pipe"],
+    cwd, stdio: ["ignore", "pipe", "pipe"],
     env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: nullDevice },
   }).toString();
-  git("init", "-q");
-  await writeFile(path.join(workspace, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
-    (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") +
-    (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
-  git("add", ".");
-  git("commit", "-qm", "adopt direct review");
-  const parent = git("rev-parse", "HEAD").trim();
+  const git = (...args) => gitAt(workspace, ...args);
   const change = "review-fixture";
   const prefix = "openspec/changes/" + change + "/";
-  await mkdir(path.join(workspace, prefix), { recursive: true });
   const sources = {
     "openspec/config.yaml": "schema: spec-driven\n",
     [prefix + ".openspec.yaml"]: "schema: spec-driven\n",
     [prefix + "proposal.md"]: "# Proposal\n",
     [prefix + "tasks.md"]: "## 1. Work\n\n- [ ] 1.1 Implement\n",
   };
-  for (const [name, bytes] of Object.entries(sources)) await writeFile(path.join(workspace, name), bytes);
   const changedFiles = Array.from({ length: count }, (_item, index) => `file-${index + 1}.txt`);
-  for (const name of changedFiles) await writeFile(path.join(workspace, name), "old " + name.repeat(12) + "\n");
-  git("add", ".");
-  git("commit", "-qm", "freeze synthetic plan");
-  const plan = git("rev-parse", "HEAD").trim();
-  if (mode === "candidate") {
-    for (const name of changedFiles) await writeFile(path.join(workspace, name), "new " + name.repeat(12) + "\n");
-    git("add", ".");
-    git("commit", "-qm", "implement synthetic change");
-  }
-  const target = git("rev-parse", "HEAD").trim();
-  const diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames=50%",
-    "--diff-algorithm=myers", "--no-indent-heuristic", "--patch", "--text", "--full-index", "--unified=3",
-    "--src-prefix=a/", "--dst-prefix=b/", plan, target, "--");
+  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", incremental, proofLevel ?? null, mode, count]), workspace, async (template) => {
+    gitAt(template, "init", "-q");
+    await writeFile(path.join(template, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
+      (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") +
+      (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
+    gitAt(template, "add", ".");
+    gitAt(template, "commit", "-qm", "adopt direct review");
+    const parent = gitAt(template, "rev-parse", "HEAD").trim();
+    await mkdir(path.join(template, prefix), { recursive: true });
+    for (const [name, bytes] of Object.entries(sources)) await writeFile(path.join(template, name), bytes);
+    for (const name of changedFiles) await writeFile(path.join(template, name), "old " + name.repeat(12) + "\n");
+    gitAt(template, "add", ".");
+    gitAt(template, "commit", "-qm", "freeze synthetic plan");
+    const plan = gitAt(template, "rev-parse", "HEAD").trim();
+    if (mode === "candidate") {
+      for (const name of changedFiles) await writeFile(path.join(template, name), "new " + name.repeat(12) + "\n");
+      gitAt(template, "add", ".");
+      gitAt(template, "commit", "-qm", "implement synthetic change");
+    }
+    const target = gitAt(template, "rev-parse", "HEAD").trim();
+    const diff = gitAt(template, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames=50%",
+      "--diff-algorithm=myers", "--no-indent-heuristic", "--patch", "--text", "--full-index", "--unified=3",
+      "--src-prefix=a/", "--dst-prefix=b/", plan, target, "--");
+    return { parent, plan, target, diff };
+  });
   const planDigest = hash(Object.entries(sources).sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) =>
     JSON.stringify([name, "100644", Buffer.byteLength(value)]) + "\0" + value + "\0").join(""));
   await writeFile(path.join(workspace, "gate.txt"), "fixture passed\n");
@@ -293,6 +298,84 @@ const answer = behavior === "duplicate" ? frame + "\\n" + frame : frame;
 emit({ type: "assistant", message: { id: "answer", content: [{ type: "text", text: answer }] } });
 emit({ type: "result", subtype: "success", is_error: false, permission_denials: [], num_turns: 1, total_cost_usd: 0, result: answer });
 `);
+  const pythonScript = file("fixture.py");
+  const originalScript = file("fixture.original.cjs");
+  if (!windows) {
+    await copyFile(script, originalScript);
+    const config = { client, proofLevel: proofLevel ?? null, authMode: authMode ?? null, behavior, target,
+      changedFile: changedFiles[0], workspace, root, approvedLogin: file("approved-login"), node: process.execPath };
+    await writeFile(pythonScript, `import json, os, pathlib, subprocess, sys, time, uuid
+c = json.loads(${JSON.stringify(JSON.stringify(config))})
+args = sys.argv[1:]
+def arg(name):
+    try: return args[args.index(name) + 1]
+    except (ValueError, IndexError): return None
+def emit(value):
+    print(json.dumps(value, ensure_ascii=False, separators=(',', ':')), flush=True)
+client, behavior, proof = c['client'], c['behavior'], c['proofLevel']
+sid, model, cwd = arg('--session-id'), arg('--model'), os.getcwd()
+raw = sys.stdin.read()
+if client == 'agy': prompt = json.loads(raw)['message']['content']
+elif client == 'grok': prompt = pathlib.Path(arg('--prompt-file')).read_text() if proof == 'receipt-only' else args[-1]
+else: prompt = raw
+begin = prompt.rfind('BEGIN_REVIEW_RECEIPT')
+end = prompt.find('END_REVIEW_RECEIPT', begin) + len('END_REVIEW_RECEIPT')
+frame = prompt[begin:end]
+files = [line for line in prompt.split('\\n') if line.startswith(('target/', 'base/', 'plan/', 'diff/', 'context/')) or line == 'review-context.json']
+if behavior == 'preamble': frame = 'Extra prose\\n' + frame
+if behavior == 'epilogue': frame += '\\nExtra prose'
+if behavior == 'local-findings' and not os.path.exists(os.path.join(c['root'], 'fix-ready')):
+    rows = frame.split('\\n'); data = json.loads(rows[3]); rows[1] = 'Verdict: Findings'
+    data['findings'] = [dict(severity='low', path=c['changedFile'], line=1, impact='Fixture issue', trigger='Fixture input', remedy='Correct the fixture')]
+    rows[3] = json.dumps(data, ensure_ascii=False, separators=(',', ':')); frame = '\\n'.join(rows)
+if behavior in ('retry-framing', 'retry-binding') and 'Packet: 2 of' in prompt and not os.path.exists(os.path.join(c['root'], 'retry-ready')):
+    time.sleep(.5)
+    frame = frame + '\\nExtra prose' if behavior == 'retry-framing' else frame.replace(c['target'], 'f' * 40, 1)
+if behavior == 'limitation':
+    rows = frame.split('\\n'); data = json.loads(rows[3]); data['coverageLimitations'] = ['An assigned file was unavailable']
+    rows[3] = json.dumps(data, ensure_ascii=False, separators=(',', ':')); frame = '\\n'.join(rows)
+if client in ('claude', 'codex', 'pi'):
+    if pathlib.Path(os.environ['HOME'], 'review-login').read_text() != 'fixture-host-login': sys.exit(32)
+    if c['authMode'] == 'native-home' and (os.environ['HOME'] != c['approvedLogin'] or 'ANTHROPIC_API_KEY' in os.environ or 'ANTHROPIC_AUTH_TOKEN' in os.environ): sys.exit(34)
+if client == 'grok':
+    if c['authMode'] == 'native-home':
+        if os.environ.get('GROK_HOME') != c['approvedLogin'] or 'XAI_API_KEY' in os.environ or pathlib.Path(os.environ['GROK_HOME'], 'review-login').read_text() != 'fixture-host-login': sys.exit(35)
+    elif not os.environ.get('XAI_API_KEY') or os.environ.get('GROK_HOME') != os.path.join(os.path.dirname(cwd), 'home', '.grok'): sys.exit(36)
+    sys.stdout.write(frame); sys.exit(0)
+if client in ('codex', 'pi'):
+    events = ([dict(type='thread.started', thread_id=str(uuid.uuid4())), dict(type='item.completed', item=dict(type='agent_message', text=frame)), dict(type='turn.completed')]
+      if client == 'codex' else [dict(type='session', id=sid, cwd=cwd), dict(type='message_end', message=dict(role='assistant', model=model, provider='fixture', stopReason='stop', content=[dict(type='text', text=frame)])), dict(type='agent_settled', aborted=False)])
+    for event in events: emit(event)
+    sys.exit(0)
+if client == 'agy':
+    settings = json.loads(pathlib.Path(arg('--settings')).read_text())
+    if os.environ['HOME'] != os.path.join(os.path.dirname(cwd), 'home') or settings['toolPermission'] != 'strict' or settings['permissions']['allow'] or not os.environ.get('GEMINI_API_KEY'): sys.exit(30)
+    conversation = str(uuid.uuid4())
+    emit(dict(event='init', conversation_id=conversation, init=dict(cwd=cwd, model=model, permission_mode='strict', tools=['run_command'])))
+    emit(dict(event='step_update', step_update=dict(conversation_id=conversation, step_type='agent_response', state='DONE', text_delta=frame)))
+    emit(dict(event='result', result=dict(conversation_id=conversation, status='SUCCESS', num_turns=1, response=frame)))
+    sys.exit(0)
+if behavior == 'rate-limited': sys.stderr.write('429 upstream refused synthetic-secret-and-body\\n'); sys.exit(23)
+if behavior == 'hidden-turns' and 'target/smoke.txt' in files and (arg('--max-turns') != '128' or arg('--max-budget-usd') != '0.01'): sys.exit(37)
+if behavior == 'wrong-second-sha' and 'Packet: 2 of' in prompt: frame = frame.replace(c['target'], 'f' * 40, 1)
+if behavior == 'bare': frame = '\\n'.join(line for line in frame.split('\\n') if line not in ('BEGIN_REVIEW_RECEIPT', 'END_REVIEW_RECEIPT'))
+if behavior == 'checkout': pathlib.Path(c['workspace'], 'untracked.txt').write_text('changed bytes!\\n')
+if behavior == 'packet': pathlib.Path(cwd, 'unexpected.txt').write_text('unexpected')
+if behavior == 'descendant': subprocess.Popen([c['node'], '-e', 'setInterval(() => {}, 1000)'], start_new_session=sys.platform.startswith('linux'), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def event(value): emit(dict(session_id=sid, **value))
+event(dict(type='system', subtype='init', model=model, cwd=cwd, permissionMode='dontAsk', claude_code_version='2.1.332', tools=['Read'], mcp_servers=[], skills=[], slash_commands=[], plugins=[]))
+for n, file in enumerate([] if proof == 'receipt-only' else files):
+    file_path = os.path.join(cwd, file)
+    content = 'Incomplete fixture bytes' if behavior == 'partial' and n == 0 else pathlib.Path(file_path).read_bytes().decode('utf-8')
+    if not (proof == 'whole-file-read' and behavior != 'missing-byte') and content.endswith('\\n'): content = content[:-1]
+    call = 'call-' + str(n)
+    event(dict(type='assistant', message=dict(id=call, content=[dict(type='tool_use', id=call, name='Read', input=dict(file_path=file_path))])))
+    event(dict(type='user', message=dict(content=[dict(type='tool_result', tool_use_id=call, content=content)]), tool_use_result=dict(type='text', file=dict(filePath=file_path, content=content, startLine=1, numLines=len(content.split('\\n'))))))
+answer = frame + '\\n' + frame if behavior == 'duplicate' else frame
+event(dict(type='assistant', message=dict(id='answer', content=[dict(type='text', text=answer)])))
+event(dict(type='result', subtype='success', is_error=False, permission_denials=[], num_turns=1, total_cost_usd=0, result=answer))
+`, { mode: 0o600 });
+  }
   if (windows) {
     const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
     const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
@@ -305,7 +388,22 @@ emit({ type: "result", subtype: "success", is_error: false, permission_denials: 
       { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
   } else {
     const launcher = file("bin/" + client);
-    await writeFile(launcher, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o700 });
+    if (!["claude", "codex", "grok", "pi", "agy"].includes(client)) await writeFile(launcher, `#!${process.execPath}\nrequire(${JSON.stringify(script)});\n`, { mode: 0o700 });
+    else {
+      const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+      const claudeHelp = "--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools --effort" +
+        (behavior === "missing-dollar-cap" ? "" : " --max-budget-usd") +
+        (["hidden-turns", "ignored-turns", "unrelated-parser-error", "missing-dollar-cap"].includes(behavior) ? "" : " --max-turns");
+      const help = { claude: claudeHelp, agy: "--settings --input-format --output-format --disable-slash-commands --effort",
+        codex: "--sandbox --json --ephemeral --ignore-user-config --ignore-rules",
+        grok: "--single --prompt-file --session-id --tools --allow --no-subagents --disable-web-search",
+        pi: "--mode --no-session --session-id --no-tools --no-mcp" }[client];
+      const version = { claude: "2.1.332 (Claude Code)", agy: "agy 1.6.0", codex: "codex-cli 0.130.0", grok: "grok-build 0.2.0", pi: "pi 1.5.2" }[client];
+      const parser = ["hidden-turns", "missing-dollar-cap"].includes(behavior) ?
+        "printf \"error: option '--max-turns <turns>' argument '%s' is invalid. Expected an integer.\\n\" \"$turns\" >&2; exit 1" :
+        behavior === "unrelated-parser-error" ? "printf \"error: option '--other <turns>' argument 'SYNTHETIC_NONINTEGER' is invalid.\\n\" >&2; exit 1" : ":";
+      await writeFile(launcher, `#!/bin/sh\nmetadata=; version=; turns=; previous=\nfor arg do\n  [ "$previous" = --max-turns ] && turns="$arg"\n  case "$arg" in --version) metadata=1; version=1;; --help) metadata=1;; esac\n  previous="$arg"\ndone\nif [ -n "$metadata" ]; then\n  if [ "\${ANTHROPIC_API_KEY+x}\${ANTHROPIC_AUTH_TOKEN+x}\${XAI_API_KEY+x}\${OPENAI_API_KEY+x}" ]; then exit 33; fi\n  if [ -n "$version" ]; then\n    if [ -n "$turns" ] && [ "$turns" != 1 ]; then ${parser}; fi\n    printf '%s\\n' ${quote(version)}\n  else printf '%s\\n' ${quote(help)}; fi\n  exit 0\nfi\nif /usr/bin/cmp -s ${quote(script)} ${quote(originalScript)}; then exec ${quote(pythonPath)} -I -B ${quote(pythonScript)} "$@"; fi\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`, { mode: 0o700 });
+    }
   }
   // Scratch packet roots are siblings of the real checkout, exported files and evidence.
   const flags = ["--request", file("request.json"), "--expect", file("expect.json"), "--export", file("export")];

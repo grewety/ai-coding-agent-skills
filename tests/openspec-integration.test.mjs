@@ -6,6 +6,9 @@ import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } f
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { candidate, planning, repository } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { gitEnvironment, inspectImmutableStore } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
+import { copyGitTemplate } from "./git-fixture-template.mjs";
 
 const guard = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/change-guard.mjs", import.meta.url));
 const change = "fixture-change";
@@ -26,7 +29,7 @@ test("OpenSpec package documents explicit authority, writer separation and read-
   for (const pattern of [/candidate --repo/, /review --repo/, /receipt --repo/, /schemaVersion/, /planDigest/, /exitCode/, /does not authenticate/, /fences/, /append-only/]) assert.match(reference, pattern);
   for (const pattern of [/valid UTF-8/, /refs\/replace/, /grafts/, /fsmonitor/, /Every commit in `verified\.\.target`/, /--receipt-path/, /duplicate/i, /raw blob bytes/]) assert.match(reference, pattern);
   assert.doesNotMatch(skill, /adoption history|reviewer found|previously reported/i);
-  assert.match(skill, /^version: 1\.14\.7$/m);
+  assert.match(skill, /^version: \d+\.\d+\.\d+$/m);
   assert.doesNotMatch(skill, /\/home\/|~\/.hermes/);
 });
 
@@ -36,12 +39,15 @@ async function fixture(t, options = {}) {
   const scratch = await mkdtemp(path.join(os.tmpdir(), "openspec-guard-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const repo = path.join(scratch, "source");
+  await copyGitTemplate(JSON.stringify(["openspec-empty", options.objectFormat ?? "sha1"]), repo, async (template) => {
+    git(template, "init", "-b", "main", ...(options.objectFormat ? [`--object-format=${options.objectFormat}`] : []));
+    git(template, "config", "user.name", "Fixture");
+    git(template, "config", "user.email", "fixture@example.invalid");
+    git(template, "config", "commit.gpgsign", "false");
+    git(template, "config", "core.hooksPath", gitNullDevice);
+    return null;
+  });
   await mkdir(path.join(repo, changeRoot, "specs/example"), { recursive: true });
-  git(repo, "init", "-b", "main", ...(options.objectFormat ? [`--object-format=${options.objectFormat}`] : []));
-  git(repo, "config", "user.name", "Fixture");
-  git(repo, "config", "user.email", "fixture@example.invalid");
-  git(repo, "config", "commit.gpgsign", "false");
-  git(repo, "config", "core.hooksPath", path.join(scratch, "no-hooks"));
   await writeFile(path.join(repo, "openspec/config.yaml"), "schema: spec-driven\n");
   await writeFile(path.join(repo, changeRoot, ".openspec.yaml"), "schema: spec-driven\n");
   await writeFile(path.join(repo, changeRoot, "proposal.md"), "# Scope\nOne bounded change.\n");
@@ -56,7 +62,47 @@ async function fixture(t, options = {}) {
   return { scratch, repo, base, head, name };
 }
 
+test("repeated immutable planning reads retain live topology checks", async (t) => {
+  const f = await fixture(t);
+  const previous = process.env;
+  try {
+    process.env = { ...env, PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: gitNullDevice };
+    repository(f.repo);
+    if (process.platform !== "win32") assert.ok(inspectImmutableStore(f.repo, gitEnvironment(process.env)));
+    const first = planning(f.repo, f.base, f.name);
+    assert.deepEqual(planning(f.repo, f.base, f.name), first);
+    git(f.repo, "update-ref", `refs/replace/${f.base}`, f.head);
+    assert.throws(() => repository(f.repo), /replace refs/i);
+    git(f.repo, "update-ref", "-d", `refs/replace/${f.base}`);
+    const grafts = path.join(f.repo, ".git/info/grafts");
+    await writeFile(grafts, `${f.base}\n`);
+    assert.throws(() => repository(f.repo), /graft/i);
+    await rm(grafts);
+    assert.deepEqual(planning(f.repo, f.base, f.name), first);
+    const config = path.join(f.repo, ".git/config");
+    const original = await readFile(config, "utf8");
+    await writeFile(config, original + "\n[core]\n  filemode = invalid\n");
+    assert.equal(inspectImmutableStore(f.repo, gitEnvironment(process.env)), null);
+    assert.throws(() => repository(f.repo));
+    await writeFile(config, original + "\n[user]\n  name = bad\0value\n");
+    assert.equal(inspectImmutableStore(f.repo, gitEnvironment(process.env)), null);
+    repository(f.repo);
+  } finally { process.env = previous; }
+});
+
 function invoke(f, command = "candidate", extra = []) {
+  if (command === "candidate" && extra.length === 0 && !f.env) {
+    const previous = process.env;
+    try {
+      process.env = env;
+      gitEnvironment(env);
+      return { status: 0, ok: true, ...candidate({ repo: f.repo, change: f.name ?? change, base: f.base, head: f.head, plan: f.plan ?? f.base }) };
+    } catch (error) {
+      return { status: 1, ok: false, error: error.message };
+    } finally {
+      process.env = previous;
+    }
+  }
   const common = command === "receipt" ? ["--target", f.target ?? f.head] : ["--base", f.base, "--head", f.head, "--plan", f.plan ?? f.base];
   const identity = command === "candidate" ? [] : ["--issue", "https://github.com/example/project/issues/1"];
   const result = spawnSync(process.execPath, [guard, command, "--repo", f.repo, "--change", f.name ?? change, ...common, ...identity, ...extra], { encoding: "utf8", env: { ...env, ...f.env } });

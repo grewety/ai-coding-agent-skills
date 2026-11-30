@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fixtureTest as test } from "./test-shards.mjs";
+import { copyGitTemplate } from "./git-fixture-template.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { roleQualificationBinding } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-bindings.mjs";
 import { checkoutStatus, privateCheckoutIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
@@ -118,30 +119,31 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
   const trusted = dir("trusted");
   const evidence = dir("evidence");
   const [home, xdg, codexHome, reviewSlot] = ["worker-home", "worker-xdg", "worker-codex", "review-slot"].map((name) => dir(name));
-  await Promise.all([workspace, trusted, evidence, home, xdg, codexHome, reviewSlot].map((name) => mkdir(name, { mode: 0o700 })));
-  for (const [name, value] of Object.entries({ ...source, "allowed.txt": "Allowed source\n", "outside.txt": "Read-only control\n" })) {
-    await mkdir(path.dirname(path.join(workspace, name)), { recursive: true });
-    await writeFile(path.join(workspace, name), value);
-  }
-  if (prospective) {
-    const file = "openspec/specs/exclusive-worker-runtime/spec.md";
-    await mkdir(path.dirname(path.join(workspace, file)), { recursive: true });
-    await writeFile(path.join(workspace, file), await readFile(new URL("../" + file, import.meta.url)));
-  }
+  await Promise.all([trusted, evidence, home, xdg, codexHome, reviewSlot].map((name) => mkdir(name, { mode: 0o700 })));
   const git = (cwd, ...args) => {
     const result = spawnSync("/usr/bin/git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
       { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
-  if (["explicit", "explicit-172", "stale"].includes(label)) {
-    await writeFile(path.join(workspace, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n");
-  }
-  git(workspace, "init", "-q", "-b", "change/runtime");
-  git(workspace, "remote", "add", "origin", "git@github.com:Example/Runtime.git");
-  git(workspace, "add", ".");
-  git(workspace, "commit", "-qm", "fixture baseline");
-  const plan = git(workspace, "rev-parse", "HEAD");
+  const explicit = ["explicit", "explicit-172", "stale"].includes(label);
+  const plan = await copyGitTemplate(JSON.stringify(["implementer", mode, prospective, explicit]), workspace, async (template) => {
+    for (const [name, value] of Object.entries({ ...source, "allowed.txt": "Allowed source\n", "outside.txt": "Read-only control\n" })) {
+      await mkdir(path.dirname(path.join(template, name)), { recursive: true });
+      await writeFile(path.join(template, name), value);
+    }
+    if (prospective) {
+      const file = "openspec/specs/exclusive-worker-runtime/spec.md";
+      await mkdir(path.dirname(path.join(template, file)), { recursive: true });
+      await writeFile(path.join(template, file), await readFile(new URL("../" + file, import.meta.url)));
+    }
+    if (explicit) await writeFile(path.join(template, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n");
+    git(template, "init", "-q", "-b", "change/runtime");
+    git(template, "remote", "add", "origin", "git@github.com:Example/Runtime.git");
+    git(template, "add", ".");
+    git(template, "commit", "-qm", "fixture baseline");
+    return git(template, "rev-parse", "HEAD");
+  });
   const normalizedPlanDigest = hash(Object.entries(source).sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) =>
     JSON.stringify([name, "100644", Buffer.byteLength(value)]) + "\0" + value + "\0").join(""));
   const planDigest = mode === "task-guided" ? normalizedPlanDigest : hash(jsonBytes({

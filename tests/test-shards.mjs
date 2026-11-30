@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { accessSync, closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,22 +8,41 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
-  ["delivery-runtime.test.mjs", 6],
-  ["operator-workflow.test.mjs", 6],
-  ["low-touch-delivery.test.mjs", 4],
-  ["protected-finish.test.mjs", 4],
-  ["openspec-integration.test.mjs", 6],
+  ["delivery-runtime.test.mjs", 5],
+  ["operator-workflow.test.mjs", 3],
+  ["low-touch-delivery.test.mjs", 3],
+  ["protected-finish.test.mjs", 3],
+  ["openspec-integration.test.mjs", 3],
   ["implementer-runtime.test.mjs", 5],
-  ["git-environment.test.mjs", 4],
   ["review-direct.test.mjs", 8],
-  ["item55-pr-fix-lineage.test.mjs", 3],
+  ["item55-pr-fix-lineage.test.mjs", 4],
 ]);
 
-let nextFixture = 0;
+const durations = JSON.parse(readFileSync(new URL("./fixture-durations.json", import.meta.url), "utf8"));
+const estimates = JSON.parse(readFileSync(new URL("./fixture-shards.json", import.meta.url), "utf8"));
+const pendingFixtures = [];
+export const fixtureNames = () => pendingFixtures.map(([name]) => name);
 export function fixtureTest(...args) {
-  // Each wrapper loads one suite in its own test-file process.
   const shard = globalThis[shardKey];
-  if (!shard || nextFixture++ % shard.count === shard.index) return test(...args);
+  if (!shard) return test(...args);
+  pendingFixtures.push(args);
+}
+
+export function registerFixtureShard() {
+  const shard = globalThis[shardKey];
+  if (!shard) return;
+  const bins = Array.from({ length: shard.count }, () => ({ duration: 0, fixtures: [] }));
+  const estimate = (name) => durations[name] ?? (name.startsWith("explicit receipt-only proof ") ? 3000 :
+    name.startsWith("approach replay ") || name.startsWith("strict proof ") ? 2000 : 100);
+  const jobs = pendingFixtures.map((args, order) => ({ args, order, duration: estimate(args[0]) }));
+  jobs.sort((a, b) => b.duration - a.duration || a.order - b.order);
+  for (const job of jobs) {
+    const bin = bins.reduce((best, candidate) => candidate.duration < best.duration ? candidate : best);
+    bin.fixtures.push(job);
+    bin.duration += job.duration;
+  }
+  for (const job of bins[shard.index].fixtures) test(...job.args);
+  pendingFixtures.length = 0;
 }
 
 export function spawnFixtureSync(executable, args, { input, encoding, ...options } = {}) {
@@ -56,18 +75,60 @@ export function execFixtureSync(executable, args, options) {
   return result.stdout;
 }
 
+function scratchRoots() {
+  const roots = [];
+  if (process.platform === "linux") for (const dir of [process.env.XDG_RUNTIME_DIR, "/dev/shm"]) {
+    try {
+      if (!dir || !path.isAbsolute(dir) || realpathSync(dir) !== dir) continue;
+      const stats = statfsSync(dir);
+      if (stats.type !== 0x01021994 || stats.bavail * stats.bsize < 1024 ** 3) continue;
+      let ancestor = dir, clean = true;
+      const markers = [".grok", ".opencode", "opencode.json", "opencode.jsonc", ".agents", "AGENTS.md", ".codex", ".mcp.json"];
+      while (true) {
+        if (markers.some(name => existsSync(path.join(ancestor, name)))) { clean = false; break; }
+        const parent = path.dirname(ancestor); if (parent === ancestor) break; ancestor = parent;
+      }
+      if (clean && !roots.includes(dir)) roots.push(dir);
+    } catch { /* unavailable or unsafe tmpfs */ }
+  }
+  const fallback = realpathSync(tmpdir());
+  if (!roots.includes(fallback)) roots.push(fallback);
+  return roots;
+}
+
 function testFiles(filenames, root) {
   const weight = new Map([
     ["delivery-runtime.test.mjs", 111], ["review-direct.test.mjs", 88],
     ["item55-pr-fix-lineage.test.mjs", 69], ["operator-workflow.test.mjs", 64],
-    ["protected-finish.test.mjs", 63],
+    ["protected-finish.test.mjs", 63], ["implementer-runtime.test.mjs", 105],
+    ["low-touch-delivery.test.mjs", 68],
   ]);
-  const jobs = filenames.flatMap((name) => {
-    const count = shardCounts.get(name) ?? 1;
-    return Array.from({ length: count }, (_, index) => ({ name, count, index, sharded: shardCounts.has(name) }));
-  }).sort((a, b) => (weight.get(b.name) ?? 0) / b.count - (weight.get(a.name) ?? 0) / a.count || a.name.localeCompare(b.name) || a.index - b.index);
-  return jobs.map(({ name, count, index, sharded }, order) => {
-    const source = path.join(directory, name);
+  const parallelism = availableParallelism();
+  const standalone = new Set(["delivery-operations.test.mjs", "git-environment.test.mjs", "local-profile-installation.test.mjs", "native-installation.test.mjs", "agent-setup.test.mjs"]);
+  const sources = new Map(filenames.map(name => [name, readFileSync(path.join(directory, name), "utf8")]));
+  const fileDuration = name => {
+    const titles = [...sources.get(name).matchAll(/\b(?:test|fixtureTest)\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*?)\1/g)];
+    return Math.max(200, titles.reduce((sum, match) => sum + (durations[match[2]] ?? 120), 0));
+  };
+  const small = filenames.filter(name => !shardCounts.has(name) && !standalone.has(name) &&
+    !/(?:delete\s+)?process\.env(?:\.[A-Za-z_][\w]*|\[[^\]]+\])?\s*=|delete\s+process\.env|process\.chdir\(|globalThis|process\.on\(|process\.once\(/.test(sources.get(name)));
+  const batches = Array.from({ length: Math.min(3, parallelism) }, () => ({ names: [], duration: 0 }));
+  for (const name of small.sort((a, b) => fileDuration(b) - fileDuration(a))) {
+    const bin = batches.reduce((a, b) => b.duration < a.duration ? b : a);
+    bin.names.push(name); bin.duration += fileDuration(name);
+  }
+  const jobs = filenames.filter(name => !small.includes(name)).flatMap((name) => {
+    const base = shardCounts.get(name) ?? 1;
+    const count = parallelism <= 4 ? Math.min(base, parallelism, ["operator-workflow.test.mjs", "low-touch-delivery.test.mjs", "protected-finish.test.mjs", "openspec-integration.test.mjs"].includes(name) ? 2 : base) : base;
+    const measured = estimates[name];
+    const duration = measured && count !== measured.length ? measured.reduce((sum, value) => sum + value, 0) / count : null;
+    return Array.from({ length: count }, (_, index) => ({ name, count, index, sharded: shardCounts.has(name),
+      duration: duration ?? measured?.[index] ?? (weight.has(name) ? weight.get(name) * 1000 / count : fileDuration(name)) }));
+  });
+  batches.forEach((batch, index) => { if (batch.names.length) jobs.push({ name: `batch-${index}.test.mjs`, names: batch.names, duration: Math.min(batch.duration, 11000), index: 0 }); });
+  jobs.sort((a, b) => b.duration - a.duration || a.name.localeCompare(b.name) || a.index - b.index);
+  return jobs.map(({ name, names, count, index, sharded }, order) => {
+    const sources = (names ?? [name]).map(file => path.join(directory, file));
     const scratch = path.join(root, String(order).padStart(5, "0"));
     mkdirSync(scratch, { mode: 0o700 });
     const home = path.join(scratch, "home");
@@ -79,14 +140,17 @@ function testFiles(filenames, root) {
       HOME: home, XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
       XDG_CACHE_HOME: path.join(home, "cache"), XDG_STATE_HOME: path.join(home, "state"),
       TMPDIR: temporary, TMP: temporary, TEMP: temporary,
-      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", AI_SKILLS_GIT_TEMPLATES: path.join(root, "git-templates"),
     };
     const wrapper = path.join(scratch, name);
     writeFileSync(wrapper, [
       // Preserve the native test reporter's parent/child protocol.
-      ...(sharded ? [`process.env = { ...${JSON.stringify(env)}, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT };`,
-        `globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : []),
-      `await import(${JSON.stringify(pathToFileURL(source).href)});`,
+      ...(sharded || names ? [`process.env = { ...${JSON.stringify(env)}, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT };`,
+        ...(sharded ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : [])] :
+        (["delivery-operations.test.mjs", "git-environment.test.mjs"].includes(name) ? [] :
+          [`process.env.PATH = "/usr/bin:/bin"; process.env.GIT_CONFIG_NOSYSTEM = "1"; process.env.GIT_CONFIG_GLOBAL = "/dev/null"; process.env.AI_SKILLS_GIT_TEMPLATES = ${JSON.stringify(path.join(root, "git-templates"))};`])),
+      ...sources.map(source => `await import(${JSON.stringify(pathToFileURL(source).href)});`),
+      ...(sharded ? [`(await import(${JSON.stringify(import.meta.url)})).registerFixtureShard();`] : []),
       "",
     ].join("\n"), { mode: 0o600, flag: "wx" });
     return wrapper;
@@ -115,7 +179,9 @@ async function main() {
   try {
     accessSync("/usr/bin/git", constants.X_OK);
     accessSync("/usr/bin/python3", constants.X_OK);
-    root = mkdtempSync(path.join(realpathSync(tmpdir()), "st-"));
+    for (const base of scratchRoots()) { try { root = mkdtempSync(path.join(base, "st-")); break; } catch { /* try next writable base */ } }
+    if (!root) throw new Error("No writable private scratch directory");
+    mkdirSync(path.join(root, "git-templates"), { mode: 0o700 });
     const info = lstatSync(root);
     if (info.uid !== process.getuid() || (info.mode & 0o777) !== 0o700) {
       throw new Error("Fixture shard directory is not owner-private");
@@ -132,8 +198,13 @@ async function main() {
     // Prevent Node options or preloads from changing test-file process isolation.
     const env = { ...process.env };
     delete env.NODE_OPTIONS;
-    return await runTests(shardFiles, { env });
+    const parallelism = availableParallelism();
+    return await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
   } finally {
+    const unlock = dir => { chmodSync(dir, 0o700); for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name); if (entry.isDirectory()) unlock(file); else if (entry.isFile()) chmodSync(file, 0o600);
+    } };
+    unlock(path.join(root, "git-templates"));
     rmSync(root, { recursive: true, force: true });
   }
 }

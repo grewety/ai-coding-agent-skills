@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +12,7 @@ import { claimPath } from "../skills/autonomous-ai-agents/autonomous-implementat
 import { observeImplementer, runImplementers, runtimeIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { readState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { privateCheckoutIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
-import { buildExport, jsonBytes, prepareExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { jsonBytes, prepareExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 const bubblewrapVersion = "0.9.0";
 const claudeVersion = "2.1.330";
 
@@ -28,7 +29,7 @@ export async function gateFixture(f, head, label, gates = [gateArgv]) {
   f.git(f.repo, "worktree", "add", "--detach", checkout, head);
   const request = { output, checkout, implementation: f.workspace, head, base: f.base, plan: f.plan, change,
     mode: f.policy.mode, target: f.base, planDigest: f.planDigest, generated: ["dist"],
-    bootstrap: [{ argv: [process.execPath, "-e", "require('node:fs').mkdirSync('dist')"], timeoutMs: 5_000 }],
+    bootstrap: [{ argv: process.platform === "win32" ? [process.execPath, "-e", "require('node:fs').mkdirSync('dist')"] : ["/bin/mkdir", "dist"], timeoutMs: 5_000 }],
     gates: gates.map((argv) => ({ argv, timeoutMs: 5_000 })) };
   const captured = await f.run("gate-capture", request, evidence);
   return { captured, checkout, request, gateRun: { file: output, sha256: captured.value.fileSha256 } };
@@ -76,8 +77,9 @@ export async function containedHandover(f, workspace, head, gates, attempt, {
   }
   const bytes = jsonBytes(record);
   await writeFile(request, bytes, { mode: 0o400 });
-  const prepared = await buildExport(record);
-  const binding = { schemaVersion: 1, requestSha256: sha256(bytes), exportSha256: await prepareExport(exportDirectory, record, null),
+  let prepared;
+  const exportSha256 = await prepareExport(exportDirectory, record, null, (value) => { prepared = value; });
+  const binding = { schemaVersion: 1, requestSha256: sha256(bytes), exportSha256,
     configurationSha256, model: "claude-fixture", ...(harness ? { harness } : {}) };
   const replay = await runReview({ request: record, expect: binding, prepared, directory: output, excluded: [exportDirectory],
     run: async ({ files, prompt, session }) => {
@@ -127,7 +129,7 @@ export function workerRequest(f, head, gateReference, attempt, directory, role =
   };
 }
 
-const fakeCodex = `#!/usr/bin/python3
+const fakeCodexPython = `#!/usr/bin/python3
 import json, pathlib, sys, uuid
 fence = chr(96) * 3
 request = json.loads(sys.stdin.read().split(fence + "json\\n", 1)[1].split("\\n" + fence, 1)[0])
@@ -144,6 +146,24 @@ for name in request["mutablePaths"]:
 emit("item.completed", item=dict(type="agent_message", text="Synthetic implementation result"))
 emit("turn.completed", usage=dict(output_tokens=3))
 `;
+
+const fakeCodex = process.platform === "linux" && existsSync("/proc/sys/kernel/random/uuid") ? `#!/bin/sh
+input=$(cat)
+case "$input" in
+  *'"mutablePaths":["widget.txt"]'*) ;;
+  *) printf '%s' "$input" | exec /usr/bin/python3 -c ${"'" + fakeCodexPython.replaceAll("'", "'\\''") + "'"} ;;
+esac
+uuid=$(cat /proc/sys/kernel/random/uuid) || exit 1
+printf '{"type":"thread.started","thread_id":"%s"}\\n' "$uuid"
+printf '%s\\n' '{"type":"turn.started"}'
+case "$input" in
+  *'synthetic cap'*)
+    printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Partial synthetic progress"}}' '{"type":"turn.failed","error":{"code":"turn_limit"}}'
+    exit 12 ;;
+esac
+case "$input" in *'"task":"1.1"'*) printf new > widget.txt;; *) printf next > widget.txt;; esac
+printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Synthetic implementation result"}}' '{"type":"turn.completed","usage":{"output_tokens":3}}'
+` : fakeCodexPython;
 
 export async function buildExclusiveFixture(f, { workerRequest, containedHandover }) {
   const registry = path.join(f.root, "exclusive-registry");
@@ -261,9 +281,14 @@ export async function buildExclusiveFixture(f, { workerRequest, containedHandove
     return readState(readClaim(id), "publication.json");
   }
 
+  const reviewCheckouts = new Map();
   async function review(attempt, runtime, head, gates, label, overrides = {}) {
-    const checkout = path.join(f.root, label + "-checkout");
-    f.git(f.repo, "worktree", "add", "--detach", checkout, head);
+    let checkout = !overrides.harness && reviewCheckouts.get(head);
+    if (!checkout) {
+      checkout = path.join(f.root, label + "-checkout");
+      f.git(f.repo, "worktree", "add", "--detach", checkout, head);
+      if (!overrides.harness) reviewCheckouts.set(head, checkout);
+    }
     const { task, group, action, attempt: predecessor } = attempt.entry.request.identity;
     const { bind = true, session = attempt.reviewSession, ...options } = overrides;
     const handover = await containedHandover(f, checkout, head, gates, label, {

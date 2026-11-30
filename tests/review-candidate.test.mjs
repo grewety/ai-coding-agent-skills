@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { scratch } from "./item55-review-concurrency.test.mjs?fixtures";
 import { hash, jsonBytes, buildExport, prepareExport, checkExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -8,12 +9,45 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { packetize, parseStrictJson } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
-import { auditClaudeStream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import { auditClaudeStream, auditPiStream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import { piReviewer } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-role-adapters.mjs";
 import { admitReceipt, reviewPrompt, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { convergencePacket, startConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 
 const beginReceipt = "BEGIN_REVIEW_RECEIPT";
 const endReceipt = "END_REVIEW_RECEIPT";
+
+test("Pi whole-file replay validates parallel reads and fails closed on damaged streams", () => {
+  // Synthetic qualification replay: two complete reads overlap before either finishes.
+  const events = readFileSync(new URL("./fixtures/pi-native-synthetic-replay.jsonl", import.meta.url), "utf8").trimEnd().split("\n").map(JSON.parse);
+  const runtime = { session: events[0].id, version: piReviewer.version, model: piReviewer.model, route: piReviewer.relay,
+    maxTurns: 8, explicit: { client: piReviewer.client, provider: piReviewer.provider, reasoningEffort: piReviewer.effort, requestLimit: 8 } };
+  const files = new Map([["a.txt", Buffer.from("alpha fixture\nsecond line\n")], ["b.txt", Buffer.from("bravo fixture\nsecond line\n")]]);
+  const processResult = (rows = events) => ({ quiescent: true, outcome: "exit", code: 0, signal: null,
+    stderr: Buffer.alloc(0), stdout: Buffer.from(rows.map(JSON.stringify).join("\n") + "\n") });
+  const audit = (rows, assigned = [...files.keys()], requiredParallel = true) =>
+    auditPiStream(processResult(rows), runtime, assigned, false, files, requiredParallel);
+  assert.equal(audit(events), "Both synthetic fixtures were read completely.");
+  assert.equal(audit(events, [...files.keys()], false), "Both synthetic fixtures were read completely.");
+  for (const mutate of [
+    rows => { rows[0].cwd = "/other"; },
+    rows => { rows[3].message.sections.preamble = "changed"; },
+    rows => { rows[8].assistantMessageEvent.toolName = "shell"; },
+    rows => { rows[15].args.path = "/review/other"; },
+    rows => { rows[17].result.structuredContent = "partial"; },
+    rows => { rows[17].isError = true; },
+    rows => { rows[23].toolResults = []; },
+    rows => { rows[31].willRetry = true; },
+    rows => { rows[32].aborted = true; },
+  ]) {
+    const rows = structuredClone(events);
+    mutate(rows);
+    assert.throws(() => audit(rows));
+  }
+  assert.throws(() => audit(events, ["a.txt"]));
+  assert.throws(() => auditPiStream({ ...processResult(), code: 1 }, runtime, [...files.keys()], false, files, true));
+  assert.throws(() => auditPiStream({ ...processResult(), stdout: Buffer.from("partial") }, runtime, [...files.keys()], false, files, true));
+});
 
 test("candidate prompt ends with the exact clean packet template", () => {
   const target = "0123456789abcdef0123456789abcdef01234567";
