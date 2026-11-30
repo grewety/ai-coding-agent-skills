@@ -21,6 +21,9 @@ const expectedBundles = {
   "delivery-operations": {
     skills: ["release-train-supervisor", "wiki-delivery-sync"],
   },
+  "intent-driven-testing": {
+    skills: ["openspec-spec-as-source", "test-driven-development"],
+  },
 };
 const sharedSkills = [];
 const operationsFiles = {
@@ -35,7 +38,7 @@ const operationsFiles = {
   ],
 };
 
-test("Claude marketplace selects exact canonical packages for three isolated bundles", async () => {
+test("Claude marketplace selects exact canonical packages for four isolated bundles", async () => {
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
@@ -91,7 +94,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const packages = await discoverSkillPackages({ root });
   const catalog = JSON.parse(await readFile(path.join(output, "downloads/index.json"), "utf8"));
   assert.deepEqual(catalog.skills.map(({ name }) => name), packages.map(({ name }) => name));
-  assert.equal(catalog.skills.length, 7);
+  assert.equal(catalog.skills.length, 9);
   const endpoint = path.join(output, ".well-known/skills");
   const { skills } = JSON.parse(await readFile(path.join(endpoint, "index.json"), "utf8"));
   assert.deepEqual(skills.map(({ name }) => name), catalog.skills.map(({ name }) => name));
@@ -149,6 +152,11 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.deepEqual(await pluginPackages(catalog.plugins[0]), expectedBundles["openspec-development"].skills.slice().sort());
   assert.deepEqual(await pluginPackages(catalog.plugins[1]), ["autonomous-implementation-review"]);
   assert.deepEqual(await pluginPackages(catalog.plugins[2]), expectedBundles["delivery-operations"].skills);
+  assert.deepEqual(await pluginPackages(catalog.plugins[3]), expectedBundles["intent-driven-testing"].skills.slice().sort());
+  const testing = unzipSync(await readFile(path.join(output, "downloads", catalog.plugins[3].file)));
+  assert.ok(testing["skills/openspec-spec-as-source/assets/.gherkin-lintrc"]);
+  assert.ok(testing["skills/openspec-spec-as-source/references/LICENSE.md"]);
+  assert.ok(testing["skills/test-driven-development/references/LICENSE.md"]);
   const operations = unzipSync(await readFile(path.join(output, "downloads", catalog.plugins[2].file)));
   const instructions = Buffer.from(operations["README.md"]).toString();
   assert.match(instructions, /one-shot monitoring route/);
@@ -280,6 +288,14 @@ test("distribution refuses source overlap and unsafe support files before replac
   await writeFile(forbidden, "not distributable");
   await assert.rejects(buildDistribution({ root: source, output }), /forbidden/);
   assert.deepEqual(await readFile(path.join(output, "downloads/index.json")), original);
+});
+
+test("distribution permits only the named lint dotfile", async (t) => {
+  const { buildDistribution } = await import("../scripts/build-distribution.mjs");
+  const { source, output } = await fixture(t);
+  const assets = path.join(source, "skills/software-development/openspec-spec-as-source/assets");
+  await writeFile(path.join(assets, ".other"), "not distributable");
+  await assert.rejects(buildDistribution({ root: source, output }), /forbidden/);
 });
 
 test("distribution rejects symlink output paths without touching their targets", async (t) => {

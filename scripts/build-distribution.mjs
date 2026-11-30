@@ -19,12 +19,14 @@ const expectedBundleSkills = {
   "openspec-development": ["openspec-delivery", "openspec-next", "git-commit-message", "capability-wireframes"],
   "autonomous-orchestration": ["autonomous-implementation-review"],
   "delivery-operations": ["release-train-supervisor", "wiki-delivery-sync"],
+  "intent-driven-testing": ["openspec-spec-as-source", "test-driven-development"],
 };
 const pluginNames = Object.keys(expectedBundleSkills);
 const bundleScope = {
   "openspec-development": "This bundle supports OpenSpec changes. It does not install OpenSpec, its CLI, or its native skills, and it does not write GitHub state.",
   "autonomous-orchestration": "Orchestration is a separate opt-in and requires the openspec-development bundle plus separately reviewed project role configuration.",
   "delivery-operations": "Delivery operations is a separate opt-in for Supervisor dispatch and Markdown wiki coordination. The adopting project supplies its delivery policy and authority. Driver dispatch needs a verified terminal and one-shot monitoring route. Minting new Change Briefs needs the trusted OpenSpec delivery naming helper.",
+  "intent-driven-testing": "Executable specifications and test-driven development are optional and require explicit adoption by the target project.",
 };
 
 function validateMarketplace(marketplace, packages) {

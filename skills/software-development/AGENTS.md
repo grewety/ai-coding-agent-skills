@@ -12,6 +12,8 @@ Own the portable boundaries OpenSpec does not enforce: one orchestrator for Git 
 | `openspec-next/` | Grounded change selection, read-only inspection and routing for the approved local goal or ordered native group with retained restrictions. |
 | `git-commit-message/SKILL.md` | Dependency-aware logical Git batches, a preview before apply, and tiered Conventional Commit messages. |
 | `capability-wireframes/SKILL.md` | Static HTML/PNG wireframes for primary human-facing surfaces, with stable screen keys. |
+| `openspec-spec-as-source/` | Opt-in line-preserving Gherkin extraction and effective-spec composition. |
+| `test-driven-development/` | Opt-in vertical test-driven development and counterexample replay guidance. |
 
 ## Local Contracts
 

@@ -38,6 +38,17 @@
         "./skills/delivery-operations/release-train-supervisor",
         "./skills/delivery-operations/wiki-delivery-sync"
       ]
+    },
+    {
+      "name": "intent-driven-testing",
+      "version": "1.0.0",
+      "description": "Optional executable OpenSpec scenarios and test-driven development guidance for adopting projects.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/software-development/openspec-spec-as-source",
+        "./skills/software-development/test-driven-development"
+      ]
     }
   ]
 }

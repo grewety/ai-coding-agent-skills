@@ -845,10 +845,13 @@ and independent verification of preserved, in-scope progress.
 | `openspec-development` | `/openspec-delivery`, `/openspec-next`, `/git-commit-message`, `/capability-wireframes` |
 | `autonomous-orchestration` | `/autonomous-implementation-review` |
 | `delivery-operations` | `release-train-supervisor`, `wiki-delivery-sync` |
+| `intent-driven-testing` | `openspec-spec-as-source`, `test-driven-development` |
 
 Orchestration is optional. It requires the workflow plugin, explicit role and
 model configuration, and a supported host. Package installation does not create
 those roles.
+
+Intent-driven testing is optional and requires explicit project adoption. Its executable Gherkin helpers do not change this repository's own specifications or tests.
 
 [Delivery operations](delivery-operations.md) is a separate opt-in for authorized
 Supervisor handoff and evidence-bound Markdown wiki maintenance. It adds no
@@ -913,7 +916,7 @@ on native Linux, macOS and Windows and retain each platform's actual command/res
 WSL is Linux evidence, not native Windows evidence; case simulations and scratch
 plugin validation are supplementary. Missing native results block hardening
 completion. Require the unchanged trusted scanner's negative controls and safe
-community verdicts for all seven complete packages, followed by independent review
+community verdicts for all nine complete packages, followed by independent review
 of the exact candidate. Do not replace retained failures with prototype results.
 
 ## References

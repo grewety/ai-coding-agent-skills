@@ -52,7 +52,7 @@ def scan_endpoint(source, endpoint):
     for entry in skills:
         package = endpoint / entry["name"]
         files = entry["files"]
-        if not isinstance(files, list) or not all(isinstance(f, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*", f) for f in files):
+        if not isinstance(files, list) or not all(isinstance(f, str) and (re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*", f) or (entry["name"] == "openspec-spec-as-source" and f == "assets/.gherkin-lintrc")) for f in files):
             raise ValueError("Invalid package inventory paths")
         if "SKILL.md" not in files or len(set(files)) != len(files) or set(files) != {p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()}:
             raise ValueError(f"Package inventory mismatch: {entry['name']}")

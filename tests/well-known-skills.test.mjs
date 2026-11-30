@@ -13,7 +13,9 @@ const expectedSkillNames = [
   "git-commit-message",
   "openspec-delivery",
   "openspec-next",
+  "openspec-spec-as-source",
   "release-train-supervisor",
+  "test-driven-development",
   "wiki-delivery-sync",
 ];
 

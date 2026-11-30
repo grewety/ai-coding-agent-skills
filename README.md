@@ -106,6 +106,8 @@ Companion installation: [Claude Desktop (no terminal)](#install-with-claude-desk
 | [autonomous-implementation-review](skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md) | Bounded implementation and independent review loop. |
 | [release-train-supervisor](skills/delivery-operations/release-train-supervisor/SKILL.md) | Authorized Driver dispatch, one-shot monitoring and exact handoff. |
 | [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Portable vault, Change Brief identity and verified release history. |
+| [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Opt-in executable Gherkin extraction and delta-aware composition. |
+| [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Opt-in vertical test-driven development and model counterexample replay. |
 
 ## Install with Claude Desktop
 
@@ -122,6 +124,7 @@ or its CLI. **autonomous-orchestration** is a separate optional plugin: review i
 and its host/role prerequisites before adding it. Choose **delivery-operations**
 separately for `release-train-supervisor` and `wiki-delivery-sync`. The
 [operations guide](docs/delivery-operations.md) covers adoption and host verification.
+Choose **intent-driven-testing** separately for the optional executable-spec and TDD skills; their use requires explicit project adoption.
 Plugin installation does not create execution roles, transfer project records, or change permissions.
 
 Prefer a file upload? The [download page](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html)
@@ -193,6 +196,13 @@ hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-cod
 hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/wiki-delivery-sync" --category delivery-operations
 ```
 
+For an adopting project, select either optional testing package through the normal scanner:
+
+```sh
+hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/openspec-spec-as-source" --category software-development
+hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/test-driven-development" --category software-development
+```
+
 The commands use the published endpoint, not this checkout:
 
 ```sh
@@ -262,7 +272,7 @@ scratch runs covering both families, supply both home roots.
 #### Install or refresh local packages
 
 For a reviewed checkout on the local machine, the repository script copies all
-seven complete packages to the default profile, every recognized named profile,
+nine complete packages to the default profile, every recognized named profile,
 and detected user-global Claude Code/Codex targets. This bulk install includes
 both operations skills.
 
@@ -570,7 +580,7 @@ git clone https://github.com/grewety/ai-coding-agent-skills.git ai-coding-agent-
 ```
 
 After review, from the directory containing that checkout, define this helper in
-the same shell used for the agent-specific commands below. It copies all seven
+the same shell used for the agent-specific commands below. It copies all nine
 package directories, preflights all name collisions, and never overwrites local
 edits.
 
@@ -580,7 +590,7 @@ skills_source="$PWD/ai-coding-agent-skills-review/skills"
 install_reviewed_skills() (
   set -eu
   destination="$1"
-  for package in autonomous-ai-agents/autonomous-implementation-review delivery-operations/release-train-supervisor delivery-operations/wiki-delivery-sync software-development/capability-wireframes software-development/git-commit-message software-development/openspec-delivery software-development/openspec-next; do
+  for package in autonomous-ai-agents/autonomous-implementation-review delivery-operations/release-train-supervisor delivery-operations/wiki-delivery-sync software-development/capability-wireframes software-development/git-commit-message software-development/openspec-delivery software-development/openspec-next software-development/openspec-spec-as-source software-development/test-driven-development; do
     skill="${package##*/}"
     test -f "$skills_source/$package/SKILL.md"
     if [ -e "$destination/$skill" ] || [ -L "$destination/$skill" ]; then
@@ -589,7 +599,7 @@ install_reviewed_skills() (
     fi
   done
   mkdir -p "$destination"
-  for package in autonomous-ai-agents/autonomous-implementation-review delivery-operations/release-train-supervisor delivery-operations/wiki-delivery-sync software-development/capability-wireframes software-development/git-commit-message software-development/openspec-delivery software-development/openspec-next; do
+  for package in autonomous-ai-agents/autonomous-implementation-review delivery-operations/release-train-supervisor delivery-operations/wiki-delivery-sync software-development/capability-wireframes software-development/git-commit-message software-development/openspec-delivery software-development/openspec-next software-development/openspec-spec-as-source software-development/test-driven-development; do
     skill="${package##*/}"
     cp -R "$skills_source/$package" "$destination/$skill"
   done
@@ -738,7 +748,7 @@ The verified SkillsLLM site is `https://skillsllm.com`. Its
 [submission page](https://skillsllm.com/submit) requires GitHub OAuth:
 
 1. Sign in as the operator and submit `https://github.com/grewety/ai-coding-agent-skills`.
-2. Describe it as a collection of **seven** categorized Agent Skills packages and
+2. Describe it as a collection of **nine** categorized Agent Skills packages and
    retain the README's installation and security boundaries.
 3. Confirm the platform accepts the collection layout, wait for its scanning and
    catalog policy checks, and read back the resulting listing before claiming success.
@@ -786,12 +796,14 @@ After building, a separately authorized live check can compare every built file 
 
 Canonical source is `skills/<category>/<name>/`. `dist/` is generated and ignored. The generator emits the complete `.well-known/skills/` inventory, with an explicit file list for each package.
 
-The same build emits `dist/downloads/`: seven complete skill ZIPs, three plugin ZIPs,
+The same build emits `dist/downloads/`: nine complete skill ZIPs, four plugin ZIPs,
 an HTML download page, and a JSON inventory with SHA-256 checksums. The checked-in
 `.claude-plugin/marketplace.json` selects canonical source packages directly;
 no generated skill copies are committed. Its explicit skill lists separate the
 OpenSpec companion workflow from the opt-in orchestration and delivery operations
 bundles. Bump every affected plugin's version when its bundled content changes.
+The separate `intent-driven-testing` bundle is version 1.0.0 and contains only
+`openspec-spec-as-source` and `test-driven-development`; adopting either is optional.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
 Current source versions are delivery 1.14.9 and its affected
