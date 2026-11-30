@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle and both
-  skills is 1.0.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle and Supervisor
+  is 1.0.2; wiki sync is 1.0.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -37,7 +37,9 @@ delivery evidence.
    the adopting policy and actual worktree, Driver, phase, request and grant.
 2. Qualify the selected terminal and one-shot monitoring routes with harmless
    fixtures on the actual host. [Herdr](../skills/delivery-operations/release-train-supervisor/references/herdr.md)
-   is an example. Verify scheduler arm, delivery, and retirement; preserve any
+   is an example; [Orca](../skills/delivery-operations/release-train-supervisor/references/orca.md)
+   requires explicit selection and independent host and monitor qualification.
+   Verify scheduler arm, delivery, and retirement; preserve any
    existing Driver and reconcile uncertain submissions before retrying.
 3. Relay only the granted phase action. In this project's SDLC an inspect
    invocation is read-only, local delivery has its own bounded grant, and

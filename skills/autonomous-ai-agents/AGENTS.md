@@ -40,6 +40,7 @@ Herdr pane-selection helper.
 - The exclusive worker runtime requires separate exact qualification of the runtime and both roles. It retains assignment and physical slot ownership until authorized release with original process-tree settlement. Bootstrap and synthetic fixture evidence cannot qualify the candidate. The orchestration package owns launch and recovery observations. Delivery owns task order, exact candidate gates, independent acceptance and Git.
 
 - The implementation and review phases use distinct, goal-named sessions; review is read-only. One qualified client and the same model may run roles sequentially unless project policy sets `requireDistinctModels: true`.
+- Orca environment hints do not qualify a worker interaction route. Preserve the selected qualified Direct-CLI route and separately qualify any Orca same-session worker interaction.
 - Never infer autonomous commit authority or a pane selection from labels, focus, or agent identity.
 - Planning-only requests end after design. An approved plan is a prerequisite, not authorization to reserve a phase or dispatch the implementation/review loop.
 - Explicit launch selection or an answered form precedes reservation and every pane mutation on the retained Herdr interaction surface; a timeout is not consent. The helper validates supplied evidence, not its authenticity or future liveness.
