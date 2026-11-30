@@ -175,7 +175,7 @@ and [manage skills](https://support.claude.com/en/articles/12512180-use-skills-i
 `.claude-plugin/marketplace.json` is the checked-in source catalog. Its root-source,
 explicit-skill-list layout follows [Anthropic's own skills marketplace](https://github.com/anthropics/skills/blob/main/.claude-plugin/marketplace.json).
 There is deliberately no root `.claude-plugin/plugin.json`: that would conflict
-with the three entry-defined plugins. ZIP wrappers are generated from the same
+with the four entry-defined plugins. ZIP wrappers are generated from the same
 catalog and canonical files; generated output stays untracked. The Git marketplace
 uses a repository checkout, while ZIP exports contain only allowlisted package
 files plus their generated plugin metadata, README, and license.

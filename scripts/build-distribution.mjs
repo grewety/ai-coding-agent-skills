@@ -179,6 +179,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   const optional = new Set([
     "autonomous-orchestration", "autonomous-implementation-review",
     "delivery-operations", "release-train-supervisor", "wiki-delivery-sync",
+    "intent-driven-testing", "openspec-spec-as-source", "test-driven-development",
   ]);
   const adoption = new Set(["openspec-development", "openspec-delivery"]);
   const list = (entries) => entries.map(({ name, file }) => `<li><a href="${escapeHtml(file)}" download>${escapeHtml(name)}</a>${optional.has(name) ? " — optional; operator review required" : adoption.has(name) ? " — optional OpenSpec workflow; operator review required" : ""}</li>`).join("\n");

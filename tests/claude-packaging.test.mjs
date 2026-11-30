@@ -247,6 +247,9 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.ok(!html.includes("https://github.com/forgegod/"));
   for (const entry of [...catalog.plugins, ...catalog.skills]) assert.ok(html.includes(`href="${entry.file}"`));
   assert.match(html, /operator review/i);
+  for (const name of ["intent-driven-testing", "openspec-spec-as-source", "test-driven-development"]) {
+    assert.match(html, new RegExp(`>${name}</a> — optional; operator review required`));
+  }
   assert.match(await readFile(path.join(output, "index.html"), "utf8"), /downloads\/index.html/);
 });
 

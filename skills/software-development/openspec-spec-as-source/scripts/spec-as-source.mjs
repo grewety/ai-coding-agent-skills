@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Adapted from intent-driven-dev/intent-driven-template; see references/LICENSE.md.
-import { readdirSync, readFileSync, mkdirSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
+import { readdirSync, readFileSync, mkdirSync, writeFileSync, existsSync, realpathSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 
 const fail = (file, line, message) => { throw new Error(`${file}:${line}: ${message}`); };
 function walk(root, relative = '') {
   const dir = path.join(root, relative);
+  if (lstatSync(dir, {throwIfNoEntry:false})?.isSymbolicLink()) fail(relative, 1, 'symbolic link');
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(e => {
     const r = path.join(relative, e.name);
@@ -16,6 +17,7 @@ function walk(root, relative = '') {
 function sources(root) {
   const out = walk(root, 'specs');
   const changes = path.join(root, 'changes');
+  if (lstatSync(changes, {throwIfNoEntry:false})?.isSymbolicLink()) fail('changes', 1, 'symbolic link');
   if (existsSync(changes)) for (const e of readdirSync(changes, { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name))) {
     if (e.isSymbolicLink()) fail(e.name, 1, 'symbolic link');
     if (e.isDirectory() && e.name !== 'archive') out.push(...walk(root, path.join('changes', e.name, 'specs')));

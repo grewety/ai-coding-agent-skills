@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFixtureSync } from './test-shards.mjs';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,4 +54,11 @@ test('both bindings reject malformed scenarios and conflicting active deltas', a
   const delta=`# Orders\n## MODIFIED Requirements\n### Requirement: Change\n${scenario('new','two')}`;
   await put(source,'changes/a/specs/orders/spec.md',delta); await put(source,'changes/b/specs/orders/spec.md',delta);
   scripts.forEach((s,i)=>assert.throws(()=>run(s,'compose',source,path.join(tmp,`conflict-${i}`))));
+});
+
+test('both bindings reject a symlinked specification root', async t => {
+  const tmp=await mkdtemp(path.join(os.tmpdir(),'executable-specs-links-')); t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const source=path.join(tmp,'openspec'); await mkdir(source); await mkdir(path.join(tmp,'outside'));
+  await symlink(path.join(tmp,'outside'),path.join(source,'specs'));
+  scripts.forEach((s,i)=>assert.throws(()=>run(s,'extract',source,path.join(tmp,`link-${i}`))));
 });

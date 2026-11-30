@@ -13,6 +13,8 @@ def fail(file, line, message):
 
 def walk(root, relative):
     directory = root / relative
+    if directory.is_symlink():
+        fail(relative, 1, 'symbolic link')
     if not directory.exists():
         return []
     result = []
@@ -30,6 +32,8 @@ def walk(root, relative):
 def sources(root):
     found = walk(root, Path('specs'))
     changes = root / 'changes'
+    if changes.is_symlink():
+        fail('changes', 1, 'symbolic link')
     if changes.exists():
         for entry in sorted(changes.iterdir(), key=lambda p: p.name):
             if entry.is_symlink():
