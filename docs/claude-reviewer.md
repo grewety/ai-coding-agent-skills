@@ -10,6 +10,8 @@ The selected installed build must expose the required native CLI controls. The o
 
 For release `4214628870d08fcb91f390d82e6ec9dd3a1a6a8a`, one arm64 macOS 26.7.3 runner passed the unprivileged process-creation denial probe, but the focused Direct-CLI synthetic fixture failed 38 of 59 tests. The full native suite also failed. Claude Code 2.1.332 was reported unauthenticated by the operator; no live smoke was run and no credentials were copied. The denial probe alone does not qualify a live reviewer. See the [native qualification observation](configurable-backends.md#native-apple-silicon-observation).
 
+The synthetic Direct-CLI fixtures were exercised in both full native test runs at witness `ed859242b34415a1fad0c6a55cb016c96963a492`. The aliased `TMPDIR` run recorded 664 passed, 0 failed and 38 skipped. The canonical run recorded 664 passed, 0 failed and 38 skipped. The full suite used default test scheduling and exercised packet concurrency within the fixtures. The run used Apple Command Line Tools Python directly and retained the native process-creation denial check. Live macOS reviewer authentication and execution require separate evidence. See the [native Apple Silicon observation](configurable-backends.md#native-apple-silicon-observation).
+
 | Client | Native input and configured effort | Admission and evidence |
 | --- | --- | --- |
 | `claude` | Print-mode stdin with `--effort` when selected | Fresh UUID, safe and restricted mode, structured whole-file Read or receipt-only proof |
