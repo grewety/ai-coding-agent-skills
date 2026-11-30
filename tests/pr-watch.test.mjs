@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
+import { observePullRequest } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 
 const head = 'a'.repeat(40);
 const input = { repository: 'owner/repo', number: 42, head, timeoutMs: 5000, intervalMs: 1000 };
-const observation = (checks, other = {}) => ({ head, prState: 'OPEN', checks, ...other });
+const observation = (checks, other = {}) => ({ head, prState: 'OPEN', checks,
+  reviewThreads: { totalUnresolved: 0, unresolvedThreads: [] }, ...other });
 
 test('PR watch binds the exact head and reports failure or completion', async () => {
   for (const [value, state] of [[observation(['success']), 'complete'], [observation(['failure']), 'failure'],
@@ -32,6 +34,9 @@ test('finish preflight preserves finish-readiness admission', async () => {
   const input = { change: 'synthetic' };
   await assert.rejects(deliveryCommand('finish-preflight', input));
   await assert.rejects(deliveryCommand('finish-readiness', input));
+  const direct = await deliveryCommand('finish-readiness', { directEdit: {} });
+  assert.equal(direct.ready, false);
+  assert.equal(direct.predicate, 'DIRECT_EDIT_EVIDENCE_UNVERIFIED');
 });
 
 test('checkbox-child reduced gates require adopting parent and the exact two commands', async () => {
@@ -80,4 +85,45 @@ test('settle-all requires distinct, exact-head identities for duplicate check na
   assert.equal((await watch([checks[0], { ...checks[1], detailsUrl: checks[0].detailsUrl }])).state, 'unverified');
   assert.equal((await watch([checks[0], { name: 'verify', state: 'success', head }])).state, 'unverified');
   assert.equal((await watch(checks.map(({ detailsUrl, ...check }, index) => ({ ...check, runId: String(index + 1) })))).state, 'failure');
+});
+
+test('optional skipped checks settle but required skipped checks and unresolved threads block', async () => {
+  const optional = observation(['success', 'skipped'], { namedChecks: [
+    { name: 'verify', state: 'success' }, { name: 'optional', state: 'skipped' },
+  ] });
+  const watch = (value, requiredChecks = ['verify']) => watchPullRequest({ ...input, settleAll: true, requiredChecks }, { observe: async () => value });
+  assert.equal((await watch(optional)).state, 'complete');
+  assert.equal((await watch(optional, ['optional'])).state, 'failure');
+  const threads = { totalUnresolved: 1, unresolvedThreads: [{ id: 'thread', isOutdated: false, comments: [{ url: 'https://example.test/comment', commitOid: head }] }] };
+  const result = await watch({ ...optional, reviewThreads: threads });
+  assert.equal(result.state, 'unresolved-threads');
+  assert.deepEqual(result.reviewThreads, threads);
+  assert.equal((await watch({ ...optional, reviewThreads: undefined })).state, 'unverified');
+});
+
+test('PR observation reads complete gh-compatible pages and rejects incomplete readbacks', async () => {
+  const calls = [];
+  const rollup = [1, 2].map((n) => ({ __typename: 'CheckRun', name: 'verify', status: 'COMPLETED',
+    conclusion: n === 1 ? 'SUCCESS' : 'SKIPPED', detailsUrl: `https://example.test/${n}` }));
+  const page = (n) => ({ total_count: 2, check_runs: [{ name: 'verify', details_url: `https://example.test/${n}`, head_sha: head, id: n }] });
+  const thread = { id: 'T1', isResolved: false, isOutdated: true, path: 'src/a', line: 2,
+    comments: { nodes: [{ url: 'https://example.test/comment', commit: { oid: head } }], pageInfo: { hasNextPage: false } } };
+  const query = (nodes, next, cursor) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes,
+    pageInfo: { hasNextPage: next, endCursor: cursor } } } } } });
+  let truncate = false;
+  const run = async (_command, args) => {
+    calls.push(args);
+    if (args[0] === 'pr') return { stdout: JSON.stringify({ headRefOid: head, state: 'OPEN', statusCheckRollup: rollup }) };
+    if (args.includes('--paginate')) return { stdout: JSON.stringify(page(1)) + '\n' + (truncate ? '' : JSON.stringify(page(2)) + '\n') };
+    return { stdout: JSON.stringify(args.includes('cursor=next') ? query([thread], false, null) : query([], true, 'next')) };
+  };
+  const result = await observePullRequest({ repository: 'owner/repo', number: 42, timeoutMs: 5000 }, run);
+  assert.deepEqual(result.checks, ['success', 'skipped']);
+  assert.equal(result.reviewThreads.totalUnresolved, 1);
+  assert.equal(result.reviewThreads.unresolvedThreads[0].url, 'https://example.test/comment');
+  assert.equal(result.reviewThreads.unresolvedThreads[0].commitOid, head);
+  assert.equal(result.reviewThreads.unresolvedThreads[0].comments[0].commitOid, head);
+  assert.ok(calls.some((args) => args.includes('--paginate') && !args.includes('--slurp')));
+  truncate = true;
+  await assert.rejects(observePullRequest({ repository: 'owner/repo', number: 42, timeoutMs: 5000 }, run), /pagination/);
 });

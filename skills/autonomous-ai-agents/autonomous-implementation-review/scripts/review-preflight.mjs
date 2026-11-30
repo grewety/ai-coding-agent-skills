@@ -1,10 +1,109 @@
 import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
-import { lstat } from "node:fs/promises";
+import { chmod, lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
-import { hash, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid } from "./review-inputs.mjs";
+import { hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
-import { readClosed } from "./worker-handoff.mjs";
+import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+
+const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
+  info.uid === process.getuid() && (info.mode & 0o077) === 0;
+
+// The destination is part of the independently pinned request; this helper
+// never rewrites that request or reuses an unidentified directory.
+export async function autoDetachedWorkspace(request, source) {
+  const workspace = request.worker.identity.workspace, change = request.worker.identity.change;
+  const target = request.snapshot.target, parent = path.dirname(workspace);
+  need(request.mode === "candidate" && absolute(source) && absolute(workspace) && /^[a-f0-9]{40}$/.test(target) &&
+    separate(source, workspace) && request.worker.evidenceRoots.every((p) => separate(p, workspace)), "Invalid automatic workspace identity");
+  await verifiedGitRoot(source); await safePath(parent);
+  const parentInfo = await lstat(parent);
+  need(parentInfo.isDirectory() && ownerPrivate(parent, parentInfo) && (process.platform === "win32" || (parentInfo.mode & 0o777) === 0o700) &&
+    reviewRepositoryRoots(source).every((root) => separate(root, workspace)), "Automatic workspace parent or separation is unsafe");
+  need(utf8(git(source, "rev-parse", "--verify", target + "^{commit}")).trim() === target, "Candidate commit is unavailable");
+  const marker = path.join(parent, "." + path.basename(workspace) + ".auto-detached.json");
+  let existing;
+  try { existing = await lstat(workspace); } catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (existing) {
+    await safePath(workspace); await safePath(marker);
+    const markerInfo = await lstat(marker), saved = parseStrictJson(await readClosed(marker, 65536));
+    need(existing.isDirectory() && ownerPrivate(workspace, existing) && markerInfo.isFile() && markerInfo.nlink === 1 && ownerPrivate(marker, markerInfo) &&
+      saved.workspace === workspace && saved.source === source && saved.change === change &&
+      saved.device === String(existing.dev) && saved.inode === String(existing.ino) && /^[a-f0-9]{40}$/.test(saved.target) &&
+      saved.attachments && Object.getPrototypeOf(saved.attachments) === Object.prototype &&
+      Object.entries(saved.attachments).every(([name, sha]) => relative(name) && /^[a-f0-9]{64}$/.test(sha)),
+    "Superseded workspace ownership or identity is unverified");
+    await verifiedGitRoot(workspace);
+    need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
+      utf8(git(workspace, "rev-parse", "HEAD")).trim() === saved.target &&
+      utf8(git(workspace, "branch", "--show-current")).trim() === "", "Superseded workspace is not detached");
+    const status = utf8(git(workspace, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"));
+    const rows = status ? status.split("\0").filter(Boolean) : [];
+    need(rows.every((row) => row.startsWith("?? ") && Object.hasOwn(saved.attachments, row.slice(3))) &&
+      rows.length === Object.keys(saved.attachments).length, "Superseded workspace contains unowned changes");
+    for (const [name, expected] of Object.entries(saved.attachments))
+      need(hash(await readClosed(path.join(workspace, name), fileLimit)) === expected, "Superseded attachment changed");
+    const trash = path.join(parent, "openspec-trash");
+    try { await mkdir(trash, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
+    await safePath(trash); const trashInfo = await lstat(trash);
+    need(trashInfo.isDirectory() && ownerPrivate(trash, trashInfo) && (process.platform === "win32" || (trashInfo.mode & 0o777) === 0o700) &&
+      trashInfo.dev === existing.dev, "Quarantine is unsafe or on a different filesystem");
+    const name = `obsolete-${change}-${new Date().toISOString().replace(/[-:.]/g, "")}-${randomUUID()}`;
+    await rename(workspace, path.join(trash, name));
+    await rename(marker, path.join(trash, name + ".json"));
+  } else {
+    try { await lstat(marker); throw new Error("Orphaned automatic workspace marker"); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  git(source, "clone", "--no-local", "--no-checkout", "--", source, workspace);
+  if (process.platform !== "win32") await chmod(workspace, 0o700);
+  git(workspace, "checkout", "--detach", target);
+  await verifiedGitRoot(workspace);
+  need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
+    utf8(git(workspace, "rev-parse", "HEAD")).trim() === target &&
+    !utf8(git(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignored")).trim(), "Detached clone is not clean at the candidate");
+  const attachments = {};
+  for (const [name, expected] of Object.entries(request.attachments)) {
+    need(relative(name), "Unsafe attachment path");
+    const destination = path.join(workspace, name);
+    let present = true;
+    try { await safePath(destination); } catch (error) { if (error.code === "ENOENT") present = false; else throw error; }
+    if (present) { need(hash(await readClosed(destination, fileLimit)) === expected, "Tracked attachment differs from request"); continue; }
+    const bytes = await readClosed(path.join(source, name), fileLimit);
+    need(hash(bytes) === expected, "Attachment source differs from request");
+    let current = workspace;
+    for (const component of name.split("/").slice(0, -1)) {
+      current = path.join(current, component);
+      try { await mkdir(current, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
+      await safePath(current); need((await lstat(current)).isDirectory(), "Unsafe attachment directory");
+    }
+    await writeClosed(destination, bytes); attachments[name] = expected;
+  }
+  const info = await lstat(workspace);
+  await writeFile(marker, jsonBytes({ workspace, source, change, target, device: String(info.dev), inode: String(info.ino), attachments }),
+    { flag: "wx", mode: 0o600 });
+  return { workspace, target, copiedAttachments: Object.keys(attachments).sort() };
+}
+
+// An attachment is redundant only when the reviewed postimage is present and
+// byte-identical. Gate and targeted-fix evidence remains independently named.
+export function deduplicateAttachments(request, files, common) {
+  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
+    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
+    request.snapshot.harness]);
+  const removed = [];
+  for (const name of Object.keys(request.attachments).sort()) {
+    const context = `context/${name}`;
+    const covered = ['target/', 'base/', 'plan/'].some((prefix) => files.has(prefix + name) &&
+      files.get(context)?.equals(files.get(prefix + name)));
+    if (!protectedPaths.has(name) && covered) {
+      common.splice(common.indexOf(context), 1); files.delete(context); removed.push(name);
+    }
+  }
+  return removed;
+}
 
 export async function trustedJson(file, excluded, privateFile = false) {
   need(absolute(file) && excluded.every((root) => separate(file, root)), "Trusted configuration overlaps the checkout or review records");

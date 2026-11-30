@@ -86,6 +86,18 @@ test("review CLI exits successfully for a verified result and rejects invalid us
   assert.match(invalid.stderr, /Review stopped:/);
 });
 
+test("Direct-CLI preparation creates a pinned automatic detached workspace", { skip: process.platform === "win32" }, async (t) => {
+  const f = await directFixture(t, "ok", { proofLevel: "receipt-only" });
+  f.request.worker.identity.workspace = f.file("automatic-review-workspace");
+  const bytes = jsonBytes(f.request);
+  f.expect.requestSha256 = hash(bytes);
+  await writeFile(f.file("request.json"), bytes);
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const prepared = await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags, "--auto-detached-workspace", f.workspace);
+  assert.equal(prepared.autoDetachedWorkspace?.workspace, f.request.worker.identity.workspace, JSON.stringify(prepared));
+  assert.match(prepared.exportSha256, /^[a-f0-9]{64}$/);
+});
+
 test("native process passes each adapter argument form and prompt without shell interpretation", async (t) => {
   const f = await directFixture(t);
   const scratch = f.file("adapter-scratch");

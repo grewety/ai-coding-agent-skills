@@ -9,7 +9,7 @@ import { verifyHarnessSeal } from "./harness-result.mjs";
 import { validateDirectHost } from "./agent-role-adapters.mjs";
 import { parseStrictJson } from "./agent-configuration.mjs";
 import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
-import { finishReadiness } from "./finish-readiness.mjs";
+import { directEditReview, finishReadiness } from "./finish-readiness.mjs";
 import { pushTriggerDecision, standingTriggerDecision, retainedExternalReservation, uiAcceptanceDecision } from "./external-verification.mjs";
 import { finishCreditDecision, finishCreditGrant, finishCreditJournal, paidFinishTrigger,
   settleFinishCredit, zeroCostRetryTrigger } from "./finish-trigger-credits.mjs";
@@ -547,9 +547,9 @@ export async function replayDirectEditCustody(request, { directEditCustody, dire
     ancestor(request.repo, head, merge);
   }
   await merged(custody.mergeReadbacks, request.head, integrated, pullRequest);
-  const reviewProof = await verifyGovernedReview({ policy, identity, records, readback: custody.implementationReview,
-    handover: custody.handover, head: request.head, base: request.plan, gate,
-    host: custody.hostConfigurationSha256, verifyHandover });
+  const reviewed = await directEditReview({ request, custody, identity, records, policy, gate, approvedGates, pullRequest,
+    integrated, verified, verifyHandover, gatePass, verifyReview: verifyGovernedReview, verifyIntegration: verifyPrFixIntegration });
+  const { reviewProof } = reviewed;
   need(reviewProof.session !== authority.orchestrator && digest(reviewProof.reference), "Direct-edit review is not independent");
   let closureReviewProof;
   if (archiveHead) {
@@ -576,7 +576,7 @@ export async function replayDirectEditCustody(request, { directEditCustody, dire
       "Direct-edit closure review is not independent of implementation review");
   }
   else need(!directClosure, "Unexpected direct-edit closure evidence");
-  return { reviewProof, closureReviewProof, integratedGateSha256: custody.integratedGate.sha256,
+  return { ...reviewed, closureReviewProof, integratedGateSha256: custody.integratedGate.sha256,
     ...(integratedGate.securityBaselineDisposition ? { hermes: integratedGate.securityBaselineDisposition } : {}) };
 }
 

@@ -1,11 +1,93 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { replayDirectEditCustody } from "../skills/software-development/openspec-delivery/scripts/protected-finish.mjs";
 import { verifyReceiptEvidence } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { directEditReadiness, sealDirectEdit } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 
 export function registerDirectEditTests({ test, fixture, git }) {
+test("local direct-edit readiness verifies parent review and both exact gate bundles", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", true, true, false, true);
+  const { identity, repo, change, acceptanceChild, reviewedParent } = f;
+  const parentGate = f.gate(reviewedParent, "readiness-parent");
+  const childGate = f.gate(acceptanceChild, "readiness-child");
+  const review = f.makeReview(reviewedParent, identity.plan, parentGate.wrapperSha256, "readiness");
+  const input = { repo: f.workspace, workspace: f.workspace, change, head: acceptanceChild, base: identity.policyRevision,
+    plan: identity.plan, target: identity.targetRevision, mode: identity.mode, "expect-plan": identity.planDigest,
+    parentGate: parentGate.ref, childGate: childGate.ref,
+    review: { ...review.handover, verifier: path.join(f.root, "fixture-verifier.mjs") }, acceptedTaskIds: ["1.1"] };
+  const verify = async (ref) => { const value = await f.verifyHandover(ref); value.deliveryAccepted = false;
+    value.reviewProof.reviewedPlanDigest = identity.planDigest; return value; };
+  const ready = await directEditReadiness(input, verify);
+  assert.equal(ready.ready, true, JSON.stringify(ready));
+  assert.equal((await directEditReadiness({ ...input, parentGate: childGate.ref }, verify)).ready, false);
+  assert.equal((await directEditReadiness({ ...input, review: { ...input.review, verifier: path.join(f.workspace, "verifier.mjs") } }, verify)).ready, false);
+  assert.equal((await directEditReadiness(input, async (ref) => { const value = await verify(ref); value.reviewProof.zeroWaiver = false; return value; })).ready, false);
+  assert.equal((await directEditReadiness(input, async (ref) => { const value = await verify(ref);
+    value.result.runtime.session = value.request.authority.orchestrator; return value; })).ready, false);
+});
+test("direct-edit custody replays independently reviewed PR-fix lineage", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", true, true);
+  const { identity, head, repo, records, change, issue, reviewedParent, acceptanceChild, lineage, opened } = f;
+  const authority = f.save("direct-fix-authority", { schemaVersion: 1, kind: "direct-edit-authority", authorized: true,
+    reference: "operator", orchestrator: "orchestrator", identity, integrated: head, verified: head, pullRequest: f.url + "1",
+    hostConfigurationSha256: f.hostConfiguration.sha256, verifierSha256: sha256("fixture-review-verifier"),
+    approvedGates: [["npm", "test"]], closureGates: [["npm", "test"]] });
+  const custody = { schemaVersion: 1, kind: "direct-edit-custody", records, identity, authority,
+    implementationGate: lineage.implementationGate.ref, integratedGate: lineage.implementationGate.ref,
+    ancestorGate: lineage.parentGate.wrapperSha256, prFixLineage: lineage.ref, handover: opened.handover,
+    implementationReview: { session: opened.session, reference: opened.reference, reviewProof: opened.proof },
+    taskCompletion: { reviewedParent, acceptanceChild, taskIds: ["1.1"] },
+    mergeReadbacks: f.pr(1, head, "MERGED", head).assertion, hostConfigurationSha256: f.hostConfiguration.sha256 };
+  const request = { repo, change, head, base: identity.policyRevision, plan: identity.plan, target: identity.targetRevision,
+    mode: identity.mode, "expect-plan": identity.planDigest };
+  const run = (value) => replayDirectEditCustody(request, { directEditCustody: f.save("direct-fix", value),
+    verifyHandover: f.verifyHandover, issue, pullRequest: f.url + "1", integrated: head, verified: head });
+  assert.equal((await run(custody)).prFix.proof.acceptanceChild, acceptanceChild);
+  const custodyRef = f.save("direct-fix-seal-source", custody);
+  const sealed = await sealDirectEdit({ kind: "receipt", request, records, workspace: f.workspace,
+    output: path.join(records, "direct-fix-receipt.json"), verification: { issue, pullRequest: f.url + "1", integrated: head,
+      verified: head, target: head, policyTarget: identity.targetRevision, limit: 10,
+      directEditCustody: custodyRef, prFixLineage: lineage.ref } },
+  async (ref) => ({ ...await f.verifyHandover(ref), deliveryAccepted: false }));
+  assert.equal(JSON.parse(readFileSync(sealed.output)).prFixLineage.acceptanceChild, acceptanceChild);
+  await assert.rejects(run({ ...custody, prFixLineage: { ...lineage.ref, sha256: "f".repeat(64) } }), /seal mismatch/i);
+});
+test("direct-edit custody verifies a checkbox-only child against the reviewed parent", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", true, false, false, true);
+  const { identity, head, repo, records, change, issue, reviewedParent } = f;
+  const parentGate = f.gate(reviewedParent, "direct-parent-gate");
+  const childGate = f.gate(head, "direct-child-gate");
+  const review = f.makeReview(reviewedParent, identity.plan, parentGate.wrapperSha256, "direct-parent");
+  const authority = f.save("direct-child-authority", { schemaVersion: 1, kind: "direct-edit-authority", authorized: true,
+    reference: "operator", orchestrator: "orchestrator", identity, integrated: head, verified: head, pullRequest: f.url + "1",
+    hostConfigurationSha256: f.hostConfiguration.sha256, verifierSha256: sha256("fixture-review-verifier"), closureGates: [["npm", "test"]] });
+  const custody = { schemaVersion: 1, kind: "direct-edit-custody", records, identity, authority,
+    implementationGate: childGate.ref, integratedGate: childGate.ref, handover: review.handover,
+    implementationReview: { session: review.session, reference: review.reference, reviewProof: review.proof },
+    taskCompletion: { reviewedParent, acceptanceChild: head, taskIds: ["1.1"], reviewedGate: parentGate.ref },
+    mergeReadbacks: f.pr(1, head, "MERGED", head).assertion, hostConfigurationSha256: f.hostConfiguration.sha256 };
+  const request = { repo, change, head, base: identity.policyRevision, plan: identity.plan, target: identity.targetRevision,
+    mode: identity.mode, "expect-plan": identity.planDigest };
+  const run = (value) => replayDirectEditCustody(request, { directEditCustody: f.save("direct-child", value),
+    verifyHandover: f.verifyHandover, issue, pullRequest: f.url + "1", integrated: head, verified: head });
+  assert.equal((await run(custody)).completion.acceptanceChild, head);
+  const custodyRef = f.save("direct-child-receipt-custody", custody);
+  const gates = (revision) => [{ command: "npm test", commit: revision, exitCode: 0, evidence: "synthetic gate" }];
+  const receipt = f.save("direct-child-receipt", { schemaVersion: 2, change, issueUrl: issue, mode: identity.mode,
+    base: identity.policyRevision, head, plan: identity.plan, planDigest: identity.planDigest, integrated: head, verified: head,
+    integrationReference: f.url + "1", gates: gates(head), taskCompletion: { reviewedParent, acceptanceChild: head, taskIds: ["1.1"] },
+    review: { schemaVersion: 1, change, issueUrl: issue, head: reviewedParent, planDigest: identity.planDigest,
+      verdict: "pass", findings: [], reviewer: review.session, reference: review.reference, gates: gates(reviewedParent) },
+    reviewProof: review.proof, directEditCustody: { schemaVersion: 1, kind: "direct-edit",
+      custodySha256: custodyRef.sha256, integratedGateSha256: childGate.ref.sha256 } });
+  assert.equal((await verifyReceiptEvidence({ repo, change, target: head, receipt: receipt.file, issue,
+    policyTarget: identity.targetRevision, integrationReference: f.url + "1", limit: 10,
+    directEditCustody: custodyRef, verifyHandover: f.verifyHandover }, false)).taskCompletion.acceptanceChild, head);
+  await assert.rejects(run({ ...custody, taskCompletion: { ...custody.taskCompletion, acceptanceChild: identity.plan } }), /completion|child/i);
+  await assert.rejects(run({ ...custody, taskCompletion: { ...custody.taskCompletion, reviewedGate: childGate.ref } }), /gate|head|revision/i);
+});
 test("direct-edit custody replays independent exact evidence and rejects tampering", async (t) => {
   const f = fixture(t, [], undefined, "receipt-only", false, false, false, true);
   const { identity, head, repo, workspace, records, change, issue } = f;
@@ -39,6 +121,21 @@ test("direct-edit custody replays independent exact evidence and rejects tamperi
   const guard = { repo, change, target: head, receipt: receipt.file, issue, policyTarget: identity.targetRevision,
     integrationReference: f.url + "1", limit: 10, directEditCustody: custodyRef, verifyHandover: f.verifyHandover };
   assert.equal((await verifyReceiptEvidence(guard, false)).reviewProof.zeroWaiver, true);
+  const verify = async (ref) => ({ ...await f.verifyHandover(ref), deliveryAccepted: false });
+  const common = { request, records, workspace, verification: { issue, pullRequest: f.url + "1", integrated: head, verified: head } };
+  const sealedAuthority = await sealDirectEdit({ ...common, kind: "authority", authoritySource: authority,
+    output: path.join(records, "sealed-authority.json") }, verify);
+  const sealedAuthorityRef = { file: sealedAuthority.output, sha256: sealedAuthority.sha256 };
+  const sealedCustody = await sealDirectEdit({ ...common, kind: "custody", output: path.join(records, "sealed-custody.json"),
+    payload: { ...custody, authority: sealedAuthorityRef } }, verify);
+  const sealedCustodyRef = { file: sealedCustody.output, sha256: sealedCustody.sha256 };
+  const sealedReceipt = await sealDirectEdit({ ...common, kind: "receipt", output: path.join(records, "sealed-receipt.json"),
+    verification: { ...guard, ...common.verification, directEditCustody: sealedCustodyRef } }, verify);
+  assert.equal(JSON.parse(readFileSync(sealedReceipt.output)).schemaVersion, 2);
+  const deniedOutput = path.join(records, "invalid-custody.json");
+  await assert.rejects(sealDirectEdit({ ...common, kind: "custody", output: deniedOutput,
+    payload: { ...custody, authority: sealedAuthorityRef, integratedGate: { ...integratedGate.ref, sha256: "f".repeat(64) } } }, verify), /identity mismatch/);
+  assert.equal(existsSync(deniedOutput), false);
   await assert.rejects(verifyReceiptEvidence({ ...guard, directEditCustody: undefined }, false), /custody/i);
   await assert.rejects(invoke({ ...custody, hostConfigurationSha256: "f".repeat(64) }), /authority|identity/);
   const deniedAuthority = f.save("denied-direct-authority", { schemaVersion: 1, kind: "direct-edit-authority", authorized: false,
@@ -64,6 +161,11 @@ test("direct-edit custody replays independent exact evidence and rejects tamperi
       reference: closureReview.reference, reviewProof: closureReview.proof } };
   const closed = await invoke(custody, { archiveHead: closureHead, receiptSha256: receipt.sha256, directClosure: f.save("direct-closure", closure) });
   assert.equal(closed.closureReviewProof.zeroWaiver, true);
+  const sealedClosureReview = f.makeReview(closureHead, head, closureGate.wrapperSha256, "sealed-direct-closure", undefined, undefined, `factual-closure:${sealedReceipt.sha256}`);
+  const sealedClosure = await sealDirectEdit({ ...common, kind: "closure", output: path.join(records, "sealed-closure.json"),
+    payload: { ...closure, receiptSha256: sealedReceipt.sha256, handover: sealedClosureReview.handover },
+    verification: { ...common.verification, directEditCustody: sealedCustodyRef, archiveHead: closureHead, receiptSha256: sealedReceipt.sha256 } }, verify);
+  assert.equal(JSON.parse(readFileSync(sealedClosure.output)).review.reference, sealedClosureReview.reference);
   await assert.rejects(invoke(custody, { archiveHead: closureHead, receiptSha256: receipt.sha256,
     directClosure: f.save("bad-closure", { ...closure, review: { ...closure.review, factual: false } }) }), /closure evidence/);
   await assert.rejects(invoke(custody, { archiveHead: closureHead, receiptSha256: receipt.sha256,

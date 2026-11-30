@@ -209,7 +209,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const commandForms = (guide) => guide.split("\n")
     .filter((line) => /^(?:node "\$review_cli"|node review-candidate\.mjs) --/.test(line))
     .map((line) => line.split(" ").slice(2).join(" "));
-  assert.equal(commandForms(reviewerReference).length, 5);
+  assert.equal(commandForms(reviewerReference).length, 6);
   assert.deepEqual(commandForms(reviewerGuide), commandForms(reviewerReference));
   const integrationArchive = unzipSync(await readFile(path.join(output, "downloads", catalog.plugins[0].file)));
   const deliveryEntry = catalog.skills.find(({ name }) => name === "openspec-delivery");
