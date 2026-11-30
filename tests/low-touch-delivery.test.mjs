@@ -4,15 +4,17 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import os from "node:os";
 import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { candidate, draftPolicyContext, planning, policyContext, proveTaskCompletion } from
+import { candidate, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, policyContext, proveTaskCompletion } from
   "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
-import { charterObservation, proposalFreeze } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
+import { charterObservation, proposalFreeze, verifyBriefContinuation } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
 import { finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { evidenceCommand } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
 import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
 import { harnessConfiguration, verifyLocalHarness } from "../skills/software-development/openspec-delivery/scripts/local-harness.mjs";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { standingTriggerDecision } from "../skills/software-development/openspec-delivery/scripts/external-verification.mjs";
+import { claimPrRemediation, completePrRemediation, rebindContentAuthority, sealBrief } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
+import { prRemediationAdmission } from "../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs";
 import { buildExport, changedEntries, git as reviewGit, jsonBytes, tree } from
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 
@@ -24,7 +26,7 @@ const current = "---\nmetadata_version: 1\nartifact: spec\ncapability: result\n-
 const tasks = "# Tasks\r\n\r\n- [ ] 1.1 Réal outcome\r\n\r\n```md\r\n- [ ] 1.2 example\r\n```\r\n";
 const gateArgv = ["/usr/bin/true"];
 
-function fixture(t, adopt = true, direct = false, proofLevel) {
+function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false) {
   const root = mkdtempSync(path.join(os.tmpdir(), "lt-"));
   t.after(() => {
     const entries = (dir) => {
@@ -48,7 +50,7 @@ function fixture(t, adopt = true, direct = false, proofLevel) {
   git("config", "core.autocrlf", "false");
   git("config", "user.name", "Synthetic Fixture");
   git("config", "user.email", "fixture@example.invalid");
-  write("AGENTS.md", adopt ? "<!-- openspec-low-touch: {} -->\n" +
+  write("AGENTS.md", adopt ? (goalFirst ? "<!-- openspec-delivery-mode: goal-first -->\n" : "") + "<!-- openspec-low-touch: {} -->\n" +
     (direct ? "<!-- openspec-reviewer: direct-cli-v1 -->\n" : "") +
     (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : "") : "# Legacy baseline\n");
   write("openspec/config.yaml", "schema: spec-driven\n");
@@ -64,6 +66,157 @@ function fixture(t, adopt = true, direct = false, proofLevel) {
   write(dir + "/vault/.private", "Reserved planning file\n");
   return { root, repo, git, write, head, save, parent, target: parent, change };
 }
+
+test("Goal Contract content identity survives equivalent parent commits and binds content and policy", (t) => {
+  const f = fixture(t, true, false, undefined, true);
+  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
+  const contract = { schemaVersion: 1, outcome: "Deliver result", scope: ["src"], invariants: ["Preserve safety"],
+    nonGoals: ["Publish"], adaptableAssumptions: [], acceptance: ["Works"], gates: [["npm", "test"]],
+    localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 1 } };
+  f.write(dir + "/proposal.md", "# Proposal\n\n```openspec-goal-contract\n" + JSON.stringify(contract) + "\n```\n");
+  const plan = f.save("Freeze goal");
+  assert.deepEqual(integratedPolicyContext(f.repo, f.parent, f.parent).contractMarkers,
+    ["<!-- openspec-delivery-mode: goal-first -->", "<!-- openspec-low-touch: {} -->"]);
+  const identity = goalContractContentDigest(f.repo, plan, change, f.parent, f.parent);
+  const newerParent = f.git("commit-tree", `${f.parent}^{tree}`, "-p", f.parent, "-m", "Unrelated integration");
+  const rebased = f.git("commit-tree", `${plan}^{tree}`, "-p", newerParent, "-m", "Rebased goal");
+  assert.equal(goalContractContentDigest(f.repo, rebased, change, newerParent, newerParent), identity);
+  const originalDigest = goalSnapshot(f.repo, plan, change, f.parent).digest;
+  const nextDigest = goalSnapshot(f.repo, rebased, change, newerParent).digest;
+  const binding = { change, workspace: f.repo, mode: "goal-first", plan, planDigest: originalDigest, policyRevision: f.parent, contentDigest: identity };
+  const approval = { ...binding, schemaVersion: 1, kind: "exact-goal-approval", verified: true, approved: true, reference: "approval" };
+  const grant = { ...binding, schemaVersion: 1, kind: "local-execution-grant", verified: true, localOnly: true,
+    reference: "grant", approvalReference: "approval" };
+  const request = { repo: f.repo, target: newerParent, identity: { change, workspace: f.repo, plan: rebased, planDigest: nextDigest },
+    policyRevision: newerParent, approval, grant };
+  const rebound = rebindContentAuthority(request);
+  assert.equal(rebound.approval.plan, rebased);
+  assert.equal(rebound.grant.planDigest, nextDigest);
+  f.write("unrelated.txt", "unreviewed source\n");
+  const extraTreeCommit = f.save("Add unrelated file");
+  const extraRebase = f.git("commit-tree", `${extraTreeCommit}^{tree}`, "-p", newerParent, "-m", "Rebased goal with extra file");
+  assert.throws(() => rebindContentAuthority({ ...request, identity: { ...request.identity, plan: extraRebase,
+    planDigest: goalSnapshot(f.repo, extraRebase, change, newerParent).digest } }), /outside the planning inventory/);
+
+  assert.throws(() => rebindContentAuthority({ ...request, approval: { ...approval, contentDigest: undefined } }), /content-bound/);
+  assert.throws(() => rebindContentAuthority({ ...request, grant: { ...grant, approvalReference: "different" } }), /original approval/);
+  f.write(dir + "/tasks.md", tasks.replace("[ ] 1.1", "[x] 1.1"));
+  const checked = f.save("Record progress");
+  assert.equal(goalContractContentDigest(f.repo, checked, change, f.parent, f.parent), identity);
+  f.write(dir + "/specs/result/spec.md", delta + "\nAdditional requirement.\n");
+  const changed = f.save("Change spec");
+  assert.notEqual(goalContractContentDigest(f.repo, changed, change, f.parent, f.parent), identity);
+  f.git("switch", "main");
+  f.write("AGENTS.md", "<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-low-touch: {} -->\n```md\n<!-- openspec-example: ignored -->\n```\n");
+  const fencedPolicy = f.save("Document an example marker");
+  const fencedPlan = f.git("commit-tree", `${plan}^{tree}`, "-p", fencedPolicy, "-m", "Rebased goal");
+  assert.equal(goalContractContentDigest(f.repo, fencedPlan, change, fencedPolicy, fencedPolicy), identity);
+  f.write("AGENTS.md", "<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-low-touch: {\"maxReviews\":2} -->\n");
+  const changedPolicy = f.save("Change policy");
+  const policyPlan = f.git("commit-tree", `${plan}^{tree}`, "-p", changedPolicy, "-m", "Rebased goal");
+  assert.notEqual(goalContractContentDigest(f.repo, policyPlan, change, changedPolicy, changedPolicy), identity);
+  assert.throws(() => rebindContentAuthority({ ...request, target: changedPolicy, policyRevision: changedPolicy,
+    identity: { ...request.identity, plan: policyPlan, planDigest: goalSnapshot(f.repo, policyPlan, change, changedPolicy).digest } }), /content or policy/);
+  assert.throws(() => goalContractContentDigest(f.repo, plan, change, changedPolicy, changedPolicy), /ancestry/i);
+});
+
+test("sealed brief continues only a reviewed exact freeze within its scope and budget", (t) => {
+  const f = fixture(t, true, false, undefined, true);
+  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
+  const records = path.join(f.root, "records");
+  mkdirSync(records, { mode: 0o700 });
+  const proposal = { verified: true, reference: "proposal-authority", goal: "Deliver result" };
+  const limits = { scope: ["src"], invariants: ["Preserve safety"], nonGoals: ["Publish"], maxMinutes: 45, maxTotalUsd: 5 };
+  const options = { records, repo: f.repo, workspace: f.repo, change, policyRevision: f.parent, proposal, brief: limits };
+  const sealed = sealBrief(options);
+  assert.deepEqual(sealBrief(options), sealed);
+  assert.throws(() => sealBrief({ ...options, brief: { ...limits, maxTotalUsd: 6 } }), /different proposal brief/);
+  const brief = JSON.parse(readFileSync(sealed.file));
+  const contract = { schemaVersion: 1, outcome: "Deliver result", scope: ["src/module"], invariants: ["Preserve safety"],
+    nonGoals: ["Publish"], adaptableAssumptions: [], acceptance: ["Works"], gates: [["npm", "test"]],
+    localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 1 } };
+  f.write(dir + "/proposal.md", "# Proposal\n\n```openspec-goal-contract\n" + JSON.stringify(contract) + "\n```\n");
+  const plan = f.save("Freeze goal");
+  const context = policyContext({ ...f, plan });
+  const goal = goalSnapshot(f.repo, plan, change, f.parent);
+  const policy = { proposeToFinishReady: true, mode: "goal-first", approachPolicy: "charter-v1", requireApproachReview: true };
+  const workspace = { workspace: f.repo, branch: "change/sample-low-touch", head: plan, dirty: false };
+  const freeze = { action: "freeze-ready", change, policyRevision: f.parent, inputs: context.inputs, modes: context.modes,
+    proposal: { briefSha256: sealed.sha256, goal: proposal.goal, draftOnly: false }, policy,
+    workspace: { ...workspace, head: f.parent }, validationReference: "strict-validation", reviewReference: "charter-review" };
+  const spend = { verified: true, reference: "ledger", change, plan, briefSha256: sealed.sha256, totalUsd: 1, minutesUsed: 3 };
+  const args = { brief, briefSha256: sealed.sha256, freeze, freezeSha256: "f".repeat(64), context, policy, goal, workspace, spend };
+  const result = verifyBriefContinuation(args);
+  assert.equal(result.executionAuthorized, true);
+  assert.equal(result.finishAuthorized, false);
+  assert.equal(result.grant.approvalReference, result.approval.reference);
+  assert.equal(result.grant.maxTotalUsd, 4);
+  for (const altered of [
+    { goal: { ...goal, contract: { ...contract, outcome: "Different outcome" } } },
+    { goal: { ...goal, contract: { ...contract, scope: ["other"] } } },
+    { goal: { ...goal, contract: { ...contract, invariants: ["Changed"] } } },
+    { goal: { ...goal, contract: { ...contract, nonGoals: ["Changed"] } } },
+    { goal: { ...goal, contract: { ...contract, budgets: { ...contract.budgets, minutes: 46 } } } },
+    { freeze: { ...freeze, reviewReference: null } },
+    { freeze: { ...freeze, inputs: {} } },
+    { spend: { ...spend, totalUsd: 5 } },
+    { workspace: { ...workspace, dirty: true } },
+  ]) assert.throws(() => verifyBriefContinuation({ ...args, ...altered }));
+});
+
+test("finish-ready proposal mode is selected only by the integrated parent", (t) => {
+  const f = fixture(t, true, false, undefined, true);
+  f.git("switch", "main");
+  f.write("AGENTS.md", "<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-proposal: propose-to-finish-ready -->\n<!-- openspec-low-touch: {} -->\n");
+  const parent = f.save("Adopt proposal mode");
+  const selected = integratedPolicyContext(f.repo, parent, parent);
+  assert.equal(selected.proposeToFinishReady, true);
+  assert.equal(selected.proposeToFreeze, true);
+  assert.equal(integratedPolicyContext(f.repo, f.parent, parent).proposeToFinishReady, undefined);
+});
+
+test("one PR remediation requires verified scope, a genuine finding and held spend", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "pr-remediation-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const records = path.join(root, "records");
+  mkdirSync(records, { mode: 0o700 });
+  const head = "a".repeat(40);
+  const hash = "a".repeat(64);
+  const identity = { repo: path.join(root, "repo"), workspace: path.join(root, "workspace"), change, mode: "goal-first", candidate: head };
+  const grant = { kind: "protected-finish", verified: true, reference: "finish", deadline: "2030-01-01T00:10:00.000Z",
+    remediationBudget: { maxCycles: 1, maxUsdMicros: 5_000_000, maxMinutes: 10 } };
+  const url = "https://github.com/example/repo/pull/1";
+  const checks = { verified: true, complete: true, pullRequest: url, head, entries: [{ id: "verify", head, state: "failed" }] };
+  const remote = { implementation: { url, state: "OPEN", head, protectionReadback: { checks } } };
+  const finding = { verified: true, reference: "finding", grantReference: "finish", change, head, remoteSha256: hash,
+    pullRequest: url, kind: "logic", classification: "genuine", disposition: "fix", safeguardWeakening: false,
+    checkId: "verify", files: ["src/fix.mjs", "tests/fix.test.mjs"], regressionPaths: ["tests/fix.test.mjs"],
+    regressionArgv: ["node", "--test", "tests/fix.test.mjs"] };
+  const spend = { verified: true, reference: "budget", ledgerReference: "ledger", grantReference: "finish", change, head,
+    processesSettled: true, holdVerified: true, holdSha256: hash, heldUsdMicros: 2_000_000,
+    maxUsdMicros: 5_000_000, usedUsdMicros: 1_000_000, upperUsdMicros: 2_000_000, usedMinutes: 1, upperMinutes: 2 };
+  const args = { policy: { lowTouch: {} }, identity, grant, finding, spend, remote, remoteSha256: hash,
+    goal: { contract: { scope: ["src", "tests"] } }, now: Date.parse("2030-01-01T00:00:00.000Z") };
+  const decision = prRemediationAdmission(args);
+  assert.equal(decision.action, "reserve-remediation");
+  for (const update of [
+    { finding: { ...finding, kind: "unknown" } }, { finding: { ...finding, disposition: "false-positive" } },
+    { finding: { ...finding, safeguardWeakening: true } }, { finding: { ...finding, files: ["other/file"] } },
+    { finding: { ...finding, files: ["openspec/changes/other/tasks.md"] } },
+    { finding: { ...finding, regressionPaths: [] } }, { spend: { ...spend, holdVerified: false } },
+    { spend: { ...spend, upperUsdMicros: 5_000_000 } }, { spend: { ...spend, upperMinutes: 10 } },
+    { grant: { ...grant, remediationBudget: { ...grant.remediationBudget, maxCycles: 2 } } },
+  ]) assert.equal(prRemediationAdmission({ ...args, ...update }).action, "pause");
+  const claim = { records, identity, grant, finding, spend, remoteSha256: hash, decision, hostConfigurationSha256: hash };
+  const reserved = claimPrRemediation(claim);
+  const retained = JSON.parse(readFileSync(reserved.file));
+  assert.equal(retained.decision.upperUsdMicros, 2_000_000);
+  assert.throws(() => claimPrRemediation(claim), /already consumed/);
+  const head2 = "b".repeat(40);
+  const completion = { reservationRef: reserved, reservation: retained, head: head2, proof: { head: head2 } };
+  completePrRemediation(completion);
+  assert.throws(() => completePrRemediation({ ...completion, head: "c".repeat(40), proof: { head: "c".repeat(40) } }), /already has a completion/);
+});
 
 function candidateInput(f, plan, head) {
   const context = policyContext({ repo: f.repo, plan, target: f.target, change });
@@ -146,7 +299,7 @@ test("native freeze requires the observed custom schema artifact closure and exa
   // Exercise charterObservation's proof calculation through the freeze boundary.
   // The independent replay is a sealed synthetic verifier; its framing is covered by review-direct tests.
   for (const level of ["whole-file-read", "receipt-only"]) {
-    for (const scenario of ["declared", "gap", "open", "finding"]) {
+    for (const scenario of ["declared", "compact", "gap", "open", "finding"]) {
       const root = path.join(f.root, `${level}-${scenario}`);
       mkdirSync(root);
       const file = (name, value) => { const p = path.join(root, name); writeFileSync(p, value); return p; };
@@ -156,12 +309,15 @@ test("native freeze requires the observed custom schema artifact closure and exa
       const native = { identity: { change, inputs: ctx.inputs, reviewerSession: "fixture-reviewer" }, reference: "direct-cli:fixture",
         findings: scenario === "finding" ? [{ id: "F1" }] : [], coverageLimitations: limitations };
       const record = { change, goal: "fixture goal", budget: 1, binding: "binding" };
-      const retained = { record, review: native, planningModes: ctx.modes };
+      const correction = { prior: "fixture" };
+      const packet = scenario === "compact" ? { identity: { ...native.identity, correction } } : undefined;
+      if (packet) Object.assign(native.identity, { receiptSchemaVersion: 2, correctionSha256: sha256(`${JSON.stringify(correction)}\n`) });
+      const retained = { record, review: native, packet, planningModes: ctx.modes };
       const ledger = scenario === "open" ? [{ scope: "in-scope", status: "open" }] : [];
       const replay = { phase: "complete", transport: "direct-cli", proofComplete: true, proofLevel: level,
         coverage: level === "receipt-only" ? "receipt-only" : "whole-file", sessions: ["fixture-reviewer"],
         result: { native }, approach: { action: "freeze-ready", record: { ledger } } };
-      const verifier = file("orchestration-core.mjs", `export function acceptConvergenceReview(x) { return { action: "freeze-ready", policy: "charter-v1", reference: x.review.reference, inputs: x.currentInputs }; }`);
+      const verifier = file("orchestration-core.mjs", `export function acceptConvergenceReview(x) { if (x.packet && x.review.identity.correction?.prior !== "fixture") throw new Error("compact identity not expanded"); return { action: "freeze-ready", policy: "charter-v1", reference: x.review.reference, inputs: x.currentInputs }; }`);
       const reviewVerifier = file("review-candidate.mjs", `export async function reviewCommand() { return ${JSON.stringify(replay)}; }`);
       const request = file("request.json", JSON.stringify({ mode: "approach", policy: { parent: ctx.parent, target: ctx.target, planningModes: ctx.modes },
         worker: { identity: { change, inputs: ctx.inputs } }, snapshot: { record } }));
@@ -176,12 +332,19 @@ test("native freeze requires the observed custom schema artifact closure and exa
           requestSha256: digest(request), expectSha256: digest(expect), verifier: reviewVerifier, verifierSha256: digest(reviewVerifier),
           exportDirectory: path.join(root, "export"), output: path.join(root, "output") } } };
       const observed = await charterObservation(charterInput, ctx, { goal: "fixture goal" }, workspace);
+      if (scenario === "compact") {
+        const tampered = JSON.stringify({ ...retained, packet: { identity: { ...packet.identity, correction: { prior: "tampered" } } } });
+        writeFileSync(observation, tampered);
+        await assert.rejects(charterObservation({ ...charterInput, charter: { ...charterInput.charter,
+          observation: { file: observation, sha256: sha256(tampered) } } }, ctx, { goal: "fixture goal" }, workspace),
+        /Compact correction binding differs/);
+      }
       const bytes = JSON.stringify(validation);
       const validationPath = file("validation.json", bytes);
       const result = proposalFreeze({ input: { ...input, validation: { file: validationPath, sha256: sha256(bytes) } },
         context: ctx, workspace, policy: { ...policy, approachPolicy: "charter-v1", requireApproachReview: true }, proposal, charter: observed });
-      assert.equal(observed.reviewProof.zeroWaiver, scenario === "declared", `${level}/${scenario}`);
-      assert.equal(result.action, scenario === "declared" ? "freeze-ready" : "stop", `${level}/${scenario}`);
+      assert.equal(observed.reviewProof.zeroWaiver, ["declared", "compact"].includes(scenario), `${level}/${scenario}`);
+      assert.equal(result.action, ["declared", "compact"].includes(scenario) ? "freeze-ready" : "stop", `${level}/${scenario}`);
     }
   }
   const adverse = { ...reviewProof, zeroWaiver: false };

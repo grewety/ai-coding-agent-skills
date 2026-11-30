@@ -1,9 +1,10 @@
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { readBounded, separate, sha256 } from "./evidence-retention.mjs";
+import { readBounded, separate, sha256, stableJson } from "./evidence-retention.mjs";
 import { need, observed, same, sealedObservation, text } from "./operator-records.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
+import { withinScope } from "./delivery-control.mjs";
 
 function grantMatches(grant, context, workspace) {
   return observed(grant) && grant.change === context.change && grant.policyRevision === context.parent &&
@@ -73,7 +74,14 @@ export async function charterObservation(input, context, proposal, workspace) {
           !replay.approach.record.ledger.some(({ scope, status }) => scope === "in-scope" && status === "open") };
     }
   }
-  const accepted = core.acceptConvergenceReview({ ...retained, currentInputs: context.inputs });
+  let review = retained.review;
+  if (review?.identity?.receiptSchemaVersion === 2) {
+    need(retained.packet?.identity && !Object.hasOwn(review.identity, "correction") &&
+      review.identity.correctionSha256 === sha256(`${stableJson(retained.packet.identity.correction)}\n`),
+    "Compact correction binding differs");
+    review = { ...review, identity: { ...retained.packet.identity } };
+  }
+  const accepted = core.acceptConvergenceReview({ ...retained, review, currentInputs: context.inputs });
   if (input.proposal.phase !== "correct") return context.lowTouch ?
     { ...accepted, planningModes: context.modes, ...(reviewProof ? { reviewProof } : {}) } : accepted;
   need(accepted.action !== "freeze-ready", "Accepted charter requires no correction");
@@ -136,7 +144,7 @@ export function proposalFreeze({ input, context, policy, proposal, workspace, ch
         context.proofLevel && !matchingProof)) {
     return stop("APPROACH_REVIEW_PENDING");
   }
-  if (!proposal.proposeToFreeze || !policy.proposeToFreeze || proposal.draftOnly) return stop("UNCOMMITTED_DRAFT_BOUNDARY");
+  if (!proposal.proposeToFreeze || !(policy.proposeToFreeze || policy.proposeToFinishReady) || proposal.draftOnly) return stop("UNCOMMITTED_DRAFT_BOUNDARY");
   if (proposal.revision && same(proposal.revision.inputs, context.inputs)) return stop("PLANNING_FEEDBACK_NOT_APPLIED");
   const grant = input.planningGrant;
   if (!grantMatches(grant, context, workspace.workspace) || grant.commits !== true ||
@@ -157,4 +165,45 @@ export function proposalFreeze({ input, context, policy, proposal, workspace, ch
     policyRevision: context.parent, ...(context.lowTouch ? { modes: context.modes } : {}), grantReference: grant.reference,
     validationReference: validation.reference, reviewReference: review?.reference ?? null,
     ...(matchingProof ? { reviewProof: proof } : {}) };
+}
+
+export function verifyBriefContinuation({ brief, briefSha256, freeze, freezeSha256, context, policy, goal, workspace, spend }) {
+  const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  need(policy.proposeToFinishReady === true && policy.mode === "goal-first" && policy.approachPolicy === "charter-v1" &&
+    policy.requireApproachReview === true && context.ok === true && context.plan && goal &&
+    workspace?.dirty === false && workspace.head === context.plan && digest(briefSha256) && digest(freezeSha256),
+  "Brief continuation lacks integrated policy or exact clean freeze");
+  need(brief?.schemaVersion === 1 && brief.kind === "proposal-brief" && brief.change === context.change &&
+    brief.policyRevision === context.parent && brief.workspace === workspace.workspace &&
+    freeze?.action === "freeze-ready" && freeze.change === context.change && freeze.policyRevision === context.parent &&
+    freeze.proposal?.briefSha256 === briefSha256 && freeze.proposal.goal === brief.goal && freeze.proposal.draftOnly === false &&
+    freeze.policy?.mode === "goal-first" && freeze.policy.approachPolicy === "charter-v1" && freeze.policy.requireApproachReview === true &&
+    text(freeze.validationReference) && text(freeze.reviewReference) && same(freeze.inputs, context.inputs) &&
+    (!context.lowTouch || same(freeze.modes, context.modes)) && freeze.workspace?.workspace === workspace.workspace &&
+    freeze.workspace?.branch === workspace.branch && freeze.workspace?.head === context.parent &&
+    context.changedPaths.length > 0 && context.changedPaths.every((file) => Object.hasOwn(context.inputs, file)),
+  "Brief continuation lacks matching validated and reviewed freeze");
+  const contract = goal.contract;
+  need(contract.outcome === brief.goal && Array.isArray(brief.scope) && Array.isArray(brief.invariants) && Array.isArray(brief.nonGoals) &&
+    contract.scope.every((file) => withinScope(file, brief.scope)) &&
+    brief.invariants.every((item) => contract.invariants.includes(item)) &&
+    brief.nonGoals.every((item) => contract.nonGoals.includes(item)) &&
+    Number.isFinite(brief.maxMinutes) && brief.maxMinutes > 0 && Number.isFinite(brief.maxTotalUsd) && brief.maxTotalUsd > 0 &&
+    contract.budgets.minutes <= brief.maxMinutes, "Frozen Goal Contract exceeds the sealed brief");
+  need(observed(spend) && spend.change === context.change && spend.briefSha256 === briefSha256 && spend.plan === context.plan &&
+    Number.isFinite(spend.minutesUsed) && spend.minutesUsed >= 0 && spend.minutesUsed < brief.maxMinutes &&
+    Number.isFinite(spend.totalUsd) && spend.totalUsd >= 0 && spend.totalUsd < brief.maxTotalUsd &&
+    /^\d+(?:\.\d{1,6})?$/.test(String(spend.totalUsd)), "Brief budget use is unverified or exhausted");
+  const remainingMinutes = Math.floor(Math.min(contract.budgets.minutes, brief.maxMinutes - spend.minutesUsed));
+  const limitMicros = Math.round(brief.maxTotalUsd * 1_000_000) - Math.round(spend.totalUsd * 1_000_000);
+  need(remainingMinutes > 0 && Number.isSafeInteger(limitMicros) && limitMicros > 0, "Brief budget exhausted");
+  const reference = `brief:${briefSha256}:${freezeSha256}`;
+  const binding = { schemaVersion: 1, change: context.change, workspace: workspace.workspace, plan: context.plan,
+    planDigest: goal.digest, mode: "goal-first", policyRevision: context.parent, verified: true,
+    briefSha256, freezeSha256 };
+  const approval = { ...binding, kind: "exact-goal-approval", approved: true, reference: `${reference}:approval` };
+  const grant = { ...binding, kind: "local-execution-grant", localOnly: true, reference: `${reference}:grant`,
+    approvalReference: approval.reference, budgets: { minutes: remainingMinutes, corrections: contract.budgets.corrections },
+    stop: contract.localAuthority.stop, commits: contract.localAuthority.commits, maxTotalUsd: limitMicros / 1_000_000 };
+  return { approval, grant, executionAuthorized: true, finishAuthorized: false };
 }

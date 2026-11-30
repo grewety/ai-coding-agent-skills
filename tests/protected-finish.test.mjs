@@ -20,7 +20,7 @@ const iso = (time) => new Date(time).toISOString();
 
 import { finishPrFixReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 
-function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false, reduced = false, goalFirst = false) {
+function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false, reduced = false, goalFirst = false, remediation = false) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "protected-finish-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, "repo");
@@ -61,7 +61,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   writeFileSync(path.join(changeDir, ".openspec.yaml"), "schema: spec-driven\n");
   const requirement = "### Requirement: Synthetic behavior\n\nThe fixture SHALL pass.\n\n#### Scenario: Review\n- **WHEN** reviewed\n- **THEN** it passes\n";
   writeFileSync(path.join(changeDir, "specs", "fixture", "spec.md"), targeted ? "## ADDED Requirements\n\n" + requirement : "# Delta\n");
-  const goal = { schemaVersion: 1, outcome: "Fixture outcome", scope: ["accepted.txt"], invariants: ["No drift"],
+  const goal = { schemaVersion: 1, outcome: "Fixture outcome", scope: ["accepted.txt", ...(remediation ? ["tests"] : [])], invariants: ["No drift"],
     nonGoals: ["External writes"], adaptableAssumptions: [], acceptance: ["Verified outcome"], gates: [["npm", "test"]],
     localAuthority: { commits: true, stop: "Stop on drift" }, budgets: { minutes: 30, corrections: 3 } };
   writeFileSync(path.join(changeDir, "proposal.md"), "---\ngithub_issue: https://github.com/example/sample/issues/9\n---\n# Proposal\n" +
@@ -279,6 +279,45 @@ test("protected publication reserves the paid PR trigger after both event invent
   assert.equal(ready.finishTriggerReservation.chapter, chapter);
   assert.equal(ready.finishTriggerReservation.triggers[0].credits, 1);
   assert.equal((await protectedFinish(selected, readiness, f.now, undefined, "reserve")).reason, "FINISH_TRIGGER_OUTCOME_PENDING");
+});
+
+test("protected finish reserves at most one scoped remediation under held spend", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", false, false, false, true, true);
+  const pr = f.pr(1, f.head, "OPEN");
+  pr.protectionReadback.checks.entries[0].state = "failed";
+  const request = f.request({ remote: { implementation: pr }, grantChanges: {
+    remediationBudget: { maxCycles: 1, maxUsdMicros: 5_000_000, maxMinutes: 10 } } });
+  const finding = { ...f.bound("finding", { head: f.head, change: f.change, remoteSha256: request.finishRemote.sha256,
+    pullRequest: pr.url, kind: "logic", classification: "genuine", disposition: "fix", safeguardWeakening: false,
+    checkId: "ci@github", files: ["accepted.txt", "tests/regression.test.mjs"], regressionPaths: ["tests/regression.test.mjs"],
+    regressionArgv: ["node", "--test", "tests/regression.test.mjs"] }) };
+  const ledger = path.join(f.root, "review-ledger");
+  mkdirSync(ledger, { mode: 0o700 });
+  const held = { schemaVersion: 1, mode: "auto-approved", change: f.change, phase: "finish", purpose: "candidate",
+    target: f.head, upperUsdMicros: 2_000_000, attempt: "held-attempt", invocations: 1,
+    reservedAt: new Date(f.now - 1000).toISOString(), requestSha256: "a".repeat(64), exportSha256: "b".repeat(64),
+    configurationSha256: f.hostConfiguration.sha256, scopeSha256: "d".repeat(64) };
+  const holdBytes = stableJson(held) + "\n";
+  const holdFile = path.join(ledger, sha256(stableJson([f.change, held.attempt]) + "\n") + ".json");
+  writeFileSync(holdFile, holdBytes, { mode: 0o400 });
+  const spend = f.bound("spend", { head: f.head, change: f.change, ledgerReference: ledger, holdFile,
+    processesSettled: true, holdVerified: true, holdSha256: sha256(holdBytes), heldUsdMicros: 2_000_000,
+    maxUsdMicros: 5_000_000, usedUsdMicros: 1_000_000, upperUsdMicros: 2_000_000, usedMinutes: 1, upperMinutes: 2 });
+  const control = { action: "reserve", finding: f.save("finding", finding), spend: f.save("spend", spend) };
+  const invalid = await protectedFinish({ ...request, remediation: { ...control,
+    finding: f.save("false-positive", { ...finding, disposition: "false-positive" }) } }, undefined, f.now, f.verifyHandover);
+  assert.equal(invalid.reason, "REMEDIATION_FINDING_UNVERIFIED");
+  const settledFile = path.join(ledger, "settlement-" + path.basename(holdFile));
+  writeFileSync(settledFile, "{}", { mode: 0o400 });
+  await assert.rejects(protectedFinish({ ...request, remediation: control }, undefined, f.now, f.verifyHandover), /hold is untrusted, settled/);
+  rmSync(settledFile);
+  const lock = path.join(ledger, "lock");
+  mkdirSync(lock);
+  await assert.rejects(protectedFinish({ ...request, remediation: control }, undefined, f.now, f.verifyHandover), /ledger is busy/);
+  rmSync(lock, { recursive: true });
+  const accepted = await protectedFinish({ ...request, remediation: control }, undefined, f.now, f.verifyHandover);
+  assert.equal(accepted.action, "remediation-ready");
+  await assert.rejects(protectedFinish({ ...request, remediation: control }, undefined, f.now, f.verifyHandover), /already consumed/);
 });
 
 test("protected finish reserves and settles one retry before requiring a fresh exact rerun", async (t) => {

@@ -24,7 +24,7 @@ export function exec(executable, args) {
   return result;
 }
 export async function fixture(t, { integratedOptIn = true, staged = false, exclusive = false, continuous = false,
-  proposeToFreeze = false, lowTouch = false, beforeFreeze } = {}) {
+  proposeToFreeze = false, proposeToFinishReady = false, lowTouch = false, extraScope = [], defaultWorkspace = false, beforeFreeze } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "delivery-runtime-")));
   t.after(async () => {
     // The contained reviewer seals export and output directories at 0500.
@@ -38,7 +38,7 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
     await rm(root, { recursive: true, force: true });
   });
   const repo = path.join(root, "source");
-  const workspace = path.join(root, "implementation");
+  const workspace = path.join(root, defaultWorkspace ? `source--${change}` : "implementation");
   await mkdir(repo);
   const git = (cwd, ...args) => {
     const result = exec("git", ["--no-optional-locks", "-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);
@@ -56,7 +56,8 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
   };
   git(repo, "init", "-b", "main");
   await write(repo, "AGENTS.md", `# Fixtures\n${integratedOptIn ? "<!-- openspec-delivery-mode: goal-first -->\n" : ""}` +
-    (proposeToFreeze ? "<!-- openspec-proposal: propose-to-freeze -->\n" : "") +
+    (proposeToFinishReady ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" :
+      proposeToFreeze ? "<!-- openspec-proposal: propose-to-freeze -->\n" : "") +
     (exclusive ? "<!-- openspec-worker-runtime: exclusive -->\n" : "") +
     (lowTouch ? "<!-- openspec-low-touch: {} -->\n" : ""));
   await write(repo, ".gitignore", "/dist/\n/ignored-input\n");
@@ -65,7 +66,7 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
   git(repo, "update-ref", "refs/remotes/origin/main", base);
   git(repo, "remote", "add", "origin", "git@github.com:Example/Fixture.git");
   git(repo, "worktree", "add", "-b", `change/${change}`, workspace, base);
-  const contract = { schemaVersion: 1, outcome: "Deliver the widget", scope: [current, "widget.txt"],
+  const contract = { schemaVersion: 1, outcome: "Deliver the widget", scope: [current, "widget.txt", ...extraScope],
     invariants: ["Use only local synthetic fixture data"], nonGoals: ["Publish"],
     adaptableAssumptions: ["Legacy fixture still uses its previous value"], acceptance: ["Widget loads"],
     gates: [gateArgv], localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 2 } };

@@ -1,8 +1,10 @@
 import path from "node:path";
-import { ancestor, candidate, changedFiles, committedPostimages, goalSnapshot, planning, policyContext, prFixRange, proveTaskCompletion } from "./change-guard.mjs";
+import { lstatSync, mkdirSync, rmdirSync } from "node:fs";
+import { ancestor, candidate, changedFiles, checkoutObservation, committedPostimages, exactTree, goalSnapshot, planning, policyContext, prFixRange, proveTaskCompletion } from "./change-guard.mjs";
 import { withinScope } from "./delivery-control.mjs";
-import { readBounded, scopedPath, separate, sha256, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
-import { need, privateRecords, same, text } from "./operator-records.mjs";
+import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
+import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, same, text } from "./operator-records.mjs";
+import { prRemediationAdmission } from "./delivery-policy.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
 
@@ -34,7 +36,7 @@ export function readPrFixBundle(ref, repo, workspace, records) {
   return bundle;
 }
 
-function verifySource(ref, input, range, declaration, expectedPr) {
+function verifySource(ref, input, range, declaration, expectedPr, remediation) {
   const source = retained(ref, 1024 * 1024);
   const record = JSON.parse(decoder.decode(verifyRepresentation(source)));
   const { provenance } = source;
@@ -53,7 +55,7 @@ function verifySource(ref, input, range, declaration, expectedPr) {
   const findings = declaration.findings;
   need(Array.isArray(findings) && findings.length > 0 && new Set(findings.map(({ id }) => id)).size === findings.length &&
     findings.every((finding) => fields(finding, ["id", "kind", "reason", "disposition", "files"]) &&
-      ["security", "ci"].includes(finding.kind) && text(finding.reason) && finding.disposition === "fixed" &&
+      (remediation ? ["logic", "custody"].includes(finding.kind) : ["security", "ci"].includes(finding.kind)) && text(finding.reason) && finding.disposition === "fixed" &&
       checks.some((check) => check.id === finding.id && ["failure", "action_required"].includes(check.conclusion)) &&
       Array.isArray(finding.files) && finding.files.length && new Set(finding.files).size === finding.files.length &&
       finding.files.every((file) => range.files.includes(file))) &&
@@ -113,7 +115,7 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
   const declaration = retained(bundle.declaration, 65536);
   need(fields(declaration, ["schemaVersion", "change", "plan", "planDigest", "sourceSha256", "pullRequest",
     "range", "findings", "impacted", "postimages"]) && declaration.schemaVersion === bundle.schemaVersion, "Invalid PR-fix declaration");
-  const pullRequest = verifySource(bundle.source, input, range, declaration, options.pullRequest);
+  const pullRequest = verifySource(bundle.source, input, range, declaration, options.pullRequest, options.remediation === true);
   const impacted = declaration.impacted;
   need(Array.isArray(impacted) && impacted.length <= 256 && same(impacted, [...new Set(impacted)].sort()) &&
     impacted.every((file) => safePlanningPath(file) && !file.startsWith(active) && !range.files.includes(file)),
@@ -153,6 +155,9 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
   "PR-fix reviews need matching verifier pins and independent expectation seals");
   const parent = await verifyHandover(ancestorReview);
   const delta = await verifyHandover(deltaReview);
+  if (options.remediation) need(Array.isArray(options.requiredAcceptance) && options.requiredAcceptance.length > 0 &&
+    options.requiredAcceptance.every((item) => delta.request.acceptance.includes(item)),
+  "PR remediation delta review lacks required regression or safeguard coverage");
   const host = options.hostConfigurationSha256 ?? parent.reviewConfigurationSha256;
   need(digest(host) && !parent.reviewSnapshot.prFix &&
     [parent, delta].every((review) => [repo, bundle.workspace].every((root) => separate(root, review.result.identity.workspace))) &&
@@ -185,6 +190,160 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
     impacted, declarationSha256: bundle.declaration.sha256,
     ancestorReview: reviewed, deltaReview: reReview, ancestorGate: originalGate.reference, finalGate: finalGate.reference };
   return { proof, gateAuthority: authority };
+}
+
+export async function verifyRemediationCompletion({ input, reservation, lineage, regressionGate, verifyHandover, requireCheckout = true }) {
+  const { identity, finding, decision } = reservation;
+  need(reservation.kind === "pr-remediation-reservation" && decision?.action === "reserve-remediation" &&
+    identity.mode === "goal-first" && input.head !== identity.candidate && input.change === identity.change &&
+    input.plan === identity.plan && input["expect-plan"] === identity.planDigest, "Invalid remediation completion identity");
+  const range = prFixRange(input.repo, identity.candidate, input.head);
+  need(range.files.every((file) => decision.files.includes(file) && !file.startsWith("openspec/changes/") &&
+    file !== "openspec/config.yaml") && decision.regressionPaths.every((file) => range.files.includes(file)),
+  "Remediation differs from its bounded source and regression scope");
+  if (requireCheckout) checkoutObservation(identity.workspace, input.head);
+  const gate = verifyGateRun(retained(regressionGate), { implementation: identity.workspace, head: input.head,
+    tree: exactTree(input.repo, input.head), mode: identity.mode, change: identity.change, plan: identity.plan,
+    planDigest: identity.planDigest, gates: [finding.regressionArgv] });
+  need(gate.passed, "Remediation regression gate failed");
+  const bundle = readPrFixBundle(lineage, input.repo, identity.workspace, reservation.records);
+  const declaration = retained(bundle.declaration, 65536);
+  need(declaration.findings?.length === 1 && declaration.findings[0].id === finding.checkId &&
+    declaration.findings[0].kind === finding.kind && declaration.findings[0].disposition === "fixed",
+  "Remediation fix does not address the reserved finding");
+  const verified = await verifyPrFixLineage(input, lineage, verifyHandover, { workspace: identity.workspace,
+    records: reservation.records, pullRequest: decision.pullRequest, hostConfigurationSha256: reservation.hostConfigurationSha256,
+    remediation: true, requiredAcceptance: [`regression-gate:${gate.reference}`, "remediation:regression-covered",
+      "remediation:safeguards-preserved"] });
+  need(verified.proof.reviewedAncestor === identity.candidate && verified.proof.head === input.head,
+    "Remediation lineage differs from its reserved head");
+  return { ...verified, regressionGate: gate.reference };
+}
+
+export async function verifyRemediationEvidence(input, evidence, lineage, verifyHandover, { finishReference, finishGrant, requireCheckout = true } = {}) {
+  const reservation = retained(evidence?.reservation, 1024 * 1024);
+  const completed = retained(evidence?.completion, 1024 * 1024);
+  const root = privateRecords(reservation.records, [input.repo, reservation.identity.workspace]);
+  need([evidence.reservation, evidence.completion, evidence.regressionGate, lineage].every((ref) =>
+    typeof ref?.file === "string" && scopedPath(ref.file).startsWith(root + path.sep)) &&
+    evidence.reservation.file === path.join(root, `pr-remediation-${sha256(stableJson(reservation.grantReference))}.json`) &&
+    evidence.completion.file === evidence.reservation.file.replace(/\.json$/, "-completed.json") &&
+    completed.schemaVersion === 1 && completed.kind === "pr-remediation-completed" &&
+    completed.reservationSha256 === evidence.reservation.sha256 && completed.head === input.head &&
+    (finishReference === undefined || reservation.grantReference === finishReference),
+  "Remediation completion is not bound to the retained finish reservation");
+  need([reservation.finishCheckpoint, reservation.finishRemote].every((ref) =>
+    typeof ref?.file === "string" && scopedPath(ref.file).startsWith(root + path.sep)) &&
+    reservation.finishRemote.sha256 === reservation.remoteSha256, "Missing original remediation finish evidence");
+  const checkpoint = retained(reservation.finishCheckpoint, 1024 * 1024);
+  need(checkpoint?.schemaVersion === 1 && checkpoint.kind === "protected-finish-checkpoint" && observed(checkpoint) && same(checkpoint.identity, reservation.identity) &&
+    checkpoint.records === root && [checkpoint.grant, checkpoint.anchor].every((ref) =>
+      typeof ref?.file === "string" && scopedPath(ref.file).startsWith(root + path.sep)), "Original remediation checkpoint differs");
+  const grant = retained(checkpoint.grant, 1024 * 1024);
+  const anchor = retained(checkpoint.anchor, 1024 * 1024);
+  const remote = retained(reservation.finishRemote, 1024 * 1024);
+  const identity = reservation.identity;
+  need(grant.schemaVersion === 1 && grant.kind === "protected-finish" && observed(grant) && grant.reference === reservation.grantReference &&
+    same(grant.identity, identity) && checkpoint.deadline === grant.deadline &&
+    checkpoint.prs?.implementation === reservation.decision.pullRequest && observed(anchor) && anchor.kind === "finish-readiness-readback" &&
+    anchor.ready === true && same(anchor.identity, identity) && anchor.grantReference === grant.reference && observed(remote) &&
+    same(remote.identity, identity) && remote.grantReference === grant.reference &&
+    anchor.hostConfigurationSha256 === reservation.hostConfigurationSha256, "Original remediation grant or readback differs");
+  if (finishGrant) need(same({ ...finishGrant, identity: { ...finishGrant.identity, candidate: identity.candidate } }, grant),
+    "Successor finish grant expands or differs from the original grant");
+  const policy = policyContext({ repo: input.repo, change: identity.change, plan: identity.plan, target: identity.targetRevision });
+  need(policy.parent === identity.policyRevision && policy.lowTouch, "Original remediation policy is not integrated");
+  const goal = goalSnapshot(input.repo, identity.plan, identity.change, identity.policyRevision);
+  const admitted = prRemediationAdmission({ policy, identity, grant, finding: reservation.finding, spend: reservation.spend,
+    remote, remoteSha256: reservation.remoteSha256, goal, now: Date.parse(reservation.reservedAt) });
+  need(same(admitted, reservation.decision) && admitted.action === "reserve-remediation",
+    "Original remediation admission no longer verifies");
+  const verified = await verifyRemediationCompletion({ input, reservation, lineage, regressionGate: evidence.regressionGate,
+    verifyHandover, requireCheckout });
+  need(same(completed.proof, { ...verified.proof, regressionGate: verified.regressionGate }),
+    "Remediation completion differs from replayed exact-head evidence");
+  return { ...verified, hostConfigurationSha256: reservation.hostConfigurationSha256 };
+}
+
+function verifyRemediationHold(spend, identity, records, hostConfigurationSha256) {
+  const hold = spend.holdFile;
+  need(typeof hold === "string" && path.dirname(hold) === spend.ledgerReference && digest(spend.holdSha256),
+    "Missing retained review spend hold");
+  privateRecords(spend.ledgerReference, [identity.repo, identity.workspace, records]);
+  const heldBytes = readBounded(hold, 4096);
+  const held = JSON.parse(decoder.decode(heldBytes));
+  const stat = lstatSync(hold);
+  need(stat.isFile() && stat.nlink === 1 && (stat.mode & 0o277) === 0 &&
+    (process.getuid === undefined || stat.uid === process.getuid()) && sha256(heldBytes) === spend.holdSha256 &&
+    held.schemaVersion === 1 && held.mode === "auto-approved" && held.change === identity.change &&
+    held.phase === "finish" && held.purpose === "candidate" && held.target === identity.candidate &&
+    [held.requestSha256, held.exportSha256, held.configurationSha256, held.scopeSha256].every(digest) &&
+    held.configurationSha256 === hostConfigurationSha256 &&
+    Number.isSafeInteger(held.invocations) && held.invocations > 0 &&
+    typeof held.reservedAt === "string" && Number.isFinite(Date.parse(held.reservedAt)) &&
+    held.upperUsdMicros === spend.upperUsdMicros && spend.heldUsdMicros === held.upperUsdMicros && text(held.attempt) &&
+    path.basename(hold) === sha256(stableJson([held.change, held.attempt]) + "\n") + ".json" &&
+    !lstatSync(path.join(spend.ledgerReference, "settlement-" + path.basename(hold)), { throwIfNoEntry: false }) &&
+    !lstatSync(path.join(path.dirname(spend.ledgerReference), ".direct-review-" + sha256(stableJson(held.change) + "\n")), { throwIfNoEntry: false }),
+  "Review spend hold is untrusted, settled or differs from the finish scope");
+}
+
+function withRemediationHold(spend, identity, records, hostConfigurationSha256, action) {
+  privateRecords(spend.ledgerReference, [identity.repo, identity.workspace, records]);
+  const lock = path.join(spend.ledgerReference, "lock");
+  try { mkdirSync(lock, { mode: 0o700 }); }
+  catch { throw new Error("Review spend ledger is busy or unsettled"); }
+  try { verifyRemediationHold(spend, identity, records, hostConfigurationSha256); return action(); }
+  finally { rmdirSync(lock); }
+}
+
+export async function protectedRemediation({ input, state, policy, remote, now, hostConfigurationSha256, verifyHandover }) {
+  const { identity, records, grant, read } = state;
+  const request = input.remediation;
+  need(request && ["reserve", "verify"].includes(request.action) && policy.lowTouch && identity.mode === "goal-first",
+    "Remediation requires an adopting Goal-First finish grant");
+  need(Number.isFinite(now) && now < Date.parse(grant.deadline), "Remediation finish grant has expired");
+  if (request.action === "reserve") {
+    const finding = read(request.finding);
+    const spend = read(request.spend);
+    const goal = goalSnapshot(identity.repo, identity.plan, identity.change, identity.policyRevision);
+    const decision = prRemediationAdmission({ policy, identity, grant, finding, spend, remote,
+      remoteSha256: input.finishRemote.sha256, goal, now });
+    if (decision.action !== "reserve-remediation") return decision;
+    const reservation = withRemediationHold(spend, identity, records, hostConfigurationSha256, () => claimPrRemediation({ records, identity, grant, finding, spend,
+      remoteSha256: input.finishRemote.sha256, decision, hostConfigurationSha256,
+      finishCheckpoint: input.finishCheckpoint, finishRemote: input.finishRemote }));
+    return { ...decision, action: "remediation-ready", reservation };
+  }
+  const reservation = read(request.reservation);
+  need(same(reservation.identity, identity) && reservation.grantReference === grant.reference && reservation.records === records &&
+    reservation.hostConfigurationSha256 === hostConfigurationSha256 &&
+    request.reservation.file === path.join(records, `pr-remediation-${sha256(stableJson(grant.reference))}.json`),
+  "Remediation reservation differs from this finish grant");
+  need(remote.implementation?.state === "OPEN" && remote.implementation.head === identity.candidate &&
+    remote.implementation.url === reservation.decision.pullRequest, "Remediation PR or head changed during the local cycle");
+  verifyRemediationHold(reservation.spend, identity, records, hostConfigurationSha256);
+  const settlement = read(request.settlement);
+  need(observed(settlement) && settlement.reservationSha256 === request.reservation.sha256 &&
+    settlement.grantReference === grant.reference && settlement.processesSettled === true &&
+    Number.isSafeInteger(settlement.usedUsdMicros) && settlement.usedUsdMicros >= 0 &&
+    settlement.usedUsdMicros <= reservation.spend.upperUsdMicros && Number.isFinite(settlement.usedMinutes) &&
+    settlement.usedMinutes >= 0 && settlement.usedMinutes <= reservation.spend.upperMinutes &&
+    ![grant.reference, reservation.finding.reference, reservation.spend.reference].includes(settlement.reference),
+  "Remediation settlement or held spend is unverified");
+  need([request.lineage, request.regressionGate].every((ref) => typeof ref?.file === "string" &&
+    ref.file.startsWith(records + path.sep)), "Remediation evidence is outside retained records");
+  const candidateInput = { repo: identity.repo, change: identity.change, head: request.head, base: identity.policyRevision,
+    plan: identity.plan, target: identity.targetRevision, mode: identity.mode, "expect-plan": identity.planDigest };
+  const verified = await verifyRemediationCompletion({ input: candidateInput, reservation, lineage: request.lineage,
+    regressionGate: request.regressionGate, verifyHandover });
+  need(settlement.head === request.head && settlement.reviewReference === verified.proof.deltaReview.reference &&
+    settlement.regressionGate === verified.regressionGate, "Remediation settlement differs from the reviewed exact candidate");
+  const completion = withRemediationHold(reservation.spend, identity, records, hostConfigurationSha256, () => completePrRemediation({
+    reservationRef: request.reservation, reservation, head: request.head,
+    proof: { ...verified.proof, regressionGate: verified.regressionGate } }));
+  return { action: "remediation-complete", reason: null, remoteWrites: false, head: request.head,
+    lineage: request.lineage, completion, regressionGate: verified.regressionGate };
 }
 
 export function verifyPrFixIntegration(input, proof, integrated, verified) {

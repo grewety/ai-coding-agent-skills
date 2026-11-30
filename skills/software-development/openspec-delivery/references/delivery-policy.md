@@ -320,6 +320,12 @@ assess its draft mode before review. Only a complete matching review under the
 selected policy can satisfy a required review gate at freeze or execution.
 See [short proposal and operator checkpoints](operator-workflow.md).
 
+An integrated parent may instead select `<!-- openspec-proposal:
+propose-to-finish-ready -->`. Its brief-bound continuation requires the sealed
+brief, strict validation, accepted charter review, unchanged frozen planning
+and remaining ceilings. It emits local authority only; protected finish stays
+separately authorized. The current project marker remains `propose-to-freeze`.
+
 A root `openspec-low-touch` marker is interpreted only at the verified
 integrated parent. Follow [integrated low-touch delivery](low-touch.md) for
 its schema inventory, paid-review, harness, exact task-completion and

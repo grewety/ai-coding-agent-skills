@@ -53,9 +53,17 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
     if (result.prState !== 'OPEN') return { schemaVersion: 1, state: 'closed', repository, number, head, observations, prState: result.prState };
     if (settleAll) {
       const named = result.namedChecks;
-      if (!Array.isArray(named) || requiredChecks.some((name) => named.filter((check) => check.name === name).length !== 1))
+      if (!Array.isArray(named) || requiredChecks.some((name) => {
+        const matches = named.filter((check) => check.name === name);
+        if (matches.length === 0) return true;
+        if (matches.length === 1) return false;
+        const identities = matches.map((check) => check.detailsUrl || check.runId);
+        return matches.some((check) => check.head !== head) ||
+          identities.some((identity) => typeof identity !== 'string' || !identity.trim()) ||
+          new Set(identities).size !== identities.length;
+      }))
         return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: 'Required check missing or ambiguous' };
-      lastChecks = requiredChecks.map((name) => named.find((check) => check.name === name));
+      lastChecks = requiredChecks.flatMap((name) => named.filter((check) => check.name === name));
       if (lastChecks.some((check) => !['pending', 'success', 'failure'].includes(check.state)))
         return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, checks: lastChecks };
       if (lastChecks.every((check) => check.state !== 'pending'))
@@ -84,7 +92,27 @@ async function observePullRequest({ repository, number, timeoutMs }) {
     if (item.status !== 'COMPLETED') return ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(item.status) ? 'pending' : undefined;
     return ({ SUCCESS: 'success', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
   });
-  const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index] }));
+  const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index],
+    ...(item.detailsUrl ? { detailsUrl: item.detailsUrl } : {}) }));
+  const duplicates = namedChecks.filter((item) => namedChecks.filter((other) => other.name === item.name).length > 1);
+  if (duplicates.length) {
+    need(watchSha(value.headRefOid), 'Missing check head');
+    const response = await runFile('gh', ['api', '--paginate', '--slurp',
+      `repos/${repository}/commits/${value.headRefOid}/check-runs?per_page=100`],
+    { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    const pages = JSON.parse(response.stdout);
+    need(Array.isArray(pages) && pages.length > 0 && pages.every((page) => Array.isArray(page.check_runs) &&
+      Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
+    const runs = pages.flatMap((page) => page.check_runs);
+    need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
+    for (const check of duplicates) {
+      const matches = runs.filter((run) => run.name === check.name && check.detailsUrl && run.details_url === check.detailsUrl);
+      need(matches.length === 1 && matches[0].head_sha === value.headRefOid &&
+        Number.isSafeInteger(matches[0].id) && matches[0].id > 0, 'Ambiguous or stale check-run readback');
+      check.head = matches[0].head_sha;
+      check.runId = String(matches[0].id);
+    }
+  }
   return { head: value.headRefOid, prState: value.state, checks, namedChecks };
 }
 

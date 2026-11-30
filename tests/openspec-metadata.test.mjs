@@ -247,12 +247,20 @@ test("proof policy promotion is exact and every current spec fits its pinned exp
   assert.equal(checkPromotion({ capability, delta: targeted, current }), 3);
   const approachHotfix = await readCapabilitySpec(await deltaDirectory("approach-review-deferral-hotfix-01m8j0vm20r6wzqdn2s58bf3qx"), capability);
   assert.equal(checkPromotion({ capability, delta: approachHotfix, current }), 1);
-  assert.equal((await readFile(path.join(currentSpecs, "openspec-integration", "spec.md"))).length, 63_000);
+  assert.equal((await readFile(path.join(currentSpecs, "openspec-integration", "spec.md"))).length, 63_220);
   const files = (await readdir(currentSpecs, { recursive: true })).filter((name) => path.basename(name) === "spec.md");
   assert.ok(files.includes(path.join("openspec-integration", "spec.md")));
   for (const name of files) {
     const limit = name === path.join("openspec-integration", "spec.md") ? 63_488 : 65_536;
     assert.ok((await readFile(path.join(currentSpecs, name))).length <= limit, name);
+  }
+});
+
+test("low-touch ledger and rebase requirements are promoted without changing the frozen deltas", async () => {
+  const deltaRoot = await deltaDirectory("low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9");
+  for (const [capability, expected] of [["openspec-integration", 4], ["contained-independent-review", 2]]) {
+    const [delta, current] = await Promise.all([readCapabilitySpec(deltaRoot, capability), readCapabilitySpec(currentSpecs, capability)]);
+    assert.equal(checkPromotion({ capability, delta, current }), expected, capability);
   }
 });
 

@@ -23,10 +23,10 @@ later plans. The defaults are shown explicitly. An empty object selects
 these same values.
 
 ```html
-<!-- openspec-low-touch: {"mode":"auto-approved","maxReviews":10,"maxTotalUsd":25,"phases":["planning","execution","finish"],"standingTriggers":[]} -->
+<!-- openspec-low-touch: {"mode":"auto-approved","maxReviews":10,"maxAutoRecoveries":3,"maxTotalUsd":25,"phases":["planning","execution","finish"],"standingTriggers":[]} -->
 ```
 
-`maxReviews` is a positive integer count and `maxTotalUsd` is a positive USD
+`maxReviews` and `maxAutoRecoveries` are positive integer counts and `maxTotalUsd` is a positive USD
 amount with at most six decimal places. The count and cost are shared across
 the change and all configured phases. A host-owned per-run
 `"caps":{"maxReviews":3,"maxTotalUsd":8.50}` lowers the limits on admission.
@@ -37,6 +37,8 @@ one distinct grant for every run, or place `"mode":"explicit"` in the
 host admission file for one run under automatic policy. Every review mode
 uses the integrated phase allowlist. A parent without
 the marker follows its existing single-run approval and exact-head rules.
+The recovery allowance is separate from the primary review count; both remain
+subject to the same dollar ceiling and original process settlement.
 A denied automatic attempt stops at that bound.
 
 Keep `host.json`, independently retained expectations and the admission
@@ -61,8 +63,9 @@ stable host-owned mode-0700 ledger per repository across sessions and
 phases. For explicit mode add a distinct `explicitGrant` with kind
 `contained-review-single-run`, verified status, reference, `runs: 1` and all
 fields from the computed spend scope. A retry additionally requires its own
-same-scope `contained-review-retry` record. New contexts on a previously
-reviewed exact target require retry authority for that purpose.
+same-scope `contained-review-retry` record, except for a verified automatic
+framing or transport recovery or eligible unchanged Cycle-1 approach reset.
+Those recoveries use the bounded sub-allowance and a fresh cost reservation.
 
 ```json
 {
@@ -91,7 +94,10 @@ packet feasibility. Claude reserves ten of 128 native turns. The standalone
 reservation before the first provider contact. Direct-CLI reserves the
 supportable per-session `maxBudgetUsd` multiplied by the packet count.
 With an independently supported USD 2.50 bound, six sessions reserve USD 15.00.
-The ledger preserves uncertain amounts and refuses replay or excess. A partial
+When any cost is reported, settled runs charge each launched packet's reported
+cost or its full packet hold when absent; unlaunched packets are not charged.
+No reported cost retains the full reservation, and malformed telemetry
+stops without releasing it. The ledger preserves uncertain amounts and refuses replay or excess. A partial
 ledger publication requires host reconciliation and preservation of original entries.
 Use the [reviewer guide](claude-reviewer.md) for host setup and replay.
 
@@ -134,7 +140,8 @@ expiry, replay and available budget under the ledger lock. Later execution
 launches use the key options alone to apply a retained, unexpired extension
 for the same plan, authority and lower caps. Keep spent and uncertain
 reservations and the retained extension record after expiry. Earlier
-reservations still count in full, and retries still need separate authority.
+reservations without verified actual-cost settlement count in full. Eligible
+automatic recoveries use their bounded allowance; other retries need separate authority.
 
 ## Optional local harness
 

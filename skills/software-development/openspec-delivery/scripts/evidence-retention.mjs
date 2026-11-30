@@ -25,9 +25,14 @@ export const separate = (a, b) => ![path.relative(a, b), path.relative(b, a)].so
 
 export function scopedPath(file, absent = false) {
   requireThat(typeof file === "string" && path.isAbsolute(file) && path.normalize(file) === file && !/[\x00-\x1f\x7f]/.test(file), "Expected an absolute normalized path");
-  if (absent) requireThat(realpathSync(path.dirname(file)) === path.dirname(file), "Output parent is not canonical");
-  else requireThat(realpathSync(file) === file, "Input is not canonical");
-  return file;
+  if (absent) {
+    const parent = realpathSync(path.dirname(file));
+    requireThat(parent === path.dirname(file), "Output parent is not canonical");
+    return path.join(parent, path.basename(file));
+  }
+  const canonical = realpathSync(file);
+  requireThat(canonical === file, "Input is not canonical");
+  return canonical;
 }
 
 export function readBounded(file, limit = maxInput) {

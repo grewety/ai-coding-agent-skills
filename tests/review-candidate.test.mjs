@@ -199,6 +199,12 @@ const proc = (events) => ({ code: 0, signal: null, outcome: "exit", quiescent: t
 
 test("probe requires matching native runtime, empty tool activity and terminal result", () => {
   assert.equal(auditClaudeStream(proc([init, assistant([{ type: "text", text: answer }]), end]), runtime, [], true), answer);
+  assert.equal(auditClaudeStream(proc([init, assistant([{ type: "text", text: answer }]),
+    { ...end, total_cost_usd: 0.123456789 }]), runtime, [], true), answer);
+  for (const cost of [-0.01, 1.000001, "0.1"]) {
+    assert.throws(() => auditClaudeStream(proc([init, assistant([{ type: "text", text: answer }]),
+      { ...end, total_cost_usd: cost }]), runtime, [], true), /terminal native stream result/);
+  }
   assert.throws(() => auditClaudeStream(proc([{ ...init, skills: ["extra"] }, assistant([{ type: "text", text: answer }]), end]), runtime, [], true), /inventory/);
   assert.throws(() => auditClaudeStream(proc([init, end, end]), runtime, [], true), /stream/);
 });

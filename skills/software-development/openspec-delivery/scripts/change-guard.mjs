@@ -362,6 +362,34 @@ export function goalSnapshot(repo, ref, change, policyRevision, snapshot = plann
   const inputs = { contract, inputs: hashes, taskCount, ...(customPlanning ? { customPlanning, modes, normalizedTasksSha256 } : {}) };
   return { ...inputs, digest: goalContractIdentity({ change, policyRevision, ...inputs }) };
 }
+
+// This digest is observational: existing approvals and all candidate evidence
+// remain SHA-bound until a separately verified continuation admits it.
+export function goalContractContentDigest(repo, ref, change, policyRevision, target) {
+  const policy = integratedPolicyContext(repo, policyRevision, target);
+  requireThat(policy.ok && policy.goalFirstOptIn, "Content identity requires verified integrated Goal-First policy");
+  ancestor(repo, policyRevision, ref);
+  const snapshot = planning(repo, ref, change, Boolean(policy.lowTouch));
+  const goal = goalSnapshot(repo, ref, change, policyRevision, snapshot);
+  const layout = planningLayout(change);
+  const proposal = `${layout.directory}/proposal.md`;
+  const task = `${layout.directory}/tasks.md`;
+  const paths = Object.keys(snapshot.inputs).filter((file) => file === proposal || file === task ||
+    file.startsWith(`${layout.specs}/`)).sort();
+  requireThat(paths.includes(proposal) && paths.includes(task) && paths.some((file) => file.startsWith(`${layout.specs}/`)),
+    "Incomplete Goal Contract content inventory");
+  const tree = entries(repo, ref, paths);
+  const files = paths.map((file) => {
+    const entry = tree.get(file);
+    requireThat(entry?.type === "blob" && ["100644", "100755"].includes(entry.mode), "Invalid Goal Contract content file");
+    return { path: file, mode: entry.mode, sha256: file === task ? snapshot.normalizedTasksSha256 : snapshot.inputs[file] };
+  });
+  const { contract } = goal;
+  return sha256(stableJson({ domain: "openspec-goal-contract-content-v1", change, files, contract,
+    policy: { goalFirstOptIn: policy.goalFirstOptIn, delegatedRuntime: policy.delegatedRuntime,
+      proposeToFreeze: policy.proposeToFreeze, lowTouch: policy.lowTouch ?? null,
+      directReviewer: policy.directReviewer ?? false, proofLevel: policy.proofLevel ?? null, markers: policy.contractMarkers } }));
+}
 export function committedDocument(repo, ref, file) {
   requireThat(safePlanningPath(file), "Invalid committed document path");
   const entry = entries(repo, ref, [file]).get(file);
@@ -802,6 +830,7 @@ export function integratedPolicyContext(repo, parent, target, allowUnintegratedP
     }
   }
   const source = rootContractSource.replace(/^ {0,3}(`{3,}|~{3,}).*\r?\n[\s\S]*?^ {0,3}\1[ \t]*\r?$/gm, "");
+  const contractMarkers = source.split(/\r?\n/).filter((line) => /^<!-- openspec-[^\r\n]* -->$/.test(line));
   const markers = [...source.matchAll(/^<!-- openspec-delivery-mode: ([a-z-]+) -->\r?$/gm)];
   const goalFirstOptIn = markers.length === 1 && markers[0][1] === "goal-first";
   const workers = [...source.matchAll(/^<!-- openspec-worker-runtime: ([^\r\n]*?) -->\r?$/gm)];
@@ -809,12 +838,14 @@ export function integratedPolicyContext(repo, parent, target, allowUnintegratedP
     "Ambiguous or unsupported exclusive worker runtime selection");
   const delegatedRuntime = integrated && workers.length === 1;
   const proposals = [...source.matchAll(/^<!-- openspec-proposal: ([^\r\n]*?) -->\r?$/gm)];
-  const proposeToFreeze = integrated && proposals.length === 1 && proposals[0][1] === "propose-to-freeze";
+  const proposeToFinishReady = integrated && proposals.length === 1 && proposals[0][1] === "propose-to-finish-ready";
+  const proposeToFreeze = integrated && proposals.length === 1 && ["propose-to-freeze", "propose-to-finish-ready"].includes(proposals[0][1]);
   const lowTouch = integrated ? readLowTouchPolicy(rootContractSource) : null;
   const directReviewer = Boolean(lowTouch && directReviewAdopted(rootContractSource));
   const proofLevel = integrated ? readReviewProofLevel(rootContractSource, directReviewer) : undefined;
-  return { ok: integrated, parent, target, contractInputs, ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
-    ...(directReviewer ? { directReviewer } : {}), goalFirstOptIn: integrated && goalFirstOptIn, delegatedRuntime, proposeToFreeze };
+  return { ok: integrated, parent, target, contractInputs, contractMarkers, ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
+    ...(directReviewer ? { directReviewer } : {}), goalFirstOptIn: integrated && goalFirstOptIn, delegatedRuntime, proposeToFreeze,
+    ...(proposeToFinishReady ? { proposeToFinishReady: true } : {}) };
 }
 
 function commitParents(repo, ref) {
