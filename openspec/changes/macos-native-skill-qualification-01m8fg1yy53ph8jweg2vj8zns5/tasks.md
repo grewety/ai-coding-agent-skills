@@ -7,7 +7,7 @@ change: macos-native-skill-qualification-01m8fg1yy53ph8jweg2vj8zns5
 
 ## 1. Native qualification
 
-- [ ] 1.1 Deliver the pinned release's isolated native install/discovery and offline qualification, with per-check evidence, host custody readback and explicit blocked or untested routes; record the verdict in the qualification spec and relevant backend and reviewer documentation, verify it against the commands and outputs, and run the plan's validation gates.
+- [x] 1.1 Deliver the pinned release's isolated native install/discovery and offline qualification, with per-check evidence, host custody readback and explicit blocked or untested routes; record the verdict in the qualification spec and relevant backend and reviewer documentation, verify it against the commands and outputs, and run the plan's validation gates.
 
 ## Workflow follow-up
 
