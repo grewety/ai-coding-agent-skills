@@ -1,6 +1,6 @@
 ---
 name: test-driven-development
-description: Implement observable behavior in focused red-green-refactor slices with reliable tests.
+description: Implement behavior with focused red-green-refactor cycles.
 version: 1.0.0
 license: MIT
 ---

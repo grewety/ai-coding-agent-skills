@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scripts = [
-  ['node', path.join(root, 'skills/software-development/openspec-spec-as-source/scripts/spec-as-source.mjs')],
+  [process.execPath, path.join(root, 'skills/software-development/openspec-spec-as-source/scripts/spec-as-source.mjs')],
   ['python3', path.join(root, 'skills/software-development/openspec-spec-as-source/scripts/spec_as_source.py')],
 ];
 const scenario = (name, value) => `#### Scenario: ${name}\n\`\`\`gherkin\n    Given ${value}\n    Then it works\n\`\`\`\n`;

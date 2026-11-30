@@ -1,6 +1,6 @@
 ---
 name: openspec-spec-as-source
-description: Opt in to line-preserving executable OpenSpec scenarios and delta-aware effective specifications.
+description: Run line-preserving executable OpenSpec scenarios.
 version: 1.0.0
 license: MIT
 ---
