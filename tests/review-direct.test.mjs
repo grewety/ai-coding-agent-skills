@@ -14,7 +14,7 @@ import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand }
 import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, changedEntries, hash, jsonBytes, prepareExport, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { spawnFixtureSync } from "./test-shards.mjs";
-import { directFixture, session, windowsDescendant } from "./review-direct-fixture.mjs";
+import { directFixture, macosOriginalChild, session, windowsDescendant } from "./review-direct-fixture.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { committedPostimages, prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
@@ -299,91 +299,7 @@ for drained in [True, False]:
 
 test("macOS no-fork supervisor settles only the original child and its capture", () => {
   const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
-  const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", `
-import errno, runpy, signal, subprocess, sys
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
-
-run = runpy.run_path(sys.argv[1])["macos_run"]
-state = run.__globals__
-
-def verify(stop, *, reaped=True, drained=True, kill_error=None):
-    alive = stop != "exit"
-    worker = Mock(pid=812, returncode=None if alive else 0)
-    worker.poll.side_effect = lambda: worker.returncode
-    def kill():
-        if kill_error:
-            raise kill_error
-        if reaped:
-            worker.returncode = -signal.SIGKILL
-    def wait(timeout):
-        if worker.returncode is None:
-            raise subprocess.TimeoutExpired("fixture", timeout)
-        return worker.returncode
-    worker.kill.side_effect = kill
-    worker.wait.side_effect = wait
-    start = Mock(return_value=worker)
-    pipe = Mock()
-    pipe.is_alive.return_value = not drained
-    captured = {"stdout": "Zml4dHVyZQ==", "stderr": ""} if drained else {"stderr": ""}
-    exceeded = SimpleNamespace(is_set=lambda: stop == "capture-quota")
-    canceled = Mock()
-    canceled.is_set.return_value = False
-    if stop == "canceled":
-        canceled.is_set.side_effect = [False, True]
-    times = (i / 1000 for i in range(10000))
-    clock = SimpleNamespace(monotonic=lambda: next(times), sleep=lambda _: None)
-    denied = PermissionError(errno.EPERM, "fixture group signal denied")
-    with patch.dict(state, {
-        "start_worker": start, "capture_pipes": Mock(return_value=(captured, [pipe], exceeded)), "time": clock
-    }), patch("os.killpg", side_effect=denied) as groups:
-        payload = {"argv": ["/fixture/client", "argument"], "noFork": True, "timeoutMs": 15}
-        if kill_error:
-            try:
-                run(payload, canceled)
-            except PermissionError as error:
-                assert error is kill_error
-            else:
-                raise AssertionError("an unconfirmed child termination was accepted")
-        else:
-            assert run(payload, canceled) == {
-                "outcome": stop, "quiescent": reaped and drained,
-                "code": None if alive else 0,
-                "signal": "SIGKILL" if alive and reaped else None,
-                "stdout": captured.get("stdout", ""), "stderr": "",
-            }
-            worker.wait.assert_called_once()
-            pipe.join.assert_called_once()
-        groups.assert_not_called()
-        assert worker.kill.call_count == int(alive)
-        args, kwargs = start.call_args
-        assert kwargs == {"start_new_session": True}
-        assert args[0]["argv"] == [sys.executable, "-I", "-B", sys.argv[1], "--macos-leader", *payload["argv"]]
-
-verify("exit")
-verify("exit", drained=False)
-verify("canceled")
-verify("capture-quota")
-verify("timeout")
-verify("timeout", reaped=False)
-verify("timeout", kill_error=PermissionError(errno.EPERM, "fixture child signal denied"))
-
-worker = Mock(pid=812)
-worker.poll.return_value = 0
-denied = PermissionError(errno.EPERM, "fixture group signal denied")
-with patch.dict(state, {
-    "start_worker": Mock(return_value=worker),
-    "capture_pipes": Mock(return_value=({"stdout": "", "stderr": ""}, [], Mock())),
-}), patch("os.killpg", side_effect=denied) as groups:
-    try:
-        run({"argv": ["/fixture/client"], "noFork": False, "timeoutMs": 3000}, Mock(is_set=lambda: False))
-    except PermissionError as error:
-        assert error is denied
-    else:
-        raise AssertionError("an unobservable process group was accepted")
-    assert groups.call_count >= 1
-    worker.kill.assert_not_called()
-`, helper], { encoding: "utf8", timeout: 10000 });
+  const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", macosOriginalChild, helper], { encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
 
