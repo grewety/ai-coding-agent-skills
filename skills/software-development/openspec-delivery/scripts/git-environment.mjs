@@ -17,7 +17,7 @@ function simpleConfig(config) {
     const header = /^\[([A-Za-z][A-Za-z0-9.-]*)(?: "[A-Za-z0-9._/-]+")?\]$/.exec(line);
     if (header) { section = header[1].toLowerCase(); if (!["core", "user", "commit", "remote", "branch"].includes(section)) return false; continue; }
     const item = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*([^\\"#;]*)$/.exec(line);
-    if (!section || !item || /[\x00-\x1f\x7f]/.test(item[2])) return false;
+    if (!section || !item || /[\u0000-\u001f\u007f]/.test(item[2])) return false;
     const key = item[1].toLowerCase(), value = item[2].trim().toLowerCase();
     if (section === "core" && !["repositoryformatversion", "filemode", "bare", "logallrefupdates", "hookspath"].includes(key)) return false;
     if (section === "core" && !["repositoryformatversion", "hookspath"].includes(key) && !["true", "false"].includes(value)) return false;
