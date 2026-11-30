@@ -53,8 +53,9 @@ export function checkoutStatus(workspace) {
 }
 
 async function worktreePaths(workspace) {
-  return Promise.all(["--absolute-git-dir", "--git-common-dir"].map(async (arg) => {
-    const directory = gitText(workspace, "rev-parse", "--path-format=absolute", arg).trimEnd();
+  const paths = gitText(workspace, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir").trimEnd().split("\n");
+  need(paths.length === 2, "Invalid Git directory paths");
+  return Promise.all(paths.map(async (directory) => {
     await safePath(directory);
     return directory;
   }));
@@ -67,8 +68,10 @@ export async function checkoutProtectedPaths(workspace) {
 
 export async function gitState(workspace) {
   const names = ["HEAD", "index", "config", "packed-refs"];
-  return Object.fromEntries(await Promise.all(names.map(async (name) => {
-    const filename = gitText(workspace, "rev-parse", "--path-format=absolute", "--git-path", name).trimEnd();
+  const paths = gitText(workspace, "rev-parse", "--path-format=absolute", ...names.flatMap((name) => ["--git-path", name])).trimEnd().split("\n");
+  need(paths.length === names.length, "Invalid Git metadata paths");
+  return Object.fromEntries(await Promise.all(names.map(async (name, index) => {
+    const filename = paths[index];
     try {
       await safePath(filename);
       const st = await lstat(filename, { bigint: true });

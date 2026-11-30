@@ -8,7 +8,7 @@ import { createRepresentation, verifyRepresentation, assertCloseoutReadbacks, ma
   readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyCapture, verifyGateRun, verifyGateBundle } from "./evidence-retention.mjs";
 export { sha256 } from "./evidence-retention.mjs";
 import os from "node:os";
-import { candidate, checkoutObservation, proveTaskCompletion } from "./change-guard.mjs";
+import { candidate, checkoutObservation, standaloneCheckoutObservation, proveTaskCompletion } from "./change-guard.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 
@@ -126,8 +126,9 @@ function snapshot(repo, head, root, index) {
   const dir = path.join(root, `gate-${index}`);
   const home = path.join(root, `home-${index}`);
   mkdirSync(home, { mode: 0o700 });
-  git(root, 'clone', '--quiet', '--no-hardlinks', '--no-local', '--', repo, dir);
+  git(root, 'clone', '--quiet', '--no-hardlinks', '--', repo, dir);
   git(dir, 'checkout', '--quiet', '--detach', head);
+  standaloneCheckoutObservation(dir, head);
   const initial = checkoutObservation(dir, head, { detached: true });
   return { dir, home, initial };
 }
