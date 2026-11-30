@@ -1,0 +1,276 @@
+{
+  "base": "76e6e2f080b1c3e0e414a9dd66d9d927267d1a3c",
+  "change": "executable-specs-and-tdd-skills-01m8k0ta87hctr8bk7ehxv6byg",
+  "directEditCustody": {
+    "custodySha256": "f68375ac9a01d74347b3fb4254abdd65dce4629c4002a67c87ac4e156d9bd251",
+    "integratedGateSha256": "072e7c4e60e5540d24624e9b184d57483b148fc4ca7ce9a483767fa9e2dde2a1",
+    "kind": "direct-edit",
+    "schemaVersion": 1
+  },
+  "gates": [
+    {
+      "argv": [
+        "openspec",
+        "validate",
+        "--all",
+        "--strict"
+      ],
+      "command": "openspec validate --all --strict",
+      "commit": "c63ca04c6500e260d32c5aea77561007052b1ec1",
+      "evidence": "sha256:072e7c4e60e5540d24624e9b184d57483b148fc4ca7ce9a483767fa9e2dde2a1",
+      "exitCode": 0
+    },
+    {
+      "argv": [
+        "npm",
+        "run",
+        "validate:openspec",
+        "--",
+        "--require-issue"
+      ],
+      "command": "npm run validate:openspec -- --require-issue",
+      "commit": "c63ca04c6500e260d32c5aea77561007052b1ec1",
+      "evidence": "sha256:072e7c4e60e5540d24624e9b184d57483b148fc4ca7ce9a483767fa9e2dde2a1",
+      "exitCode": 0
+    },
+    {
+      "argv": [
+        "npm",
+        "test"
+      ],
+      "command": "npm test",
+      "commit": "c63ca04c6500e260d32c5aea77561007052b1ec1",
+      "evidence": "sha256:072e7c4e60e5540d24624e9b184d57483b148fc4ca7ce9a483767fa9e2dde2a1",
+      "exitCode": 0
+    },
+    {
+      "argv": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "command": "npm run build",
+      "commit": "c63ca04c6500e260d32c5aea77561007052b1ec1",
+      "evidence": "sha256:072e7c4e60e5540d24624e9b184d57483b148fc4ca7ce9a483767fa9e2dde2a1",
+      "exitCode": 0
+    },
+    {
+      "argv": [
+        "npm",
+        "run",
+        "test:security"
+      ],
+      "command": "npm run test:security",
+      "commit": "c63ca04c6500e260d32c5aea77561007052b1ec1",
+      "evidence": "sha256:072e7c4e60e5540d24624e9b184d57483b148fc4ca7ce9a483767fa9e2dde2a1",
+      "exitCode": 1
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "command": "git diff --check",
+      "commit": "c63ca04c6500e260d32c5aea77561007052b1ec1",
+      "evidence": "sha256:072e7c4e60e5540d24624e9b184d57483b148fc4ca7ce9a483767fa9e2dde2a1",
+      "exitCode": 0
+    }
+  ],
+  "head": "0d7d7c9c26f310fa445e0c3bcfea761a7894c300",
+  "hermes": {
+    "baselineDisposition": {
+      "addedFindings": 0,
+      "authorityReference": "operator-approved-baseline-matching-cautions-119",
+      "baselineRecord": {
+        "argv": [
+          "npm",
+          "run",
+          "test:security"
+        ],
+        "complete": true,
+        "cwd": "/tmp/exec-specs-119-rebase-baseline",
+        "exitStatus": 1,
+        "interruption": null,
+        "kind": "command-capture",
+        "observedAt": "2026-11-30T21:19:13.242Z",
+        "revision": "76e6e2f080b1c3e0e414a9dd66d9d927267d1a3c",
+        "schemaVersion": 1,
+        "stderr": {
+          "content": "...\n----------------------------------------------------------------------\nRan 3 tests in 0.503s\n\nOK\n",
+          "decodedOriginalSha256": "c828986533b8381460bc405bbb16ac866a0a61ae9082c843fd327a6a202aaeb5",
+          "encoding": "utf8",
+          "kind": "lossless-evidence-representation",
+          "labels": {
+            "completeness": "complete",
+            "confidentiality": "restricted",
+            "representation": "lossless-representation"
+          },
+          "provenance": {
+            "command": [
+              "npm",
+              "run",
+              "test:security"
+            ],
+            "environmentScope": "disposable-checkout",
+            "exitStatus": 1,
+            "observedAt": "2026-11-30T21:19:13.242Z",
+            "pagination": "complete",
+            "readbackType": "lossless-representation",
+            "revision": "76e6e2f080b1c3e0e414a9dd66d9d927267d1a3c",
+            "scope": "baseline-security",
+            "source": "command-stderr"
+          },
+          "schemaVersion": 1,
+          "storedArtifactSha256": "c828986533b8381460bc405bbb16ac866a0a61ae9082c843fd327a6a202aaeb5",
+          "wrapperSha256": "6f9546976b479dc689424bd48a858993f65ceb9e92474b6ea3a42d821810c9b4"
+        },
+        "stdout": {
+          "content": "\n> ai-coding-agent-skills@1.0.0 test:security\n> npm run build && python3 -B tests/security_scan_test.py && python3 -B scripts/check-skill-security.py\n\n\n> ai-coding-agent-skills@1.0.0 build\n> node scripts/build-distribution.mjs --out dist\n\nBuilt 7 skills and 3 Claude plugins at /tmp/exec-specs-119-rebase-baseline/dist\n{\n  \"scanner_version\": \"skills-guard-v16\",\n  \"scanner_sha256\": \"de9729f85ebc7821054aba59482787b42bbeaf3903a8bfa34b8354c03e09d7ff\",\n  \"coverage\": \"all UTF-8 package files, including .mjs/.cjs; no ignore exclusions\",\n  \"packages\": [\n    {\n      \"name\": \"autonomous-implementation-review\",\n      \"files_scanned\": 49,\n      \"verdict\": \"caution\",\n      \"allowed\": false,\n      \"reason\": \"Blocked (community source + caution verdict, 29 findings). Use --force to override.\",\n      \"findings\": [\n        {\n          \"pattern_id\": \"unexpected_executable\",\n          \"severity\": \"medium\",\n          \"category\": \"structural\",\n          \"file\": \"scripts/run-implementer.mjs\",\n          \"line\": 0,\n          \"match\": \"executable bit set\",\n          \"description\": \"file has executable permission but is not a recognized script type\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/review-inputs.mjs\",\n          \"line\": 37,\n          \"match\": \"const token = /[\\\\x20\\\\t\\\\r\\\\n]*(\\\"(?:[^\\\"\\\\\\\\\\\\x00-\\\\x1f]|\\\\\\\\(?:[\\\"\\\\\\\\/bfnrt]|u[0-9a-fA-F]{4}))*\\\"|[{}\\\\[\\\\]:,]|true|false|null|-?(?...\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/review-inputs.mjs\",\n          \"line\": 81,\n          \"match\": \"path.normalize(name) === name && !/[\\\\x00-\\\\x1f\\\\x7f]/.test(name);\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"unicode_escape_chain\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/review-inputs.mjs\",\n          \"line\": 93,\n          \"match\": \"need(!/[\\\\u0000-\\\\u0008\\\\u000b\\\\u000c\\\\u000e-\\\\u001f\\\\u007f]/.test(source) &&\",\n          \"description\": \"chain of unicode escapes (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/review-inputs.mjs\",\n          \"line\": 705,\n          \"match\": \"const contracts = tree(workspace, parent, [\\\"AGENTS.md\\\", \\\"CLAUDE.md\\\"]);\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/review-inputs.mjs\",\n          \"line\": 706,\n          \"match\": \"const name = contracts.has(\\\"AGENTS.md\\\") ? \\\"AGENTS.md\\\" : \\\"CLAUDE.md\\\";\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"python_subprocess\",\n          \"severity\": \"medium\",\n          \"category\": \"execution\",\n          \"file\": \"scripts/bounded-worker.py\",\n          \"line\": 69,\n          \"match\": \"worker = subprocess.Popen(spec[\\\"argv\\\"], cwd=spec[\\\"cwd\\\"], env=spec[\\\"env\\\"],\",\n          \"description\": \"Python subprocess execution\"\n        },\n        {\n          \"pattern_id\": \"proc_access\",\n          \"severity\": \"high\",\n          \"category\": \"traversal\",\n          \"file\": \"scripts/bounded-worker.py\",\n          \"line\": 31,\n          \"match\": \"with open(f\\\"/proc/self/task/{os.getpid()}/children\\\", encoding=\\\"ascii\\\") as children:\",\n          \"description\": \"references /proc filesystem (process introspection)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/role-config.mjs\",\n          \"line\": 18,\n          \"match\": \"path.normalize(value) === value && !/[\\\\x00-\\\\x1f\\\\x7f]/.test(value) && value !== \\\"/\\\";\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"proc_access\",\n          \"severity\": \"high\",\n          \"category\": \"traversal\",\n          \"file\": \"scripts/implementer-supervisor.mjs\",\n          \"line\": 15,\n          \"match\": \"readFile(\\\"/proc/sys/kernel/random/boot_id\\\", \\\"utf8\\\"), stat(\\\"/proc/self/ns/pid\\\", { bigint: true }),\",\n          \"description\": \"references /proc filesystem (process introspection)\"\n        },\n        {\n          \"pattern_id\": \"proc_access\",\n          \"severity\": \"high\",\n          \"category\": \"traversal\",\n          \"file\": \"scripts/implementer-supervisor.py\",\n          \"line\": 31,\n          \"match\": \"\\\"namespace\\\": str(os.stat(\\\"/proc/self/ns/pid\\\").st_ino)}\",\n          \"description\": \"references /proc filesystem (process introspection)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/harness-result.mjs\",\n          \"line\": 34,\n          \"match\": \"!/[\\\\x00-\\\\x1f\\\\x7f]/.test(file) && realpathSync(file) === file &&\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/harness-result.mjs\",\n          \"line\": 105,\n          \"match\": \"binding.executable.startsWith(\\\"/\\\") && !/[\\\\x00-\\\\x1f\\\\x7f]/.test(binding.executable) &&\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"python_os_environ\",\n          \"severity\": \"high\",\n          \"category\": \"exfiltration\",\n          \"file\": \"scripts/review-direct-supervisor.py\",\n          \"line\": 291,\n          \"match\": \"os.execve(sys.argv[2], sys.argv[2:], os.environ)\",\n          \"description\": \"accesses os.environ outside comments/docstrings (potential env dump)\"\n        },\n        {\n          \"pattern_id\": \"python_subprocess\",\n          \"severity\": \"medium\",\n          \"category\": \"execution\",\n          \"file\": \"scripts/review-direct-supervisor.py\",\n          \"line\": 107,\n          \"match\": \"return subprocess.Popen(spec[\\\"argv\\\"], cwd=spec[\\\"cwd\\\"], env=spec[\\\"env\\\"],\",\n          \"description\": \"Python subprocess execution\"\n        },\n        {\n          \"pattern_id\": \"js_char_code\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/worker-handoff.mjs\",\n          \"line\": 29,\n          \"match\": \"const code = value.charCodeAt(i);\",\n          \"description\": \"JavaScript character code construction (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"dump_all_env\",\n          \"severity\": \"high\",\n          \"category\": \"exfiltration\",\n          \"file\": \"scripts/implementer-bindings.mjs\",\n          \"line\": 32,\n          \"match\": \"!/^(?:\\\\.env|auth\\\\.|credentials?\\\\.|secrets?\\\\.)/i.test(path.basename(name))), \\\"Invalid or unsafe role package inventory\\\");\",\n          \"description\": \"dumps all environment variables\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/implementer-bindings.mjs\",\n          \"line\": 103,\n          \"match\": \"const contracts = tree(workspace, policyRevision, [\\\"AGENTS.md\\\", \\\"CLAUDE.md\\\"]);\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/implementer-bindings.mjs\",\n          \"line\": 104,\n          \"match\": \"const entry = contracts.get(\\\"AGENTS.md\\\") ?? contracts.get(\\\"CLAUDE.md\\\");\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/low-touch-policy.mjs\",\n          \"line\": 7,\n          \"match\": \"const label = (value) => typeof value === \\\"string\\\" && /^[\\\\x21-\\\\x7e][\\\\x20-\\\\x7e]{0,255}$/.test(value);\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"unicode_escape_chain\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/planning-inventory.mjs\",\n          \"line\": 8,\n          \"match\": \"part && part !== \\\".\\\" && part !== \\\"..\\\" && !/[\\\\\\\\:\\\\u0000-\\\\u001f\\\\u007f]/.test(part));\",\n          \"description\": \"chain of unicode escapes (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"node_process_env\",\n          \"severity\": \"high\",\n          \"category\": \"exfiltration\",\n          \"file\": \"scripts/agent-setup.mjs\",\n          \"line\": 36,\n          \"match\": \"...selectors.map((name) => process.env[name]).filter(absolute)];\",\n          \"description\": \"accesses process.env (Node.js environment)\"\n        },\n        {\n          \"pattern_id\": \"proc_access\",\n          \"severity\": \"high\",\n          \"category\": \"traversal\",\n          \"file\": \"scripts/agent-setup.mjs\",\n          \"line\": 171,\n          \"match\": \"const file = process.platform === \\\"linux\\\" ? path.join(\\\"/proc/self/fd\\\", String(fd), output.name) : output.path;\",\n          \"description\": \"references /proc filesystem (process introspection)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/implementer-sandbox.mjs\",\n          \"line\": 81,\n          \"match\": \"for (const name of [\\\"config.toml\\\", \\\"rules\\\", \\\"AGENTS.md\\\"]) {\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"other_agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/implementer-sandbox.mjs\",\n          \"line\": 73,\n          \"match\": \"const forbidden = [\\\".codex/config.toml\\\", \\\".codex/rules\\\", \\\".codex/agents\\\", \\\".mcp.json\\\"];\",\n          \"description\": \"references other agent configuration files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/agent-configuration.mjs\",\n          \"line\": 129,\n          \"match\": \"const token = /[\\\\x20\\\\t\\\\r\\\\n]*(\\\"(?:[^\\\"\\\\\\\\\\\\x00-\\\\x1f]|\\\\\\\\(?:[\\\"\\\\\\\\/bfnrt]|u[0-9a-fA-F]{4}))*\\\"|[{}\\\\[\\\\]:,]|true|false|null|-?(?...\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"node_process_env\",\n          \"severity\": \"high\",\n          \"category\": \"exfiltration\",\n          \"file\": \"scripts/review-runtime.mjs\",\n          \"line\": 98,\n          \"match\": \"need(!auth || process.env[auth]?.trim(), `${config.client} requires ${auth ?? \\\"its configured environment credential\\\"...\",\n          \"description\": \"accesses process.env (Node.js environment)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/review-runtime.mjs\",\n          \"line\": 55,\n          \"match\": \"grok: [\\\".grok\\\", \\\"AGENTS.md\\\"],\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/review-runtime.mjs\",\n          \"line\": 56,\n          \"match\": \"opencode: [\\\".opencode\\\", \\\"opencode.json\\\", \\\"opencode.jsonc\\\", \\\".agents\\\", \\\"AGENTS.md\\\"],\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        }\n      ]\n    },\n    {\n      \"name\": \"capability-wireframes\",\n      \"files_scanned\": 2,\n      \"verdict\": \"safe\",\n      \"allowed\": true,\n      \"reason\": \"Allowed (community source, safe verdict)\",\n      \"findings\": []\n    },\n    {\n      \"name\": \"git-commit-message\",\n      \"files_scanned\": 2,\n      \"verdict\": \"safe\",\n      \"allowed\": true,\n      \"reason\": \"Allowed (community source, safe verdict)\",\n      \"findings\": []\n    },\n    {\n      \"name\": \"openspec-delivery\",\n      \"files_scanned\": 49,\n      \"verdict\": \"caution\",\n      \"allowed\": false,\n      \"reason\": \"Blocked (community source + caution verdict, 20 findings). Use --force to override.\",\n      \"findings\": [\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"references/delivery-policy.md\",\n          \"line\": 55,\n          \"match\": \"Read every applicable integrated `AGENTS.md` and `CLAUDE.md`, plus explicit\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"references/delivery-policy.md\",\n          \"line\": 66,\n          \"match\": \"index, not arbitrary prose mentions. Any AGENTS.md/CLAUDE.md at any path is a\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"references/delivery-policy.md\",\n          \"line\": 261,\n          \"match\": \"it from the frozen plan's verified integrated parent, using root `AGENTS.md`\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"references/delivery-policy.md\",\n          \"line\": 262,\n          \"match\": \"or root `CLAUDE.md` when `AGENTS.md` is absent. A change's own marker edit\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"references/operator-workflow.md\",\n          \"line\": 6,\n          \"match\": \"`AGENTS.md` takes precedence over `CLAUDE.md`. Working files, a marker introduced\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/role-config.mjs\",\n          \"line\": 18,\n          \"match\": \"path.normalize(value) === value && !/[\\\\x00-\\\\x1f\\\\x7f]/.test(value) && value !== \\\"/\\\";\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/harness-result.mjs\",\n          \"line\": 34,\n          \"match\": \"!/[\\\\x00-\\\\x1f\\\\x7f]/.test(file) && realpathSync(file) === file &&\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/harness-result.mjs\",\n          \"line\": 105,\n          \"match\": \"binding.executable.startsWith(\\\"/\\\") && !/[\\\\x00-\\\\x1f\\\\x7f]/.test(binding.executable) &&\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/delivery-policy.mjs\",\n          \"line\": 14,\n          \"match\": \"const nativeContract = (name) => [\\\"AGENTS.md\\\", \\\"CLAUDE.md\\\"].includes(name.split(\\\"/\\\").at(-1));\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"js_char_code\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/change-workspace.mjs\",\n          \"line\": 15,\n          \"match\": \"const code = value.charCodeAt(index);\",\n          \"description\": \"JavaScript character code construction (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"unicode_escape_chain\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/protected-finish.mjs\",\n          \"line\": 842,\n          \"match\": \"(client === \\\"codex\\\" ? !path.isAbsolute(profile) || path.normalize(profile) !== profile || /[\\\\u0000-\\\\u001f\\\\u007f]/.tes...\",\n          \"description\": \"chain of unicode escapes (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/low-touch-policy.mjs\",\n          \"line\": 7,\n          \"match\": \"const label = (value) => typeof value === \\\"string\\\" && /^[\\\\x21-\\\\x7e][\\\\x20-\\\\x7e]{0,255}$/.test(value);\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/change-guard.mjs\",\n          \"line\": 918,\n          \"match\": \"if (![\\\"AGENTS.md\\\", \\\"CLAUDE.md\\\"].includes(file.split(\\\"/\\\").at(-1))) continue;\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"scripts/change-guard.mjs\",\n          \"line\": 924,\n          \"match\": \"if (file === \\\"AGENTS.md\\\" || (file === \\\"CLAUDE.md\\\" && !contractInputs[\\\"AGENTS.md\\\"])) {\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"unicode_escape_chain\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/planning-inventory.mjs\",\n          \"line\": 8,\n          \"match\": \"part && part !== \\\".\\\" && part !== \\\"..\\\" && !/[\\\\\\\\:\\\\u0000-\\\\u001f\\\\u007f]/.test(part));\",\n          \"description\": \"chain of unicode escapes (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"node_process_env\",\n          \"severity\": \"high\",\n          \"category\": \"exfiltration\",\n          \"file\": \"scripts/agent-setup.mjs\",\n          \"line\": 36,\n          \"match\": \"...selectors.map((name) => process.env[name]).filter(absolute)];\",\n          \"description\": \"accesses process.env (Node.js environment)\"\n        },\n        {\n          \"pattern_id\": \"proc_access\",\n          \"severity\": \"high\",\n          \"category\": \"traversal\",\n          \"file\": \"scripts/agent-setup.mjs\",\n          \"line\": 171,\n          \"match\": \"const file = process.platform === \\\"linux\\\" ? path.join(\\\"/proc/self/fd\\\", String(fd), output.name) : output.path;\",\n          \"description\": \"references /proc filesystem (process introspection)\"\n        },\n        {\n          \"pattern_id\": \"unicode_escape_chain\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/operator-status.mjs\",\n          \"line\": 95,\n          \"match\": \"return String(value ?? \\\"pending\\\").replaceAll(/[\\\\u0000-\\\\u001f\\\\u007f]/g, \\\" \\\");\",\n          \"description\": \"chain of unicode escapes (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/agent-configuration.mjs\",\n          \"line\": 129,\n          \"match\": \"const token = /[\\\\x20\\\\t\\\\r\\\\n]*(\\\"(?:[^\\\"\\\\\\\\\\\\x00-\\\\x1f]|\\\\\\\\(?:[\\\"\\\\\\\\/bfnrt]|u[0-9a-fA-F]{4}))*\\\"|[{}\\\\[\\\\]:,]|true|false|null|-?(?...\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        },\n        {\n          \"pattern_id\": \"hex_encoded_string\",\n          \"severity\": \"medium\",\n          \"category\": \"obfuscation\",\n          \"file\": \"scripts/evidence-retention.mjs\",\n          \"line\": 27,\n          \"match\": \"requireThat(typeof file === \\\"string\\\" && path.isAbsolute(file) && path.normalize(file) === file && !/[\\\\x00-\\\\x1f\\\\x7f]/....\",\n          \"description\": \"hex-encoded string (possible obfuscation)\"\n        }\n      ]\n    },\n    {\n      \"name\": \"openspec-next\",\n      \"files_scanned\": 3,\n      \"verdict\": \"safe\",\n      \"allowed\": true,\n      \"reason\": \"Allowed (community source, safe verdict)\",\n      \"findings\": [\n        {\n          \"pattern_id\": \"path_traversal\",\n          \"severity\": \"medium\",\n          \"category\": \"traversal\",\n          \"file\": \"scripts/next.mjs\",\n          \"line\": 9,\n          \"match\": \"const companion = fileURLToPath(new URL(\\\"../../openspec-delivery/scripts/delivery-cli.mjs\\\", import.meta.url));\",\n          \"description\": \"relative path traversal (2+ levels up)\"\n        }\n      ]\n    },\n    {\n      \"name\": \"release-train-supervisor\",\n      \"files_scanned\": 7,\n      \"verdict\": \"safe\",\n      \"allowed\": true,\n      \"reason\": \"Allowed (community source, safe verdict)\",\n      \"findings\": []\n    },\n    {\n      \"name\": \"wiki-delivery-sync\",\n      \"files_scanned\": 12,\n      \"verdict\": \"safe\",\n      \"allowed\": true,\n      \"reason\": \"Allowed (community source, safe verdict)\",\n      \"findings\": [\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"SKILL.md\",\n          \"line\": 17,\n          \"match\": \"| `AGENTS.md` | [Portable vault instructions](templates/vault-agents.md) |\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        },\n        {\n          \"pattern_id\": \"agent_config_ref\",\n          \"severity\": \"low\",\n          \"category\": \"persistence\",\n          \"file\": \"SKILL.md\",\n          \"line\": 30,\n          \"match\": \"For a new vault, give each simple page a title and links to its intended targets. Start the log and shipped history e...\",\n          \"description\": \"references agent config files (informational; only modification intent is scored)\"\n        }\n      ]\n    }\n  ],\n  \"ok\": false\n}\n",
+          "decodedOriginalSha256": "e7620214362656ad3cab4015ce2d6b6c10fe88528c75c797c348c503a8f5ba83",
+          "encoding": "utf8",
+          "kind": "lossless-evidence-representation",
+          "labels": {
+            "completeness": "complete",
+            "confidentiality": "restricted",
+            "representation": "lossless-representation"
+          },
+          "provenance": {
+            "command": [
+              "npm",
+              "run",
+              "test:security"
+            ],
+            "environmentScope": "disposable-checkout",
+            "exitStatus": 1,
+            "observedAt": "2026-11-30T21:19:13.242Z",
+            "pagination": "complete",
+            "readbackType": "lossless-representation",
+            "revision": "76e6e2f080b1c3e0e414a9dd66d9d927267d1a3c",
+            "scope": "baseline-security",
+            "source": "command-stdout"
+          },
+          "schemaVersion": 1,
+          "storedArtifactSha256": "e7620214362656ad3cab4015ce2d6b6c10fe88528c75c797c348c503a8f5ba83",
+          "wrapperSha256": "8376ae936182f3904e175ac1d190daa192b42fe95f0c19db2f89805e902095e5"
+        }
+      },
+      "baselineReportSha256": "41e87b736efcf7fd273258ce32176a137f82d4f0028928fb4e115cfb2ee78811",
+      "baselineSha": "76e6e2f080b1c3e0e414a9dd66d9d927267d1a3c",
+      "candidateReportSha256": "6fe363e770f491fdf0874c637c31e0369f97762ed30380e0e3121217afa5a666",
+      "negativeControlsPassed": 3,
+      "scannerSha256": "de9729f85ebc7821054aba59482787b42bbeaf3903a8bfa34b8354c03e09d7ff",
+      "verified": true
+    },
+    "command": "npm run test:security",
+    "commit": "c63ca04c6500e260d32c5aea77561007052b1ec1",
+    "exitCode": 1
+  },
+  "integrated": "c63ca04c6500e260d32c5aea77561007052b1ec1",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/124",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/119",
+  "mode": "goal-first",
+  "plan": "2110770b24019d3580cd9bf18441d2a2d2a051ac",
+  "planDigest": "f907501ed659d2c9173f3dcb21909d48e764e6a809c0059e92723f8af9cb8b91",
+  "review": {
+    "change": "executable-specs-and-tdd-skills-01m8k0ta87hctr8bk7ehxv6byg",
+    "findings": [],
+    "gates": [
+      {
+        "argv": [
+          "openspec",
+          "validate",
+          "--all",
+          "--strict"
+        ],
+        "command": "openspec validate --all --strict",
+        "commit": "47d336dd946cf215870b2b3678098d6610ea4d86",
+        "evidence": "sha256:26ab4548e69d1f673a774f95ef7ce7f3d46d320a5a1476f74a0548264da2a306",
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "run",
+          "validate:openspec",
+          "--",
+          "--require-issue"
+        ],
+        "command": "npm run validate:openspec -- --require-issue",
+        "commit": "47d336dd946cf215870b2b3678098d6610ea4d86",
+        "evidence": "sha256:26ab4548e69d1f673a774f95ef7ce7f3d46d320a5a1476f74a0548264da2a306",
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "test"
+        ],
+        "command": "npm test",
+        "commit": "47d336dd946cf215870b2b3678098d6610ea4d86",
+        "evidence": "sha256:26ab4548e69d1f673a774f95ef7ce7f3d46d320a5a1476f74a0548264da2a306",
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "command": "npm run build",
+        "commit": "47d336dd946cf215870b2b3678098d6610ea4d86",
+        "evidence": "sha256:26ab4548e69d1f673a774f95ef7ce7f3d46d320a5a1476f74a0548264da2a306",
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "run",
+          "test:security"
+        ],
+        "command": "npm run test:security",
+        "commit": "47d336dd946cf215870b2b3678098d6610ea4d86",
+        "evidence": "sha256:26ab4548e69d1f673a774f95ef7ce7f3d46d320a5a1476f74a0548264da2a306",
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "command": "git diff --check",
+        "commit": "47d336dd946cf215870b2b3678098d6610ea4d86",
+        "evidence": "sha256:26ab4548e69d1f673a774f95ef7ce7f3d46d320a5a1476f74a0548264da2a306",
+        "exitCode": 0
+      }
+    ],
+    "head": "47d336dd946cf215870b2b3678098d6610ea4d86",
+    "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/119",
+    "planDigest": "f907501ed659d2c9173f3dcb21909d48e764e6a809c0059e92723f8af9cb8b91",
+    "reference": "4f6154f3943bc22be34e0167a593f7bf7e26580e4077bf08c3c72b01a02e4d6f",
+    "reviewer": "c373944c-929a-4536-a974-7d2d02ed7bdd",
+    "schemaVersion": 1,
+    "verdict": "pass"
+  },
+  "reviewProof": {
+    "coverage": "receipt-only",
+    "proofLevel": "receipt-only",
+    "reference": "4f6154f3943bc22be34e0167a593f7bf7e26580e4077bf08c3c72b01a02e4d6f",
+    "reviewedHead": "47d336dd946cf215870b2b3678098d6610ea4d86",
+    "reviewedPlan": "2110770b24019d3580cd9bf18441d2a2d2a051ac",
+    "reviewedPlanDigest": "0b3d7559e7597fdbdf0ef958416350bc9126b8db063b7bc8cbe0fd9d54400e98",
+    "session": "c373944c-929a-4536-a974-7d2d02ed7bdd",
+    "statusSha256": "7f69c8ab329a4cb8599956ae006e261265780856bcebaf9f0155c690a1150c20",
+    "zeroWaiver": true
+  },
+  "schemaVersion": 2,
+  "taskCompletion": {
+    "acceptanceChild": "0d7d7c9c26f310fa445e0c3bcfea761a7894c300",
+    "reviewedParent": "47d336dd946cf215870b2b3678098d6610ea4d86",
+    "taskIds": [
+      "1.1"
+    ]
+  },
+  "verified": "c63ca04c6500e260d32c5aea77561007052b1ec1"
+}
