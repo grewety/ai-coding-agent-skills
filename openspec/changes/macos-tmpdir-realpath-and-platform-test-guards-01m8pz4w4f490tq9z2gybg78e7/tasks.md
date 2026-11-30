@@ -7,7 +7,7 @@ change: macos-tmpdir-realpath-and-platform-test-guards-01m8pz4w4f490tq9z2gybg78e
 
 ## 1. Portable fixtures, macOS supervisor and Linux verification
 
-- [ ] 1.1 Use focused red-green regressions to make the scoped fixtures work under aliased temporary roots and verify early worker refusal on simulated `darwin` and `win32` with no partial state. Gate only Linux-dependent cases and preserve the native rejection checks. Correct macOS no-fork original-child supervision with deterministic controls while retaining fail-closed containment, synchronize affected package versions, and produce a committed native witness after Linux `npm test`, `npm run build` and strict OpenSpec and metadata validation pass.
+- [x] 1.1 Use focused red-green regressions to make the scoped fixtures work under aliased temporary roots and verify early worker refusal on simulated `darwin` and `win32` with no partial state. Gate only Linux-dependent cases and preserve the native rejection checks. Correct macOS no-fork original-child supervision with deterministic controls while retaining fail-closed containment, synchronize affected package versions, and produce a committed native witness after Linux `npm test`, `npm run build` and strict OpenSpec and metadata validation pass.
 
 ## 2. Native witness and qualification record
 
