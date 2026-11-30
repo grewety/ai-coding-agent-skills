@@ -1,0 +1,207 @@
+{
+  "schemaVersion": 1,
+  "change": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/110",
+  "mode": "goal-first",
+  "base": "eda0a643184713d4897631d752f535620e9e40b1",
+  "head": "fe42926d4368975b40be1fabc132b4f49f05d650",
+  "plan": "24a9c29a95ed6e058e18e69e68ce8535dacaf6a9",
+  "planDigest": "03e0a347120643ac979039445af7a389a915a077e3b7c4302b061fd75bbaef81",
+  "integrated": "8f6e2ff20c176450f98a9e89b68907c949dc39ed",
+  "verified": "8f6e2ff20c176450f98a9e89b68907c949dc39ed",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/112",
+  "review": {
+    "head": "450ef125bfec5b12893f53cec9f9d6da0e2f1a51",
+    "acceptanceChild": "d59839a2a3f1778f4176990e2b2df5d2ad6f212d",
+    "verdict": "pass",
+    "findings": [],
+    "coverage": "receipt-only",
+    "coverageLimitations": [],
+    "packets": 10,
+    "report": {
+      "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/candidate-review-01/output/report.md",
+      "sha256": "efd6d955d6e685f3cdd05efcf9be9afe83a743810618d91702ab9ec3549981b5"
+    },
+    "statusSha256": "72c0a81d60a9473eff01ddb7599b22ac202ec31894c6c0030a58066b4e78a2fe"
+  },
+  "prFixReview": {
+    "reviews": [
+      {
+        "base": "d59839a2a3f1778f4176990e2b2df5d2ad6f212d",
+        "head": "ae0cbd2dd2140149872e8ea5cdc987bb13e217b8",
+        "verdict": "pass",
+        "findings": [],
+        "coverage": "receipt-only",
+        "coverageLimitations": [],
+        "packets": 1,
+        "report": {
+          "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/pr111-fix-review/output/report.md",
+          "sha256": "3442b5130f8996ec38651df2c493450c9c67af1eee7a3cb1dbcc909141034fe4"
+        },
+        "statusSha256": "f9ffed70ac98121578f6121b88923d75b62bfc7a780788a05019ce67764a5754",
+        "gates": [
+          {
+            "command": "npm test",
+            "commit": "ae0cbd2dd2140149872e8ea5cdc987bb13e217b8",
+            "exitCode": 0,
+            "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/pr111-fix-npm-test.log",
+            "sha256": "6231af82a92e0d28d322c65485a8f29ec796dd38251c733a366a9e0755223169"
+          },
+          {
+            "command": "npm run build",
+            "commit": "ae0cbd2dd2140149872e8ea5cdc987bb13e217b8",
+            "exitCode": 0,
+            "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/pr111-fix-build.log",
+            "sha256": "668d8eae8f9849590dfe1883bfaf0c8bcb9ec1163a0103497ee205d7e1af706c"
+          },
+          {
+            "command": "openspec validate --all --strict",
+            "commit": "ae0cbd2dd2140149872e8ea5cdc987bb13e217b8",
+            "exitCode": 0,
+            "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/pr111-fix-openspec.log",
+            "sha256": "69f29acdb7e52cbf24e8964282cdac9b5e1ba6be6a710ec7425a09aab3d869ac"
+          },
+          {
+            "command": "npm run validate:openspec -- --require-issue",
+            "commit": "ae0cbd2dd2140149872e8ea5cdc987bb13e217b8",
+            "exitCode": 0,
+            "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/pr111-fix-metadata.log",
+            "sha256": "6c303bd0beff7fe59bedefe9fcea86b7d06795c3e853e6df05f35357f6a076b0"
+          }
+        ],
+        "hermes": {
+          "exitCode": 1,
+          "evidence": {
+            "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/pr111-fix-security.log",
+            "sha256": "5b63743d19a97176c984b4d8029e74dd2a849e2ada5a0d770d54028dfc5213e2"
+          },
+          "comparison": {
+            "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/pr111-fix-security-comparison.json",
+            "sha256": "3b117cb7d5bec209bc3d04e161d787a08fe5bfb86b20d3126dfcb9d8ec638684"
+          },
+          "negativeControlsPassed": 3,
+          "baseline": "eda0a643184713d4897631d752f535620e9e40b1",
+          "addedFindings": 0
+        }
+      },
+      {
+        "base": "fb9bd31e7831845cbaad498527074bc33cc59801",
+        "head": "fe42926d4368975b40be1fabc132b4f49f05d650",
+        "verdict": "pass",
+        "findings": [],
+        "coverage": "receipt-only",
+        "coverageLimitations": [],
+        "packets": 1,
+        "report": {
+          "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/s4-fix-review-01/output/report.md",
+          "sha256": "51721bbb29a1b187645d175c60acf4f31a09473740348c53b9102e1de44b5cfa"
+        },
+        "statusSha256": "fdc3a956f055c45644b007c84b7fc79f0bb303e4f9604e682148b7e9f6f06f43",
+        "gates": [
+          {
+            "command": "npm test",
+            "commit": "fe42926d4368975b40be1fabc132b4f49f05d650",
+            "exitCode": 0,
+            "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/s4-fix-npm-test.log",
+            "sha256": "7af49b4832d1b8ff9fbd0e420d1f185797ec3dffa7a6304b5586709c1ee46315"
+          },
+          {
+            "command": "npm run build",
+            "commit": "fe42926d4368975b40be1fabc132b4f49f05d650",
+            "exitCode": 0,
+            "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/s4-fix-build.log",
+            "sha256": "18158bb7ac2468fb6a2058b3606007eb8a43cb11c7339b366e1fc3ecbbe6d514"
+          },
+          {
+            "command": "openspec validate --all --strict",
+            "commit": "fe42926d4368975b40be1fabc132b4f49f05d650",
+            "exitCode": 0,
+            "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/s4-fix-openspec.log",
+            "sha256": "69f29acdb7e52cbf24e8964282cdac9b5e1ba6be6a710ec7425a09aab3d869ac"
+          },
+          {
+            "command": "npm run validate:openspec -- --require-issue",
+            "commit": "fe42926d4368975b40be1fabc132b4f49f05d650",
+            "exitCode": 0,
+            "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/s4-fix-metadata.log",
+            "sha256": "6c303bd0beff7fe59bedefe9fcea86b7d06795c3e853e6df05f35357f6a076b0"
+          }
+        ],
+        "hermes": {
+          "exitCode": 1,
+          "evidence": {
+            "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/s4-fix-security.log",
+            "sha256": "a43dea58e8950a25fbb658584106949649bbe56837891b4f42b10c68e5ae7810"
+          },
+          "comparison": {
+            "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/s4-fix-security-comparison.json",
+            "sha256": "912cd4c4a2ccc8e261bfb4379419c04e4d5673da8886d7732d0650dd7699dc57"
+          },
+          "negativeControlsPassed": 3,
+          "baseline": "eda0a643184713d4897631d752f535620e9e40b1",
+          "addedFindings": 0
+        }
+      }
+    ],
+    "head": "fe42926d4368975b40be1fabc132b4f49f05d650"
+  },
+  "gates": [
+    {
+      "command": "npm test",
+      "commit": "8f6e2ff20c176450f98a9e89b68907c949dc39ed",
+      "exitCode": 0,
+      "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/integrated-v2-npm-test.log",
+      "sha256": "2fb7d9f744c5e9ee6da2fe7c4a8c741b10ea8cb1e032bd6164e7a65ad28a7023"
+    },
+    {
+      "command": "npm run build",
+      "commit": "8f6e2ff20c176450f98a9e89b68907c949dc39ed",
+      "exitCode": 0,
+      "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/integrated-v2-build.log",
+      "sha256": "44ffbe9c29016434c17c750db9480161d5b28047e2b1e27b9a2b40ae5551815e"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "commit": "8f6e2ff20c176450f98a9e89b68907c949dc39ed",
+      "exitCode": 0,
+      "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/integrated-v2-openspec.log",
+      "sha256": "69f29acdb7e52cbf24e8964282cdac9b5e1ba6be6a710ec7425a09aab3d869ac"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "commit": "8f6e2ff20c176450f98a9e89b68907c949dc39ed",
+      "exitCode": 0,
+      "evidence": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/integrated-v2-metadata.log",
+      "sha256": "6c303bd0beff7fe59bedefe9fcea86b7d06795c3e853e6df05f35357f6a076b0"
+    }
+  ],
+  "hermes": {
+    "command": "npm run test:security",
+    "commit": "8f6e2ff20c176450f98a9e89b68907c949dc39ed",
+    "exitCode": 1,
+    "evidence": {
+      "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/integrated-v2-security.log",
+      "sha256": "f927fb67001279611ac529ca3f7344417093745b6b2dec7601a4d203cca5cb8a"
+    },
+    "comparison": {
+      "record": "test-suite-in-process-speedup-and-hygiene-01m8ky0ahcn8q6yameqegxt4q2/integrated-v2-security-comparison.json",
+      "sha256": "49a7858a0d395c98362a05bafbfb7546ac4e43465432a68cec708b4be6a68070"
+    },
+    "negativeControlsPassed": 3,
+    "baseline": "eda0a643184713d4897631d752f535620e9e40b1",
+    "findingComparison": "zero added by package, pattern, severity, category, file, match and multiplicity; line-only shifts excluded",
+    "disposition": "Operator accepted baseline cautions; scanner did not return safe verdict for every package."
+  },
+  "mergedAt": "2026-11-30T14:33:11Z",
+  "bootstrapDisposition": "Operator authorized direct bootstrap closure and retained candidate review under operator-decision/2026-11-30T13:14:00Z/issue-110-finish-option-1, PR #111 remediation under operator-decision/2026-11-30T13:37:51Z/issue-110-pr111-disposition-option-1, and PR #111 thread dispositions under operator-decision/2026-11-30T14:04:33Z/issue-110-pr111-followup-disposition-option-1. This schemaVersion 1 receipt does not claim protected receipt guard replay passed. The S4 synthetic promotion test follow-up was separately reviewed and merged under supervisor-autopilot/2026-11-30T14:21:30Z/issue-110-two-step-record-only-closure; optional skipped Deep Review was accepted under supervisor-autopilot/2026-11-30T14:31:45Z/issue-110-accept-skipped-deep-review-on-nonprod-pr.",
+  "pendingAtReceipt": [
+    "Closure gates and independent factual review",
+    "Protected closure merge and archive acceptance",
+    "Issue closure",
+    "GitHub Pages parity and local skill sync"
+  ],
+  "primaryImplementation": {
+    "commit": "fb9bd31e7831845cbaad498527074bc33cc59801",
+    "reference": "https://github.com/grewety/ai-coding-agent-skills/pull/111"
+  }
+}
