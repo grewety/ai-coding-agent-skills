@@ -99,7 +99,9 @@ export function deduplicateAttachments(request, files, common) {
     const covered = ['target/', 'base/', 'plan/'].some((prefix) => files.has(prefix + name) &&
       files.get(context)?.equals(files.get(prefix + name)));
     if (!protectedPaths.has(name) && covered) {
-      common.splice(common.indexOf(context), 1); files.delete(context); removed.push(name);
+      const index = common.indexOf(context);
+      need(index >= 0, "Deduplication target is missing from the common inventory");
+      common.splice(index, 1); files.delete(context); removed.push(name);
     }
   }
   return removed;

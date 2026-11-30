@@ -25,6 +25,11 @@ test("deduplication requires identical reviewed postimage and retains protected 
   assert.deepEqual(common, ["context/different", "context/gate"]);
   assert.equal(files.has("target/same"), true);
   assert.equal(files.has("context/gate"), true);
+  const missing = new Map([["context/same", Buffer.from("a")], ["target/same", Buffer.from("a")]]);
+  const unrelated = ["context/other"];
+  assert.throws(() => deduplicateAttachments({ attachments: { same: "x" }, snapshot: {} }, missing, unrelated), /missing from the common inventory/);
+  assert.deepEqual(unrelated, ["context/other"]);
+  assert.equal(missing.has("context/same"), true);
 });
 
 const beginReceipt = "BEGIN_REVIEW_RECEIPT";
