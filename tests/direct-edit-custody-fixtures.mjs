@@ -16,12 +16,13 @@ test("local direct-edit readiness verifies parent review and both exact gate bun
   const input = { repo: f.workspace, workspace: f.workspace, change, head: acceptanceChild, base: identity.policyRevision,
     plan: identity.plan, target: identity.targetRevision, mode: identity.mode, "expect-plan": identity.planDigest,
     parentGate: parentGate.ref, childGate: childGate.ref,
-    review: { ...review.handover, verifier: path.join(f.root, "fixture-verifier.mjs") }, acceptedTaskIds: ["1.1"] };
-  const verify = async (ref) => { const value = await f.verifyHandover(ref); value.deliveryAccepted = false;
-    value.reviewProof.reviewedPlanDigest = identity.planDigest; return value; };
+    review: { ...review.handover, verifier: path.join(f.root, "fixture-verifier.mjs") }, acceptedTaskIds: ["1.1"],
+    hostConfigurationSha256: f.hostConfiguration.sha256 };
+  const verify = async (ref) => ({ ...await f.verifyHandover(ref), deliveryAccepted: false });
   const ready = await directEditReadiness(input, verify);
   assert.equal(ready.ready, true, JSON.stringify(ready));
   assert.equal((await directEditReadiness({ ...input, parentGate: childGate.ref }, verify)).ready, false);
+  assert.equal((await directEditReadiness({ ...input, hostConfigurationSha256: "f".repeat(64) }, verify)).ready, false);
   assert.equal((await directEditReadiness({ ...input, review: { ...input.review, verifier: path.join(f.workspace, "verifier.mjs") } }, verify)).ready, false);
   assert.equal((await directEditReadiness(input, async (ref) => { const value = await verify(ref); value.reviewProof.zeroWaiver = false; return value; })).ready, false);
   assert.equal((await directEditReadiness(input, async (ref) => { const value = await verify(ref);

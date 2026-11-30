@@ -213,13 +213,16 @@ export async function directEditReadiness(input, verifyHandover) {
       typeof review[key] === 'string' && separate(repo, review[key])), 'Direct-edit review evidence overlaps the implementation');
     const snapshot = candidate(input, false), goal = goalSnapshot(repo, plan, change, base);
     need(goal.digest === input['expect-plan'] && snapshot.tasksComplete, 'Direct-edit candidate identity differs');
+    const frozen = planning(repo, plan, change, snapshot.customPlanning);
     const replay = await verifyHandover(review);
     const proof = replay.reviewProof, parent = proof?.reviewedHead;
     need(replay.phase === 'complete' && replay.deliveryAccepted === false && proof?.zeroWaiver === true &&
-      proof.reviewedPlan === plan && proof.reviewedPlanDigest === goal.digest &&
+      proof.reviewedPlan === plan && proof.reviewedPlanDigest === frozen.digest &&
       replay.result?.identity?.change === change && replay.reviewSnapshot?.target === parent &&
-      replay.reviewSnapshot?.base === plan && replay.reviewSnapshot?.plan === plan &&
+      replay.reviewSnapshot?.base === plan && replay.reviewSnapshot?.plan === plan && replay.reviewSnapshot?.planDigest === frozen.digest &&
+      stableJson(replay.result.identity.inputs) === stableJson(frozen.inputs) &&
       replay.reviewPolicyBinding?.parent === base && replay.reviewPolicyBinding?.target === input.target &&
+      /^[a-f0-9]{64}$/.test(input.hostConfigurationSha256 ?? '') && replay.reviewConfigurationSha256 === input.hostConfigurationSha256 &&
       replay.result?.runtime?.readOnly === true && replay.result.runtime.session !== replay.request?.authority?.authorSession &&
       replay.result.runtime.session !== replay.request?.authority?.orchestrator &&
       replay.result?.findings?.length === 0 && replay.result?.coverageLimitations?.length === 0 &&
