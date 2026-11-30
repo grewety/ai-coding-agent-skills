@@ -36,6 +36,8 @@ export function admitAction(input) {
     if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || !sameFields(qualification, binding, ["runtime", "worktree"])) return { allowed: false, reason: "route-unqualified" };
     const monitor = qualification.monitor;
     if (!monitor || monitor.verified !== true || monitor.returnsToSupervisor !== true || monitor.readback !== true || monitor.retirement !== true || monitor.readyToArm !== true || !text(monitor.reference)) return { allowed: false, reason: "monitor-unqualified" };
+    const native = qualification.nativeApproval;
+    if (!native || native.verified !== true || native.approval !== true || native.denial !== true || native.sameSessionVerified !== true || !text(native.reference)) return { allowed: false, reason: "native-approval-unqualified" };
     if (!journal || journal.verified !== true || !sameFields(journal, binding, launchFields)) return { allowed: false, reason: "request-journal-unverified" };
     if (journal.launchState !== "absent") return { allowed: false, reason: "launch-may-exist" };
     return { allowed: true, mode: "qualified-launch", binding: { ...binding } };
@@ -45,7 +47,7 @@ export function admitAction(input) {
   if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || !sameFields(qualification, binding, identityFields)) return { allowed: false, reason: "route-unqualified" };
   const monitor = qualification.monitor;
   if (!monitor || monitor.verified !== true || monitor.returnsToSupervisor !== true || monitor.readback !== true || monitor.retirement !== true || !text(monitor.reference) || !sameFields(monitor, binding, bindingFields)) return { allowed: false, reason: "monitor-unqualified" };
-  if (action === "approval" && (qualification.nativeApproval?.verified !== true || qualification.nativeApproval.approval !== true || qualification.nativeApproval.denial !== true || qualification.nativeApproval.session !== binding.session || !text(qualification.nativeApproval.reference))) return { allowed: false, reason: "native-approval-unqualified" };
+  if (["send", "retry", "approval"].includes(action) && (qualification.nativeApproval?.verified !== true || qualification.nativeApproval.approval !== true || qualification.nativeApproval.denial !== true || qualification.nativeApproval.session !== binding.session || !text(qualification.nativeApproval.reference))) return { allowed: false, reason: "native-approval-unqualified" };
   if (["send", "retry"].includes(action)) {
     if (!journal || journal.verified !== true || !sameFields(journal, binding, bindingFields)) return { allowed: false, reason: "request-journal-unverified" };
     if (action === "send" && journal.submissionState !== "not-submitted") return { allowed: false, reason: "request-may-exist" };

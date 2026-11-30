@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { resolveOrca, admitAction, commandFor, rediscover, submissionObservation, monitorObservation } from "../skills/delivery-operations/release-train-supervisor/scripts/orca-driver-adapter.mjs";
 
 const binding = { runtime: "r1", worktree: "repo::tree", terminal: "t1", session: "s1", driver: "d1", change: "c1", phase: "execute", request: "q1" };
-const make = action => ({ adapter: "orca", action, binding, current: { ...binding }, authority: { ...binding, action, verified: true }, qualification: { ...binding, adapter: "orca", verified: true, monitor: { ...binding, verified: true, returnsToSupervisor: true, readback: true, retirement: true, readyToArm: true, reference: "monitor" }, nativeApproval: { verified: true, approval: true, denial: true, session: "s1", reference: "native" } }, journal: { ...binding, verified: true, launchState: "absent", submissionState: "not-submitted", operationId: "op1" }, requestText: "continue", agent: "codex" });
+const make = action => ({ adapter: "orca", action, binding, current: { ...binding }, authority: { ...binding, action, verified: true }, qualification: { ...binding, adapter: "orca", verified: true, monitor: { ...binding, verified: true, returnsToSupervisor: true, readback: true, retirement: true, readyToArm: true, reference: "monitor" }, nativeApproval: { verified: true, approval: true, denial: true, sameSessionVerified: true, session: "s1", reference: "native" } }, journal: { ...binding, verified: true, launchState: "absent", submissionState: "not-submitted", operationId: "op1" }, requestText: "continue", agent: "codex" });
 
 test("CLI resolution selects one host-specific executable and rejects the screen reader", () => {
   const seen = []; const lookup = name => { seen.push(name); return `/opt/bin/${name}`; };
@@ -54,6 +54,10 @@ test("monitor and native approval qualification fail closed", () => {
   const input = make("approval");
   assert.equal(admitAction({ ...input, qualification: { ...input.qualification, monitor: null } }).reason, "monitor-unqualified");
   assert.equal(admitAction({ ...input, qualification: { ...input.qualification, nativeApproval: { verified: true, approval: true, denial: false, session: "s1", reference: "x" } } }).reason, "native-approval-unqualified");
+  const send = make("send");
+  assert.equal(admitAction({ ...send, qualification: { ...send.qualification, nativeApproval: null } }).reason, "native-approval-unqualified");
+  const launch = make("launch");
+  assert.equal(admitAction({ ...launch, qualification: { ...launch.qualification, nativeApproval: null } }).reason, "native-approval-unqualified");
   const wait = make("wait"); wait.timeoutMs = 180000;
   assert.deepEqual(commandFor(wait).argv, ["terminal", "wait", "--terminal", "t1", "--for", "tui-idle", "--timeout-ms", "180000", "--json"]);
   const wake = { ...binding, verified: true, route: "orchestration", checkId: "check1" };
