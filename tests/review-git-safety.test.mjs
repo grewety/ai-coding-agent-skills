@@ -1,0 +1,186 @@
+import { fixtureTest as test } from "./test-shards.mjs";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { buildExport, changedEntries, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { directFixture, session } from "./review-direct-fixture.mjs";
+import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
+
+test("repeated review export rejects new replace refs, grafts and alternates", async (t) => {
+  const f = await directFixture(t);
+  const before = await buildExport(f.request);
+  const again = await buildExport(f.request);
+  assert.deepEqual(again.manifest, before.manifest);
+  assert.deepEqual(again.files, before.files);
+  const { base, target } = f.request.snapshot;
+  f.git("update-ref", `refs/replace/${base}`, target);
+  await assert.rejects(buildExport(f.request), /replace/i);
+  f.git("update-ref", "-d", `refs/replace/${base}`);
+  const grafts = path.join(f.workspace, ".git/info/grafts");
+  await writeFile(grafts, `${base}\n`);
+  await assert.rejects(buildExport(f.request), /graft|topology/i);
+  await rm(grafts);
+  const alternates = path.join(f.workspace, ".git/objects/info/alternates");
+  await mkdir(path.dirname(alternates), { recursive: true });
+  await writeFile(alternates, "/synthetic/objects\n");
+  await assert.rejects(buildExport(f.request), /alternate|topology|Git identity/i);
+  await rm(alternates);
+  assert.deepEqual((await buildExport(f.request)).manifest, before.manifest);
+  const config = path.join(f.workspace, ".git/config");
+  const original = await readFile(config, "utf8");
+  await writeFile(config, original + "\n[core]\n  filemode = invalid\n");
+  await assert.rejects(buildExport(f.request));
+  await writeFile(config, original + "\n[user]\n  name = bad\0value\n");
+  assert.deepEqual((await buildExport(f.request)).manifest, before.manifest);
+});
+
+test("cached PR-fix patches recheck nested and repository Git attributes", async (t) => {
+  const f = await directFixture(t);
+  await mkdir(path.join(f.workspace, "nested"));
+  const file = path.join(f.workspace, "nested", "sample.txt");
+  await writeFile(file, "before\n");
+  f.git("add", "nested/sample.txt"); f.git("commit", "-m", "Add nested sample");
+  const base = f.git("rev-parse", "HEAD").trim();
+  await writeFile(file, "after\n");
+  f.git("add", "nested/sample.txt"); f.git("commit", "-m", "Change nested sample");
+  const head = f.git("rev-parse", "HEAD").trim();
+  const original = process.env;
+  try {
+    process.env = { ...f.env, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const first = prFixRange(f.workspace, base, head);
+    assert.deepEqual(prFixRange(f.workspace, base, head), first);
+    const indexFile = path.join(f.workspace, ".git/index");
+    const index = await readFile(indexFile);
+    const broken = Buffer.from(index);
+    broken.writeUInt32BE(0xffffffff, 8);
+    createHash("sha1").update(broken.subarray(0, -20)).digest().copy(broken, broken.length - 20);
+    await writeFile(indexFile, broken);
+    assert.equal(inspectAttributeFree(f.workspace, gitEnvironment(process.env), tree(f.workspace, base), tree(f.workspace, head)), null);
+    assert.deepEqual(prFixRange(f.workspace, base, head), first);
+    await writeFile(indexFile, index);
+    const nested = path.join(f.workspace, "nested", ".gitattributes");
+    await writeFile(nested, "*.txt -diff\n");
+    assert.throws(() => prFixRange(f.workspace, base, head), /patches exceed/);
+    f.git("add", "nested/.gitattributes");
+    await rm(nested);
+    assert.equal(inspectAttributeFree(f.workspace, gitEnvironment(process.env), tree(f.workspace, base), tree(f.workspace, head)), null);
+    assert.deepEqual(prFixRange(f.workspace, base, head), first);
+    f.git("reset", "HEAD", "--", "nested/.gitattributes");
+    const info = path.join(f.workspace, ".git/info/attributes");
+    await writeFile(info, "*.txt -diff\n");
+    assert.throws(() => prFixRange(f.workspace, base, head), /patches exceed/);
+    await rm(info);
+    const globalDir = path.join(process.env.XDG_CONFIG_HOME, "git");
+    await mkdir(globalDir, { recursive: true });
+    const globalAttributes = path.join(globalDir, "attributes");
+    await writeFile(globalAttributes, "*.txt -diff\n");
+    assert.throws(() => prFixRange(f.workspace, base, head), /patches exceed/);
+    await rm(globalAttributes);
+    assert.deepEqual(prFixRange(f.workspace, base, head), first);
+  } finally { process.env = original; }
+});
+
+test("review diff rechecks live nested Git attributes before reusing a patch", async (t) => {
+  const f = await directFixture(t);
+  await mkdir(path.join(f.workspace, "nested"));
+  const file = path.join(f.workspace, "nested", "sample.js");
+  const original = "function sample() {\n" + Array.from({ length: 16 }, (_, i) => `  const item${i} = ${i};\n`).join("") + "  return item15;\n}\n";
+  await writeFile(file, original);
+  f.git("add", "nested/sample.js"); f.git("commit", "-m", "Add sample");
+  const base = f.git("rev-parse", "HEAD").trim();
+  await writeFile(file, original.replace("return item15", "return item14"));
+  f.git("add", "nested/sample.js"); f.git("commit", "-m", "Change sample");
+  const head = f.git("rev-parse", "HEAD").trim();
+  await verifiedGitRoot(f.workspace);
+  const before = tree(f.workspace, base), after = tree(f.workspace, head);
+  const read = () => changedEntries(f.workspace, base, head, before, after).diff;
+  const initial = read();
+  assert.equal(read(), initial);
+  const attrs = path.join(f.workspace, "nested", ".gitattributes");
+  await writeFile(attrs, "*.js diff=python\n");
+  assert.notEqual(read(), initial);
+  f.git("add", "nested/.gitattributes");
+  await rm(attrs);
+  assert.equal(read(), initial);
+  f.git("reset", "HEAD", "--", "nested/.gitattributes");
+  const info = path.join(f.workspace, ".git/info/attributes");
+  await writeFile(info, "*.js diff=python\n");
+  assert.notEqual(read(), initial);
+  await rm(info);
+  assert.equal(read(), initial);
+});
+
+test("Windows Git rechecks changed PATH, SystemRoot and workspace exclusions", { skip: process.platform !== "win32" }, async (t) => {
+  const f = await directFixture(t);
+  const helper = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs", import.meta.url);
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+    import assert from "node:assert/strict";
+    import { copyFileSync } from "node:fs";
+    import path from "node:path";
+    import { git } from ${JSON.stringify(helper.href)};
+
+    const [workspace, gitDirectory, launcher, candidate] = process.argv.slice(1);
+    const searchPath = [workspace, gitDirectory].join(path.delimiter);
+    const systemRoot = process.env.SystemRoot;
+    const readHead = () => assert.equal(git(workspace, "rev-parse", "HEAD").toString().trim(), candidate);
+    process.env.PATH = searchPath;
+    readHead();
+    readHead();
+    assert.throws(() => git(gitDirectory, "--version"), /Git identity/);
+
+    readHead();
+    process.env.SystemRoot = path.join(workspace, "missing-system-root");
+    assert.throws(readHead, /Git identity/);
+    process.env.SystemRoot = systemRoot;
+
+    readHead();
+    process.env.PATH = workspace;
+    assert.throws(readHead, /Git identity/);
+    process.env.PATH = searchPath;
+
+    readHead();
+    copyFileSync(launcher, path.join(workspace, "git.exe"));
+    assert.throws(readHead, /Git identity/);
+  `, f.workspace, f.gitDirs, f.file("bin/claude.exe"), f.request.snapshot.target], {
+    env: f.env, encoding: "utf8", windowsHide: true, timeout: 120000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+
+const clients = { claude: "--print", codex: "exec", grok: "--single", pi: "--no-session",
+  hermes: "--oneshot", opencode: "run", kilo: "run", agy: "--input-format" };
+const reasoning = { claude: ["--effort", "xhigh"], codex: ["-c", 'model_reasoning_effort="high"'], grok: ["--effort", "high"],
+  pi: ["--thinking", "max"], opencode: ["--model", "openai/model#high"], kilo: ["--variant", "high"], agy: ["--effort", "high"] };
+
+test("all native adapters bind the exact configured model and request fresh sessions", () => {
+  for (const [client, flag] of Object.entries(clients)) {
+    const adapter = directAdapter({ client, model: "test-provider/model" }, session, 1);
+    assert.ok(adapter.args.includes(flag));
+    assert.ok(adapter.args.includes("test-provider/model"));
+    assert.ok(adapter.args.every((arg) => !["--resume", "--continue", "--always-approve", "--yolo"].includes(arg)));
+  }
+  for (const [client, [flag, value]] of Object.entries(reasoning)) {
+    const reasoningEffort = ["claude", "pi"].includes(client) ? value : "high";
+    const { args } = directAdapter({ client, model: "openai/model", reasoningEffort }, session, 1);
+    assert.ok(args.some((arg, index) => arg === flag && args[index + 1] === value), client);
+  }
+  assert.throws(() => directAdapter({ client: "kilo", model: "provider/model", reasoningEffort: "invalid variant" }, session, 1), /Unsupported/);
+  assert.throws(() => directAdapter({ client: "hermes", model: "provider/model", reasoningEffort: "high" }, session, 1), /Unsupported.*hermes/);
+  assert.throws(() => installedReviewer({ client: "hermes" }, []), /independently owned gateway/);
+  assert.equal(directReviewHost({ schemaVersion: 3, reviewer: { client: "pi", model: "model" }, maxBudgetUsd: 1 }).timeoutMs, 300000);
+  assert.equal(directReviewHost({ schemaVersion: 3, reviewer: { client: "pi", model: "model", timeoutMs: 600000 }, maxBudgetUsd: 1 }).timeoutMs, 600000);
+  assert.throws(() => directReviewHost({ schemaVersion: 3, reviewer: { client: "pi", model: "model", timeoutMs: 600001 }, maxBudgetUsd: 1 }), /timeoutMs/);
+  for (const client of ["opencode", "kilo"]) {
+    const settings = { client, model: "openrouter/vendor/test-model" };
+    assert.equal(reviewerProvider(settings), "openrouter");
+    assert.equal(reviewerAuthVariable(settings), "OPENROUTER_API_KEY");
+    assert.throws(() => reviewerAuthVariable({ ...settings, model: `${client.toUpperCase()}/test-model` }), /supported environment authentication/);
+    assert.throws(() => reviewerAuthVariable({ ...settings, model: "openrouter/" }), /provider\/model/);
+  }
+});
