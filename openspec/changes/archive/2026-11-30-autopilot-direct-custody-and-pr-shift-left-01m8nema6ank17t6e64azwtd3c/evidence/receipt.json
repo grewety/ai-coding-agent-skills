@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "change": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/114",
+  "mode": "goal-first",
+  "base": "124487308980301d4e6a116baa6301e569386219",
+  "head": "28ea8aa6ca744937d5183dfbcc2ecc4ca9b73ee6",
+  "plan": "5c97a366faa5b6bb972cd64eb3aab2773c6e81bb",
+  "planDigest": "a9247bd78ff08064eef1e1824aae2e2c5ece8a609f0c57169b156f68259896b5",
+  "integrated": "e27bdbb224f494a620661fb43108de2c81b7d541",
+  "verified": "e27bdbb224f494a620661fb43108de2c81b7d541",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/115",
+  "review": {
+    "head": "d44564a30b6b81b5ca2ee1627d1d62237c0e2d4e",
+    "acceptanceChild": "260bc2f33611e5c287dca77b2eaf5735fc9e0b3d",
+    "verdict": "pass",
+    "findings": [],
+    "coverage": "receipt-only",
+    "coverageLimitations": [],
+    "packets": 6,
+    "report": {
+      "record": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/candidate-review-02/output/report.md",
+      "sha256": "eec0d8d6d152746f9b8b421ef075ccb4b82b83fac8fe76a65a149dc2796a2c21"
+    },
+    "statusSha256": "93ed2ba04e8b0e6effa557cbca60eb76b9d4c275ef666669f478821900c821c4"
+  },
+  "prFixReview": {
+    "base": "260bc2f33611e5c287dca77b2eaf5735fc9e0b3d",
+    "head": "28ea8aa6ca744937d5183dfbcc2ecc4ca9b73ee6",
+    "verdict": "pass",
+    "findings": [],
+    "coverage": "receipt-only",
+    "coverageLimitations": [],
+    "packets": 1,
+    "report": {
+      "record": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/pr-fix-review-01/output/report.md",
+      "sha256": "d37a33c02dd0d907fc1fc8c1367165390c7c9c655686cfd03a4c0730c014b3ab"
+    },
+    "statusSha256": "54771c521aadc5c7c9c36bd3fd81dec97da662266ff4fd98883a3dcdc87c3343",
+    "gates": {
+      "record": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/pr-fix-1-full-gates.json",
+      "sha256": "831ac3b25f6bc125a68af2f99660c24ac930e77ef5f9337f4ab0f47f584aff01"
+    },
+    "hermesComparison": {
+      "record": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/pr-fix-1-security-comparison.json",
+      "sha256": "58027676f395eb480498df3bea2650dd0305d6c6a2fb63825dde318a55a26377"
+    }
+  },
+  "gates": [
+    {
+      "command": "npm test",
+      "commit": "e27bdbb224f494a620661fb43108de2c81b7d541",
+      "exitCode": 0,
+      "evidence": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/integrated-npm-test.log",
+      "sha256": "071bf0ce77390051217a3c9ebfd9789167e161c8a12902505c6510e00577f0f9"
+    },
+    {
+      "command": "npm run build",
+      "commit": "e27bdbb224f494a620661fb43108de2c81b7d541",
+      "exitCode": 0,
+      "evidence": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/integrated-build.log",
+      "sha256": "3d8529d31e0528bc1c7d9204d87302c96b73a355e30941b7c8a5404a1cf61e84"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "commit": "e27bdbb224f494a620661fb43108de2c81b7d541",
+      "exitCode": 0,
+      "evidence": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/integrated-openspec.log",
+      "sha256": "b183819d451a853209c53af791538b1287442bbffc3ed5e6fa38547b6ed50971"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "commit": "e27bdbb224f494a620661fb43108de2c81b7d541",
+      "exitCode": 0,
+      "evidence": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/integrated-metadata.log",
+      "sha256": "843d73a0cd9c5d2d3647bedab8c8662af8ae13671cc04a72b1c21d45728d1e2d"
+    }
+  ],
+  "hermes": {
+    "command": "npm run test:security",
+    "commit": "e27bdbb224f494a620661fb43108de2c81b7d541",
+    "exitCode": 1,
+    "evidence": {
+      "record": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/integrated-security.log",
+      "sha256": "ded1908ed67c0771e262f8be098e16a7014912902a978d2e8d15bc223863dd77"
+    },
+    "comparison": {
+      "record": "autopilot-direct-custody-and-pr-shift-left-01m8nema6ank17t6e64azwtd3c/integrated-security-comparison.json",
+      "sha256": "6e8c2a4225549237b3fdc9d05129ae62d8a704f65812feb770cda4d13ee35b06"
+    },
+    "negativeControlsPassed": 3,
+    "baseline": "124487308980301d4e6a116baa6301e569386219",
+    "addedFindings": 0,
+    "disposition": "Scanner returned caution with zero added findings against the approved baseline; it did not return a safe verdict for every package."
+  },
+  "mergedAt": "2026-11-30T18:31:32Z",
+  "bootstrapDisposition": "Operator authorized direct bootstrap finish under operator-decision/2026-11-30T17:52:06Z/issue-114-finish-option-1 and PR remediation and dispositions under operator-decision/2026-11-30T18:15:53Z/pr115-aikido-option-1. This schemaVersion 1 receipt does not claim protected receipt guard replay passed.",
+  "pendingAtReceipt": [
+    "Closure gates and independent factual review",
+    "Protected closure merge and archive acceptance",
+    "Issue closure",
+    "GitHub Pages parity"
+  ]
+}
