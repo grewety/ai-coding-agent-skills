@@ -5,10 +5,9 @@ import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/a
 import { directFixture } from "./review-direct-fixture.mjs";
 import { directReviewHost } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { checkConcurrencyQualification, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
-import { spawnFixtureSync } from "./test-shards.mjs";
+import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { randomUUID } from "node:crypto";
 import { chmod, readFile, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { committedPostimages } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 
@@ -60,7 +59,6 @@ test("packet retry declaration requires exact ordered packet and evidence pins",
     priorStatusSha256: "invalid" } }), /packet retry/i);
 });
 
-const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
 test("incremental concurrency three requires exact separate qualification", () => {
   const request = { reviewProtocol: "incremental-v1" };
   const expect = { configurationSha256: "a".repeat(64), runtime: { client: "fixture" } };
@@ -79,10 +77,8 @@ test("incremental concurrency three requires exact separate qualification", () =
   assert.doesNotThrow(() => checkConcurrencyQualification(request, expect, { packetConcurrency: 2 }));
   assert.doesNotThrow(() => checkConcurrencyQualification({}, expect, config));
 });
-function run(f, ...args) {
-  const result = spawnFixtureSync(process.execPath, [cli, ...args], { env: f.env, encoding: "utf8", timeout: 120000 });
-  if (!result.stdout) return { error: result.stderr };
-  return JSON.parse(result.stdout);
+async function run(f, ...args) {
+  return reviewFixtureCommand(f.env, args);
 }
 
 async function priorAndRetry(t, behavior) {
@@ -94,11 +90,11 @@ async function priorAndRetry(t, behavior) {
   await writeFile(f.file("request.json"), jsonBytes(f.request));
   await writeFile(f.file("expect.json"), jsonBytes(f.expect));
   await writeFile(f.file("admission.json"), jsonBytes(admission));
-  const prep = run(f, "--prepare", ...f.flags, ...f.hostFlags);
+  const prep = (await run(f, "--prepare", ...f.flags, ...f.hostFlags));
   assert.ok(prep.exportSha256, JSON.stringify(prep));
   Object.assign(f.expect, prep);
   await writeFile(f.file("expect.json"), jsonBytes(f.expect));
-  const prior = run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  const prior = (await run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags));
   assert.equal(prior.phase, "receipt-invalid", JSON.stringify(prior));
   const priorRequestPath = f.file("prior-request.json");
   await writeFile(priorRequestPath, jsonBytes(f.request));
@@ -126,7 +122,7 @@ async function priorAndRetry(t, behavior) {
 
 test("packet retry replays clean siblings and rejects a tampered prior status", async (t) => {
   const { f, expect, flags } = await priorAndRetry(t, "retry-framing");
-  const result = run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags);
+  const result = (await run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags));
   assert.equal(result.phase, "complete", JSON.stringify(result));
   const launch = JSON.parse(await readFile(f.file("retry-output/launch.json")));
   assert.deepEqual(launch.launches.map((item) => item.packet), [2]);
@@ -137,10 +133,10 @@ test("packet retry replays clean siblings and rejects a tampered prior status", 
   assert.equal(receipts.packets[0].target, f.request.snapshot.target);
   expect.statusSha256 = result.statusSha256;
   await writeFile(f.file("retry-expect.json"), jsonBytes(expect));
-  assert.equal(run(f, "--verify", ...flags).phase, "complete");
+  assert.equal((await run(f, "--verify", ...flags)).phase, "complete");
   const priorRequest = await readFile(f.file("prior-request.json"));
   await writeFile(f.file("prior-request.json"), "{}\n");
-  assert.match(run(f, "--verify", ...flags).error, /prior request changed/i);
+  assert.match((await run(f, "--verify", ...flags)).error, /prior request changed/i);
   await writeFile(f.file("prior-request.json"), priorRequest);
   const sibling = f.file("output/raw/1.jsonl");
   const original = await readFile(sibling);
@@ -151,7 +147,7 @@ test("packet retry replays clean siblings and rejects a tampered prior status", 
   await chmod(sibling, 0o400);
   await chmod(f.file("output/raw"), 0o500);
   await chmod(f.output, 0o500);
-  assert.ok(run(f, "--verify", ...flags).error, "changed sibling capture must fail replay");
+  assert.ok((await run(f, "--verify", ...flags)).error, "changed sibling capture must fail replay");
   await chmod(f.output, 0o700);
   await chmod(f.file("output/raw"), 0o700);
   await chmod(sibling, 0o600);
@@ -162,12 +158,12 @@ test("packet retry replays clean siblings and rejects a tampered prior status", 
   await writeFile(f.file("output/status.json"), "{}\n");
   await chmod(f.file("output/status.json"), 0o400);
   await chmod(f.output, 0o500);
-  assert.match(run(f, "--verify", ...flags).error, /status changed/i);
+  assert.match((await run(f, "--verify", ...flags)).error, /status changed/i);
 });
 
 test("packet retry rejects a prior binding failure", async (t) => {
   const { f, flags } = await priorAndRetry(t, "retry-binding");
-  assert.match(run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags).error,
+  assert.match((await run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags)).error,
     /reason other than framing/i);
 });
 
@@ -181,11 +177,11 @@ test("local fix verifies parent findings, exact child and offline replay", async
   await writeFile(f.file("request.json"), jsonBytes(f.request));
   await writeFile(f.file("expect.json"), jsonBytes(f.expect));
   await writeFile(f.file("admission.json"), jsonBytes(admission));
-  const prep = run(f, "--prepare", ...f.flags, ...f.hostFlags);
+  const prep = (await run(f, "--prepare", ...f.flags, ...f.hostFlags));
   assert.ok(prep.exportSha256, JSON.stringify(prep));
   Object.assign(f.expect, prep);
   await writeFile(f.file("expect.json"), jsonBytes(f.expect));
-  const parent = run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  const parent = (await run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags));
   assert.equal(parent.phase, "complete", JSON.stringify(parent));
   const parentResult = JSON.parse(await readFile(f.file("output/result.json")));
   assert.equal(parentResult.verdict, "findings");
@@ -237,12 +233,12 @@ test("local fix verifies parent findings, exact child and offline replay", async
   await writeFile(f.file("local-request.json"), jsonBytes(request));
   await writeFile(f.file("local-expect.json"), jsonBytes(expect));
   await writeFile(f.file("admission.json"), jsonBytes(admission));
-  const localPrep = run(f, "--prepare", ...flags, ...f.hostFlags);
+  const localPrep = (await run(f, "--prepare", ...flags, ...f.hostFlags));
   assert.ok(localPrep.exportSha256, JSON.stringify(localPrep));
   Object.assign(expect, localPrep);
   await writeFile(f.file("local-expect.json"), jsonBytes(expect));
   const output = ["--output", f.file("local-output")];
-  const result = run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags, ...output);
+  const result = (await run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags, ...output));
   assert.equal(result.phase, "complete", JSON.stringify(result));
   const localResult = JSON.parse(await readFile(f.file("local-output/result.json")));
   assert.equal(localResult.verdict, "no_findings");
@@ -252,7 +248,7 @@ test("local fix verifies parent findings, exact child and offline replay", async
   assert.equal(receipts.packets[0].localFix.determination, "verified");
   expect.statusSha256 = result.statusSha256;
   await writeFile(f.file("local-expect.json"), jsonBytes(expect));
-  assert.equal(run(f, "--verify", ...flags, ...output).phase, "complete");
+  assert.equal((await run(f, "--verify", ...flags, ...output)).phase, "complete");
   await writeFile(path.join(f.workspace, f.changedFiles[3]), "a fourth changed file\n");
   f.git("commit", "-qam", "Change a fourth file");
   const fourTree = f.git("rev-parse", "HEAD^{tree}").trim();
@@ -271,5 +267,5 @@ test("local fix verifies parent findings, exact child and offline replay", async
   await writeFile(f.file("output/status.json"), "{}\n");
   await chmod(f.file("output/status.json"), 0o400);
   await chmod(f.output, 0o500);
-  assert.match(run(f, "--verify", ...flags, ...output).error, /status changed/i);
+  assert.match((await run(f, "--verify", ...flags, ...output)).error, /status changed/i);
 });

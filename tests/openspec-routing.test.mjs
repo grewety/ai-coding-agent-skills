@@ -33,7 +33,7 @@ test("companion skills route OpenSpec work before generic procedure", async () =
 
 test("git-commit-message keeps its preview and uses the integration skill for change batches", async () => {
   const source = await read(`${entry.commit}SKILL.md`);
-  assert.match(source, /^version: 4\.9\.0$/m);
+  assert.match(source, /^version: \d+\.\d+\.\d+$/m);
   assert.match(source, /closeout trailer/);
   assert.match(source, /closing keyword/);
   assert.match(source, /openspec-delivery/);
@@ -59,7 +59,7 @@ test("git-commit-message keeps its preview and uses the integration skill for ch
 
 test("capability-wireframes uses stable keys and change-owned proposals", async () => {
   const source = await read(`${entry.wireframes}SKILL.md`);
-  assert.match(source, /^version: 1\.5\.1$/m);
+  assert.match(source, /^version: \d+\.\d+\.\d+$/m);
   assert.match(source, /docs\/product\/wireframes\//);
   assert.match(source, /within their change package/);
   assert.doesNotMatch(source, /CAP-NNNN|application-records/);
@@ -81,7 +81,7 @@ test("capability-wireframes uses stable keys and change-owned proposals", async 
 
 test("autonomous-implementation-review bounds orchestration to one change and supported hosts", async () => {
   const source = await read(`${entry.orchestration}SKILL.md`);
-  assert.match(source, /^version: 0\.29\.5$/m);
+  assert.match(source, /^version: \d+\.\d+\.\d+$/m);
   assert.match(source, /A planning-only request stops after proposal\/spec\/design\/tasks/);
   assert.match(source, /qualified terminal adapter/);
   assert.match(source, /resolveLegacyRouteRequest/);

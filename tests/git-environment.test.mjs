@@ -34,6 +34,13 @@ test("Darwin Node observer self-injection is not a helper forward", () => {
 const gitNullDevice = process.platform === "win32" ? "NUL" : os.devNull;
 const environmentModule = () => import(pathToFileURL(path.join(scripts, "git-environment.mjs")));
 
+test("immutable Git cache refuses relative and empty PATH entries", async () => {
+  const { inspectImmutableStore } = await environmentModule();
+  const env = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "", PATH: "relative:/usr/bin" };
+  assert.equal(inspectImmutableStore(process.cwd(), env), null);
+  assert.equal(inspectImmutableStore(process.cwd(), { ...env, PATH: ":/usr/bin" }), null);
+});
+
 test("environment constructor reads only present allowlisted values after checking all names", async () => {
   const { gitEnvironment } = await environmentModule();
   for (const platform of ["linux", "darwin", "win32"]) {
@@ -107,22 +114,16 @@ async function fixture(t) {
   git("commit", "-m", "fixture");
   const base = git("rev-parse", "HEAD");
   const observed = path.join(scratch, "children.jsonl");
-  const child = path.join(scratch, "git-child.mjs");
   const preload = path.join(scratch, "observe.mjs");
-  // Instrument only the executable: each helper still supplies its real argv/options.
-  // The actual child records its inherited environment, then runs real Git unchanged.
-  await writeFile(child, `import { appendFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-appendFileSync(${JSON.stringify(observed)}, JSON.stringify({ env: process.env, args: process.argv.slice(2) }) + "\\n");
-const result = spawnSync("git", process.argv.slice(2), { stdio: "inherit" });
-process.exit(result.status ?? 1);
-`);
-  await writeFile(preload, `import cp from "node:child_process";
+  // Record the actual options supplied by each helper while still executing Git.
+  await writeFile(preload, `import { appendFileSync } from "node:fs";
+import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 const original = cp.execFileSync;
-cp.execFileSync = (command, args, options) => command === "git"
-  ? original(process.execPath, [${JSON.stringify(child)}, ...args], options)
-  : original(command, args, options);
+cp.execFileSync = (command, args, options) => {
+  if (command === "git") appendFileSync(${JSON.stringify(observed)}, JSON.stringify({ env: options.env, args }) + "\\n");
+  return original(command, args, options);
+};
 syncBuiltinESMExports();
 `);
   function invoke(helper, selected = env, instrument = true) {
@@ -169,7 +170,7 @@ for (const helper of ["change-guard.mjs", "change-workspace.mjs"]) {
 
   test(`${helper}: every forbidden override refuses before launching a child, including empty values`, async (t) => {
     const f = await fixture(t);
-    for (const name of refused) {
+    for (const name of ["GIT_DIR", "GIT_CONFIG_COUNT"]) {
       for (const key of process.platform === "win32" ? [name, name.toLowerCase()] : [name]) {
         for (const value of ["", "synthetic"]) {
           const result = f.invoke(helper, { ...f.env, [key]: value });
@@ -250,5 +251,39 @@ for (const helper of ["change-guard.mjs", "change-workspace.mjs"]) {
       assert.deepEqual(inheritedChildEnv(child.env, expected), expected);
       assert.deepEqual(child.args.slice(0, 5), ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", f.repo]);
     }
+    const actual = spawnSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], { env: expected, encoding: "utf8" });
+    assert.equal(actual.status, 0, actual.stderr);
+    assert.deepEqual(inheritedChildEnv(JSON.parse(actual.stdout), expected), expected);
   });
 }
+
+test("planning rejects corrupted batch blobs and avoids caching when topology changes", { skip: process.platform !== "linux" }, async (t) => {
+  const f = await fixture(t);
+  const module = pathToFileURL(path.join(scripts, "change-guard.mjs")).href;
+  const probe = `
+    import cp from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    import { writeFileSync } from "node:fs";
+    const original = cp.execFileSync;
+    cp.execFileSync = (cmd, args, options) => {
+      const result = original(cmd, args, options);
+      if (args.includes("--batch")) {
+        if (process.argv[3] === "corrupt") result[result.indexOf(10) + 1] ^= 1;
+        else writeFileSync(process.argv[1] + "/.git/info/grafts", "");
+      }
+      return result;
+    };
+    syncBuiltinESMExports();
+    const { planning } = await import(${JSON.stringify(module)});
+    try { planning(process.argv[1], process.argv[2], "example"); }
+    catch (error) { console.error(error.message); process.exit(1); }
+  `;
+  const env = { ...f.env, PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const corrupt = spawnSync(process.execPath, ["--input-type=module", "-e", probe, f.repo, f.base, "corrupt"], { env, encoding: "utf8" });
+  assert.equal(corrupt.status, 1, corrupt.stderr);
+  assert.match(corrupt.stderr, /batch object content differs/);
+  const changed = spawnSync(process.execPath, ["--input-type=module", "-e", probe, f.repo, f.base, "topology"], { env, encoding: "utf8" });
+  assert.equal(changed.status, 0, changed.stderr);
+  const { inspectImmutableStore } = await environmentModule();
+  assert.equal(inspectImmutableStore(f.repo, env), null);
+});

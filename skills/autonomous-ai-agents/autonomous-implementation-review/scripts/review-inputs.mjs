@@ -4,7 +4,7 @@ import { customPlanningPath, planningBudget, planningLayout, validatePlanningInp
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readClosed, safePath, validateRequest, writeClosed } from "./worker-handoff.mjs";
@@ -123,6 +123,152 @@ export function packetize(diff, entries, limit, fits = () => true) {
 
 const windowsGitVerificationMs = 10_000;
 let windowsGitVerification;
+const verifiedStores = new Set();
+const immutableGitReads = new Map();
+let immutableGitBytes = 0;
+
+// Recheck physical identity and mutable topology even when immutable objects
+// have already been read. Unusual or externally configured layouts stay live.
+function simpleGitConfig(config) {
+  let section = "", format = false;
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const header = /^\[([A-Za-z][A-Za-z0-9.-]*)(?: "[A-Za-z0-9._/-]+")?\]$/.exec(line);
+    if (header) { section = header[1].toLowerCase(); if (!["core", "user", "commit", "remote", "branch"].includes(section)) return false; continue; }
+    const item = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*([^\\"#;]*)$/.exec(line);
+    if (!section || !item || /[\x00-\x1f\u007f]/.test(item[2])) return false;
+    const key = item[1].toLowerCase(), value = item[2].trim().toLowerCase();
+    if (section === "core" && !["repositoryformatversion", "filemode", "bare", "logallrefupdates", "hookspath"].includes(key)) return false;
+    if (section === "core" && !["repositoryformatversion", "hookspath"].includes(key) && !["true", "false"].includes(value)) return false;
+    if (section === "commit" && (key !== "gpgsign" || !["true", "false"].includes(value))) return false;
+    if (section === "remote" && !["url", "fetch"].includes(key) || section === "branch" && !["remote", "merge"].includes(key)) return false;
+    if (section === "core" && key === "repositoryformatversion") { if (value !== "0") return false; format = true; }
+    if (section === "core" && key === "bare" && value !== "false") return false;
+  }
+  return format;
+}
+
+function inspectLocalStore(workspace) {
+  if (process.platform === "win32") return null;
+  try {
+    if (realpathSync(workspace) !== workspace) return null;
+    const marker = path.join(workspace, ".git");
+    const info = lstatSync(marker);
+    if (info.isSymbolicLink()) return null;
+    let gitDir;
+    if (info.isDirectory()) gitDir = marker;
+    else if (info.isFile()) {
+      const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(marker, "utf8"));
+      if (!match) return null;
+      gitDir = path.resolve(workspace, match[1]);
+    } else return null;
+    if (realpathSync(gitDir) !== gitDir || !lstatSync(path.join(gitDir, "HEAD")).isFile()) return null;
+    let common = gitDir;
+    try { common = path.resolve(gitDir, readFileSync(path.join(gitDir, "commondir"), "utf8").trim()); }
+    catch (error) { if (error.code !== "ENOENT") return null; }
+    if (realpathSync(common) !== common || !lstatSync(path.join(common, "objects")).isDirectory()) return null;
+    try { lstatSync(path.join(gitDir, "shallow")); return null; } catch (error) { if (error.code !== "ENOENT") return null; }
+    const config = readFileSync(path.join(common, "config"), "utf8");
+    if (!simpleGitConfig(config)) return null;
+    for (const name of ["info/grafts", "objects/info/alternates", "objects/info/http-alternates", "shallow"]) {
+      try { lstatSync(path.join(common, name)); return null; } catch (error) { if (error.code !== "ENOENT") return null; }
+    }
+    try { if (readdirSync(path.join(common, "refs/replace")).length) return null; }
+    catch (error) { if (error.code !== "ENOENT") return null; }
+    try { if (readFileSync(path.join(common, "packed-refs"), "utf8").includes("refs/replace/")) return null; }
+    catch (error) { if (error.code !== "ENOENT") return null; }
+    const stat = statSync(path.join(common, "objects"), { bigint: true });
+    return `${stat.dev}:${stat.ino}`;
+  } catch { return null; }
+}
+
+function verifiedStore(workspace) {
+  return verifiedStores.has(workspace) ? inspectLocalStore(workspace) : null;
+}
+
+// Keep unusual worktrees and configurations on the existing Git verification path.
+function simpleRoot(workspace) {
+  const store = inspectLocalStore(workspace);
+  if (!store) return null;
+  try {
+    const marker = path.join(workspace, ".git");
+    let dir = marker;
+    if (!lstatSync(marker).isDirectory()) {
+      const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(marker, "utf8"));
+      if (!match) return null;
+      dir = path.resolve(workspace, match[1]);
+      if (path.resolve(dir, readFileSync(path.join(dir, "gitdir"), "utf8").trim()) !== marker) return null;
+    }
+    const head = readFileSync(path.join(dir, "HEAD"), "utf8");
+    if (!/^(?:ref: refs\/[A-Za-z0-9._/-]+|[a-f0-9]{40})\r?\n$/.test(head) ||
+        /\.\.|\/\/|(?:^|\/)\.|\.lock(?:\/|\r?$)|[/.]\r?$/m.test(head)) return null;
+    return store;
+  } catch { return null; }
+}
+
+function cacheableGit(args) {
+  if (args[0] === "cat-file" && ["-s", "blob", "commit"].includes(args[1]) && args.length === 3) return sha(args[2]);
+  if (args[0] === "ls-tree") { const i = args.indexOf("--full-tree"); return i > 0 && sha(args[i + 1]); }
+  if (args[0] === "rev-parse" && args[1] === "--verify" && args.length === 3) return /^(?:[a-f0-9]{40}|[a-f0-9]{64})\^\{commit\}$/.test(args[2]);
+  if (args[0] === "merge-base" && args[1] === "--is-ancestor" && args.length === 4) return sha(args[2]) && sha(args[3]);
+  if (args[0] === "rev-list" && args.length === 5 &&
+      ["--parents -n 1", "-n 1 --parents"].includes(args.slice(1, 4).join(" "))) return sha(args[4]);
+  // Diff classification can depend on live attributes; do not cache it.
+  return false;
+}
+
+function rememberGit(key, bytes) {
+  if (!key || bytes.length > totalLimit) return;
+  if (immutableGitReads.has(key)) immutableGitBytes -= immutableGitReads.get(key).length;
+  immutableGitReads.delete(key); immutableGitReads.set(key, Buffer.from(bytes)); immutableGitBytes += bytes.length;
+  while (immutableGitReads.size > 4096 || immutableGitBytes > 32 * 1024 * 1024) {
+    const oldest = immutableGitReads.keys().next().value;
+    immutableGitBytes -= immutableGitReads.get(oldest).length; immutableGitReads.delete(oldest);
+  }
+}
+
+function prefetchReviewBlobs(workspace, entries) {
+  const store = verifiedStore(workspace);
+  if (!store) return;
+  const oids = [...new Set(entries.filter(entry => entry && ["100644", "100755"].includes(entry.mode) && sha(entry.oid))
+    .map(entry => entry.oid))].filter(oid => !immutableGitReads.has(`${store}\0${JSON.stringify(["cat-file", "blob", oid])}`));
+  if (oids.length < 2 || oids.length > 512) return;
+  const env = { PATH: "/usr/bin:/bin", HOME: "/nonexistent", XDG_CONFIG_HOME: "/nonexistent",
+    GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" };
+  const prefix = ["--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=true", "-c", "core.fsmonitor=false",
+    "-c", "core.untrackedCache=false", "-c", "diff.external=", "-c", "core.attributesFile=/dev/null"];
+  const input = Buffer.from(oids.join("\n") + "\n");
+  const run = (option, maxBuffer) => execFileSync("/usr/bin/git", [...prefix, "cat-file", option],
+    { cwd: workspace, env, input, timeout: 10000, maxBuffer, stdio: ["pipe", "pipe", "pipe"] });
+  const headers = utf8(run("--batch-check", oids.length * 128)).trimEnd().split("\n");
+  need(headers.length === oids.length, "Malformed Git batch inventory");
+  const sizes = headers.map((header, i) => {
+    const match = /^([a-f0-9]+) blob (\d+)$/.exec(header);
+    const size = Number(match?.[2]);
+    need(match && match[1] === oids[i] && Number.isSafeInteger(size) && size >= 0 && size <= fileLimit,
+      "Whole-file export limit exceeded");
+    return size;
+  });
+  need(sizes.reduce((sum, size) => sum + size, 0) <= totalLimit, "Export byte or file limit exceeded");
+  // Recheck topology immediately before consuming batch data.
+  need(verifiedStore(workspace) === store, "Git object topology changed");
+  const bytes = run("--batch", sizes.reduce((sum, size) => sum + size + 128, 0));
+  need(verifiedStore(workspace) === store, "Git object topology changed");
+  let offset = 0;
+  for (const [index, oid] of oids.entries()) {
+    const end = bytes.indexOf(10, offset), size = sizes[index];
+    need(end >= 0 && bytes.toString("ascii", offset, end) === `${oid} blob ${size}`, "Invalid Git batch object");
+    offset = end + 1;
+    need(offset + size < bytes.length && bytes[offset + size] === 10, "Incomplete Git batch object");
+    const slice = bytes.subarray(offset, offset + size);
+    need(createHash(oid.length === 40 ? "sha1" : "sha256").update(`blob ${size}\0`).update(slice).digest("hex") === oid, "Git batch object content differs");
+    rememberGit(`${store}\0${JSON.stringify(["cat-file", "-s", oid])}`, Buffer.from(`${size}\n`));
+    rememberGit(`${store}\0${JSON.stringify(["cat-file", "blob", oid])}`, slice);
+    offset += size + 1;
+  }
+  need(offset === bytes.length, "Unexpected Git batch output");
+}
 
 function windowsGitIdentity(searchPath) {
   for (const entry of searchPath.split(path.delimiter)) {
@@ -181,7 +327,13 @@ export function git(workspace, ...args) {
     const systemRoot = windows ? process.env.SystemRoot : undefined;
     const executable = windows ? windowsGitExecutable(workspace, systemRoot) : "/usr/bin/git";
     const disabled = windows ? "NUL" : "/dev/null";
-    return execFileSync(executable, [
+    const store = cacheableGit(args) && verifiedStore(workspace);
+    const key = store && `${store}\0${JSON.stringify(args)}`;
+    if (key && immutableGitReads.has(key)) {
+      const bytes = immutableGitReads.get(key); immutableGitReads.delete(key); immutableGitReads.set(key, bytes);
+      return Buffer.from(bytes);
+    }
+    const bytes = execFileSync(executable, [
       "--no-pager", "-c", "core.hooksPath=" + disabled, "-c", "core.quotePath=true",
       "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
       "-c", "diff.external=", "-c", "core.attributesFile=" + disabled, ...args,
@@ -194,12 +346,20 @@ export function git(workspace, ...args) {
         GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" },
       maxBuffer: totalLimit, timeout: 10000, stdio: ["ignore", "pipe", "pipe"],
     });
+    if (key && verifiedStore(workspace) === store) rememberGit(key, bytes);
+    return bytes;
   } catch { throw new Error("Git identity or bounded object read failed"); }
 }
 
 export async function verifiedGitRoot(workspace) {
+  verifiedStores.delete(workspace);
   await safePath(workspace);
   await safePath(path.join(workspace, ".git"));
+  if (simpleRoot(workspace)) {
+    verifiedStores.add(workspace);
+    if (verifiedStores.size > 4096) verifiedStores.delete(verifiedStores.values().next().value);
+    return;
+  }
   need(path.normalize(utf8(git(workspace, "rev-parse", "--show-toplevel")).trimEnd()) === workspace, "Git workspace identity mismatch");
   need(!utf8(git(workspace, "for-each-ref", "--format=%(refname)", "refs/replace/")).trim(), "Unsupported Git replace references");
   for (const local of ["info/grafts", "objects/info/alternates"]) {
@@ -208,6 +368,8 @@ export async function verifiedGitRoot(workspace) {
     try { await lstat(file); throw new Error("Unsupported Git graft or alternate object store"); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
   }
+  verifiedStores.add(workspace);
+  if (verifiedStores.size > 4096) verifiedStores.delete(verifiedStores.values().next().value);
 }
 
 export function reviewRepositoryRoots(workspace) {
@@ -260,6 +422,67 @@ function exportable(name, change) {
   return !archive || archive[1] !== change || customPlanningPath(archive[2]);
 }
 
+function attributeFreeDiffStore(workspace, base, target, oldTree, newTree) {
+  if (!sha(base) || !sha(target)) return null;
+  const store = verifiedStore(workspace);
+  if (!store || [...oldTree.keys(), ...newTree.keys()].some(name => !relative(name) || name.split("/").at(-1) === ".gitattributes")) return null;
+  try {
+    const marker = path.join(workspace, ".git");
+    let gitDir = marker;
+    if (lstatSync(marker).isFile()) {
+      const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(marker, "utf8"));
+      if (!match) return null;
+      gitDir = path.resolve(workspace, match[1]);
+    }
+    let common = gitDir;
+    try { common = path.resolve(gitDir, readFileSync(path.join(gitDir, "commondir"), "utf8").trim()); }
+    catch (error) { if (error.code !== "ENOENT") return null; }
+    const indexPath = path.join(gitDir, "index"), indexStat = lstatSync(indexPath, { bigint: true });
+    if (!indexStat.isFile() || indexStat.size > 32n * 1024n * 1024n) return null;
+    let index, fd;
+    try {
+      fd = openSync(indexPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const opened = fstatSync(fd, { bigint: true });
+      if (opened.dev !== indexStat.dev || opened.ino !== indexStat.ino || opened.size !== indexStat.size) return null;
+      index = Buffer.alloc(Number(indexStat.size));
+      let offset = 0;
+      while (offset < index.length) { const n = readSync(fd, index, offset, index.length - offset, null); if (!n) return null; offset += n; }
+      const readStat = fstatSync(fd, { bigint: true });
+      if (readStat.size !== indexStat.size || readStat.mtimeNs !== indexStat.mtimeNs || readStat.ctimeNs !== indexStat.ctimeNs) return null;
+    } finally { if (fd !== undefined) closeSync(fd); }
+    const indexAfter = lstatSync(indexPath, { bigint: true });
+    if (index.length < 32 || index.toString("ascii", 0, 4) !== "DIRC" || index.readUInt32BE(4) !== 2 ||
+        index.readUInt32BE(8) > Math.floor((index.length - 32) / 64) ||
+        !createHash("sha1").update(index.subarray(0, -20)).digest().equals(index.subarray(-20)) ||
+        index.includes(Buffer.from(".gitattributes")) || index.includes(Buffer.from("link")) ||
+        indexStat.dev !== indexAfter.dev || indexStat.ino !== indexAfter.ino || indexStat.size !== indexAfter.size ||
+        indexStat.mtimeNs !== indexAfter.mtimeNs || indexStat.ctimeNs !== indexAfter.ctimeNs) return null;
+    const files = new Set([path.join(gitDir, "info/attributes"), path.join(common, "info/attributes"), path.join(workspace, ".gitattributes")]);
+    const changed = [];
+    for (const name of new Set([...oldTree.keys(), ...newTree.keys()])) {
+      if (oldTree.get(name)?.oid === newTree.get(name)?.oid && oldTree.get(name)?.mode === newTree.get(name)?.mode) continue;
+      changed.push(name);
+      let dir = path.dirname(name);
+      while (dir !== ".") { files.add(path.join(workspace, dir, ".gitattributes")); dir = path.dirname(dir); }
+    }
+    for (const file of files) {
+      try { lstatSync(file); return null; } catch (error) { if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return null; }
+    }
+    if (!changed.length || changed.length > 512 || changed.reduce((sum, name) => sum + Buffer.byteLength(name) + 1, 0) > 65536 ||
+        git(workspace, "check-attr", "--all", "-z", "--", ...changed).length) return null;
+    return `${store}:${indexStat.dev}:${indexStat.ino}:${indexStat.size}:${indexStat.mtimeNs}:${indexStat.ctimeNs}`;
+  } catch { return null; }
+}
+
+function reviewDiff(workspace, args, base, target, oldTree, newTree) {
+  const store = attributeFreeDiffStore(workspace, base, target, oldTree, newTree);
+  const key = store && `${store}\0${JSON.stringify(args)}`;
+  if (key && immutableGitReads.has(key) && attributeFreeDiffStore(workspace, base, target, oldTree, newTree) === store) return Buffer.from(immutableGitReads.get(key));
+  const bytes = git(workspace, ...args);
+  if (attributeFreeDiffStore(workspace, base, target, oldTree, newTree) === store) rememberGit(key, bytes);
+  return bytes;
+}
+
 export function changedEntries(workspace, base, target, oldTree, newTree, change) {
   const options = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames=50%", "--diff-algorithm=myers", "--no-indent-heuristic"];
   const excluded = change ? [...new Set([...oldTree.keys(), ...newTree.keys()])].filter((name) => {
@@ -270,7 +493,7 @@ export function changedEntries(workspace, base, target, oldTree, newTree, change
   need(excluded.length <= 512 && excluded.reduce((n, name) => n + Buffer.byteLength(name) + 20, 0) <= 64 * 1024,
     "Excluded review diff inventory exceeds the bound");
   const filters = excluded.length ? [".", ...excluded.map((name) => ":(exclude,literal)" + name)] : [];
-  const raw = utf8(git(workspace, "diff", ...options, "--raw", "-z", base, target, "--", ...filters)).split("\0");
+  const raw = utf8(reviewDiff(workspace, ["diff", ...options, "--raw", "-z", base, target, "--", ...filters], base, target, oldTree, newTree)).split("\0");
   const entries = [];
   for (let i = 0; i < raw.length - 1;) {
     const header = /^:[0-7]{6} [0-7]{6} [a-f0-9]+ [a-f0-9]+ ([AMDRT])\d*$/.exec(raw[i++]);
@@ -285,8 +508,8 @@ export function changedEntries(workspace, base, target, oldTree, newTree, change
     ] });
     need((status === "A" || oldTree.has(before)) && (status === "D" || newTree.has(after)), "Diff tree mismatch");
   }
-  const diff = utf8(git(workspace, "diff", ...options, "--patch", "--text", "--full-index", "--unified=3",
-    "--src-prefix=a/", "--dst-prefix=b/", base, target, "--", ...filters));
+  const diff = utf8(reviewDiff(workspace, ["diff", ...options, "--patch", "--text", "--full-index", "--unified=3",
+    "--src-prefix=a/", "--dst-prefix=b/", base, target, "--", ...filters], base, target, oldTree, newTree));
   return { diff, entries };
 }
 
@@ -683,6 +906,11 @@ export async function buildExport(request) {
     const oldTree = tree(workspace, s.base);
     const newTree = tree(workspace, s.target);
     const frozenTree = tree(workspace, s.plan);
+    const { diff, entries } = changedEntries(workspace, s.base, s.target, oldTree, newTree, custom ? change : undefined);
+    const needed = [...Object.keys(inputs).map(name => frozenTree.get(name)),
+      ...entries.flatMap(entry => entry.paths.map(name => (name.startsWith("base/") ? oldTree : newTree).get(name.slice(name.indexOf("/") + 1)))),
+      ...(s.prFix?.impacted ?? s.localFix?.impacted ?? []).map(name => newTree.get(name))];
+    prefetchReviewBlobs(workspace, needed);
     for (const [name, bytes] of planFiles(w, frozenTree, true, undefined, custom)) common.push(remember("plan/" + name, bytes));
     const logicalTree = relocatedPlan({ change, targetTree: newTree, baseTree: oldTree, frozenTree,
       predecessor: () => {
@@ -700,7 +928,6 @@ export async function buildExport(request) {
       },
     });
     planFiles(w, logicalTree, false, undefined, custom);
-    const { diff, entries } = changedEntries(workspace, s.base, s.target, oldTree, newTree, custom ? change : undefined);
     need(hash(diff) === s.diffSha256, "Approved diff hash mismatch");
     if (s.prFix?.acceptance) {
       for (const [name, bytes] of targetedFixInputs(request, oldTree, newTree, entries, diff, files)) {

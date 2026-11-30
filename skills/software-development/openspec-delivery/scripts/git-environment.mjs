@@ -1,9 +1,33 @@
 // Shared Git execution contract. Configuration and runtime locations remain trusted.
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 const refused = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"]);
 const runtime = ["PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR", "TMP", "TEMP"];
 const windows = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
 const selectors = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"];
 const windowsProcessBaseline = ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "SYSTEMDRIVE", "USERDOMAIN", "USERNAME"];
+
+function simpleConfig(config) {
+  let section = "", format = false;
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const header = /^\[([A-Za-z][A-Za-z0-9.-]*)(?: "[A-Za-z0-9._/-]+")?\]$/.exec(line);
+    if (header) { section = header[1].toLowerCase(); if (!["core", "user", "commit", "remote", "branch"].includes(section)) return false; continue; }
+    const item = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*([^\\"#;]*)$/.exec(line);
+    if (!section || !item || /[\x00-\x1f\u007f]/.test(item[2])) return false;
+    const key = item[1].toLowerCase(), value = item[2].trim().toLowerCase();
+    if (section === "core" && !["repositoryformatversion", "filemode", "bare", "logallrefupdates", "hookspath"].includes(key)) return false;
+    if (section === "core" && !["repositoryformatversion", "hookspath"].includes(key) && !["true", "false"].includes(value)) return false;
+    if (section === "commit" && (key !== "gpgsign" || !["true", "false"].includes(value))) return false;
+    if (section === "remote" && !["url", "fetch"].includes(key) || section === "branch" && !["remote", "merge"].includes(key)) return false;
+    if (section === "core" && key === "repositoryformatversion") { if (value !== "0") return false; format = true; }
+    if (section === "core" && key === "bare" && value !== "false") return false;
+  }
+  return format;
+}
 
 export function gitEnvironment(source, platform = process.platform) {
   const normalize = platform === "win32" ? (name) => name.toUpperCase() : (name) => name;
@@ -25,4 +49,116 @@ export function gitEnvironment(source, platform = process.platform) {
   // Windows injects these names into child processes unless they are explicitly blank.
   if (platform === "win32") for (const name of windowsProcessBaseline) env[name] = "";
   return env;
+}
+
+// The fast path is deliberately limited to the standard POSIX executable and
+// explicit isolated global config. Unknown layouts and configurations use Git.
+export function inspectImmutableStore(repo, env) {
+  if (process.platform === "win32" || env.GIT_CONFIG_SYSTEM !== undefined || env.GIT_CONFIG_NOSYSTEM !== "1" ||
+      !["", "/dev/null"].includes(env.GIT_CONFIG_GLOBAL)) return null;
+  try {
+    let first;
+    for (const dir of (env.PATH ?? "").split(path.delimiter)) {
+      if (!path.isAbsolute(dir)) return null;
+      const file = path.join(dir, "git");
+      try { accessSync(file, constants.X_OK); if (statSync(file).isFile()) { first = realpathSync(file); break; } } catch { /* next PATH entry */ }
+    }
+    if (!first || first !== realpathSync("/usr/bin/git") || !path.isAbsolute(repo) || realpathSync(repo) !== repo) return null;
+    const marker = path.join(repo, ".git");
+    const markerStat = lstatSync(marker);
+    if (markerStat.isSymbolicLink()) return null;
+    let gitDir;
+    if (markerStat.isDirectory()) gitDir = marker;
+    else if (markerStat.isFile()) {
+      const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(marker, "utf8"));
+      if (!match) return null;
+      gitDir = path.resolve(repo, match[1]);
+    } else return null;
+    if (realpathSync(gitDir) !== gitDir || !lstatSync(path.join(gitDir, "HEAD")).isFile()) return null;
+    let common = gitDir;
+    try { common = path.resolve(gitDir, readFileSync(path.join(gitDir, "commondir"), "utf8").trim()); }
+    catch (error) { if (error.code !== "ENOENT") return null; }
+    if (realpathSync(common) !== common || !lstatSync(path.join(common, "objects")).isDirectory()) return null;
+    const config = readFileSync(path.join(common, "config"), "utf8");
+    if (!simpleConfig(config)) return null;
+    const absent = file => { try { lstatSync(file); return false; } catch (error) { if (error.code === "ENOENT") return true; throw error; } };
+    if (!absent(path.join(gitDir, "shallow")) || !absent(path.join(common, "shallow"))) return null;
+    if (!absent(path.join(common, "objects/info/alternates")) || !absent(path.join(common, "objects/info/http-alternates")) || !absent(path.join(common, "info/grafts"))) return null;
+    try { if (readdirSync(path.join(common, "refs/replace")).length) return null; }
+    catch (error) { if (error.code !== "ENOENT") return null; }
+    try { if (readFileSync(path.join(common, "packed-refs"), "utf8").includes("refs/replace/")) return null; }
+    catch (error) { if (error.code !== "ENOENT") return null; }
+    const stat = statSync(path.join(common, "objects"), { bigint: true });
+    return { key: `${stat.dev}:${stat.ino}`, gitDir, common };
+  } catch { return null; }
+}
+
+// Recheck all live attribute locations that can affect changed paths. Tree
+// inventories must also contain no attributes, including nested ones.
+export function inspectAttributeFree(repo, env, before, after) {
+  const store = inspectImmutableStore(repo, env);
+  if (!store) return null;
+  try {
+    const indexPath = path.join(store.gitDir, "index");
+    const indexStat = lstatSync(indexPath, { bigint: true });
+    if (!indexStat.isFile() || indexStat.size > 32n * 1024n * 1024n) return null;
+    let index, fd;
+    try {
+      fd = openSync(indexPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const opened = fstatSync(fd, { bigint: true });
+      if (opened.dev !== indexStat.dev || opened.ino !== indexStat.ino || opened.size !== indexStat.size) return null;
+      index = Buffer.alloc(Number(indexStat.size));
+      let offset = 0;
+      while (offset < index.length) { const n = readSync(fd, index, offset, index.length - offset, null); if (!n) return null; offset += n; }
+      const readStat = fstatSync(fd, { bigint: true });
+      if (readStat.size !== indexStat.size || readStat.mtimeNs !== indexStat.mtimeNs || readStat.ctimeNs !== indexStat.ctimeNs) return null;
+    } finally { if (fd !== undefined) closeSync(fd); }
+    const indexAfter = lstatSync(indexPath, { bigint: true });
+    if (index.length < 32 || index.toString("ascii", 0, 4) !== "DIRC" || index.readUInt32BE(4) !== 2 ||
+        index.readUInt32BE(8) > Math.floor((index.length - 32) / 64) ||
+        !createHash("sha1").update(index.subarray(0, -20)).digest().equals(index.subarray(-20)) ||
+        index.includes(Buffer.from(".gitattributes")) || index.includes(Buffer.from("link")) ||
+        indexStat.dev !== indexAfter.dev || indexStat.ino !== indexAfter.ino || indexStat.size !== indexAfter.size ||
+        indexStat.mtimeNs !== indexAfter.mtimeNs || indexStat.ctimeNs !== indexAfter.ctimeNs) return null;
+    const names = new Set([...before.keys(), ...after.keys()]);
+    if ([...names].some(name => name.split("/").some(part => !part || part === "." || part === "..") || name.split("/").at(-1) === ".gitattributes")) return null;
+    if (!path.isAbsolute(env.HOME ?? "") || env.XDG_CONFIG_HOME && !path.isAbsolute(env.XDG_CONFIG_HOME)) return null;
+    const files = new Set([path.join(repo, ".gitattributes"), path.join(store.gitDir, "info/attributes"), path.join(store.common, "info/attributes"),
+      path.join(env.HOME, ".config/git/attributes"), ...(env.XDG_CONFIG_HOME ? [path.join(env.XDG_CONFIG_HOME, "git/attributes")] : [])]);
+    const changed = [];
+    for (const name of names) {
+      if (before.get(name)?.oid === after.get(name)?.oid && before.get(name)?.mode === after.get(name)?.mode) continue;
+      changed.push(name);
+      let dir = path.dirname(name);
+      while (dir !== ".") { files.add(path.join(repo, dir, ".gitattributes")); dir = path.dirname(dir); }
+    }
+    for (const file of files) { try { lstatSync(file); return null; } catch (error) { if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return null; } }
+    if (!changed.length || changed.length > 512 || changed.reduce((sum, name) => sum + Buffer.byteLength(name) + 1, 0) > 65536) return null;
+    // Git may have a compiled-in system attributes path. Ask Git live rather
+    // than assuming a platform-specific location for that mutable source.
+    if (execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo,
+      "check-attr", "--all", "-z", "--", ...changed], { env, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 65536 }).length) return null;
+    return store;
+  } catch { return null; }
+}
+
+// Only a simple standalone repository with a fully understood configuration
+// can stand in for Git's live workspace-root query. All other layouts use Git.
+export function inspectSimpleRoot(repo, env) {
+  const store = inspectImmutableStore(repo, env);
+  if (!store) return null;
+  try {
+    const marker = path.join(repo, ".git");
+    let gitDir = marker;
+    if (!lstatSync(marker).isDirectory()) {
+      const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(marker, "utf8"));
+      if (!match) return null;
+      gitDir = path.resolve(repo, match[1]);
+      if (path.resolve(gitDir, readFileSync(path.join(gitDir, "gitdir"), "utf8").trim()) !== marker) return null;
+    }
+    const head = readFileSync(path.join(gitDir, "HEAD"), "utf8");
+    if (!/^(?:ref: refs\/[A-Za-z0-9._/-]+|[a-f0-9]{40})\r?\n$/.test(head) ||
+        /\.\.|\/\/|(?:^|\/)\.|\.lock(?:\/|\r?$)|[/.]\r?$/m.test(head)) return null;
+    return store;
+  } catch { return null; }
 }

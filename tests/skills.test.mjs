@@ -196,3 +196,23 @@ test("no repository skill carries credential markers", async () => {
     }
   }
 });
+
+test("phase-guard is not part of this distribution", async () => {
+  const guard = new URL("../skills/software-development/phased-plan-closeout/scripts/phase-guard.mjs", import.meta.url);
+  assert.equal(await stat(guard).then(() => true, (error) => error.code === "ENOENT" ? false : Promise.reject(error)), false);
+});
+
+test("phase recovery guidance is not part of this distribution", async () => {
+  const file = new URL("../skills/software-development/phased-plan-closeout/references/recovery.md", import.meta.url);
+  assert.equal(await stat(file).then(() => true, (error) => error.code === "ENOENT" ? false : Promise.reject(error)), false);
+});
+
+test("phased-plan-next is not part of this distribution", async () => {
+  const file = new URL("../skills/software-development/phased-plan-next/SKILL.md", import.meta.url);
+  assert.equal(await stat(file).then(() => true, (error) => error.code === "ENOENT" ? false : Promise.reject(error)), false);
+});
+
+test("phase closeout is not part of this distribution", async () => {
+  const file = new URL("../skills/software-development/phased-plan-closeout/SKILL.md", import.meta.url);
+  assert.equal(await stat(file).then(() => true, (error) => error.code === "ENOENT" ? false : Promise.reject(error)), false);
+});

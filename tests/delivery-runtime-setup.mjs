@@ -4,16 +4,24 @@ import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
+import { evidenceCommand, sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
+import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
+import { copyGitTemplate } from "./git-fixture-template.mjs";
 
 const delivery = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs", import.meta.url));
 const nextRouter = fileURLToPath(new URL("../skills/software-development/openspec-next/scripts/next.mjs", import.meta.url));
+const nextCommands = new Map([["inspect", "status"], ["init", "init"], ["proposal", "proposal"],
+  ["checkpoint-relay", "checkpoint-relay"], ["next", "decision"], ["finish-readiness", "finish-readiness"],
+  ["finish", "finish"], ["continue", "continue"], ["sync-skills", "sync-skills"], ["ui", "ui"],
+  ["external", "external"], ["push-triggers", "push-triggers"]]);
+const exercisedRoutes = new Set();
 export const change = "delivery-fixture";
 export const own = `openspec/changes/${change}`;
 export const current = "openspec/specs/widget/spec.md";
 const requirement = "### Requirement: Widget works\nThe widget SHALL load.\n\n#### Scenario: Launch\n- **WHEN** the widget opens\n- **THEN** it loads\n";
 export const currentSpec = `---\nmetadata_version: 1\nartifact: spec\ncapability: widget\n---\n# Widget\n\n## Requirements\n\n${requirement}`;
-export const gateArgv = [process.execPath, "-e", "const fs=require('node:fs');if(fs.readFileSync('widget.txt','utf8')!=='new')process.exit(8);fs.writeSync(1,'widget tested')"];
+export const gateArgv = process.platform === "win32" ? [process.execPath, "-e", "const fs=require('node:fs');if(fs.readFileSync('widget.txt','utf8')!=='new')process.exit(8);fs.writeSync(1,'widget tested')"] :
+  ["/bin/sh", "-c", "[ \"$(cat widget.txt)\" = new ] && [ \"$(wc -c < widget.txt)\" -eq 3 ] && printf 'widget tested' || exit 8"];
 const env = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
 export const boundary = { reversibleLocal: true, orderedDependencies: false, stagedAuthority: false, prescribedMethod: false };
@@ -39,7 +47,6 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
   });
   const repo = path.join(root, "source");
   const workspace = path.join(root, defaultWorkspace ? `source--${change}` : "implementation");
-  await mkdir(repo);
   const git = (cwd, ...args) => {
     const result = exec("git", ["--no-optional-locks", "-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);
     assert.equal(result.status, 0, result.stderr);
@@ -54,54 +61,89 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
     git(dir, "commit", "-m", message);
     return git(dir, "rev-parse", "HEAD");
   };
-  git(repo, "init", "-b", "main");
-  await write(repo, "AGENTS.md", `# Fixtures\n${integratedOptIn ? "<!-- openspec-delivery-mode: goal-first -->\n" : ""}` +
-    (proposeToFinishReady ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" :
-      proposeToFreeze ? "<!-- openspec-proposal: propose-to-freeze -->\n" : "") +
-    (exclusive ? "<!-- openspec-worker-runtime: exclusive -->\n" : "") +
-    (lowTouch ? "<!-- openspec-low-touch: {} -->\n" : ""));
-  await write(repo, ".gitignore", "/dist/\n/ignored-input\n");
-  await write(repo, "widget.txt", "old");
-  const base = commit(repo, "Integrated policy and product");
-  git(repo, "update-ref", "refs/remotes/origin/main", base);
-  git(repo, "remote", "add", "origin", "git@github.com:Example/Fixture.git");
-  git(repo, "worktree", "add", "-b", `change/${change}`, workspace, base);
   const contract = { schemaVersion: 1, outcome: "Deliver the widget", scope: [current, "widget.txt", ...extraScope],
     invariants: ["Use only local synthetic fixture data"], nonGoals: ["Publish"],
     adaptableAssumptions: ["Legacy fixture still uses its previous value"], acceptance: ["Widget loads"],
     gates: [gateArgv], localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 2 } };
-  await Promise.all([
-    write(workspace, "openspec/config.yaml", "schema: spec-driven\n"),
-    write(workspace, `${own}/.openspec.yaml`, "schema: spec-driven\n"),
-    write(workspace, `${own}/proposal.md`, "# Proposal\n\n```openspec-goal-contract\n" + JSON.stringify(contract) + "\n```\n"),
-    write(workspace, `${own}/specs/widget/spec.md`, `# Spec Delta\n\n## ADDED Requirements\n\n${requirement}`),
-    write(workspace, `${own}/tasks.md`, "# Tasks\n\n## 1. Widget\n- [ ] 1.1 Pass the widget gate\n" +
-      (staged ? "\n## 2. External\n- [ ] 2.1 Run separate preview\n" : "")),
-  ]);
-  if (!integratedOptIn && !exclusive) await write(workspace, "AGENTS.md", "# Unintegrated opt-in\n<!-- openspec-delivery-mode: goal-first -->\n");
+  const writePlan = async (dir) => {
+    await Promise.all([
+      write(dir, "openspec/config.yaml", "schema: spec-driven\n"),
+      write(dir, `${own}/.openspec.yaml`, "schema: spec-driven\n"),
+      write(dir, `${own}/proposal.md`, "# Proposal\n\n```openspec-goal-contract\n" + JSON.stringify(contract) + "\n```\n"),
+      write(dir, `${own}/specs/widget/spec.md`, `# Spec Delta\n\n## ADDED Requirements\n\n${requirement}`),
+      write(dir, `${own}/tasks.md`, "# Tasks\n\n## 1. Widget\n- [ ] 1.1 Pass the widget gate\n" +
+        (staged ? "\n## 2. External\n- [ ] 2.1 Run separate preview\n" : "")),
+    ]);
+    if (!integratedOptIn && !exclusive) await write(dir, "AGENTS.md", "# Unintegrated opt-in\n<!-- openspec-delivery-mode: goal-first -->\n");
+  };
+  const templateKey = JSON.stringify(["delivery-plan", integratedOptIn, proposeToFinishReady, proposeToFreeze, exclusive, lowTouch,
+    staged, continuous, extraScope, Boolean(beforeFreeze)]);
+  const prepared = await copyGitTemplate(templateKey, repo, async (template) => {
+    git(template, "init", "-b", "main");
+    await write(template, "AGENTS.md", `# Fixtures\n${integratedOptIn ? "<!-- openspec-delivery-mode: goal-first -->\n" : ""}` +
+      (proposeToFinishReady ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" :
+        proposeToFreeze ? "<!-- openspec-proposal: propose-to-freeze -->\n" : "") +
+      (exclusive ? "<!-- openspec-worker-runtime: exclusive -->\n" : "") +
+      (lowTouch ? "<!-- openspec-low-touch: {} -->\n" : ""));
+    await write(template, ".gitignore", "/dist/\n/ignored-input\n");
+    await write(template, "widget.txt", "old");
+    const revision = commit(template, "Integrated policy and product");
+    git(template, "update-ref", "refs/remotes/origin/main", revision);
+    git(template, "remote", "add", "origin", "git@github.com:Example/Fixture.git");
+    if (beforeFreeze) return { base: revision };
+    git(template, "switch", "-c", `change/${change}`);
+    await writePlan(template);
+    const draft = await deliveryCommand("policy", { repo: template, change, phase: "freeze", parent: revision, target: revision,
+      selection: { revision, reference: "retained:draft-policy", preExecutionReview: false, continuousGoal: continuous },
+      deliveryBoundary: { ...boundary, stagedAuthority: staged }, declaredContractPaths: integratedOptIn || exclusive ? [] : ["AGENTS.md"],
+      orchestrationAvailable: continuous });
+    const plan = commit(template, "Freeze plan");
+    const selection = { revision, reference: "retained:integrated-policy", preExecutionReview: false, continuousGoal: continuous };
+    const evaluated = await deliveryCommand("policy", { repo: template, change, plan, target: revision, workspace: template, selection,
+      deliveryBoundary: { ...boundary, stagedAuthority: staged }, declaredContractPaths: integratedOptIn || exclusive ? [] : ["AGENTS.md"],
+      orchestrationAvailable: continuous });
+    git(template, "switch", "main");
+    return { base: revision, plan, draft, evaluated };
+  });
+  const { base } = prepared;
+  if (beforeFreeze) {
+    git(repo, "worktree", "add", "-b", `change/${change}`, workspace, base);
+    await writePlan(workspace);
+  } else git(repo, "worktree", "add", workspace, `change/${change}`);
   let index = 0;
   const run = async (command, input, cli = delivery, nodeArgs = []) => {
+    if (cli === delivery && nodeArgs.length === 0 || path.basename(cli) === "evidence-cli.mjs" && nodeArgs.length === 0) {
+      let value;
+      try {
+        const copy = JSON.parse(JSON.stringify(input));
+        value = await (cli === delivery ? deliveryCommand(command, copy) : evidenceCommand(command, copy));
+      } catch (error) {
+        value = { schemaVersion: 1, ok: false, error: error.message };
+      }
+      const stdout = `${JSON.stringify(value)}\n`;
+      return { status: value.ok === false ? 1 : 0, stdout, value: JSON.parse(stdout) };
+    }
     const file = path.join(root, `input-${++index}.json`);
     await writeFile(file, JSON.stringify(input));
     const result = exec(process.execPath, [...nodeArgs, cli, command, "--input", file, ...(cli === delivery ? ["--json"] : [])]);
     assert.ok(result.stdout, result.stderr);
     return { status: result.status, stdout: result.stdout, value: JSON.parse(result.stdout) };
   };
-  const draft = await run("policy", {
+  const draft = beforeFreeze ? await run("policy", {
     repo: workspace, change, phase: "freeze", parent: base, target: base,
     selection: { revision: base, reference: "retained:draft-policy", preExecutionReview: false, continuousGoal: continuous },
     deliveryBoundary: { ...boundary, stagedAuthority: staged }, declaredContractPaths: integratedOptIn || exclusive ? [] : ["AGENTS.md"],
     orchestrationAvailable: continuous,
-  });
+  }) : { status: 0, value: structuredClone(prepared.draft), stdout: JSON.stringify(prepared.draft) };
   assert.equal(draft.status, 0, draft.stdout);
   assert.equal(draft.value.planDigest, null);
   assert.equal(draft.value.policy.executionAuthorized, false);
   await beforeFreeze?.({ repo, workspace, base, run, draft: draft.value, root, contract });
-  const plan = commit(workspace, "Freeze plan");
+  const plan = beforeFreeze ? commit(workspace, "Freeze plan") : prepared.plan;
   const selection = { revision: base, reference: "retained:integrated-policy", preExecutionReview: false, continuousGoal: continuous };
   const defaults = { repo, change, plan, target: base, workspace, selection, deliveryBoundary: { ...boundary, stagedAuthority: staged },
     declaredContractPaths: integratedOptIn || exclusive ? [] : ["AGENTS.md"], orchestrationAvailable: continuous };
-  const evaluated = (await run("policy", defaults)).value;
+  const evaluated = beforeFreeze ? (await run("policy", defaults)).value : structuredClone(prepared.evaluated);
   assert.equal(evaluated.policy.mode, integratedOptIn && !staged ? "goal-first" : "task-guided");
   const { planDigest, policy } = evaluated;
   assert.equal(draft.value.goalContractDigest, evaluated.goalContractDigest);
@@ -131,7 +173,13 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
     gates: "pass", review: "pass", nextChange: false, budgetUsed: 1, authorityBudgetUsed: 1, completedGroups: 0 };
   const request = { ...defaults, approval, grant, preflight, observed, restrictions: { inspect: false, group: null, noCommits: false },
     deliveryPhase: "dispatch" };
-  const route = (command, input) => run(command, input, nextRouter);
+  const route = (command, input) => {
+    if (!exercisedRoutes.has(command) || !nextCommands.has(command)) {
+      exercisedRoutes.add(command);
+      return run(command, input, nextRouter);
+    }
+    return run(nextCommands.get(command), input);
+  };
   return { root, repo, workspace, base, plan, planDigest, policy, evaluated, contract, request, git, run, route, write, commit };
 }
 

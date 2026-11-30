@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { change, current, currentSpec, exec, fixture, gateArgv, own, twoGroupGuidance } from "./delivery-runtime-setup.mjs";
 import { containedHandover, gateFixture, workerRequest } from "./delivery-runtime-fixtures.mjs";
-import { buildExport, jsonBytes, prepareExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { jsonBytes, prepareExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 const bubblewrapVersion = "0.9.0";
 const claudeVersion = "2.1.330";
 import { runReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs";
 import { createRepresentation, sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
-import { committedPostimages, policyContext, prFixRange, proveTaskCompletion } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { committedPostimages, policyContext, prFixRange, proveTaskCompletion, verifyArchive, verifyReceiptEvidence } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { finishPrFixReadiness, finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationCompletion, verifyRemediationEvidence } from "../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs";
 import { verifyHandover } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
@@ -52,8 +52,9 @@ async function scopedHandover(f, workspace, head, gates, attempt, {
     limits: { diffBytes: 65536 } };
   const bytes = jsonBytes(record);
   await writeFile(request, bytes, { mode: 0o400 });
-  const prepared = await buildExport(record);
-  const binding = { schemaVersion: 1, requestSha256: sha256(bytes), exportSha256: await prepareExport(exportDirectory, record, null),
+  let prepared;
+  const exportSha256 = await prepareExport(exportDirectory, record, null, (value) => { prepared = value; });
+  const binding = { schemaVersion: 1, requestSha256: sha256(bytes), exportSha256,
     configurationSha256, model: "claude-fixture" };
   const replay = await runReview({ request: record, expect: binding, prepared, directory: output, excluded: [exportDirectory],
     run: async ({ files, prompt, session }) => {
@@ -90,7 +91,7 @@ async function scopedHandover(f, workspace, head, gates, attempt, {
     request, requestFileSha256: sha256(bytes), expect, expectFileSha256: sha256(expectationBytes), exportDirectory, output };
 }
 
-async function exerciseLineage(t, goalFirst, remediation = false) {
+async function exerciseLineage(t, goalFirst, remediation = false, part = "all") {
   const f = await fixture(t, { lowTouch: true, integratedOptIn: goalFirst, extraScope: remediation ? ["tests"] : [] });
   const records = path.join(f.root, "records");
   await mkdir(records, { mode: 0o700 });
@@ -102,8 +103,8 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
     return { file, sha256: sha256(bytes) };
   };
   const hostConfiguration = await save("host", { schemaVersion: 1, localHarness: null });
-  const approvedGates = goalFirst ? [gateArgv] : [gateArgv, [process.execPath, "--version"]];
-  const unrelated = [[process.execPath, "-e", "process.exit(0)"]];
+  const approvedGates = goalFirst ? [gateArgv] : [gateArgv, process.platform === "win32" ? [process.execPath, "--version"] : ["/bin/true"]];
+  const unrelated = [process.platform === "win32" ? [process.execPath, "-e", "process.exit(0)"] : ["/bin/echo", "ok"]];
   const guidance = twoGroupGuidance(f.planDigest);
   const taskGuidance = goalFirst ? undefined : { ...guidance, groups: [{ ...guidance.groups[0], gates: approvedGates }] };
   await f.write(f.workspace, "widget.txt", "new");
@@ -111,7 +112,7 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
   await f.write(f.workspace, own + "/tasks.md", "# Tasks\n\n## 1. Widget\n- [x] 1.1 Pass the widget gate\n");
   const reviewedAncestor = f.commit(f.workspace, "Reviewed outcome");
   const ancestorGate = await gateFixture(retained, reviewedAncestor, "ancestor", approvedGates);
-  const forgedAncestor = goalFirst ? null : await gateFixture(retained, reviewedAncestor, "forged-ancestor", unrelated);
+  const forgedAncestor = goalFirst || !["all", "forged", "receipt-and-forged"].includes(part) ? null : await gateFixture(retained, reviewedAncestor, "forged-ancestor", unrelated);
   const reviewer = path.join(f.root, "ancestor-checkout");
   f.git(f.repo, "worktree", "add", "--detach", reviewer, reviewedAncestor);
   const configurationSha256 = hostConfiguration.sha256;
@@ -127,7 +128,7 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
   const finalGate = await gateFixture(retained, head, "final", approvedGates);
   const regressionArgv = [process.execPath, "--test", "tests/widget.test.mjs"];
   const regression = remediation ? await gateFixture(retained, head, "regression", [regressionArgv]) : null;
-  const forgedFinal = goalFirst ? null : await gateFixture(retained, head, "forged-final", unrelated);
+  const forgedFinal = goalFirst || !["all", "forged", "receipt-and-forged"].includes(part) ? null : await gateFixture(retained, head, "forged-final", unrelated);
   const pullRequest = "https://github.com/Example/Fixture/pull/1";
   const issue = "https://github.com/Example/Fixture/issues/2";
   const observedAt = new Date().toISOString();
@@ -248,6 +249,9 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
   assert.equal(proof.reviewedAncestor, reviewedAncestor);
   assert.equal(readiness.reviewReference, proof.ancestorReview.reference);
   assert.equal(readiness.gateReference, finalGate.captured.value.wrapperSha256);
+  const lineageRequest = { repo: f.repo, change, head, base: f.base, plan: f.plan, mode: f.policy.mode,
+    target: f.base, "expect-plan": f.planDigest };
+  if (part === "all" || part === "readiness") {
   assert.equal((await f.run("status", input)).value.state, "finish-ready");
   for (const [label, replacement] of [
     ["wrong-gate", { finalGate: ancestorGate.gateRun }],
@@ -267,8 +271,6 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
     { configurationSha256, goalDigest: goalFirst ? f.planDigest : undefined });
   assert.equal((await f.run("finish-readiness", { ...input, prFixLineage: undefined, gateRun: finalGate.gateRun,
     handover: full, attempt: { id: "full-review" } })).value.ready, true);
-  const lineageRequest = { repo: f.repo, change, head, base: f.base, plan: f.plan, mode: f.policy.mode,
-    target: f.base, "expect-plan": f.planDigest };
   if (!goalFirst) {
     await assert.rejects(verifyPrFixLineage(lineageRequest, prFixLineage, verifyHandover,
       { acceptedAncestorGate: proof.ancestorGate }), /Missing approved Task-Guided PR-fix gate authority/);
@@ -282,6 +284,8 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
       prFixLineage: await save("unrelated-final-bundle", { ...bundle, finalGate: wrongFinal.gateRun }) })).value;
     assert.equal(rejected.issue, "Gate commands differ from approved acceptance", JSON.stringify(rejected));
   }
+  }
+  if (part === "readiness") return;
   const identity = { repo: f.repo, workspace: f.workspace, repository: "Example/Fixture", branch: "change/" + change,
     change, candidate: head, policyRevision: f.base, targetRevision: f.base, target: "main", mode: f.policy.mode,
     plan: f.plan, planDigest: f.planDigest, issue };
@@ -337,7 +341,28 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
   assert.equal(exec(process.execPath, args).status, 1);
   const referenceArgs = (key, ref) => [`--${key}`, ref.file, `--${key}-sha256`, ref.sha256];
   const lineageArgs = referenceArgs("pr-fix-lineage", prFixLineage);
-  const replayReceipt = (receiptArgs, ...evidenceArgs) => exec(process.execPath, [...receiptArgs, ...lineageArgs, ...evidenceArgs]);
+  const pinnedKeys = new Set([ancestorReview, deltaReview].map(JSON.stringify));
+  const verifiedReviews = new Map();
+  const pinnedReview = async (ref) => {
+    const key = JSON.stringify(ref);
+    if (!pinnedKeys.has(key)) return verifyHandover(ref);
+    if (!verifiedReviews.has(key)) verifiedReviews.set(key, await verifyHandover(ref));
+    return structuredClone(verifiedReviews.get(key));
+  };
+  const replayRaw = async (receiptArgs, evidenceArgs) => {
+    const pairs = [...receiptArgs.slice(2), ...evidenceArgs];
+    const options = Object.fromEntries(Array.from({ length: pairs.length / 2 }, (_, index) => [pairs[index * 2].slice(2), pairs[index * 2 + 1]]));
+    for (const [key, field] of [["pr-fix-lineage", "prFixLineage"], ["finish-checkpoint", "finishCheckpoint"], ["finish-readback", "finishRemote"]]) {
+      if (options[key]) options[field] = { file: options[key], sha256: options[`${key}-sha256`] };
+    }
+    try {
+      const value = await verifyReceiptEvidence({ ...options, limit: 200, verifyHandover: pinnedReview });
+      return { status: 0, stdout: JSON.stringify({ ok: true, ...value }) };
+    } catch (error) {
+      return { status: 1, stdout: JSON.stringify({ ok: false, error: error.message }) };
+    }
+  };
+  const replayReceipt = (receiptArgs, ...evidenceArgs) => replayRaw(receiptArgs, [...lineageArgs, ...evidenceArgs]);
   let evidenceArgs = [];
   if (!goalFirst) {
     const authority = readiness.gateAuthority;
@@ -378,37 +403,41 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
     assert.equal(unpinned.reason, "FINISH_OBSERVATIONS_UNVERIFIED", JSON.stringify(unpinned));
     assert.equal(unpinned.detail, "Missing approved Task-Guided PR-fix gate authority");
 
-    const refused = (replay, reason) => {
+    const refused = async (pending, reason) => {
+      const replay = await pending;
       assert.equal(replay.status, 1, replay.stdout);
       assert.match(JSON.parse(replay.stdout).error, reason);
     };
-    refused(replayReceipt(args, ...readbackArgs), /Missing independently retained/);
-    refused(replayReceipt(args, ...checkpointArgs), /Missing independently retained/);
-    refused(replayReceipt(args, ...checkpointArgs, ...referenceArgs("finish-readback", finishRemote)), /does not establish a protected merge/);
-
     const wrongVerified = await gateFixture(retained, verified, "unrelated-verified", unrelated);
     assert.equal(wrongVerified.captured.value.ok, true, wrongVerified.captured.stdout);
+    if (part !== "forged") {
+    await refused(replayReceipt(args, ...readbackArgs), /Missing independently retained/);
+    await refused(replayReceipt(args, ...checkpointArgs), /Missing independently retained/);
+    await refused(replayReceipt(args, ...checkpointArgs, ...referenceArgs("finish-readback", finishRemote)), /does not establish a protected merge/);
+
     const withGate = (gate) => ({ ...postMergeValue, integrated: { ...postMergeValue.integrated, gate } });
     const checkReadback = (ref) => replayReceipt(args, ...checkpointArgs, ...referenceArgs("finish-readback", ref));
-    refused(checkReadback(await save("wrong-revision", withGate(finalGate.gateRun))), /different revision\/tree/);
-    refused(checkReadback(await save("wrong-argv", withGate(wrongVerified.gateRun))), /differ from approved acceptance/);
+    await refused(checkReadback(await save("wrong-revision", withGate(finalGate.gateRun))), /different revision\/tree/);
+    await refused(checkReadback(await save("wrong-argv", withGate(wrongVerified.gateRun))), /differ from approved acceptance/);
     const copiedGate = { ...verifiedGate.gateRun, file: path.join(records, "copied-gate.json") };
     const exactGateBytes = await readFile(verifiedGate.gateRun.file);
     await writeFile(copiedGate.file, exactGateBytes);
     const copyReadback = await save("copy-readback", withGate(copiedGate));
-    refused(checkReadback({ ...copyReadback, sha256: postMergeRemote.sha256 }), /observation file identity mismatch/);
+    await refused(checkReadback({ ...copyReadback, sha256: postMergeRemote.sha256 }), /observation file identity mismatch/);
     const unretained = { ...copiedGate, file: path.join(f.root, "unretained-gate.json") };
     await writeFile(unretained.file, exactGateBytes);
-    refused(checkReadback(await save("unretained-readback", withGate(unretained))), /outside retained records/);
-    refused(checkReadback(await save("wrong-checkpoint-readback", { ...postMergeValue, checkpointSha256: unpinnedCheckpoint.sha256 })),
+    await refused(checkReadback(await save("unretained-readback", withGate(unretained))), /outside retained records/);
+    await refused(checkReadback(await save("wrong-checkpoint-readback", { ...postMergeValue, checkpointSha256: unpinnedCheckpoint.sha256 })),
       /does not bind the held checkpoint/);
     await chmod(records, 0o755);
     try {
-      refused(replayReceipt(args, ...evidenceArgs), /owner-private/);
+      await refused(replayReceipt(args, ...evidenceArgs), /owner-private/);
     } finally {
       await chmod(records, 0o700);
     }
+    }
 
+    if (["all", "forged", "receipt-and-forged"].includes(part)) {
     for (const forged of [forgedAncestor, forgedFinal]) {
       assert.equal(forged.captured.value.ok, true, forged.captured.stdout);
     }
@@ -428,38 +457,45 @@ async function exerciseLineage(t, goalFirst, remediation = false) {
       review: { ...receipt.review, reviewer: forgedProof.ancestorReview.session, reference: forgedProof.ancestorReview.reference,
         gates: rows(reviewedAncestor, unrelated) } });
     const forgedLineageArgs = referenceArgs("pr-fix-lineage", forgedBundle);
-    refused(exec(process.execPath, [...forgedArgs, ...forgedLineageArgs, ...evidenceArgs]), /lineage differs from the held checkpoint/);
-    refused(exec(process.execPath, [...forgedArgs, ...forgedLineageArgs]), /Missing independently retained/);
+    await refused(replayRaw(forgedArgs, [...forgedLineageArgs, ...evidenceArgs]), /lineage differs from the held checkpoint/);
+    await refused(replayRaw(forgedArgs, forgedLineageArgs), /Missing independently retained/);
     const forgedAuthorityRef = await save("forged-authority", forgedAuthority);
-    refused(exec(process.execPath, [...forgedArgs, ...forgedLineageArgs, ...referenceArgs("gate-authority", forgedAuthorityRef),
+    await refused(exec(process.execPath, [...forgedArgs, ...forgedLineageArgs, ...referenceArgs("gate-authority", forgedAuthorityRef),
       ...referenceArgs("verified-gate-run", wrongVerified.gateRun)]), /Unknown option.*gate-authority/);
+    }
 
+    if (part !== "forged") {
     const { args: wrongMerge } = await archiveReceipt("wrong-merge", { ...receipt, integrated: head });
-    refused(replayReceipt(wrongMerge, ...evidenceArgs), /merge or verified SHA differs/);
+    await refused(replayReceipt(wrongMerge, ...evidenceArgs), /merge or verified SHA differs/);
     const { args: wrongVerifiedSha } = await archiveReceipt("wrong-verified", { ...receipt, verified: integrated, gates: rows(integrated) });
-    refused(replayReceipt(wrongVerifiedSha, ...evidenceArgs), /merge or verified SHA differs/);
+    await refused(replayReceipt(wrongVerifiedSha, ...evidenceArgs), /merge or verified SHA differs/);
 
     const { args: wrongRows } = await archiveReceipt("unrelated-rows", { ...receipt, gates: rows(verified, unrelated) });
-    refused(replayReceipt(wrongRows, ...evidenceArgs), /Receipt gate commands differ from approved acceptance/);
+    await refused(replayReceipt(wrongRows, ...evidenceArgs), /Receipt gate commands differ from approved acceptance/);
     const { args: wrongReview } = await archiveReceipt("unrelated-review", { ...receipt, review: { ...receipt.review, gates: rows(reviewedAncestor, unrelated) } });
-    refused(replayReceipt(wrongReview, ...evidenceArgs), /Receipt gate commands differ from approved acceptance/);
+    await refused(replayReceipt(wrongReview, ...evidenceArgs), /Receipt gate commands differ from approved acceptance/);
 
     const { prFixLineage: omitted, ...ordinary } = receipt;
     const legacyRows = (revision) => [{ command: "fixture gate", commit: revision, exitCode: 0, evidence: "retained fixture gate" }];
     const { args: ordinaryArgs } = await archiveReceipt("ordinary", { ...ordinary, gates: legacyRows(verified),
       review: { ...ordinary.review, head, gates: legacyRows(head) } });
-    const ordinaryReplay = exec(process.execPath, ordinaryArgs);
+    const ordinaryReplay = await replayRaw(ordinaryArgs, []);
     assert.equal(ordinaryReplay.status, 0, ordinaryReplay.stdout);
+    }
   }
-  const replay = replayReceipt(args, ...evidenceArgs);
+  const replay = await replayReceipt(args, ...evidenceArgs);
   assert.equal(replay.status, 0, replay.stdout);
   assert.deepEqual(JSON.parse(replay.stdout).prFixLineage, proof);
+  const archiveProof = await verifyArchive({ repo: path.join(f.root, "archive-receipt"), change, verified, head: archived, archive, receiptSha256: receiptRef.sha256, receiptFile: receiptRef.file, committedReceiptPath: receiptPath, issue, prFixLineage, verifyHandover, ...(goalFirst ? {} : { finishCheckpoint, finishRemote: { file: evidenceArgs[5], sha256: evidenceArgs[7] } }) });
+  assert.deepEqual(archiveProof.prFixLineage, proof);
+  assert.equal(exec(process.execPath, [...args, ...lineageArgs, ...evidenceArgs]).status, 0);
   assert.throws(() => verifyPrFixIntegration({ repo: f.repo, plan: f.plan, head }, proof, head, reviewedAncestor), /ancestry/);
 }
 
 test("sealed Goal-First PR-fix lineage reaches finish, rejects stale evidence and replays from committed archive", (t) => exerciseLineage(t, true));
 test("bounded PR remediation verifies regression and independent exact-head delta review", (t) => exerciseLineage(t, true, true));
-test("Task-Guided PR-fix replay requires approved ordered gates through receipt and verified evidence", (t) => exerciseLineage(t, false));
+test("Task-Guided PR-fix readiness preserves ordered gates and verified evidence", (t) => exerciseLineage(t, false, false, "readiness"));
+test("Task-Guided PR-fix receipt and forged-gate controls preserve ordered gates and verified evidence", (t) => exerciseLineage(t, false, false, "receipt-and-forged"));
 
 test("targeted Task-Guided finish accepts lowercase progress and binds only newly checked tasks to the packet", async (t) => {
   const f = await fixture(t, { integratedOptIn: false, lowTouch: true });

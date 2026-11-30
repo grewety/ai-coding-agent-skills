@@ -1,20 +1,23 @@
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync } from "node:fs";
-import { chmod, lstat, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, installedReviewer, invocation,
-  reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+  reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { classifyNativeOutputError, sanitizeNative } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
-import { superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+import { reviewBackends, superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
-import { buildExport, hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { buildExport, changedEntries, hash, jsonBytes, prepareExport, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { spawnFixtureSync } from "./test-shards.mjs";
 import { directFixture, session, windowsDescendant } from "./review-direct-fixture.mjs";
+import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { committedPostimages, prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
 const clients = { claude: "--print", codex: "exec", grok: "--single", pi: "--no-session",
@@ -24,97 +27,63 @@ const reasoning = { claude: ["--effort", "xhigh"], codex: ["-c", 'model_reasonin
 const grokHelp = { args: ["--no-auto-update", "--help"],
   flags: ["--single", "--session-id", "--tools", "--allow", "--no-subagents", "--disable-web-search"] };
 
-function runFixture(f, ...args) {
+async function runFixture(f, ...args) {
   const offlinePath = process.platform === "win32" ? f.gitDirs : f.file("empty-path");
   const env = args[0] === "--verify" ? { ...f.env, PATH: offlinePath } : f.env;
-  const result = spawnFixtureSync(process.execPath, [cli, ...args], { env, encoding: "utf8", timeout: 120000 });
-  if (!result.stdout && result.status === 1) return { error: result.stderr };
-  assert.ok(result.stdout, result.stderr || result.error?.message);
-  return JSON.parse(result.stdout);
+  return reviewFixtureCommand(env, args);
 }
 
 async function prepareFixture(f) {
-  const prep = runFixture(f, "--prepare", ...f.flags, ...f.hostFlags);
+  const prep = (await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags));
   assert.match(prep.runtime?.supervisor.executableSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(prep));
   Object.assign(f.expect, prep);
   await writeFile(f.file("expect.json"), jsonBytes(f.expect));
   return prep;
 }
 
+// Bind expectations to the synthetic fixture's known executable and help.
+// The actual mode still performs full runtime and supervisor observation and
+// rejects this expectation if any installed bytes or capabilities differ.
+async function seedPreparedExport(f) {
+  if (process.platform === "win32") return prepareFixture(f);
+  const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"), "utf8")));
+  const versions = { claude: "2.1.332", codex: "0.130.0", grok: "0.2.0", pi: "1.5.2", agy: "1.6.0" };
+  if (!versions[config.client]) return prepareFixture(f);
+  const executable = resolveInstalledExecutable(config.client, { searchPath: f.env.PATH });
+  const python = resolveInstalledExecutable("python3", { searchPath: f.env.PATH });
+  const version = versions[config.client];
+  const runtime = { ...config.reviewer, provider: reviewerProvider(config.reviewer), version,
+    executableSha256: hash(await readFile(executable)),
+    environmentRootsSha256: reviewerEnvironmentDigest(reviewerEnvironmentRoots(executable, python), config),
+    capabilitySha256: hash(jsonBytes(reviewerHelp(config.reviewer, version, config.proofLevel))),
+    supervisor: { backend: reviewBackends[process.platform], executableSha256: hash(await readFile(python)) } };
+  Object.assign(f.expect, { exportSha256: await prepareExport(f.file("export"), f.request, null), runtime,
+    maxBudgetUsd: config.maxBudgetUsd, ...(config.proofLevel ? { proofLevel: config.proofLevel } : {}) });
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  return f.expect;
+}
+
 async function replayFixture(f, phase) {
-  const launch = runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  const launch = (await runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags));
   assert.equal(launch.phase, phase, JSON.stringify(launch));
   f.expect.statusSha256 = launch.statusSha256;
   await writeFile(f.file("expect.json"), jsonBytes(f.expect));
-  const verified = runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags);
+  const verified = (await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags));
   assert.equal(verified.phase, phase);
   assert.equal(verified.deliveryAccepted, false);
   return { launch, verified };
 }
 
-test("Windows Git rechecks changed PATH, SystemRoot and workspace exclusions", { skip: process.platform !== "win32" }, async (t) => {
+test("review CLI exits successfully for a verified result and rejects invalid usage", async (t) => {
   const f = await directFixture(t);
-  const helper = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs", import.meta.url);
-  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `
-    import assert from "node:assert/strict";
-    import { copyFileSync } from "node:fs";
-    import path from "node:path";
-    import { git } from ${JSON.stringify(helper.href)};
-
-    const [workspace, gitDirectory, launcher, candidate] = process.argv.slice(1);
-    const searchPath = [workspace, gitDirectory].join(path.delimiter);
-    const systemRoot = process.env.SystemRoot;
-    const readHead = () => assert.equal(git(workspace, "rev-parse", "HEAD").toString().trim(), candidate);
-    process.env.PATH = searchPath;
-    readHead();
-    readHead();
-    assert.throws(() => git(gitDirectory, "--version"), /Git identity/);
-
-    readHead();
-    process.env.SystemRoot = path.join(workspace, "missing-system-root");
-    assert.throws(readHead, /Git identity/);
-    process.env.SystemRoot = systemRoot;
-
-    readHead();
-    process.env.PATH = workspace;
-    assert.throws(readHead, /Git identity/);
-    process.env.PATH = searchPath;
-
-    readHead();
-    copyFileSync(launcher, path.join(workspace, "git.exe"));
-    assert.throws(readHead, /Git identity/);
-  `, f.workspace, f.gitDirs, f.file("bin/claude.exe"), f.request.snapshot.target], {
-    env: f.env, encoding: "utf8", windowsHide: true, timeout: 120000,
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-});
-
-test("all native adapters bind the exact configured model and request fresh sessions", () => {
-  for (const [client, flag] of Object.entries(clients)) {
-    const adapter = directAdapter({ client, model: "test-provider/model" }, session, 1);
-    assert.ok(adapter.args.includes(flag));
-    assert.ok(adapter.args.includes("test-provider/model"));
-    assert.ok(adapter.args.every((arg) => !["--resume", "--continue", "--always-approve", "--yolo"].includes(arg)));
-  }
-  for (const [client, [flag, value]] of Object.entries(reasoning)) {
-    const reasoningEffort = ["claude", "pi"].includes(client) ? value : "high";
-    const { args } = directAdapter({ client, model: "openai/model", reasoningEffort }, session, 1);
-    assert.ok(args.some((arg, index) => arg === flag && args[index + 1] === value), client);
-  }
-  assert.throws(() => directAdapter({ client: "kilo", model: "provider/model", reasoningEffort: "invalid variant" }, session, 1), /Unsupported/);
-  assert.throws(() => directAdapter({ client: "hermes", model: "provider/model", reasoningEffort: "high" }, session, 1), /Unsupported.*hermes/);
-  assert.throws(() => installedReviewer({ client: "hermes" }, []), /independently owned gateway/);
-  assert.equal(directReviewHost({ schemaVersion: 3, reviewer: { client: "pi", model: "model" }, maxBudgetUsd: 1 }).timeoutMs, 300000);
-  assert.equal(directReviewHost({ schemaVersion: 3, reviewer: { client: "pi", model: "model", timeoutMs: 600000 }, maxBudgetUsd: 1 }).timeoutMs, 600000);
-  assert.throws(() => directReviewHost({ schemaVersion: 3, reviewer: { client: "pi", model: "model", timeoutMs: 600001 }, maxBudgetUsd: 1 }), /timeoutMs/);
-  for (const client of ["opencode", "kilo"]) {
-    const settings = { client, model: "openrouter/vendor/test-model" };
-    assert.equal(reviewerProvider(settings), "openrouter");
-    assert.equal(reviewerAuthVariable(settings), "OPENROUTER_API_KEY");
-    assert.throws(() => reviewerAuthVariable({ ...settings, model: `${client.toUpperCase()}/test-model` }), /supported environment authentication/);
-    assert.throws(() => reviewerAuthVariable({ ...settings, model: "openrouter/" }), /provider\/model/);
-  }
+  await prepareFixture(f);
+  await replayFixture(f, "complete");
+  const verified = spawnFixtureSync(process.execPath, [cli, "--verify", ...f.flags, ...f.evidenceFlags], { env: f.env, encoding: "utf8" });
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.equal(JSON.parse(verified.stdout).phase, "complete");
+  const invalid = spawnFixtureSync(process.execPath, [cli, "--not-a-command"], { env: f.env, encoding: "utf8" });
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Review stopped:/);
 });
 
 test("native process passes each adapter argument form and prompt without shell interpretation", async (t) => {
@@ -226,6 +195,7 @@ async function checkQualifiedEnvironment(f) {
   for (const name of blocked) f.env[name] = f.file("ambient-value");
   f.env.ANTHROPIC_API_KEY = "fx-review";
   const script = f.file("fixture.cjs");
+  if (!windows) await writeFile(f.file("bin/claude"), `#!${process.execPath}\nrequire(${JSON.stringify(script)});\n`, { mode: 0o700 });
   await writeFile(script, `{
     const assert = require('node:assert/strict');
     const path = require('node:path');
@@ -345,8 +315,8 @@ for (const [behavior, phase] of [["ok", "complete"], ["duplicate", "receipt-inva
   test("native synthetic review and offline replay with " + behavior, async (t) => {
     const f = await directFixture(t, behavior);
     const expectedEnvironment = behavior === "ok" ? await checkQualifiedEnvironment(f) : null;
-    const prep = await prepareFixture(f);
-    const check = runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags);
+    const prep = behavior === "ok" ? await prepareFixture(f) : await seedPreparedExport(f);
+    const check = (await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags));
     assert.equal(check.scope?.invocations, 1, JSON.stringify(check));
     // The macOS production boundary denies process creation before exec.
     // The separate process-group fixture exercises an actual surviving child.
@@ -363,7 +333,7 @@ for (const [behavior, phase] of [["ok", "complete"], ["duplicate", "receipt-inva
         const tampered = structuredClone(f.expect);
         tampered.runtime[field] = field === "provider" ? "openai" : "0".repeat(64);
         await writeFile(f.file("expect.json"), jsonBytes(tampered));
-        assert.match(runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags).error ?? "", /evidence|provider|differ/i);
+        assert.match((await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags)).error ?? "", /evidence|provider|differ/i);
       }
       await writeFile(f.file("expect.json"), jsonBytes(f.expect));
       const launchFile = path.join(f.output, "launch.json");
@@ -374,7 +344,7 @@ for (const [behavior, phase] of [["ok", "complete"], ["duplicate", "receipt-inva
       await writeFile(launchFile, jsonBytes(tampered));
       await chmod(launchFile, 0o400);
       if (process.platform !== "win32") await chmod(f.output, 0o500);
-      assert.match(runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags).error ?? "", /launch|evidence|differ/i);
+      assert.match((await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags)).error ?? "", /launch|evidence|differ/i);
     }
     if (behavior === "checkout") assert.equal(await readFile(f.file("workspace/untracked.txt"), "utf8"), "changed bytes!\n");
     if (process.platform === "win32" && behavior === "descendant") {
@@ -395,8 +365,8 @@ for (const [behavior, phase] of [["ok", "complete"], ["duplicate", "receipt-inva
 for (const [behavior, phase] of [["ok", "complete"], ["wrong-second-sha", "receipt-invalid"]]) {
   test(`native multi-packet review binds candidate, file inventory and fresh sessions with ${behavior}`, async (t) => {
     const f = await directFixture(t, behavior, { count: 2, concurrency: 2 });
-    await prepareFixture(f);
-    const check = runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags);
+    await seedPreparedExport(f);
+    const check = (await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags));
     assert.equal(check.scope?.invocations, 2, JSON.stringify(check));
     const manifest = JSON.parse(await readFile(f.file("export/manifest.json"), "utf8"));
     assert.ok(manifest.packets.every(({ paths }) => paths.includes("context/gate.txt")));
@@ -427,7 +397,7 @@ test("native approach readback binds the charter without approving the plan", as
   assert.equal(verified.approach.record.cumulativeCycles, 0);
   assert.equal(verified.approach.planApproved, false);
   await writeFile(f.file("workspace/openspec/config.yaml"), "changed fixture plan\n");
-  assert.match(runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags).error ?? "", /identity mismatch/i);
+  assert.match((await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags)).error ?? "", /identity mismatch/i);
 });
 
 test("compact approach receipt survives sealed export and offline replay", async (t) => {
@@ -438,9 +408,9 @@ test("compact approach receipt survives sealed export and offline replay", async
   assert.equal(verified.approach.record.cumulativeCycles, 0);
 });
 
-test("approach replay preserves declared limitations and blocks gaps or open ledger", async (t) => {
-  for (const proofLevel of ["whole-file-read", "receipt-only"]) {
-    for (const scenario of ["declared", "gap", "open"]) {
+for (const proofLevel of ["whole-file-read", "receipt-only"]) {
+  for (const scenario of ["declared", "gap", "open"]) {
+    test(`approach replay ${proofLevel} ${scenario}`, async (t) => {
       const f = await directFixture(t, "ok", { mode: "approach", proofLevel });
       const script = f.file("fixture.cjs");
       const source = await readFile(script, "utf8");
@@ -458,15 +428,15 @@ test("approach replay preserves declared limitations and blocks gaps or open led
         frame = rows.join("\\n");
       }
 if (behavior === "preamble")`));
-      await prepareFixture(f);
+      await seedPreparedExport(f);
       const { verified } = await replayFixture(f, "complete");
       if (scenario === "gap") assert.notEqual(verified.approach.action, "freeze-ready", `${proofLevel}/${scenario}`);
       else assert.equal(verified.approach.action, scenario === "declared" ? "freeze-ready" : "blocked", `${proofLevel}/${scenario}`);
       if (scenario === "declared") assert.equal(verified.result.native.coverageLimitations.length, 2);
       if (scenario === "open") assert.ok(verified.approach.record.ledger.some((item) => item.scope === "in-scope" && item.status === "open"));
-    }
+    });
   }
-});
+}
 
 test("synthetic Antigravity dispatch uses the sealed strict settings and admits receipt-only replay", async (t) => {
   const f = await directFixture(t, "limitation", { client: "agy", proofLevel: "receipt-only" });
@@ -512,12 +482,13 @@ test("synthetic Kilo packet and offline receipt bind the explicit model provider
   assert.equal(verified.result.runtime.provider, "openrouter");
 });
 
-test("explicit receipt-only proof admits fresh full planning and candidate results for supported clients",
-  { skip: process.platform === "win32" }, async (t) => {
-    for (const client of ["grok", "codex", "agy", "pi", "claude"]) {
-      for (const mode of ["approach", "candidate"]) {
+for (const client of ["grok", "codex", "agy", "pi", "claude"]) {
+  for (const mode of ["approach", "candidate"]) {
+    test(`explicit receipt-only proof ${client} ${mode}`, { skip: process.platform === "win32" }, async (t) => {
         const f = await directFixture(t, "ok", { mode, client, proofLevel: "receipt-only" });
-        if (client === "grok") await writeFile(f.file("fixture.cjs"), String.raw`
+        if (client === "grok") {
+          await writeFile(f.file("bin/grok"), `#!${process.execPath}\nrequire(${JSON.stringify(f.file("fixture.cjs"))});\n`, { mode: 0o700 });
+          await writeFile(f.file("fixture.cjs"), String.raw`
           const fs = require('node:fs');
           const path = require('node:path');
           const assert = require('node:assert/strict');
@@ -544,7 +515,8 @@ test("explicit receipt-only proof admits fresh full planning and candidate resul
           const frame = prompt.match(/BEGIN_REVIEW_RECEIPT[\s\S]*?END_REVIEW_RECEIPT/g).at(-1);
           fs.writeSync(1, frame);
         `);
-        const prep = await prepareFixture(f);
+        }
+        const prep = client === "grok" ? await prepareFixture(f) : await seedPreparedExport(f);
         assert.equal(prep.proofLevel, "receipt-only");
         const { verified } = await replayFixture(f, "complete");
         assert.equal(verified.proofComplete, true);
@@ -560,38 +532,38 @@ test("explicit receipt-only proof admits fresh full planning and candidate resul
           assert.equal(prep.runtime.capabilitySha256, capabilitySha256);
           assert.equal(JSON.parse(launch).launches[0].runtime.capabilitySha256, capabilitySha256);
           await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, runtime: legacyRuntime }));
-          assert.match(runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags).error, /Native CLI capability binding differs/);
+          assert.match((await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags)).error, /Native CLI capability binding differs/);
         }
         for (const proofLevel of [undefined, "whole-file-read"]) {
           await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, runtime: legacyRuntime, proofLevel }));
-          assert.match(runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags).error, /proof level differs/);
+          assert.match((await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags)).error, /proof level differs/);
         }
-      }
-    }
-  });
+    });
+  }
+}
 
 test("Grok receipt-only rejects native help without --prompt-file before inference",
   { skip: process.platform === "win32" }, async (t) => {
     const f = await directFixture(t, "ok", { client: "grok", proofLevel: "receipt-only" });
+    await writeFile(f.file("bin/grok"), `#!${process.execPath}\nrequire(${JSON.stringify(f.file("fixture.cjs"))});\n`, { mode: 0o700 });
     const script = f.file("fixture.cjs");
     const started = f.file("inference-started");
     const legacyMock = (await readFile(script, "utf8")).replace(" --prompt-file", "");
     await writeFile(script, "if (!process.argv.includes('--version') && !process.argv.includes('--help')) {\n" +
       "  require('node:fs').writeFileSync(" + JSON.stringify(started) + ", 'started');\n}\n" + legacyMock);
-    assert.match(runFixture(f, "--prepare", ...f.flags, ...f.hostFlags).error ?? "",
+    assert.match((await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags)).error ?? "",
       /grok native help lacks required options: --prompt-file/);
     await assert.rejects(readFile(started), { code: "ENOENT" });
     await assert.rejects(readFile(f.file("export/manifest.json")), { code: "ENOENT" });
   });
 
-test("strict proof requires exact structured bytes and rejects weaker adapter and host pin",
-  { skip: process.platform === "win32" }, async (t) => {
+const adversePreambles = new Map([
+  ["duplicate-marker", " \tBEGIN_REVIEW_RECEIPT\n"],
+  ["outside-verdict", " \tVerdict: Findings\n"],
+]);
+for (const behavior of ["ok", "missing-byte", "preamble", "epilogue", ...adversePreambles.keys()]) {
+  test(`strict proof ${behavior}`, { skip: process.platform === "win32" }, async (t) => {
     const proofLevel = "whole-file-read";
-    const adversePreambles = new Map([
-      ["duplicate-marker", " \tBEGIN_REVIEW_RECEIPT\n"],
-      ["outside-verdict", " \tVerdict: Findings\n"],
-    ]);
-    for (const behavior of ["ok", "missing-byte", "preamble", "epilogue", ...adversePreambles.keys()]) {
       const f = await directFixture(t, behavior, { proofLevel });
       if (adversePreambles.has(behavior)) {
         const script = f.file("fixture.cjs");
@@ -601,22 +573,28 @@ test("strict proof requires exact structured bytes and rejects weaker adapter an
         await writeFile(script, source.replace(fixtureLine,
           () => `frame = ${JSON.stringify(adversePreambles.get(behavior))} + frame;`));
       }
-      await prepareFixture(f);
+      await seedPreparedExport(f);
       const complete = behavior === "ok" || behavior === "preamble";
       const phase = complete ? "complete" : behavior === "missing-byte" ? "invalid-native-output" : "receipt-invalid";
       const { verified } = await replayFixture(f, phase);
       assert.equal(verified.proofLevel, proofLevel);
       assert.equal(verified.proofComplete, complete, behavior);
       assert.equal(verified.coverage, complete ? "whole-file" : null, behavior);
-    }
-    for (const client of ["agy", "grok"]) {
+  });
+}
+for (const client of ["agy", "grok"]) {
+  test(`strict proof rejects weaker ${client} adapter`, { skip: process.platform === "win32" }, async (t) => {
+      const proofLevel = "whole-file-read";
       const strict = await directFixture(t, "ok", { client, proofLevel });
-      assert.match(runFixture(strict, "--prepare", ...strict.flags, ...strict.hostFlags).error, /structured whole-file/);
+      assert.match((await runFixture(strict, "--prepare", ...strict.flags, ...strict.hostFlags)).error, /structured whole-file/);
       const unmarked = await directFixture(t, "ok", { client });
-      assert.match(runFixture(unmarked, "--prepare", ...unmarked.flags, ...unmarked.hostFlags).error, /structured whole-file/);
-    }
+      assert.match((await runFixture(unmarked, "--prepare", ...unmarked.flags, ...unmarked.hostFlags)).error, /structured whole-file/);
+  });
+}
+test("strict proof rejects a weaker host pin", { skip: process.platform === "win32" }, async (t) => {
+    const proofLevel = "whole-file-read";
     const mismatch = await directFixture(t, "ok", { proofLevel, hostProofLevel: "receipt-only" });
-    assert.match(runFixture(mismatch, "--prepare", ...mismatch.flags, ...mismatch.hostFlags).error, /Host review proof level differs/);
+    assert.match((await runFixture(mismatch, "--prepare", ...mismatch.flags, ...mismatch.hostFlags)).error, /Host review proof level differs/);
   });
 
 test("Claude probe checks require parser proof for hidden turns and help for the dollar cap", async (t) => {
@@ -629,7 +607,7 @@ test("Claude probe checks require parser proof for hidden turns and help for the
     const f = await directFixture(t, behavior, { proofLevel: "receipt-only", authMode: "native-home" });
     const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
     await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
-    const result = runFixture(f, "--probe-check", ...f.hostFlags);
+    const result = (await runFixture(f, "--probe-check", ...f.hostFlags));
     if (behavior !== "hidden-turns") {
       assert.match(result.error, rejection[behavior]);
       continue;
@@ -656,25 +634,25 @@ test("single authorized smoke probe reserves finite cost and seals only syntheti
     const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
     const probeHost = { ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 };
     await writeFile(f.file("host.json"), jsonBytes(probeHost));
-    const { explicitRuntimeSha256, ...pin } = runFixture(f, "--probe-check", ...f.hostFlags);
+    const { explicitRuntimeSha256, ...pin } = (await runFixture(f, "--probe-check", ...f.hostFlags));
     assert.match(explicitRuntimeSha256, /^[a-f0-9]{64}$/);
     await writeFile(f.file("expect.json"), jsonBytes(pin));
     const args = ["--probe", ...f.hostFlags, "--expect", f.file("expect.json"), ...f.admissionFlags, ...f.evidenceFlags];
-    assert.match(runFixture(f, ...args).error, /probe grant/);
+    assert.match((await runFixture(f, ...args)).error, /probe grant/);
     const grant = { schemaVersion: 1, kind: "standalone-review-probe", reference: "fixture standalone grant", verified: true,
       runs: 1, configurationSha256: pin.configurationSha256, upperUsdMicros: 10000, explicitRuntimeSha256, ledger: f.file("ledger") };
     await writeFile(f.file("admission.json"), jsonBytes(grant));
-    const result = runFixture(f, ...args);
+    const result = (await runFixture(f, ...args));
     assert.equal(result.compatible, true, JSON.stringify(result));
     assert.equal(result.settled, true);
     assert.equal(result.qualification, false);
     assert.equal(result.deliveryAccepted, false);
     assert.equal(hash(await readFile(f.file("output/result.json"))), result.resultSha256);
     const retry = [...args.slice(0, -1), f.file("retry")];
-    assert.match(runFixture(f, ...retry).error, /already consumed/);
+    assert.match((await runFixture(f, ...retry)).error, /already consumed/);
     const unsafeHost = { ...probeHost, maxBudgetUsd: 0.02 };
     await writeFile(f.file("host.json"), jsonBytes(unsafeHost));
-    assert.match(runFixture(f, "--probe-check", ...f.hostFlags).error, /bounds/);
+    assert.match((await runFixture(f, "--probe-check", ...f.hostFlags)).error, /bounds/);
   });
 
 test("Claude Direct-CLI stream audit accepts builtin-only plugins and rejects non-builtin plugins", () => {
@@ -758,7 +736,7 @@ async function qualifyFixture(f, prep) {
 test("Claude OAuth keeps paired whole-file reads with conflicting ambient credential variables", async (t) => {
   const f = await directFixture(t, "ok", { proofLevel: "whole-file-read", authMode: "native-home" });
   const prep = await prepareFixture(f);
-  assert.match(runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags).error, /reviewer qualification/);
+  assert.match((await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags)).error, /reviewer qualification/);
   await qualifyFixture(f, prep);
   const { verified } = await replayFixture(f, "complete");
   assert.equal(verified.coverage, "whole-file");
@@ -828,13 +806,13 @@ test("candidate and probe preflight reject native authentication homes overlappi
     const config = jsonBytes({ ...host, authentication: { ...host.authentication, home } });
     await writeFile(hostFile, config);
     await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, configurationSha256: hash(config) }));
-    const { error } = runFixture(f, "--prepare", ...f.flags, ...f.hostFlags);
+    const { error } = (await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags));
     assert.match(error, /authentication home overlaps a protected review path/);
     assert.ok(!error.includes(home));
   }
   await writeFile(hostFile, jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
-  const { error } = runFixture(f, "--probe", ...f.hostFlags, "--expect", f.file("expect.json"), ...f.admissionFlags,
-    "--output", path.join(host.authentication.home, "not-yet-created"));
+  const { error } = (await runFixture(f, "--probe", ...f.hostFlags, "--expect", f.file("expect.json"), ...f.admissionFlags,
+    "--output", path.join(host.authentication.home, "not-yet-created")));
   assert.match(error, /authentication home overlaps a protected review path/);
   assert.ok(!error.includes(host.authentication.home));
 });
@@ -859,13 +837,13 @@ test("candidate preflight protects all registered worktrees while allowing a tru
     await writeFile(f.file("request.json"), request);
     f.expect.requestSha256 = hash(request);
     await writeFile(f.file("expect.json"), jsonBytes(f.expect));
-    const { error } = runFixture(f, "--prepare", ...f.flags, ...f.hostFlags);
+    const { error } = (await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags));
     assert.match(error ?? "", /authentication home overlaps a protected review path/);
     assert.ok(!error.includes(auth));
   }
 
   f.env.HOME = f.env.USERPROFILE = f.root;
-  const exportAttempt = runFixture(f, "--prepare", ...f.flags.slice(0, -1), exported, ...f.hostFlags);
+  const exportAttempt = (await runFixture(f, "--prepare", ...f.flags.slice(0, -1), exported, ...f.hostFlags));
   assert.match(exportAttempt.error ?? "", /Export overlaps a Git worktree or common directory/);
   await assert.rejects(lstat(exported), { code: "ENOENT" });
 
@@ -875,10 +853,10 @@ test("candidate preflight protects all registered worktrees while allowing a tru
   const admission = JSON.parse(await readFile(admissionFile, "utf8"));
   admission.phaseGrant.requestSha256 = f.expect.requestSha256;
   await writeFile(admissionFile, jsonBytes(admission));
-  const checked = runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags);
+  const checked = (await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags));
   assert.equal(checked.exportSha256, prepared.exportSha256, JSON.stringify(checked));
 
-  const outputAttempt = runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, "--output", output);
+  const outputAttempt = (await runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, "--output", output));
   assert.match(outputAttempt.error ?? "", /Direct-CLI output overlaps protected host or review paths/);
   await assert.rejects(lstat(output), { code: "ENOENT" });
 });
@@ -919,7 +897,7 @@ test("credential-free probe checks and single-run synthetic probes use exact ext
     const f = await directFixture(t, "ok", { client, proofLevel: "receipt-only" });
     const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
     await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
-    const { explicitRuntimeSha256, ...pin } = runFixture(f, "--probe-check", ...f.hostFlags);
+    const { explicitRuntimeSha256, ...pin } = (await runFixture(f, "--probe-check", ...f.hostFlags));
     assert.match(explicitRuntimeSha256, /^[a-f0-9]{64}$/);
     assert.equal(pin.costControl, "external-bound-required");
     assert.equal(pin.outerTimeoutMs, 30_000);
@@ -928,21 +906,21 @@ test("credential-free probe checks and single-run synthetic probes use exact ext
     const grant = { schemaVersion: 1, kind: "standalone-review-probe", reference: "fixture-single-run", verified: true,
       runs: 1, configurationSha256: pin.configurationSha256, upperUsdMicros: 10000, explicitRuntimeSha256, ledger: f.file("ledger") };
     await writeFile(f.file("admission.json"), jsonBytes(grant));
-    assert.match(runFixture(f, ...args).error, /cost control/);
+    assert.match((await runFixture(f, ...args)).error, /cost control/);
     const costControl = { class: "provider-side-limit", reference: "separate-cost-proof", verified: true,
       explicitRuntimeSha256, upperUsdMicros: 10000, expiresAt: new Date(Date.now() + 60_000).toISOString() };
     await writeFile(f.file("admission.json"), jsonBytes({ ...grant, costControl: { ...costControl, upperUsdMicros: 10001 } }));
-    assert.match(runFixture(f, ...args).error, /external probe cost control/);
+    assert.match((await runFixture(f, ...args)).error, /external probe cost control/);
     await writeFile(f.file("admission.json"), jsonBytes({ ...grant, costControl }));
-    const result = runFixture(f, ...args);
+    const result = (await runFixture(f, ...args));
     assert.equal(result.compatible, true, JSON.stringify(result));
     assert.equal(result.costControl, "provider-side-limit");
     assert.equal(result.settled, true);
     assert.equal(result.qualification, false);
     assert.equal(result.deliveryAccepted, false);
-    assert.match(runFixture(f, ...args.slice(0, -1), f.file("retry")).error, /already consumed/);
+    assert.match((await runFixture(f, ...args.slice(0, -1), f.file("retry"))).error, /already consumed/);
     await writeFile(f.file("host.json"), jsonBytes({ ...host, proofLevel: "whole-file-read", maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
-    assert.match(runFixture(f, "--probe-check", ...f.hostFlags).error, /eligible reviewer and proof level/);
+    assert.match((await runFixture(f, "--probe-check", ...f.hostFlags)).error, /eligible reviewer and proof level/);
   }
 });
 

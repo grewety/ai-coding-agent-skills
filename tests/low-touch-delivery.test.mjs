@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
@@ -25,6 +25,18 @@ const delta = "## ADDED Requirements\n\n### Requirement: Result\nThe result SHAL
 const current = "---\nmetadata_version: 1\nartifact: spec\ncapability: result\n---\n# Result\n\n## Requirements\n\n" + delta.slice(delta.indexOf("### "));
 const tasks = "# Tasks\r\n\r\n- [ ] 1.1 Réal outcome\r\n\r\n```md\r\n- [ ] 1.2 example\r\n```\r\n";
 const gateArgv = ["/usr/bin/true"];
+const baselineTemplates = new Map();
+const templateRoots = new Set();
+function templatePermissions(dir, writable) {
+  if (writable) chmodSync(dir, 0o700);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) templatePermissions(file, writable);
+    else if (entry.isFile()) { const mode = statSync(file).mode & 0o777; chmodSync(file, writable ? mode | 0o200 : mode & ~0o222); }
+  }
+  if (!writable) chmodSync(dir, 0o500);
+}
+process.once("exit", () => { for (const root of templateRoots) { templatePermissions(root, true); rmSync(root, { recursive: true, force: true }); } });
 
 function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false) {
   const root = mkdtempSync(path.join(os.tmpdir(), "lt-"));
@@ -37,25 +49,45 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
     rmSync(root, { recursive: true, force: true });
   });
   const repo = path.join(root, "repo");
-  mkdirSync(repo);
+  const key = JSON.stringify([adopt, direct, proofLevel ?? null, goalFirst]);
+  if (!baselineTemplates.has(key)) {
+    const template = mkdtempSync(path.join(os.tmpdir(), "lt-tpl-"));
+    templateRoots.add(template);
+    const templateGit = (...args) => execFileSync("/usr/bin/git", ["-C", template, ...args], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    }).trim();
+    templateGit("init", "-b", "main");
+    // Under the isolated POSIX test environment Git's built-in default is
+    // already false; retain the explicit override for ambient or Windows runs.
+    if (process.platform === "win32" || process.env.GIT_CONFIG_NOSYSTEM !== "1" || process.env.GIT_CONFIG_GLOBAL !== "/dev/null") {
+      templateGit("config", "core.autocrlf", "false");
+    }
+    templateGit("config", "user.name", "Synthetic Fixture");
+    templateGit("config", "user.email", "fixture@example.invalid");
+    writeFileSync(path.join(template, "AGENTS.md"), adopt ? (goalFirst ? "<!-- openspec-delivery-mode: goal-first -->\n" : "") + "<!-- openspec-low-touch: {} -->\n" +
+      (direct ? "<!-- openspec-reviewer: direct-cli-v1 -->\n" : "") +
+      (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : "") : "# Legacy baseline\n");
+    mkdirSync(path.join(template, "openspec"));
+    writeFileSync(path.join(template, "openspec/config.yaml"), "schema: spec-driven\n");
+    templateGit("add", "--all");
+    templateGit("commit", "-m", "Integrated baseline");
+    const parent = templateGit("rev-parse", "HEAD");
+    templateGit("switch", "-c", "change/sample-low-touch");
+    templatePermissions(template, false);
+    baselineTemplates.set(key, { template, parent });
+  }
+  const baseline = baselineTemplates.get(key);
+  cpSync(baseline.template, repo, { recursive: true });
+  templatePermissions(repo, true);
   const git = (...args) => execFileSync("/usr/bin/git", ["-C", repo, ...args],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim();
   const write = (file, value) => {
     mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     writeFileSync(path.join(repo, file), value);
   };
   const head = () => git("rev-parse", "HEAD");
   const save = (title) => { git("add", "--all"); git("commit", "-m", title); return head(); };
-  git("init", "-b", "main");
-  git("config", "core.autocrlf", "false");
-  git("config", "user.name", "Synthetic Fixture");
-  git("config", "user.email", "fixture@example.invalid");
-  write("AGENTS.md", adopt ? (goalFirst ? "<!-- openspec-delivery-mode: goal-first -->\n" : "") + "<!-- openspec-low-touch: {} -->\n" +
-    (direct ? "<!-- openspec-reviewer: direct-cli-v1 -->\n" : "") +
-    (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : "") : "# Legacy baseline\n");
-  write("openspec/config.yaml", "schema: spec-driven\n");
-  const parent = save("Integrated baseline");
-  git("switch", "-c", "change/sample-low-touch");
+  const parent = baseline.parent;
   write(dir + "/.openspec.yaml", "schema: spec-driven\n");
   write(dir + "/proposal.md", "# Proposal\n");
   write(dir + "/tasks.md", tasks);

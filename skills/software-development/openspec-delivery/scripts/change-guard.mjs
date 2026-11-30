@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, opendirSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { gitEnvironment } from "./git-environment.mjs";
+import { gitEnvironment, inspectAttributeFree, inspectImmutableStore, inspectSimpleRoot } from "./git-environment.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { planningBudget, planningLayout, planningLimits, safePlanningPath } from "./planning-inventory.mjs";
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
@@ -24,12 +24,97 @@ const MAX_CLOSURE_COMMITS = 200;
 
 // Replacement objects are disabled and repository-configured fsmonitor commands are
 // neutralized for every child process; the helper never runs repository hooks.
-const runGit = (repo, maxBuffer, args) => execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, ...args], { env: childEnv(), stdio: ["ignore", "pipe", "pipe"], maxBuffer });
+const immutableReads = new Map();
+let immutableBytes = 0;
+function rememberImmutable(key, bytes) {
+  if (!key || bytes.length > 8 * 1024 * 1024) return;
+  if (immutableReads.has(key)) immutableBytes -= immutableReads.get(key).length;
+  immutableReads.delete(key); immutableReads.set(key, Buffer.from(bytes)); immutableBytes += bytes.length;
+  while (immutableReads.size > 4096 || immutableBytes > 32 * 1024 * 1024) {
+    const oldest = immutableReads.keys().next().value; immutableBytes -= immutableReads.get(oldest).length; immutableReads.delete(oldest);
+  }
+}
+const fullOid = value => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value ?? "");
+function immutableArgs(args) {
+  if (args[0] === "cat-file" && ["-s", "blob"].includes(args[1]) && args.length === 3) return fullOid(args[2]);
+  if (args[0] === "rev-parse" && args.length === 3 && args[1] === "--verify") return /^(?:[a-f0-9]{40}|[a-f0-9]{64})\^\{commit\}$/.test(args[2]);
+  if (args[0] === "rev-parse" && args.length === 2) return /^(?:[a-f0-9]{40}|[a-f0-9]{64})\^\{tree\}$/.test(args[1]);
+  if (args[0] === "ls-tree") { const index = args.indexOf("--full-tree"); return index > 0 && fullOid(args[index + 1]); }
+  if (args[0] === "merge-base" && args[1] === "--is-ancestor" && args.length === 4) return fullOid(args[2]) && fullOid(args[3]);
+  if (args[0] === "diff-tree" && args.slice(1, 6).join(" ") === "--no-commit-id --no-renames --name-only -r -z" && args.length === 8) return fullOid(args[6]) && fullOid(args[7]);
+  if (args[0] === "rev-list") {
+    const revision = args.at(-1);
+    return (args.length === 5 && args.slice(1, 4).join(" ") === "--parents -n 1" && fullOid(revision)) ||
+      ([2, 4].includes(args.length) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})\.\.(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision) &&
+        (args.length === 2 || args[1] === "--reverse" && args[2] === "--max-count=17"));
+  }
+  return false;
+}
+const runGit = (repo, maxBuffer, args) => {
+  const env = childEnv(); // Refuse forbidden environment names on every call.
+  const store = immutableArgs(args) && inspectImmutableStore(repo, env);
+  const key = store && `${store.key}\0${JSON.stringify(args)}`;
+  if (key && immutableReads.has(key)) {
+    const bytes = immutableReads.get(key);
+    immutableReads.delete(key); immutableReads.set(key, bytes);
+    if (bytes.length > maxBuffer) { const error = new Error("Git output exceeds its bound"); error.code = "ENOBUFS"; throw error; }
+    return Buffer.from(bytes);
+  }
+  const result = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, ...args], { env, stdio: ["ignore", "pipe", "pipe"], maxBuffer });
+  if (key && inspectImmutableStore(repo, env)?.key === store.key) rememberImmutable(key, result);
+  return result;
+};
+function prefetchBlobs(repo, oids, sizes) {
+  const env = childEnv();
+  const store = inspectImmutableStore(repo, env);
+  if (!store) return;
+  const pending = [...new Set(oids)].filter(oid => fullOid(oid) && !immutableReads.has(`${store.key}\0${JSON.stringify(["cat-file", "blob", oid])}`));
+  if (pending.length < 2) return;
+  const limit = pending.reduce((sum, oid) => sum + sizes.get(oid) + 128, 0);
+  requireThat(Number.isSafeInteger(limit) && limit <= planningLimits.bytes + pending.length * 128, "Planning batch limit exceeded");
+  const output = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "cat-file", "--batch"],
+    { env, input: Buffer.from(pending.join("\n") + "\n"), maxBuffer: limit, stdio: ["pipe", "pipe", "pipe"] });
+  if (inspectImmutableStore(repo, env)?.key !== store.key) return;
+  let position = 0;
+  for (const oid of pending) {
+    const end = output.indexOf(10, position);
+    requireThat(end >= 0, "Malformed Git batch header");
+    const expected = sizes.get(oid);
+    requireThat(output.toString("ascii", position, end) === `${oid} blob ${expected}`, "Git batch object identity differs");
+    position = end + 1;
+    requireThat(position + expected < output.length && output[position + expected] === 10, "Incomplete Git batch object");
+    const slice = output.subarray(position, position + expected);
+    requireThat(createHash(oid.length === 40 ? "sha1" : "sha256").update(`blob ${expected}\0`).update(slice).digest("hex") === oid, "Git batch object content differs");
+    rememberImmutable(`${store.key}\0${JSON.stringify(["cat-file", "blob", oid])}`, slice);
+    position += expected + 1;
+  }
+  requireThat(position === output.length, "Unexpected Git batch output");
+}
+function prefetchSizes(repo, entries) {
+  const env = childEnv();
+  const store = inspectImmutableStore(repo, env);
+  if (!store) return;
+  const oids = [...new Set(entries.filter(entry => entry.type === "blob" && fullOid(entry.oid)).map(entry => entry.oid))]
+    .filter(oid => !immutableReads.has(`${store.key}\0${JSON.stringify(["cat-file", "-s", oid])}`));
+  if (oids.length < 2 || oids.length > planningLimits.files) return;
+  const bytes = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "cat-file", "--batch-check"],
+    { env, input: Buffer.from(oids.join("\n") + "\n"), maxBuffer: oids.length * 128, stdio: ["pipe", "pipe", "pipe"] });
+  if (inspectImmutableStore(repo, env)?.key !== store.key) return;
+  const lines = decode(bytes, "Git output is not valid UTF-8").trimEnd().split("\n");
+  requireThat(lines.length === oids.length, "Malformed Git batch inventory");
+  for (const [index, oid] of oids.entries()) {
+    const match = /^([a-f0-9]+) blob (\d+)$/.exec(lines[index]);
+    requireThat(match && match[1] === oid && Number.isSafeInteger(Number(match[2])), "Invalid Git batch object");
+    rememberImmutable(`${store.key}\0${JSON.stringify(["cat-file", "-s", oid])}`, Buffer.from(`${match[2]}\n`));
+  }
+}
 const gitBytes = (repo, ...args) => runGit(repo, 64 * 1024 * 1024, args);
 const git = (repo, ...args) => decode(gitBytes(repo, ...args), "Git output is not valid UTF-8");
 
 export function commit(repo, value) {
-  const length = git(repo, "rev-parse", "--show-object-format").trim() === "sha256" ? 64 : 40;
+  // The simple-store inspection admits only format-0 repositories without
+  // extensions; all other layouts ask Git live for their object format.
+  const length = inspectImmutableStore(repo, childEnv()) ? 40 : git(repo, "rev-parse", "--show-object-format").trim() === "sha256" ? 64 : 40;
   requireThat(typeof value === "string" && new RegExp(`^[a-f0-9]{${length}}$`).test(value), "Expected a full literal commit SHA");
   requireThat(git(repo, "rev-parse", "--verify", `${value}^{commit}`).trim() === value, "Commit identity mismatch");
   return value;
@@ -150,6 +235,7 @@ export function planning(repo, ref, change, custom = false) {
   const tree = custom ? customPlanningTree(repo, ref, layout, budget) :
     entries(repo, ref, [...layout.required, layout.design, layout.specs]);
   for (const file of layout.required) requireThat(tree.has(file), `Missing planning file: ${file}`);
+  prefetchSizes(repo, [...tree].filter(([file]) => layout.includes(file)).map(([, entry]) => entry));
   const sizes = new Map();
   for (const [file, entry] of tree) {
     if (custom && entry.type === "tree" && !layout.required.includes(file)) continue; // Charged during traversal.
@@ -163,6 +249,8 @@ export function planning(repo, ref, change, custom = false) {
       sizes.set(file, size);
     }
   }
+  prefetchBlobs(repo, [...sizes.keys()].map(file => tree.get(file).oid),
+    new Map([...sizes].map(([file, size]) => [tree.get(file).oid, size])));
   // Preserve the original normalized Task-Guided digest framing.
   const hash = createHash("sha256");
   const inputs = {};
@@ -300,8 +388,10 @@ export function planningWorktree(repo, change, custom = false) {
   return { ok: true, change, inputs, inventory: budget.totals(), taskCount, ...(custom ? { customPlanning: true, modes, normalizedTasksSha256 } : {}) };
 }
 export function repository(repo) {
+  if (inspectSimpleRoot(repo, childEnv())) return;
   requireThat(path.isAbsolute(repo) && realpathSync(repo) === repo &&
     repo === realpathSync(git(repo, "rev-parse", "--show-toplevel").trim()), "Expected an absolute canonical repository-root path");
+  if (inspectImmutableStore(repo, childEnv())) return;
   topology(repo);
 }
 export function checkoutObservation(repo, head, { detached = false, generated = [] } = {}) {
@@ -352,7 +442,7 @@ export function standaloneCheckoutObservation(repo, head) {
   return { ...checkout, root: [root.dev, root.ino], gitDir: [gitDir.dev, gitDir.ino] };
 }
 function clean(repo, head, requireBranch = true) {
-  const detached = git(repo, "rev-parse", "--symbolic-full-name", "HEAD").trim() === "HEAD";
+  const detached = !requireBranch && git(repo, "rev-parse", "--symbolic-full-name", "HEAD").trim() === "HEAD";
   checkoutObservation(repo, head, { detached: !requireBranch && detached });
 }
 export function goalSnapshot(repo, ref, change, policyRevision, snapshot = planning(repo, ref, change, Boolean(integratedPolicyContext(repo, policyRevision, policyRevision).lowTouch))) {
@@ -423,9 +513,18 @@ export function prFixRange(repo, reviewedAncestor, head, acceptanceChild) {
     requireThat(parents.length === 1 && parents[0] === previous, "Ambiguous PR-fix ancestry");
     const files = changedFiles(repo, previous, revision);
     requireThat(files.length > 0 && files.length <= 256 && files.every(safePlanningPath), "Unsafe or empty PR-fix edge");
-    const patch = decode(runGit(repo, 65536, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+    const args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
       "--no-relative", "--diff-algorithm=myers", "--no-indent-heuristic", "--full-index",
-      "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", previous, revision, "--"]), "Invalid PR-fix patch encoding");
+      "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", previous, revision, "--"];
+    let before, after, store;
+    if (fullOid(previous) && fullOid(revision) && inspectImmutableStore(repo, childEnv())) {
+      try { before = entries(repo, previous); after = entries(repo, revision); store = inspectAttributeFree(repo, childEnv(), before, after); }
+      catch { /* Unusual inventories retain the original live Git diff path. */ }
+    }
+    const key = store && `${store.key}\0${JSON.stringify(args)}`;
+    const output = key && immutableReads.has(key) ? Buffer.from(immutableReads.get(key)) : runGit(repo, 65536, args);
+    if (store && inspectAttributeFree(repo, childEnv(), before, after)?.key === store.key) rememberImmutable(key, output);
+    const patch = decode(output, "Invalid PR-fix patch encoding");
     bytes += Buffer.byteLength(patch);
     requireThat(bytes <= 65536 && !/^Binary files .* differ$/m.test(patch), "PR-fix patches exceed the review boundary");
     previous = revision;
@@ -662,7 +761,7 @@ export async function verifyArchive({ repo, change, verified, head, archive, rec
   requireThat(typeof committedReceiptPath === "string" && committedReceiptPath.startsWith(archive + "/evidence/"),
     "Committed archive receipt path mismatch");
   const entry = tree.get(receiptPath(committedReceiptPath, change));
-  requireThat(isRegular(entry) && sha256(gitBytes(repo, "show", `${head}:${committedReceiptPath}`)) === receiptSha256,
+  requireThat(isRegular(entry) && sha256(runGit(repo, MAX_EVIDENCE_BYTES + 1, ["cat-file", "blob", entry.oid])) === receiptSha256,
     "Committed archive receipt identity mismatch");
   return receipt({ repo, change, target: head, receipt: receiptFile, issue, allowIssueAbsent: true,
     "receipt-path": committedReceiptPath, limit: MAX_CLOSURE_COMMITS, policyTarget, integrationReference, prFixLineage,
@@ -795,7 +894,7 @@ async function receipt(o, requireCheckout = true) {
     const published = receiptPath(o["receipt-path"], o.change);
     const entry = entries(o.repo, target).get(published);
     requireThat(entry && isRegular(entry), "Published receipt must be a committed regular file");
-    requireThat(gitBytes(o.repo, "show", `${target}:${published}`).equals(record.bytes), "Published receipt bytes differ from the supplied evidence file");
+    requireThat(runGit(o.repo, MAX_EVIDENCE_BYTES + 1, ["cat-file", "blob", entry.oid]).equals(record.bytes), "Published receipt bytes differ from the supplied evidence file");
   }
   // Integrated verification may run detached at this exact target SHA. Candidate
   // and review checks still require an attached implementation branch.

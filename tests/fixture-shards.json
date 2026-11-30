@@ -1,0 +1,52 @@
+{
+  "delivery-runtime.test.mjs": [
+    12070,
+    10603,
+    9348,
+    9613,
+    9803
+  ],
+  "operator-workflow.test.mjs": [
+    8149,
+    8749,
+    8798
+  ],
+  "low-touch-delivery.test.mjs": [
+    7433,
+    5420,
+    5412
+  ],
+  "protected-finish.test.mjs": [
+    4193,
+    4301,
+    4389
+  ],
+  "openspec-integration.test.mjs": [
+    5716,
+    5781,
+    5882
+  ],
+  "implementer-runtime.test.mjs": [
+    9995,
+    9749,
+    10264,
+    10244,
+    10302
+  ],
+  "review-direct.test.mjs": [
+    9483,
+    9416,
+    9430,
+    9518,
+    9504,
+    9447,
+    9439,
+    9420
+  ],
+  "item55-pr-fix-lineage.test.mjs": [
+    10714,
+    9546,
+    8050,
+    7289
+  ]
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -151,13 +151,30 @@ test("competing finish journal writers cannot reserve the same sequence slot", a
   const { records, read } = journalFixture(t);
   const module = new URL("../skills/software-development/openspec-delivery/scripts/finish-trigger-credits.mjs", import.meta.url).href;
   const code = `import { finishCreditJournal } from ${JSON.stringify(module)};
-    const [records, finish, grant, reservation] = JSON.parse(process.argv[1]);
+    import { existsSync, writeFileSync } from "node:fs";
+    import path from "node:path";
+    const [records, finish, grant, reservation, index] = JSON.parse(process.argv[1]);
+    writeFileSync(path.join(records, "ready-" + index), "ready");
+    const deadline = Date.now() + 30000;
+    while (!existsSync(path.join(records, "release"))) {
+      if (Date.now() >= deadline) process.exit(43);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
     const journal = finishCreditJournal(records, finish, grant);
     process.exitCode = !journal.pending && journal.append(reservation) ? 0 : 42;`;
-  const payload = JSON.stringify([records, finish, grantSha,
-    { ...selection({ action: "publish-ready", chapter: "implementation", head: identity.candidate }), state: "reserved", at: iso(now), triggers: [] }]);
-  const results = await Promise.allSettled(Array.from({ length: 6 }, () =>
-    run(process.execPath, ["--input-type=module", "-e", code, payload], { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } })));
+  const reservation = { ...selection({ action: "publish-ready", chapter: "implementation", head: identity.candidate }), state: "reserved", at: iso(now), triggers: [] };
+  const children = Array.from({ length: 6 }, (_, index) =>
+    run(process.execPath, ["--input-type=module", "-e", code, JSON.stringify([records, finish, grantSha, reservation, index])],
+      { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } }));
+  const resultsPromise = Promise.allSettled(children);
+  const deadline = Date.now() + 20000;
+  while (!children.every((_, index) => existsSync(path.join(records, `ready-${index}`))) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const allReady = children.every((_, index) => existsSync(path.join(records, `ready-${index}`)));
+  writeFileSync(path.join(records, "release"), "go");
+  const results = await resultsPromise;
+  assert.ok(allReady, "All contenders must reach the barrier before release");
   assert.equal(results.filter(({ status }) => status === "fulfilled").length, 1, JSON.stringify(results));
   assert.ok(results.filter(({ status }) => status === "rejected").every(({ reason }) => reason.code === 42));
   assert.equal(read().journal.reservations.length, 1);
