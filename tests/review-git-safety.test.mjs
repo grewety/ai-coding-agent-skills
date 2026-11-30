@@ -38,6 +38,28 @@ test("repeated review export rejects new replace refs, grafts and alternates", a
   assert.deepEqual((await buildExport(f.request)).manifest, before.manifest);
 });
 
+test("review export rejects corrupted batched blob content", { skip: process.platform !== "linux" }, async (t) => {
+  const f = await directFixture(t);
+  const module = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs", import.meta.url).href;
+  const script = `
+    import cp from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const original = cp.execFileSync;
+    cp.execFileSync = (cmd, args, options) => {
+      const result = original(cmd, args, options);
+      if (args.includes("--batch")) result[result.indexOf(10) + 1] ^= 1;
+      return result;
+    };
+    syncBuiltinESMExports();
+    const { buildExport } = await import(${JSON.stringify(module)});
+    try { await buildExport(JSON.parse(process.argv[1])); }
+    catch (error) { console.error(error.message); process.exit(1); }
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(f.request)], { env: f.env, encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /batch object content differs/);
+});
+
 test("cached PR-fix patches recheck nested and repository Git attributes", async (t) => {
   const f = await directFixture(t);
   await mkdir(path.join(f.workspace, "nested"));

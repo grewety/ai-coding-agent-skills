@@ -61,7 +61,7 @@ const runGit = (repo, maxBuffer, args) => {
     return Buffer.from(bytes);
   }
   const result = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, ...args], { env, stdio: ["ignore", "pipe", "pipe"], maxBuffer });
-  rememberImmutable(key, result);
+  if (key && inspectImmutableStore(repo, env)?.key === store.key) rememberImmutable(key, result);
   return result;
 };
 function prefetchBlobs(repo, oids, sizes) {
@@ -74,6 +74,7 @@ function prefetchBlobs(repo, oids, sizes) {
   requireThat(Number.isSafeInteger(limit) && limit <= planningLimits.bytes + pending.length * 128, "Planning batch limit exceeded");
   const output = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "cat-file", "--batch"],
     { env, input: Buffer.from(pending.join("\n") + "\n"), maxBuffer: limit, stdio: ["pipe", "pipe", "pipe"] });
+  if (inspectImmutableStore(repo, env)?.key !== store.key) return;
   let position = 0;
   for (const oid of pending) {
     const end = output.indexOf(10, position);
@@ -82,7 +83,9 @@ function prefetchBlobs(repo, oids, sizes) {
     requireThat(output.toString("ascii", position, end) === `${oid} blob ${expected}`, "Git batch object identity differs");
     position = end + 1;
     requireThat(position + expected < output.length && output[position + expected] === 10, "Incomplete Git batch object");
-    rememberImmutable(`${store.key}\0${JSON.stringify(["cat-file", "blob", oid])}`, output.subarray(position, position + expected));
+    const slice = output.subarray(position, position + expected);
+    requireThat(createHash(oid.length === 40 ? "sha1" : "sha256").update(`blob ${expected}\0`).update(slice).digest("hex") === oid, "Git batch object content differs");
+    rememberImmutable(`${store.key}\0${JSON.stringify(["cat-file", "blob", oid])}`, slice);
     position += expected + 1;
   }
   requireThat(position === output.length, "Unexpected Git batch output");
@@ -96,6 +99,7 @@ function prefetchSizes(repo, entries) {
   if (oids.length < 2 || oids.length > planningLimits.files) return;
   const bytes = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "cat-file", "--batch-check"],
     { env, input: Buffer.from(oids.join("\n") + "\n"), maxBuffer: oids.length * 128, stdio: ["pipe", "pipe", "pipe"] });
+  if (inspectImmutableStore(repo, env)?.key !== store.key) return;
   const lines = decode(bytes, "Git output is not valid UTF-8").trimEnd().split("\n");
   requireThat(lines.length === oids.length, "Malformed Git batch inventory");
   for (const [index, oid] of oids.entries()) {

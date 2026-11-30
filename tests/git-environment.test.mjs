@@ -256,3 +256,34 @@ for (const helper of ["change-guard.mjs", "change-workspace.mjs"]) {
     assert.deepEqual(inheritedChildEnv(JSON.parse(actual.stdout), expected), expected);
   });
 }
+
+test("planning rejects corrupted batch blobs and avoids caching when topology changes", { skip: process.platform !== "linux" }, async (t) => {
+  const f = await fixture(t);
+  const module = pathToFileURL(path.join(scripts, "change-guard.mjs")).href;
+  const probe = `
+    import cp from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    import { writeFileSync } from "node:fs";
+    const original = cp.execFileSync;
+    cp.execFileSync = (cmd, args, options) => {
+      const result = original(cmd, args, options);
+      if (args.includes("--batch")) {
+        if (process.argv[3] === "corrupt") result[result.indexOf(10) + 1] ^= 1;
+        else writeFileSync(process.argv[1] + "/.git/info/grafts", "");
+      }
+      return result;
+    };
+    syncBuiltinESMExports();
+    const { planning } = await import(${JSON.stringify(module)});
+    try { planning(process.argv[1], process.argv[2], "example"); }
+    catch (error) { console.error(error.message); process.exit(1); }
+  `;
+  const env = { ...f.env, PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const corrupt = spawnSync(process.execPath, ["--input-type=module", "-e", probe, f.repo, f.base, "corrupt"], { env, encoding: "utf8" });
+  assert.equal(corrupt.status, 1, corrupt.stderr);
+  assert.match(corrupt.stderr, /batch object content differs/);
+  const changed = spawnSync(process.execPath, ["--input-type=module", "-e", probe, f.repo, f.base, "topology"], { env, encoding: "utf8" });
+  assert.equal(changed.status, 0, changed.stderr);
+  const { inspectImmutableStore } = await environmentModule();
+  assert.equal(inspectImmutableStore(f.repo, env), null);
+});

@@ -83,9 +83,7 @@ export function inspectImmutableStore(repo, env) {
     if (!simpleConfig(config)) return null;
     const absent = file => { try { lstatSync(file); return false; } catch (error) { if (error.code === "ENOENT") return true; throw error; } };
     if (!absent(path.join(gitDir, "shallow")) || !absent(path.join(common, "shallow"))) return null;
-    if (!absent(path.join(common, "objects/info/alternates")) || !absent(path.join(common, "objects/info/http-alternates"))) return null;
-    try { if (readFileSync(path.join(common, "info/grafts"), "utf8").trim()) return null; }
-    catch (error) { if (error.code !== "ENOENT") return null; }
+    if (!absent(path.join(common, "objects/info/alternates")) || !absent(path.join(common, "objects/info/http-alternates")) || !absent(path.join(common, "info/grafts"))) return null;
     try { if (readdirSync(path.join(common, "refs/replace")).length) return null; }
     catch (error) { if (error.code !== "ENOENT") return null; }
     try { if (readFileSync(path.join(common, "packed-refs"), "utf8").includes("refs/replace/")) return null; }

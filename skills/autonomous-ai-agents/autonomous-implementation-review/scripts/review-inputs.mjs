@@ -254,14 +254,17 @@ function prefetchReviewBlobs(workspace, entries) {
   // Recheck topology immediately before consuming batch data.
   need(verifiedStore(workspace) === store, "Git object topology changed");
   const bytes = run("--batch", sizes.reduce((sum, size) => sum + size + 128, 0));
+  need(verifiedStore(workspace) === store, "Git object topology changed");
   let offset = 0;
   for (const [index, oid] of oids.entries()) {
     const end = bytes.indexOf(10, offset), size = sizes[index];
     need(end >= 0 && bytes.toString("ascii", offset, end) === `${oid} blob ${size}`, "Invalid Git batch object");
     offset = end + 1;
     need(offset + size < bytes.length && bytes[offset + size] === 10, "Incomplete Git batch object");
+    const slice = bytes.subarray(offset, offset + size);
+    need(createHash(oid.length === 40 ? "sha1" : "sha256").update(`blob ${size}\0`).update(slice).digest("hex") === oid, "Git batch object content differs");
     rememberGit(`${store}\0${JSON.stringify(["cat-file", "-s", oid])}`, Buffer.from(`${size}\n`));
-    rememberGit(`${store}\0${JSON.stringify(["cat-file", "blob", oid])}`, bytes.subarray(offset, offset + size));
+    rememberGit(`${store}\0${JSON.stringify(["cat-file", "blob", oid])}`, slice);
     offset += size + 1;
   }
   need(offset === bytes.length, "Unexpected Git batch output");
@@ -343,7 +346,7 @@ export function git(workspace, ...args) {
         GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" },
       maxBuffer: totalLimit, timeout: 10000, stdio: ["ignore", "pipe", "pipe"],
     });
-    rememberGit(key, bytes);
+    if (key && verifiedStore(workspace) === store) rememberGit(key, bytes);
     return bytes;
   } catch { throw new Error("Git identity or bounded object read failed"); }
 }
@@ -467,14 +470,14 @@ function attributeFreeDiffStore(workspace, base, target, oldTree, newTree) {
     }
     if (!changed.length || changed.length > 512 || changed.reduce((sum, name) => sum + Buffer.byteLength(name) + 1, 0) > 65536 ||
         git(workspace, "check-attr", "--all", "-z", "--", ...changed).length) return null;
-    return store;
+    return `${store}:${indexStat.dev}:${indexStat.ino}:${indexStat.size}:${indexStat.mtimeNs}:${indexStat.ctimeNs}`;
   } catch { return null; }
 }
 
 function reviewDiff(workspace, args, base, target, oldTree, newTree) {
   const store = attributeFreeDiffStore(workspace, base, target, oldTree, newTree);
   const key = store && `${store}\0${JSON.stringify(args)}`;
-  if (key && immutableGitReads.has(key)) return Buffer.from(immutableGitReads.get(key));
+  if (key && immutableGitReads.has(key) && attributeFreeDiffStore(workspace, base, target, oldTree, newTree) === store) return Buffer.from(immutableGitReads.get(key));
   const bytes = git(workspace, ...args);
   if (attributeFreeDiffStore(workspace, base, target, oldTree, newTree) === store) rememberGit(key, bytes);
   return bytes;
