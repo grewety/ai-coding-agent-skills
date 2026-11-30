@@ -1,6 +1,6 @@
 // Local operator observations. Authentication stays with the hosting orchestrator.
 import { randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fsyncSync, linkSync, lstatSync, openSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readBounded, scopedPath, separate, sha256, stableJson } from "./evidence-retention.mjs";
 import { ancestor, goalContractContentDigest, goalSnapshot, policyContext } from "./change-guard.mjs";
@@ -41,6 +41,9 @@ export function rebindContentAuthority({ repo, target, identity, policyRevision,
   const newContent = goalContractContentDigest(repo, identity.plan, identity.change, current.parent, target);
   need(oldGoal.digest === approval.planDigest && newGoal.digest === identity.planDigest &&
     oldContent === approval.contentDigest && newContent === oldContent, "Goal Contract content or policy changed across rebase");
+  need(previous.changedPaths.length > 0 && previous.changedPaths.every((file) => Object.hasOwn(previous.inputs, file)) &&
+    current.changedPaths.length > 0 && current.changedPaths.every((file) => Object.hasOwn(current.inputs, file)),
+  "Rebased plan contains changes outside the planning inventory");
   if (grant) need(grant.schemaVersion === 1 && grant.verified === true && grant.kind === "local-execution-grant" &&
     grant.localOnly === true && text(grant.reference) && grant.reference !== approval.reference &&
     grant.approvalReference === approval.reference && ["change", "workspace", "mode", "plan", "planDigest", "policyRevision", "contentDigest"]
@@ -64,6 +67,20 @@ export function privateRecords(directory, roots) {
   return dir;
 }
 
+function createRecord(dir, name, content) {
+  const canonicalDir = realpathSync(dir);
+  const pending = path.join(canonicalDir, `.pending-${randomUUID()}`);
+  const fd = openSync(pending, constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0) | constants.O_WRONLY, 0o600);
+  try {
+    try { writeFileSync(fd, content); fsyncSync(fd); } finally { closeSync(fd); }
+    linkSync(pending, path.join(canonicalDir, path.basename(name)));
+    if (process.platform !== "win32") {
+      const parent = openSync(canonicalDir, constants.O_RDONLY | (constants.O_DIRECTORY || 0));
+      try { fsyncSync(parent); } finally { closeSync(parent); }
+    }
+  } finally { unlinkSync(pending); }
+}
+
 export function sealBrief({ records, repo, workspace, change, policyRevision, proposal, brief }) {
   const dir = privateRecords(records, [repo, workspace]);
   const list = (items, predicate) => Array.isArray(items) && items.length > 0 && items.every(predicate) &&
@@ -79,9 +96,7 @@ export function sealBrief({ records, repo, workspace, change, policyRevision, pr
   const content = bytes(record);
   const file = path.join(dir, `brief-${sha256(stableJson([change, policyRevision]))}.json`);
   try {
-    const fd = openSync(file, "wx", 0o600);
-    try { writeFileSync(fd, content); fsyncSync(fd); } finally { closeSync(fd); }
-    if (process.platform !== "win32") { const parent = openSync(dir, "r"); try { fsyncSync(parent); } finally { closeSync(parent); } }
+    createRecord(dir, path.basename(file), content);
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     need(readBounded(file, 1024 * 1024).toString("utf8") === content, "A different proposal brief was already sealed");
@@ -103,9 +118,7 @@ export function claimPrRemediation({ records, identity, grant, finding, spend, r
   const content = bytes(record);
   const file = path.join(dir, `pr-remediation-${sha256(stableJson(grant.reference))}.json`);
   try {
-    const fd = openSync(file, "wx", 0o600);
-    try { writeFileSync(fd, content); fsyncSync(fd); } finally { closeSync(fd); }
-    if (process.platform !== "win32") { const parent = openSync(dir, "r"); try { fsyncSync(parent); } finally { closeSync(parent); } }
+    createRecord(dir, path.basename(file), content);
   } catch (error) {
     if (error.code === "EEXIST") throw new Error("The finish grant already consumed its remediation cycle");
     throw error;
@@ -114,16 +127,15 @@ export function claimPrRemediation({ records, identity, grant, finding, spend, r
 }
 
 export function completePrRemediation({ reservationRef, reservation, head, proof }) {
+  const dir = privateRecords(reservation.records, [reservation.identity?.repo, reservation.identity?.workspace].filter(Boolean));
   need(digest(reservationRef?.sha256) && reservation?.kind === "pr-remediation-reservation" &&
-    reservationRef.file === path.join(reservation.records, `pr-remediation-${sha256(stableJson(reservation.grantReference))}.json`) &&
+    reservationRef.file === path.join(dir, `pr-remediation-${sha256(stableJson(reservation.grantReference))}.json`) &&
     /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(head) && proof?.head === head,
   "Invalid remediation completion");
   const file = reservationRef.file.replace(/\.json$/, "-completed.json");
   const record = { schemaVersion: 1, kind: "pr-remediation-completed", reservationSha256: reservationRef.sha256, head, proof };
   try {
-    const fd = openSync(file, "wx", 0o600);
-    try { writeFileSync(fd, bytes(record)); fsyncSync(fd); } finally { closeSync(fd); }
-    if (process.platform !== "win32") { const parent = openSync(reservation.records, "r"); try { fsyncSync(parent); } finally { closeSync(parent); } }
+    createRecord(dir, path.basename(file), bytes(record));
   } catch (error) {
     if (error.code === "EEXIST") throw new Error("The remediation cycle already has a completion");
     throw error;

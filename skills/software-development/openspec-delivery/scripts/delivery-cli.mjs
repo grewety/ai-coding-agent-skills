@@ -77,7 +77,7 @@ async function assessProposal(input) {
   if (input.proposal.phase === "prepare") {
     const workspace = workspacePreview("prepare", { ...input, base: parent.parent });
     const briefSeal = parent.proposeToFinishReady ? sealBrief({ records: input.briefRecords, repo: input.repo,
-      workspace: input.workspace, change: input.change, policyRevision: parent.parent,
+      workspace: workspace.workspace, change: input.change, policyRevision: parent.parent,
       proposal: { verified: true, reference: input.proposal.reference, goal: proposal.goal }, brief: input.proposal.brief }) : undefined;
     return { action: "prepare-native-draft", proposal, workspace, ...(briefSeal ? { briefSeal } : {}) };
   }
@@ -441,6 +441,23 @@ async function deliveryEvaluation(input, options) {
   } else if ([input.approval, input.grant].some((item) => item?.reference?.startsWith("operator:"))) {
     shortFailure = { action: "stop", reason: "SHORT_AUTHORITY_UNVERIFIED", detail: "Load the original short decision journal" };
   }
+  if (policy.proposeToFinishReady && (input.approval || input.grant) && !shortFailure) {
+    try {
+      need(input.approval && input.grant && implementation, "Missing brief-bound authority");
+      const original = input.approval.plan === context.plan ? evaluation : inspectPolicy({ ...input, plan: input.approval.plan, phase: "execute" });
+      const records = privateRecords(input.briefRecords, [input.repo, implementation.workspace]);
+      const expected = path.join(records, `brief-${sha256(stableJson([context.change, original.context.parent]))}.json`);
+      need(input.briefSeal?.file === expected && [input.freeze, input.briefBudget].every((entry) =>
+        typeof entry?.file === "string" && entry.file.startsWith(records + path.sep)), "Brief evidence is outside retained records");
+      const result = verifyBriefContinuation({ brief: sealedObservation(input.briefSeal), briefSha256: input.briefSeal.sha256,
+        freeze: sealedObservation(input.freeze), freezeSha256: input.freeze.sha256, context: original.context,
+        policy: original.policy, goal: original.goal, workspace: input.approval.plan === context.plan ? implementation :
+          { ...implementation, head: input.approval.plan, dirty: false }, spend: sealedObservation(input.briefBudget) });
+      const contentDigest = goalContractContentDigest(input.repo, original.context.plan, context.change, original.context.parent, context.target);
+      need(same(input.approval, { ...result.approval, contentDigest }) && same(input.grant, { ...result.grant, contentDigest }),
+        "Approval or grant differs from verified brief continuation");
+    } catch (error) { shortFailure = { action: "stop", reason: "BRIEF_AUTHORITY_UNVERIFIED", detail: error.message }; }
+  }
   if (!input.shortDecision && input.approval?.contentDigest && input.approval.plan !== identity.plan && !shortFailure) {
     try {
       need(policy.mode === "goal-first" && !input.delegation && implementation, "Content rebase requires direct Goal-First authority");
@@ -469,7 +486,7 @@ async function deliveryEvaluation(input, options) {
   let delegationFailure = null;
   const delegated = context.delegatedRuntime || input.selection?.delegatedRuntime === true ||
     input.grant?.delegatedRuntime === true || input.delegation !== undefined;
-  const awaitingApproval = policy.proposeToFreeze && !input.approval && !input.shortDecision && !input.attempt?.id;
+  const awaitingApproval = (policy.proposeToFreeze || policy.proposeToFinishReady) && !input.approval && !input.shortDecision && !input.attempt?.id;
   const groups = implementation && nativeGroups(input, evaluation, implementation);
   if (delegated && implementation && !shortFailure && !awaitingApproval &&
       input.restrictions?.inspect !== true && (!input.shortDecision || shortAuthority?.grant)) {

@@ -69,6 +69,7 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
 
 test("Goal Contract content identity survives equivalent parent commits and binds content and policy", (t) => {
   const f = fixture(t, true, false, undefined, true);
+  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
   const contract = { schemaVersion: 1, outcome: "Deliver result", scope: ["src"], invariants: ["Preserve safety"],
     nonGoals: ["Publish"], adaptableAssumptions: [], acceptance: ["Works"], gates: [["npm", "test"]],
     localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 1 } };
@@ -91,6 +92,12 @@ test("Goal Contract content identity survives equivalent parent commits and bind
   const rebound = rebindContentAuthority(request);
   assert.equal(rebound.approval.plan, rebased);
   assert.equal(rebound.grant.planDigest, nextDigest);
+  f.write("unrelated.txt", "unreviewed source\n");
+  const extraTreeCommit = f.save("Add unrelated file");
+  const extraRebase = f.git("commit-tree", `${extraTreeCommit}^{tree}`, "-p", newerParent, "-m", "Rebased goal with extra file");
+  assert.throws(() => rebindContentAuthority({ ...request, identity: { ...request.identity, plan: extraRebase,
+    planDigest: goalSnapshot(f.repo, extraRebase, change, newerParent).digest } }), /outside the planning inventory/);
+
   assert.throws(() => rebindContentAuthority({ ...request, approval: { ...approval, contentDigest: undefined } }), /content-bound/);
   assert.throws(() => rebindContentAuthority({ ...request, grant: { ...grant, approvalReference: "different" } }), /original approval/);
   f.write(dir + "/tasks.md", tasks.replace("[ ] 1.1", "[x] 1.1"));

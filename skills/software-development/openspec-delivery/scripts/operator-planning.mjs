@@ -144,7 +144,7 @@ export function proposalFreeze({ input, context, policy, proposal, workspace, ch
         context.proofLevel && !matchingProof)) {
     return stop("APPROACH_REVIEW_PENDING");
   }
-  if (!proposal.proposeToFreeze || !policy.proposeToFreeze || proposal.draftOnly) return stop("UNCOMMITTED_DRAFT_BOUNDARY");
+  if (!proposal.proposeToFreeze || !(policy.proposeToFreeze || policy.proposeToFinishReady) || proposal.draftOnly) return stop("UNCOMMITTED_DRAFT_BOUNDARY");
   if (proposal.revision && same(proposal.revision.inputs, context.inputs)) return stop("PLANNING_FEEDBACK_NOT_APPLIED");
   const grant = input.planningGrant;
   if (!grantMatches(grant, context, workspace.workspace) || grant.commits !== true ||

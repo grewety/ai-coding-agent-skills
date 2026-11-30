@@ -196,7 +196,7 @@ test("brief-bound proposal seals before planning and continues only its reviewed
   let freezeRef;
   let reviewed;
   let records;
-  const f = await fixture(t, { proposeToFinishReady: true, beforeFreeze: async ({ root, repo, workspace, base, run, draft, contract }) => {
+  const f = await fixture(t, { proposeToFinishReady: true, defaultWorkspace: true, beforeFreeze: async ({ root, repo, workspace, base, run, draft, contract }) => {
     records = path.join(root, "brief-records");
     await mkdir(records, { mode: 0o700 });
     const verified = { verified: true, reference: "retained:proposal" };
@@ -207,7 +207,8 @@ test("brief-bound proposal seals before planning and continues only its reviewed
       selection: { revision: base, reference: "retained:policy", preExecutionReview: true, approachConvergence: true, continuousGoal: false },
       deliveryBoundary: boundary, declaredContractPaths: [], orchestrationAvailable: true,
       baseline: { ...verified, head: base, upstreamVerified: true }, issue: { ...verified, change, bound: true } };
-    const prepared = (await run("proposal", baseRequest)).value;
+    const prepared = (await run("proposal", { ...baseRequest, workspace: undefined })).value;
+    assert.equal(prepared.workspace.workspace, workspace);
     assert.equal(prepared.action, "prepare-native-draft", JSON.stringify(prepared));
     sealed = prepared.briefSeal;
     const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs", import.meta.url));
@@ -246,6 +247,18 @@ test("brief-bound proposal seals before planning and continues only its reviewed
   assert.match(continued.value.approval.contentDigest, /^[a-f0-9]{64}$/);
   const dispatch = await f.run("decision", { ...request, approval: continued.value.approval, grant: continued.value.grant });
   assert.equal(dispatch.value.action, "dispatch", dispatch.stdout);
+  for (const command of ["approval-card", "record-approval-card", "approval-reply"]) {
+    const rejected = await f.run(command, request);
+    assert.notEqual(rejected.value.action, "dispatch", rejected.stdout);
+    assert.match(JSON.stringify(rejected.value), /short approval cards/i);
+  }
+  const short = await f.run("decision", { ...request, shortDecision: {} });
+  assert.equal(short.value.reason, "SHORT_AUTHORITY_UNVERIFIED", short.stdout);
+  for (const changes of [{ briefSeal: undefined }, { approval: { ...continued.value.approval, reference: "forged" } },
+    { grant: { ...continued.value.grant, maxTotalUsd: 999 } }]) {
+    const rejected = await f.run("decision", { ...request, approval: continued.value.approval, grant: continued.value.grant, ...changes });
+    assert.equal(rejected.value.reason, "BRIEF_AUTHORITY_UNVERIFIED", rejected.stdout);
+  }
   const failedBudget = await sealedFixture(records, "exhausted-budget", { verified: true, reference: "retained:ledger", change,
     plan: f.plan, briefSha256: sealed.sha256, totalUsd: 5, minutesUsed: 2 });
   const stopped = await f.run("brief-continue", { ...request, briefBudget: failedBudget });

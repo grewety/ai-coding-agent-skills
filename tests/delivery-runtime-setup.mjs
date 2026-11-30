@@ -24,7 +24,7 @@ export function exec(executable, args) {
   return result;
 }
 export async function fixture(t, { integratedOptIn = true, staged = false, exclusive = false, continuous = false,
-  proposeToFreeze = false, proposeToFinishReady = false, lowTouch = false, extraScope = [], beforeFreeze } = {}) {
+  proposeToFreeze = false, proposeToFinishReady = false, lowTouch = false, extraScope = [], defaultWorkspace = false, beforeFreeze } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "delivery-runtime-")));
   t.after(async () => {
     // The contained reviewer seals export and output directories at 0500.
@@ -38,7 +38,7 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
     await rm(root, { recursive: true, force: true });
   });
   const repo = path.join(root, "source");
-  const workspace = path.join(root, "implementation");
+  const workspace = path.join(root, defaultWorkspace ? `source--${change}` : "implementation");
   await mkdir(repo);
   const git = (cwd, ...args) => {
     const result = exec("git", ["--no-optional-locks", "-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);

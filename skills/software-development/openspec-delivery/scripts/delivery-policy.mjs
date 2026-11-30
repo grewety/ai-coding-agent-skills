@@ -153,7 +153,7 @@ export function resolveDeliveryPolicy({ phase, context, selection, contractPaths
     selection.goalFirst === true && eligible ? "goal-first" : "task-guided";
   return { mode, continuation: selection.continuousGoal ? "continuous-goal" : "single-group", requireApproachReview: selection.preExecutionReview,
     approachPolicy: selection.approachConvergence === true ? "charter-v1" : "strict",
-    proposeToFreeze: !exempt && recovery === undefined && context.proposeToFreeze === true,
+    proposeToFreeze: !exempt && recovery === undefined && context.proposeToFreeze === true && !context.proposeToFinishReady,
     ...(context.proposeToFinishReady && !exempt && recovery === undefined ? { proposeToFinishReady: true } : {}),
     integrityGuards: !exempt, policyRevision, ...(context.directReviewer ? { directReviewer: true } : {}),
     ...(context.proofLevel ? { proofLevel: context.proofLevel } : {}), planApproved: false, executionAuthorized: false };
