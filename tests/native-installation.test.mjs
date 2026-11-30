@@ -13,6 +13,8 @@ const packages = {
   "git-commit-message": "software-development/git-commit-message",
   "openspec-delivery": "software-development/openspec-delivery",
   "openspec-next": "software-development/openspec-next",
+  "openspec-spec-as-source": "software-development/openspec-spec-as-source",
+  "test-driven-development": "software-development/test-driven-development",
   "release-train-supervisor": "delivery-operations/release-train-supervisor",
   "wiki-delivery-sync": "delivery-operations/wiki-delivery-sync",
 };
@@ -30,7 +32,7 @@ async function setup(t) {
   return { readme, helper, scratch, home, env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: "" } };
 }
 
-test("documented recipes copy seven complete packages to all four native user locations", async (t) => {
+test("documented recipes copy nine complete packages to all four native user locations", async (t) => {
   const f = await setup(t);
   for (const [heading, directory] of [["Claude Code", ".claude/skills"], ["Codex", ".agents/skills"], ["Kilo", ".kilo/skills"], ["Pi", ".pi/agent/skills"]]) {
     const section = f.readme.split(`### ${heading}\n`)[1]?.split(/\n### |\n## /)[0];
@@ -46,7 +48,7 @@ test("documented recipes copy seven complete packages to all four native user lo
     for (const [name, file] of [["autonomous-implementation-review", "references/terminal-adapters.md"], ["autonomous-implementation-review", "references/portable-core.md"], ["autonomous-implementation-review", "references/review-candidate.md"], ["autonomous-implementation-review", "references/run-implementer.md"], ["autonomous-implementation-review", "scripts/herdr_lifecycle_watch.mjs"], ["openspec-delivery", "scripts/change-guard.mjs"], ["autonomous-implementation-review", "templates/phase-implementer.md"]]) {
       assert.deepEqual(await readFile(path.join(destination, name, file)), await readFile(path.join(root, "skills", packages[name], file)));
     }
-    for (const name of ["release-train-supervisor", "wiki-delivery-sync"]) {
+    for (const name of ["release-train-supervisor", "wiki-delivery-sync", "openspec-spec-as-source", "test-driven-development"]) {
       const canonical = path.join(root, "skills", packages[name]);
       const installed = path.join(destination, name);
       const files = async (directory) => (await readdir(directory, { recursive: true, withFileTypes: true }))

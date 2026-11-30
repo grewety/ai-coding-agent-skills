@@ -1,0 +1,5 @@
+# Effective specifications
+
+Composition discovers current specs and active change deltas, independently filtering `changes/archive/` after extraction discovery. An ADDED rule runs alongside untouched current rules. A MODIFIED or REMOVED rule masks the matching current rule by full capability path and requirement heading. Conflicting active supersession fails; missing current rules are reported. Generated current feature lines for a masked rule become comments so they cannot execute or be counted as skipped. Source Markdown remains unchanged and original line locations remain intact. Delta features remain available to the runner.
+
+Use the fresh generated tree as the feature input to cucumber-js or behave; configure the runner and step definitions in the target project. Exclusion messages identify the rule, change and source scenario line. Never run archived deltas. Adapted from the MIT-licensed `COMPOSITION.md` in `intent-driven-dev/intent-driven-template` revision `1d57f2c292459767df95516733700b0c29f94c2b`; see [license](LICENSE.md).

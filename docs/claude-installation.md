@@ -6,7 +6,7 @@ All packages are community-maintained, not official Anthropic skills. Native
 installation does not provide Hermes scanner approval. Review instructions and
 scripts before enabling; do not use another client to evade an unresolved security finding.
 
-This guide covers seven packages from this catalog. Before running the OpenSpec workflow, complete
+This guide covers nine packages from this catalog. Before running the OpenSpec workflow, complete
 the [separate OpenSpec prerequisite setup](openspec-installation.md) for CLI
 2.1.1, Node 22.20.0+ for the OpenSpec npm package, Git and the seven required
 upstream workflows. Its
@@ -33,6 +33,8 @@ plugin adds `autonomous-implementation-review` only. It requires
 not installed automatically. Select **delivery-operations** separately for
 `release-train-supervisor` and `wiki-delivery-sync`. Those playbooks use the
 [adopting project policy and verified host routes](delivery-operations.md).
+Select **intent-driven-testing** separately for `openspec-spec-as-source` and
+`test-driven-development`; installation does not adopt them in a project.
 No agents, hooks, MCP servers, or permission changes are installed by any plugin.
 The bundled role templates remain inert support files.
 
@@ -51,7 +53,7 @@ and [plugin availability](https://support.claude.com/en/articles/13837440-use-pl
 4. Review the installed plugin and check its skill inventory.
 
 The optional `autonomous-orchestration.plugin.zip` and
-`delivery-operations.plugin.zip` use the same route. Review and enable each
+`delivery-operations.plugin.zip` and `intent-driven-testing.plugin.zip` use the same route. Review and enable each
 separately. For only one operations skill, choose `release-train-supervisor.zip`
 or `wiki-delivery-sync.zip` through the individual upload route.
 Plugin ZIPs contain `.claude-plugin/plugin.json`, a standalone README and license,
@@ -165,15 +167,15 @@ and [manage skills](https://support.claude.com/en/articles/12512180-use-skills-i
 
 `npm test` and `npm run build` validate the repository catalog and produce:
 
-- Seven individual ZIPs, each preserving every canonical package file byte-for-byte.
-- Three plugin ZIPs for OpenSpec companions, opt-in orchestration and opt-in delivery operations.
+- Nine individual ZIPs, each preserving every canonical package file byte-for-byte.
+- Four plugin ZIPs for OpenSpec companions, opt-in orchestration, delivery operations and intent-driven testing.
 - `dist/downloads/index.html` and `index.json`, including SHA-256 checksums.
 - The unchanged-format Hermes `.well-known/skills/` endpoint.
 
 `.claude-plugin/marketplace.json` is the checked-in source catalog. Its root-source,
 explicit-skill-list layout follows [Anthropic's own skills marketplace](https://github.com/anthropics/skills/blob/main/.claude-plugin/marketplace.json).
 There is deliberately no root `.claude-plugin/plugin.json`: that would conflict
-with the three entry-defined plugins. ZIP wrappers are generated from the same
+with the four entry-defined plugins. ZIP wrappers are generated from the same
 catalog and canonical files; generated output stays untracked. The Git marketplace
 uses a repository checkout, while ZIP exports contain only allowlisted package
 files plus their generated plugin metadata, README, and license.

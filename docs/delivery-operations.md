@@ -20,7 +20,7 @@ delivery evidence.
   Copy the complete reviewed `skills/delivery-operations/<skill-name>/`
   directory into it as `<skill-name>/`. Check every selected destination for a
   collision or symlink before copying. The repository bulk recipes select all
-  seven packages.
+  nine packages.
 - Review complete package contents before enabling. Verify discovery in a fresh
   session in the intended execution host. Installation, account sync and live
   execution require separate readback. Use the host's enable/update/remove

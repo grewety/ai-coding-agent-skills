@@ -62,7 +62,9 @@ async function regularFiles(directory, skillDirectory) {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(entry.name) ||
+    const lintConfig = path.basename(skillDirectory) === "openspec-spec-as-source" &&
+      path.relative(skillDirectory, file).split(path.sep).join("/") === "assets/.gherkin-lintrc" && entry.isFile();
+    if ((!lintConfig && !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(entry.name)) ||
         /^AGENTS\.md$/i.test(entry.name) || /\.(?:pem|key|p12|pfx)$/i.test(entry.name)) {
       throw new Error(`${file} is an unsafe or forbidden package path`);
     }

@@ -160,7 +160,7 @@ test("normal installer loop documents all generic software-development skills", 
   assert.equal(loop.length, 4);
   assert.deepEqual(loop, ["openspec-delivery", "openspec-next", "git-commit-message", "capability-wireframes"]);
   assert.match(source, /four-package example/);
-  assert.match(source, /collection of \*\*seven\*\* categorized Agent Skills packages/);
+  assert.match(source, /collection of \*\*nine\*\* categorized Agent Skills packages/);
   assert.doesNotMatch(withoutRetirementManifest, /phased-plan-next/);
 });
 

@@ -63,13 +63,11 @@
   "CLI records failures and refuses receipt reuse": 5,
   "CLI rejects duplicate options and missing values": 254,
   "CLI supports read-only inspection for selection and reports pane output source": 1,
-  "CLI update supports dry-run and updates all seven complete packages in selected scratch profiles": 1864,
   "CLI usage rejects a request-selected host override before filesystem reads": 49,
   "Candidate admission rejects ignored inputs and binds gates to a fresh disposable exact-SHA checkout": 916,
   "Claude Direct-CLI stream audit accepts builtin-only plugins and rejects non-builtin plugins": 6,
   "Claude OAuth keeps paired whole-file reads with conflicting ambient credential variables": 1870,
   "Claude instructions lead with native GUI installation and cite primary sources": 1,
-  "Claude marketplace selects exact canonical packages for three isolated bundles": 94,
   "Claude probe checks require parser proof for hidden turns and help for the dollar cap": 2825,
   "Darwin Node observer self-injection is not a helper forward": 2,
   "Direct-CLI proof markers accept exactly one explicit integrated level": 1,
@@ -285,7 +283,6 @@
   "distribution builds complete skill and plugin ZIPs from canonical bytes": 759,
   "distribution refuses source overlap and unsafe support files before replacement": 698,
   "distribution rejects symlink output paths without touching their targets": 795,
-  "documented recipes copy seven complete packages to all four native user locations": 537,
   "downloads": 162,
   "draft and committed inventories share custom coverage and exclusions under verified integrated policy": 163,
   "draft approach review needs review authority but not a fabricated plan approval": 42,
@@ -723,5 +720,8 @@
   "workspace previews reject unsafe identity, symlinks, topology overrides and CLI misuse": 605,
   "workspace setup and reuse reject symlinked planning ancestors without following them": 391,
   "wrong order, changed scope and unapproved role override stop before native preflight": 6582,
-  "zero-cost retry requires matching infrastructure failure and passed equivalent identical-SHA push": 1
+  "zero-cost retry requires matching infrastructure failure and passed equivalent identical-SHA push": 1,
+  "CLI update supports dry-run and updates all nine complete packages in selected scratch profiles": 1864,
+  "documented recipes copy nine complete packages to all four native user locations": 537,
+  "Claude marketplace selects exact canonical packages for four isolated bundles": 94
 }
