@@ -1,0 +1,202 @@
+{
+  "schemaVersion": 1,
+  "change": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/107",
+  "mode": "goal-first",
+  "base": "c16be0daffe07e7aa08d1aefa1f7121718ff61e2",
+  "head": "0084c5afceed9c24acf065e948dc77535e9a75b7",
+  "plan": "81258d8b52b432a0a3ebe5cecc49185c4917fc68",
+  "planDigest": "76389c830cbbcbe5f5ca1dbdbed930dba7005067f914c2d5cd56357ab27a2470",
+  "integrated": "af373c54a7cc1a84de5995f9d2a04b0e56e79cd1",
+  "verified": "af373c54a7cc1a84de5995f9d2a04b0e56e79cd1",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/108",
+  "review": {
+    "head": "1332061101a9e126b2f82a476888192c4a5eb324",
+    "acceptanceChild": "af7626f8baefb6b179bdfc977e1baed65c4d6bc3",
+    "verdict": "pass",
+    "findings": [],
+    "coverage": "receipt-only",
+    "coverageLimitations": [],
+    "packets": 9,
+    "report": {
+      "record": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/candidate-review-05/output/report.md",
+      "sha256": "dc9cd3597113d167e72ec8f906e6bff8d5ddeff8c43353d47074b2c282999053"
+    },
+    "statusSha256": "a8f2bf9105e86a87903da3c7dca40e5b9fdf2012ed35d0c03311572e205f148b"
+  },
+  "prFixReview": {
+    "reviews": [
+      {
+        "base": "af7626f8baefb6b179bdfc977e1baed65c4d6bc3",
+        "head": "f6ce967f47f060189c4f74bc437c6da8e20c8e2a",
+        "verdict": "pass",
+        "findings": [],
+        "coverage": "receipt-only",
+        "coverageLimitations": [],
+        "packets": 2,
+        "report": {
+          "record": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix-review/output/report.md",
+          "sha256": "1a52e503a1222effc89b646db9231c9fb4c8f0e2cf475bfde5a66d18ea2e364a"
+        },
+        "statusSha256": "1d3df621cceeedf50908a11ffbfdf73373635bce40fab1aa60477e38da0f42dd",
+        "gates": [
+          {
+            "command": "npm test",
+            "commit": "f6ce967f47f060189c4f74bc437c6da8e20c8e2a",
+            "exitCode": 0,
+            "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix-npm-test.log",
+            "sha256": "874092c9e3ee216cb1541a62edb2bf1321239f503194956dfc32c861018990af"
+          },
+          {
+            "command": "npm run build",
+            "commit": "f6ce967f47f060189c4f74bc437c6da8e20c8e2a",
+            "exitCode": 0,
+            "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix-build.log",
+            "sha256": "c2054c7e5cb3adf591ecf089493434503e9dc80224419cccda53e2bccec852e5"
+          },
+          {
+            "command": "openspec validate --all --strict",
+            "commit": "f6ce967f47f060189c4f74bc437c6da8e20c8e2a",
+            "exitCode": 0,
+            "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix-openspec.log",
+            "sha256": "db0a1afe7b698db4b12bddc970e01810233bcd18df8138e018661fff6a453c24"
+          },
+          {
+            "command": "npm run validate:openspec -- --require-issue",
+            "commit": "f6ce967f47f060189c4f74bc437c6da8e20c8e2a",
+            "exitCode": 0,
+            "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix-metadata.log",
+            "sha256": "ce60cfae70b81260bc84b8e1fde501f6f1aa85cfdd61fb1a77810e5c7d0b48ba"
+          }
+        ],
+        "hermes": {
+          "exitCode": 1,
+          "evidence": {
+            "record": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix-security.log",
+            "sha256": "b53ffd4f35dbad943eafe28d89043ceb1f1ee331d27c411ef87ee2d3d92c4e45"
+          },
+          "negativeControlsPassed": 3,
+          "baseline": "c16be0daffe07e7aa08d1aefa1f7121718ff61e2",
+          "addedFindings": 0
+        }
+      },
+      {
+        "base": "f6ce967f47f060189c4f74bc437c6da8e20c8e2a",
+        "head": "0084c5afceed9c24acf065e948dc77535e9a75b7",
+        "verdict": "pass",
+        "findings": [],
+        "coverage": "receipt-only",
+        "coverageLimitations": [],
+        "packets": 1,
+        "report": {
+          "record": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix2-review/output/report.md",
+          "sha256": "0aa56d1834c3e8ed42b4b30bd380e0d31f4306d4bee266a19aed81e58114e18e"
+        },
+        "statusSha256": "a8afb3a19129760db3105bc5640c670921947d70655b1ece77320dc9017bcb6d",
+        "gates": [
+          {
+            "command": "npm test",
+            "commit": "0084c5afceed9c24acf065e948dc77535e9a75b7",
+            "exitCode": 0,
+            "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix2-npm-test.log",
+            "sha256": "f8b70e93381d4bc624edbb3ac0ac70a4903f46db6ff4f6b7244727bdda955912"
+          },
+          {
+            "command": "npm run build",
+            "commit": "0084c5afceed9c24acf065e948dc77535e9a75b7",
+            "exitCode": 0,
+            "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix2-build.log",
+            "sha256": "c2054c7e5cb3adf591ecf089493434503e9dc80224419cccda53e2bccec852e5"
+          },
+          {
+            "command": "openspec validate --all --strict",
+            "commit": "0084c5afceed9c24acf065e948dc77535e9a75b7",
+            "exitCode": 0,
+            "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix2-openspec.log",
+            "sha256": "db0a1afe7b698db4b12bddc970e01810233bcd18df8138e018661fff6a453c24"
+          },
+          {
+            "command": "npm run validate:openspec -- --require-issue",
+            "commit": "0084c5afceed9c24acf065e948dc77535e9a75b7",
+            "exitCode": 0,
+            "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix2-metadata.log",
+            "sha256": "ce60cfae70b81260bc84b8e1fde501f6f1aa85cfdd61fb1a77810e5c7d0b48ba"
+          }
+        ],
+        "hermes": {
+          "exitCode": 1,
+          "evidence": {
+            "record": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/pr108-fix2-security.log",
+            "sha256": "38495296ee6c0bcd139ab5cab23a57456003def547c3e792dd6df12f5fbb2304"
+          },
+          "negativeControlsPassed": 3,
+          "baseline": "c16be0daffe07e7aa08d1aefa1f7121718ff61e2",
+          "addedFindings": 0
+        }
+      }
+    ],
+    "head": "0084c5afceed9c24acf065e948dc77535e9a75b7"
+  },
+  "gates": [
+    {
+      "command": "npm test",
+      "commit": "af373c54a7cc1a84de5995f9d2a04b0e56e79cd1",
+      "exitCode": 0,
+      "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/integrated-npm-test.log",
+      "sha256": "f6b7d65e05a18e4b24a94f6b4ddfe1b56fea1366eb9da6fa91d7a338c1ad3467"
+    },
+    {
+      "command": "npm run build",
+      "commit": "af373c54a7cc1a84de5995f9d2a04b0e56e79cd1",
+      "exitCode": 0,
+      "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/integrated-build.log",
+      "sha256": "6f43e1f5775aef9487e0782768977d6166de808c352117f74f73e06127d1f8eb"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "commit": "af373c54a7cc1a84de5995f9d2a04b0e56e79cd1",
+      "exitCode": 0,
+      "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/integrated-openspec.log",
+      "sha256": "db0a1afe7b698db4b12bddc970e01810233bcd18df8138e018661fff6a453c24"
+    },
+    {
+      "command": "npm run validate:openspec -- --require-issue",
+      "commit": "af373c54a7cc1a84de5995f9d2a04b0e56e79cd1",
+      "exitCode": 0,
+      "evidence": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/integrated-metadata.log",
+      "sha256": "ce60cfae70b81260bc84b8e1fde501f6f1aa85cfdd61fb1a77810e5c7d0b48ba"
+    }
+  ],
+  "hermes": {
+    "command": "npm run test:security",
+    "commit": "af373c54a7cc1a84de5995f9d2a04b0e56e79cd1",
+    "exitCode": 1,
+    "evidence": {
+      "record": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/integrated-security.log",
+      "sha256": "d95ef415b309f80c1d225511a43cbb1e6fe00d7c3bc27ef69bd89ca9f9f10f22"
+    },
+    "comparison": {
+      "record": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/integrated-security-comparison.json",
+      "sha256": "f29cbfd0acc1a1206fbff62a99527bf6bfe2f8e4e1ef54392acb9014959f85e5"
+    },
+    "negativeControlsPassed": 3,
+    "baseline": "c16be0daffe07e7aa08d1aefa1f7121718ff61e2",
+    "findingComparison": "zero added by package, pattern, severity, category, file, match and multiplicity; line-only shifts excluded",
+    "disposition": "Operator accepted baseline cautions; scanner did not return safe verdict for every package."
+  },
+  "mergedAt": "2026-11-30T04:43:09Z",
+  "bootstrapDisposition": "Operator authorized direct bootstrap closure and retained candidate review. Operator authorized PR thread dispositions under operator-decision/2026-11-30T04:31:03Z/issue-107-pr108-disposition-option-1. This schemaVersion 1 receipt does not claim protected receipt guard replay passed.",
+  "pendingAtReceipt": [
+    "Closure gates and independent factual review",
+    "Protected closure merge and archive acceptance",
+    "Issue closure",
+    "GitHub Pages parity and local skill sync"
+  ],
+  "integratedTestRetry": {
+    "firstAttempt": {
+      "record": "low-touch-ledger-and-rebase-hardening-01m8hrnp177pxdch1rj6zchnj9/integrated-npm-test-first.log",
+      "sha256": "64771a3ee9e5aba71735a29e47aaabc79aac4a529738f4b8156d9f8e8a377796"
+    },
+    "reason": "Competing finish journal writers fixture failed in first run; full rerun passed."
+  }
+}
