@@ -443,19 +443,24 @@ async function deliveryEvaluation(input, options) {
   }
   if (policy.proposeToFinishReady && (input.approval || input.grant) && !shortFailure) {
     try {
-      need(input.approval && input.grant && implementation, "Missing brief-bound authority");
-      const original = input.approval.plan === context.plan ? evaluation : inspectPolicy({ ...input, plan: input.approval.plan, phase: "execute" });
+      need(input.approval && input.grant && implementation, "Missing brief authority");
+      const basePlan = input.approval.rebase?.plan ?? input.approval.plan;
+      const baseRevision = input.approval.rebase?.policyRevision ?? input.approval.policyRevision;
+      const original = basePlan === context.plan ? evaluation : inspectPolicy({ ...input, plan: basePlan,
+        selection: { ...input.selection, revision: baseRevision }, phase: "execute" });
       const records = privateRecords(input.briefRecords, [input.repo, implementation.workspace]);
       const expected = path.join(records, `brief-${sha256(stableJson([context.change, original.context.parent]))}.json`);
       need(input.briefSeal?.file === expected && [input.freeze, input.briefBudget].every((entry) =>
-        typeof entry?.file === "string" && entry.file.startsWith(records + path.sep)), "Brief evidence is outside retained records");
+        typeof entry?.file === "string" && entry.file.startsWith(records + path.sep)), "Brief evidence outside records");
       const result = verifyBriefContinuation({ brief: sealedObservation(input.briefSeal), briefSha256: input.briefSeal.sha256,
         freeze: sealedObservation(input.freeze), freezeSha256: input.freeze.sha256, context: original.context,
-        policy: original.policy, goal: original.goal, workspace: input.approval.plan === context.plan ? implementation :
-          { ...implementation, head: input.approval.plan, dirty: false }, spend: sealedObservation(input.briefBudget) });
+        policy: original.policy, goal: original.goal, workspace: basePlan === context.plan && !input.approval.rebase ? implementation :
+          { ...implementation, head: basePlan, dirty: false }, spend: sealedObservation(input.briefBudget) });
       const contentDigest = goalContractContentDigest(input.repo, original.context.plan, context.change, original.context.parent, context.target);
-      need(same(input.approval, { ...result.approval, contentDigest }) && same(input.grant, { ...result.grant, contentDigest }),
-        "Approval or grant differs from verified brief continuation");
+      const base = { approval: { ...result.approval, contentDigest }, grant: { ...result.grant, contentDigest } };
+      const verified = input.approval.rebase ? rebindContentAuthority({ repo: input.repo, target: context.target, identity,
+        policyRevision: policy.policyRevision, ...base }) : base;
+      need(same(input.approval, verified.approval) && same(input.grant, verified.grant), "Brief authority mismatch");
     } catch (error) { shortFailure = { action: "stop", reason: "BRIEF_AUTHORITY_UNVERIFIED", detail: error.message }; }
   }
   if (!input.shortDecision && input.approval?.contentDigest && input.approval.plan !== identity.plan && !shortFailure) {

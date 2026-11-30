@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
 import { stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { planningWorktree } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { rebindContentAuthority } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
 import { operatorStatus } from "../skills/software-development/openspec-delivery/scripts/operator-status.mjs";
 import { startConvergenceReview, convergencePacket, acceptConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 import { boundary, change, fixture, own, twoGroupGuidance } from "./delivery-runtime-setup.mjs";
@@ -263,6 +264,23 @@ test("brief-bound proposal seals before planning and continues only its reviewed
     plan: f.plan, briefSha256: sealed.sha256, totalUsd: 5, minutesUsed: 2 });
   const stopped = await f.run("brief-continue", { ...request, briefBudget: failedBudget });
   assert.notEqual(stopped.value.executionAuthorized, true);
+  f.git(f.repo, "commit", "--allow-empty", "-m", "New integrated parent");
+  const parent = f.git(f.repo, "rev-parse", "HEAD");
+  f.git(f.repo, "update-ref", "refs/remotes/origin/main", parent);
+  f.git(f.workspace, "rebase", parent);
+  const plan = f.git(f.workspace, "rev-parse", "HEAD");
+  const base = { ...request, plan, parent, target: parent, selection: { ...request.selection, revision: parent },
+    preflight: { ...request.preflight, live: { ...request.preflight.live, head: parent },
+      checkpoint: { ...request.preflight.checkpoint, head: parent, policyRevision: parent } } };
+  const current = (await f.run("policy", base)).value;
+  const rebased = { ...base, observed: { ...base.observed, plan, planDigest: current.planDigest } };
+  const identity = { change, workspace: f.workspace, plan, planDigest: current.planDigest };
+  const rebound = rebindContentAuthority({ repo: f.repo, target: parent, identity, policyRevision: parent,
+    approval: continued.value.approval, grant: continued.value.grant });
+  for (const authority of [{ approval: continued.value.approval, grant: continued.value.grant }, rebound]) {
+    const decision = await f.run("decision", { ...rebased, ...authority });
+    assert.equal(decision.value.action, "dispatch", decision.stdout);
+  }
 });
 
 test("strict proposal review accepts matching evidence and rejects a crossed approach policy", async (t) => {
