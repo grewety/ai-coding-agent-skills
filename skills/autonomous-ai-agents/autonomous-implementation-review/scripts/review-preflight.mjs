@@ -187,7 +187,7 @@ export function auditClaudeStream(proc, runtime, assigned, probe, files) {
     Buffer.byteLength(end.result) <= fileLimit &&
     Number.isSafeInteger(end.num_turns) && end.num_turns > 0 && end.num_turns <= (runtime.maxTurns ?? 128) &&
     (end.total_cost_usd === undefined || typeof end.total_cost_usd === "number" &&
-      Number.isFinite(end.total_cost_usd) && /^\d+(?:\.\d{1,6})?$/.test(String(end.total_cost_usd)) &&
+      Number.isFinite(end.total_cost_usd) &&
       end.total_cost_usd >= 0 && end.total_cost_usd <= (runtime.maxBudgetUsd ?? 1)),
     "Invalid terminal native stream result");
   const paths = new Set(assigned.map((name) => "/review/" + name));
