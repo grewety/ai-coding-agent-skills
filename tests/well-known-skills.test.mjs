@@ -64,12 +64,14 @@ test("well-known build publishes every skill and all advertised files", async ()
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
+      "references/handover.md",
       "references/herdr.md",
       "references/orca.md",
+      "scripts/handover-write.mjs",
       "scripts/orca-driver-adapter.mjs",
+      "templates/brief-checkpoint.md",
       "templates/decision-card.md",
       "templates/hot.md",
-      "templates/state.md",
     ]);
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
@@ -79,11 +81,11 @@ test("well-known build publishes every skill and all advertised files", async ()
       "templates/change-brief.md",
       "templates/decisions.md",
       "templates/hot.md",
+      "templates/log.md",
       "templates/project-index.md",
       "templates/release-train.md",
       "templates/repository-agents.md",
       "templates/repository-local.md",
-      "templates/shipped.md",
       "templates/vault-agents.md",
       "templates/vault-local.md",
     ]);

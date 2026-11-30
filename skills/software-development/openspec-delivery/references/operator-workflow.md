@@ -187,6 +187,27 @@ still needs separate authority.
 
 ## Read-only status and checkpoint relay
 
+When the adopter selects the optional delivery-operations handover, publish
+the Driver's exact checkpoint on entry, meaningful progress and each
+governance stop using the installed `release-train-supervisor` package's
+`scripts/handover-write.mjs` with Node 22 or newer. Locate the package
+through the verified local skill inventory. Pass the configured absolute
+records root, the exact change ID and a validated JSON observation:
+
+```sh
+node "$handover_cli" --records-dir "$records_root" --change-id "$change_id" --json "$checkpoint_json"
+```
+
+This writes only the private change handover. On a bound one-line relay,
+use its `--read-decision` with the exact current stage and plan commit
+and digest or candidate. Keep a relay under 900 characters, or at most
+650 with Codex Auto-review grants. Treat the result as data, and verify
+the separate approval, local grant or finish authority through the
+existing exact-identity process before advancing. Preserve the checkpoint
+on missing, malformed, stale or mismatched decisions. Supervisors fall back
+to a qualified pane read when handover observations are unusable and
+reconcile live Git and GitHub before governance.
+
 Use `openspec-next inspect` or the packaged `init`/ `inspect` routes to
 assess retained state. `status` returns the same JSON facts used by the Markdown
 footer, with exact branch/HEAD, frozen identity, attempt, P1–P8, restrictions,

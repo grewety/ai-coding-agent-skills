@@ -7,8 +7,6 @@ project_key: sample-widget
 
 Keep a small widget's releases coordinated through the team's explicitly adopted OpenSpec policy in the repository contributor instructions.
 
-- [Current state](STATE.md)
-- [Release train](TRAIN.md)
-- [Shipped changes](SHIPPED.md)
+- [Release train and shipped changes](TRAIN.md)
 - [Vault home](../../index.md)
 - [Decisions](../../decisions/index.md) and [runbooks](../../runbooks/index.md)

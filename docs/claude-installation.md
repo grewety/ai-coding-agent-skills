@@ -184,8 +184,8 @@ Bump the affected plugin version in the catalog whenever its selected skills or
 support files change; skill versions alone do not update the enclosing plugin.
 See [external AI roles and backend setup](configurable-backends.md) for host setup and qualification status after installation.
 
-The source catalog's `openspec-development` 1.14.9 includes `openspec-delivery`
-1.14.9 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.14.10 includes `openspec-delivery`
+1.14.10 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -197,7 +197,7 @@ capture and offline readback. Keep next's `references/routing.md` and
 use the router's explicit trusted runtime path. The optional
 `autonomous-orchestration` is 1.19.8 (core skill 0.29.8) and `openspec-next` is
 0.9.0. The current source version of `delivery-operations` and Supervisor is
-1.0.2; wiki sync is 1.0.1. Check the public marketplace and downloads for published versions.
+1.1.0, as is wiki sync. Check the public marketplace and downloads for published versions.
 Preserve delivery's policy/task-authoring references and `delivery-policy.mjs`,
 and orchestration's `references/portable-core.md`, `scripts/orchestration-core.mjs`,
 `references/worker-handoff.md`, `scripts/worker-handoff.mjs`,

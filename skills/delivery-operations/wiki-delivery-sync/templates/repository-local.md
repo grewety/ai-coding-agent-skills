@@ -2,7 +2,7 @@
 repository: example-org/sample-widget
 project_key: sample-widget
 project_path: projects/sample-widget
-vault_root: /example/vaults/delivery
+vault_root: "<canonical-vault>"
 ---
 
 # Private repository pointer example

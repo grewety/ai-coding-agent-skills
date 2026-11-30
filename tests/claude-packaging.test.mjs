@@ -28,12 +28,14 @@ const expectedBundles = {
 const sharedSkills = [];
 const operationsFiles = {
   "release-train-supervisor": [
-    "SKILL.md", "references/herdr.md", "references/orca.md", "scripts/orca-driver-adapter.mjs", "templates/decision-card.md", "templates/hot.md", "templates/state.md",
+    "SKILL.md", "references/handover.md", "references/herdr.md", "references/orca.md",
+    "scripts/handover-write.mjs", "scripts/orca-driver-adapter.mjs", "templates/brief-checkpoint.md",
+    "templates/decision-card.md", "templates/hot.md",
   ],
   "wiki-delivery-sync": [
     "SKILL.md", "references/closeout.md", "templates/change-brief.md", "templates/decisions.md",
-    "templates/hot.md", "templates/project-index.md", "templates/release-train.md",
-    "templates/repository-agents.md", "templates/repository-local.md", "templates/shipped.md",
+    "templates/hot.md", "templates/log.md", "templates/project-index.md", "templates/release-train.md",
+    "templates/repository-agents.md", "templates/repository-local.md",
     "templates/vault-agents.md", "templates/vault-local.md",
   ],
 };

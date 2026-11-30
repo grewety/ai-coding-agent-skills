@@ -864,10 +864,10 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.14.9 and `openspec-next` 0.9.0 in
-`openspec-development` 1.14.9, and core skill 0.29.8 in
+Current source versions are delivery 1.14.10 and `openspec-next` 0.9.0 in
+`openspec-development` 1.14.10, and core skill 0.29.8 in
 `autonomous-orchestration` 1.19.8. The `delivery-operations` bundle and Supervisor
-are 1.0.2; wiki sync is 1.0.1.
+are 1.1.0, as is wiki sync.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
 sync, host execution, native client discovery, Desktop acceptance or scanner approval.

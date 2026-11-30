@@ -1,12 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import { resolveOrca, lookupExecutable, admitAction, commandFor, rediscover, submissionObservation, monitorObservation } from "../skills/delivery-operations/release-train-supervisor/scripts/orca-driver-adapter.mjs";
 
 const binding = { runtime: "r1", worktree: "repo::tree", terminal: "t1", session: "s1", driver: "d1", change: "c1", phase: "execute", request: "q1", agent: "codex" };
 const requestSha256 = createHash("sha256").update("continue", "utf8").digest("hex");
 const make = action => ({ adapter: "orca", action, binding, current: action === "launch" ? { ...binding, terminal: null, session: null, verified: true, driverState: "absent" } : { ...binding }, authority: { ...binding, action, verified: true, requestSha256 }, qualification: { ...binding, adapter: "orca", verified: true, monitor: { ...binding, verified: true, returnsToSupervisor: true, readback: true, retirement: true, readyToArm: true, reference: "monitor" }, nativeApproval: { verified: true, approval: true, denial: true, sameSessionVerified: true, session: "s1", reference: "native" } }, journal: { ...binding, verified: true, launchState: "absent", submissionState: "not-submitted", operationId: "op1", requestSha256 }, requestText: "continue", agent: "codex" });
+
+test("Orca guidance layers qualified early wakeups over the timeout and pane fallbacks", async () => {
+  const source = (await readFile(new URL("../skills/delivery-operations/release-train-supervisor/references/orca.md", import.meta.url), "utf8"))
+    .replace(/\s+/g, " ");
+  for (const fact of ["180–360 second timeout fallback", "worker mailbox event", "terminal send --wait-submit",
+    "terminal wait --for tui-idle --timeout-ms", "fall back to the pane", "live Git and GitHub"]) {
+    assert.ok(source.includes(fact), fact);
+  }
+});
 
 test("CLI resolution selects one host-specific executable and rejects the screen reader", () => {
   const seen = []; const lookup = name => { seen.push(name); return `/opt/bin/${name}`; };

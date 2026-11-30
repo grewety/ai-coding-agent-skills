@@ -175,9 +175,12 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   }
   const guide = await readFile(new URL("docs/delivery-operations.md", root), "utf8");
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
-    /Node 22\+/, /naming helper/, /receipt SHA-256/, /preserve newer notes/i, /Live adoption/]) {
+    /Node 22\+/, /naming helper/, /receipt SHA-256/, /preserve newer notes/i, /Live adoption/,
+    /180–360 second fallback/, /Reconcile\s+live Git and GitHub/, /wiki-check --strict/,
+    /briefs\/shipped\/YYYY-MM\//]) {
     assert.match(guide, check);
   }
+  assert.doesNotMatch(guide, /\b(?:STATE|SHIPPED|corrections)\.md\b/);
   const claude = await readFile(new URL("docs/claude-installation.md", root), "utf8");
   for (const zip of ["delivery-operations.plugin.zip", "release-train-supervisor.zip", "wiki-delivery-sync.zip"]) {
     assert.ok(claude.includes(zip), zip);

@@ -42,6 +42,106 @@ const run = (program, args, options = {}) =>
 const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
 const read = (root, file) => readFile(path.join(root, file), "utf8");
 const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
+const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
+
+test("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
+  const root = await scratch(t);
+  const dir = path.join(root, exampleId);
+  await mkdir(dir, { mode: 0o700 });
+  const args = [handoverCli, "--records-dir", root, "--change-id", exampleId];
+  const head = "a".repeat(40);
+  const planDigest = "b".repeat(64);
+  const input = {
+    schema_version: 1, change_id: exampleId, state: "blocked", stage: "freeze-ready", head,
+    planCommit: head, planDigest, packets: { completed: 1, total: 1 }, gates: { test: "pass" },
+    pr: null, blocker: "Awaiting a decision", next_action: "Read Supervisor decision",
+    updated_at: "2026-01-12T12:00:00Z",
+  };
+  const publish = (record) => run(process.execPath, [...args, "--json", JSON.stringify(record)]);
+  const decision = (at = "2026-01-12T12:01:00Z", digest = planDigest) => JSON.parse(run(process.execPath, [
+    ...args, "--read-decision", "--at", at, "--max-age-seconds", "180", "--stage", "freeze-ready",
+    "--plan-commit", head, "--plan-digest", digest,
+  ]));
+  assert.equal(decision().status, "missing");
+  publish(input);
+  const original = await read(dir, "driver-handover.json");
+  assert.deepEqual(JSON.parse(original), input);
+  assert.throws(() => publish({ ...input, state: "completed", stage: "shipped" }), /pages_parity/);
+  assert.throws(() => publish({ ...input, packets: { completed: 2, total: 1 } }), /packets/);
+  assert.equal(await read(dir, "driver-handover.json"), original);
+  assert.deepEqual(await readdir(dir), ["driver-handover.json"]);
+  publish({ ...input, state: "completed", stage: "shipped", gates: { pages_parity: "pass", local_sync: "pass" } });
+  assert.equal(JSON.parse(await read(dir, "driver-handover.json")).blocker, null);
+
+  const approved = {
+    schema_version: 1, change_id: exampleId, decision_id: "example-approval", action: "approve-and-run",
+    planCommit: head, planDigest, summary: "Literal ${shell-like syntax}", issued_at: input.updated_at,
+    grants: { max_packets: 5, budget_usd: 20, change_cap_usd: 25 },
+  };
+  await write(dir, "supervisor-decision.json", JSON.stringify(approved));
+  assert.deepEqual(decision().decision, approved);
+  assert.equal(decision("2026-01-12T12:04:00Z").status, "stale");
+  assert.equal(decision(undefined, "c".repeat(64)).status, "mismatch");
+  await write(dir, "supervisor-decision.json", JSON.stringify({ ...approved, instructions: ["unexpected"] }));
+  assert.equal(decision().status, "invalid");
+  await write(dir, "supervisor-decision.json", JSON.stringify(approved).replace('"action":', '"action":"stop","action":'));
+  assert.equal(decision().status, "invalid");
+
+  const outside = path.join(root, "outside");
+  await mkdir(outside, { mode: 0o700 });
+  await write(outside, "handover.json", original);
+  await rename(path.join(dir, "driver-handover.json"), path.join(dir, "saved.json"));
+  await symlink(path.join(outside, "handover.json"), path.join(dir, "driver-handover.json"));
+  assert.throws(() => publish(input), /regular file/);
+  assert.equal(await read(outside, "handover.json"), original);
+  assert.throws(() => run(process.execPath, [handoverCli, "--records-dir", root, "--change-id", "../outside", "--read-decision"]), /change ID/);
+});
+
+test("Driver handover reports only to the same qualified Herdr pane and preserves native ownership", { skip: process.platform === "win32" }, async (t) => {
+  const root = await scratch(t);
+  const dir = path.join(root, exampleId);
+  await mkdir(dir, { mode: 0o700 });
+  const mock = path.join(root, "herdr");
+  await writeFile(mock, [
+    "#!/usr/bin/env node",
+    'import { readFileSync, appendFileSync } from "node:fs";',
+    'const args = process.argv.slice(2);',
+    'if (JSON.parse(readFileSync(process.env.fixture_handover)).state !== "blocked") process.exit(6);',
+    'appendFileSync(process.env.fixture_calls, JSON.stringify(args) + "\\n");',
+    'const mode = process.env.fixture_owner;',
+    'const pane = { pane_id: mode === "mismatch" ? "w2:p3" : "w1:p2", terminal_id: "fixture-terminal" };',
+    'if (args[0] === "agent" && mode === "unknown") { console.error("{}"); process.exitCode = 1; }',
+    'else if (args[0] === "agent" && mode === "plain") { console.error(JSON.stringify({ error: { code: "agent_not_found" } })); process.exitCode = 1; }',
+    'else if (args[0] === "agent") console.log(JSON.stringify({ result: { agent: { ...pane, agent: mode } } }));',
+    'else if (args[1] === "get") console.log(JSON.stringify({ result: { pane } }));',
+  ].join("\n"), { mode: 0o700 });
+  const record = {
+    schema_version: 1, change_id: exampleId, state: "blocked", stage: "finish-ready", head: "a".repeat(40),
+    packets: { completed: 0, total: 0 }, gates: {}, pr: null, blocker: "Awaiting finish authority",
+    next_action: "Retain the reviewed candidate", updated_at: "2026-01-12T12:00:00Z",
+  };
+  const args = [handoverCli, "--records-dir", root, "--change-id", exampleId, "--json", JSON.stringify(record), "--report-herdr"];
+  const get = ["agent", "get", "w1:p2"];
+  const state = ["pane", "report-agent", "w1:p2", "--source", "openspec-delivery",
+    "--agent", "openspec-delivery", "--state", "blocked"];
+  const cases = [
+    ["plain", "w1:p2", "agent", [get, ["pane", "get", "w1:p2"], state]],
+    ["openspec-delivery", "w1:p2", "agent", [get, state]],
+    ["codex", "w1:p2", "metadata", [get, ["pane", "report-metadata", "w1:p2", "--source",
+      "openspec-delivery", "--token", "delivery_stage=finish-ready"]]],
+    ["unknown", "w1:p2", "unavailable", [get]],
+    ["mismatch", "w1:p2", "unavailable", [get]],
+    ["plain", "-invalid", "skipped", []],
+  ];
+  for (const [index, [owner, pane, status, expected]] of cases.entries()) {
+    const calls = path.join(root, `calls-${index}.jsonl`);
+    const env = { ...process.env, PATH: root + path.delimiter + process.env.PATH, HERDR_ENV: "1",
+      HERDR_PANE_ID: pane, fixture_owner: owner, fixture_calls: calls, fixture_handover: path.join(dir, "driver-handover.json") };
+    assert.deepEqual(JSON.parse(run(process.execPath, args, { env })), { status: "written", herdr: status });
+    const observed = await exists(calls) ? (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse) : [];
+    assert.deepEqual(observed, expected);
+  }
+});
 
 async function scratch(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "delivery-operations-"));
@@ -57,12 +157,6 @@ async function exists(file) {
     if (error.code !== "ENOENT") throw error;
     return false;
   }
-}
-
-function checkpoint(source) {
-  const block = /^## Supervisor checkpoint\n\n((?:- .+\n)+)/m.exec(source);
-  assert.ok(block, "checkpoint block");
-  return block[1];
 }
 
 test("Supervisor observes Herdr with a mock and supervises one native-session request to a governance stop", async (t) => {
@@ -100,16 +194,18 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
     ["_meta/voice.md", "Use concise observed progress.\n"],
     [privateNote, "Selected terminal and scheduler: fixture.\n"],
     ["PROJECT.md", await wiki("templates/project-index.md")],
-    ["STATE.md", await supervisor("templates/state.md")],
+    ["briefs/now/", await supervisor("templates/brief-checkpoint.md")],
   ]);
   for (const [file, contents] of startup) {
     assert.ok(playbook.includes(file), file);
     assert.ok(contents.trim(), file);
   }
-  const stateTemplate = startup.get("STATE.md");
   const hotTemplate = startup.get("hot.md");
-  assert.equal(checkpoint(hotTemplate), checkpoint(stateTemplate));
-  assert.equal(checkpoint(await wiki("templates/hot.md")), checkpoint(stateTemplate));
+  assert.equal(await wiki("templates/hot.md"), hotTemplate);
+  assert.match(hotTemplate, /dataview/);
+  const briefCheckpoint = note(startup.get("briefs/now/")).data;
+  assert.equal(briefCheckpoint.stage, "finish-ready");
+  assert.equal(briefCheckpoint.change_id, exampleId);
   assert.match(playbook, /same turn/);
   assert.match(playbook, /verified in-session/);
   assert.match(playbook, /positive evidence proves the action did not take effect/);
@@ -184,14 +280,6 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
   assert.match(card, /^2\. /m);
   assert.ok(card.includes(exampleId) && card.includes(readback.candidate));
   assert.match(card, /separate grant/);
-  // Simulate an interruption after the STATE update and repair only the stale hot block.
-  await write(directory, "STATE.md", stateTemplate);
-  await write(directory, "hot.md", hotTemplate.replace("awaiting protected finish authorization", "working"));
-  assert.notEqual(checkpoint(await read(directory, "STATE.md")), checkpoint(await read(directory, "hot.md")));
-  await write(directory, "hot.md", (await read(directory, "hot.md")).replace(
-    checkpoint(await read(directory, "hot.md")), checkpoint(await read(directory, "STATE.md"))));
-  assert.equal(checkpoint(await read(directory, "STATE.md")), checkpoint(await read(directory, "hot.md")));
-
   const finishGrant = { change: bind.change, candidate: readback.candidate, phase: "protected finish" };
   assert.equal(finishGrant.candidate, readback.candidate);
   const finishBinding = { ...bind, phase: finishGrant.phase, request: "D2" };
@@ -213,27 +301,27 @@ async function setupVault(t) {
     await write(root, ".gitignore", "/_meta/local.md\n");
   }
   git(repo, "remote", "add", "origin", "https://github.com/" + repository + ".git");
-  await mkdir(path.join(project, "briefs", "archive"), { recursive: true });
+  for (const lane of ["now", "next", "later", "parked", "shipped"]) {
+    await mkdir(path.join(project, "briefs", lane), { recursive: true });
+  }
   await mkdir(path.join(vault, "decisions"));
   await mkdir(path.join(vault, "runbooks"));
   await write(vault, "AGENTS.md", await wiki("templates/vault-agents.md"));
   await write(repo, "AGENTS.md", (await wiki("templates/repository-agents.md")) + "\nAdopt full Change Brief names.\n");
   await write(vault, "_meta/voice.md", "# Voice\n\nUse concise observed progress.\n");
   await write(vault, "index.md", "# Delivery vault\n\n[Hot](hot.md) [Log](log.md) [Project](" + projectPath + "/PROJECT.md)\n");
-  await write(vault, "log.md", "# Release log\n");
+  await write(vault, "log.md", await wiki("templates/log.md"));
   await write(vault, "runbooks/index.md", "# Runbooks\n\n[Vault](../index.md)\n");
   await write(vault, "decisions/index.md", (await wiki("templates/decisions.md")).split("\n## ")[0]);
   await write(vault, "hot.md", await wiki("templates/hot.md"));
   await write(project, "PROJECT.md", await wiki("templates/project-index.md"));
-  await write(project, "STATE.md", await supervisor("templates/state.md"));
-  await write(project, "TRAIN.md", (await wiki("templates/release-train.md")).replace(/^- \[Pin note\].+$/m, "_Empty._"));
-  await write(project, "SHIPPED.md", (await wiki("templates/shipped.md")).split("\n| 2026-")[0] + "\n");
+  await write(project, "TRAIN.md", await wiki("templates/release-train.md"));
   const guard = command(await wiki("SKILL.md"), "# Check the exact private pointer");
   for (const root of [vault, repo]) shell(guard, { root });
   await write(vault, privateNote, (await wiki("templates/vault-local.md"))
-    .replace("/example/checkouts/sample-widget", JSON.stringify(repo)));
+    .replace('"<canonical-checkout>"', JSON.stringify(repo)));
   await write(repo, privateNote, (await wiki("templates/repository-local.md"))
-    .replace("/example/vaults/delivery", JSON.stringify(vault)));
+    .replace('"<canonical-vault>"', JSON.stringify(vault)));
   return { vault, repo, project, git, guard };
 }
 
@@ -283,8 +371,8 @@ test("vault templates bootstrap portable navigation and route either root with p
     assert.ok(!f.git(root, "status", "--short", "--untracked-files=all").includes(privateNote));
     assert.equal(f.git(root, "ls-files", "--", privateNote), "");
   }
-  for (const file of ["index.md", "hot.md", "decisions/index.md", "runbooks/index.md",
-    ...["PROJECT.md", "STATE.md", "TRAIN.md", "SHIPPED.md"].map((name) => projectPath + "/" + name)]) {
+  for (const file of ["index.md", "hot.md", "log.md", "decisions/index.md", "runbooks/index.md",
+    ...["PROJECT.md", "TRAIN.md"].map((name) => projectPath + "/" + name)]) {
     await assertNavigation(f.vault, file);
     for (const value of [f.vault, f.repo]) assert.ok(!(await read(f.vault, file)).includes(value));
   }
@@ -312,7 +400,7 @@ test("missing, stale, tracked, unsafe and conflicting reciprocal pointers preser
     await mutate(f);
     for (const root of [f.vault, f.repo]) await assert.rejects(discoverFrom(f, root));
     assert.equal(await read(f.project, "TRAIN.md"), before);
-    assert.deepEqual(await readdir(path.join(f.project, "briefs")), ["archive"]);
+    assert.deepEqual(await readdir(path.join(f.project, "briefs")), ["later", "next", "now", "parked", "shipped"]);
   });
 });
 
@@ -337,28 +425,29 @@ test("authorized intake mints one trusted identity, repairs a lane write, and bi
   assert.match(identity.name, /^pin-note-[0-7][0-9a-hjkmnp-tv-z]{25}$/);
   assert.equal(identity.path, "openspec/changes/" + identity.name);
   assert.equal(identity.branch, "change/" + identity.name);
-  const briefRelative = "briefs/" + identity.name + ".md";
+  let briefRelative = "briefs/now/" + identity.name + ".md";
   const brief = note((await wiki("templates/change-brief.md")).replaceAll(exampleId, identity.name));
-  assert.deepEqual(Object.keys(brief.data).sort(), ["change_id", "github_issue", "lane", "slug", "status", "updated"]);
+  assert.deepEqual(Object.keys(brief.data).sort(), ["change_id", "github_issue", "lane", "next_action",
+    "project", "prs", "slug", "stage", "status", "type", "updated", "worktree_head"]);
   await write(project, briefRelative, markdown(brief), "wx");
   await assert.rejects(write(project, briefRelative, markdown(brief), "wx"), { code: "EEXIST" });
 
-  // The prior operation returned its name and wrote the brief, but the lane write stopped early.
+  // Recovery reads the same minted identity and never rewrites the board.
   assert.equal(await discoverFrom(f, vault), project);
   const recovered = note(await read(project, briefRelative));
   assert.equal(recovered.data.change_id, identity.name);
   assert.equal(recovered.data.github_issue, null);
   assert.equal(mintCount, 1);
   const train = await read(project, "TRAIN.md");
-  const link = "- [Pin note](" + briefRelative + ")";
-  await write(project, "TRAIN.md", train.replace("## Now\n\n_Empty._", "## Now\n\n" + link));
-  await assertNavigation(project, "TRAIN.md");
-
-  recovered.data.lane = "Next";
+  const next = "briefs/next/" + identity.name + ".md";
+  recovered.data.lane = "next";
   await write(project, briefRelative, markdown(recovered));
-  await write(project, "TRAIN.md", train.replace("## Next\n\n_Empty._", "## Next\n\n" + link));
-  assert.equal((await read(project, "TRAIN.md")).split(link).length - 1, 1);
-  assert.equal(note(await read(project, briefRelative)).data.lane, "Next");
+  await rename(path.join(project, briefRelative), path.join(project, next));
+  assert.ok(!(await exists(path.join(project, briefRelative))));
+  briefRelative = next;
+  assert.equal(note(await read(project, briefRelative)).data.lane, "next");
+  assert.equal(await read(project, "TRAIN.md"), train);
+  assert.match(train, /FROM "projects\/sample-widget\/briefs\/next"/);
 
   const proposal = { change: identity.name, github_issue: issueUrl };
   const provider = { repository, url: issueUrl, change: identity.name };
@@ -392,124 +481,68 @@ test("authorized intake mints one trusted identity, repairs a lane write, and bi
   assert.equal(mintCount, 1);
 });
 
-test("closeout walkthrough validates receipt bytes, resumes an interrupted write and replays without duplicates", async (t) => {
-  const f = await setupVault(t);
-  const { vault, project } = f;
+test("closeout walkthrough verifies receipt bytes and replays one shipped brief without editing dashboards", async (t) => {
+  const { vault, project } = await setupVault(t);
   const closeout = await wiki("references/closeout.md");
   assert.match(closeout, /Compute SHA-256 of the raw bytes/);
-  assert.match(closeout, /Create the archive exclusively/);
-  assert.match(closeout, /Preserve any newer\/unrelated checkpoint/);
+  assert.match(closeout, /briefs\/shipped\/YYYY-MM\/<change_id>\.md/);
+  assert.match(closeout, /Conflicting copies or unexpected content stop/);
   const brief = note(await wiki("templates/change-brief.md"));
   brief.data.github_issue = issueUrl;
-  const active = "briefs/" + exampleId + ".md";
-  const archive = "briefs/archive/" + date + "-" + exampleId + ".md";
+  const active = "briefs/now/" + exampleId + ".md";
+  const shipped = "briefs/shipped/2026-01/" + exampleId + ".md";
+  await mkdir(path.dirname(path.join(project, shipped)), { recursive: true });
   await write(project, active, markdown(brief));
-  const laneLine = "- [Pin note](" + active + ")";
-  await write(project, "TRAIN.md", (await read(project, "TRAIN.md")).replace("## Now\n\n_Empty._", "## Now\n\n" + laneLine));
-  const receipt = Buffer.from(JSON.stringify({ change: exampleId, integrated: "b".repeat(40), issue: issueUrl }) + "\n");
-  const readback = {
-    target: "d".repeat(40), archive: "openspec/changes/archive/" + date + "-" + exampleId,
-    date, receiptSha256: digest(receipt), change: exampleId, issue: issueUrl, integrated: "b".repeat(40),
-  };
-  const row = "| " + date + " | [" + exampleId + "](" + archive + ") | " + readback.integrated +
-    " | " + readback.receiptSha256 + " | fixture accepted readback |";
-  const event = "- " + date + " " + exampleId + " " + readback.receiptSha256;
-  const nav = "[Shipped](" + projectPath + "/SHIPPED.md)";
-  const decisionLine = "- Keep pinning user-scoped. [" + exampleId + "](../" + projectPath + "/" + archive + ")";
-  const stateBefore = await read(project, "STATE.md");
-  const observed = checkpoint(stateBefore);
-  const complete = observed.replace("local delivery", "verified closeout")
-    .replace("awaiting protected finish authorization", "archived")
-    .replace(/^(- Evidence: ).+$/m, "$1" + readback.receiptSha256)
-    .replace("bounded local grant used; protected finish pending", "delivery accepted")
-    .replace(/^(- Next safe action: ).+$/m, "$1review the remaining train");
-  const state = (root, file) => read(root, file).then(checkpoint);
-  const tracked = [
-    [project, active], [project, archive], [project, "STATE.md"], [project, "SHIPPED.md"], [project, "TRAIN.md"],
-    [vault, "hot.md"], [vault, "index.md"], [vault, "log.md"], [vault, "decisions/index.md"],
-  ];
-  const snapshot = () => Promise.all(tracked.map(async ([root, relative]) =>
-    await exists(path.join(root, relative)) ? read(root, relative) : null));
+  const readback = { change: exampleId, issue: issueUrl, integrated: "b".repeat(40) };
+  const receipt = Buffer.from(JSON.stringify(readback) + "\n");
+  const receiptSha256 = digest(receipt);
+  const track = [[project, active], [project, shipped], [project, "TRAIN.md"], [vault, "hot.md"], [vault, "log.md"]];
+  const snapshot = () => Promise.all(track.map(async ([root, file]) =>
+    await exists(path.join(root, file)) ? read(root, file) : null));
 
-  // A controlled walkthrough using an authoritative fixture readback, no live receipt verifier or integration.
-  async function apply(bytes, { interrupt = false } = {}) {
+  // Exercise the documented readback and replay with immutable fixture evidence.
+  async function ship(bytes, interrupt = false) {
     assert.ok(bytes, "receipt required");
-    assert.equal(digest(bytes), readback.receiptSha256, "retained raw receipt hash");
-    assert.deepEqual(JSON.parse(bytes), { change: readback.change, integrated: readback.integrated, issue: readback.issue });
-    assert.equal(readback.archive.split("/").at(-1), readback.date + "-" + readback.change);
+    assert.equal(digest(bytes), receiptSha256, "retained raw receipt hash");
+    assert.deepEqual(JSON.parse(bytes), readback);
     const activePresent = await exists(path.join(project, active));
-    const archivePresent = await exists(path.join(project, archive));
-    const copies = await readdir(path.join(project, "briefs/archive"));
-    assert.ok(copies.every((name) => !name.endsWith("-" + exampleId + ".md") || name === path.basename(archive)), "competing archive");
-    const source = note(await read(project, activePresent ? active : archive));
-    assert.equal(source.data.change_id, readback.change);
-    assert.equal(source.data.github_issue, readback.issue);
-    const expected = markdown({
-      data: { ...source.data, status: "archived", updated: date, shipped_commit: readback.integrated, receipt_sha256: readback.receiptSha256 },
-      body: source.body,
-    });
-    if (archivePresent) assert.equal(await read(project, archive), expected, "archive readback differs");
-    const upserts = [
-      [project, "SHIPPED.md", row, exampleId], [vault, "log.md", event, exampleId],
-      [vault, "decisions/index.md", decisionLine, exampleId], [vault, "index.md", nav, nav],
-    ];
-    const pending = [];
-    for (const [root, file, line, key] of upserts) {
-      const text = await read(root, file);
-      const existing = text.split("\n").filter((value) => value.includes(key));
-      if (existing.length) assert.deepEqual(existing, [line], "matching single " + file + " entry");
-      else pending.push([root, file, text.trimEnd() + "\n" + line + "\n"]);
+    const shippedPresent = await exists(path.join(project, shipped));
+    assert.notEqual(activePresent, shippedPresent, "exactly one brief exists");
+    const current = note(await read(project, activePresent ? active : shipped));
+    assert.equal(current.data.change_id, readback.change);
+    assert.equal(current.data.github_issue, readback.issue);
+    if (shippedPresent) {
+      assert.equal(current.data.receipt_sha256, receiptSha256, "shipped readback differs");
+      assert.equal(current.data.shipped_commit, readback.integrated);
+      assert.equal(current.data.lane, "shipped");
+      assert.equal(current.data.status, "shipped");
+      assert.equal(current.data.shipped_date, date);
+      assert.equal(current.body, brief.body);
+      return;
     }
-
-    if (!archivePresent) await write(project, archive, expected, "wx");
-    assert.equal(await read(project, archive), expected);
-    if (interrupt) return;
-    if (activePresent) await rm(path.join(project, active));
-    for (const [root, file, text] of pending) await write(root, file, text);
-    const train = await read(project, "TRAIN.md");
-    if (train.includes(laneLine)) await write(project, "TRAIN.md", train.replace(laneLine, "_Empty._"));
-    for (const [root, file] of [[project, "STATE.md"], [vault, "hot.md"]]) {
-      const before = await read(root, file);
-      const block = checkpoint(before);
-      if (block.includes(exampleId) && block !== complete) {
-        await write(root, file, before.replace(block, complete));
-      }
-    }
+    const shippedData = { ...current.data, lane: "shipped", status: "shipped", stage: "verified",
+      shipped_date: date, updated: date, shipped_commit: readback.integrated,
+      receipt_sha256: receiptSha256, worktree_head: readback.integrated, summary: "Pin note accepted",
+      next_action: "Retain the verified receipt" };
+    await write(project, active, markdown({ data: shippedData, body: current.body }));
+    if (!interrupt) await rename(path.join(project, active), path.join(project, shipped));
   }
 
-  const initial = await snapshot();
-  await assert.rejects(apply(null), /receipt required/);
-  await assert.rejects(apply(Buffer.from(receipt.toString() + " ")), /retained raw receipt hash/);
-  assert.deepEqual(await snapshot(), initial);
-  await apply(receipt, { interrupt: true });
+  const before = await snapshot();
+  await assert.rejects(ship(null), /receipt required/);
+  await assert.rejects(ship(Buffer.from(receipt.toString() + " ")), /retained raw receipt hash/);
+  assert.deepEqual(await snapshot(), before);
+  await ship(receipt, true);
   assert.ok(await exists(path.join(project, active)));
-  const archived = await read(project, archive);
-  await write(project, archive, archived.replace(readback.receiptSha256, "e".repeat(64)));
-  const mismatch = await snapshot();
-  await assert.rejects(apply(receipt), /archive readback differs/);
-  assert.deepEqual(await snapshot(), mismatch);
-  await write(project, archive, archived);
-  await apply(receipt);
-  assert.deepEqual(note(await read(project, archive)).data, {
-    ...brief.data, status: "archived", shipped_commit: readback.integrated, receipt_sha256: digest(receipt),
-  });
-  assert.equal(await state(project, "STATE.md"), complete);
-  assert.equal(await state(vault, "hot.md"), complete);
-  assert.ok(!(await exists(path.join(project, active))));
-  assert.ok(!(await read(project, "TRAIN.md")).includes(exampleId));
-  for (const [root, file] of [[project, "SHIPPED.md"], [vault, "index.md"], [vault, "decisions/index.md"]]) {
-    await assertNavigation(root, file);
-  }
+  await ship(receipt);
   const completed = await snapshot();
-  await apply(receipt);
+  assert.equal(completed[0], null);
+  assert.deepEqual(completed.slice(2), before.slice(2), "static dashboard bytes");
+  await ship(receipt);
   assert.deepEqual(await snapshot(), completed);
-
-  const newer = (await read(vault, "hot.md")).replace(exampleId, "another-change-01arz3ndektsv4rrffq69g5faw");
-  await write(vault, "hot.md", newer);
-  await apply(receipt);
-  assert.equal(await read(vault, "hot.md"), newer);
-  await write(project, "SHIPPED.md", (await read(project, "SHIPPED.md")).replace(readback.integrated, "f".repeat(40)));
-  const conflictingHistory = await snapshot();
-  await assert.rejects(apply(receipt), /matching single SHIPPED\.md entry/);
-  assert.deepEqual(await snapshot(), conflictingHistory);
+  assert.deepEqual(await readdir(path.dirname(path.join(project, shipped))), [exampleId + ".md"]);
+  await write(project, shipped, completed[1].replace(receiptSha256, "f".repeat(64)));
+  const conflicting = await snapshot();
+  await assert.rejects(ship(receipt), /shipped readback differs/);
+  assert.deepEqual(await snapshot(), conflicting);
 });
