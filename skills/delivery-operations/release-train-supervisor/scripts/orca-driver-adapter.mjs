@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Admission and command construction are separate from transport execution.
 // The Supervisor retains observations and owns the durable request journal.
-import { accessSync, constants, realpathSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -32,14 +33,17 @@ export function admitAction(input) {
   if (action === "launch") {
     const launchFields = ["runtime", "worktree", "driver", "change", "phase", "request"];
     if (!binding || !launchFields.every(key => text(binding[key])) || !sameFields(binding, current, launchFields)) return { allowed: false, reason: "identity-conflict" };
+    if (current.verified !== true || current.driverState !== "absent" || current.terminal || current.session) return { allowed: false, reason: "driver-absence-unverified" };
     if (!authority || authority.verified !== true || authority.action !== action || !sameFields(authority, binding, launchFields)) return { allowed: false, reason: "authority-unverified" };
     if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || !sameFields(qualification, binding, ["runtime", "worktree"])) return { allowed: false, reason: "route-unqualified" };
+    if (!text(input.agent) || binding.agent !== input.agent || authority.agent !== input.agent || qualification.agent !== input.agent) return { allowed: false, reason: "agent-conflict" };
     const monitor = qualification.monitor;
     if (!monitor || monitor.verified !== true || monitor.returnsToSupervisor !== true || monitor.readback !== true || monitor.retirement !== true || monitor.readyToArm !== true || !text(monitor.reference)) return { allowed: false, reason: "monitor-unqualified" };
     const native = qualification.nativeApproval;
     if (!native || native.verified !== true || native.approval !== true || native.denial !== true || native.sameSessionVerified !== true || !text(native.reference)) return { allowed: false, reason: "native-approval-unqualified" };
     if (!journal || journal.verified !== true || !sameFields(journal, binding, launchFields)) return { allowed: false, reason: "request-journal-unverified" };
     if (journal.launchState !== "absent") return { allowed: false, reason: "launch-may-exist" };
+    if (!requestBound(input.requestText, authority, journal)) return { allowed: false, reason: "request-bytes-unverified" };
     return { allowed: true, mode: "qualified-launch", binding: { ...binding } };
   }
   if (!bound(binding) || !bound(current) || !sameFields(binding, current, bindingFields)) return { allowed: false, reason: "identity-conflict" };
@@ -47,13 +51,20 @@ export function admitAction(input) {
   if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || !sameFields(qualification, binding, identityFields)) return { allowed: false, reason: "route-unqualified" };
   const monitor = qualification.monitor;
   if (!monitor || monitor.verified !== true || monitor.returnsToSupervisor !== true || monitor.readback !== true || monitor.retirement !== true || !text(monitor.reference) || !sameFields(monitor, binding, bindingFields)) return { allowed: false, reason: "monitor-unqualified" };
-  if (["send", "retry", "approval"].includes(action) && (qualification.nativeApproval?.verified !== true || qualification.nativeApproval.approval !== true || qualification.nativeApproval.denial !== true || qualification.nativeApproval.session !== binding.session || !text(qualification.nativeApproval.reference))) return { allowed: false, reason: "native-approval-unqualified" };
+  if (["send", "retry", "approval"].includes(action) && (qualification.nativeApproval?.verified !== true || qualification.nativeApproval.approval !== true || qualification.nativeApproval.denial !== true || qualification.nativeApproval.sameSessionVerified !== true || qualification.nativeApproval.session !== binding.session || !text(qualification.nativeApproval.reference))) return { allowed: false, reason: "native-approval-unqualified" };
   if (["send", "retry"].includes(action)) {
     if (!journal || journal.verified !== true || !sameFields(journal, binding, bindingFields)) return { allowed: false, reason: "request-journal-unverified" };
     if (action === "send" && journal.submissionState !== "not-submitted") return { allowed: false, reason: "request-may-exist" };
     if (action === "retry" && (!["ambiguous", "rejected"].includes(journal.submissionState) || !text(journal.operationId))) return { allowed: false, reason: "retry-id-required" };
+    if (!requestBound(input.requestText, authority, journal)) return { allowed: false, reason: "request-bytes-unverified" };
   }
   return { allowed: true, mode: "qualified", binding: { ...binding } };
+}
+
+function requestBound(requestText, authority, journal) {
+  if (!text(requestText)) return false;
+  const digest = createHash("sha256").update(requestText, "utf8").digest("hex");
+  return authority.requestSha256 === digest && journal.requestSha256 === digest;
 }
 
 /** Rebind only a stale terminal handle after independent ownership readback. */
@@ -97,10 +108,10 @@ export function monitorObservation(binding, observation) {
   return { state: "wake", checkId: observation.checkId, rearm: true, nativePhaseAccepted: false };
 }
 
-function lookup(command, env) {
+export function lookupExecutable(command, env) {
   const candidates = path.isAbsolute(command) ? [command] : (env.PATH || "").split(path.delimiter).filter(Boolean).map(dir => path.resolve(dir, command));
   for (const candidate of candidates) {
-    try { accessSync(candidate, constants.X_OK); const real = realpathSync(candidate); if (real === "/usr/bin/orca") throw new Error("screen reader is not Orca IDE"); return real; } catch (error) { if (error.message === "screen reader is not Orca IDE") throw error; }
+    try { accessSync(candidate, constants.X_OK); const real = realpathSync(candidate); if (real === "/usr/bin/orca") throw new Error("screen reader is not Orca IDE"); if (!statSync(real).isFile()) continue; return real; } catch (error) { if (error.message === "screen reader is not Orca IDE") throw error; }
   }
   throw new Error("Orca executable unavailable");
 }
@@ -109,7 +120,7 @@ function lookup(command, env) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
     if (process.argv.length !== 3 || process.argv[2] !== "resolve") throw new Error("usage: orca-driver-adapter.mjs resolve");
-    const resolved = resolveOrca({ env: process.env, platform: process.platform, lookup: command => lookup(command, process.env) });
+    const resolved = resolveOrca({ env: process.env, platform: process.platform, lookup: command => lookupExecutable(command, process.env) });
     process.stdout.write(JSON.stringify({ ok: true, executable: resolved.executable }) + "\n");
   } catch (error) { process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + "\n"); process.exitCode = 1; }
 }
