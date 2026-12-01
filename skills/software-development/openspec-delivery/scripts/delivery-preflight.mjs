@@ -57,7 +57,9 @@ function companionFile(repo, revision, file) {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 function companionDeclaration(repo, parent, scope) {
-  const source = companionFile(repo, parent, 'AGENTS.md');
+  const roots = Object.keys(integratedPolicyContext(repo, parent, parent).contractInputs).filter((file) => !file.includes('/')).sort();
+  need(roots.length > 0, 'Missing integrated root contributor contract');
+  const source = companionFile(repo, parent, roots[0]);
   const matches = [...source.matchAll(/^<!-- openspec-mechanical-companions: (.+) -->$/gm)];
   if (!matches.length) return [];
   need(matches.length === 1 && matches[0][1].length <= 16384, 'Invalid companion declaration');

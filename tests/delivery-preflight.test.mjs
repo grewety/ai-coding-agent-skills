@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, mkdirSync, readFileSync, renameSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { deliveryFeasibility, discoverMechanicalCompanions, pythonProbe, runPrePrHook, verifyMechanicalCompanions } from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
+import { verifyRecordOnlyClosure } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
+import { sha256 } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
 import { compareRebasedPatches } from '../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs';
 
 test('core scripts, current specs and package inventories retain declared headroom', () => {
@@ -203,4 +205,33 @@ test('pre-PR hook binds the exact command and reports a failed capture', async (
   });
   assert.equal(result.ok, false); assert.equal(result.authorityReference, 'grant');
   await assert.rejects(runPrePrHook({ ...input, argv: ['other'] }), /authority/);
+});
+
+test('record-only proof binds the complete trees, relocation and new receipt', (t) => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'record-only-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  const change = 'sample-change', active = `openspec/changes/${change}`;
+  const archive = `openspec/changes/archive/2026-12-01-${change}`;
+  mkdirSync(path.join(repo, active), { recursive: true });
+  mkdirSync(path.join(repo, 'openspec/changes/archive'), { recursive: true });
+  writeFileSync(path.join(repo, active, 'proposal.md'), 'approved bytes\n');
+  writeFileSync(path.join(repo, 'product.txt'), 'product\n');
+  git('add', '.'); git('commit', '-qm', 'integrated'); const verified = git('rev-parse', 'HEAD');
+  renameSync(path.join(repo, active), path.join(repo, archive));
+  mkdirSync(path.join(repo, archive, 'evidence'));
+  const receiptPath = `${archive}/evidence/receipt.json`, bytes = Buffer.from('{"receipt":true}\n');
+  writeFileSync(path.join(repo, receiptPath), bytes);
+  git('add', '-A'); git('commit', '-qm', 'archive'); const head = git('rev-parse', 'HEAD');
+  const proof = { repo, change, verified, head, archive, receiptPath, receiptSha256: sha256(bytes) };
+  assert.equal(verifyRecordOnlyClosure(proof), true);
+  assert.throws(() => verifyRecordOnlyClosure({ ...proof, receiptSha256: '0'.repeat(64) }), /Receipt bytes/);
+  writeFileSync(path.join(repo, 'product.txt'), 'hidden change\n');
+  git('add', '.'); git('commit', '-qm', 'unrelated');
+  assert.throws(() => verifyRecordOnlyClosure({ ...proof, head: git('rev-parse', 'HEAD') }), /Non-archive/);
+  writeFileSync(path.join(repo, 'product.txt'), 'product\n');
+  writeFileSync(path.join(repo, archive, 'proposal.md'), 'changed bytes\n');
+  git('add', '.'); git('commit', '-qm', 'altered relocation');
+  assert.throws(() => verifyRecordOnlyClosure({ ...proof, head: git('rev-parse', 'HEAD') }), /Relocated|archive content/);
 });
