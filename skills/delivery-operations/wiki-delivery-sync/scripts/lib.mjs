@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-export const ulidPattern = /^[0-9a-hjkmnp-tv-z]{26}$/;
+export const ulidPattern = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 export const yearMonthPattern = /^\d{4}-\d{2}$/;
 export const lanes = ["now", "next", "later", "parked"];
@@ -254,14 +254,15 @@ export function monthUtc(date = todayUtc()) {
 }
 
 export function projectNames(root) {
-  const base = path.join(root, "projects");
+  const base = safeVaultPath(root, "projects");
   try {
     return readdirSync(base, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
       .map((entry) => entry.name)
       .sort();
-  } catch {
-    return [];
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
   }
 }
 

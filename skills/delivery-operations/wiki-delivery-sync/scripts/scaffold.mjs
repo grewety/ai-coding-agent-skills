@@ -177,10 +177,33 @@ export function validateProject(project, repository, repositoryRoot) {
 }
 
 export function readBindings(contents) {
-  const match = /^---\nprojects: (\[[^\n]*\])\n---\n\n# Private bindings\n$/.exec(contents.replace(/\r\n/g, "\n"));
-  if (!match) throw new Error("Private bindings have an unsupported or ambiguous format");
-  const projects = JSON.parse(match[1]);
-  if (JSON.stringify(projects) !== match[1]) throw new Error("Private bindings must use canonical JSON");
+  const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(contents.replace(/\r\n/g, "\n"));
+  if (!front) throw new Error("Private bindings have an unsupported or ambiguous format");
+  const lines = front[1].split("\n");
+  let projects;
+  if (/^projects: \[/.test(lines[0]) && lines.length === 1) {
+    const value = lines[0].slice(10);
+    projects = JSON.parse(value);
+    if (JSON.stringify(projects) !== value) throw new Error("Private bindings must use canonical JSON");
+  } else {
+    if (lines.shift() !== "projects:") throw new Error("Private bindings have an unsupported or ambiguous format");
+    projects = [];
+    for (const line of lines) {
+      const match = /^(  - |    )([a-z_]+):\s*(.+)$/.exec(line);
+      if (!match) throw new Error("Invalid private bindings YAML");
+      if (match[1] === "  - ") projects.push({});
+      const entry = projects.at(-1);
+      if (!entry || Object.hasOwn(entry, match[2])) throw new Error("Duplicate or misplaced private binding key");
+      let value = match[3].trim();
+      if (value.startsWith('"')) value = JSON.parse(value);
+      else if (value.startsWith("'")) {
+        if (!value.endsWith("'")) throw new Error("Invalid private binding scalar");
+        value = value.slice(1, -1).replace(/''/g, "'");
+      } else if (/[#{}\[\]&*!|>'"%@\x60]/.test(value)) throw new Error("Invalid private binding scalar");
+      if (typeof value !== "string") throw new Error("Invalid private binding scalar");
+      entry[match[2]] = value;
+    }
+  }
   if (!Array.isArray(projects) || projects.some((entry) => !entry || Object.keys(entry).sort().join(",") !== "project_key,project_path,repository,repository_root")) throw new Error("Invalid private bindings");
   const seen = new Set();
   for (const entry of projects) {
@@ -192,7 +215,7 @@ export function readBindings(contents) {
 }
 
 function remoteIdentity(value) {
-  const match = /^(?:https:\/\/[^/]+\/|ssh:\/\/git@[^/]+\/|git@[^:]+:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(value.trim());
+  const match = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(value.trim());
   return match?.[1] ?? null;
 }
 

@@ -44,6 +44,46 @@ const read = (root, file) => readFile(path.join(root, file), "utf8");
 const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 
+test("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
+  const root = await scratch(t);
+  const vault = path.join(root, "vault"), repo = path.join(root, "repo");
+  await mkdir(vault); await mkdir(repo);
+  run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
+  run("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial"]);
+  run("git", ["-C", repo, "remote", "add", "origin", "https://evil.example/team/alpha.git"]);
+  const { initVault, addProject, readBindings } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  initVault(vault);
+  const options = { project: "alpha", repository: "team/alpha", repositoryRoot: repo };
+  assert.throws(() => addProject(vault, { ...options, confirm: true }), /identity/);
+  run("git", ["-C", repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git"]);
+  addProject(vault, { ...options, confirm: true });
+  const binding = `---\nprojects:\n  - repository: team/alpha\n    project_key: alpha\n    project_path: projects/alpha\n    repository_root: ${JSON.stringify(repo)}\n---\n\n# Private bindings\n`;
+  assert.equal(readBindings(binding)[0].repository_root, repo);
+  assert.throws(() => readBindings(binding.replace("    project_path:", "    project_key: duplicate\n    project_path:")), /Duplicate/);
+  await write(vault, "_meta/local.md", binding);
+  const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  const invoke = (...args) => run(process.execPath, [cli, ...args, "--root", vault]);
+  assert.match(invoke("doctor"), /local:alpha:repo.*valid git checkout/);
+  assert.doesNotThrow(() => invoke("reconcile"));
+  const id = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
+  const other = invoke("brief-new", "--project", "alpha", "--slug", "two", "--title", "Two", "--lane", "now");
+  const first = `projects/alpha/briefs/now/${id}.md`, second = `projects/alpha/briefs/now/${other}.md`;
+  await write(vault, first, (await read(vault, first)).replace("lane: now", "scope_paths: src/.., docs\nlane: now"));
+  await write(vault, second, (await read(vault, second)).replace("lane: now", "scope_paths: src/secrets\nlane: now"));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Unsafe scope path/);
+  const ship = ["brief-ship", "--project", "alpha", "--change-id", id, "--summary", "Done", "--commit", "abc1234", "--dry-run"];
+  assert.throws(() => invoke(...ship, "--date", "2026-02-31"), /valid YYYY-MM-DD/);
+  assert.throws(() => invoke(...ship, "--change-id", `one-8${"0".repeat(25)}`), /Invalid --change-id/);
+  await write(vault, first, (await read(vault, first)).replace("project: alpha", "project: other"));
+  assert.throws(() => invoke(...ship, "--date", "2026-02-28"), /identity/);
+  const lane = path.join(vault, "projects/alpha/briefs/next"), outside = path.join(root, "outside");
+  await mkdir(outside); await rename(lane, `${lane}-original`); await symlink(outside, lane);
+  assert.throws(() => invoke("view", "--project", "alpha"), /Symbolic link/);
+  const { ulidPattern } = await import(new URL("wiki-delivery-sync/scripts/lib.mjs", skills));
+  assert.equal(ulidPattern.test(`7${"z".repeat(25)}`), true);
+  assert.equal(ulidPattern.test(`8${"0".repeat(25)}`), false);
+});
+
 test("portable wiki frontmatter rejects duplicate identity keys", async () => {
   const { parseFrontmatter } = await import(new URL("wiki-delivery-sync/scripts/lib.mjs", skills));
   assert.throws(() => parseFrontmatter("---\nproject: one\nproject: two\n---\n"), /Duplicate frontmatter key/);
@@ -81,7 +121,7 @@ test("starter vault initializes and registers two isolated repositories", async 
     const repo = path.join(root, project);
     await mkdir(repo);
     run("git", ["init", "-q", repo]);
-    run("git", ["-C", repo, "remote", "add", "origin", `https://example.com/team/${project}.git`]);
+    run("git", ["-C", repo, "remote", "add", "origin", `https://github.com/team/${project}.git`]);
     const options = { project, repository: `team/${project}`, repositoryRoot: repo };
     const preview = addProject(vault, { ...options, dryRun: true });
     assert.ok(preview.changes.length);

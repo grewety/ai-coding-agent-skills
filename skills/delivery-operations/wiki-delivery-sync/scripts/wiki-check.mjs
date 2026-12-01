@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeVaultPath } from "./lib.mjs";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,7 +74,7 @@ export function checkVault(root, options = {}) {
 
   const markdown = new Map();
   for (const file of files) {
-    const absolute = path.join(root, file);
+    const absolute = safeVaultPath(root, file);
     if (!existsSync(absolute)) continue;
     const stat = statSync(absolute);
     if (!stat.isFile()) continue;

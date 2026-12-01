@@ -359,6 +359,9 @@ function briefShip(root, values, { dryRun = false } = {}) {
   const date = requireDate(values.date ?? todayUtc());
   const source = locateActiveBrief(root, project, changeId);
   verifyExpectedSha(root, source, values["expected-sha"]);
+  const original = readText(source);
+  const identity = parseFrontmatter(original).data;
+  if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
   const destination = shippedBriefPath(root, project, monthUtc(date), changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
@@ -368,7 +371,6 @@ function briefShip(root, values, { dryRun = false } = {}) {
   if (dryRun) {
     return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
   }
-  const original = readText(source);
   let text = original;
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", "shipped");
@@ -531,7 +533,7 @@ function parseMaxChars(value) {
 }
 
 function readPromotedPitfalls(root) {
-  const file = path.join(root, "runbooks", "pitfalls.md");
+  const file = safeVaultPath(root, "runbooks/pitfalls.md");
   if (!existsSync(file)) return [];
   const { body } = parseFrontmatter(readText(file));
   const rules = [];
@@ -543,27 +545,27 @@ function readPromotedPitfalls(root) {
 }
 
 export function readLaneBriefs(root, project, lane) {
-  const dir = path.join(root, "projects", project, "briefs", lane);
+  const dir = safeVaultPath(root, `projects/${project}/briefs/${lane}`);
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
     .map((entry) => {
-      const file = path.join(dir, entry.name);
+      const file = safeVaultPath(root, path.relative(root, path.join(dir, entry.name)));
       return { file, data: parseFrontmatter(readText(file)).data };
     })
     .sort((a, b) => String(b.data.updated ?? "").localeCompare(String(a.data.updated ?? "")) || a.file.localeCompare(b.file));
 }
 
 export function readShippedBriefs(root, project) {
-  const base = path.join(root, "projects", project, "briefs", "shipped");
+  const base = safeVaultPath(root, `projects/${project}/briefs/shipped`);
   if (!existsSync(base)) return [];
   const items = [];
   for (const month of readdirSync(base, { withFileTypes: true })) {
     if (!month.isDirectory()) continue;
-    const dir = path.join(base, month.name);
+    const dir = safeVaultPath(root, path.relative(root, path.join(base, month.name)));
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-      const file = path.join(dir, entry.name);
+      const file = safeVaultPath(root, path.relative(root, path.join(dir, entry.name)));
       items.push({ file, data: parseFrontmatter(readText(file)).data });
     }
   }
@@ -610,7 +612,7 @@ export function doctor(root, options = {}) {
   }
 
   // 3. _meta/local.md repo & worktree git paths
-  const localFile = path.join(root, "_meta", "local.md");
+  const localFile = safeVaultPath(root, "_meta/local.md");
   const repoProjects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
     return existsSync(file) && parseFrontmatter(readText(file)).data.repo;
@@ -667,8 +669,8 @@ export function doctor(root, options = {}) {
   }
 
   // 5. Adapter file presence
-  const adaptersDir = path.join(root, "runbooks", "adapters");
-  const adaptersReadme = path.join(adaptersDir, "README.md");
+  const adaptersDir = safeVaultPath(root, "runbooks/adapters");
+  const adaptersReadme = safeVaultPath(root, "runbooks/adapters/README.md");
   if (!existsSync(adaptersDir)) {
     checks.push({ name: "adapters", status: "warn", message: "runbooks/adapters/ directory not present" });
   } else if (!existsSync(adaptersReadme)) {
@@ -722,7 +724,7 @@ export function doctor(root, options = {}) {
 }
 
 export function reconcile(root, options = {}) {
-  const localFile = path.join(root, "_meta", "local.md");
+  const localFile = safeVaultPath(root, "_meta/local.md");
   if (!existsSync(localFile)) return { drift: false, messages: ["reconcile skipped: no _meta/local.md"] };
   privateSafe(root);
   const local = readText(localFile);
@@ -994,7 +996,7 @@ function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRep
 }
 
 export function findLocalBinding(local, label, project, fallbackMarker) {
-  if (local.replace(/\r\n/g, "\n").startsWith("---\nprojects: ")) {
+  if (local.replace(/\r\n/g, "\n").match(/^---\nprojects:(?: |\n)/)) {
     if (label !== "Target Repository") return null;
     return readBindings(local).find((entry) => entry.project_key === project)?.repository_root ?? null;
   }
@@ -1060,6 +1062,7 @@ function sameSet(left, right) {
 }
 
 function show(values) {
+  if (!values) return "pending";
   return values.size ? [...values].sort((a, b) => a - b).join(",") : "none";
 }
 
@@ -1134,7 +1137,7 @@ function requireLane(lane, command) {
 }
 
 function requireChangeId(changeId, command) {
-  if (!changeId || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-9a-hjkmnp-tv-z]{26}$/.test(changeId)) {
+  if (!changeId || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(changeId)) {
     throw new Error(`Invalid --change-id.\nHint: run "node scripts/wiki.mjs ${command} --help" for usage.`);
   }
   return changeId;
@@ -1148,7 +1151,7 @@ function requireSingleLine(value, label, command) {
 }
 
 function requireDate(value) {
-  if (!datePattern.test(value)) throw new Error("date must be YYYY-MM-DD");
+  if (!datePattern.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) throw new Error("date must be a valid YYYY-MM-DD");
   return value;
 }
 

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { git, lanes, parseFrontmatter, projectNames, projectPlaybook, readText } from "./lib.mjs";
+import { git, lanes, parseFrontmatter, projectNames, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
 import { discoverWorktrees, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject, findLocalBinding } from "./wiki.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
@@ -231,7 +231,7 @@ function loadProjectRepoContext(root, project) {
 
   let repoRoot = null;
   if (projData.repo) {
-    const localFile = path.join(root, "_meta", "local.md");
+    const localFile = safeVaultPath(root, "_meta/local.md");
     if (existsSync(localFile)) {
       const local = readText(localFile);
       repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null);
@@ -464,10 +464,11 @@ function normalizeScopePath(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim().replace(/\\/g, "/");
   if (!trimmed) return null;
+  if (trimmed.split("/").includes("..")) throw new Error("Unsafe scope path");
   if (/[\s<>"{}*?:=|]/.test(trimmed)) return null;
   if (/^(?:[-$~%/]|[A-Za-z]:)/.test(trimmed)) return null;
   const stripped = trimmed.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
-  if (!stripped || stripped === "." || stripped === ".." || stripped.startsWith("../") || stripped.includes("/../")) {
+  if (!stripped || stripped === ".") {
     return stripped === "." ? "." : null;
   }
   if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(stripped)) return null;
