@@ -318,7 +318,8 @@ export function readBindings(contents) {
       const entry = projects.at(-1);
       if (!entry || Object.hasOwn(entry, match[2])) throw new Error("Duplicate or misplaced private binding key");
       let value = match[3].trim();
-      if (value.startsWith('"')) value = JSON.parse(value);
+      if (/^(?:null|~)$/i.test(value)) value = null;
+      else if (value.startsWith('"')) value = JSON.parse(value);
       else if (value.startsWith("'")) {
         if (!value.endsWith("'")) throw new Error("Invalid private binding scalar");
         value = value.slice(1, -1).replace(/''/g, "'");

@@ -126,13 +126,15 @@ export function checkVault(root, options = {}) {
 
   let projects = [];
   try {
-    projects = projectNames(root, (name) => {
-      findings.push(fail(`projects/${name}`, 1, "invalid-project-key", "Invalid project directory name"));
-    });
+    if (!indexedSymlinks.has("projects")) {
+      projects = projectNames(root, (name) => {
+        findings.push(fail(`projects/${name}`, 1, "invalid-project-key", "Invalid project directory name"));
+      });
+    }
   } catch (error) {
-    if (error.code !== "WIKI_SYMLINK") throw error;
+    if (error.code !== "WIKI_SYMLINK" && error.code !== "ENOTDIR") throw error;
     if (!findings.some((item) => item.file === "projects" && item.rule === "unsafe-path")) {
-      findings.push(fail("projects", 1, "unsafe-path", error.message));
+      findings.push(fail("projects", 1, "unsafe-path", "Expected a real projects directory"));
     }
   }
   for (const project of projects) {

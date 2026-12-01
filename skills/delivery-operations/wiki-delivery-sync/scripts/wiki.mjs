@@ -906,9 +906,11 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   return { drift, pending, messages };
 }
 
+const gitPathTerminator = process.platform === "win32" ? /\r?\n$/ : /\n$/;
+
 export function gitAbsolutePath(root, option) {
   const result = git(root, ["rev-parse", "--path-format=absolute", option], { allowFailure: true });
-  return result.status === 0 ? realpathSync(result.stdout.trim()) : null;
+  return result.status === 0 ? realpathSync(result.stdout.replace(gitPathTerminator, "")) : null;
 }
 
 export function verifyRegisteredWorktree(wt, common) {
@@ -920,7 +922,7 @@ export function verifyRegisteredWorktree(wt, common) {
     const directory = gitAbsolutePath(root, "--absolute-git-dir");
     if (wt.isPrimary ? directory !== common : !directory || path.dirname(directory) !== path.join(common, "worktrees")) return null;
     if (!wt.isPrimary) {
-      const pointer = readText(path.join(directory, "gitdir")).trim();
+      const pointer = readText(path.join(directory, "gitdir")).replace(gitPathTerminator, "");
       if (path.resolve(directory, pointer) !== path.join(root, ".git")) return null;
     }
     const branchResult = git(root, ["symbolic-ref", "--quiet", "HEAD"], { allowFailure: true });

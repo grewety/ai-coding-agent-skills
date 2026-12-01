@@ -245,8 +245,13 @@ function loadProjectRepoContext(root, project) {
     return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
 
-  const ls = git(repoRoot, ["ls-files", "-z"], { allowFailure: true });
-  const files = ls.status === 0 ? ls.stdout.split("\0").filter(Boolean) : [];
+  let inventory;
+  try {
+    inventory = git(repoRoot, ["ls-files", "-z"]).stdout;
+  } catch (error) {
+    throw new Error("Repository file inventory unavailable", { cause: error });
+  }
+  const files = inventory.split("\0").filter(Boolean);
   const repoFiles = new Set(files);
   const filesByBasename = new Map();
   const skillDirs = new Map();
@@ -384,7 +389,7 @@ function readGoalContract(text) {
       } else {
         fence.lines?.push(line);
       }
-    } else if (marker) {
+    } else if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
       const info = marker[2].trim();
       const goal = info.startsWith("openspec-goal-contract");
       if (goal && (info !== "openspec-goal-contract" || contract !== null)) throw new Error("Invalid or multiple goal contract fences");
@@ -531,7 +536,7 @@ function discoverSpecKeys(root, prefix = "") {
 function extractSpecNamesFromText(text) {
   const specs = new Set();
   if (!text) return specs;
-  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md)?(?:\.)?(?=$|[`\s"'“”‘’()[\]{}<>,;:!?*_~])/g)) {
+  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md|\/)?(?:\.)?(?=$|[#`\s"'“”‘’()[\]{}<>,;:!?*_~])/g)) {
     specs.add(m[1]);
   }
   return specs;

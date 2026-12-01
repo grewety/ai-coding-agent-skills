@@ -185,8 +185,8 @@ export function withLock(root, fn) {
   }
 }
 
-export function git(cwd, args, { allowFailure = false } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+export function git(cwd, args, { allowFailure = false, maxBuffer = 1024 * 1024 } = {}) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer });
   if (result.error) throw result.error;
   if (result.status !== 0 && !allowFailure) {
     throw new Error((result.stderr || result.stdout || `git ${args.join(" ")} failed`).trim());
@@ -195,7 +195,9 @@ export function git(cwd, args, { allowFailure = false } = {}) {
 }
 
 export function scannedFiles(root) {
-  const index = git(root, ["ls-files", "-z", "--stage"]).stdout.split("\0").filter(Boolean);
+  // Staged metadata adds up to 74 bytes to each filename record, including
+  // SHA-256 object IDs. Preserve the old filename inventory's 1 MiB capacity.
+  const index = git(root, ["ls-files", "-z", "--stage"], { maxBuffer: 64 * 1024 * 1024 }).stdout.split("\0").filter(Boolean);
   const others = git(root, ["ls-files", "-z", "--others", "--exclude-standard"]).stdout.split("\0").filter(Boolean);
   const files = new Set(others);
   const indexedSymlinks = new Set();
