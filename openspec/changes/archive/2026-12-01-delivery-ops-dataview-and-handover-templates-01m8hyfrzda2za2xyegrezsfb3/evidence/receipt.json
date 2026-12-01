@@ -1,0 +1,137 @@
+{
+  "base": "27035a688cd92f81a5965ae2c42b9f712f4a5d97",
+  "change": "delivery-ops-dataview-and-handover-templates-01m8hyfrzda2za2xyegrezsfb3",
+  "directEditCustody": {
+    "custodySha256": "e394c154f7a6bdbcf64c8dbaa8d8b70a9976d602a82e857a057354938c2e9234",
+    "integratedGateSha256": "27bda336b8c49d3b92c9a142bc8b2ad194e2518d56e452a7b3a4cff37ad00ef0",
+    "kind": "direct-edit",
+    "schemaVersion": 1
+  },
+  "gates": [
+    {
+      "argv": [
+        "npm",
+        "test"
+      ],
+      "command": "npm test",
+      "commit": "bb37cd721487350ee968647d328fc8820806f14e",
+      "evidence": "sha256:27bda336b8c49d3b92c9a142bc8b2ad194e2518d56e452a7b3a4cff37ad00ef0",
+      "exitCode": 0
+    },
+    {
+      "argv": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "command": "npm run build",
+      "commit": "bb37cd721487350ee968647d328fc8820806f14e",
+      "evidence": "sha256:27bda336b8c49d3b92c9a142bc8b2ad194e2518d56e452a7b3a4cff37ad00ef0",
+      "exitCode": 0
+    },
+    {
+      "argv": [
+        "openspec",
+        "validate",
+        "--all",
+        "--strict"
+      ],
+      "command": "openspec validate --all --strict",
+      "commit": "bb37cd721487350ee968647d328fc8820806f14e",
+      "evidence": "sha256:27bda336b8c49d3b92c9a142bc8b2ad194e2518d56e452a7b3a4cff37ad00ef0",
+      "exitCode": 0
+    },
+    {
+      "argv": [
+        "npm",
+        "run",
+        "validate:openspec",
+        "--",
+        "--require-issue"
+      ],
+      "command": "npm run validate:openspec -- --require-issue",
+      "commit": "bb37cd721487350ee968647d328fc8820806f14e",
+      "evidence": "sha256:27bda336b8c49d3b92c9a142bc8b2ad194e2518d56e452a7b3a4cff37ad00ef0",
+      "exitCode": 0
+    }
+  ],
+  "head": "4c9bbc0fc218e5bc9fc03a2d1c4c08019875a605",
+  "integrated": "bb37cd721487350ee968647d328fc8820806f14e",
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/128",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/127",
+  "mode": "task-guided",
+  "plan": "50adbd13361876ee16196a7d20ba64c6dab2e905",
+  "planDigest": "bea86e1b10e904f75af46721156d2914e1e084974612fe0c7f227ced88baad39",
+  "review": {
+    "change": "delivery-ops-dataview-and-handover-templates-01m8hyfrzda2za2xyegrezsfb3",
+    "findings": [],
+    "gates": [
+      {
+        "argv": [
+          "npm",
+          "test"
+        ],
+        "command": "npm test",
+        "commit": "4c9bbc0fc218e5bc9fc03a2d1c4c08019875a605",
+        "evidence": "sha256:e415415fb47f422116db1f4d099bc6a4adb740a1192ed60fc2dc7b9674d84157",
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "command": "npm run build",
+        "commit": "4c9bbc0fc218e5bc9fc03a2d1c4c08019875a605",
+        "evidence": "sha256:e415415fb47f422116db1f4d099bc6a4adb740a1192ed60fc2dc7b9674d84157",
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "openspec",
+          "validate",
+          "--all",
+          "--strict"
+        ],
+        "command": "openspec validate --all --strict",
+        "commit": "4c9bbc0fc218e5bc9fc03a2d1c4c08019875a605",
+        "evidence": "sha256:e415415fb47f422116db1f4d099bc6a4adb740a1192ed60fc2dc7b9674d84157",
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "run",
+          "validate:openspec",
+          "--",
+          "--require-issue"
+        ],
+        "command": "npm run validate:openspec -- --require-issue",
+        "commit": "4c9bbc0fc218e5bc9fc03a2d1c4c08019875a605",
+        "evidence": "sha256:e415415fb47f422116db1f4d099bc6a4adb740a1192ed60fc2dc7b9674d84157",
+        "exitCode": 0
+      }
+    ],
+    "head": "4c9bbc0fc218e5bc9fc03a2d1c4c08019875a605",
+    "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/127",
+    "planDigest": "bea86e1b10e904f75af46721156d2914e1e084974612fe0c7f227ced88baad39",
+    "reference": "f71c7cd0ad53f2a3256ddfe3fe12e49089f6e4c877c4014d0d549e7513dae83f",
+    "reviewer": "c73cc2d8-c1c8-43bb-aee0-477094100be9",
+    "schemaVersion": 1,
+    "verdict": "pass"
+  },
+  "reviewProof": {
+    "coverage": "receipt-only",
+    "proofLevel": "receipt-only",
+    "reference": "f71c7cd0ad53f2a3256ddfe3fe12e49089f6e4c877c4014d0d549e7513dae83f",
+    "reviewedHead": "4c9bbc0fc218e5bc9fc03a2d1c4c08019875a605",
+    "reviewedPlan": "50adbd13361876ee16196a7d20ba64c6dab2e905",
+    "reviewedPlanDigest": "bea86e1b10e904f75af46721156d2914e1e084974612fe0c7f227ced88baad39",
+    "session": "c73cc2d8-c1c8-43bb-aee0-477094100be9",
+    "statusSha256": "ba7034f7814ff2683dfa1199a27d5b3649acfe32235867052da7b56852086e97",
+    "zeroWaiver": true
+  },
+  "schemaVersion": 2,
+  "verified": "bb37cd721487350ee968647d328fc8820806f14e"
+}
