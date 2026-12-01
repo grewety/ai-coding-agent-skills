@@ -49,9 +49,13 @@ Use schema 4 for the external reviewer host. It accepts the same reviewer
 and containment settings as schema 3. Generate it with
 `versionedReviewBudget: true` in the Direct-CLI setup request. A schema-2
 admission uses `budget` for tighter limits and `caps` for tighter review
-or recovery counts. The phase grant includes the protected root ledger's
+or recovery counts. Keep the integrated per-invocation bound when tightening
+run or change totals. The phase grant includes the protected root ledger's
 exact `ledgerIdentity`, and the admission binds the raw host SHA and the
-exact request. Signed schema-2 cap extensions use `maxReviews` and, in
+exact request. The first claim provisions a private change directory and
+seals its identity in the ledger root. Subsequent claims and settlements require
+that original directory. An existing unanchored versioned ledger requires
+operator recovery of the original history before further admission. Signed schema-2 cap extensions use `maxReviews` and, in
 token mode, `maxChangeTokens` in the signed cap records.
 
 For a standalone candidate set `standalone: true` on a candidate request,
@@ -59,21 +63,52 @@ use the diff base as the plan revision, use an empty planning inventory,
 and set the plan digest to the SHA-256 of canonical JSON bytes for
 `{"base":"<base SHA>"}` (including the final newline). Select schema-2
 admission with an explicit budget and an exact `explicitGrant`. This route
-uses receipt-only proof and the outer phase grant is omitted. The scope
+uses the whole-file proof default and the outer phase grant is omitted. Use a
+qualified Claude host with structured Read and a matching expectation. The scope
 digest includes the ledger identity and the exact request, export, host
 and runtime pins remain required. Use one protected ledger across runs.
 
-Versioned candidate receipts retain out-of-packet citations as warnings
-and continue eligible packets. A follow-up review can bind the prior
+Versioned candidate receipts retain well-formed canonical repository-relative
+citations outside the assigned packet as warnings and continue eligible packets.
+Absolute paths, traversal aliases and malformed receipt identities trigger
+integrity failure. A later packet failure preserves the warnings from packets
+that already admitted a receipt. A follow-up review can bind the prior
 request, export and status with `snapshot.citationPrior`. Attach the
 declaration containing the prior status SHA and the exact retained
 warnings. An independent reviewer supplies a check for each prior warning
 against its assigned committed postimage. Both dispositions require the
 exact cited line text and independent reasoning. A fix must also cite a
 postimage line in the same hunk as the original finding, or a surviving line
-beside its deletion. Use `citationWarnings` from offline replay to carry all
+beside its deletion. A whole-file deletion uses the assigned base preimage,
+the exact original cited line and the pinned Git deletion. For a retained
+legacy `/review/target/` citation, the independent disposition uses the
+verified repository-relative mapping and preserves the original warning.
+Use `citationWarnings` from offline replay to carry all
 open citations across execution and finish, including warnings added during
 a follow-up. Every open warning blocks acceptance.
+
+### Token runtime qualification
+
+Token-mode admission requires an independently verified `tokenQualification`
+in the private schema-2 admission. Use `schemaVersion: 1`,
+`kind: "bounded-review-tokens"`, `verified: true`, an independent
+`reference`, an `enforcementReference` and the matching
+`configurationSha256`. List the primary and any fallback in order in
+`runtimes`. Each entry binds `runtimeSha256` to the canonical runtime
+JSON and declares the enforced `maxInputTokens`, `maxOutputTokens`,
+`maxRequests`, tokenizer upper bound `tokensPerByte`, and
+`overheadTokens` for system and transport framing. Request and output
+limits include retries, repeated context, tool turns and reasoning. Launch
+requires a verified control for that exact account, client and model. The
+runner checks the encoded packet and Read input against the qualified
+envelope. A route without enforceable limits cannot run in token mode.
+
+The same per-change ledger backs token continuations from a frozen brief.
+The sealed spend observation includes `ledger`, the change-directory
+`ledgerIdentity`, and `tokensUsed` including unsettled planning holds.
+Continuation verifies those charges before issuing its local grant, and
+review admission checks the same ledger and charges before reserving
+execution tokens.
 
 ### Frozen USD policy
 
