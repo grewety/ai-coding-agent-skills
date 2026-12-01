@@ -72,5 +72,5 @@ The wiki skill SHALL preserve its supported platform behavior and security basel
 
 #### Scenario: Verify hardened package
 - **WHEN** the changed package is verified
-- **THEN** every wiki-delivery-sync script is at most 55,000 bytes, focused deterministic regression tests cover the cases above, Linux, macOS and Windows behavior is preserved, and opengrep and skills-guard report zero findings
+- **THEN** every wiki-delivery-sync script is at most 55,000 bytes, focused deterministic regression tests cover the cases above, Linux, macOS and Windows behavior is preserved, changed-code OpenGrep reports zero findings, and comparison against verified main records zero added OpenGrep and skills-guard findings
 - **AND** affected package and bundle version references and inventory assertions agree

@@ -39,7 +39,7 @@ The wiki-delivery-sync package, focused delivery-operations tests, relevant pack
 ## Hard Invariants
 
 - Keep every wiki-delivery-sync script at or below 55,000 bytes.
-- Preserve Linux, macOS and Windows behavior and zero-finding opengrep and skills-guard status.
+- Preserve Linux, macOS and Windows behavior. Require zero changed-code OpenGrep findings and zero added OpenGrep and skills-guard findings against verified main.
 
 ## Non-Goals
 
@@ -54,14 +54,14 @@ The wiki-delivery-sync package, focused delivery-operations tests, relevant pack
   "schemaVersion": 1,
   "outcome": "Harden local-CLI edge cases in wiki-delivery-sync deferred from issue #133 and PR #134.",
   "scope": ["skills/delivery-operations/wiki-delivery-sync", "tests/delivery-operations.test.mjs", "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "tests/documentation.test.mjs", "tests/publishing.test.mjs", ".claude-plugin/marketplace.json", "README.md", "docs", "openspec/specs/delivery-wiki"],
-  "invariants": ["Keep every wiki-delivery-sync script at or below 55,000 bytes.", "Preserve Linux, macOS and Windows behavior and zero-finding opengrep and skills-guard status."],
+  "invariants": ["Keep every wiki-delivery-sync script at or below 55,000 bytes.", "Preserve Linux, macOS and Windows behavior. Require zero changed-code OpenGrep findings and zero added OpenGrep and skills-guard findings against verified main."],
   "nonGoals": ["No vault layout changes.", "No starter ZIP schema changes.", "No OpenSpec delivery control plane changes."],
   "adaptableAssumptions": ["Implementation may use equivalent fail-closed mechanisms that preserve the specified observable behavior and existing platform support."],
-  "acceptance": ["All specified scaffold, overlap, reconciliation, path and validation cases have deterministic focused regression coverage, preserve user content and fail closed on ambiguity.", "Synchronize package and bundle versions and all affected documentation and inventory assertions.", "Pass the specified local gates, preserve zero security findings and obtain independent exact-candidate review before finish readiness."],
+  "acceptance": ["All specified scaffold, overlap, reconciliation, path and validation cases have deterministic focused regression coverage, preserve user content and fail closed on ambiguity.", "Synchronize package and bundle versions and all affected documentation and inventory assertions.", "Pass the specified local gates, verify zero changed-code OpenGrep findings and zero added findings against main and obtain independent exact-candidate review before finish readiness."],
   "gates": [["node", "--test", "tests/delivery-operations.test.mjs"], ["npm", "test"], ["npm", "run", "build"], ["openspec", "validate", "wiki-delivery-sync-adversarial-cli-hardening-01m8s2z0z36qn9aq2sxnz77swc", "--strict"], ["npm", "run", "validate:openspec", "--", "--require-issue"], ["sh", "-c", "test -n \"$OPENGREP_RULES\" && opengrep scan --config \"$OPENGREP_RULES\" --error ."], ["npm", "run", "test:security"], ["git", "diff", "--check"]],
   "localAuthority": {"commits": true, "stop": "Stop at verified local finish readiness or on scope, authority, evidence or budget drift; protected finish requires separate authorization."},
   "budgets": {"minutes": 30, "corrections": 3}
 }
 ```
 
-The scanner gates run against the exact candidate in a clean standalone detached checkout. `OPENGREP_RULES` names the trusted, pinned local rules configuration and its successful `--error` scan must report zero findings. `HERMES_SOURCE` names the trusted scanner checkout for `npm run test:security`; retain its version and hash, the complete report, and verify zero skills-guard findings for the candidate. Missing tools, rules, scanner source or evidence blocks acceptance; these gates do not authorize a network scan or publication.
+The scanner gates run against the exact candidate in a clean standalone detached checkout. `OPENGREP_RULES` names the trusted, pinned local rules configuration for both the changed-code and repository-wide scans. The changed-code scan must report zero findings. Retain the raw repository-wide reports from the verified main baseline and candidate and require `addedFindings=0`. `HERMES_SOURCE` names the trusted scanner checkout for `npm run test:security`. Retain its version and hash and both complete reports. Require `addedFindings=0` with no increased severity or occurrence count. Identical baseline cautions are acceptable for this local gate. Preserve raw exit statuses and apply the separate release gate before publication. Missing tools, rules, scanner source or evidence blocks acceptance; these gates do not authorize a network scan or publication.
