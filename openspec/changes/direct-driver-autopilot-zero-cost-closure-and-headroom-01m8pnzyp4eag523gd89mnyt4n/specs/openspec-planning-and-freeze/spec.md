@@ -1,0 +1,131 @@
+## Purpose
+
+Define bounded planning, independent approach review, freeze and approval for OpenSpec delivery.
+
+## ADDED Requirements
+
+### Requirement: Prospective proposal-to-freeze adoption
+Only verified integrated-parent adoption SHALL enable `propose-to-freeze`, with one authorized plan-only freeze and card per accepted revision.
+#### Scenario: Freeze a short proposal
+- WHEN a short proposal or `/goal draft` with inline goal or readable note passes policy and gates
+- THEN verify baseline and upstream facts, select mode, prepare the ULID worktree before scaffolding, bind the authorized issue and validate native artifacts
+- AND run the packaged charter when selected or explicitly permitted and requested; revalidate and re-review grounded corrections and new artifacts within authority and budget
+- AND commit accepted planning only and show the full SHA and mode digest; exclude implementation, launch and publication
+#### Scenario: Draft-only or absent adoption
+- WHEN adoption is absent or self-selected, or draft-only or no commits applies
+- THEN stop uncommitted without a card; allow separately authorized review and report missing bindings, blockers, scope conflict or exhausted budget
+#### Scenario: Breaking upgrade
+- WHEN material upgrade uncertainty remains
+- THEN record authorized disposable probes before lock to distinguish invariants from adaptable legacy layouts, flags or assertions; exclude real profiles, paid verification and exact-candidate gate credit
+#### Scenario: Revise a draft
+- WHEN authorized feedback arrives, including `changes: <feedback>`
+- THEN revise, revalidate and re-review native planning; replace the card at authorized freeze and ask on scope changes
+
+### Requirement: Bound short approval decisions
+The card SHALL bind repo, change, mode, integrated policy revision, registered worktree, frozen SHA and mode digest. Retain card, reply, scope and restrictions.
+#### Scenario: Bound approval
+- WHEN authenticated `approve` matches the current card, HEAD and frozen bytes
+- THEN record exact plan or Goal Contract approval and stop before execution
+- WHEN `approve and run` matches
+- THEN also durably record a separate bounded local grant before dispatch; reuse qualified bindings for finite local gates, corrections, review and previewed commits within restrictions, stopping before external work
+#### Scenario: Invalid reply
+- WHEN a reply is unbound, ambiguous, stale, mismatched or unverifiable
+- THEN withhold approval, grant and dispatch; report the predicate and retain the exact-identity route
+
+### Requirement: Integrated opt-in for bounded approach review
+Only a later change whose verified integrated plan parent selects the bounded approach gate SHALL use it; preserve approval, candidate review, publication and operator authority gates.
+#### Scenario: Strict path retained
+- WHEN pre-execution review applies without integrated convergence selection, including the introducing change
+- THEN retain literal `Verdict: No findings`, empty findings and coverage limitations; unintegrated edits cannot select the gate
+#### Scenario: Readiness is not authority
+- WHEN the gate reports Task-Guided freeze-ready
+- THEN require separate commit authority; exact-plan approval binds SHA and digest but grants no execution or remote writes
+- AND an explicitly reviewed Goal-First draft still needs exact Goal Contract approval and a local grant
+
+### Requirement: Fixed independent approach review and retained finding history
+Before review #1 the orchestrator SHALL fix the charter, pass rule, budget and qualified independent read-only reviewer binding, admit it before launch and retain a change-owned record with zero corrections. Each accepted receipt SHALL bind complete unchanged inputs and the expected fresh session.
+#### Scenario: Unqualified route or stale evidence
+- WHEN the route is a subagent, unknown or too broad, or a receipt has wrong identity, partial coverage or input drift
+- THEN refuse launch or reject the receipt; allow no substitute or backfilled credit
+#### Scenario: Fresh review carries the ledger
+- WHEN a later reviewer receives the ledger
+- THEN check open stable IDs for resolution, persistence or regression; report new findings with stable IDs, severity, path and line, impact, trigger and remedy
+- AND an empty verdict cannot erase unresolved findings; retain re-review references for applied findings
+
+### Requirement: Charter-based approach acceptance
+Reviewers SHALL classify limitations as `packet-gap`, `declared-deferral`, `containment-boundary`, or `unclassified`. The latest complete receipt SHALL pass only for `Verdict: No findings` or advisory Low findings alone, no open in-scope High or Medium findings, and verified declared deferrals or containment boundaries only. Neither operator nor orchestrator may reclassify limitations or downgrade findings.
+#### Scenario: Advisory findings and verified exceptions
+- WHEN Low findings have stable IDs and declared deferrals cite existing reviewed tasks or named executable gates, or containment boundaries match the fixed charter
+- THEN retain Low findings and deferrals for task-evidence closure; allow freeze readiness
+#### Scenario: Out-of-scope observation
+- WHEN a High or Medium observation lies outside the charter without a violated in-scope clause
+- THEN retain its severity and explicit scope disposition as advisory; separate it from in-scope verdict findings without rewriting a failing verdict
+#### Scenario: Blockers and invalid exceptions
+- WHEN an in-scope High or Medium finding is open, a deferral lacks a task or gate, a boundary is undeclared, a limitation is unclassified, or report and verdict conflict
+- THEN reject readiness without rewriting the report or weakening the pass rule
+#### Scenario: Packet-only failure
+- WHEN missing packet evidence or inconsistent packet-only metadata is a `packet-gap`
+- THEN block readiness until fresh review verifies repair; allow one packet-only repair and re-review per unchanged snapshot without charging a plan correction, then stop if unresolved
+
+### Requirement: Finite routine planning corrections
+Within a grant the orchestrator SHALL apply grounded routine draft corrections only in authorized planning paths, run native strict and metadata validation, re-hash inputs and re-review without operator relay. The default is three cycles; narrower grants prevail and resumption never resets the count.
+#### Scenario: Convergent draft
+- WHEN a synthetic chartered draft has only routine blockers and verified repairs within budget
+- THEN reach freeze-ready within three automatic corrections without operator turns
+#### Scenario: Stop without fallback
+- WHEN budget is exhausted, conflict is non-routine or repeatedly unresolved, validation or preflight fails, or the binding fails to launch twice
+- THEN stop with one decision card and preserve restrictions, work and evidence; a failed launch is an attempt, not a correction, and no alternate route or fourth cycle is implied
+
+### Requirement: Explicit Goal-First adoption
+Delivery SHALL derive Goal-First eligibility from the verified integrated parent, use Task-Guided for mandated order, method or staged authority, and preserve frozen plan authority.
+#### Scenario: Future parent opts in
+- WHEN a later reversible local change has an integrated Goal-First opt-in and no ordered or staged boundary
+- THEN default to Goal-First and require an approved Goal Contract and bounded local grant
+#### Scenario: Parent lacks opt-in or boundary requires order
+- WHEN opt-in is absent, only in the change's own edits, or order or staged control is required
+- THEN require exact frozen plan approval and Task-Guided group gates; later review, continuation or contract edits cannot widen a frozen grant
+
+### Requirement: Bounded Goal Contract
+A Goal Contract SHALL state outcome, scope, hard operator invariants, non-goals, adaptable legacy assumptions, executable acceptance and finite time and correction budgets. Native tasks SHALL hold one local outcome checkbox as the sole mutable progress record; any external closeout gate stays separate from local authority.
+#### Scenario: Valid local approval
+- WHEN integrated policy permits Goal-First and approval binds every contract field with a local execution grant
+- THEN advance the verified outcome with adaptations confined to scope
+#### Scenario: Missing or altered contract field
+- WHEN an invariant, exclusion, gate, budget or exact approval is missing or changed
+- THEN refuse execution until contract and authority are resolved
+
+### Requirement: Goal alignment and correction
+Delivery SHALL check alignment at phase boundaries and after corrections, correct actionable in-scope routine failures within budget, and stop for material drift, exhausted budget, unknown ownership, missing authority or unrecoverable environment failure.
+#### Scenario: Routine failure or obsolete assumption
+- WHEN a gate or review finds a correctable in-scope defect or evidence invalidates an adaptable assumption, with budget remaining
+- THEN correct locally, revalidate and re-review without an operator turn or refreezing an unchanged Goal Contract
+#### Scenario: Material conflict
+- WHEN a hard invariant, exclusion, acceptance boundary or authority changes
+- THEN return `DIRECTION_DRIFT_CHOICE` with the clause and stop before mutation
+#### Scenario: Result verification
+- WHEN tests pass but independent review is missing, stale, limited or unresolved
+- THEN leave the result unverified and checkbox incomplete
+- AND positive verification binds executable gates and fresh independent read-only review to the same exact candidate
+
+### Requirement: Brief-bound local continuation
+An integrated parent MAY explicitly adopt `propose-to-finish-ready` for a brief-bound Goal-First run. The system SHALL bind the sealed brief and its goal, scope, invariants, non-goals, spend and execution ceilings to the run, requiring validated planning and independent charter acceptance before automatic approval and local continuation.
+#### Scenario: Unchanged brief and accepted plan
+- WHEN strict native and metadata validation pass, proposalFreeze accepts a zero-finding charter-v1 approach review with only charter-validated declared deferrals and containment boundaries and no unaccepted coverage limitations, and the frozen contract is within the sealed brief and held ceilings
+- **THEN** the system records the plan-only freeze and brief-bound approval and continues local implementation, gates and exact-candidate independent review to finish readiness within the original bounded authority
+- AND exact-candidate implementation and PR-fix reviews and any required closure review require an empty coverageLimitations array; only independently verified record-only closure qualifies for deterministic proof
+- AND remote finish requires separate explicit operator authority
+#### Scenario: Drift or missing evidence
+- WHEN scope or invariants drift, covered planning bytes change after freeze, a required review or validation is missing, or a ceiling is exhausted
+- **THEN** automatic continuation stops and the system requires operator disposition without widening authority
+#### Scenario: No adoption or prior plan
+- WHEN the integrated parent does not select this mode or an earlier frozen plan uses its original policy
+- **THEN** existing approval and separate local grant boundaries remain in force
+
+### Requirement: Content-addressed Goal Contract approval
+Goal-First approval SHALL bind canonical covered planning content and authority rather than raw parent commit identity, preserving verified policy provenance and exact revision binding for candidate review, gate runs and finish.
+#### Scenario: Unchanged clean rebase
+- WHEN a clean rebase preserves all covered Goal Contract bytes, gates, scope and authority and verified policy provenance
+- **THEN** the approved contract digest remains valid while candidate reviews and gates are rerun or independently admitted for the exact resulting SHA
+#### Scenario: Changed covered content
+- WHEN a rebase changes a covered artifact or contract boundary
+- **THEN** the previous approval cannot authorize automatic continuation
