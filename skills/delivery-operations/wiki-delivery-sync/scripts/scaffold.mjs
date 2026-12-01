@@ -9,7 +9,7 @@ import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
-const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "scaffold.mjs"];
+const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "scaffold.mjs"];
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function nodeInfo(file) {
@@ -280,8 +280,17 @@ export function upgradeVault(root, options = {}, hooks = {}) {
   const previous = JSON.parse(manifestBytes);
   const all = starterFiles();
   const names = [...scriptNames.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
-  if (!previous || Object.keys(previous).sort().join("\n") !== names.slice().sort().join("\n")) throw new Error("Ambiguous runtime ownership");
-  for (const name of names) {
+  const waveScript = "scripts/wiki-wave.mjs";
+  const owned = Object.keys(previous ?? {}).sort();
+  const current = names.slice().sort();
+  const legacy = current.filter((name) => name !== waveScript);
+  const owns = (inventory) => owned.length === inventory.length && owned.every((name, index) => name === inventory[index]);
+  if (owns(legacy)) {
+    if (nodeInfo(safeTarget(root, waveScript))) throw new Error(`Unowned runtime path: ${waveScript}`);
+  } else if (!owns(current)) {
+    throw new Error("Ambiguous runtime ownership");
+  }
+  for (const name of owned) {
     const target = safeTarget(root, name);
     if (!nodeInfo(target)?.isFile() || hash(readFileSync(target)) !== previous[name]) throw new Error(`Locally modified runtime: ${name}`);
   }

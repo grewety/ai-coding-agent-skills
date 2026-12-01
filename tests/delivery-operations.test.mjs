@@ -3,53 +3,18 @@ import childProcess from "node:child_process";
 import fs from "node:fs";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse, stringify } from "yaml";
-import { execFixtureSync } from "./test-shards.mjs";
 
-const skills = new URL("../skills/delivery-operations/", import.meta.url);
+import { date, digest, exampleId, exists, gitIn, markdown, note, privateNote, read, run, scratch, skills, wiki, write } from "./delivery-operations-fixture.mjs";
+import "./delivery-operations-workflows.mjs";
+
 const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
-const wiki = (file) => readFile(new URL("wiki-delivery-sync/" + file, skills), "utf8");
-const exampleId = "pin-note-01arz3ndektsv4rrffq69g5fav";
-const repository = "example-org/sample-widget";
-const projectPath = "projects/sample-widget";
-const privateNote = "_meta/local.md";
-const date = "2026-01-12";
-const issueUrl = "https://github.com/example-org/sample-widget/issues/73";
-const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-
-function shellBlocks(file) {
-  return [...file.matchAll(/^\s*\x60{3}sh\n([\s\S]*?)^\s*\x60{3}$/gm)]
-    .map((match) => match[1].trim());
-}
-
-function command(file, firstLine) {
-  const block = shellBlocks(file).find((body) => body.startsWith(firstLine));
-  assert.ok(block, firstLine);
-  return block;
-}
-
-function note(source) {
-  const match = /^---\n([\s\S]+?)\n---\n([\s\S]*)$/.exec(source);
-  assert.ok(match, "expected frontmatter");
-  return { data: parse(match[1]), body: match[2] };
-}
-
-const markdown = ({ data, body }) => "---\n" + stringify(data) + "---\n" + body;
-const run = (program, args, options = {}) =>
-  execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
-const gitIn = (root, ...args) => run("git", ["-C", root, ...args]);
 function commitFixture(root) {
   gitIn(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial");
 }
-const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
-const read = (root, file) => readFile(path.join(root, file), "utf8");
-const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
 const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 
@@ -319,6 +284,193 @@ test("spec-only brief scopes remain comparable", async (t) => {
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
 });
 
+async function waveFixture(t) {
+  const { root, vault, repo } = await repoPair(t);
+  commitFixture(repo);
+  const { initVault, addProject } = await loadWiki("scaffold");
+  initVault(vault);
+  await registerProject(root, vault, () => addProject(vault, {
+    project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true,
+  }));
+  const cli = path.join(vault, "scripts/wiki.mjs");
+  const invoke = (...args) => run(process.execPath, [cli, "--root", vault, ...args]);
+  const id = (slug) => `${slug}-01arz3ndektsv4rrffq69g5fav`;
+  const put = async (slug, props = {}, placement = {}) => {
+    const { project = "alpha", lane = "next", body = "# Test brief\n" } = placement;
+    const changeId = id(slug);
+    const file = `projects/${project}/briefs/${lane}/${changeId}.md`;
+    await mkdir(path.dirname(path.join(vault, file)), { recursive: true });
+    await write(vault, file, markdown({
+      data: { type: "brief", project, slug, change_id: changeId, lane, status: "ready",
+        updated: date, depends_on: "none", scope_paths: `src/${slug}.mjs`, ...props },
+      body,
+    }));
+    return changeId;
+  };
+  const plan = (...args) => JSON.parse(invoke("wave-plan", "--json", ...args));
+  return { vault, repo, invoke, put, plan, id };
+}
+
+const recommendedIds = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
+const blockersFor = (plan, changeId) => plan.excluded.find(({ brief }) => brief.changeId === changeId)?.blockers ?? [];
+
+test("wave-plan keeps a maximal safe wave alongside excluded overlap, with companions and limits", async (t) => {
+  const { vault, invoke, put, plan } = await waveFixture(t);
+  const a = await put("a", { priority: 8, scope_paths: "src/one, README.md" });
+  const b = await put("b", { priority: 4, scope_paths: "src/two, README.md", updated: "2026-03-02" });
+  const c = await put("c", { priority: 5, scope_paths: "src/one/sub.mjs" });
+  const d = await put("d", { priority: 4, scope_paths: "src/three", updated: "2026-03-01" });
+  const projectFile = "projects/alpha/PROJECT.md";
+  const project = note(await read(vault, projectFile));
+  project.data.parallel_companions = "README.md";
+  project.body += "\n## Parallelism & Conflict Playbook\n\nReconcile README.md on rebase.\n";
+  await write(vault, projectFile, markdown(project));
+  const observation = await put("wiki-note", {}, { project: "wiki", lane: "later" });
+  await put("wiki-draft", { status: "brief" }, { project: "wiki", lane: "later" });
+  await put("product-later", { priority: 20 }, { lane: "later" });
+  const result = plan("--project", "alpha", "--emit-prompt");
+  assert.deepEqual(result, plan("--project", "alpha", "--emit-prompt"));
+  assert.deepEqual(recommendedIds(result), [a, b, d]);
+  assert.equal(result.recommendation.mode, "parallel");
+  assert.deepEqual(result.recommendation.sharedCompanions, ["README.md"]);
+  assert.equal(result.topSingle.changeId, a);
+  assert.ok(blockersFor(result, c).some(({ type }) => type === "path_overlap"));
+  assert.deepEqual(result.observations.map(({ changeId }) => changeId), [observation]);
+  assert.match(result.prompt, /^1\. Recommended parallel wave — .*\/a-.*\/b-.*\/d-/m);
+  assert.match(result.prompt, /^2\. Top single brief — alpha\/a-/m);
+  assert.match(result.prompt, /^3\. Inspect or adjust the plan\./m);
+  assert.match(result.prompt, /explicit confirmation.*phase grant/);
+  assert.equal(invoke("wave-plan", "--project", "alpha", "--emit-prompt"), result.prompt);
+  assert.match(invoke("wave-plan"), /Recommended parallel wave/);
+  assert.match(invoke("overlap-check", "--project", "alpha", a, b), /overlap-check ok/);
+
+  const limited = plan("--max-drivers", "2");
+  assert.deepEqual(recommendedIds(limited), [a, b]);
+  assert.equal(blockersFor(limited, d)[0].type, "driver_limit");
+  assert.deepEqual(recommendedIds(plan("--max-drivers", "1")), [a]);
+  project.body = project.body.replace("Reconcile README.md", "Reconcile the shared file");
+  await write(vault, projectFile, markdown(project));
+  assert.match(blockersFor(plan(), a)[0].detail, /Missing playbook entries for: README.md/);
+});
+
+test("wave-plan finds a safe pair when the top single overlaps all other candidates", async (t) => {
+  const { plan, put } = await waveFixture(t);
+  const top = await put("top", { priority: 2, scope_paths: "src" });
+  const b = await put("b", { priority: "unranked", updated: null });
+  const a = await put("a", { updated: null });
+  const result = plan();
+  assert.equal(result.topSingle.changeId, top);
+  assert.deepEqual(recommendedIds(result), [a, b]);
+  assert.equal(blockersFor(result, top).length, 2);
+});
+
+test("wave-plan verifies prerequisites, rejects cycles and ambiguous identities, and reports empty targets", async (t) => {
+  const { vault, plan, put, id } = await waveFixture(t);
+  const empty = plan("--emit-prompt");
+  assert.equal(empty.recommendation.mode, "empty");
+  assert.match(empty.recommendation.reason, /next lane is empty/i);
+  assert.equal(empty.topSingle, null);
+  assert.match(empty.prompt, /^3\. Inspect/m);
+  assert.doesNotMatch(empty.prompt, /^[12]\./m);
+  const first = await put("first", { depends_on: id("second") });
+  const second = await put("second", { depends_on: id("first") });
+  const self = await put("self", { depends_on: id("self") });
+  const unknown = await put("unknown", { depends_on: id("missing") });
+  const linked = await put("linked", {}, { body: `## Dependencies\n\n- [[${id("missing")}]]\n` });
+  const bad = await put("bad", { depends_on: "not-an-id" });
+  const invalid = await put("invalid", { scope_paths: "../private" });
+  const closed = await put("closed", { status: "blocked" });
+  const duplicate = await put("duplicate");
+  await put("duplicate", {}, { lane: "parked" });
+  const identity = await put("moved", { project: "different" });
+  const allBlocked = plan("--emit-prompt");
+  assert.deepEqual(recommendedIds(allBlocked), []);
+  assert.match(allBlocked.recommendation.reason, /all next briefs are blocked/i);
+  assert.doesNotMatch(allBlocked.prompt, /^[12]\./m);
+  assert.match(blockersFor(allBlocked, first)[0].detail, new RegExp(second));
+  assert.match(blockersFor(allBlocked, second)[0].detail, new RegExp(first));
+  assert.equal(blockersFor(allBlocked, self)[0].type, "self_dependency");
+  assert.match(blockersFor(allBlocked, unknown)[0].detail, /no verified shipped brief/);
+  assert.match(blockersFor(allBlocked, linked)[0].detail, /section "dependencies"/);
+  assert.match(blockersFor(allBlocked, bad)[0].detail, /Invalid depends_on/);
+  assert.match(blockersFor(allBlocked, invalid)[0].detail, /Unsafe scope path/);
+  assert.equal(blockersFor(allBlocked, closed)[0].type, "brief_status");
+  assert.match(blockersFor(allBlocked, duplicate)[0].detail, /Duplicate active brief/);
+  assert.equal(blockersFor(allBlocked, identity)[0].type, "brief_identity");
+
+  const shipped = { status: "shipped", lane: "shipped", shipped_date: date, shipped_commit: "a".repeat(40),
+    receipt_sha256: "b".repeat(64), summary: "Shipped fixture prerequisite" };
+  const shippedId = await put("missing", shipped, { lane: "shipped/2026-01" });
+  assert.deepEqual(recommendedIds(plan()), [linked, unknown]);
+  await put("missing", { ...shipped, shipped_date: "2026-02-01" }, { lane: "shipped/2026-02" });
+  assert.deepEqual(recommendedIds(plan()), []);
+  await rm(path.join(vault, "projects/alpha/briefs/shipped/2026-02", `${shippedId}.md`));
+  await put("missing", {}, { lane: "now" });
+  assert.deepEqual(recommendedIds(plan()), []);
+});
+
+test("wave-plan explains incomplete metadata and overlap-only sequential fallback", async (t) => {
+  const { plan, put, vault } = await waveFixture(t);
+  const a = await put("a", { priority: 2 });
+  const b = await put("b", { depends_on: null });
+  const c = await put("c", { scope_paths: null });
+  const result = plan("--emit-prompt");
+  assert.deepEqual(recommendedIds(result), [a]);
+  assert.equal(result.recommendation.mode, "sequential");
+  assert.match(result.prompt, /missing depends_on/);
+  assert.match(result.prompt, /no extractable scope/);
+  assert.equal(blockersFor(result, b)[0].type, "missing_dependencies");
+  assert.equal(blockersFor(result, c)[0].type, "unknown_scope");
+  await put("b", { scope_paths: "src/a.mjs" });
+  await rm(path.join(vault, "projects/alpha/briefs/next", `${c}.md`));
+  const overlap = plan("--emit-prompt");
+  assert.deepEqual(recommendedIds(overlap), [a]);
+  assert.match(overlap.recommendation.reason, /No pair passed overlap-check/);
+  assert.match(overlap.prompt, /src\/a.mjs.*overlaps/);
+});
+
+test("wave-plan is read-only across both roots in all output and error modes", async (t) => {
+  const { vault, repo, invoke, put } = await waveFixture(t);
+  const a = await put("a");
+  await write(repo, "untouched.md", "uncommitted fixture");
+  gitIn(repo, "add", "untouched.md");
+  gitIn(vault, "add", "projects");
+  const snapshot = async (root) => {
+    const entries = await readdir(root, { withFileTypes: true, recursive: true });
+    const files = entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort();
+    return Promise.all(files.map(async (file) => [path.relative(root, file), digest(await readFile(file))]));
+  };
+  const before = await Promise.all([snapshot(vault), snapshot(repo)]);
+  assert.match(invoke("wave-plan"), new RegExp(a));
+  assert.match(invoke("wave-plan", "--json"), new RegExp(a));
+  assert.match(invoke("wave-plan", "--emit-prompt"), /Zero-Prompt Wave Decision Card/);
+  assert.match(invoke("wave-plan", "--help"), /--max-drivers.*--json.*--emit-prompt/);
+  assert.match(invoke("--help"), /wave-plan/);
+  for (const limit of ["0", "-1", "2.5", "bad", "9007199254740992"]) {
+    assert.throws(() => invoke("wave-plan", `--max-drivers=${limit}`), /positive safe integer/);
+  }
+  assert.throws(() => invoke("wave-plan", "--project", "missing"), /Unknown project/);
+  assert.throws(() => invoke("wave-plan", "--online"), /Unsupported wave-plan option/);
+  assert.throws(() => invoke("wave-plan", "extra"), /takes no positional arguments/);
+  assert.deepEqual(await Promise.all([snapshot(vault), snapshot(repo)]), before);
+  gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/wrong.git");
+  const drift = JSON.parse(invoke("wave-plan", "--project", "alpha", "--json"));
+  assert.equal(drift.topSingle, null);
+  assert.match(blockersFor(drift, a)[0].detail, /Repository identity/);
+});
+
+test("Supervisor wave selection preserves the recommendation and gates all launches", async () => {
+  const skill = await readFile(new URL("release-train-supervisor/SKILL.md", skills), "utf8");
+  const [wave] = skill.split("## 2. Present a Zero-Prompt Wave Decision Card")[1].split("## 3.");
+  assert.match(wave, /operator asks to plan the next wave, or when resuming with an empty[\s\S]*?wave-plan --project <name> --json/);
+  assert.match(wave, /Keep a safe wave of A\s+and B when excluded C overlaps A/);
+  assert.match(wave, /sequential recommendation and its\s+blocker when the planner reports sequential mode/);
+  assert.match(wave, /next lane is empty or all entries are blocked[\s\S]*?only option 3 with no selectable dispatch\s+target/);
+  assert.match(wave, /single digit selects an available option on the current card/);
+  assert.match(wave, /read back the current lanes[\s\S]*?Obtain explicit confirmation and verify each\s+applicable phase grant before launch/);
+  assert.match(wave, /carry no dispatch or promotion authority/);
+});
+
 test("project registration rejects concurrent changes and releases its lock", async (t) => {
   const { root, vault, repo } = await repoPair(t, "https://github.com/team/race.git");
   const { initVault, addProject } = await loadWiki("scaffold");
@@ -468,6 +620,25 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   assert.equal(await read(root, "_meta/local.md"), privateBefore);
   await writeFile(runtime, "// user change\n");
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
+});
+
+test("runtime upgrade recognizes the wave planner as an addition to the prior managed inventory", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault, upgradeVault } = await loadWiki("scaffold");
+  initVault(root);
+  const wave = "scripts/wiki-wave.mjs";
+  const manifestFile = "scripts/runtime-manifest.json";
+  const manifest = JSON.parse(await read(root, manifestFile));
+  delete manifest[wave];
+  await write(root, manifestFile, JSON.stringify(manifest));
+  await rm(path.join(root, wave));
+  const { changes } = upgradeVault(root, { dryRun: true });
+  assert.ok(changes.some(({ path, action }) => path === wave && action === "create"));
+  assert.throws(() => upgradeVault(root, { confirm: true }), /Atomic conditional replacement unavailable/);
+  await write(root, wave, "// Local addition\n");
+  assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path/);
+  assert.equal(await read(root, wave), "// Local addition\n");
 });
 
 test("initializer rechecks collisions and uses exclusive creation", async (t) => {
@@ -791,289 +962,4 @@ test("Driver handover reports only to the same qualified Herdr pane and preserve
     const observed = await exists(calls) ? (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse) : [];
     assert.deepEqual(observed, expected);
   }
-});
-
-async function scratch(t) {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "delivery-operations-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return realpath(directory);
-}
-
-async function exists(file) {
-  try {
-    await lstat(file);
-    return true;
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-    return false;
-  }
-}
-
-async function setupVault(t) {
-  const directory = await scratch(t);
-  const vault = path.join(directory, "vault; literal");
-  const repo = path.join(directory, "repo with 'quotes' $(literal)");
-  const project = path.join(vault, projectPath);
-  const git = gitIn;
-  for (const root of [vault, repo]) {
-    await mkdir(path.join(root, "_meta"), { recursive: true });
-    git(root, "init", "-q");
-    await write(root, ".gitignore", "/_meta/local.md\n");
-  }
-  git(repo, "remote", "add", "origin", "https://github.com/" + repository + ".git");
-  for (const lane of ["now", "next", "later", "parked", "shipped"]) {
-    await mkdir(path.join(project, "briefs", lane), { recursive: true });
-  }
-  await mkdir(path.join(vault, "decisions"));
-  await mkdir(path.join(vault, "runbooks"));
-  await mkdir(path.join(vault, "logs"));
-  await write(vault, "AGENTS.md", await wiki("templates/vault-agents.md"));
-  await write(repo, "AGENTS.md", (await wiki("templates/repository-agents.md")) + "\nAdopt full Change Brief names.\n");
-  await write(vault, "_meta/voice.md", "# Voice\n\nUse concise observed progress.\n");
-  await write(vault, "index.md", "# Delivery vault\n\n[Hot](hot.md) [Log](log.md) [Project](" + projectPath + "/PROJECT.md)\n");
-  await write(vault, "log.md", await wiki("templates/log.md"));
-  await write(vault, "runbooks/index.md", "# Runbooks\n\n[Vault](../index.md)\n");
-  await write(vault, "decisions/index.md", (await wiki("templates/decisions.md")).split("\n## ")[0]);
-  await write(vault, "hot.md", await wiki("templates/hot.md"));
-  await write(project, "PROJECT.md", await wiki("templates/project-index.md"));
-  await write(project, "TRAIN.md", await wiki("templates/release-train.md"));
-  const guard = command(await wiki("SKILL.md"), "# Check the exact private pointer");
-  for (const root of [vault, repo]) shell(guard, { root });
-  await write(vault, privateNote, (await wiki("templates/vault-local.md"))
-    .replace('"<canonical-checkout>"', JSON.stringify(repo)));
-  await write(repo, privateNote, (await wiki("templates/repository-local.md"))
-    .replace('"<canonical-vault>"', JSON.stringify(vault)));
-  return { vault, repo, project, git, guard };
-}
-
-// Fixture walkthrough of the documented local-data checks. Only the published shell block is executable in the package.
-async function discoverFrom(f, initialRoot) {
-  const readPointer = async (root) => {
-    assert.equal(await realpath(root), root);
-    assert.equal(f.git(root, "rev-parse", "--show-toplevel"), root);
-    assert.ok((await lstat(path.join(root, "_meta"))).isDirectory());
-    assert.ok((await lstat(path.join(root, privateNote))).isFile());
-    shell(f.guard, { root });
-    return note(await read(root, privateNote)).data;
-  };
-  const projectEntry = (vaultPointer) => {
-    const matches = vaultPointer.projects.filter((entry) => entry.repository === repository);
-    assert.equal(matches.length, 1, "exact project entry");
-    return matches[0];
-  };
-  const initial = await readPointer(initialRoot);
-  const vaultEntry = initial.projects ? projectEntry(initial) : projectEntry(await readPointer(initial.vault_root));
-  const repoEntry = initial.projects ? await readPointer(vaultEntry.repository_root) : initial;
-  assert.equal(vaultEntry.repository_root, f.repo, "repository root");
-  assert.equal(repoEntry.vault_root, f.vault, "vault root");
-  for (const entry of [vaultEntry, repoEntry]) {
-    assert.equal(entry.repository, repository);
-    assert.equal(entry.project_key, "sample-widget");
-    assert.equal(entry.project_path, projectPath);
-  }
-  assert.equal(f.git(f.repo, "remote", "get-url", "origin"), "https://github.com/" + repository + ".git");
-  assert.equal(await realpath(f.project), f.project);
-  const { data } = note(await read(f.project, "PROJECT.md"));
-  assert.deepEqual(data, { repository, project_key: "sample-widget" });
-  return f.project;
-}
-
-async function assertNavigation(root, file) {
-  const source = await read(root, file);
-  for (const [, relative] of source.matchAll(/\]\(([^)]+)\)/g)) {
-    assert.ok(await exists(path.resolve(root, path.dirname(file), relative)), file + " → " + relative);
-  }
-}
-
-test("vault templates bootstrap portable navigation and route either root with private values ignored", async (t) => {
-  const f = await setupVault(t);
-  for (const root of [f.vault, f.repo]) {
-    assert.equal(await discoverFrom(f, root), f.project);
-    assert.ok(!f.git(root, "status", "--short", "--untracked-files=all").includes(privateNote));
-    assert.equal(f.git(root, "ls-files", "--", privateNote), "");
-  }
-  for (const file of ["index.md", "hot.md", "log.md", "decisions/index.md", "runbooks/index.md",
-    ...["PROJECT.md", "TRAIN.md"].map((name) => projectPath + "/" + name)]) {
-    await assertNavigation(f.vault, file);
-    for (const value of [f.vault, f.repo]) assert.ok(!(await read(f.vault, file)).includes(value));
-  }
-  const plainMarkdown = (source) => source.replace(/^`{3}dataview\n[\s\S]*?^`{3}$/gm, "");
-  const train = plainMarkdown(await read(f.project, "TRAIN.md"));
-  for (const lane of ["now", "next", "later", "parked", "shipped"]) {
-    assert.ok(train.includes(`[briefs/${lane}/](briefs/${lane}/)`), lane);
-  }
-  assert.match(train, /wiki\.mjs view/);
-  assert.match(plainMarkdown(await read(f.vault, "hot.md")), /\]\(projects\/sample-widget\/briefs\/now\/\)/);
-  const log = plainMarkdown(await read(f.vault, "log.md"));
-  assert.match(log, /\]\(logs\/\)/);
-  assert.match(log, /\]\(projects\/sample-widget\/briefs\/shipped\/\)/);
-});
-
-test("missing, stale, tracked, unsafe and conflicting reciprocal pointers preserve both roots", async (t) => {
-  const mutations = {
-    missing: (f) => rm(path.join(f.repo, privateNote)),
-    stale: async (f) => write(f.repo, privateNote,
-      (await read(f.repo, privateNote)).replace(JSON.stringify(f.vault), JSON.stringify(f.vault + "-old"))),
-    tracked: (f) => f.git(f.repo, "add", "-f", "--", privateNote),
-    unsafe: async (f) => {
-      await rename(path.join(f.repo, privateNote), path.join(f.repo, "_meta/redirected.md"));
-      await symlink("redirected.md", path.join(f.repo, privateNote));
-    },
-    traversal: async (f) => write(f.repo, privateNote,
-      (await read(f.repo, privateNote)).replace("project_path: " + projectPath, "project_path: projects/../sample-widget")),
-    conflicting: async (f) => write(f.repo, privateNote,
-      (await read(f.repo, privateNote)).replace("repository: " + repository, "repository: example-org/another-widget")),
-    mismatchedRemote: (f) => f.git(f.repo, "remote", "set-url", "origin", "https://github.com/example-org/another-widget.git"),
-  };
-  for (const [label, mutate] of Object.entries(mutations)) await t.test(label, async (t) => {
-    const f = await setupVault(t);
-    const before = await read(f.project, "TRAIN.md");
-    await mutate(f);
-    for (const root of [f.vault, f.repo]) await assert.rejects(discoverFrom(f, root));
-    assert.equal(await read(f.project, "TRAIN.md"), before);
-    assert.deepEqual(await readdir(path.join(f.project, "briefs")), ["later", "next", "now", "parked", "shipped"]);
-  });
-});
-
-test("authorized intake mints one trusted identity, repairs a lane write, and binds only the verified provider issue", async (t) => {
-  const f = await setupVault(t);
-  const { repo, vault, project } = f;
-  const playbook = await wiki("SKILL.md");
-  assert.match(playbook, /has not adopted this intake\/naming convention, stop/);
-  assert.match(playbook, /With separate proposal authority/);
-  assert.match(await read(repo, "AGENTS.md"), /Adopt full Change Brief names/);
-  assert.equal(await discoverFrom(f, repo), project);
-  const naming_helper = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/change-name.mjs", import.meta.url));
-  const mint = command(playbook, 'node "$naming_helper"');
-  let mintCount = 0;
-  function newIdentity() {
-    mintCount++;
-    return JSON.parse(shell(mint, { naming_helper, slug: "pin-note" }));
-  }
-
-  const identity = newIdentity();
-  assert.equal(identity.ok, true);
-  assert.match(identity.name, /^pin-note-[0-7][0-9a-hjkmnp-tv-z]{25}$/);
-  assert.equal(identity.path, "openspec/changes/" + identity.name);
-  assert.equal(identity.branch, "change/" + identity.name);
-  let briefRelative = "briefs/now/" + identity.name + ".md";
-  const brief = note((await wiki("templates/change-brief.md")).replaceAll(exampleId, identity.name));
-  assert.deepEqual(Object.keys(brief.data).sort(), ["change_id", "github_issue", "lane", "next_action",
-    "project", "prs", "slug", "stage", "status", "type", "updated", "worktree_head"]);
-  await write(project, briefRelative, markdown(brief), "wx");
-  await assert.rejects(write(project, briefRelative, markdown(brief), "wx"), { code: "EEXIST" });
-
-  // Recovery reads the same minted identity and never rewrites the board.
-  assert.equal(await discoverFrom(f, vault), project);
-  const recovered = note(await read(project, briefRelative));
-  assert.equal(recovered.data.change_id, identity.name);
-  assert.equal(recovered.data.github_issue, null);
-  assert.equal(mintCount, 1);
-  const train = await read(project, "TRAIN.md");
-  const next = "briefs/next/" + identity.name + ".md";
-  recovered.data.lane = "next";
-  await write(project, briefRelative, markdown(recovered));
-  await rename(path.join(project, briefRelative), path.join(project, next));
-  assert.ok(!(await exists(path.join(project, briefRelative))));
-  briefRelative = next;
-  assert.equal(note(await read(project, briefRelative)).data.lane, "next");
-  assert.equal(await read(project, "TRAIN.md"), train);
-  assert.match(train, /FROM "projects\/sample-widget\/briefs\/next"/);
-
-  const proposal = { change: identity.name, github_issue: issueUrl };
-  const provider = { repository, url: issueUrl, change: identity.name };
-  const bindIssue = async (nativeProposal, providerIssue) => {
-    const current = note(await read(project, briefRelative));
-    assert.equal(current.data.change_id, nativeProposal.change);
-    if (nativeProposal.github_issue === null) {
-      assert.equal(current.data.github_issue, null, "pending binding");
-      return;
-    }
-    assert.equal(providerIssue.repository, repository);
-    assert.equal(providerIssue.change, current.data.change_id);
-    assert.equal(providerIssue.url, nativeProposal.github_issue);
-    assert.ok(current.data.github_issue === null || current.data.github_issue === providerIssue.url);
-    if (current.data.github_issue === null) {
-      current.data.github_issue = providerIssue.url;
-      await write(project, briefRelative, markdown(current));
-    }
-  };
-  await bindIssue({ ...proposal, github_issue: null }, null);
-  const before = await read(project, briefRelative);
-  await assert.rejects(bindIssue(proposal, { ...provider, change: exampleId }));
-  await assert.rejects(bindIssue(proposal, { ...provider, repository: "example-org/another-widget" }));
-  assert.equal(await read(project, briefRelative), before);
-  await bindIssue(proposal, provider);
-  const bound = await read(project, briefRelative);
-  await bindIssue(proposal, provider);
-  await assert.rejects(bindIssue({ ...proposal, github_issue: issueUrl + "1" }, { ...provider, url: issueUrl + "1" }));
-  assert.equal(await read(project, briefRelative), bound);
-  assert.equal(note(bound).data.github_issue, issueUrl);
-  assert.equal(mintCount, 1);
-});
-
-test("closeout walkthrough verifies receipt bytes and replays one shipped brief without editing dashboards", async (t) => {
-  const { vault, project } = await setupVault(t);
-  const closeout = await wiki("references/closeout.md");
-  assert.match(closeout, /Compute SHA-256 of the raw bytes/);
-  assert.match(closeout, /briefs\/shipped\/YYYY-MM\/<change_id>\.md/);
-  assert.match(closeout, /Conflicting copies or unexpected content stop/);
-  const brief = note(await wiki("templates/change-brief.md"));
-  brief.data.github_issue = issueUrl;
-  const active = "briefs/now/" + exampleId + ".md";
-  const shipped = "briefs/shipped/2026-01/" + exampleId + ".md";
-  await mkdir(path.dirname(path.join(project, shipped)), { recursive: true });
-  await write(project, active, markdown(brief));
-  const readback = { change: exampleId, issue: issueUrl, integrated: "b".repeat(40) };
-  const receipt = Buffer.from(JSON.stringify(readback) + "\n");
-  const receiptSha256 = digest(receipt);
-  const track = [[project, active], [project, shipped], [project, "TRAIN.md"], [vault, "hot.md"], [vault, "log.md"]];
-  const snapshot = () => Promise.all(track.map(async ([root, file]) =>
-    await exists(path.join(root, file)) ? read(root, file) : null));
-
-  // Exercise the documented readback and replay with immutable fixture evidence.
-  async function ship(bytes, interrupt = false) {
-    assert.ok(bytes, "receipt required");
-    assert.equal(digest(bytes), receiptSha256, "retained raw receipt hash");
-    assert.deepEqual(JSON.parse(bytes), readback);
-    const activePresent = await exists(path.join(project, active));
-    const shippedPresent = await exists(path.join(project, shipped));
-    assert.notEqual(activePresent, shippedPresent, "exactly one brief exists");
-    const current = note(await read(project, activePresent ? active : shipped));
-    assert.equal(current.data.change_id, readback.change);
-    assert.equal(current.data.github_issue, readback.issue);
-    if (shippedPresent) {
-      assert.equal(current.data.receipt_sha256, receiptSha256, "shipped readback differs");
-      assert.equal(current.data.shipped_commit, readback.integrated);
-      assert.equal(current.data.lane, "shipped");
-      assert.equal(current.data.status, "shipped");
-      assert.equal(current.data.shipped_date, date);
-      assert.equal(current.body, brief.body);
-      return;
-    }
-    const shippedData = { ...current.data, lane: "shipped", status: "shipped", stage: "verified",
-      shipped_date: date, updated: date, shipped_commit: readback.integrated,
-      receipt_sha256: receiptSha256, worktree_head: readback.integrated, summary: "Pin note accepted",
-      next_action: "Retain the verified receipt" };
-    await write(project, active, markdown({ data: shippedData, body: current.body }));
-    if (!interrupt) await rename(path.join(project, active), path.join(project, shipped));
-  }
-
-  const before = await snapshot();
-  await assert.rejects(ship(null), /receipt required/);
-  await assert.rejects(ship(Buffer.from(receipt.toString() + " ")), /retained raw receipt hash/);
-  assert.deepEqual(await snapshot(), before);
-  await ship(receipt, true);
-  assert.ok(await exists(path.join(project, active)));
-  await ship(receipt);
-  const completed = await snapshot();
-  assert.equal(completed[0], null);
-  assert.deepEqual(completed.slice(2), before.slice(2), "static dashboard bytes");
-  await ship(receipt);
-  assert.deepEqual(await snapshot(), completed);
-  assert.deepEqual(await readdir(path.dirname(path.join(project, shipped))), [exampleId + ".md"]);
-  await write(project, shipped, completed[1].replace(receiptSha256, "f".repeat(64)));
-  const conflicting = await snapshot();
-  await assert.rejects(ship(receipt), /shipped readback differs/);
-  assert.deepEqual(await snapshot(), conflicting);
 });

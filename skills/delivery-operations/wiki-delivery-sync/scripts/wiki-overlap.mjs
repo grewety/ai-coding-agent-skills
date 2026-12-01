@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { git, lanes, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
+import { datePattern, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, validChangeId } from "./lib.mjs";
 import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
@@ -74,29 +74,75 @@ export function overlapCheck(root, options = {}) {
     }
     seen.add(id);
   }
+  return createOverlapCheck(root, project)(ids);
+}
 
+export function createOverlapCheck(root, project, { wave = false } = {}) {
   const repoContext = loadProjectRepoContext(root, project);
+  if (wave && !repoContext.repoRoot) throw new Error("Missing verified repository identity for wave planning");
   const profileFile = projectFile(root, project, "PROJECT.md");
   const profile = existsSync(profileFile) ? projectPlaybook(readText(profileFile)) : { companions: [], missing: [] };
   if (profile.missing.length) throw new Error(`[project-playbook] Missing playbook entries for: ${profile.missing.join(", ")}`);
   const companions = new Set(profile.companions.map((item) => { const norm = normalizeScopePath(item); if (!norm) throw new Error("Invalid companion scope path"); return norm; }));
-  const sharedCompanions = new Set();
-  const shippedIds = new Set(readShippedBriefs(root, project).map((item) => item.data.change_id).filter(Boolean));
+  const shipped = readShippedBriefs(root, project);
+  const shippedIds = new Set(shipped.map((item) => item.data.change_id).filter(Boolean));
   const activeLaneById = new Map();
+  const activeClaims = wave ? new Map() : null;
   for (const lane of lanes) {
-    for (const item of readLaneBriefs(root, project, lane)) {
+    for (const item of readLaneBriefs(root, project, lane, { includeInvalid: wave })) {
       if (item.data.change_id) activeLaneById.set(item.data.change_id, lane);
+      if (activeClaims) countBriefClaims(item, activeClaims);
     }
   }
 
+  const shippedClaims = wave ? new Map() : null;
+  if (shippedClaims) {
+    for (const item of shipped) countBriefClaims(item, shippedClaims);
+    shippedIds.clear();
+    for (const item of shipped) {
+      const { change_id: id, status, shipped_date: shippedDate, shipped_commit: commit, receipt_sha256: receipt, summary } = item.data;
+      if (matchesBriefIdentity(item, project, "shipped") && status === "shipped" &&
+        datePattern.test(shippedDate ?? "") && shippedDate.slice(0, 7) === path.basename(path.dirname(item.file)) &&
+        commit && receipt && summary &&
+        shippedClaims.get(id) === 1 && !activeClaims.has(id)) {
+        shippedIds.add(id);
+      }
+    }
+  }
+  return (ids) => compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims });
+}
+
+function countBriefClaims(item, claims) {
+  for (const id of new Set([item.data.change_id, path.basename(item.file, ".md")].filter(validChangeId))) {
+    claims.set(id, (claims.get(id) ?? 0) + 1);
+  }
+}
+
+function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims }) {
+  const sharedCompanions = new Set();
   const candidateSet = new Set(ids);
   const summaries = [];
   const conflicts = [];
 
   for (const changeId of ids) {
     const file = locateActiveBrief(root, project, changeId);
+    if (activeClaims && !lstatSync(file).isFile()) throw new Error("Expected a regular next brief file.");
     const text = readText(file);
     const { data, body } = parseFrontmatter(text);
+    if (activeClaims) {
+      if (!matchesBriefIdentity({ file, data }, project, "next") || path.basename(path.dirname(file)) !== "next" ||
+        activeClaims.get(changeId) !== 1 || shippedClaims.has(changeId)) {
+        throw new Error("Ambiguous brief identity. Check the filename, project, change_id and lane.");
+      }
+      if (data.depends_on && data.depends_on !== "none" &&
+        (!/^[^,\s]+(?:(?:\s*,\s*|\s+)[^,\s]+)*$/.test(data.depends_on) ||
+          !data.depends_on.split(/[\s,]+/).every(validChangeId))) {
+        throw new Error("Invalid depends_on. Use full brief IDs or none.");
+      }
+      if (data.scope_specs?.split(",").some((part) => !part.trim())) {
+        throw new Error("Invalid scope_specs. Use comma-separated capability keys.");
+      }
+    }
     const extracted = extractBriefScope(changeId, data, body, repoContext);
     summaries.push({
       changeId,
@@ -107,6 +153,7 @@ export function overlapCheck(root, options = {}) {
       readonlyScope: extracted.readonlyScope,
       specs: extracted.specs,
       dependencies: extracted.dependencies,
+      ...(activeClaims && { declaresDependencies: Boolean(data.depends_on) }),
     });
 
     if (extracted.paths.length === 0 && extracted.specs.length === 0 && !extracted.readonlyScope) {
@@ -121,19 +168,30 @@ export function overlapCheck(root, options = {}) {
     }
 
     for (const dep of extracted.dependencies) {
-      if (dep.target === changeId) continue;
+      if (dep.target === changeId) {
+        if (activeClaims) {
+          conflicts.push({
+            type: "self_dependency",
+            briefs: [changeId],
+            detail: `${changeId} depends on itself (${dep.source})`,
+          });
+        }
+        continue;
+      }
       if (candidateSet.has(dep.target)) {
         conflicts.push({
           type: "mutual_dependency",
           briefs: [changeId, dep.target],
           detail: `${changeId} references parallel candidate ${dep.target} (${dep.source})`,
         });
-      } else if (dep.explicit && !shippedIds.has(dep.target)) {
+      } else if ((dep.explicit || activeClaims) && !shippedIds.has(dep.target)) {
         const lane = activeLaneById.get(dep.target);
         conflicts.push({
           type: "unmet_prerequisite",
           briefs: [changeId, dep.target],
-          detail: `${changeId} depends_on unshipped brief ${dep.target}${lane ? ` (in briefs/${lane}/)` : ""}`,
+          detail: activeClaims
+            ? `${changeId} depends on ${dep.target} (${dep.source}); ${lane ? `still in briefs/${lane}/` : "no verified shipped brief"}`
+            : `${changeId} depends_on unshipped brief ${dep.target}${lane ? ` (in briefs/${lane}/)` : ""}`,
         });
       } else if (!dep.explicit && activeLaneById.has(dep.target)) {
         const lane = activeLaneById.get(dep.target);
@@ -548,7 +606,7 @@ function extractSpecNamesFromText(text) {
 function extractBriefDependencies(data, body) {
   const deps = [];
   const seen = new Set();
-  if (data.depends_on) {
+  if (data.depends_on && data.depends_on !== "none") {
     for (const raw of String(data.depends_on).split(/[\s,]+/)) {
       const target = raw.trim();
       if (!target || seen.has(`explicit:${target}`)) continue;

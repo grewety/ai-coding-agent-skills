@@ -42,6 +42,13 @@ into the latest private note, remove the temporary directory, and rerun
 managed file changes before reconciling them manually.
 See the [operations guide](delivery-operations.md) for workflow boundaries.
 
+With the compatible vault runtime installed, preview the next Driver wave
+using `node scripts/wiki.mjs wave-plan --project <name> --emit-prompt`. The
+card offers the recommended wave, the top single brief and inspection when
+a target is available. If there is no target, it offers inspection and
+explains why. The Supervisor verifies current evidence, confirmation and
+phase authority before dispatch. See [wave planning](delivery-operations.md#plan-the-next-wave).
+
 ## Stage 1: One repository
 
 > Inspect this repository and propose an OpenSpec setup. Preview the intended

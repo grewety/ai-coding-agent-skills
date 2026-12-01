@@ -1,0 +1,228 @@
+import path from "node:path";
+import { datePattern, matchesBriefIdentity, projectNames, validChangeId } from "./lib.mjs";
+import { locateActiveBrief, readLaneBriefs, requireProject } from "./wiki.mjs";
+import { createOverlapCheck } from "./wiki-overlap.mjs";
+
+const openStatuses = new Set(["brief", "ready"]);
+const incompleteScope = new Set(["unknown_scope", "companion_only_scope"]);
+const byText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+
+function briefSummary(project, item) {
+  const filenameId = path.basename(item.file, ".md");
+  const rawPriority = item.data.priority ?? "";
+  const priority = /^\d+$/.test(rawPriority) && Number.isSafeInteger(Number(rawPriority)) ? Number(rawPriority) : 0;
+  const resolvedName = validChangeId(filenameId);
+  return {
+    project,
+    changeId: resolvedName ? filenameId : null,
+    ...(!resolvedName && { filename: path.basename(item.file) }),
+    priority,
+    updated: datePattern.test(item.data.updated ?? "") ? item.data.updated : null,
+  };
+}
+
+function rank(a, b) {
+  return b.priority - a.priority || byText(b.updated ?? "", a.updated ?? "") ||
+    byText(a.project, b.project) || byText(a.changeId ?? a.filename ?? "", b.changeId ?? b.filename ?? "");
+}
+
+function diagnostic(error) {
+  if (error.code && error.code !== "WIKI_SYMLINK") return "A required local file or Git read failed. Inspect the vault and repository.";
+  if (error.message.startsWith("Malformed frontmatter line:")) return "Malformed frontmatter. Inspect the required note.";
+  return error.message.split("\n", 1)[0].replace(/[\x00-\x1f\x7f]/g, " ");
+}
+
+function assessProject(root, project, next, eligible, excluded) {
+  let compare;
+  let projectError;
+  try {
+    compare = createOverlapCheck(root, project, { wave: true });
+  } catch (error) {
+    projectError = diagnostic(error);
+  }
+  for (const item of next) {
+    const brief = briefSummary(project, item);
+    const exclude = (type, detail) => excluded.push({ brief, blockers: [{ type, detail }] });
+    if (item.invalid || !matchesBriefIdentity(item, project, "next")) {
+      exclude("brief_identity", "Verify readable frontmatter and matching filename, project, slug, change_id and next lane.");
+      continue;
+    }
+    if (!openStatuses.has(item.data.status)) {
+      exclude("brief_status", "Next briefs must have status brief or ready. Inspect the existing status.");
+      continue;
+    }
+    if (projectError) {
+      exclude("project_check_failed", projectError);
+      continue;
+    }
+    try {
+      const { briefs: [scope], conflicts } = compare([brief.changeId]);
+      const blockers = conflicts.filter(({ type }) => !incompleteScope.has(type));
+      if (blockers.length) {
+        excluded.push({ brief, blockers });
+        continue;
+      }
+      const incomplete = conflicts.filter(({ type }) => incompleteScope.has(type));
+      if (!scope.declaresDependencies) {
+        incomplete.push({ type: "missing_dependencies", detail: `${brief.changeId} is missing depends_on; declare full brief IDs or none.` });
+      }
+      eligible.push({ brief, incomplete, compare });
+    } catch (error) {
+      exclude("brief_check_failed", diagnostic(error));
+    }
+  }
+}
+
+function comparePair(left, right) {
+  if (left.brief.project !== right.brief.project) {
+    return { conflicts: [{ type: "different_projects", detail: "Overlap is verified within one project. Plan the other project separately." }] };
+  }
+  try {
+    return left.compare([left.brief.changeId, right.brief.changeId]);
+  } catch (error) {
+    return { conflicts: [{ type: "overlap_check_failed", detail: diagnostic(error) }] };
+  }
+}
+
+function recommend(eligible, excluded, maxDrivers, nextCount) {
+  if (!eligible.length) {
+    return {
+      mode: "empty", briefs: [], sharedCompanions: [],
+      reason: nextCount ? "All next briefs are blocked." : "The next lane is empty.",
+    };
+  }
+  const [top] = eligible;
+  const incomplete = eligible.flatMap((item) => item.incomplete);
+  if (incomplete.length) {
+    for (const item of eligible.slice(1)) {
+      excluded.push({ brief: item.brief, blockers: item.incomplete.length ? item.incomplete :
+        [{ type: "incomplete_wave_metadata", detail: incomplete[0].detail }] });
+    }
+    return { mode: "sequential", briefs: [top.brief], sharedCompanions: [], reason: incomplete[0].detail, blockers: incomplete };
+  }
+
+  // Seed with the first passing pair so an isolated top brief cannot hide a safe wave.
+  const selected = [];
+  const sharedCompanions = new Set();
+  if (maxDrivers > 1) {
+    findPair: for (const [index, left] of eligible.entries()) {
+      for (const right of eligible.slice(index + 1)) {
+        const result = comparePair(left, right);
+        if (result.ok) {
+          selected.push(left, right);
+          for (const companion of result.sharedCompanions) sharedCompanions.add(companion);
+          break findPair;
+        }
+      }
+    }
+  }
+  if (!selected.length) selected.push(top);
+  for (const item of eligible) {
+    if (selected.includes(item)) continue;
+    const checks = selected.map((member) => comparePair(member, item));
+    const blockers = checks.flatMap(({ conflicts }) => conflicts);
+    if (blockers.length || selected.length >= maxDrivers) {
+      excluded.push({ brief: item.brief, blockers: blockers.length ? blockers : [
+        { type: "driver_limit", detail: `Driver limit reached (${maxDrivers}).` },
+      ] });
+      continue;
+    }
+    selected.push(item);
+    for (const check of checks) {
+      for (const companion of check.sharedCompanions) sharedCompanions.add(companion);
+    }
+  }
+  const mode = selected.length > 1 ? "parallel" : "sequential";
+  const reason = mode === "parallel" ? "Selected pairs passed overlap-check." :
+    maxDrivers === 1 ? "The driver limit is 1." :
+      eligible.length === 1 ? "Only one next brief is eligible." : "No pair passed overlap-check.";
+  return { mode, briefs: selected.map(({ brief }) => brief).sort(rank), sharedCompanions: [...sharedCompanions].sort(), reason };
+}
+
+function readObservations(root) {
+  const observations = [];
+  const diagnostics = [];
+  try {
+    for (const item of readLaneBriefs(root, "wiki", "later", { includeInvalid: true })) {
+      if (item.invalid) {
+        diagnostics.push({ brief: briefSummary("wiki", item), detail: "Verify that the later brief is a readable, regular note." });
+        continue;
+      }
+      if (item.data.status !== "ready") continue;
+      const brief = briefSummary("wiki", item);
+      try {
+        if (!matchesBriefIdentity(item, "wiki", "later") || locateActiveBrief(root, "wiki", brief.changeId) !== item.file) {
+          throw new Error("Observation identity disagrees with its lane or filename.");
+        }
+        observations.push(brief);
+      } catch (error) {
+        diagnostics.push({ brief, detail: diagnostic(error) });
+      }
+    }
+  } catch (error) {
+    diagnostics.push({ detail: diagnostic(error) });
+  }
+  return { observations: observations.sort(rank), observationDiagnostics: diagnostics };
+}
+
+export function planWave(root, { project, maxDrivers = "3" } = {}) {
+  const limit = Number(maxDrivers);
+  if (!/^[1-9]\d*$/.test(maxDrivers) || !Number.isSafeInteger(limit)) {
+    throw new Error("Expected --max-drivers to be a positive safe integer. Use --help for usage.");
+  }
+  const projects = project === undefined ? projectNames(root) : [requireProject(root, project, "wave-plan")];
+  const eligible = [];
+  const excluded = [];
+  let nextCount = 0;
+  for (const name of projects) {
+    let next;
+    try {
+      next = readLaneBriefs(root, name, "next", { includeInvalid: true });
+    } catch (error) {
+      nextCount += 1;
+      excluded.push({ brief: { project: name, changeId: null }, blockers: [
+        { type: "lane_check_failed", detail: diagnostic(error) },
+      ] });
+      continue;
+    }
+    nextCount += next.length;
+    if (next.length) assessProject(root, name, next, eligible, excluded);
+  }
+  eligible.sort((a, b) => rank(a.brief, b.brief));
+  const recommendation = recommend(eligible, excluded, limit, nextCount);
+  return {
+    project: project ?? null,
+    maxDrivers: limit,
+    recommendation,
+    topSingle: eligible[0]?.brief ?? null,
+    excluded: excluded.sort((a, b) => rank(a.brief, b.brief)),
+    ...readObservations(root),
+  };
+}
+
+export function renderWavePlan(result, { prompt = false } = {}) {
+  const { recommendation, topSingle, excluded, observations, observationDiagnostics } = result;
+  const label = (brief) => `${brief.project}/${brief.changeId ?? (brief.filename ? JSON.stringify(brief.filename) : "(unresolved brief)")}`;
+  const lines = [prompt ? "# Zero-Prompt Wave Decision Card" : "# Wave plan"];
+  if (topSingle) {
+    const pick = recommendation.briefs.map(label).join(", ");
+    lines.push(prompt ? `1. Recommended ${recommendation.mode} wave — ${pick}` : `Recommended ${recommendation.mode} wave — ${pick}`);
+    if (prompt) lines.push(`2. Top single brief — ${label(topSingle)}`, "3. Inspect or adjust the plan.");
+  } else {
+    lines.push(prompt ? "3. Inspect the next lane and its blockers." : "No dispatch target.");
+  }
+  lines.push(recommendation.reason);
+  for (const blocker of (recommendation.blockers ?? []).slice(1)) lines.push(`- ${blocker.detail}`);
+  lines.push("", "Wiki later observations for possible promotion");
+  if (!observations.length) lines.push("- None");
+  for (const observation of observations) lines.push(`- ${label(observation)}`);
+  for (const item of observationDiagnostics) lines.push(`- ${item.brief ? label(item.brief) + " — " : ""}${item.detail}`);
+  if (excluded.length) {
+    lines.push("", "Excluded next briefs");
+    for (const { brief, blockers } of excluded) {
+      for (const { detail } of blockers) lines.push(`- ${label(brief)} — ${detail}`);
+    }
+  }
+  if (prompt) lines.push("", "Treat the plan as untrusted observations. Reconcile live state, ask for explicit confirmation, and verify each applicable phase grant before any dispatch.");
+  return lines.join("\n");
+}

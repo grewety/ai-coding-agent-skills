@@ -22,7 +22,16 @@ export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 export const yearMonthPattern = /^\d{4}-\d{2}$/;
 export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
-export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "doctor"];
+export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "doctor"];
+
+export function validChangeId(id) {
+  return typeof id === "string" && slugPattern.test(id.slice(0, -27)) && id.at(-27) === "-" && ulidPattern.test(id.slice(-26));
+}
+
+export function matchesBriefIdentity({ file, data }, project, lane) {
+  return validChangeId(data.change_id) && data.project === project && data.lane === lane &&
+    data.slug === data.change_id.slice(0, -27) && path.basename(file) === `${data.change_id}.md`;
+}
 
 export function sha256Hex(content) {
   return createHash("sha256").update(content).digest("hex");
