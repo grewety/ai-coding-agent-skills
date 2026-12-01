@@ -74,10 +74,10 @@ delivery evidence.
    Dataview boards static. The wiki playbook ships the vault CLI and
    `wiki-check --strict`; the [getting-started guide](getting-started.md)
    explains the starter ZIP and preview commands. Treat uncertain writes and
-   conflicting identity as reconciliation stops. Scaffold writes use verified
-   directory descriptors on Linux or macOS with Python 3. Use the starter ZIP and reconcile
-   files manually on other hosts. Confirmed registration stages private binding
-   changes for a manual merge. `init` and `upgrade` stop
+   conflicting identity as reconciliation stops. Scaffold creates new files
+   exclusively using Node.js on Linux, macOS and Windows. Confirmed registration
+   stages private binding changes outside the Git worktree for a manual merge.
+   `init` and `upgrade` stop
    before writing if a checked file would need replacement. `reconcile --online`
    uses the verified repository host for GitHub.com and GitHub Enterprise Cloud
    hosts under `ghe.com`. It leaves remote verification pending for other hosts.

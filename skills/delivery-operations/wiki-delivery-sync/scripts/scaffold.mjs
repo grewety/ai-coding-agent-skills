@@ -1,5 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,7 @@ const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs"
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function nodeInfo(file) {
-  try { return lstatSync(file); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  try { return lstatSync(file, { bigint: true }); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
 function safeTarget(root, name) {
@@ -85,83 +86,112 @@ function inspect(root, files) {
   });
 }
 
-// Node does not expose directory-relative open or mkdir. Keep the descriptor
-// traversal in one native process and pass file contents through standard input.
-const directoryMutation = String.raw`
-import base64
-import errno
-import json
-import os
-import sys
-
-request = json.load(sys.stdin)
-root, relative = request["root"], request["name"]
-parts = relative.split("/")
-if any(not part or part in (".", "..") or chr(92) in part for part in parts):
-    raise ValueError("Unsafe scaffold name")
-flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-directory = os.open(os.path.sep, flags)
-
-def descend(part, create=False):
-    global directory
-    try:
-        child = os.open(part, flags, dir_fd=directory)
-    except FileNotFoundError:
-        if not create:
-            raise
-        try:
-            os.mkdir(part, dir_fd=directory)
-        except FileExistsError:
-            pass
-        child = os.open(part, flags, dir_fd=directory)
-    os.close(directory)
-    directory = child
-
-try:
-    for part in filter(None, root.split(os.path.sep)[1:]):
-        descend(part)
-    actual = os.fstat(directory)
-    if [str(actual.st_dev), str(actual.st_ino)] != request["rootIdentity"]:
-        raise ValueError("Scaffold root changed")
-    for part in parts[:-1]:
-        descend(part, request["operation"] == "create")
-    leaf = parts[-1]
-    if request["operation"] == "unlock":
-        held = os.stat(leaf, dir_fd=directory, follow_symlinks=False)
-        if [str(held.st_dev), str(held.st_ino)] == request["lockIdentity"]:
-            os.unlink(leaf, dir_fd=directory)
-    else:
-        handle = os.open(leaf, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
-                         request["mode"], dir_fd=directory)
-        with os.fdopen(handle, "wb") as stream:
-            observed = os.fstat(stream.fileno())
-            stream.write(base64.b64decode(request["bytes"], validate=True))
-        print(json.dumps([str(observed.st_dev), str(observed.st_ino)]))
-except OSError as error:
-    print(json.dumps({"errno": error.errno, "exists": error.errno == errno.EEXIST}))
-    sys.exit(1)
-finally:
-    os.close(directory)
-`;
-
-function mutateDirectory(root, rootIdentity, name, request) {
-  const result = spawnSync("python3", ["-I", "-B", "-c", directoryMutation], {
-    input: JSON.stringify({ root, rootIdentity, name, ...request }), encoding: "utf8",
-  });
-  if (result.error?.code === "ENOENT") throw new Error("Safe scaffold creation requires Python 3");
-  if (result.error) throw result.error;
-  const output = result.stdout ? JSON.parse(result.stdout) : null;
-  if (result.status !== 0) {
-    if (output?.exists) throw new Error(`File changed at creation: ${name}`);
-    throw new Error(`Unsafe or unavailable scaffold directory: ${name}`);
-  }
-  return output;
+function sameNode(left, right) {
+  return Boolean(left && right && left.dev === right.dev && left.ino === right.ino);
 }
 
-function createFile(root, rootIdentity, name, bytes, hooks) {
-  hooks.beforeCreate?.(name);
-  const mode = name.startsWith("_meta/") || name === ".wiki-scaffold.lock" ? 0o600 : name === ".githooks/pre-commit" ? 0o755 : 0o644;
-  return mutateDirectory(root, rootIdentity, name, { operation: "create", bytes: bytes.toString("base64"), mode });
+function assertDirectory(directory, expected) {
+  if (!sameNode(nodeInfo(directory), expected) || realpathSync(directory) !== directory) {
+    throw new Error("Scaffold directory changed");
+  }
+}
+
+// Each generation owns its descriptor. An owner releases it by recording
+// completion on that descriptor, so release never mutates a successor's name.
+function acquireScaffoldLock(root) {
+  if (nodeInfo(safeTarget(root, ".wiki-scaffold.lock"))) throw new Error("Reconcile the legacy scaffold lock before continuing");
+  const state = git(root, ["rev-parse", "--absolute-git-dir"]);
+  if (state.status !== 0) throw new Error("Unable to locate scaffold lock directory");
+  const admin = path.resolve(state.stdout.trim());
+  if (!nodeInfo(admin)?.isDirectory() || realpathSync(admin) !== admin) throw new Error("Unsafe Git administration directory");
+  const prefix = "wiki-scaffold-generation-";
+  let latest = 0n;
+  for (const name of readdirSync(admin)) {
+    if (!name.startsWith(prefix)) continue;
+    const number = name.slice(prefix.length);
+    if (!/^[1-9][0-9]*$/.test(number)) throw new Error("Invalid scaffold lock generation");
+    const generation = BigInt(number);
+    if (generation > latest) latest = generation;
+  }
+  if (latest) {
+    const previous = path.join(admin, prefix + latest);
+    if (!nodeInfo(previous)?.isFile() || readFileSync(previous, "utf8") !== "released\n") {
+      throw new Error("Scaffold lock is held or requires reconciliation");
+    }
+  }
+  const record = path.join(admin, prefix + (latest + 1n));
+  const fd = openSync(record, "wx", 0o600);
+  return {
+    assertHeld() {
+      if (!sameNode(nodeInfo(record), fstatSync(fd, { bigint: true }))) throw new Error("Scaffold lock ownership changed");
+    },
+    close(release) {
+      try {
+        if (release) writeFileSync(fd, "released\n");
+      } finally {
+        closeSync(fd);
+      }
+    },
+  };
+}
+
+function createFile(root, rootIdentity, name, bytes, beforeWrite) {
+  assertDirectory(root, rootIdentity);
+  const parents = [[root, rootIdentity]];
+  let parent = root;
+  for (const component of name.split("/").slice(0, -1)) {
+    assertDirectory(parent, parents.at(-1)[1]);
+    const directory = path.join(parent, component);
+    try { mkdirSync(directory); } catch (error) { if (error.code !== "EEXIST") throw error; }
+    const info = nodeInfo(directory);
+    if (!info?.isDirectory() || realpathSync(directory) !== directory) throw new Error(`Unsafe path: ${name}`);
+    parents.push([directory, info]);
+    parent = directory;
+  }
+  const target = safeTarget(root, name);
+  const mode = name.startsWith("_meta/") || name === "local.md" ? 0o600 : name === ".githooks/pre-commit" ? 0o755 : 0o644;
+  let fd;
+  try {
+    fd = openSync(target, "wx", mode);
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error(`File changed at creation: ${name}`);
+    throw error;
+  }
+  try {
+    for (const [directory, info] of parents) assertDirectory(directory, info);
+    if (!sameNode(nodeInfo(target), fstatSync(fd, { bigint: true }))) throw new Error(`File changed at creation: ${name}`);
+    beforeWrite();
+    writeFileSync(fd, bytes);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function verifySources(root, expectedSources) {
+  for (const [name, expected] of Object.entries(expectedSources)) {
+    const file = safeTarget(root, name);
+    const info = nodeInfo(file);
+    if ((info && (!info.isFile() || hash(readFileSync(file)) !== expected)) || (!info && expected !== null)) {
+      throw new Error(`Scaffold source changed after read: ${name}`);
+    }
+  }
+}
+
+function stageBinding(root, bytes, beforeWrite) {
+  const temp = realpathSync(tmpdir());
+  const relative = path.relative(root, temp);
+  const enclosing = git(temp, ["rev-parse", "--is-inside-work-tree"]);
+  if (!relative || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)) ||
+      enclosing.status !== 128) {
+    throw new Error("Private binding proposal requires a temporary directory outside Git worktrees");
+  }
+  const directory = mkdtempSync(path.join(temp, "wiki-binding-"));
+  const info = nodeInfo(directory);
+  if (!info?.isDirectory() || (process.platform !== "win32" && (info.mode & 0o077n) !== 0n)) {
+    throw new Error("Private binding proposal requires a private temporary directory");
+  }
+  createFile(directory, info, "local.md", bytes, beforeWrite);
+  return path.join(directory, "local.md");
 }
 
 function execute(root, files, options, hooks) {
@@ -170,41 +200,39 @@ function execute(root, files, options, hooks) {
   if (options.dryRun) return { dryRun: true, changes };
   if (changes.some((item) => item.action === "replace") && !options.confirm) throw new Error("Confirm changes to existing vault files after preview");
   if (changes.length === 0) return { dryRun: false, changes };
-  if (process.platform !== "linux" && process.platform !== "darwin") throw new Error("Safe scaffold creation is unavailable on this platform");
-  const stat = lstatSync(root, { bigint: true });
-  const rootIdentity = [String(stat.dev), String(stat.ino)];
+  const rootIdentity = nodeInfo(root);
+  const expectedSources = options.expectedSources ?? {};
   hooks.beforeLock?.();
-  const lock = ".wiki-scaffold.lock";
-  const lockIdentity = createFile(root, rootIdentity, lock, Buffer.alloc(0), {});
+  assertDirectory(root, rootIdentity);
+  const lock = acquireScaffoldLock(root);
   let completed = false, started = false;
   try {
-    for (const [name, expected] of Object.entries(options.expectedSources ?? {})) {
-      const file = safeTarget(root, name);
-      const info = nodeInfo(file);
-      if ((info && (!info.isFile() || hash(readFileSync(file)) !== expected)) || (!info && expected !== null)) {
-        throw new Error(`Scaffold source changed after read: ${name}`);
-      }
-    }
+    verifySources(root, expectedSources);
     if (JSON.stringify(inspect(root, files)) !== JSON.stringify(changes)) throw new Error("Vault changed after preview");
     const replacement = changes.find((item) => item.action === "replace");
     if (replacement) {
       hooks.beforeReplacement?.(replacement.path);
       if (options.proposeBinding && replacement.path === "_meta/local.md") {
-        const pending = `_meta/.local-tmp-${randomBytes(12).toString("hex")}`;
-        privateSafe(root, pending);
-        createFile(root, rootIdentity, pending, files[replacement.path], hooks);
-        throw new Error(`Atomic conditional replacement unavailable: ${replacement.path}. Merge the proposed binding from ${pending}, then rerun project-add.`);
+        hooks.beforeCreate?.("private-binding");
+        lock.assertHeld();
+        assertDirectory(root, rootIdentity);
+        verifySources(root, expectedSources);
+        privateSafe(root);
+        const pending = stageBinding(root, files[replacement.path], () => lock.assertHeld());
+        throw new Error(`Atomic conditional replacement unavailable: ${replacement.path}. Merge the proposed binding from "${pending}", then rerun project-add.`);
       }
       throw new Error(`Atomic conditional replacement unavailable: ${replacement.path}`);
     }
     for (const item of changes) {
+      hooks.beforeCreate?.(item.path);
+      lock.assertHeld();
       if (item.path === "_meta/local.md") privateSafe(root);
       started = true;
-      createFile(root, rootIdentity, item.path, files[item.path], hooks);
+      createFile(root, rootIdentity, item.path, files[item.path], () => lock.assertHeld());
     }
     completed = true;
   } finally {
-    if (completed || !started) mutateDirectory(root, rootIdentity, lock, { operation: "unlock", lockIdentity });
+    lock.close(completed || !started);
   }
   return { dryRun: false, changes };
 }
@@ -348,6 +376,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   if (migrateHost) existing.repository_host = selectedHost;
   if (!existing) bindings.push(binding);
   const base = `projects/${project}`;
+  const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
   const files = {
     [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
     [`${base}/TRAIN.md`]: text(`# ${project} release train\n\n[Project](PROJECT.md)\n\nAct as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/now\"\n\`\`\`\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/shipped\"\n\`\`\``),
@@ -361,8 +390,12 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
       const info = nodeInfo(target);
       if (!info) continue;
       if (!info.isFile()) throw new Error(`Not a regular file: ${relative}`);
-      if (name === "PROJECT.md" && projectRepository(parseFrontmatter(readFileSync(target, "utf8")).data, project) !== repository) {
-        throw new Error("PROJECT.md disagrees with private binding");
+      if (name === "PROJECT.md") {
+        const contents = readFileSync(target);
+        if (projectRepository(parseFrontmatter(contents.toString("utf8")).data, project) !== repository) {
+          throw new Error("PROJECT.md disagrees with private binding");
+        }
+        expectedSources[relative] = hash(contents);
       }
       delete files[relative];
     }
@@ -370,7 +403,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   const expectedChanges = inspect(root, files);
   if (expectedChanges.some((entry) => entry.action === "replace" && entry.path !== "_meta/local.md")) throw new Error("Existing project files require reconciliation");
   const result = execute(root, files, {
-    ...options, expectedChanges, expectedSources: { "_meta/local.md": hash(Buffer.from(localContents)) },
+    ...options, expectedChanges, expectedSources,
     proposeBinding: true,
   }, hooks);
   return { ...result, targetRepository: "preview only; no repository files changed" };

@@ -62,7 +62,7 @@ export function checkVault(root, options = {}) {
   const staleDays = options.staleDays ?? DEFAULT_STALE_DAYS;
   const today = options.today ?? todayUtc();
   const findings = [];
-  const files = scannedFiles(root);
+  const { files, indexedSymlinks } = scannedFiles(root);
   if (files.includes("_meta/local.md")) {
     findings.push(fail("_meta/local.md", 1, "tracked-local", "Machine-local bindings must stay gitignored"));
   }
@@ -74,6 +74,10 @@ export function checkVault(root, options = {}) {
 
   const markdown = new Map();
   for (const file of files) {
+    if (indexedSymlinks.has(file)) {
+      findings.push(fail(file, 1, "unsafe-path", "Git index contains a symbolic link"));
+      continue;
+    }
     if (path.sep === "/" && file.includes("\\")) {
       findings.push(fail(file, 1, "unsupported-filename", "Tracked filenames containing backslashes cannot be safely inspected"));
       continue;
@@ -122,7 +126,9 @@ export function checkVault(root, options = {}) {
 
   let projects = [];
   try {
-    projects = projectNames(root);
+    projects = projectNames(root, (name) => {
+      findings.push(fail(`projects/${name}`, 1, "invalid-project-key", "Invalid project directory name"));
+    });
   } catch (error) {
     if (error.code !== "WIKI_SYMLINK") throw error;
     if (!findings.some((item) => item.file === "projects" && item.rule === "unsafe-path")) {

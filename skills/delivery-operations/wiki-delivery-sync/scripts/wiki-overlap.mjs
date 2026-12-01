@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { git, lanes, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
 import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
-import { discoverWorktrees, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
+import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
   "win32",
@@ -271,6 +271,7 @@ function loadProjectRepoContext(root, project) {
     skillDirs,
     topDirs,
     worktrees: discoverWorktrees(repoRoot),
+    common: gitAbsolutePath(repoRoot, "--git-common-dir"),
   };
 }
 
@@ -330,11 +331,7 @@ function readOpenSpecChangeScope(changeId, repoContext) {
   const rootsToCheck = [];
   for (const wt of repoContext.worktrees) {
     if (!worktreeMatchesBrief(wt, changeId)) continue;
-    if (wt.prunable || !existsSync(wt.path) || realpathSync(wt.path) !== path.resolve(wt.path)) throw new Error("Stale worktree registration");
-    const top = git(wt.path, ["rev-parse", "--show-toplevel"], { allowFailure: true });
-    const common = git(wt.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFailure: true });
-    const expected = git(repoContext.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFailure: true });
-    if (top.status !== 0 || common.status !== 0 || expected.status !== 0 || path.resolve(top.stdout.trim()) !== path.resolve(wt.path) || realpathSync(common.stdout.trim()) !== realpathSync(expected.stdout.trim())) throw new Error("Stale worktree identity");
+    if (!repoContext.common || !verifyRegisteredWorktree(wt, repoContext.common)) throw new Error("Stale worktree identity");
     rootsToCheck.push(wt.path);
   }
   let evidence;
@@ -350,11 +347,10 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     const proposalFile = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/proposal.md`);
     if (!existsSync(proposalFile) || !lstatSync(proposalFile).isFile()) throw new Error("Missing or invalid proposal file");
     const proposalText = readText(proposalFile);
-    const contractMatch = proposalText.match(/```openspec-goal-contract\s*\n([\s\S]*?)\n```/);
-    if (!contractMatch && proposalText.includes("```openspec-goal-contract")) throw new Error("Invalid goal contract fence");
-    if (contractMatch) {
+    const contract = readGoalContract(proposalText);
+    if (contract !== null) {
       let parsed;
-      try { parsed = JSON.parse(contractMatch[1]); } catch { throw new Error("Invalid goal contract JSON"); }
+      try { parsed = JSON.parse(contract); } catch { throw new Error("Invalid goal contract JSON"); }
       if (!Array.isArray(parsed?.scope)) throw new Error("Invalid goal contract scope");
       for (const item of parsed.scope) {
         const norm = normalizeScopePath(item);
@@ -374,6 +370,29 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     evidence = { proposalText, paths, specs };
   }
   return { paths: evidence?.paths ?? [], specs: evidence?.specs ?? [] };
+}
+
+function readGoalContract(text) {
+  let fence = null;
+  let contract = null;
+  for (const line of text.split(/\r?\n/)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) {
+        if (fence.lines) contract = fence.lines.join("\n");
+        fence = null;
+      } else {
+        fence.lines?.push(line);
+      }
+    } else if (marker) {
+      const info = marker[2].trim();
+      const goal = info.startsWith("openspec-goal-contract");
+      if (goal && (info !== "openspec-goal-contract" || contract !== null)) throw new Error("Invalid or multiple goal contract fences");
+      fence = { marker: marker[1], lines: goal ? [] : null };
+    }
+  }
+  if (fence?.lines) throw new Error("Invalid goal contract fence");
+  return contract;
 }
 
 function extractMarkdownSection(body, headingName) {
@@ -512,7 +531,7 @@ function discoverSpecKeys(root, prefix = "") {
 function extractSpecNamesFromText(text) {
   const specs = new Set();
   if (!text) return specs;
-  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md|(?=[`\s),]|$))/g)) {
+  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md)?(?:\.)?(?=$|[`\s"'“”‘’()[\]{}<>,;:!?*_~])/g)) {
     specs.add(m[1]);
   }
   return specs;

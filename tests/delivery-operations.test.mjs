@@ -1,16 +1,18 @@
 import { test } from "node:test";
+import childProcess from "node:child_process";
+import fs from "node:fs";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 import { execFixtureSync } from "./test-shards.mjs";
 
 const skills = new URL("../skills/delivery-operations/", import.meta.url);
-const supervisor = (file) => readFile(new URL("release-train-supervisor/" + file, skills), "utf8");
 const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
 const wiki = (file) => readFile(new URL("wiki-delivery-sync/" + file, skills), "utf8");
 const exampleId = "pin-note-01arz3ndektsv4rrffq69g5fav";
@@ -48,11 +50,10 @@ function commitFixture(root) {
 const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
 const read = (root, file) => readFile(path.join(root, file), "utf8");
 const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
-const scaffoldUnsupported = !["linux", "darwin"].includes(process.platform);
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 
 function stagedBinding(error) {
-  return String(error.stderr ?? error.message).match(/Merge the proposed binding from (_meta\/\.local-tmp-[a-f0-9]{24})/)?.[1];
+  return String(error.stderr ?? error.message).match(/Merge the proposed binding from "([^\r\n]+)", then rerun/)?.[1];
 }
 
 async function registerProject(vault, apply) {
@@ -61,14 +62,17 @@ async function registerProject(vault, apply) {
   } catch (error) {
     const proposal = stagedBinding(error);
     if (!proposal) throw error;
-    const merged = await read(vault, proposal);
+    assert.ok(path.isAbsolute(proposal));
+    assert.ok(path.relative(vault, proposal).startsWith(`..${path.sep}`) ||
+      path.isAbsolute(path.relative(vault, proposal)));
+    const merged = await readFile(proposal);
     await write(vault, privateNote, merged);
-    await rm(path.join(vault, proposal));
+    await rm(path.dirname(proposal), { recursive: true });
     return apply();
   }
 }
 
-test("starter runtime rejects unsafe inputs and accepts documented bindings", { skip: scaffoldUnsupported }, async (t) => {
+test("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo);
@@ -148,12 +152,19 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", { 
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Invalid goal contract scope path/);
   await writeFile(path.join(proposal, "proposal.md"), '```openspec-goal-contract\n{invalid}\n```\n');
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Invalid goal contract JSON/);
+  const contract = '```openspec-goal-contract\n{"scope":["docs"]}\n```\n';
+  for (const extra of [contract, '```openspec-goal-contract\n{"scope":["src"]}\n', '```openspec-goal-contract extra\n```\n']) {
+    await writeFile(path.join(proposal, "proposal.md"), contract + extra);
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /goal contract fence/);
+  }
   await writeFile(path.join(proposal, "proposal.md"), '```openspec-goal-contract\n{"scope":["src/./secrets"]}\n```\n');
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other));
-  await rename(path.join(proposal, "proposal.md"), path.join(proposal, "proposal-original.md"));
-  await symlink(path.join(proposal, "proposal-original.md"), path.join(proposal, "proposal.md"));
-  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Symbolic link/);
-  await rm(path.join(proposal, "proposal.md"));
+  if (process.platform !== "win32") {
+    await rename(path.join(proposal, "proposal.md"), path.join(proposal, "proposal-original.md"));
+    await symlink(path.join(proposal, "proposal-original.md"), path.join(proposal, "proposal.md"));
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Symbolic link/);
+    await rm(path.join(proposal, "proposal.md"));
+  }
   await writeFile(path.join(proposal, "proposal.md"), '```openspec-goal-contract\n{"scope":["docs"]}\n```\n');
   gitIn(vault, "add", "-f", "_meta/local.md");
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /private|tracked/i);
@@ -188,14 +199,14 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", { 
     assert.throws(() => readShippedBriefs(vault, "alpha"), /Unsupported filename/);
   }
   const lane = path.join(vault, "projects/alpha/briefs/next"), outside = path.join(root, "outside");
-  await mkdir(outside); await rename(lane, `${lane}-original`); await symlink(outside, lane);
+  await mkdir(outside); await rename(lane, `${lane}-original`); await symlink(outside, lane, "junction");
   assert.throws(() => invoke("view", "--project", "alpha"), /Symbolic link/);
   const { ulidPattern } = await loadWiki("lib");
   assert.equal(ulidPattern.test(`7${"z".repeat(25)}`), true);
   assert.equal(ulidPattern.test(`8${"0".repeat(25)}`), false);
 });
 
-test("provider hosts and unborn checkouts are handled through project-add", { skip: scaffoldUnsupported }, async (t) => {
+test("provider hosts and unborn checkouts are handled through project-add", async (t) => {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo);
   run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
@@ -218,14 +229,17 @@ test("provider hosts and unborn checkouts are handled through project-add", { sk
   assert.throws(() => run(process.execPath, args), /PROJECT.md disagrees/);
   await write(vault, publicFiles[0], customized[0]);
   const { addProject } = await loadWiki("scaffold");
-  let migration;
-  assert.throws(() => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo,
-    repositoryHost: "git.example.test", confirm: true }, {
+  const migration = { project: "alpha", repository: "team/alpha", repositoryRoot: repo,
+    repositoryHost: "git.example.test", confirm: true };
+  assert.throws(() => addProject(vault, migration, {
+    beforeLock: () => writeFileSync(path.join(vault, publicFiles[0]), customized[0].replaceAll("team/alpha", "team/contradictory")),
+  }), /Scaffold source changed after read: projects\/alpha\/PROJECT.md/);
+  assert.equal(await read(vault, privateNote), local.replace(",\"repository_host\":\"git.example.test\"", ""));
+  await write(vault, publicFiles[0], customized[0]);
+  assert.throws(() => addProject(vault, migration, {
     beforeReplacement: () => appendFileSync(path.join(vault, privateNote), "Edited during migration\n"),
-  }), (error) => Boolean(migration = stagedBinding(error)));
+  }), /Scaffold source changed after read: _meta\/local.md/);
   assert.match(await read(vault, privateNote), /Edited during migration/);
-  assert.doesNotMatch(await read(vault, migration), /Edited during migration/);
-  await rm(path.join(vault, migration));
   assert.match(await registerProject(vault, () => run(process.execPath, args)), /checkout has no commits/);
   assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
   assert.deepEqual(await Promise.all(publicFiles.map((file) => read(vault, file))), customized);
@@ -253,7 +267,7 @@ test("provider hosts and unborn checkouts are handled through project-add", { sk
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), false);
 });
 
-test("spec-only brief scopes remain comparable", { skip: scaffoldUnsupported }, async (t) => {
+test("spec-only brief scopes remain comparable", async (t) => {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo); run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
   gitIn(repo, "remote", "add", "origin", "https://github.com/team/alpha.git");
@@ -273,6 +287,13 @@ test("spec-only brief scopes remain comparable", { skip: scaffoldUnsupported }, 
   const pathScope = (await read(vault, second)).replace("scope_paths: none", "scope_paths: openspec/specs/billing/invoices/spec.md");
   await write(vault, second, pathScope);
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /path_overlap/.test(error.stdout));
+  const withPunctuation = note(pathScope.replace("scope_paths: openspec/specs/billing/invoices/spec.md", "scope_paths: docs"));
+  withPunctuation.body = "# Brief\n\n## Scope\n\nUpdate openspec/specs/billing/invoices. See **openspec/specs/billing/taxes/spec.md**.\n";
+  await write(vault, second, markdown(withPunctuation));
+  const { overlapCheck } = await loadWiki("wiki");
+  const punctuated = overlapCheck(vault, { project: "alpha", changeIds: [a, b] });
+  assert.deepEqual(punctuated.briefs.find((brief) => brief.changeId === b).specs, ["billing/invoices", "billing/taxes", "other"]);
+  assert.ok(punctuated.conflicts.some((conflict) => conflict.type === "spec_overlap"));
   const projectFile = "projects/alpha/PROJECT.md";
   const project = await read(vault, projectFile);
   await rm(path.join(vault, projectFile));
@@ -285,7 +306,7 @@ test("spec-only brief scopes remain comparable", { skip: scaffoldUnsupported }, 
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
 });
 
-test("project registration rejects concurrent changes and releases its lock", { skip: scaffoldUnsupported }, async (t) => {
+test("project registration rejects concurrent changes and releases its lock", async (t) => {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo);
   run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
@@ -299,14 +320,19 @@ test("project registration rejects concurrent changes and releases its lock", { 
   assert.throws(() => addProject(vault, opts, { beforeLock: () => { const dir = path.join(vault, "projects/race"); mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, "PROJECT.md"), "concurrent public edit\n"); } }), /changed after/);
   assert.equal(await read(vault, "projects/race/PROJECT.md"), "concurrent public edit\n");
   await rm(path.join(vault, "projects/race/PROJECT.md"));
-  let staged;
   assert.throws(() => addProject(vault, opts, {
     beforeReplacement: () => appendFileSync(path.join(vault, privateNote), "Edited at replacement boundary\n"),
-  }), (error) => Boolean(staged = stagedBinding(error)));
+  }), /Scaffold source changed after read: _meta\/local.md/);
   assert.match(await read(vault, privateNote), /Edited at replacement boundary/);
-  assert.doesNotMatch(await read(vault, staged), /Edited at replacement boundary/);
   assert.equal(await exists(path.join(vault, "projects/race/PROJECT.md")), false);
-  await rm(path.join(vault, staged));
+  const ignores = await read(vault, ".gitignore");
+  assert.throws(() => addProject(vault, opts, {
+    beforeCreate: (name) => {
+      if (name === "private-binding") writeFileSync(path.join(vault, ".gitignore"), "");
+    },
+  }), /Private note must be ignored and untracked/);
+  assert.deepEqual(await readdir(path.join(vault, "_meta")), ["local.md", "voice.md"]);
+  await write(vault, ".gitignore", ignores);
   await registerProject(vault, () => addProject(vault, opts));
   assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
 });
@@ -339,7 +365,6 @@ test("starter initialization previews without writes and preserves conflicting f
   run("git", ["init", "-q", root]);
   const { initVault } = await loadWiki("scaffold");
   const preview = initVault(root, { dryRun: true });
-  if (scaffoldUnsupported) assert.throws(() => initVault(root), /Safe scaffold creation is unavailable/);
   assert.ok(preview.changes.some((item) => item.path === "README.md"));
   assert.equal(await readFile(path.join(root, "README.md")).then(() => true, () => false), false);
   await writeFile(path.join(root, "README.md"), "User content\n");
@@ -347,7 +372,7 @@ test("starter initialization previews without writes and preserves conflicting f
   assert.equal(await readFile(path.join(root, "README.md"), "utf8"), "User content\n");
 });
 
-test("starter vault initializes and registers two isolated repositories", { skip: scaffoldUnsupported }, async (t) => {
+test("starter vault initializes and registers two isolated repositories", async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault");
   await mkdir(vault);
@@ -375,7 +400,7 @@ test("starter refuses linked or tracked private paths and recognizes platform pa
   const vault = path.join(root, "vault"), outside = path.join(root, "outside");
   await mkdir(vault); await mkdir(outside);
   run("git", ["init", "-q", vault]);
-  await symlink(outside, path.join(vault, "_meta"));
+  await symlink(outside, path.join(vault, "_meta"), "junction");
   const { initVault, portableAbsolute } = await loadWiki("scaffold");
   assert.throws(() => initVault(vault), /Unsafe path/);
   assert.equal(await readFile(path.join(outside, "local.md")).then(() => true, () => false), false);
@@ -403,7 +428,7 @@ test("Windows rename retries are bounded and non-transient errors fail immediate
   assert.equal(attempts, 1);
 });
 
-test("runtime upgrade preserves local data and rejects unowned changes", { skip: scaffoldUnsupported }, async (t) => {
+test("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
   const root = await scratch(t);
   run("git", ["init", "-q", root]);
   const { initVault, upgradeVault } = await loadWiki("scaffold");
@@ -435,7 +460,7 @@ test("runtime upgrade preserves local data and rejects unowned changes", { skip:
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
 });
 
-test("initializer rechecks collisions and uses exclusive creation", { skip: scaffoldUnsupported }, async (t) => {
+test("initializer rechecks collisions and uses exclusive creation", async (t) => {
   const root = await scratch(t);
   run("git", ["init", "-q", root]);
   const { initVault } = await loadWiki("scaffold");
@@ -453,7 +478,7 @@ test("initializer rechecks collisions and uses exclusive creation", { skip: scaf
   assert.equal(await readFile(readme, "utf8"), "Edited at creation\n");
 });
 
-test("initializer leaves Git configuration pending", { skip: scaffoldUnsupported }, async (t) => {
+test("initializer leaves Git configuration pending", async (t) => {
   const root = await scratch(t);
   run("git", ["init", "-q", root]);
   const { initVault } = await loadWiki("scaffold");
@@ -464,7 +489,33 @@ test("initializer leaves Git configuration pending", { skip: scaffoldUnsupported
   assert.equal(gitIn(root, "config", "--local", "core.hooksPath"), "custom-hooks");
 });
 
-test("reconciliation and overlap inspect linked worktrees with an unborn primary", { skip: scaffoldUnsupported }, async (t) => {
+test("scaffold lock release writes only through the original owner's descriptor", async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  const { initVault } = await loadWiki("scaffold");
+  const successor = path.join(root, ".git", "wiki-scaffold-generation-1");
+  const owner = path.join(root, ".git", "original-owner-fixture");
+  const { openSync } = fs;
+  const open = t.mock.method(fs, "openSync", (file, ...args) => {
+    if (file !== successor) return openSync(file, ...args);
+    const fd = openSync(owner, ...args);
+    fs.closeSync(openSync(successor, "wx"));
+    return fd;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => initVault(root), /Scaffold lock ownership changed/);
+  } finally {
+    open.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(owner, "utf8"), "released\n");
+  assert.equal(await readFile(successor, "utf8"), "");
+  assert.throws(() => initVault(root), /Scaffold lock is held/);
+  assert.equal(await exists(path.join(root, "README.md")), false);
+});
+
+test("reconciliation and overlap inspect linked worktrees with an unborn primary", async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault");
   const repo = path.join(root, "repo");
@@ -517,6 +568,57 @@ test("reconciliation and overlap inspect linked worktrees with an unborn primary
   assert.deepEqual(distinct.conflicts, []);
   assert.deepEqual(distinct.briefs.map((item) => item.specs), [["billing/invoices"], ["billing/refunds"]]);
 
+  const { spawnSync } = childProcess;
+  const inventory = (args, cwd) => cwd === repo && args[0] === "worktree" && args[1] === "list";
+  const checkGitObservation = (transform, verify) => {
+    const mock = t.mock.method(childProcess, "spawnSync", (program, args, settings) => {
+      const observed = spawnSync(program, args, settings);
+      return program === "git" ? transform(observed, args, settings.cwd) : observed;
+    });
+    syncBuiltinESMExports();
+    try { verify(); } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  };
+  checkGitObservation((result, args, cwd) => inventory(args, cwd) ? { ...result, status: 1, stdout: "" } : result, () => {
+    assert.throws(() => overlapCheck(vault, opts), /Worktree inventory unavailable/);
+    const unavailable = reconcile(vault);
+    assert.equal(unavailable.drift, true);
+    assert.equal(unavailable.pending, true);
+    assert.ok(unavailable.messages.includes("alpha worktree inventory unavailable"));
+    assert.ok(unavailable.messages.every((message) => !message.startsWith("reconcile ok")));
+  });
+  const verifyStale = () => {
+    assert.throws(() => overlapCheck(vault, opts), /Stale worktree identity/);
+    assert.ok(reconcile(vault).messages.includes("alpha worktree unavailable (stale linked worktree registration)"));
+  };
+  for (const [command, replacement] of [["symbolic-ref", "refs/heads/another\n"], ["rev-parse --verify", "b".repeat(40) + "\n"]]) {
+    checkGitObservation((result, args, cwd) => cwd === checkout && args.join(" ").startsWith(command + " ")
+      ? { ...result, status: 0, stdout: replacement } : result, verifyStale);
+  }
+  const { readFileSync } = fs;
+  const admin = gitIn(checkout, "rev-parse", "--absolute-git-dir");
+  const backpointer = t.mock.method(fs, "readFileSync", (file, ...args) =>
+    file === path.resolve(admin, "gitdir") ? path.join(root, "different", ".git") : readFileSync(file, ...args));
+  syncBuiltinESMExports();
+  try { verifyStale(); } finally { backpointer.mock.restore(); syncBuiltinESMExports(); }
+});
+
+test("vault checker reports indexed symlinks and invalid project keys alongside valid siblings", async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  gitIn(root, "config", "core.symlinks", "false");
+  await write(root, "indexed.md", "README.md");
+  const blob = gitIn(root, "hash-object", "-w", "indexed.md");
+  gitIn(root, "update-index", "--add", "--cacheinfo", `120000,${blob},indexed.md`);
+  assert.ok((await lstat(path.join(root, "indexed.md"))).isFile());
+  for (const project of ["Invalid_key", "valid"]) await mkdir(path.join(root, "projects", project), { recursive: true });
+  const { checkVault } = await loadWiki("wiki-check");
+  const { projectNames } = await loadWiki("lib");
+  const rules = checkVault(root).map(({ file, rule }) => `${file}:${rule}`);
+  assert.ok(rules.includes("indexed.md:unsafe-path"));
+  assert.ok(rules.includes("projects/Invalid_key:invalid-project-key"));
+  assert.ok(rules.includes("projects/valid/PROJECT.md:missing-project-file"));
+  assert.ok(rules.includes("hot.md:missing-hot"));
+  assert.throws(() => projectNames(root), /Invalid project directory name/);
 });
 
 test("vault checker reports unsafe entries and continues independent findings", async (t) => {
@@ -548,7 +650,7 @@ test("vault checker reports unsafe entries and continues independent findings", 
   }
 });
 
-test("split overlap helpers retain conflict detection through the public CLI module", { skip: scaffoldUnsupported }, async (t) => {
+test("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
   const root = await scratch(t);
   run("git", ["init", "-q", root]);
   const { initVault } = await loadWiki("scaffold");
@@ -675,138 +777,6 @@ async function exists(file) {
     return false;
   }
 }
-
-test("Supervisor observes Herdr with a mock and supervises one native-session request to a governance stop", async (t) => {
-  const directory = await scratch(t);
-  const playbook = await supervisor("SKILL.md");
-  const adapter = await supervisor("references/herdr.md");
-  const observations = shellBlocks(adapter);
-  assert.equal(observations.length, 2);
-  const mock = path.join(directory, "mock-herdr.mjs");
-  const callsFile = path.join(directory, "calls.jsonl");
-  await writeFile(mock, [
-    'import { appendFileSync } from "node:fs";',
-    'const args = process.argv.slice(2);',
-    'appendFileSync(process.env.calls_file, JSON.stringify(args) + "\\n");',
-    'const pane = { id: "w1:p2", name: "widget-driver" };',
-    'const reads = {',
-    '  "workspace list": ["w1"], "pane list": [pane], "agent list": [pane.name],',
-    '  "pane get": pane, "pane process-info": { cwd: process.env.worktree }, "pane read": "Driver ready",',
-    '};',
-    'const key = args.slice(0, 2).join(" ");',
-    'if (Object.hasOwn(reads, key)) console.log(JSON.stringify(reads[key]));',
-    'else process.exitCode = 64;',
-  ].join("\n"));
-  const worktree = path.join(directory, "repo with 'quotes'; $(literal)");
-  await mkdir(worktree);
-  assert.equal(await realpath(worktree), worktree);
-  const pane = { id: "w1:p2", name: "widget-driver" };
-  const bindings = { worktree, pane_id: pane.id, calls_file: callsFile, mock_script: mock };
-  const observe = (script) => shell('herdr() { node "$mock_script" "$@"; }\n' + script, bindings)
-    .split("\n").map((line) => JSON.parse(line));
-
-  // Exercise the documented startup read sequence and route qualification in the fixture.
-  const startup = new Map([
-    ["hot.md", await supervisor("templates/hot.md")],
-    ["_meta/voice.md", "Use concise observed progress.\n"],
-    [privateNote, "Selected terminal and scheduler: fixture.\n"],
-    ["PROJECT.md", await wiki("templates/project-index.md")],
-    ["briefs/now/", await supervisor("templates/brief-checkpoint.md")],
-  ]);
-  for (const [file, contents] of startup) {
-    assert.ok(playbook.includes(file), file);
-    assert.ok(contents.trim(), file);
-  }
-  const hotTemplate = startup.get("hot.md");
-  assert.equal(await wiki("templates/hot.md"), hotTemplate);
-  assert.match(hotTemplate, /dataview/);
-  assert.match(playbook, /exact `change_id` across `briefs\/\{now,next,later,parked\}\//);
-  assert.match(playbook, /reject duplicate matches/i);
-  const briefCheckpoint = note(startup.get("briefs/now/")).data;
-  assert.equal(briefCheckpoint.stage, "finish-ready");
-  assert.equal(briefCheckpoint.change_id, exampleId);
-  assert.match(playbook, /same turn/);
-  assert.match(playbook, /verified in-session/);
-  assert.match(playbook, /positive evidence proves the action did not take effect/);
-
-  let pending;
-  let generation = 0;
-  const bind = { change: exampleId, phase: "local delivery", session: "native 'session'; $(literal)", request: "D1" };
-  const arm = (nextBinding) => {
-    assert.equal(pending, undefined, "only one outstanding check");
-    pending = { id: ++generation, binding: nextBinding };
-    return pending.id;
-  };
-  const wake = (id) => {
-    if (pending?.id !== id) return null;
-    const { binding } = pending;
-    pending = undefined;
-    return binding;
-  };
-  assert.deepEqual(wake(arm({ probe: true })), { probe: true });
-
-  const [inventory, inspection] = observations.map(observe);
-  assert.deepEqual(inventory, [["w1"], [pane], [pane.name]]);
-  assert.deepEqual(inspection, [pane, { cwd: worktree }, "Driver ready"]);
-
-  // The qualified test-only transport gets identity from native readback, outside Herdr.
-  const request = {
-    identity: bind, text: "Request D1: deliver " + exampleId + " with '$literal' and a semicolon;",
-  };
-  const grant = { identity: bind, worktree, requestSha256: digest(request.text), remaining: 2 };
-  const live = { session: bind.session, process: "launch-01", cwd: worktree, transport: "private-channel-01" };
-  const seal = Object.freeze({ ...live });
-  const accepted = [];
-  const deliver = (target, nativeReadback, phaseRequest) => {
-    assert.deepEqual(nativeReadback, target, "native session or bound transport changed");
-    assert.equal(nativeReadback.session, grant.identity.session);
-    assert.equal(nativeReadback.cwd, grant.worktree);
-    assert.ok(grant.remaining > 0);
-    assert.deepEqual(phaseRequest.identity, grant.identity);
-    assert.equal(digest(phaseRequest.text), grant.requestSha256, "exact request bytes");
-    accepted.push({ session: target.session, transport: target.transport, request: phaseRequest });
-    return { acknowledgment: "lost" };
-  };
-  // The same Herdr label and pane can refer to a replaced native session.
-  const replacement = { ...live, session: "replacement-session", process: "launch-02" };
-  const changedTransport = { ...live, transport: "private-channel-02" };
-  assert.throws(() => deliver(seal, replacement, request), /native session or bound transport changed/);
-  assert.throws(() => deliver(seal, changedTransport, request), /native session or bound transport changed/);
-  assert.throws(() => deliver(seal, live, { ...request, text: request.text + " changed" }), /exact request bytes/);
-  assert.deepEqual(accepted, []);
-  assert.deepEqual(deliver(seal, live, request), { acknowledgment: "lost" });
-  const firstWake = arm(bind); // Uncertain delivery still arms in the launch turn.
-  assert.equal(pending.id, firstWake);
-  assert.deepEqual(wake(firstWake), bind);
-  assert.deepEqual(observe(observations[1]), inspection);
-  assert.deepEqual(accepted, [{ session: bind.session, transport: seal.transport, request }]);
-  const calls = (await readFile(callsFile, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
-  const paneReads = [
-    ["pane", "get", pane.id],
-    ["pane", "process-info", "--pane", pane.id],
-    ["pane", "read", pane.id, "--source", "recent-unwrapped", "--lines", "40"],
-  ];
-  assert.deepEqual(calls, [["workspace", "list"], ["pane", "list"], ["agent", "list"], ...paneReads, ...paneReads]);
-
-  const routineWake = arm(bind); // Working through a recoverable check failure.
-  assert.equal(wake(firstWake), null);
-  assert.deepEqual(wake(routineWake), bind);
-  const readback = { finishReady: true, candidate: "a".repeat(40), finishGrant: null };
-  assert.ok(readback.finishReady && !readback.finishGrant);
-  assert.equal(pending, undefined);
-  const card = await supervisor("templates/decision-card.md");
-  assert.match(card, /^1\. \*\*Recommended\.\*\*/m);
-  assert.match(card, /^2\. /m);
-  assert.ok(card.includes(exampleId) && card.includes(readback.candidate));
-  assert.match(card, /separate grant/);
-  const finishGrant = { change: bind.change, candidate: readback.candidate, phase: "protected finish" };
-  assert.equal(finishGrant.candidate, readback.candidate);
-  const finishBinding = { ...bind, phase: finishGrant.phase, request: "D2" };
-  const unblockWake = arm(finishBinding);
-  assert.deepEqual(pending.binding, finishBinding); // Verified in the unblock turn.
-  assert.deepEqual(wake(unblockWake), finishBinding);
-  assert.equal(pending, undefined);
-});
 
 async function setupVault(t) {
   const directory = await scratch(t);

@@ -195,8 +195,16 @@ export function git(cwd, args, { allowFailure = false } = {}) {
 }
 
 export function scannedFiles(root) {
-  const result = git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
-  return result.stdout.split("\0").filter(Boolean).sort();
+  const index = git(root, ["ls-files", "-z", "--stage"]).stdout.split("\0").filter(Boolean);
+  const others = git(root, ["ls-files", "-z", "--others", "--exclude-standard"]).stdout.split("\0").filter(Boolean);
+  const files = new Set(others);
+  const indexedSymlinks = new Set();
+  for (const entry of index) {
+    const file = entry.slice(entry.indexOf("\t") + 1);
+    files.add(file);
+    if (entry.startsWith("120000 ")) indexedSymlinks.add(file);
+  }
+  return { files: [...files].sort(), indexedSymlinks };
 }
 
 export function parseFrontmatter(text) {
@@ -259,14 +267,16 @@ export function monthUtc(date = todayUtc()) {
   return date.slice(0, 7);
 }
 
-export function projectNames(root) {
+export function projectNames(root, onInvalid = (name) => { throw new Error(`Invalid project directory name: ${name}`); }) {
   const base = safeVaultPath(root, "projects");
   try {
     return readdirSync(base, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-      .map((entry) => {
-        if (!slugPattern.test(entry.name)) throw new Error(`Invalid project directory name: ${entry.name}`);
-        return entry.name;
+      .map((entry) => entry.name)
+      .filter((name) => {
+        if (slugPattern.test(name)) return true;
+        onInvalid(name);
+        return false;
       })
       .sort();
   } catch (error) {
