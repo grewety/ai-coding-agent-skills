@@ -44,6 +44,110 @@ const read = (root, file) => readFile(path.join(root, file), "utf8");
 const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 
+test("portable wiki frontmatter rejects duplicate identity keys", async () => {
+  const { parseFrontmatter } = await import(new URL("wiki-delivery-sync/scripts/lib.mjs", skills));
+  assert.throws(() => parseFrontmatter("---\nproject: one\nproject: two\n---\n"), /Duplicate frontmatter key/);
+  assert.equal(parseFrontmatter("---\nproject: one\n---\n").data.project, "one");
+});
+
+test("portable wiki checker detects Windows AppData paths in public notes", async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  await writeFile(path.join(root, "README.md"), "# Example\n\nAppData/Roaming/private-note\n");
+  const { checkVault } = await import(new URL("wiki-delivery-sync/scripts/wiki-check.mjs", skills));
+  assert.ok(checkVault(root).some((finding) => finding.rule === "appdata-path"));
+});
+
+test("starter initialization previews without writes and preserves conflicting files", async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const preview = initVault(root, { dryRun: true });
+  assert.ok(preview.changes.some((item) => item.path === "README.md"));
+  assert.equal(await readFile(path.join(root, "README.md")).then(() => true, () => false), false);
+  await writeFile(path.join(root, "README.md"), "User content\n");
+  assert.throws(() => initVault(root, { confirm: true }), /reconciliation/);
+  assert.equal(await readFile(path.join(root, "README.md"), "utf8"), "User content\n");
+});
+
+test("starter vault initializes and registers two isolated repositories", async (t) => {
+  const root = await scratch(t);
+  const vault = path.join(root, "vault");
+  await mkdir(vault);
+  run("git", ["init", "-q", vault]);
+  const { initVault, addProject, readBindings } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  initVault(vault);
+  for (const project of ["alpha", "beta"]) {
+    const repo = path.join(root, project);
+    await mkdir(repo);
+    run("git", ["init", "-q", repo]);
+    run("git", ["-C", repo, "remote", "add", "origin", `https://example.com/team/${project}.git`]);
+    const options = { project, repository: `team/${project}`, repositoryRoot: repo };
+    const preview = addProject(vault, { ...options, dryRun: true });
+    assert.ok(preview.changes.length);
+    addProject(vault, { ...options, confirm: true });
+    assert.deepEqual(addProject(vault, options).changes, []);
+  }
+  assert.deepEqual(readBindings(await read(vault, "_meta/local.md")).map((entry) => entry.project_key), ["alpha", "beta"]);
+  const { checkVault } = await import(new URL("wiki-delivery-sync/scripts/wiki-check.mjs", skills));
+  assert.deepEqual(checkVault(vault), []);
+});
+
+test("starter refuses linked or tracked private paths and recognizes platform paths", async (t) => {
+  const root = await scratch(t);
+  const vault = path.join(root, "vault"), outside = path.join(root, "outside");
+  await mkdir(vault); await mkdir(outside);
+  run("git", ["init", "-q", vault]);
+  await symlink(outside, path.join(vault, "_meta"));
+  const { initVault, portableAbsolute } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  assert.throws(() => initVault(vault), /Unsafe path/);
+  assert.equal(await readFile(path.join(outside, "local.md")).then(() => true, () => false), false);
+  const trackedVault = path.join(root, "tracked-vault");
+  await mkdir(path.join(trackedVault, "_meta"), { recursive: true });
+  run("git", ["init", "-q", trackedVault]);
+  await writeFile(path.join(trackedVault, "_meta/local.md"), "keep\n");
+  run("git", ["-C", trackedVault, "add", "--", "_meta/local.md"]);
+  assert.throws(() => initVault(trackedVault), /untracked/);
+  assert.equal(await readFile(path.join(trackedVault, "_meta/local.md"), "utf8"), "keep\n");
+  assert.equal(portableAbsolute("C:\\work\\project"), true);
+  assert.equal(portableAbsolute("\\\\server\\share\\project"), true);
+  assert.equal(portableAbsolute("relative/project"), false);
+});
+
+test("Windows rename retries are bounded and non-transient errors fail immediately", async () => {
+  const { renameWithRetry } = await import(new URL("wiki-delivery-sync/scripts/lib.mjs", skills));
+  let attempts = 0;
+  renameWithRetry("from", "to", { platform: "win32", maxRetries: 2, sleepImpl: () => {},
+    renameImpl: () => { if (++attempts < 3) throw Object.assign(new Error("busy"), { code: "EBUSY" }); } });
+  assert.equal(attempts, 3);
+  attempts = 0;
+  assert.throws(() => renameWithRetry("from", "to", { platform: "win32", sleepImpl: () => {}, unlinkImpl: () => {},
+    renameImpl: () => { attempts += 1; throw Object.assign(new Error("denied"), { code: "EINVAL" }); } }), /denied/);
+  assert.equal(attempts, 1);
+});
+
+test("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  const { initVault, upgradeVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  initVault(root);
+  const runtime = path.join(root, "scripts/lib.mjs");
+  const manifestFile = path.join(root, "scripts/runtime-manifest.json");
+  const previous = Buffer.from("// previous runtime\n");
+  const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
+  manifest["scripts/lib.mjs"] = digest(previous);
+  await writeFile(runtime, previous);
+  await writeFile(manifestFile, JSON.stringify(manifest));
+  const preview = upgradeVault(root, { dryRun: true });
+  assert.ok(preview.changes.some((item) => item.path === "scripts/lib.mjs"));
+  assert.throws(() => upgradeVault(root), /Confirm/);
+  const privateBefore = await read(root, "_meta/local.md");
+  upgradeVault(root, { confirm: true });
+  assert.equal(await read(root, "_meta/local.md"), privateBefore);
+  await writeFile(runtime, "// user change\n");
+  assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
+});
+
 test("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
   const root = await scratch(t);
   const dir = path.join(root, exampleId);

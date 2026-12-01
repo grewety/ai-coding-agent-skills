@@ -169,7 +169,16 @@ export async function buildDistribution({ root = scriptRoot, output }) {
     }
     return archive(plugin.name, `${plugin.name}.plugin.zip`, files);
   });
-  const catalog = { plugins, skills };
+  const scaffold = path.join(canonicalRoot, "skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs");
+  const starters = [];
+  if (await info(scaffold)) {
+    await rejectSymlink(scaffold);
+    const { starterFiles } = await import(pathToFileURL(scaffold).href);
+    const files = starterFiles();
+    files[".githooks/pre-commit"] = [files[".githooks/pre-commit"], { os: 3, attrs: 0o100755 << 16 }];
+    starters.push(archive("delivery-wiki-starter", "delivery-wiki-starter.zip", files));
+  }
+  const catalog = { plugins, skills, starters };
   const result = await buildWellKnownSkills({ root: canonicalRoot, output: destination });
   const downloads = path.join(destination, "downloads");
   await rm(downloads, { recursive: true, force: true });
@@ -190,6 +199,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
 <p><a href="https://github.com/grewety/ai-coding-agent-skills#install-with-claude-desktop">Installation instructions and execution requirements</a></p>
 <h2>Plugin bundles</h2><p>Upload through Customize → Plugins → Add → Upload plugin. Choose openspec-development for OpenSpec changes. Select orchestration or delivery operations separately when you adopt those workflows. Install OpenSpec and qualify the actual execution host separately.</p><ul>${list(plugins)}</ul>
 <h2>Individual skills</h2><p>Upload one ZIP through Customize → Skills → + → Create skill → Upload a skill. Do not unzip it. Related workflows may require other skills.</p><ul>${list(skills)}</ul>
+<h2>Starter vault</h2><p>Extract this vault into a scratch directory and follow its setup guide.</p><ul>${list(starters)}</ul>
 <p><a href="index.json">Download inventory and SHA-256 checksums</a> · <a href="../index.html">Home</a></p>
 </body></html>\n`);
   const landing = await readFile(path.join(destination, "index.html"), "utf8");

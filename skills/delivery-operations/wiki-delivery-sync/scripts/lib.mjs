@@ -1,0 +1,279 @@
+import { createHash, randomBytes } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+export const ulidPattern = /^[0-9a-hjkmnp-tv-z]{26}$/;
+export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+export const yearMonthPattern = /^\d{4}-\d{2}$/;
+export const lanes = ["now", "next", "later", "parked"];
+export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
+export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "doctor"];
+
+export function sha256Hex(content) {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
+
+export function vaultRoot() {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+}
+
+export function resumeLine(project) {
+  return `Act as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.`;
+}
+
+// Crockford ULID, same widths as change-name.mjs: 48-bit time, 80-bit entropy.
+export function generateChangeId(slug, timestamp = Date.now(), entropy = randomBytes(10)) {
+  if (!slugPattern.test(slug) || slug.length > 173 || slug === "archive" || slug === "shipped" || lanes.includes(slug)) {
+    throw new Error("Expected a lowercase kebab-case slug of 1-173 characters");
+  }
+  if (!Number.isSafeInteger(timestamp) || timestamp < 0 || timestamp > 0xffffffffffff) {
+    throw new Error("Invalid ULID timestamp");
+  }
+  if (!(entropy instanceof Uint8Array) || entropy.length !== 10) {
+    throw new Error("ULID entropy must contain 10 bytes");
+  }
+  let randomness = 0n;
+  for (const byte of entropy) randomness = (randomness << 8n) | BigInt(byte);
+  return `${slug}-${encode(BigInt(timestamp), 10)}${encode(randomness, 16)}`;
+}
+
+function encode(value, length) {
+  let result = "";
+  for (let i = 0; i < length; i += 1) {
+    result = alphabet[Number(value & 31n)] + result;
+    value >>= 5n;
+  }
+  return result;
+}
+
+export function readText(file) {
+  return readFileSync(file, "utf8");
+}
+
+const WIN_RENAME_ERROR_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+export function sleepSync(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function renameWithRetry(
+  from,
+  to,
+  {
+    platform = process.platform,
+    renameImpl = renameSync,
+    unlinkImpl = unlinkSync,
+    sleepImpl = sleepSync,
+    maxRetries = 5,
+    baseDelayMs = 15,
+  } = {},
+) {
+  let attempt = 0;
+  while (true) {
+    try {
+      renameImpl(from, to);
+      return;
+    } catch (error) {
+      const transientWinLock = platform === "win32" && WIN_RENAME_ERROR_CODES.has(error?.code);
+      if (!transientWinLock || attempt >= maxRetries) {
+        try {
+          unlinkImpl(from);
+        } catch {
+          // Ignore cleanup errors when temporary file was already moved/removed.
+        }
+        throw error;
+      }
+      attempt += 1;
+      sleepImpl(baseDelayMs * attempt);
+    }
+  }
+}
+
+export function atomicWrite(file, content, options) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(12).toString("hex")}.tmp`);
+  writeFileSync(tmp, content.endsWith("\n") ? content : `${content}\n`, { flag: "wx" });
+  renameWithRetry(tmp, file, options);
+}
+
+export function safeVaultPath(root, relative) {
+  const canonicalRoot = path.resolve(root);
+  if (realpathSync(canonicalRoot) !== canonicalRoot || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");
+  let current = canonicalRoot;
+  for (const part of relative.split(/[\\/]/)) {
+    current = path.join(current, part);
+    try { if (lstatSync(current).isSymbolicLink()) throw new Error("Symbolic link in vault path"); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  return current;
+}
+
+export function moveFile(root, from, to) {
+  safeVaultPath(root, path.relative(root, from));
+  safeVaultPath(root, path.relative(root, to));
+  if (path.resolve(from) === path.resolve(to)) return;
+  if (existsSync(to)) throw new Error(`Destination already exists: ${path.relative(root, to)}`);
+  mkdirSync(path.dirname(to), { recursive: true });
+  const relFrom = path.relative(root, from);
+  const relTo = path.relative(root, to);
+  const tracked = git(root, ["ls-files", "--error-unmatch", "--", relFrom], { allowFailure: true });
+  if (tracked.status === 0) {
+    git(root, ["mv", "--", relFrom, relTo]);
+    return;
+  }
+  renameSync(from, to);
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+export function withLock(root, fn) {
+  const lock = path.join(root, ".wiki.lock");
+  let fd;
+  try {
+    fd = openSync(lock, "wx");
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    if (lstatSync(lock).isSymbolicLink()) throw new Error("Unsafe wiki lock");
+    const pid = Number(readText(lock));
+    if (!Number.isInteger(pid) || pid <= 0 || pidAlive(pid)) {
+      throw new Error("Another wiki mutation holds .wiki.lock");
+    }
+    unlinkSync(lock);
+    fd = openSync(lock, "wx");
+  }
+  try {
+    writeFileSync(fd, String(process.pid));
+    return fn();
+  } finally {
+    closeSync(fd);
+    try {
+      unlinkSync(lock);
+    } catch {
+      // The lock is already gone if the process was interrupted after rename.
+    }
+  }
+}
+
+export function git(cwd, args, { allowFailure = false } = {}) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (result.error) throw result.error;
+  if (result.status !== 0 && !allowFailure) {
+    throw new Error((result.stderr || result.stdout || `git ${args.join(" ")} failed`).trim());
+  }
+  return result;
+}
+
+export function scannedFiles(root) {
+  const result = git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+  return result.stdout.split("\0").filter(Boolean).sort();
+}
+
+export function parseFrontmatter(text) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) return { data: {}, body: normalized };
+  const end = normalized.indexOf("\n---\n", 4);
+  if (end < 0) throw new Error("Unclosed frontmatter");
+  const data = {};
+  for (const line of normalized.slice(4, end).split("\n")) {
+    if (!line.trim()) continue;
+    const match = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+    if (!match) throw new Error(`Malformed frontmatter line: ${line}`);
+    if (Object.hasOwn(data, match[1])) throw new Error(`Duplicate frontmatter key: ${match[1]}`);
+    let value = match[2].trim();
+    if (value === "null" || value === "~" || value === "") value = null;
+    else if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    data[match[1]] = value;
+  }
+  return { data, body: normalized.slice(end + 5) };
+}
+
+export function projectPlaybook(text) {
+  const { data, body } = parseFrontmatter(text);
+  const companions = String(data.parallel_companions ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const section = body.match(/^##\s+Parallelism & Conflict Playbook\s*#*\s*$([\s\S]*?)(?=^#{1,2}\s|$(?![\s\S]))/m);
+  const missing = companions.filter((p) => {
+    const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return !section || !new RegExp(`(?<![A-Za-z0-9._/-])${escaped}(?![A-Za-z0-9._/-])`).test(section[1]);
+  });
+  return { data, companions, missing, hasSection: Boolean(section) };
+}
+
+export function formatYamlScalar(value) {
+  if (value == null) return "null";
+  const text = String(value);
+  if (/[:#[\]{}&*!|>'"%@`,]/.test(text) || /^\s|\s$/.test(text)) {
+    return JSON.stringify(text);
+  }
+  return text;
+}
+
+export function upsertField(text, key, value) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  const rendered = formatYamlScalar(value);
+  const pattern = new RegExp(`^(${key}:\\s*).*$`, "m");
+  if (pattern.test(normalized)) return normalized.replace(pattern, `$1${rendered}`);
+  return normalized.replace(/\n---\n/, `\n${key}: ${rendered}\n---\n`);
+}
+
+export function todayUtc() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function monthUtc(date = todayUtc()) {
+  return date.slice(0, 7);
+}
+
+export function projectNames(root) {
+  const base = path.join(root, "projects");
+  try {
+    return readdirSync(base, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+export function markdownOutsideCode(text) {
+  const lines = text.split("\n");
+  let fenced = false;
+  return lines.map((line) => {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      return "";
+    }
+    if (fenced) return "";
+    return line.replace(/`[^`]*`/g, "");
+  });
+}

@@ -18,6 +18,8 @@ Portable engineering workflows for AI coding agents that use OpenSpec. This repo
 | [Delivery operations](docs/delivery-operations.md) | Optional release-train dispatch, one-shot monitoring, and Markdown wiki coordination. |
 | [OpenSpec metadata](docs/openspec-metadata.md) | Native identity, issue links, validation and vault views. |
 
+For a portable wiki starter and progressive setup prompts, see [Getting started](docs/getting-started.md).
+
 ## SDLC
 
 The process is [OpenSpec plus these companion skills](docs/openspec-workflow.md).
@@ -105,7 +107,7 @@ Companion installation: [Claude Desktop (no terminal)](#install-with-claude-desk
 | [capability-wireframes](skills/software-development/capability-wireframes/SKILL.md) | Stable HTML/PNG visual handoff for a human-facing surface. |
 | [autonomous-implementation-review](skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md) | Bounded implementation and independent review loop. |
 | [release-train-supervisor](skills/delivery-operations/release-train-supervisor/SKILL.md) | Verified Driver dispatch, bounded monitoring and private atomic handovers. |
-| [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Dataview vault templates, stable Change Brief identity and verified release history. |
+| [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Portable vault runtime, Dataview lanes, stable Change Brief identity and verified release history. |
 | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Opt-in executable Gherkin extraction and delta-aware composition. |
 | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Opt-in vertical test-driven development and model counterexample replay. |
 
@@ -809,7 +811,7 @@ See the [Claude release checks](docs/claude-installation.md#maintainer-verificat
 Current source versions are delivery 1.14.10 and its affected
 `openspec-development` plugin 1.14.10; `openspec-next` is 0.9.0 and
 `autonomous-orchestration` is 1.19.9 (core skill 0.29.9). The `delivery-operations`
-bundle and Supervisor are 1.1.0, as is wiki sync. Complete well-known output,
+bundle and wiki sync are 1.2.0; Supervisor is 1.1.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Include `scripts/delegated-delivery.mjs`
