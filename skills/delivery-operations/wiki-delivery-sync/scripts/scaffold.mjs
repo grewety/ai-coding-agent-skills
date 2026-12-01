@@ -114,6 +114,7 @@ function execute(root, files, options = {}) {
   const fd = openSync(lock, "wx", 0o600);
   let completed = false;
   try {
+    if (options.expectedLocalSha256 && (!nodeInfo(safeTarget(root, "_meta/local.md"))?.isFile() || hash(readFileSync(safeTarget(root, "_meta/local.md"))) !== options.expectedLocalSha256)) throw new Error("Private bindings changed after read");
     if (JSON.stringify(inspect(root, files)) !== JSON.stringify(changes)) throw new Error("Vault changed after preview");
     for (const item of changes) {
       if (item.path === "_meta/local.md") privateSafe(root);
@@ -245,11 +246,11 @@ export function addProject(root, { project, repository, repositoryRoot, ...optio
   const files = {
     [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
     [`${base}/TRAIN.md`]: text(`# ${project} release train\n\n[Project](PROJECT.md)\n\nAct as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/now\"\n\`\`\`\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/shipped\"\n\`\`\``),
-    "_meta/local.md": existing ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
+    "_meta/local.md": existing ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
   };
   for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
   const collisions = inspect(root, files).filter((entry) => entry.action === "replace" && entry.path !== "_meta/local.md");
   if (collisions.length) throw new Error("Existing project files require reconciliation");
-  const result = execute(root, files, options);
+  const result = execute(root, files, { ...options, expectedLocalSha256: hash(Buffer.from(localContents)) });
   return { ...result, targetRepository: "preview only; no repository files changed" };
 }

@@ -550,6 +550,7 @@ export function readLaneBriefs(root, project, lane) {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
     .map((entry) => {
+      if (path.sep === "/" && entry.name.includes("\\")) throw new Error("Unsupported filename in brief lane");
       const file = safeVaultPath(root, path.relative(root, path.join(dir, entry.name)));
       return { file, data: parseFrontmatter(readText(file)).data };
     })
@@ -562,9 +563,11 @@ export function readShippedBriefs(root, project) {
   const items = [];
   for (const month of readdirSync(base, { withFileTypes: true })) {
     if (!month.isDirectory()) continue;
+    if (path.sep === "/" && month.name.includes("\\")) throw new Error("Unsupported filename in shipped lane");
     const dir = safeVaultPath(root, path.relative(root, path.join(base, month.name)));
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      if (path.sep === "/" && entry.name.includes("\\")) throw new Error("Unsupported filename in shipped lane");
       const file = safeVaultPath(root, path.relative(root, path.join(dir, entry.name)));
       items.push({ file, data: parseFrontmatter(readText(file)).data });
     }
@@ -627,8 +630,8 @@ export function doctor(root, options = {}) {
       checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });
     }
     for (const project of repoProjects) {
-      const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null);
       const repo = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data.repo;
+      const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
       if (!repoRoot || !verifyBoundRepository(repoRoot, repo)) {
         checks.push({
           name: `local:${project}:repo`,
@@ -748,7 +751,7 @@ export function reconcile(root, options = {}) {
 function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   const totalProjects = allRepoProjects.length;
   const repo = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data.repo;
-  const repoRoot = findLocalBinding(local, "Target Repository", project, totalProjects === 1 ? "$REPO_ROOT" : null);
+  const repoRoot = findLocalBinding(local, "Target Repository", project, totalProjects === 1 ? "$REPO_ROOT" : null, repo);
   const explicitWorktrees = findLocalWorktreeBindings(local, project, totalProjects === 1, allRepoProjects);
   const active = readLaneBriefs(root, project, "now");
   const messages = [];
@@ -997,10 +1000,11 @@ function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRep
   return bindings;
 }
 
-export function findLocalBinding(local, label, project, fallbackMarker) {
+export function findLocalBinding(local, label, project, fallbackMarker, expectedRepository) {
   if (local.replace(/\r\n/g, "\n").match(/^---\nprojects:(?: |\n)/)) {
     if (label !== "Target Repository") return null;
-    return readBindings(local).find((entry) => entry.project_key === project)?.repository_root ?? null;
+    const binding = readBindings(local).find((entry) => entry.project_key === project);
+    return binding && expectedRepository && binding.repository === expectedRepository ? binding.repository_root : null;
   }
   const lines = local.replace(/\r\n/g, "\n").split("\n").filter((line) => line.includes(label));
   const projectLine = lines.find((line) => line.includes(`\`${project}\``));

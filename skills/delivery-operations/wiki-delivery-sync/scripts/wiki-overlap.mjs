@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { git, lanes, parseFrontmatter, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
 import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
@@ -79,7 +79,7 @@ export function overlapCheck(root, options = {}) {
   const profileFile = projectFile(root, project, "PROJECT.md");
   const profile = existsSync(profileFile) ? projectPlaybook(readText(profileFile)) : { companions: [], missing: [] };
   if (profile.missing.length) throw new Error(`[project-playbook] Missing playbook entries for: ${profile.missing.join(", ")}`);
-  const companions = new Set(profile.companions);
+  const companions = new Set(profile.companions.map((item) => { const norm = normalizeScopePath(item); if (!norm) throw new Error("Invalid companion scope path"); return norm; }));
   const sharedCompanions = new Set();
   const shippedIds = new Set(readShippedBriefs(root, project).map((item) => item.data.change_id).filter(Boolean));
   const activeLaneById = new Map();
@@ -237,6 +237,7 @@ function loadProjectRepoContext(root, project) {
     repoRoot = root;
   }
 
+  if (projData.repo && !repoRoot) throw new Error("Repository identity could not be verified for overlap-check");
   if (!repoRoot || !existsSync(repoRoot) || git(repoRoot, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
     return { project, hasExternalRepo: Boolean(projData.repo), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
@@ -328,28 +329,33 @@ function readOpenSpecChangeScope(changeId, repoContext) {
   rootsToCheck.push(repoContext.repoRoot);
 
   for (const candidateRoot of rootsToCheck) {
-    const changeDir = path.join(candidateRoot, "openspec", "changes", changeId);
+    const changeDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}`);
     if (!existsSync(changeDir)) continue;
+    if (!lstatSync(changeDir).isDirectory()) throw new Error("Invalid change directory");
     const paths = [];
     const specs = [];
-    const proposalFile = path.join(changeDir, "proposal.md");
+    const proposalFile = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/proposal.md`);
     if (existsSync(proposalFile)) {
+      if (!lstatSync(proposalFile).isFile()) throw new Error("Invalid proposal file");
       const proposalText = readText(proposalFile);
       const contractMatch = proposalText.match(/```openspec-goal-contract\s*\n([\s\S]*?)\n```/);
+      if (!contractMatch && proposalText.includes("```openspec-goal-contract")) throw new Error("Invalid goal contract fence");
       if (contractMatch) {
         let parsed;
-        try { parsed = JSON.parse(contractMatch[1]); } catch { /* malformed draft JSON */ }
-        if (Array.isArray(parsed?.scope)) {
-          for (const item of parsed.scope) {
-            const norm = normalizeScopePath(item);
-            if (norm) paths.push(norm);
-          }
+        try { parsed = JSON.parse(contractMatch[1]); } catch { throw new Error("Invalid goal contract JSON"); }
+        if (!Array.isArray(parsed?.scope)) throw new Error("Invalid goal contract scope");
+        for (const item of parsed.scope) {
+          const norm = normalizeScopePath(item);
+          if (!norm) throw new Error("Invalid goal contract scope path");
+          paths.push(norm);
         }
       }
     }
-    const specsDir = path.join(changeDir, "specs");
+    const specsDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/specs`);
     if (existsSync(specsDir)) {
+      if (!lstatSync(specsDir).isDirectory()) throw new Error("Invalid specs directory");
       for (const entry of readdirSync(specsDir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) throw new Error("Symbolic link in specs directory");
         if (entry.isDirectory() && !entry.name.startsWith(".")) specs.push(entry.name);
       }
     }
@@ -461,7 +467,7 @@ function normalizeScopePath(raw) {
   if (trimmed.split("/").includes("..")) throw new Error("Unsafe scope path");
   if (/[\s<>"{}*?:=|]/.test(trimmed)) return null;
   if (/^(?:[-$~%/]|[A-Za-z]:)/.test(trimmed)) return null;
-  const stripped = trimmed.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+  const stripped = trimmed.split("/").filter((part) => part && part !== ".").join("/") || (trimmed === "." ? "." : "");
   if (!stripped || stripped === ".") {
     return stripped === "." ? "." : null;
   }
