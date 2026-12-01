@@ -126,7 +126,7 @@ export function safeVaultPath(root, relative) {
   let current = canonicalRoot;
   for (const part of relative.split(/[\\/]/)) {
     current = path.join(current, part);
-    try { if (lstatSync(current).isSymbolicLink()) throw new Error("Symbolic link in vault path"); }
+    try { if (lstatSync(current).isSymbolicLink()) throw Object.assign(new Error("Symbolic link in vault path"), { code: "WIKI_SYMLINK" }); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
   }
   return current;
@@ -185,8 +185,8 @@ export function withLock(root, fn) {
   }
 }
 
-export function git(cwd, args, { allowFailure = false } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+export function git(cwd, args, { allowFailure = false, maxBuffer = 1024 * 1024 } = {}) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer });
   if (result.error) throw result.error;
   if (result.status !== 0 && !allowFailure) {
     throw new Error((result.stderr || result.stdout || `git ${args.join(" ")} failed`).trim());
@@ -195,8 +195,18 @@ export function git(cwd, args, { allowFailure = false } = {}) {
 }
 
 export function scannedFiles(root) {
-  const result = git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
-  return result.stdout.split("\0").filter(Boolean).sort();
+  // Staged metadata adds up to 74 bytes to each filename record, including
+  // SHA-256 object IDs. Preserve the old filename inventory's 1 MiB capacity.
+  const index = git(root, ["ls-files", "-z", "--stage"], { maxBuffer: 64 * 1024 * 1024 }).stdout.split("\0").filter(Boolean);
+  const others = git(root, ["ls-files", "-z", "--others", "--exclude-standard"]).stdout.split("\0").filter(Boolean);
+  const files = new Set(others);
+  const indexedSymlinks = new Set();
+  for (const entry of index) {
+    const file = entry.slice(entry.indexOf("\t") + 1);
+    files.add(file);
+    if (entry.startsWith("120000 ")) indexedSymlinks.add(file);
+  }
+  return { files: [...files].sort(), indexedSymlinks };
 }
 
 export function parseFrontmatter(text) {
@@ -259,12 +269,17 @@ export function monthUtc(date = todayUtc()) {
   return date.slice(0, 7);
 }
 
-export function projectNames(root) {
+export function projectNames(root, onInvalid = (name) => { throw new Error(`Invalid project directory name: ${name}`); }) {
   const base = safeVaultPath(root, "projects");
   try {
     return readdirSync(base, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
       .map((entry) => entry.name)
+      .filter((name) => {
+        if (slugPattern.test(name)) return true;
+        onInvalid(name);
+        return false;
+      })
       .sort();
   } catch (error) {
     if (error.code === "ENOENT") return [];

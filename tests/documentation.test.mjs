@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+
+import { createHash } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+import { parse } from "yaml";
+import { execFixtureSync } from "./test-shards.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
@@ -168,8 +174,19 @@ test("normal installer loop documents all generic software-development skills", 
 test("delivery operations docs retain standalone choices, authority and runtime checks", async () => {
   const root = new URL("../", import.meta.url);
   const paths = ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md", "docs/delivery-operations.md"];
+  const marketplace = JSON.parse(await readFile(new URL(".claude-plugin/marketplace.json", root), "utf8"));
+  const bundleVersion = marketplace.plugins.find(({ name }) => name === "delivery-operations").version;
+  const wikiSkill = await readFile(new URL("skills/delivery-operations/wiki-delivery-sync/SKILL.md", root), "utf8");
+  const wikiVersion = wikiSkill.match(/^version: ([\d.]+)$/m)[1];
+  const versionPattern = (version) => version.replaceAll(".", "\\.");
   for (const file of paths) {
     const source = await readFile(new URL(file, root), "utf8");
+    if (file !== "docs/openspec-installation.md") {
+      const bundleEntry = file === "docs/delivery-operations.md" ? "bundle is" :
+        "(?:`delivery-operations`\\s+(?:bundle\\s+)?is|delivery-operations`\\s+bundle is)";
+      assert.match(source, new RegExp(`${bundleEntry}\\s+${versionPattern(bundleVersion)}(?=[,\\s])`), file);
+      assert.match(source, new RegExp(`wiki sync\\s+is\\s+${versionPattern(wikiVersion)}(?=[,\\s]|\\.(?:\\s|$))`), file);
+    }
     for (const item of ["delivery-operations", "release-train-supervisor", "wiki-delivery-sync"]) {
       assert.ok(source.includes(item), `${file} must name ${item}`);
     }
@@ -472,4 +489,164 @@ test("active guides cover prospective review authority, host bindings and factua
     assert.match(configuration, pattern);
   }
   assert.match(integration, /plain issue link so the issue stays open until finish closes/);
+});
+
+const skills = new URL("../skills/delivery-operations/", import.meta.url);
+const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
+const supervisor = (file) => readFile(new URL("release-train-supervisor/" + file, skills), "utf8");
+const wiki = (file) => readFile(new URL("wiki-delivery-sync/" + file, skills), "utf8");
+const exampleId = "pin-note-01arz3ndektsv4rrffq69g5fav";
+const run = (program, args, options = {}) =>
+  execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
+const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
+const privateNote = "_meta/local.md";
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+function shellBlocks(file) {
+  return [...file.matchAll(/^\s*\x60{3}sh\n([\s\S]*?)^\s*\x60{3}$/gm)]
+    .map((match) => match[1].trim());
+}
+
+function note(source) {
+  const match = /^---\n([\s\S]+?)\n---\n([\s\S]*)$/.exec(source);
+  assert.ok(match, "expected frontmatter");
+  return { data: parse(match[1]), body: match[2] };
+}
+
+async function scratch(t) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "delivery-operations-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return realpath(directory);
+}
+
+test("Supervisor observes Herdr with a mock and supervises one native-session request to a governance stop", async (t) => {
+  const directory = await scratch(t);
+  const playbook = await supervisor("SKILL.md");
+  const adapter = await supervisor("references/herdr.md");
+  const observations = shellBlocks(adapter);
+  assert.equal(observations.length, 2);
+  const mock = path.join(directory, "mock-herdr.mjs");
+  const callsFile = path.join(directory, "calls.jsonl");
+  await writeFile(mock, [
+    'import { appendFileSync } from "node:fs";',
+    'const args = process.argv.slice(2);',
+    'appendFileSync(process.env.calls_file, JSON.stringify(args) + "\\n");',
+    'const pane = { id: "w1:p2", name: "widget-driver" };',
+    'const reads = {',
+    '  "workspace list": ["w1"], "pane list": [pane], "agent list": [pane.name],',
+    '  "pane get": pane, "pane process-info": { cwd: process.env.worktree }, "pane read": "Driver ready",',
+    '};',
+    'const key = args.slice(0, 2).join(" ");',
+    'if (Object.hasOwn(reads, key)) console.log(JSON.stringify(reads[key]));',
+    'else process.exitCode = 64;',
+  ].join("\n"));
+  const worktree = path.join(directory, "repo with 'quotes'; $(literal)");
+  await mkdir(worktree);
+  assert.equal(await realpath(worktree), worktree);
+  const pane = { id: "w1:p2", name: "widget-driver" };
+  const bindings = { worktree, pane_id: pane.id, calls_file: callsFile, mock_script: mock, mock_node: process.execPath };
+  const observe = (script) => shell('herdr() { "$mock_node" "$mock_script" "$@"; }\n' + script, bindings)
+    .split("\n").map((line) => JSON.parse(line));
+
+  // Exercise the documented startup read sequence and route qualification in the fixture.
+  const startup = new Map([
+    ["hot.md", await supervisor("templates/hot.md")],
+    ["_meta/voice.md", "Use concise observed progress.\n"],
+    [privateNote, "Selected terminal and scheduler: fixture.\n"],
+    ["PROJECT.md", await wiki("templates/project-index.md")],
+    ["briefs/now/", await supervisor("templates/brief-checkpoint.md")],
+  ]);
+  for (const [file, contents] of startup) {
+    assert.ok(playbook.includes(file), file);
+    assert.ok(contents.trim(), file);
+  }
+  const hotTemplate = startup.get("hot.md");
+  assert.equal(await wiki("templates/hot.md"), hotTemplate);
+  assert.match(hotTemplate, /dataview/);
+  assert.match(playbook, /exact `change_id` across `briefs\/\{now,next,later,parked\}\//);
+  assert.match(playbook, /reject duplicate matches/i);
+  const briefCheckpoint = note(startup.get("briefs/now/")).data;
+  assert.equal(briefCheckpoint.stage, "finish-ready");
+  assert.equal(briefCheckpoint.change_id, exampleId);
+  assert.match(playbook, /same turn/);
+  assert.match(playbook, /verified in-session/);
+  assert.match(playbook, /positive evidence proves the action did not take effect/);
+
+  let pending;
+  let generation = 0;
+  const bind = { change: exampleId, phase: "local delivery", session: "native 'session'; $(literal)", request: "D1" };
+  const arm = (nextBinding) => {
+    assert.equal(pending, undefined, "only one outstanding check");
+    pending = { id: ++generation, binding: nextBinding };
+    return pending.id;
+  };
+  const wake = (id) => {
+    if (pending?.id !== id) return null;
+    const { binding } = pending;
+    pending = undefined;
+    return binding;
+  };
+  assert.deepEqual(wake(arm({ probe: true })), { probe: true });
+
+  const [inventory, inspection] = observations.map(observe);
+  assert.deepEqual(inventory, [["w1"], [pane], [pane.name]]);
+  assert.deepEqual(inspection, [pane, { cwd: worktree }, "Driver ready"]);
+
+  // The qualified test-only transport gets identity from native readback, outside Herdr.
+  const request = {
+    identity: bind, text: "Request D1: deliver " + exampleId + " with '$literal' and a semicolon;",
+  };
+  const grant = { identity: bind, worktree, requestSha256: digest(request.text), remaining: 2 };
+  const live = { session: bind.session, process: "launch-01", cwd: worktree, transport: "private-channel-01" };
+  const seal = Object.freeze({ ...live });
+  const accepted = [];
+  const deliver = (target, nativeReadback, phaseRequest) => {
+    assert.deepEqual(nativeReadback, target, "native session or bound transport changed");
+    assert.equal(nativeReadback.session, grant.identity.session);
+    assert.equal(nativeReadback.cwd, grant.worktree);
+    assert.ok(grant.remaining > 0);
+    assert.deepEqual(phaseRequest.identity, grant.identity);
+    assert.equal(digest(phaseRequest.text), grant.requestSha256, "exact request bytes");
+    accepted.push({ session: target.session, transport: target.transport, request: phaseRequest });
+    return { acknowledgment: "lost" };
+  };
+  // The same Herdr label and pane can refer to a replaced native session.
+  const replacement = { ...live, session: "replacement-session", process: "launch-02" };
+  const changedTransport = { ...live, transport: "private-channel-02" };
+  assert.throws(() => deliver(seal, replacement, request), /native session or bound transport changed/);
+  assert.throws(() => deliver(seal, changedTransport, request), /native session or bound transport changed/);
+  assert.throws(() => deliver(seal, live, { ...request, text: request.text + " changed" }), /exact request bytes/);
+  assert.deepEqual(accepted, []);
+  assert.deepEqual(deliver(seal, live, request), { acknowledgment: "lost" });
+  const firstWake = arm(bind); // Uncertain delivery still arms in the launch turn.
+  assert.equal(pending.id, firstWake);
+  assert.deepEqual(wake(firstWake), bind);
+  assert.deepEqual(observe(observations[1]), inspection);
+  assert.deepEqual(accepted, [{ session: bind.session, transport: seal.transport, request }]);
+  const calls = (await readFile(callsFile, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  const paneReads = [
+    ["pane", "get", pane.id],
+    ["pane", "process-info", "--pane", pane.id],
+    ["pane", "read", pane.id, "--source", "recent-unwrapped", "--lines", "40"],
+  ];
+  assert.deepEqual(calls, [["workspace", "list"], ["pane", "list"], ["agent", "list"], ...paneReads, ...paneReads]);
+
+  const routineWake = arm(bind); // Working through a recoverable check failure.
+  assert.equal(wake(firstWake), null);
+  assert.deepEqual(wake(routineWake), bind);
+  const readback = { finishReady: true, candidate: "a".repeat(40), finishGrant: null };
+  assert.ok(readback.finishReady && !readback.finishGrant);
+  assert.equal(pending, undefined);
+  const card = await supervisor("templates/decision-card.md");
+  assert.match(card, /^1\. \*\*Recommended\.\*\*/m);
+  assert.match(card, /^2\. /m);
+  assert.ok(card.includes(exampleId) && card.includes(readback.candidate));
+  assert.match(card, /separate grant/);
+  const finishGrant = { change: bind.change, candidate: readback.candidate, phase: "protected finish" };
+  assert.equal(finishGrant.candidate, readback.candidate);
+  const finishBinding = { ...bind, phase: finishGrant.phase, request: "D2" };
+  const unblockWake = arm(finishBinding);
+  assert.deepEqual(pending.binding, finishBinding); // Verified in the unblock turn.
+  assert.deepEqual(wake(unblockWake), finishBinding);
+  assert.equal(pending, undefined);
 });

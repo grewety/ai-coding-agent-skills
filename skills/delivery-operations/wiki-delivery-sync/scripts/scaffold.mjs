@@ -1,9 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { renameWithRetry, slugPattern } from "./lib.mjs";
+import { parseFrontmatter, projectRepository, slugPattern } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -12,7 +13,7 @@ const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs"
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function nodeInfo(file) {
-  try { return lstatSync(file); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  try { return lstatSync(file, { bigint: true }); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
 function safeTarget(root, name) {
@@ -39,10 +40,10 @@ function verifyRoot(root) {
   if (result.status !== 0 || path.resolve(result.stdout.trim()) !== root) throw new Error("Vault must be a Git root");
 }
 
-export function privateSafe(root) {
-  safeTarget(root, "_meta/local.md");
-  const tracked = git(root, ["ls-files", "--stage", "--", "_meta/local.md"]);
-  const ignored = git(root, ["check-ignore", "--quiet", "--", "_meta/local.md"]);
+export function privateSafe(root, name = "_meta/local.md") {
+  safeTarget(root, name);
+  const tracked = git(root, ["ls-files", "--stage", "--", name]);
+  const ignored = git(root, ["check-ignore", "--quiet", "--", name]);
   if (tracked.status !== 0 || tracked.stdout || ignored.status !== 0) throw new Error("Private note must be ignored and untracked");
 }
 
@@ -85,49 +86,158 @@ function inspect(root, files) {
   });
 }
 
-function writeOne(root, name, bytes, replace, beforeSha256) {
-  const target = safeTarget(root, name);
-  mkdirSync(path.dirname(target), { recursive: true });
-  safeTarget(root, name);
-  if (!replace) { writeFileSync(target, bytes, { flag: "wx", mode: name === "_meta/local.md" ? 0o600 : name === ".githooks/pre-commit" ? 0o755 : 0o644 }); return; }
-  if (!nodeInfo(target)?.isFile() || hash(readFileSync(target)) !== beforeSha256) throw new Error(`File changed after preview: ${name}`);
-  const suffix = randomBytes(12).toString("hex");
-  const temp = path.join(path.dirname(target), name === "_meta/local.md" ? `.local-tmp-${suffix}` : `.wiki-${suffix}.tmp`);
-  if (name === "_meta/local.md") {
-    const relative = path.relative(root, temp);
-    const ignored = git(root, ["check-ignore", "--quiet", "--", relative]);
-    const tracked = git(root, ["ls-files", "--stage", "--", relative]);
-    if (ignored.status !== 0 || tracked.status !== 0 || tracked.stdout) throw new Error("Private temporary file must be ignored and untracked");
-  }
-  try {
-    writeFileSync(temp, bytes, { flag: "wx", mode: name === "_meta/local.md" ? 0o600 : name === ".githooks/pre-commit" ? 0o755 : 0o644 });
-    renameWithRetry(temp, target);
-  } finally { try { unlinkSync(temp); } catch (error) { if (error.code !== "ENOENT") throw error; } }
+function sameNode(left, right) {
+  return Boolean(left && right && left.dev === right.dev && left.ino === right.ino);
 }
 
-function execute(root, files, options = {}) {
+function assertDirectory(directory, expected) {
+  if (!sameNode(nodeInfo(directory), expected) || realpathSync(directory) !== directory) {
+    throw new Error("Scaffold directory changed");
+  }
+}
+
+// Each generation owns its descriptor. An owner releases it by recording
+// completion on that descriptor, so release never mutates a successor's name.
+function acquireScaffoldLock(root) {
+  if (nodeInfo(safeTarget(root, ".wiki-scaffold.lock"))) throw new Error("Reconcile the legacy scaffold lock before continuing");
+  const state = git(root, ["rev-parse", "--absolute-git-dir"]);
+  if (state.status !== 0) throw new Error("Unable to locate scaffold lock directory");
+  const admin = path.resolve(state.stdout.trim());
+  if (!nodeInfo(admin)?.isDirectory() || realpathSync(admin) !== admin) throw new Error("Unsafe Git administration directory");
+  const prefix = "wiki-scaffold-generation-";
+  let latest = 0n;
+  for (const name of readdirSync(admin)) {
+    if (!name.startsWith(prefix)) continue;
+    const number = name.slice(prefix.length);
+    if (!/^[1-9][0-9]*$/.test(number)) throw new Error("Invalid scaffold lock generation");
+    const generation = BigInt(number);
+    if (generation > latest) latest = generation;
+  }
+  if (latest) {
+    const previous = path.join(admin, prefix + latest);
+    if (!nodeInfo(previous)?.isFile() || readFileSync(previous, "utf8") !== "released\n") {
+      throw new Error("Scaffold lock is held or requires reconciliation");
+    }
+  }
+  const record = path.join(admin, prefix + (latest + 1n));
+  const fd = openSync(record, "wx", 0o600);
+  return {
+    assertHeld() {
+      if (!sameNode(nodeInfo(record), fstatSync(fd, { bigint: true }))) throw new Error("Scaffold lock ownership changed");
+    },
+    close(release) {
+      try {
+        if (release) writeFileSync(fd, "released\n");
+      } finally {
+        closeSync(fd);
+      }
+    },
+  };
+}
+
+function createFile(root, rootIdentity, name, bytes, beforeWrite) {
+  assertDirectory(root, rootIdentity);
+  const parents = [[root, rootIdentity]];
+  let parent = root;
+  for (const component of name.split("/").slice(0, -1)) {
+    assertDirectory(parent, parents.at(-1)[1]);
+    const directory = path.join(parent, component);
+    try { mkdirSync(directory); } catch (error) { if (error.code !== "EEXIST") throw error; }
+    const info = nodeInfo(directory);
+    if (!info?.isDirectory() || realpathSync(directory) !== directory) throw new Error(`Unsafe path: ${name}`);
+    parents.push([directory, info]);
+    parent = directory;
+  }
+  const target = safeTarget(root, name);
+  const mode = name.startsWith("_meta/") || name === "local.md" ? 0o600 : name === ".githooks/pre-commit" ? 0o755 : 0o644;
+  let fd;
+  try {
+    fd = openSync(target, "wx", mode);
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error(`File changed at creation: ${name}`);
+    throw error;
+  }
+  try {
+    for (const [directory, info] of parents) assertDirectory(directory, info);
+    if (!sameNode(nodeInfo(target), fstatSync(fd, { bigint: true }))) throw new Error(`File changed at creation: ${name}`);
+    beforeWrite();
+    writeFileSync(fd, bytes);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function verifySources(root, expectedSources) {
+  for (const [name, expected] of Object.entries(expectedSources)) {
+    const file = safeTarget(root, name);
+    const info = nodeInfo(file);
+    if ((info && (!info.isFile() || hash(readFileSync(file)) !== expected)) || (!info && expected !== null)) {
+      throw new Error(`Scaffold source changed after read: ${name}`);
+    }
+  }
+}
+
+function stageBinding(root, bytes, beforeWrite) {
+  const temp = realpathSync(tmpdir());
+  const relative = path.relative(root, temp);
+  const enclosing = git(temp, ["rev-parse", "--is-inside-work-tree"]);
+  if (!relative || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)) ||
+      enclosing.status !== 128) {
+    throw new Error("Private binding proposal requires a temporary directory outside Git worktrees");
+  }
+  const directory = mkdtempSync(path.join(temp, "wiki-binding-"));
+  const info = nodeInfo(directory);
+  if (!info?.isDirectory() || (process.platform !== "win32" && (info.mode & 0o077n) !== 0n)) {
+    throw new Error("Private binding proposal requires a private temporary directory");
+  }
+  createFile(directory, info, "local.md", bytes, beforeWrite);
+  return path.join(directory, "local.md");
+}
+
+function execute(root, files, options, hooks) {
   verifyRoot(root);
-  const changes = inspect(root, files);
+  const changes = options.expectedChanges ?? inspect(root, files);
   if (options.dryRun) return { dryRun: true, changes };
   if (changes.some((item) => item.action === "replace") && !options.confirm) throw new Error("Confirm changes to existing vault files after preview");
-  const lock = safeTarget(root, ".wiki-scaffold.lock");
-  const fd = openSync(lock, "wx", 0o600);
+  if (changes.length === 0) return { dryRun: false, changes };
+  const rootIdentity = nodeInfo(root);
+  const expectedSources = options.expectedSources ?? {};
+  hooks.beforeLock?.();
+  assertDirectory(root, rootIdentity);
+  const lock = acquireScaffoldLock(root);
   let completed = false, started = false;
   try {
-    if (options.expectedChanges && JSON.stringify(changes) !== JSON.stringify(options.expectedChanges)) throw new Error("Vault changed after preview");
-    if (options.expectedLocalSha256 && (!nodeInfo(safeTarget(root, "_meta/local.md"))?.isFile() || hash(readFileSync(safeTarget(root, "_meta/local.md"))) !== options.expectedLocalSha256)) throw new Error("Private bindings changed after read");
+    verifySources(root, expectedSources);
     if (JSON.stringify(inspect(root, files)) !== JSON.stringify(changes)) throw new Error("Vault changed after preview");
+    const replacement = changes.find((item) => item.action === "replace");
+    if (replacement) {
+      hooks.beforeReplacement?.(replacement.path);
+      if (options.proposeBinding && replacement.path === "_meta/local.md") {
+        hooks.beforeCreate?.("private-binding");
+        lock.assertHeld();
+        assertDirectory(root, rootIdentity);
+        verifySources(root, expectedSources);
+        privateSafe(root);
+        const pending = stageBinding(root, files[replacement.path], () => lock.assertHeld());
+        throw new Error(`Atomic conditional replacement unavailable: ${replacement.path}. Merge the proposed binding from "${pending}", then rerun project-add.`);
+      }
+      throw new Error(`Atomic conditional replacement unavailable: ${replacement.path}`);
+    }
     for (const item of changes) {
+      hooks.beforeCreate?.(item.path);
+      lock.assertHeld();
       if (item.path === "_meta/local.md") privateSafe(root);
       started = true;
-      writeOne(root, item.path, files[item.path], item.action === "replace", item.beforeSha256);
+      createFile(root, rootIdentity, item.path, files[item.path], () => lock.assertHeld());
     }
     completed = true;
-  } finally { closeSync(fd); if (completed || !started) unlinkSync(lock); }
+  } finally {
+    lock.close(completed || !started);
+  }
   return { dryRun: false, changes };
 }
 
-export function initVault(root, options = {}) {
+export function initVault(root, options = {}, hooks = {}) {
   verifyRoot(root);
   const current = git(root, ["config", "--local", "--get", "core.hooksPath"]);
   if (current.status !== 0 && current.status !== 1) throw new Error("Unable to inspect Git hooks configuration");
@@ -136,31 +246,38 @@ export function initVault(root, options = {}) {
   if (tracked.status !== 0 || tracked.stdout) throw new Error("Private note must be untracked");
   const files = starterFiles();
   const ignore = safeTarget(root, ".gitignore");
+  let ignoreSha256 = null;
   if (nodeInfo(ignore)) {
     if (!nodeInfo(ignore).isFile()) throw new Error("Invalid .gitignore");
-    const old = readFileSync(ignore, "utf8");
+    const original = readFileSync(ignore);
+    ignoreSha256 = hash(original);
+    const old = original.toString("utf8");
     const required = ["/_meta/local.md", "/_meta/.local-tmp-*", "/.obsidian/", "/.wiki.lock", "/.wiki-scaffold.lock"];
     const missing = required.filter((line) => !old.split(/\r?\n/).includes(line));
     files[".gitignore"] = text(old + (old && !old.endsWith("\n") ? "\n" : "") + missing.join("\n"));
   }
   if (!nodeInfo(safeTarget(root, "_meta/local.md"))) files["_meta/local.md"] = text("---\nprojects: []\n---\n\n# Private bindings");
-  // Initialization never replaces unrelated pre-existing content.
-  const collisions = inspect(root, files).filter((item) => item.action === "replace" && item.path !== ".gitignore");
+  // Initialization never replaces unrelated pre-existing content; an incomplete .gitignore requires manual merge.
+  const expectedChanges = inspect(root, files);
+  const collisions = expectedChanges.filter((item) => item.action === "replace");
   if (collisions.length) throw new Error(`Existing files require reconciliation: ${collisions.map((item) => item.path).join(", ")}`);
-  const result = execute(root, files, options);
-  if (options.dryRun) return { ...result, gitConfig: "core.hooksPath=.githooks" };
+  const result = execute(root, files, {
+    ...options, expectedChanges, expectedSources: { ".gitignore": ignoreSha256 },
+  }, hooks);
+  const gitConfig = current.status === 0 ? "configured" : "pending: set core.hooksPath=.githooks after inspecting local Git configuration";
+  if (options.dryRun) return { ...result, gitConfig };
   privateSafe(root);
-  if (current.status !== 0 && git(root, ["config", "--local", "core.hooksPath", ".githooks"]).status !== 0) throw new Error("Unable to configure Git hooks");
   const findings = checkVault(root);
   if (findings.length) throw new Error(`Strict wiki validation reported ${findings.length} finding(s); reconcile before continuing`);
-  return result;
+  return { ...result, gitConfig };
 }
 
-export function upgradeVault(root, options = {}) {
+export function upgradeVault(root, options = {}, hooks = {}) {
   verifyRoot(root);
   const manifestFile = safeTarget(root, "scripts/runtime-manifest.json");
   if (!nodeInfo(manifestFile)?.isFile()) throw new Error("Missing runtime ownership manifest");
-  const previous = JSON.parse(readFileSync(manifestFile, "utf8"));
+  const manifestBytes = readFileSync(manifestFile);
+  const previous = JSON.parse(manifestBytes);
   const all = starterFiles();
   const names = [...scriptNames.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
   if (!previous || Object.keys(previous).sort().join("\n") !== names.slice().sort().join("\n")) throw new Error("Ambiguous runtime ownership");
@@ -169,7 +286,10 @@ export function upgradeVault(root, options = {}) {
     if (!nodeInfo(target)?.isFile() || hash(readFileSync(target)) !== previous[name]) throw new Error(`Locally modified runtime: ${name}`);
   }
   const files = Object.fromEntries([...names, "scripts/runtime-manifest.json"].map((name) => [name, all[name]]));
-  return execute(root, files, options);
+  return execute(root, files, {
+    ...options, expectedChanges: inspect(root, files),
+    expectedSources: { ...previous, "scripts/runtime-manifest.json": hash(manifestBytes) },
+  }, hooks);
 }
 
 export function portableAbsolute(value) { return typeof value === "string" && (path.posix.isAbsolute(value) || path.win32.isAbsolute(value)); }
@@ -198,7 +318,8 @@ export function readBindings(contents) {
       const entry = projects.at(-1);
       if (!entry || Object.hasOwn(entry, match[2])) throw new Error("Duplicate or misplaced private binding key");
       let value = match[3].trim();
-      if (value.startsWith('"')) value = JSON.parse(value);
+      if (/^(?:null|~)$/i.test(value)) value = null;
+      else if (value.startsWith('"')) value = JSON.parse(value);
       else if (value.startsWith("'")) {
         if (!value.endsWith("'")) throw new Error("Invalid private binding scalar");
         value = value.slice(1, -1).replace(/''/g, "'");
@@ -211,14 +332,17 @@ export function readBindings(contents) {
   const seen = new Set();
   for (const entry of projects) {
     validateProject(entry.project_key, entry.repository, entry.repository_root);
-    if (entry.repository_host && !validHost(entry.repository_host)) throw new Error("Invalid repository host");
+    if (Object.hasOwn(entry, "repository_host") && !validHost(entry.repository_host)) throw new Error("Invalid repository host");
     if (entry.project_path !== `projects/${entry.project_key}` || seen.has(entry.project_key.toLowerCase())) throw new Error("Conflicting private bindings");
     seen.add(entry.project_key.toLowerCase());
   }
   return projects;
 }
 
-function validHost(host) { return typeof host === "string" && /^(?=.{1,253}$)[a-z0-9]+(?:[a-z0-9.-]*[a-z0-9])?$/.test(host) && !host.includes(".."); }
+function validHost(host) {
+  return typeof host === "string" && host.length <= 253 &&
+    host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
 
 function remoteIdentity(value, host) {
   const match = /^(?:https:\/\/([^\/:@]+)\/|ssh:\/\/git@([^\/:@]+)\/|git@([^\/:@]+):)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(value.trim());
@@ -235,7 +359,8 @@ export function verifyBoundRepository(root, repository, host = "github.com") {
 export function addProject(root, { project, repository, repositoryRoot, repositoryHost, ...options }, hooks = {}) {
   verifyRoot(root);
   validateProject(project, repository, repositoryRoot);
-  const selectedHost = repositoryHost ?? "github.com";
+  const selectedHost = repositoryHost === undefined ? "github.com" : repositoryHost;
+  if (!validHost(selectedHost)) throw new Error("Invalid repository host");
   if (!verifyBoundRepository(repositoryRoot, repository, selectedHost)) throw new Error("Repository identity could not be verified");
   if (root === repositoryRoot) throw new Error("Vault and repository roots must differ");
   privateSafe(root);
@@ -246,21 +371,41 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   const existing = bindings.find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   const binding = { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot, ...(repositoryHost ? { repository_host: selectedHost } : {}) };
   if (existing && Object.keys(binding).filter((key) => key !== "repository_host").some((key) => existing[key] !== binding[key])) throw new Error("Conflicting project binding");
-  if (bindings.some((entry) => entry.repository === repository && entry.project_key !== project)) throw new Error("Repository is already bound to another project");
+  if (bindings.some((entry) => entry.repository.toLowerCase() === repository.toLowerCase() && (entry.repository_host ?? "github.com") === selectedHost && entry.project_key !== project)) throw new Error("Repository is already bound to another project");
   if (existing && existing.repository_host && existing.repository_host !== selectedHost) throw new Error("Conflicting repository host");
   const migrateHost = Boolean(existing && repositoryHost && !existing.repository_host);
   if (migrateHost) existing.repository_host = selectedHost;
   if (!existing) bindings.push(binding);
   const base = `projects/${project}`;
+  const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
   const files = {
     [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
     [`${base}/TRAIN.md`]: text(`# ${project} release train\n\n[Project](PROJECT.md)\n\nAct as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/now\"\n\`\`\`\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/shipped\"\n\`\`\``),
     "_meta/local.md": existing && !migrateHost ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
   };
   for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
+  if (existing) {
+    for (const name of ["PROJECT.md", "TRAIN.md"]) {
+      const relative = `${base}/${name}`;
+      const target = safeTarget(root, relative);
+      const info = nodeInfo(target);
+      if (!info) continue;
+      if (!info.isFile()) throw new Error(`Not a regular file: ${relative}`);
+      if (name === "PROJECT.md") {
+        const contents = readFileSync(target);
+        if (projectRepository(parseFrontmatter(contents.toString("utf8")).data, project) !== repository) {
+          throw new Error("PROJECT.md disagrees with private binding");
+        }
+        expectedSources[relative] = hash(contents);
+      }
+      delete files[relative];
+    }
+  }
   const expectedChanges = inspect(root, files);
   if (expectedChanges.some((entry) => entry.action === "replace" && entry.path !== "_meta/local.md")) throw new Error("Existing project files require reconciliation");
-  hooks.beforeLock?.();
-  const result = execute(root, files, { ...options, expectedChanges, expectedLocalSha256: hash(Buffer.from(localContents)) });
+  const result = execute(root, files, {
+    ...options, expectedChanges, expectedSources,
+    proposeBinding: true,
+  }, hooks);
   return { ...result, targetRepository: "preview only; no repository files changed" };
 }

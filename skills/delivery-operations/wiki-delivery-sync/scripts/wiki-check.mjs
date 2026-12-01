@@ -62,7 +62,7 @@ export function checkVault(root, options = {}) {
   const staleDays = options.staleDays ?? DEFAULT_STALE_DAYS;
   const today = options.today ?? todayUtc();
   const findings = [];
-  const files = scannedFiles(root);
+  const { files, indexedSymlinks } = scannedFiles(root);
   if (files.includes("_meta/local.md")) {
     findings.push(fail("_meta/local.md", 1, "tracked-local", "Machine-local bindings must stay gitignored"));
   }
@@ -74,11 +74,22 @@ export function checkVault(root, options = {}) {
 
   const markdown = new Map();
   for (const file of files) {
+    if (indexedSymlinks.has(file)) {
+      findings.push(fail(file, 1, "unsafe-path", "Git index contains a symbolic link"));
+      continue;
+    }
     if (path.sep === "/" && file.includes("\\")) {
       findings.push(fail(file, 1, "unsupported-filename", "Tracked filenames containing backslashes cannot be safely inspected"));
       continue;
     }
-    const absolute = safeVaultPath(root, file);
+    let absolute;
+    try {
+      absolute = safeVaultPath(root, file);
+    } catch (error) {
+      if (error.code !== "WIKI_SYMLINK") throw error;
+      findings.push(fail(file, 1, "unsafe-path", error.message));
+      continue;
+    }
     if (!existsSync(absolute)) continue;
     const stat = statSync(absolute);
     if (!stat.isFile()) continue;
@@ -113,7 +124,20 @@ export function checkVault(root, options = {}) {
     checkSupersededBy(root, file, text, files, incomingLinks, findings);
   }
 
-  for (const project of projectNames(root)) {
+  let projects = [];
+  try {
+    if (!indexedSymlinks.has("projects")) {
+      projects = projectNames(root, (name) => {
+        findings.push(fail(`projects/${name}`, 1, "invalid-project-key", "Invalid project directory name"));
+      });
+    }
+  } catch (error) {
+    if (error.code !== "WIKI_SYMLINK" && error.code !== "ENOTDIR") throw error;
+    if (!findings.some((item) => item.file === "projects" && item.rule === "unsafe-path")) {
+      findings.push(fail("projects", 1, "unsafe-path", "Expected a real projects directory"));
+    }
+  }
+  for (const project of projects) {
     checkProject(project, markdown, today, staleDays, findings);
   }
   checkAdapters(markdown, findings);

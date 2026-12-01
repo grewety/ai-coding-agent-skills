@@ -1,16 +1,19 @@
 import { test } from "node:test";
+import childProcess from "node:child_process";
+import fs from "node:fs";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 import { execFixtureSync } from "./test-shards.mjs";
 
 const skills = new URL("../skills/delivery-operations/", import.meta.url);
-const supervisor = (file) => readFile(new URL("release-train-supervisor/" + file, skills), "utf8");
+const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
 const wiki = (file) => readFile(new URL("wiki-delivery-sync/" + file, skills), "utf8");
 const exampleId = "pin-note-01arz3ndektsv4rrffq69g5fav";
 const repository = "example-org/sample-widget";
@@ -40,26 +43,68 @@ function note(source) {
 const markdown = ({ data, body }) => "---\n" + stringify(data) + "---\n" + body;
 const run = (program, args, options = {}) =>
   execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
+const gitIn = (root, ...args) => run("git", ["-C", root, ...args]);
+function commitFixture(root) {
+  gitIn(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial");
+}
 const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
 const read = (root, file) => readFile(path.join(root, file), "utf8");
 const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
+const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 
+async function repoPair(t, remote = "https://github.com/team/alpha.git") {
+  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
+  for (const dir of [vault, repo]) {
+    await mkdir(dir);
+    gitIn(dir, "init", "-q");
+  }
+  gitIn(repo, "remote", "add", "origin", remote);
+  return { root, vault, repo };
+}
+
+function stagedBinding(error) {
+  return String(error.stderr ?? error.message).match(/Merge the proposed binding from "([^\r\n]+)", then rerun/)?.[1];
+}
+
+async function registerProject(root, vault, apply) {
+  const tmp = await realpath(await mkdtemp(path.join(root, "bindings-")));
+  const local = path.join(vault, privateNote);
+  const original = await readFile(local);
+  const env = ["TMPDIR", "TMP", "TEMP"].map((key) => [key, process.env[key]]);
+  let proposal;
+  try {
+    for (const [key] of env) process.env[key] = tmp;
+    assert.throws(apply, (error) => Boolean(proposal = stagedBinding(error)));
+  } finally {
+    for (const [key, value] of env) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  assert.deepEqual(await readFile(local), original);
+  assert.ok(path.isAbsolute(proposal));
+  const relative = path.relative(tmp, await realpath(proposal));
+  assert.ok(relative && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..");
+  assert.ok((await lstat(proposal)).isFile());
+  await writeFile(local, await readFile(proposal));
+  return apply();
+}
+
 test("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
-  const root = await scratch(t);
-  const vault = path.join(root, "vault"), repo = path.join(root, "repo");
-  await mkdir(vault); await mkdir(repo);
-  run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
-  run("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial"]);
-  run("git", ["-C", repo, "remote", "add", "origin", "https://evil.example/team/alpha.git"]);
-  const { initVault, addProject, readBindings } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const { root, vault, repo } = await repoPair(t, "https://evil.example/team/alpha.git");
+  commitFixture(repo);
+  const { initVault, addProject, readBindings } = await loadWiki("scaffold");
   initVault(vault);
   const options = { project: "alpha", repository: "team/alpha", repositoryRoot: repo };
   assert.throws(() => addProject(vault, { ...options, confirm: true }), /identity/);
-  run("git", ["-C", repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git"]);
-  addProject(vault, { ...options, confirm: true });
+  gitIn(repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git");
+  await registerProject(root, vault, () => addProject(vault, { ...options, confirm: true }));
   const binding = `---\nprojects:\n  - repository: team/alpha\n    project_key: alpha\n    project_path: projects/alpha\n    repository_root: ${JSON.stringify(repo)}\n---\n\n# Private bindings\n`;
   assert.equal(readBindings(binding)[0].repository_root, repo);
+  for (const host of ["null", "Null", "NULL", "~"]) {
+    assert.throws(() => readBindings(binding.replace("    repository_root:", `    repository_host: ${host}\n    repository_root:`)), /Invalid private binding scalar/);
+  }
   assert.throws(() => readBindings(binding.replace("    project_path:", "    project_key: duplicate\n    project_path:")), /Duplicate/);
   const annotated = binding.replace("  - repository: team/alpha\n    project_key: alpha", "  - project_key: alpha\n    repository: team/alpha") + "\nPrivate notes must survive.\n";
   await write(vault, "_meta/local.md", annotated);
@@ -67,18 +112,17 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.equal(await read(vault, "_meta/local.md"), annotated);
   const beta = path.join(root, "beta$$$&");
   await mkdir(beta); run("git", ["init", "-q", beta]);
-  run("git", ["-C", beta, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial"]);
-  run("git", ["-C", beta, "remote", "add", "origin", "https://github.com/team/beta.git"]);
-  addProject(vault, { project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true });
+  commitFixture(beta);
+  gitIn(beta, "remote", "add", "origin", "https://github.com/team/beta.git");
+  await registerProject(root, vault, () => addProject(vault, { project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true }));
   assert.equal(readBindings(await read(vault, "_meta/local.md")).find((item) => item.project_key === "beta").repository_root, beta);
   assert.ok((await read(vault, "_meta/local.md")).endsWith("\n\n# Private bindings\n\nPrivate notes must survive.\n"));
-  const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
-  const invoke = (...args) => run(process.execPath, [cli, ...args, "--root", vault]);
+  const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
   assert.match(invoke("doctor"), /local:alpha:repo.*valid git checkout/);
   assert.doesNotThrow(() => invoke("reconcile"));
   const id = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
   const other = invoke("brief-new", "--project", "alpha", "--slug", "two", "--title", "Two", "--lane", "now");
-  const { reconcile } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  const { reconcile } = await loadWiki("wiki");
   const before = reconcile(vault).messages.filter((line) => line.startsWith("alpha "));
   const privateContents = await read(vault, "_meta/local.md");
   await write(vault, "_meta/local.md", privateContents + `\nActive Worktree \`alpha\`: \`${beta}\`\n`);
@@ -88,7 +132,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   const projectFile = "projects/alpha/PROJECT.md", originalProject = await read(vault, projectFile);
   const template = (await wiki("templates/project-index.md")).replaceAll("example-org/sample-widget", "team/alpha").replaceAll("sample-widget", "alpha");
   await write(vault, projectFile, template);
-  const { doctor } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  const { doctor } = await loadWiki("wiki");
   assert.equal(doctor(vault).checks.find((check) => check.name === "local:alpha:repo").status, "ok");
   assert.ok(reconcile(vault).messages.some((line) => line.startsWith("alpha reciprocal")));
   await write(vault, first, (await read(vault, first)).replace("lane: now", "scope_paths: docs, src/shared name.mjs\nlane: now"));
@@ -102,13 +146,13 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   await writeFile(path.join(templateProposal, "proposal.md"), `\`\`\`openspec-goal-contract\n{"scope":["shared/file.mjs"]}\n\`\`\`\n`);
   await writeFile(path.join(templateOther, "proposal.md"), `\`\`\`openspec-goal-contract\n{"scope":["shared/file.mjs"]}\n\`\`\`\n`);
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), (error) => /path_overlap/.test(error.stdout));
-  await rm(path.join(templateProposal, "proposal.md")); await rm(path.join(templateOther, "proposal.md"));
+  await rm(templateProposal, { recursive: true }); await rm(templateOther, { recursive: true });
   const stale = path.join(root, "stale-worktree");
-  run("git", ["-C", repo, "worktree", "add", "-q", "-b", `change/${id}`, stale]);
+  gitIn(repo, "worktree", "add", "-q", "-b", `change/${id}`, stale);
   await rename(stale, `${stale}-moved`); await mkdir(stale);
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Stale worktree/);
   await rename(stale, `${stale}-replacement`); await rename(`${stale}-moved`, stale);
-  run("git", ["-C", repo, "worktree", "remove", stale]);
+  gitIn(repo, "worktree", "remove", stale);
   await write(vault, projectFile, template.replace("project_key: alpha", "project_key: other"));
   assert.throws(() => doctor(vault), /Contradictory project identity/);
   await write(vault, projectFile, originalProject);
@@ -125,19 +169,26 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Invalid goal contract scope path/);
   await writeFile(path.join(proposal, "proposal.md"), '```openspec-goal-contract\n{invalid}\n```\n');
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Invalid goal contract JSON/);
+  const contract = '```openspec-goal-contract\n{"scope":["docs"]}\n```\n';
+  for (const extra of [contract, '```openspec-goal-contract\n{"scope":["src"]}\n', '```openspec-goal-contract extra\n```\n']) {
+    await writeFile(path.join(proposal, "proposal.md"), contract + extra);
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /goal contract fence/);
+  }
   await writeFile(path.join(proposal, "proposal.md"), '```openspec-goal-contract\n{"scope":["src/./secrets"]}\n```\n');
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other));
-  await rename(path.join(proposal, "proposal.md"), path.join(proposal, "proposal-original.md"));
-  await symlink(path.join(proposal, "proposal-original.md"), path.join(proposal, "proposal.md"));
-  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Symbolic link/);
-  await rm(path.join(proposal, "proposal.md"));
+  if (process.platform !== "win32") {
+    await rename(path.join(proposal, "proposal.md"), path.join(proposal, "proposal-original.md"));
+    await symlink(path.join(proposal, "proposal-original.md"), path.join(proposal, "proposal.md"));
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Symbolic link/);
+    await rm(path.join(proposal, "proposal.md"));
+  }
   await writeFile(path.join(proposal, "proposal.md"), '```openspec-goal-contract\n{"scope":["docs"]}\n```\n');
-  run("git", ["-C", vault, "add", "-f", "_meta/local.md"]);
+  gitIn(vault, "add", "-f", "_meta/local.md");
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /private|tracked/i);
-  run("git", ["-C", vault, "rm", "--cached", "-q", "_meta/local.md"]);
-  run("git", ["-C", repo, "remote", "set-url", "origin", "https://github.com/team/wrong.git"]);
+  gitIn(vault, "rm", "--cached", "-q", "_meta/local.md");
+  gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/wrong.git");
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Repository identity/);
-  run("git", ["-C", repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git"]);
+  gitIn(repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git");
   const savedBinding = await read(vault, "_meta/local.md");
   await write(vault, "_meta/local.md", savedBinding.replace("team/alpha", "team/wrong"));
   assert.throws(() => invoke("doctor"));
@@ -150,7 +201,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   await write(vault, first, (await read(vault, first)).replace("project: alpha", "project: other"));
   assert.throws(() => invoke(...ship, "--date", "2026-02-28"), /identity/);
   if (process.platform !== "win32") {
-    const { readLaneBriefs, readShippedBriefs } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+    const { readLaneBriefs, readShippedBriefs } = await loadWiki("wiki");
     const invalid = path.join(vault, "projects/alpha/briefs/now", "bad\\name.md");
     await writeFile(invalid, "---\ntype: brief\n---\n");
     assert.throws(() => readLaneBriefs(vault, "alpha", "now"), /Unsupported filename/);
@@ -165,42 +216,75 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
     assert.throws(() => readShippedBriefs(vault, "alpha"), /Unsupported filename/);
   }
   const lane = path.join(vault, "projects/alpha/briefs/next"), outside = path.join(root, "outside");
-  await mkdir(outside); await rename(lane, `${lane}-original`); await symlink(outside, lane);
+  await mkdir(outside); await rename(lane, `${lane}-original`); await symlink(outside, lane, "junction");
   assert.throws(() => invoke("view", "--project", "alpha"), /Symbolic link/);
-  const { ulidPattern } = await import(new URL("wiki-delivery-sync/scripts/lib.mjs", skills));
+  const { ulidPattern } = await loadWiki("lib");
   assert.equal(ulidPattern.test(`7${"z".repeat(25)}`), true);
   assert.equal(ulidPattern.test(`8${"0".repeat(25)}`), false);
 });
 
 test("provider hosts and unborn checkouts are handled through project-add", async (t) => {
-  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
-  await mkdir(vault); await mkdir(repo);
-  run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
-  run("git", ["-C", repo, "remote", "add", "origin", "https://git.example.test/team/alpha.git"]);
-  const { initVault, readBindings, verifyBoundRepository } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const { root, vault, repo } = await repoPair(t, "https://git.example.test/team/alpha.git");
+  const { initVault, readBindings, verifyBoundRepository } = await loadWiki("scaffold");
   initVault(vault);
-  const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
-  const args = [cli, "project-add", "--root", vault, "--project", "alpha", "--repository", "team/alpha", "--repository-root", repo, "--repository-host", "git.example.test", "--confirm"];
-  assert.match(run(process.execPath, args), /checkout has no commits/);
+  const args = [wikiCli, "project-add", "--root", vault, "--project", "alpha", "--repository", "team/alpha", "--repository-root", repo, "--repository-host", "git.example.test", "--confirm"];
+  assert.match(await registerProject(root, vault, () => run(process.execPath, args)), /checkout has no commits/);
   assert.match(run(process.execPath, args), /checkout has no commits/);
   assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
   assert.equal(verifyBoundRepository(repo, "team/alpha", "github.com"), false);
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), true);
+  const publicFiles = ["PROJECT.md", "TRAIN.md"].map((file) => `projects/alpha/${file}`);
+  const customized = await Promise.all(publicFiles.map(async (file) => (await read(vault, file)) + "\nCustom notes.\n"));
+  await Promise.all(publicFiles.map((file, index) => write(vault, file, customized[index])));
   const local = await read(vault, "_meta/local.md");
   await write(vault, "_meta/local.md", local.replace(",\"repository_host\":\"git.example.test\"", ""));
-  assert.match(run(process.execPath, args), /checkout has no commits/);
+  await write(vault, publicFiles[0], customized[0].replaceAll("team/alpha", "team/contradictory"));
+  assert.throws(() => run(process.execPath, args), /PROJECT.md disagrees/);
+  await write(vault, publicFiles[0], customized[0]);
+  const { addProject } = await loadWiki("scaffold");
+  const migration = { project: "alpha", repository: "team/alpha", repositoryRoot: repo,
+    repositoryHost: "git.example.test", confirm: true };
+  assert.throws(() => addProject(vault, migration, {
+    beforeLock: () => writeFileSync(path.join(vault, publicFiles[0]), customized[0].replaceAll("team/alpha", "team/contradictory")),
+  }), /Scaffold source changed after read: projects\/alpha\/PROJECT.md/);
+  assert.equal(await read(vault, privateNote), local.replace(",\"repository_host\":\"git.example.test\"", ""));
+  await write(vault, publicFiles[0], customized[0]);
+  assert.throws(() => addProject(vault, migration, {
+    beforeReplacement: () => appendFileSync(path.join(vault, privateNote), "Edited during migration\n"),
+  }), /Scaffold source changed after read: _meta\/local.md/);
+  assert.match(await read(vault, privateNote), /Edited during migration/);
+  assert.match(await registerProject(root, vault, () => run(process.execPath, args)), /checkout has no commits/);
   assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
-  run("git", ["-C", repo, "remote", "set-url", "origin", "https://github.com/team/alpha.git"]);
+  assert.deepEqual(await Promise.all(publicFiles.map((file) => read(vault, file))), customized);
+  const otherRepo = path.join(root, "other");
+  await mkdir(otherRepo);
+  run("git", ["init", "-q", otherRepo]);
+  gitIn(otherRepo, "remote", "add", "origin", "https://github.com/team/alpha.git");
+  const options = { repository: "team/alpha", repositoryRoot: otherRepo, confirm: true };
+  for (const repositoryHost of [null, "", "invalid host", "git.-example.test", "git.example-.test", `${"a".repeat(64)}.test`]) {
+    assert.throws(() => addProject(vault, { ...options, project: "invalid", repositoryHost }), /Invalid repository host/);
+    const invalid = { ...readBindings(await read(vault, privateNote))[0], repository_host: repositoryHost };
+    assert.throws(() => readBindings(`---\nprojects: ${JSON.stringify([invalid])}\n---\n`), /Invalid repository host/);
+  }
+  await registerProject(root, vault, () => addProject(vault, { ...options, project: "other" }));
+  assert.throws(() => addProject(vault, { ...options, project: "duplicate", repositoryHost: "github.com" }), /already bound/);
+  const { reconcile } = await loadWiki("wiki");
+  const queries = [];
+  const result = reconcile(vault, { online: true, listNumbers: (selector, kind) => {
+    queries.push([selector, kind]);
+    return new Set();
+  } });
+  assert.deepEqual(queries, [["github.com/team/alpha", "issue"], ["github.com/team/alpha", "pr"]]);
+  assert.ok(result.messages.includes("alpha github verification pending (unsupported remote provider)"));
+  gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/alpha.git");
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), false);
 });
 
 test("spec-only brief scopes remain comparable", async (t) => {
-  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
-  await mkdir(vault); await mkdir(repo); run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
-  run("git", ["-C", repo, "remote", "add", "origin", "https://github.com/team/alpha.git"]);
-  const { initVault, addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills)); initVault(vault); addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true});
-  const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
-  const invoke = (...args) => run(process.execPath, [cli, ...args, "--root", vault]);
+  const { root, vault, repo } = await repoPair(t);
+  const { initVault, addProject } = await loadWiki("scaffold"); initVault(vault);
+  await registerProject(root, vault, () => addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true}));
+  const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
   const a = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
   const b = invoke("brief-new", "--project", "alpha", "--slug", "two", "--title", "Two", "--lane", "now");
   const first = `projects/alpha/briefs/now/${a}.md`, second = `projects/alpha/briefs/now/${b}.md`;
@@ -209,58 +293,90 @@ test("spec-only brief scopes remain comparable", async (t) => {
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /spec_overlap/.test(error.stdout));
   await write(vault, second, (await read(vault, second)).replace("scope_specs: shared", "scope_specs: other"));
   assert.match(invoke("overlap-check", "--project", "alpha", a, b), /overlap-check ok/);
+  await write(vault, first, (await read(vault, first)).replace("scope_specs: shared", "scope_specs: billing/invoices"));
+  const pathScope = (await read(vault, second)).replace("scope_paths: none", "scope_paths: openspec/specs/billing/invoices/spec.md");
+  await write(vault, second, pathScope);
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /path_overlap/.test(error.stdout));
+  const withPunctuation = note(pathScope.replace("scope_paths: openspec/specs/billing/invoices/spec.md", "scope_paths: docs"));
+  const { overlapCheck } = await loadWiki("wiki");
+  for (const reference of ["openspec/specs/billing/invoices.", "openspec/specs/billing/invoices/",
+    "[Requirements](openspec/specs/billing/invoices/spec.md#requirements)"]) {
+    withPunctuation.body = `# Brief\n\n## Scope\n\nUpdate ${reference} and **openspec/specs/billing/taxes/spec.md**.\n`;
+    await write(vault, second, markdown(withPunctuation));
+    const compared = overlapCheck(vault, { project: "alpha", changeIds: [a, b] });
+    assert.deepEqual(compared.briefs[1].specs, ["billing/invoices", "billing/taxes", "other"]);
+    assert.ok(compared.conflicts.some(({ type }) => type === "spec_overlap"));
+  }
+  const projectFile = "projects/alpha/PROJECT.md";
+  const project = await read(vault, projectFile);
+  await rm(path.join(vault, projectFile));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Missing or invalid PROJECT.md/);
+  await write(vault, projectFile, project.replace(/^(repo|repository):.*\n/gm, ""));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /disagrees with private binding/);
+  await write(vault, projectFile, project);
+  await write(vault, second, pathScope.replace("scope_paths: openspec/specs/billing/invoices/spec.md", "scope_paths: none"));
   await write(vault, second, (await read(vault, second)).replace("scope_paths: none", "scope_paths: none, docs"));
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
 });
 
 test("project registration rejects concurrent changes and releases its lock", async (t) => {
-  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
-  await mkdir(vault); await mkdir(repo);
-  run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
-  run("git", ["-C", repo, "remote", "add", "origin", "https://github.com/team/race.git"]);
-  const { initVault, addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const { root, vault, repo } = await repoPair(t, "https://github.com/team/race.git");
+  const { initVault, addProject } = await loadWiki("scaffold");
   initVault(vault);
   const opts = { project: "race", repository: "team/race", repositoryRoot: repo, confirm: true };
   assert.throws(() => addProject(vault, opts, { beforeLock: () => appendFileSync(path.join(vault, "_meta/local.md"), "concurrent edit\n") }), /changed after/);
   assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
-  assert.equal(await readFile(path.join(vault, "projects/race/PROJECT.md")).then(() => true, () => false), false);
+  assert.ok(!await exists(path.join(vault, "projects/race/PROJECT.md")));
   assert.throws(() => addProject(vault, opts, { beforeLock: () => { const dir = path.join(vault, "projects/race"); mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, "PROJECT.md"), "concurrent public edit\n"); } }), /changed after/);
   assert.equal(await read(vault, "projects/race/PROJECT.md"), "concurrent public edit\n");
   await rm(path.join(vault, "projects/race/PROJECT.md"));
-  addProject(vault, opts);
+  assert.throws(() => addProject(vault, opts, {
+    beforeReplacement: () => appendFileSync(path.join(vault, privateNote), "Edited at replacement boundary\n"),
+  }), /Scaffold source changed after read: _meta\/local.md/);
+  assert.match(await read(vault, privateNote), /Edited at replacement boundary/);
+  assert.equal(await exists(path.join(vault, "projects/race/PROJECT.md")), false);
+  const ignores = await read(vault, ".gitignore");
+  assert.throws(() => addProject(vault, opts, {
+    beforeCreate: (name) => {
+      if (name === "private-binding") writeFileSync(path.join(vault, ".gitignore"), "");
+    },
+  }), /Private note must be ignored and untracked/);
+  assert.deepEqual(await readdir(path.join(vault, "_meta")), ["local.md", "voice.md"]);
+  await write(vault, ".gitignore", ignores);
+  await registerProject(root, vault, () => addProject(vault, opts));
   assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
 });
 
 test("portable wiki frontmatter rejects duplicate identity keys", async () => {
-  const { parseFrontmatter } = await import(new URL("wiki-delivery-sync/scripts/lib.mjs", skills));
+  const { parseFrontmatter } = await loadWiki("lib");
   assert.throws(() => parseFrontmatter("---\nproject: one\nproject: two\n---\n"), /Duplicate frontmatter key/);
   assert.equal(parseFrontmatter("---\nproject: one\n---\n").data.project, "one");
 });
 
 test("portable wiki checker detects Windows AppData paths in public notes", async (t) => {
   const root = await scratch(t);
-  run("git", ["init", "-q", root]);
+  gitIn(root, "init", "-q");
   await writeFile(path.join(root, "README.md"), "# Example\n\nAppData/Roaming/private-note\n");
-  const { checkVault } = await import(new URL("wiki-delivery-sync/scripts/wiki-check.mjs", skills));
+  const { checkVault } = await loadWiki("wiki-check");
   assert.ok(checkVault(root).some((finding) => finding.rule === "appdata-path"));
 });
 
 test("hygiene fails closed for tracked POSIX backslash filenames", { skip: process.platform === "win32" }, async (t) => {
   const root = await scratch(t);
-  run("git", ["init", "-q", root]);
+  gitIn(root, "init", "-q");
   await writeFile(path.join(root, "private\\note.md"), "secret text\n");
-  run("git", ["-C", root, "add", "--", "private\\note.md"]);
-  const { checkVault } = await import(new URL("wiki-delivery-sync/scripts/wiki-check.mjs", skills));
+  gitIn(root, "add", "--", "private\\note.md");
+  const { checkVault } = await loadWiki("wiki-check");
   assert.ok(checkVault(root).some((item) => item.rule === "unsupported-filename"));
 });
 
 test("starter initialization previews without writes and preserves conflicting files", async (t) => {
   const root = await scratch(t);
-  run("git", ["init", "-q", root]);
-  const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  gitIn(root, "init", "-q");
+  const { initVault } = await loadWiki("scaffold");
   const preview = initVault(root, { dryRun: true });
   assert.ok(preview.changes.some((item) => item.path === "README.md"));
-  assert.equal(await readFile(path.join(root, "README.md")).then(() => true, () => false), false);
+  assert.ok(!await exists(path.join(root, "README.md")));
   await writeFile(path.join(root, "README.md"), "User content\n");
   assert.throws(() => initVault(root, { confirm: true }), /reconciliation/);
   assert.equal(await readFile(path.join(root, "README.md"), "utf8"), "User content\n");
@@ -271,21 +387,21 @@ test("starter vault initializes and registers two isolated repositories", async 
   const vault = path.join(root, "vault");
   await mkdir(vault);
   run("git", ["init", "-q", vault]);
-  const { initVault, addProject, readBindings } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const { initVault, addProject, readBindings } = await loadWiki("scaffold");
   initVault(vault);
   for (const project of ["alpha", "beta"]) {
     const repo = path.join(root, project);
     await mkdir(repo);
     run("git", ["init", "-q", repo]);
-    run("git", ["-C", repo, "remote", "add", "origin", `https://github.com/team/${project}.git`]);
+    gitIn(repo, "remote", "add", "origin", `https://github.com/team/${project}.git`);
     const options = { project, repository: `team/${project}`, repositoryRoot: repo };
     const preview = addProject(vault, { ...options, dryRun: true });
     assert.ok(preview.changes.length);
-    addProject(vault, { ...options, confirm: true });
+    await registerProject(root, vault, () => addProject(vault, { ...options, confirm: true }));
     assert.deepEqual(addProject(vault, options).changes, []);
   }
   assert.deepEqual(readBindings(await read(vault, "_meta/local.md")).map((entry) => entry.project_key), ["alpha", "beta"]);
-  const { checkVault } = await import(new URL("wiki-delivery-sync/scripts/wiki-check.mjs", skills));
+  const { checkVault } = await loadWiki("wiki-check");
   assert.deepEqual(checkVault(vault), []);
 });
 
@@ -294,15 +410,15 @@ test("starter refuses linked or tracked private paths and recognizes platform pa
   const vault = path.join(root, "vault"), outside = path.join(root, "outside");
   await mkdir(vault); await mkdir(outside);
   run("git", ["init", "-q", vault]);
-  await symlink(outside, path.join(vault, "_meta"));
-  const { initVault, portableAbsolute } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  await symlink(outside, path.join(vault, "_meta"), "junction");
+  const { initVault, portableAbsolute } = await loadWiki("scaffold");
   assert.throws(() => initVault(vault), /Unsafe path/);
-  assert.equal(await readFile(path.join(outside, "local.md")).then(() => true, () => false), false);
+  assert.ok(!await exists(path.join(outside, "local.md")));
   const trackedVault = path.join(root, "tracked-vault");
   await mkdir(path.join(trackedVault, "_meta"), { recursive: true });
   run("git", ["init", "-q", trackedVault]);
   await writeFile(path.join(trackedVault, "_meta/local.md"), "keep\n");
-  run("git", ["-C", trackedVault, "add", "--", "_meta/local.md"]);
+  gitIn(trackedVault, "add", "--", "_meta/local.md");
   assert.throws(() => initVault(trackedVault), /untracked/);
   assert.equal(await readFile(path.join(trackedVault, "_meta/local.md"), "utf8"), "keep\n");
   assert.equal(portableAbsolute("C:\\work\\project"), true);
@@ -311,7 +427,7 @@ test("starter refuses linked or tracked private paths and recognizes platform pa
 });
 
 test("Windows rename retries are bounded and non-transient errors fail immediately", async () => {
-  const { renameWithRetry } = await import(new URL("wiki-delivery-sync/scripts/lib.mjs", skills));
+  const { renameWithRetry } = await loadWiki("lib");
   let attempts = 0;
   renameWithRetry("from", "to", { platform: "win32", maxRetries: 2, sleepImpl: () => {},
     renameImpl: () => { if (++attempts < 3) throw Object.assign(new Error("busy"), { code: "EBUSY" }); } });
@@ -324,8 +440,8 @@ test("Windows rename retries are bounded and non-transient errors fail immediate
 
 test("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
   const root = await scratch(t);
-  run("git", ["init", "-q", root]);
-  const { initVault, upgradeVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  gitIn(root, "init", "-q");
+  const { initVault, upgradeVault } = await loadWiki("scaffold");
   initVault(root);
   const runtime = path.join(root, "scripts/lib.mjs");
   const manifestFile = path.join(root, "scripts/runtime-manifest.json");
@@ -338,17 +454,238 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   assert.ok(preview.changes.some((item) => item.path === "scripts/lib.mjs"));
   assert.throws(() => upgradeVault(root), /Confirm/);
   const privateBefore = await read(root, "_meta/local.md");
-  upgradeVault(root, { confirm: true });
+  assert.throws(() => upgradeVault(root, { confirm: true }, {
+    beforeLock: () => appendFileSync(manifestFile, "\n"),
+  }), /Scaffold source changed after read: scripts\/runtime-manifest.json/);
+  assert.throws(() => upgradeVault(root, { confirm: true }, {
+    beforeLock: () => appendFileSync(runtime, "// changed before locking\n"),
+  }), /Scaffold source changed after read: scripts\/lib.mjs/);
+  await writeFile(runtime, previous);
+  assert.throws(() => upgradeVault(root, { confirm: true }, {
+    beforeReplacement: () => writeFileSync(runtime, "// edited at mutation boundary\n"),
+  }), /Atomic conditional replacement unavailable/);
+  assert.equal(await readFile(runtime, "utf8"), "// edited at mutation boundary\n");
   assert.equal(await read(root, "_meta/local.md"), privateBefore);
   await writeFile(runtime, "// user change\n");
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
 });
 
+test("initializer rechecks collisions and uses exclusive creation", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault } = await loadWiki("scaffold");
+  const readme = path.join(root, "README.md");
+  assert.throws(() => initVault(root, {}, {
+    beforeLock: () => writeFileSync(readme, "Edited before locking\n"),
+  }), /Vault changed after preview/);
+  assert.equal(await readFile(readme, "utf8"), "Edited before locking\n");
+  await rm(readme);
+  assert.throws(() => initVault(root, {}, {
+    beforeCreate: (name) => {
+      if (name === "README.md") writeFileSync(readme, "Edited at creation\n");
+    },
+  }), /File changed at creation: README.md/);
+  assert.equal(await readFile(readme, "utf8"), "Edited at creation\n");
+});
+
+test("initializer leaves Git configuration pending", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault } = await loadWiki("scaffold");
+  const result = initVault(root, {}, {
+    beforeLock: () => gitIn(root, "config", "--local", "core.hooksPath", "custom-hooks"),
+  });
+  assert.match(result.gitConfig, /pending/);
+  assert.equal(gitIn(root, "config", "--local", "core.hooksPath"), "custom-hooks");
+});
+
+test("scaffold lock release writes only through the original owner's descriptor", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault } = await loadWiki("scaffold");
+  const successor = path.join(root, ".git", "wiki-scaffold-generation-1");
+  const owner = path.join(root, ".git", "original-owner-fixture");
+  const { openSync } = fs;
+  const open = t.mock.method(fs, "openSync", (file, ...args) => {
+    if (file !== successor) return openSync(file, ...args);
+    const fd = openSync(owner, ...args);
+    fs.closeSync(openSync(successor, "wx"));
+    return fd;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => initVault(root), /Scaffold lock ownership changed/);
+  } finally {
+    open.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(owner, "utf8"), "released\n");
+  assert.equal(await readFile(successor, "utf8"), "");
+  assert.throws(() => initVault(root), /Scaffold lock is held/);
+  assert.equal(await exists(path.join(root, "README.md")), false);
+});
+
+test("reconciliation and overlap inspect linked worktrees with an unborn primary", async (t) => {
+  const { root, vault, repo } = await repoPair(t);
+  const checkout = path.join(root, process.platform === "win32" ? "linked" : "linked ");
+  const change = exampleId;
+  commitFixture(repo);
+  gitIn(repo, "worktree", "add", "-qb", `change/${change}`, checkout);
+  gitIn(repo, "symbolic-ref", "HEAD", "refs/heads/unborn");
+  const { initVault, addProject } = await loadWiki("scaffold");
+  const { overlapCheck, reconcile, gitAbsolutePath } = await loadWiki("wiki");
+  initVault(vault);
+  await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true }));
+  const other = "other-01arz3ndektsv4rrffq69g5faw";
+  const ids = [change, other];
+  for (const id of ids) {
+    await write(vault, `projects/alpha/briefs/now/${id}.md`, markdown({
+      data: { type: "brief", project: "alpha", change_id: id, lane: "now",
+        scope_paths: id, worktree_head: "a".repeat(40) }, body: "# Brief\n",
+    }));
+  }
+  const status = reconcile(vault);
+  assert.ok(status.messages.every((line) => !line.includes("stale linked worktree")));
+  assert.ok(status.messages.some((line) => line.includes("checkout has no commits")));
+  assert.ok(status.messages.some((line) => line.includes(change) && line.includes("worktree_head")));
+  assert.ok(status.messages.some((line) => line.includes(other) && line.includes("missing_worktree")));
+  gitIn(checkout, "symbolic-ref", "HEAD", `refs/heads/orphan/${change}`);
+  const unborn = reconcile(vault);
+  assert.ok(unborn.messages.some((line) => line.includes("unborn_head") && line.includes(change)));
+  const plan = `openspec/changes/${change}`;
+  for (const directory of [repo, checkout]) await mkdir(path.join(directory, plan), { recursive: true });
+  const opts = { project: "alpha", changeIds: ids };
+  assert.throws(() => overlapCheck(vault, opts), /Missing or invalid proposal file/);
+  await write(checkout, `${plan}/proposal.md`, "# Linked proposal\n");
+  await write(repo, `${plan}/proposal.md`, "# Different proposal\n");
+  assert.throws(() => overlapCheck(vault, opts), /Conflicting proposal evidence/);
+  const proposal = `${plan}/proposal.md`;
+  const inlineThenContract = '```inline code``` and prose\n\n```openspec-goal-contract\n' +
+    JSON.stringify({ scope: [other] }) + "\n```\n";
+  for (const directory of [repo, checkout]) await write(directory, proposal, inlineThenContract);
+  assert.ok(overlapCheck(vault, opts).conflicts.some(({ type }) => type === "path_overlap"));
+  for (const directory of [repo, checkout]) await write(directory, proposal, "# Linked proposal\n");
+  assert.deepEqual(overlapCheck(vault, opts).conflicts, []);
+  for (const directory of [repo, checkout]) {
+    const delta = `${plan}/specs/billing/invoices`;
+    await mkdir(path.join(directory, delta), { recursive: true });
+    await write(directory, `${delta}/spec.md`, "# Invoice delta\n");
+  }
+  const refund = `openspec/changes/${other}`;
+  await mkdir(path.join(repo, refund, "specs/billing/refunds"), { recursive: true });
+  await write(repo, `${refund}/proposal.md`, "# Refund proposal\n");
+  await write(repo, `${refund}/specs/billing/refunds/spec.md`, "# Refund delta\n");
+  const distinct = overlapCheck(vault, opts);
+  assert.deepEqual(distinct.conflicts, []);
+  assert.deepEqual(distinct.briefs.map((item) => item.specs), [["billing/invoices"], ["billing/refunds"]]);
+
+  const { spawnSync } = childProcess;
+  const inventory = (args, cwd) => cwd === repo && args[0] === "worktree" && args[1] === "list";
+  const checkGitObservation = (transform, verify) => {
+    const mock = t.mock.method(childProcess, "spawnSync", (program, args, settings) => {
+      const observed = spawnSync(program, args, settings);
+      return program === "git" ? transform(observed, args, settings.cwd) : observed;
+    });
+    syncBuiltinESMExports();
+    try { verify(); } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  };
+  checkGitObservation((result, args, cwd) => inventory(args, cwd) ? { ...result, status: 1, stdout: "" } : result, () => {
+    assert.throws(() => overlapCheck(vault, opts), /Worktree inventory unavailable/);
+    const unavailable = reconcile(vault);
+    assert.equal(unavailable.drift, true);
+    assert.equal(unavailable.pending, true);
+    assert.ok(unavailable.messages.includes("alpha worktree inventory unavailable"));
+    assert.ok(unavailable.messages.every((message) => !message.startsWith("reconcile ok")));
+  });
+  checkGitObservation((result, args, cwd) => cwd === repo && args[0] === "ls-files"
+    ? { ...result, status: 1, stdout: "" } : result,
+  () => assert.throws(() => overlapCheck(vault, opts), /Repository file inventory unavailable/));
+  const verifyStale = () => {
+    assert.throws(() => overlapCheck(vault, opts), /Stale worktree identity/);
+    assert.ok(reconcile(vault).messages.includes("alpha worktree unavailable (stale linked worktree registration)"));
+  };
+  for (const [command, replacement] of [["symbolic-ref", "refs/heads/another\n"], ["rev-parse --verify", "b".repeat(40) + "\n"]]) {
+    checkGitObservation((result, args, cwd) => cwd === checkout && args.join(" ").startsWith(command + " ")
+      ? { ...result, status: 0, stdout: replacement } : result, verifyStale);
+  }
+  const { readFileSync } = fs;
+  const admin = gitAbsolutePath(checkout, "--absolute-git-dir");
+  const backpointer = t.mock.method(fs, "readFileSync", (file, ...args) =>
+    file === path.resolve(admin, "gitdir") ? path.join(root, "different", ".git") : readFileSync(file, ...args));
+  syncBuiltinESMExports();
+  try { verifyStale(); } finally { backpointer.mock.restore(); syncBuiltinESMExports(); }
+});
+
+test("vault checker reports indexed symlinks and invalid project keys alongside valid siblings", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  gitIn(root, "config", "core.symlinks", "false");
+  await write(root, "indexed.md", "README.md");
+  const blob = gitIn(root, "hash-object", "-w", "indexed.md");
+  gitIn(root, "update-index", "--add", "--cacheinfo", `120000,${blob},indexed.md`);
+  assert.ok((await lstat(path.join(root, "indexed.md"))).isFile());
+  for (const project of ["Invalid_key", "valid"]) await mkdir(path.join(root, "projects", project), { recursive: true });
+  const { checkVault } = await loadWiki("wiki-check");
+  const { projectNames, scannedFiles } = await loadWiki("lib");
+  const rulesForVault = () => checkVault(root).map(({ file, rule }) => `${file}:${rule}`);
+  const rules = rulesForVault();
+  assert.ok(rules.includes("indexed.md:unsafe-path"));
+  assert.ok(rules.includes("projects/Invalid_key:invalid-project-key"));
+  assert.ok(rules.includes("projects/valid/PROJECT.md:missing-project-file"));
+  assert.ok(rules.includes("hot.md:missing-hot"));
+  assert.throws(() => projectNames(root), /Invalid project directory name/);
+  await rename(path.join(root, "projects"), path.join(root, "project-dirs"));
+  await write(root, "projects", "README.md");
+  for (const mode of ["100644", "120000"]) {
+    gitIn(root, "update-index", "--add", "--cacheinfo", `${mode},${blob},projects`);
+    const findings = rulesForVault();
+    assert.equal(findings.filter((rule) => rule === "projects:unsafe-path").length, 1);
+    assert.ok(findings.includes("hot.md:missing-hot"));
+  }
+  const files = Array.from({ length: 16_000 }, (_, i) => `synthetic/index-entry-${i}.md`);
+  const input = files.map((name) => `100644 ${blob}\t${name}\0`).join("");
+  run("git", ["-C", root, "update-index", "-z", "--index-info"], { input });
+  assert.ok(gitIn(root, "ls-files", "-z").length < 1024 ** 2);
+  assert.ok(gitIn(root, "ls-files", "-z", "--stage").length > 1024 ** 2);
+  assert.deepEqual(scannedFiles(root), {
+    files: ["indexed.md", "projects", ...files.sort()], indexedSymlinks: new Set(["indexed.md", "projects"]),
+  });
+});
+
+test("vault checker reports unsafe entries and continues independent findings", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { checkVault } = await loadWiki("wiki-check");
+  const { projectNames } = await loadWiki("lib");
+  await write(root, "README.md", "# Vault\n\n[Broken](missing.md)\n");
+  try {
+    await symlink("README.md", path.join(root, "linked.md"));
+  } catch (error) {
+    if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+    t.skip("Symbolic link creation is unavailable");
+    return;
+  }
+  gitIn(root, "add", "--", "linked.md");
+  const findings = checkVault(root);
+  assert.ok(findings.some((finding) => finding.file === "linked.md" && finding.rule === "unsafe-path"));
+  assert.ok(findings.some((finding) => finding.file === "README.md" && finding.rule === "markdown-link"));
+  await symlink("README.md", path.join(root, "projects"));
+  gitIn(root, "add", "--", "projects");
+  const rules = checkVault(root).map(({ file, rule }) => `${file}:${rule}`);
+  assert.equal(rules.filter((rule) => rule === "projects:unsafe-path").length, 1);
+  assert.ok(rules.includes("README.md:markdown-link"));
+  await rm(path.join(root, "projects"));
+  if (process.platform !== "win32") {
+    await mkdir(path.join(root, "projects", "invalid\\key"), { recursive: true });
+    assert.throws(() => projectNames(root), /Invalid project directory name/);
+  }
+});
+
 test("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
   const root = await scratch(t);
-  run("git", ["init", "-q", root]);
-  const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
-  const { overlapCheck, pathsOverlap } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  gitIn(root, "init", "-q");
+  const { initVault } = await loadWiki("scaffold");
+  const { overlapCheck, pathsOverlap } = await loadWiki("wiki");
   initVault(root);
   const ids = ["first-01arz3ndektsv4rrffq69g5fav", "second-01arz3ndektsv4rrffq69g5faw"];
   for (const id of ids) await writeFile(path.join(root, "projects/wiki/briefs/now", `${id}.md`),
@@ -472,144 +809,12 @@ async function exists(file) {
   }
 }
 
-test("Supervisor observes Herdr with a mock and supervises one native-session request to a governance stop", async (t) => {
-  const directory = await scratch(t);
-  const playbook = await supervisor("SKILL.md");
-  const adapter = await supervisor("references/herdr.md");
-  const observations = shellBlocks(adapter);
-  assert.equal(observations.length, 2);
-  const mock = path.join(directory, "mock-herdr.mjs");
-  const callsFile = path.join(directory, "calls.jsonl");
-  await writeFile(mock, [
-    'import { appendFileSync } from "node:fs";',
-    'const args = process.argv.slice(2);',
-    'appendFileSync(process.env.calls_file, JSON.stringify(args) + "\\n");',
-    'const pane = { id: "w1:p2", name: "widget-driver" };',
-    'const reads = {',
-    '  "workspace list": ["w1"], "pane list": [pane], "agent list": [pane.name],',
-    '  "pane get": pane, "pane process-info": { cwd: process.env.worktree }, "pane read": "Driver ready",',
-    '};',
-    'const key = args.slice(0, 2).join(" ");',
-    'if (Object.hasOwn(reads, key)) console.log(JSON.stringify(reads[key]));',
-    'else process.exitCode = 64;',
-  ].join("\n"));
-  const worktree = path.join(directory, "repo with 'quotes'; $(literal)");
-  await mkdir(worktree);
-  assert.equal(await realpath(worktree), worktree);
-  const pane = { id: "w1:p2", name: "widget-driver" };
-  const bindings = { worktree, pane_id: pane.id, calls_file: callsFile, mock_script: mock };
-  const observe = (script) => shell('herdr() { node "$mock_script" "$@"; }\n' + script, bindings)
-    .split("\n").map((line) => JSON.parse(line));
-
-  // Exercise the documented startup read sequence and route qualification in the fixture.
-  const startup = new Map([
-    ["hot.md", await supervisor("templates/hot.md")],
-    ["_meta/voice.md", "Use concise observed progress.\n"],
-    [privateNote, "Selected terminal and scheduler: fixture.\n"],
-    ["PROJECT.md", await wiki("templates/project-index.md")],
-    ["briefs/now/", await supervisor("templates/brief-checkpoint.md")],
-  ]);
-  for (const [file, contents] of startup) {
-    assert.ok(playbook.includes(file), file);
-    assert.ok(contents.trim(), file);
-  }
-  const hotTemplate = startup.get("hot.md");
-  assert.equal(await wiki("templates/hot.md"), hotTemplate);
-  assert.match(hotTemplate, /dataview/);
-  assert.match(playbook, /exact `change_id` across `briefs\/\{now,next,later,parked\}\//);
-  assert.match(playbook, /reject duplicate matches/i);
-  const briefCheckpoint = note(startup.get("briefs/now/")).data;
-  assert.equal(briefCheckpoint.stage, "finish-ready");
-  assert.equal(briefCheckpoint.change_id, exampleId);
-  assert.match(playbook, /same turn/);
-  assert.match(playbook, /verified in-session/);
-  assert.match(playbook, /positive evidence proves the action did not take effect/);
-
-  let pending;
-  let generation = 0;
-  const bind = { change: exampleId, phase: "local delivery", session: "native 'session'; $(literal)", request: "D1" };
-  const arm = (nextBinding) => {
-    assert.equal(pending, undefined, "only one outstanding check");
-    pending = { id: ++generation, binding: nextBinding };
-    return pending.id;
-  };
-  const wake = (id) => {
-    if (pending?.id !== id) return null;
-    const { binding } = pending;
-    pending = undefined;
-    return binding;
-  };
-  assert.deepEqual(wake(arm({ probe: true })), { probe: true });
-
-  const [inventory, inspection] = observations.map(observe);
-  assert.deepEqual(inventory, [["w1"], [pane], [pane.name]]);
-  assert.deepEqual(inspection, [pane, { cwd: worktree }, "Driver ready"]);
-
-  // The qualified test-only transport gets identity from native readback, outside Herdr.
-  const request = {
-    identity: bind, text: "Request D1: deliver " + exampleId + " with '$literal' and a semicolon;",
-  };
-  const grant = { identity: bind, worktree, requestSha256: digest(request.text), remaining: 2 };
-  const live = { session: bind.session, process: "launch-01", cwd: worktree, transport: "private-channel-01" };
-  const seal = Object.freeze({ ...live });
-  const accepted = [];
-  const deliver = (target, nativeReadback, phaseRequest) => {
-    assert.deepEqual(nativeReadback, target, "native session or bound transport changed");
-    assert.equal(nativeReadback.session, grant.identity.session);
-    assert.equal(nativeReadback.cwd, grant.worktree);
-    assert.ok(grant.remaining > 0);
-    assert.deepEqual(phaseRequest.identity, grant.identity);
-    assert.equal(digest(phaseRequest.text), grant.requestSha256, "exact request bytes");
-    accepted.push({ session: target.session, transport: target.transport, request: phaseRequest });
-    return { acknowledgment: "lost" };
-  };
-  // The same Herdr label and pane can refer to a replaced native session.
-  const replacement = { ...live, session: "replacement-session", process: "launch-02" };
-  const changedTransport = { ...live, transport: "private-channel-02" };
-  assert.throws(() => deliver(seal, replacement, request), /native session or bound transport changed/);
-  assert.throws(() => deliver(seal, changedTransport, request), /native session or bound transport changed/);
-  assert.throws(() => deliver(seal, live, { ...request, text: request.text + " changed" }), /exact request bytes/);
-  assert.deepEqual(accepted, []);
-  assert.deepEqual(deliver(seal, live, request), { acknowledgment: "lost" });
-  const firstWake = arm(bind); // Uncertain delivery still arms in the launch turn.
-  assert.equal(pending.id, firstWake);
-  assert.deepEqual(wake(firstWake), bind);
-  assert.deepEqual(observe(observations[1]), inspection);
-  assert.deepEqual(accepted, [{ session: bind.session, transport: seal.transport, request }]);
-  const calls = (await readFile(callsFile, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
-  const paneReads = [
-    ["pane", "get", pane.id],
-    ["pane", "process-info", "--pane", pane.id],
-    ["pane", "read", pane.id, "--source", "recent-unwrapped", "--lines", "40"],
-  ];
-  assert.deepEqual(calls, [["workspace", "list"], ["pane", "list"], ["agent", "list"], ...paneReads, ...paneReads]);
-
-  const routineWake = arm(bind); // Working through a recoverable check failure.
-  assert.equal(wake(firstWake), null);
-  assert.deepEqual(wake(routineWake), bind);
-  const readback = { finishReady: true, candidate: "a".repeat(40), finishGrant: null };
-  assert.ok(readback.finishReady && !readback.finishGrant);
-  assert.equal(pending, undefined);
-  const card = await supervisor("templates/decision-card.md");
-  assert.match(card, /^1\. \*\*Recommended\.\*\*/m);
-  assert.match(card, /^2\. /m);
-  assert.ok(card.includes(exampleId) && card.includes(readback.candidate));
-  assert.match(card, /separate grant/);
-  const finishGrant = { change: bind.change, candidate: readback.candidate, phase: "protected finish" };
-  assert.equal(finishGrant.candidate, readback.candidate);
-  const finishBinding = { ...bind, phase: finishGrant.phase, request: "D2" };
-  const unblockWake = arm(finishBinding);
-  assert.deepEqual(pending.binding, finishBinding); // Verified in the unblock turn.
-  assert.deepEqual(wake(unblockWake), finishBinding);
-  assert.equal(pending, undefined);
-});
-
 async function setupVault(t) {
   const directory = await scratch(t);
   const vault = path.join(directory, "vault; literal");
   const repo = path.join(directory, "repo with 'quotes' $(literal)");
   const project = path.join(vault, projectPath);
-  const git = (root, ...args) => run("git", ["-C", root, ...args]);
+  const git = gitIn;
   for (const root of [vault, repo]) {
     await mkdir(path.join(root, "_meta"), { recursive: true });
     git(root, "init", "-q");

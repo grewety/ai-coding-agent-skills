@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -760,14 +760,17 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   let drift = false;
   let pending = false;
   let head = null;
+  let verifiedCheckout = false;
+  const host = readBindings(local).find((entry) => entry.project_key === project)?.repository_host ?? "github.com";
 
   if (!repoRoot || !existsSync(repoRoot)) {
     drift = true;
     messages.push(`${project} checkout unavailable (${repoRoot ? "missing path" : "unconfigured in _meta/local.md"})`);
-  } else if (!verifyBoundRepository(repoRoot, repo, readBindings(local).find((entry) => entry.project_key === project)?.repository_host ?? "github.com")) {
+  } else if (!verifyBoundRepository(repoRoot, repo, host)) {
     drift = true;
     messages.push(`${project} checkout unavailable (repository identity mismatch)`);
   } else {
+    verifiedCheckout = true;
     pending = true;
     messages.push(`${project} reciprocal private pointer verification pending`);
     const headResult = git(repoRoot, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
@@ -790,8 +793,12 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   let pulls = null;
   try {
     if (!options.online) throw new Error("not requested");
-    issues = ghNumbers(repo, "issue");
-    pulls = ghNumbers(repo, "pr");
+    if (!verifiedCheckout) throw new Error("repository identity unverified");
+    if (host !== "github.com" && !host.endsWith(".ghe.com")) throw new Error("unsupported remote provider");
+    const selector = `${host}/${repo}`;
+    const listNumbers = options.listNumbers ?? ghNumbers;
+    issues = listNumbers(selector, "issue");
+    pulls = listNumbers(selector, "pr");
     if (!sameSet(expectedIssues, issues) || !sameSet(expectedPulls, pulls)) {
       drift = true;
       messages.push(`${project} github drift: briefs/now issues ${show(expectedIssues)} pulls ${show(expectedPulls)}; github issues ${show(issues)} pulls ${show(pulls)}`);
@@ -801,65 +808,41 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     messages.push(`${project} github verification pending (${error.message})`);
   }
 
-  const resolvedRepoRoot = head !== null ? path.resolve(repoRoot) : null;
   const pool = new Map();
-  let hadUnavailableWorktree = false;
+  let worktrees = [], common;
+  if (verifiedCheckout) {
+    try {
+      worktrees = discoverWorktrees(repoRoot);
+      common = gitAbsolutePath(repoRoot, "--git-common-dir");
+      if (!common) throw new Error("Missing Git common directory");
+    } catch {
+      messages.push(`${project} worktree inventory unavailable`);
+      return { drift: true, pending: true, messages };
+    }
+  }
+  const explicitByPath = new Map(explicitWorktrees.map((binding) => [path.resolve(binding.path), binding]));
 
-  const registeredWorktrees = head === null ? new Set() : new Set(discoverWorktrees(repoRoot).filter((wt) => !wt.prunable).map((wt) => path.resolve(wt.path)));
-  for (const binding of explicitWorktrees) {
-    if (!registeredWorktrees.has(path.resolve(binding.path)) || !existsSync(binding.path) || git(binding.path, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
+  for (const wt of worktrees) {
+    const resolved = path.resolve(wt.path);
+    const binding = explicitByPath.get(resolved);
+    if (wt.isPrimary && !binding) continue;
+    explicitByPath.delete(resolved);
+    const observation = common && observeRegisteredWorktree(wt, common);
+    if (!observation) {
       drift = true;
-      hadUnavailableWorktree = true;
-      messages.push(`${project} worktree unavailable (missing or invalid git worktree)`);
+      messages.push(`${project} worktree unavailable (stale linked worktree registration)`);
       continue;
     }
-    const resolved = path.resolve(binding.path);
-    const wtHead = git(binding.path, ["rev-parse", "HEAD"]).stdout.trim();
-    const porcelain = git(binding.path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]).stdout.trim();
-    const branchRes = git(binding.path, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFailure: true });
-    const branch = branchRes.status === 0 && branchRes.stdout.trim() !== "HEAD" ? branchRes.stdout.trim() : null;
+    if (observation.head === null) messages.push(`${project} worktree has no commits (${wt.branch ?? "unborn HEAD"})`);
     pool.set(resolved, {
-      path: binding.path,
-      resolvedPath: resolved,
-      head: wtHead,
-      branch,
-      flag: porcelain ? "dirty" : "clean",
-      explicit: true,
-      linked: resolvedRepoRoot !== null && resolved !== resolvedRepoRoot,
-      explicitChangeId: binding.changeId ?? extractChangeIdToken(branch || path.basename(binding.path)),
+      ...observation, path: wt.path, resolvedPath: resolved, branch: wt.branch,
+      explicit: Boolean(binding), linked: !wt.isPrimary,
+      explicitChangeId: binding?.changeId ?? extractChangeIdToken(wt.branch || path.basename(wt.path)),
     });
   }
-
-  if (head !== null) {
-    for (const wt of discoverWorktrees(repoRoot)) {
-      if (wt.isPrimary) continue;
-      if (wt.prunable || !existsSync(wt.path) || git(wt.path, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
-        drift = true;
-        hadUnavailableWorktree = true;
-        messages.push(`${project} worktree unavailable (linked worktree missing or prunable)`);
-        continue;
-      }
-      const resolved = path.resolve(wt.path);
-      if (pool.has(resolved)) {
-        const existing = pool.get(resolved);
-        existing.branch ??= wt.branch;
-        existing.linked = true;
-        existing.explicitChangeId ??= extractChangeIdToken(wt.branch || path.basename(wt.path));
-      } else {
-        const wtHead = git(wt.path, ["rev-parse", "HEAD"]).stdout.trim();
-        const porcelain = git(wt.path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]).stdout.trim();
-        pool.set(resolved, {
-          path: wt.path,
-          resolvedPath: resolved,
-          head: wtHead,
-          branch: wt.branch,
-          flag: porcelain ? "dirty" : "clean",
-          explicit: false,
-          linked: true,
-          explicitChangeId: extractChangeIdToken(wt.branch || path.basename(wt.path)),
-        });
-      }
-    }
+  if (explicitByPath.size) {
+    drift = true;
+    messages.push(`${project} worktree unavailable (missing or invalid git worktree)`);
   }
 
   const candidates = [...pool.values()];
@@ -895,13 +878,13 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
       if (item.data.worktree_head) {
         if (chosen) {
           if (chosen.head !== item.data.worktree_head) {
-            const relation = classifyCommitRelation(chosen.path, item.data.worktree_head, chosen.head);
+            const relation = chosen.head ? classifyCommitRelation(chosen.path, item.data.worktree_head, chosen.head) : "unborn_head";
             drift = true;
             messages.push(
-              `${project} worktree drift (${relation}): ${changeId} actual ${chosen.flag} ${chosen.head} does not match briefs/now/ worktree_head ${item.data.worktree_head}`,
+              `${project} worktree drift (${relation}): ${changeId} actual ${chosen.flag} ${chosen.head ?? "unborn HEAD"} does not match briefs/now/ worktree_head ${item.data.worktree_head}`,
             );
           }
-        } else if (head && item.data.worktree_head !== head && !hadUnavailableWorktree) {
+        } else if (verifiedCheckout && item.data.worktree_head !== head) {
           drift = true;
           messages.push(
             `${project} worktree drift (missing_worktree): ${changeId} declares worktree_head ${item.data.worktree_head} but no matching worktree found`,
@@ -923,32 +906,77 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   return { drift, pending, messages };
 }
 
+const gitPathTerminator = process.platform === "win32" ? /\r?\n$/ : /\n$/;
+
+export function gitAbsolutePath(root, option) {
+  const result = git(root, ["rev-parse", "--path-format=absolute", option], { allowFailure: true });
+  return result.status === 0 ? realpathSync(result.stdout.replace(gitPathTerminator, "")) : null;
+}
+
+export function verifyRegisteredWorktree(wt, common) {
+  if (wt.prunable) return null;
+  try {
+    const root = path.resolve(wt.path);
+    if (realpathSync(root) !== root || gitAbsolutePath(root, "--show-toplevel") !== root ||
+        gitAbsolutePath(root, "--git-common-dir") !== common) return null;
+    const directory = gitAbsolutePath(root, "--absolute-git-dir");
+    if (wt.isPrimary ? directory !== common : !directory || path.dirname(directory) !== path.join(common, "worktrees")) return null;
+    if (!wt.isPrimary) {
+      const pointer = readText(path.join(directory, "gitdir")).replace(gitPathTerminator, "");
+      if (path.resolve(directory, pointer) !== path.join(root, ".git")) return null;
+    }
+    const branchResult = git(root, ["symbolic-ref", "--quiet", "HEAD"], { allowFailure: true });
+    if (branchResult.status !== 0 && branchResult.status !== 1) return null;
+    const branch = branchResult.status === 0 ? branchResult.stdout.trim().replace(/^refs\/heads\//, "") : null;
+    if (branch !== wt.branch) return null;
+    const headResult = git(root, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
+    const head = headResult.status === 0 ? headResult.stdout.trim() : null;
+    if (head !== wt.head || (head === null && !wt.branch)) return null;
+    return { head };
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+function observeRegisteredWorktree(wt, common) {
+  const identity = verifyRegisteredWorktree(wt, common);
+  if (!identity) return null;
+  const status = git(wt.path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], { allowFailure: true });
+  return status.status === 0 ? { ...identity, flag: status.stdout.trim() ? "dirty" : "clean" } : null;
+}
+
 export function discoverWorktrees(repoRoot) {
-  const res = git(repoRoot, ["worktree", "list", "--porcelain"], { allowFailure: true });
-  if (res.status !== 0) return [];
-  const resolvedPrimary = path.resolve(repoRoot);
-  const blocks = res.stdout.replace(/\r\n/g, "\n").trim().split(/\n\n+/).filter(Boolean);
+  const res = git(repoRoot, ["worktree", "list", "--porcelain", "-z"], { allowFailure: true });
+  if (res.status !== 0) throw new Error("Worktree inventory unavailable");
+  const blocks = res.stdout.split("\0\0").filter(Boolean);
   const entries = [];
-  for (const block of blocks) {
-    let wtPath = null;
-    let head = null;
+  for (const [index, block] of blocks.entries()) {
+    const [location, ...fields] = block.split("\0");
+    const worktreePath = location.slice("worktree ".length);
+    if (!location.startsWith("worktree ") || !path.isAbsolute(worktreePath)) throw new Error("Worktree inventory unavailable");
+    if (fields.includes("bare")) continue;
+    let head;
     let branch = null;
     let prunable = false;
-    for (const line of block.split("\n")) {
-      if (line.startsWith("worktree ")) wtPath = line.slice("worktree ".length).trim();
-      else if (line.startsWith("HEAD ")) head = line.slice("HEAD ".length).trim();
-      else if (line.startsWith("branch refs/heads/")) branch = line.slice("branch refs/heads/".length).trim();
-      else if (line.startsWith("prunable")) prunable = true;
+    for (const field of fields) {
+      if (field.startsWith("HEAD ")) {
+        const value = field.slice("HEAD ".length);
+        if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) head = /^0+$/.test(value) ? null : value;
+      }
+      else if (field.startsWith("branch refs/heads/")) branch = field.slice("branch refs/heads/".length);
+      else if (field === "prunable" || field.startsWith("prunable ")) prunable = true;
     }
-    if (!wtPath) continue;
+    if (head === undefined) throw new Error("Worktree inventory unavailable");
     entries.push({
-      path: wtPath,
+      path: worktreePath,
       head,
       branch,
       prunable,
-      isPrimary: path.resolve(wtPath) === resolvedPrimary,
+      isPrimary: index === 0,
     });
   }
+  if (!entries.length) throw new Error("Worktree inventory unavailable");
   return entries;
 }
 

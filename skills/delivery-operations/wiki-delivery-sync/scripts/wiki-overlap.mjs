@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { git, lanes, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
 import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
-import { discoverWorktrees, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
+import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
   "win32",
@@ -224,27 +224,34 @@ export function renderOverlapCheck(result) {
 
 function loadProjectRepoContext(root, project) {
   const projFile = projectFile(root, project, "PROJECT.md");
-  const projData = existsSync(projFile) ? parseFrontmatter(readText(projFile)).data : {};
+  if (!existsSync(projFile) || !lstatSync(projFile).isFile()) throw new Error("Missing or invalid PROJECT.md for overlap-check");
+  const projData = parseFrontmatter(readText(projFile)).data;
   const repository = projectRepository(projData, project);
-  let repoRoot = null;
-  if (repository) {
-    const localFile = safeVaultPath(root, "_meta/local.md");
-    if (existsSync(localFile)) {
-      privateSafe(root);
-      const binding = readBindings(readText(localFile)).find((entry) => entry.project_key === project && entry.repository === repository);
-      if (binding && verifyBoundRepository(binding.repository_root, repository, binding.repository_host ?? "github.com")) repoRoot = binding.repository_root;
-    }
-  } else if (project === "wiki") {
-    repoRoot = root;
+  const localFile = safeVaultPath(root, "_meta/local.md");
+  let binding;
+  if (existsSync(localFile)) {
+    privateSafe(root);
+    binding = readBindings(readText(localFile)).find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   }
-
-  if (repository && !repoRoot) throw new Error("Repository identity could not be verified for overlap-check");
+  if (binding && (binding.project_key !== project || binding.repository !== repository)) throw new Error("PROJECT.md disagrees with private binding");
+  let repoRoot = project === "wiki" && !repository ? root : null;
+  if (repository) {
+    if (!binding || !verifyBoundRepository(binding.repository_root, repository, binding.repository_host ?? "github.com")) {
+      throw new Error("Repository identity could not be verified for overlap-check");
+    }
+    repoRoot = binding.repository_root;
+  }
   if (!repoRoot || !existsSync(repoRoot) || git(repoRoot, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
     return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
 
-  const ls = git(repoRoot, ["ls-files", "-z"], { allowFailure: true });
-  const files = ls.status === 0 ? ls.stdout.split("\0").filter(Boolean) : [];
+  let inventory;
+  try {
+    inventory = git(repoRoot, ["ls-files", "-z"]).stdout;
+  } catch (error) {
+    throw new Error("Repository file inventory unavailable", { cause: error });
+  }
+  const files = inventory.split("\0").filter(Boolean);
   const repoFiles = new Set(files);
   const filesByBasename = new Map();
   const skillDirs = new Map();
@@ -269,6 +276,7 @@ function loadProjectRepoContext(root, project) {
     skillDirs,
     topDirs,
     worktrees: discoverWorktrees(repoRoot),
+    common: gitAbsolutePath(repoRoot, "--git-common-dir"),
   };
 }
 
@@ -310,6 +318,10 @@ function extractBriefScope(changeId, data, body, repoContext) {
     specSet.add(cap);
   }
 
+  for (const spec of specSet) {
+    if (!validSpecKey(spec)) throw new Error("Invalid capability spec scope");
+    pathSet.add(`openspec/specs/${spec}`);
+  }
   const dependencies = extractBriefDependencies(data, body);
   return {
     paths: collapseRedundantPaths([...pathSet]),
@@ -324,49 +336,71 @@ function readOpenSpecChangeScope(changeId, repoContext) {
   const rootsToCheck = [];
   for (const wt of repoContext.worktrees) {
     if (!worktreeMatchesBrief(wt, changeId)) continue;
-    if (wt.prunable || !existsSync(wt.path) || realpathSync(wt.path) !== path.resolve(wt.path)) throw new Error("Stale worktree registration");
-    const top = git(wt.path, ["rev-parse", "--show-toplevel"], { allowFailure: true });
-    const common = git(wt.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFailure: true });
-    const expected = git(repoContext.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFailure: true });
-    if (top.status !== 0 || common.status !== 0 || expected.status !== 0 || path.resolve(top.stdout.trim()) !== path.resolve(wt.path) || realpathSync(common.stdout.trim()) !== realpathSync(expected.stdout.trim())) throw new Error("Stale worktree identity");
+    if (!repoContext.common || !verifyRegisteredWorktree(wt, repoContext.common)) throw new Error("Stale worktree identity");
     rootsToCheck.push(wt.path);
   }
-  rootsToCheck.push(repoContext.repoRoot);
-
-  for (const candidateRoot of rootsToCheck) {
+  let evidence;
+  for (const candidateRoot of new Set([...rootsToCheck, repoContext.repoRoot])) {
     const changeDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}`);
-    if (!existsSync(changeDir)) continue;
+    if (!existsSync(changeDir)) {
+      if (rootsToCheck.includes(candidateRoot)) throw new Error("Missing change directory in matching worktree");
+      continue;
+    }
     if (!lstatSync(changeDir).isDirectory()) throw new Error("Invalid change directory");
     const paths = [];
     const specs = [];
     const proposalFile = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/proposal.md`);
-    if (existsSync(proposalFile)) {
-      if (!lstatSync(proposalFile).isFile()) throw new Error("Invalid proposal file");
-      const proposalText = readText(proposalFile);
-      const contractMatch = proposalText.match(/```openspec-goal-contract\s*\n([\s\S]*?)\n```/);
-      if (!contractMatch && proposalText.includes("```openspec-goal-contract")) throw new Error("Invalid goal contract fence");
-      if (contractMatch) {
-        let parsed;
-        try { parsed = JSON.parse(contractMatch[1]); } catch { throw new Error("Invalid goal contract JSON"); }
-        if (!Array.isArray(parsed?.scope)) throw new Error("Invalid goal contract scope");
-        for (const item of parsed.scope) {
-          const norm = normalizeScopePath(item);
-          if (!norm) throw new Error("Invalid goal contract scope path");
-          paths.push(norm);
-        }
+    if (!existsSync(proposalFile) || !lstatSync(proposalFile).isFile()) throw new Error("Missing or invalid proposal file");
+    const proposalText = readText(proposalFile);
+    const contract = readGoalContract(proposalText);
+    if (contract !== null) {
+      let parsed;
+      try { parsed = JSON.parse(contract); } catch { throw new Error("Invalid goal contract JSON"); }
+      if (!Array.isArray(parsed?.scope)) throw new Error("Invalid goal contract scope");
+      for (const item of parsed.scope) {
+        const norm = normalizeScopePath(item);
+        if (!norm) throw new Error("Invalid goal contract scope path");
+        paths.push(norm);
       }
     }
     const specsDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/specs`);
     if (existsSync(specsDir)) {
       if (!lstatSync(specsDir).isDirectory()) throw new Error("Invalid specs directory");
-      for (const entry of readdirSync(specsDir, { withFileTypes: true })) {
-        if (entry.isSymbolicLink()) throw new Error("Symbolic link in specs directory");
-        if (entry.isDirectory() && !entry.name.startsWith(".")) specs.push(entry.name);
-      }
+      specs.push(...discoverSpecKeys(specsDir));
     }
-    return { paths, specs };
+    specs.sort();
+    if (evidence && (evidence.proposalText !== proposalText || JSON.stringify(evidence.specs) !== JSON.stringify(specs))) {
+      throw new Error("Conflicting proposal evidence for matching worktrees");
+    }
+    evidence = { proposalText, paths, specs };
   }
-  return { paths: [], specs: [] };
+  return { paths: evidence?.paths ?? [], specs: evidence?.specs ?? [] };
+}
+
+function readGoalContract(text) {
+  let fence = null;
+  let contract = null;
+  for (const line of text.split(/\r?\n/)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (!fence.lines && marker && marker[1][0] === "`" && marker[2].trim().startsWith("openspec-goal-contract")) {
+        throw new Error("Invalid nested goal contract fence");
+      }
+      if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) {
+        if (fence.lines) contract = fence.lines.join("\n");
+        fence = null;
+      } else {
+        fence.lines?.push(line);
+      }
+    } else if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
+      const info = marker[2].trim();
+      const goal = info.startsWith("openspec-goal-contract");
+      if (goal && (info !== "openspec-goal-contract" || contract !== null)) throw new Error("Invalid or multiple goal contract fences");
+      fence = { marker: marker[1], lines: goal ? [] : null };
+    }
+  }
+  if (fence?.lines) throw new Error("Invalid goal contract fence");
+  return contract;
 }
 
 function extractMarkdownSection(body, headingName) {
@@ -481,10 +515,31 @@ function normalizeScopePath(raw) {
   return stripped;
 }
 
+function validSpecKey(key) {
+  return key.split("/").every((component) => /^[a-z0-9][a-z0-9-]*$/.test(component));
+}
+
+function discoverSpecKeys(root, prefix = "") {
+  const keys = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) throw new Error("Symbolic link in specs directory");
+    if (entry.isDirectory() && !entry.name.startsWith(".")) {
+      const key = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (!validSpecKey(key)) throw new Error("Invalid capability spec scope");
+      keys.push(...discoverSpecKeys(path.join(root, entry.name), key));
+    }
+    if (entry.name === "spec.md") {
+      if (!entry.isFile() || !prefix) throw new Error("Invalid capability spec file");
+      keys.push(prefix);
+    }
+  }
+  return keys;
+}
+
 function extractSpecNamesFromText(text) {
   const specs = new Set();
   if (!text) return specs;
-  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*)(?:\/spec\.md|\b)/g)) {
+  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md|\/)?(?:\.)?(?=$|[#`\s"'“”‘’()[\]{}<>,;:!?*_~])/g)) {
     specs.add(m[1]);
   }
   return specs;
