@@ -38,8 +38,9 @@ Goal-First and low-touch markers apply through a verified adopting integrated
 parent. Existing frozen approvals retain their original boundaries.
 [Operator tutorial](openspec-operator-tutorial.md).
 
-A later parent may opt into `propose-to-finish-ready` instead of this
-repository's `propose-to-freeze` policy. Seal the authorized brief before
+This repository selects `propose-to-finish-ready` for plans whose verified
+integrated parent contains that marker. Earlier plans retain their selected
+policy. Seal the authorized brief before
 planning; strict validation and accepted charter review precede the plan-only
 freeze. `brief-continue` compares the committed Goal Contract with the seal
 and retained budget observation and emits bounded local approval and a grant,
@@ -134,7 +135,7 @@ restrictions need an explicit change, not silent cancellation. Host/tool approva
 controls and reviewer pane-selection requirements remain in force.
 
 The workspace recipe and read-only helper validate canonical paths, exact base,
-branch registration, creation/reuse and clean retirement; the orchestrator runs
+branch registration, creation/reuse and clean retirement; the Driver runs
 and verifies their argument arrays. Worktrees isolate the directory/index, not
 shared Git refs, services, caches or agent identity. Bootstrap uses the target
 project's documented recipe, not invented dependency commands. Existing dirty
@@ -470,7 +471,7 @@ revision.
 
 Start with `/openspec-explore` if needed, then send
 `/openspec-propose pin-note`. Use the full generated name for later commands
-and records. The orchestrator prepares the isolated checkout before native
+and records. The Driver prepares the isolated checkout before native
 scaffolding and tracks the proposal, delta, design and native tasks.
 For a primary human-facing surface, use `/capability-wireframes` and keep
 proposal HTML/PNG in the change package. Maintain current product visuals
@@ -505,11 +506,12 @@ It selects task group 1 from the actual tasks and approval, not this example.
 The branch is `change/pin-note-01arz3ndektsv4rrffq69g5fav`.
 Keep it through specification, implementation and review.
 
-The implementer follows `/openspec-apply-change` for that group and reports
-commands, paths and results. The orchestrator verifies exact-SHA gates and
-independent review before recording the proved boxes in `tasks.md`. Verify and
-review the final SHA again if recording progress changes it. The orchestrator
-mediates any checkbox write by stock apply.
+The Driver follows `/openspec-apply-change` for that group and records commands,
+paths and results. It verifies exact-SHA gates and independent review before
+recording proved boxes in `tasks.md`. Verify and review the final SHA again if
+recording progress changes it. The Driver mediates stock apply checkbox writes.
+An explicitly selected qualified sub-worker may perform scoped edits, subject to
+its own isolation and settlement requirements. Earlier plans retain their roles.
 
 Commits use `/git-commit-message`: preview the exact batch, verify its staged
 content and commit automatically under the selected local execution contract.
@@ -529,7 +531,7 @@ Read-only. Do not merge the pull request and do not delete the branch.
 
 The loop stops after the named group. It does not open a pull request and it
 does not start `export-notes`. If no different reviewer can run, stop. The
-implementer must not review its own candidate.
+author must not review its own candidate.
 
 ### Deliver a Goal-First outcome
 
@@ -550,7 +552,7 @@ the contract. In-scope routine failures consume the held budget. A material
 conflict returns `DIRECTION_DRIFT_CHOICE` and names the clause needing a decision.
 Local verification uses a clean disposable checkout pinned to the final
 candidate SHA and fresh independent read-only review of that SHA. A progress
-commit after acceptance needs fresh evidence. The orchestrator owns progress.
+commit after acceptance needs fresh evidence. The Driver owns progress.
 
 ### Review on a pull request
 
@@ -647,7 +649,7 @@ two files is not combined-system evidence.
 | Current behavior | `openspec/specs/<capability>/spec.md`, backed by code and tests |
 | Proposed scope and behavior | Proposal and delta specs of the selected full change name |
 | Technical approach | Change-owned `design.md` where needed |
-| Implementation progress | Change-owned `tasks.md`, written only by the orchestrator |
+| Implementation progress | Change-owned `tasks.md`, written only by the Driver |
 | Specification actions | OpenSpec propose, apply, sync and archive |
 | Commits | `/git-commit-message`; no push. Use factual receipt links. Explicit close follows accepted archive readback. |
 | Human-facing visuals | `/capability-wireframes` |
@@ -667,7 +669,7 @@ own identity, scope, gates and acceptance boundary.
 ## What each skill adds
 
 The [companion skills table](../README.md#sdlc) identifies each package's
-boundary. Keep Git and native task writes with one orchestrator. After
+boundary. Keep Git and native task writes with one Driver. After
 exact gate and review evidence, update native progress in the same change.
 Use the delivery runtime for policy, worktree reconciliation and status, and
 independently recheck actual candidate, integrated and closure evidence at
@@ -679,7 +681,7 @@ Independent changes may be specified and implemented at the same time.
 
 1. Each change gets its own OpenSpec package and its own checkout. Changes do
    not share an index, working directory or mutable test environment.
-2. One operator-designated orchestrator owns each change. Starts and handoffs
+2. One operator-designated Driver owns each change. Starts and handoffs
    for that change are operator-serialized. Two sessions that both observe no
    active run have not acquired a lock. Comments, assignees and refs only show
    a conflict that was already observed.
@@ -819,11 +821,11 @@ neither approval nor commit authority nor restriction/correction-budget reset.
 
 ## Optional exclusive worker runtime
 
-For an integrated project selection, both delivery modes use a qualified
-external implementer and a fresh independent Direct-CLI reviewer.
+When explicitly selected, the exclusive worker route uses a qualified
+external sub-worker and a fresh independent Direct-CLI reviewer.
 `openspec-next` resolves the full change and registered workspace and hands
 the held restrictions to delivery. Inspection reads original-attempt evidence
-and reports its state. The orchestrator uses sealed settlement and exact
+and reports its state. The Driver uses sealed settlement and exact
 post-worker scope to decide whether to prepare the candidate, then requires
 exact-SHA executable gates and independent review with a sealed single-run
 session binding. A Task-Guided successor
@@ -864,10 +866,10 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.14.10 and `openspec-next` 0.9.0 in
-`openspec-development` 1.14.10, and core skill 0.29.9 in
-`autonomous-orchestration` 1.19.9. The `delivery-operations` bundle and Supervisor
-are 1.2.0 and 1.1.0 respectively; wiki sync is 1.2.0.
+Current source versions are delivery 1.15.0 and `openspec-next` 0.9.0 in
+`openspec-development` 1.15.0, and core skill 0.30.0 in
+`autonomous-orchestration` 1.20.0. The `delivery-operations` bundle is 1.2.6,
+Supervisor is 1.1.1, and wiki sync is 1.2.5.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
 sync, host execution, native client discovery, Desktop acceptance or scanner approval.

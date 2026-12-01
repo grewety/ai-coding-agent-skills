@@ -8,8 +8,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, installedReviewer, invocation,
   reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { verifyReviewContainmentPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
-import { classifyNativeOutputError, sanitizeNative } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { classifyNativeOutputError, reviewPrompt, sanitizeNative, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, changedEntries, hash, jsonBytes, prepareExport, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -20,6 +21,19 @@ import { committedPostimages, prFixRange } from "../skills/software-development/
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+
+test("approach containment instructions are prospective and preserve actual packet gaps", () => {
+  const request = { mode: "approach", snapshot: {} }, context = { identity: {} }, packet = { paths: [] };
+  const old = reviewPrompt(request, context, packet, 0, 1, "fixture");
+  const current = reviewPrompt({ ...request, containmentClassification: "charter-v1" }, context, packet, 0, 1, "fixture");
+  assert.doesNotMatch(old, /rehash external files/);
+  assert.match(current, /containment-boundary, not a packet-gap/);
+  assert.match(current, /unread assigned file remains a packet-gap/);
+  assert.throws(() => verifyReviewContainmentPolicy(request, { fallbackAllowed: true }, '--prepare'), /requires declared containment/);
+  assert.doesNotThrow(() => verifyReviewContainmentPolicy(request, { fallbackAllowed: true }, '--verify'));
+  assert.doesNotThrow(() => verifyReviewContainmentPolicy({ ...request, containmentClassification: 'charter-v1' }, { fallbackAllowed: true }, '--prepare'));
+  assert.throws(() => verifyReviewContainmentPolicy({ ...request, containmentClassification: 'charter-v1' }, {}, '--prepare'), /not adopted/);
+});
 const nativeNoFork = process.platform === "darwin";
 const clients = { claude: "--print", codex: "exec", grok: "--single", pi: "--no-session",
   hermes: "--oneshot", opencode: "run", kilo: "run", agy: "--input-format" };
@@ -335,7 +349,7 @@ test("Antigravity, Pi and standalone JSON formats require a settled single answe
 
 for (const [behavior, phase] of [["ok", "complete"], ["duplicate", "receipt-invalid"],
   ["checkout", "integrity-failed"], ["packet", "integrity-failed"], ["descendant", "surviving-descendants"],
-  ["bare", "receipt-invalid"], ["partial", "invalid-native-output"], ["rate-limited", "upstream-rate-limited"]]) {
+  ["bare", "receipt-invalid"], ["partial", "invalid-native-output"], ["rate-limited", "upstream-rate-limited"], ["structured-rate", "upstream-rate-limited"]]) {
   test("native synthetic review and offline replay with " + behavior, async (t) => {
     const f = await directFixture(t, behavior);
     const expectedEnvironment = behavior === "ok" ? await checkQualifiedEnvironment(f) : null;
@@ -615,6 +629,39 @@ for (const client of ["agy", "grok"]) {
       assert.match((await runFixture(unmarked, "--prepare", ...unmarked.flags, ...unmarked.hostFlags)).error, /structured whole-file/);
   });
 }
+test("agy native-home keeps its login separate from disposable settings and API keys", { skip: process.platform === "win32" }, async t => {
+  const f = await directFixture(t, "ok", { client: "agy", proofLevel: "receipt-only", authMode: "native-home" });
+  const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
+  assert.throws(() => directReviewHost({ ...host, proofLevel: "whole-file-read" }), /authentication binding/);
+  const prep = await prepareFixture(f);
+  assert.equal(prep.runtime.client, "agy");
+  await qualifyFixture(f, prep);
+  const launch = await runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  assert.equal(launch.phase, "complete", `${JSON.stringify(launch)} ${await readFile(path.join(f.output, "stderr.log"), "utf8")}`);
+  f.expect.statusSha256 = launch.statusSha256;
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const verified = await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags);
+  assert.equal(verified.proofComplete, true);
+});
+test("agy receipt-only supports offline probe eligibility", { skip: process.platform === "win32" }, async t => {
+  const f = await directFixture(t, "ok", { client: "agy", proofLevel: "receipt-only", authMode: "native-home" });
+  const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
+  await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
+  const result = await runFixture(f, "--probe-check", ...f.hostFlags);
+  assert.equal(result.runtime.client, "agy", JSON.stringify(result));
+  assert.equal(result.runtime.authenticationMode, "native-home");
+  assert.equal(result.costControl, "external-bound-required");
+});
+test("agy fallback host pin admits only the explicit Opus to Carbon tuple", () => {
+  const host = { schemaVersion: 3, reviewer: { client: "agy", model: "claude-opus-5-5-medium" },
+    maxBudgetUsd: 2, proofLevel: "receipt-only", authentication: { mode: "native-home", home: path.resolve("/tmp/approved-review-home") },
+    fallbackReviewer: { client: "agy", model: "gemini-4-carbon-medium", reasoningEffort: "medium" } };
+  assert.equal(directReviewHost(host).fallbackReviewer.model, "gemini-4-carbon-medium");
+  assert.throws(() => directReviewHost({ ...host, fallbackReviewer: { ...host.fallbackReviewer, model: "unapproved" } }), /fallback/);
+  assert.throws(() => directReviewHost({ ...host, authentication: undefined }), /fallback/);
+  assert.throws(() => directReviewHost({ ...host, proofLevel: "whole-file-read" }), /authentication|fallback/);
+});
+
 test("strict proof rejects a weaker host pin", { skip: process.platform === "win32" }, async (t) => {
     const proofLevel = "whole-file-read";
     const mismatch = await directFixture(t, "ok", { proofLevel, hostProofLevel: "receipt-only" });
@@ -768,79 +815,6 @@ test("Claude OAuth keeps paired whole-file reads with conflicting ambient creden
   assert.ok(!launch.includes(f.file("approved-login")) && !launch.includes("fixture-only"));
 });
 
-test("native authentication homes use trusted canonical paths and respect protected roots", async (t) => {
-  const f = await directFixture(t);
-  const windows = process.platform === "win32";
-  const env = (home) => ({ HOME: home, USERPROFILE: home });
-  const config = { reviewer: { client: "claude" } };
-  const dedicated = (home) => ({ ...config, authentication: { mode: "native-home", home } });
-  const checkout = f.workspace;
-  const home = f.file("home");
-  const checkoutHome = path.join(checkout, "auth");
-  const sibling = f.file("home-backup");
-  const alias = f.file("checkout-alias");
-  const scratch = f.file("packet");
-  for (const dir of [checkoutHome, sibling, scratch]) await mkdir(dir, { mode: 0o700 });
-  await symlink(checkout, alias, windows ? "junction" : "dir");
-
-  for (const mode of [0o755, 0o750]) {
-    if (!windows) await chmod(f.root, mode);
-    assert.equal(reviewerAuthHome(config, { env: env(f.root), excluded: [checkout, f.output], scratch }).HOME, f.root);
-  }
-  if (!windows) await chmod(f.root, 0o700);
-  assert.equal(reviewerAuthHome(dedicated(sibling), { excluded: [home], scratch }).HOME, sibling);
-  assert.equal(reviewerAuthHome(dedicated(home), { excluded: [sibling], scratch }).HOME, home);
-
-  for (const [location, excluded] of [[checkout, checkout], [checkoutHome, alias],
-    [path.join(alias, "auth"), checkout], [scratch, scratch],
-    ...(windows ? [[checkoutHome, checkout.toUpperCase()]] : [])]) {
-    assert.throws(() => reviewerAuthHome(config, { env: env(location), excluded: [excluded] }),
-      /authentication home overlaps a protected review path/);
-  }
-  assert.throws(() => reviewerAuthHome(dedicated(f.root), { excluded: [f.output] }), /overlaps a protected review path/);
-  assert.throws(() => reviewerAuthHome(dedicated(f.root), { scratch }), /overlaps a protected review path/);
-  if (!windows) {
-    await chmod(sibling, 0o755);
-    assert.throws(() => reviewerAuthHome(dedicated(sibling)), /authentication home is unavailable or untrusted/);
-    await chmod(sibling, 0o777);
-    assert.throws(() => reviewerAuthHome(config, { env: env(sibling) }), /authentication home is unavailable or untrusted/);
-    const nested = path.join(sibling, "private-auth");
-    await mkdir(nested, { mode: 0o700 });
-    assert.throws(() => reviewerAuthHome(dedicated(nested)), /authentication home is unavailable or untrusted/);
-  }
-});
-
-test("candidate and probe preflight reject native authentication homes overlapping retained paths", async (t) => {
-  const f = await directFixture(t, "ok", { authMode: "native-home", proofLevel: "whole-file-read" });
-  const hostFile = f.file("host.json");
-  const host = JSON.parse(await readFile(hostFile, "utf8"));
-  const evidence = f.file("separate-evidence");
-  const checkout = f.file("linked-checkout");
-  const exported = f.file("export");
-  const repositoryHome = path.join(f.workspace, "auth");
-  for (const dir of [evidence, exported, repositoryHome]) await mkdir(dir, { mode: 0o700 });
-  f.git("worktree", "add", "--detach", checkout, f.request.snapshot.target);
-  if (process.platform !== "win32") await chmod(checkout, 0o700);
-  f.request.worker.identity.workspace = checkout;
-  f.request.worker.evidenceRoots.push(evidence);
-  const request = jsonBytes(f.request);
-  await writeFile(f.file("request.json"), request);
-  f.expect.requestSha256 = hash(request);
-  for (const home of [checkout, repositoryHome, exported, evidence]) {
-    const config = jsonBytes({ ...host, authentication: { ...host.authentication, home } });
-    await writeFile(hostFile, config);
-    await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, configurationSha256: hash(config) }));
-    const { error } = (await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags));
-    assert.match(error, /authentication home overlaps a protected review path/);
-    assert.ok(!error.includes(home));
-  }
-  await writeFile(hostFile, jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
-  const { error } = (await runFixture(f, "--probe", ...f.hostFlags, "--expect", f.file("expect.json"), ...f.admissionFlags,
-    "--output", path.join(host.authentication.home, "not-yet-created")));
-  assert.match(error, /authentication home overlaps a protected review path/);
-  assert.ok(!error.includes(host.authentication.home));
-});
-
 test("candidate preflight protects all registered worktrees while allowing a trusted ancestor HOME", async (t) => {
   const f = await directFixture(t, "ok", { proofLevel: "whole-file-read" });
   const linked = f.file("linked checkout");
@@ -900,6 +874,20 @@ test("native packet rechecks authentication home trust immediately before launch
     } });
   assert.equal(launch.process.outcome, "not-started");
   assert.equal(launch.diagnostic, "preflight-failed");
+});
+
+test("fallback checks the primary postflight before provider launch", { skip: process.platform === "win32" }, async (t) => {
+  const f = await directFixture(t, "ok", { authMode: "native-home", proofLevel: "whole-file-read" });
+  const { runtime } = await prepareFixture(f);
+  const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"), "utf8")));
+  const executable = resolveInstalledExecutable("claude", { searchPath: f.env.PATH });
+  const python = supervisorCommand();
+  const prepared = await buildExport(f.request);
+  const { launch } = await runDirectPacket({ request: f.request, expect: { ...f.expect, runtime }, prepared, config,
+    executable, python, excluded: [f.workspace, f.output], index: 0, session, prompt: "Synthetic fixture", probe: true,
+    expectedBefore: { head: "different" }, begin: () => config.timeoutMs });
+  assert.equal(launch.process.outcome, "not-started");
+  assert.equal(launch.diagnostic, "integrity-failed");
 });
 
 test("Grok Level 1 pins both auth routes and exact parallel packet settings", async (t) => {

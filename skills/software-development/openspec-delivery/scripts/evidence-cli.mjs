@@ -18,6 +18,13 @@ const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{6
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const noNul = (value) => typeof value === "string" && !value.includes("\0");
+// Host-private paths are not portable gate evidence and can disclose profile state.
+const privateGatePath = (arg) => /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
+function portableGateCommands(commands) {
+  requireThat(commands.every(({ argv }) => Array.isArray(argv) && argv.every((arg, index) => typeof arg === "string" &&
+    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg)))),
+    "Gate command contains a private absolute host path");
+}
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const runFile = promisify(execFile);
@@ -179,6 +186,7 @@ export async function captureGateBundle(request, { prepareSnapshot = snapshot } 
     Array.isArray(gates) && gates.length > 0 && gates.length <= maxCommands &&
     gates.every(g => Array.isArray(g.argv) && g.argv.length && g.argv.every(a => typeof a === 'string' && !a.includes('\0')) &&
       Number.isSafeInteger(g.timeoutMs) && g.timeoutMs > 0 && g.timeoutMs <= 3600000), 'Invalid gate capture request');
+  portableGateCommands(gates);
   const tree = git(repo, 'rev-parse', `${head}^{tree}`);
   let identity = null;
   if (request.plan !== undefined) {
@@ -388,6 +396,7 @@ export async function captureGates(request) {
     Array.isArray(bootstrap) && Array.isArray(gates) && gates.length > 0 &&
     bootstrap.length + gates.length <= maxCommands, "Invalid gate run request");
   [...bootstrap, ...gates].forEach(commandSpec);
+  portableGateCommands([...bootstrap, ...gates]);
   const snapshot = candidate({ repo: implementation, base, head, plan, change, mode, target, "expect-plan": planDigest });
   const initial = checkoutObservation(checkout, head, { detached: true });
   requireThat(initial.tree === snapshot.tree, "Gate checkout tree does not match the candidate");

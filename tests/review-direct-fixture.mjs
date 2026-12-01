@@ -132,7 +132,7 @@ function privateWindowsRoot(root) {
     { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: root }, timeout: 15000 });
 }
 
-export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, compactReceipt = mode === "approach" } = {}) {
+export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, compactReceipt = mode === "approach" } = {}) {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "direct-fixture-"));
   t.after(async () => {
     async function unlock(directory) {
@@ -185,10 +185,10 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     [prefix + "tasks.md"]: "## 1. Work\n\n- [ ] 1.1 Implement\n",
   };
   const changedFiles = Array.from({ length: count }, (_item, index) => `file-${index + 1}.txt`);
-  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", incremental, proofLevel ?? null, mode, count]), workspace, async (template) => {
+  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", incremental, proofLevel ?? null, mode, count, fallback]), workspace, async (template) => {
     gitAt(template, "init", "-q");
     await writeFile(path.join(template, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
-      (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") +
+      (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") + (fallback ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" : "") +
       (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
     gitAt(template, "add", ".");
     gitAt(template, "commit", "-qm", "adopt direct review");
@@ -229,7 +229,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     attachments: { "gate.txt": hash("fixture passed\n") }, limits: { diffBytes: count === 1 ? 4096 : 490 },
     snapshot: { base: plan, target, plan, planDigest, diffSha256: hash(diff),
       gates: [{ command: "fixture", commit: target, exitCode: 0, evidence: "gate.txt" }] } };
-  const model = client === "agy" ? "fixture-gemini-model" : "claude-review-fixture";
+  const model = fallback ? "claude-opus-5-5-medium" : client === "agy" ? "fixture-gemini-model" : "claude-review-fixture";
   if (mode === "approach") {
     request.policy.planningModes = Object.fromEntries(Object.keys(sources).map((name) => [name, "100644"]));
     Object.assign(request.worker.identity, { role: "approach-reviewer", plan: null, planDigest: null, candidate: null, implementerSession: null });
@@ -244,6 +244,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
   if (compactReceipt) request.receiptSchemaVersion = 2;
   const host = jsonBytes({ schemaVersion: 3, reviewer: { client, model, timeoutMs: 5000, packetConcurrency: concurrency },
     runTimeoutMs: 120000, maxBudgetUsd: 1, ...(hostProofLevel ? { proofLevel: hostProofLevel } : {}),
+    ...(fallback ? { fallbackReviewer: { client: "agy", model: "gemini-4-carbon-medium" } } : {}),
     ...(authMode ? { authentication: { mode: authMode, ...(authMode === "native-home" ? { home: file("approved-login") } : {}) } } : {}) });
   const expect = { schemaVersion: 2, requestSha256: hash(jsonBytes(request)), exportSha256: null, configurationSha256: hash(host),
     model };
@@ -352,8 +353,15 @@ if (client === "codex" || client === "pi") {
 }
 if (client === "agy") {
   const config = JSON.parse(fs.readFileSync(arg("--settings"), "utf8"));
-  if (process.env.HOME !== path.join(path.dirname(cwd), "home") || config.toolPermission !== "strict" ||
-      config.permissions.allow.length !== 0 || !process.env.GEMINI_API_KEY) process.exit(30);
+  if (config.toolPermission !== "strict" || config.permissions.allow.length !== 0) process.exit(30);
+  if (authMode === "native-home") {
+    if (process.env.HOME !== ${JSON.stringify(file("approved-login"))} || Object.hasOwn(process.env, "GEMINI_API_KEY") ||
+        Object.hasOwn(config, "modelProvider")) process.exit(30);
+  } else if (process.env.HOME !== path.join(path.dirname(cwd), "home") || !process.env.GEMINI_API_KEY || config.modelProvider !== "gemini") process.exit(30);
+  if ((["fallback-rate", "fallback-auth", "fallback-mixed", "fallback-conflict", "fallback-local-rate", "fallback-origin-down", "fallback-model", "fallback-wrong-model"].includes(behavior) || behavior === "fallback-second" && prompt.includes("Packet: 2 of")) && model === "claude-opus-5-5-medium") {
+    fs.writeSync(2, ["fallback-rate", "fallback-second"].includes(behavior) ? "upstream 429 rate limited\\n" : behavior === "fallback-local-rate" ? "Invalid rate limit configuration\\n" : behavior === "fallback-origin-down" ? "upstream 523 overloaded\\n" : behavior === "fallback-model" ? "upstream model claude-opus-5-5-medium unavailable\\n" : behavior === "fallback-wrong-model" ? "upstream model unrelated unavailable\\n" : behavior === "fallback-conflict" ? "429 model unavailable\\n" : behavior === "fallback-mixed" ? "403: model unavailable for this account\\n" : "401 authentication failed\\n");
+    process.exit(23);
+  }
   const conversation_id = require("node:crypto").randomUUID();
   const emit = (event) => fs.writeSync(1, JSON.stringify(event) + "\\n");
   emit({ event: "init", conversation_id, init: { cwd, model, permission_mode: "strict", tools: ["run_command"] } });
@@ -361,8 +369,8 @@ if (client === "agy") {
   emit({ event: "result", result: { conversation_id, status: "SUCCESS", num_turns: 1, response: frame } });
   process.exit(0);
 }
-if (behavior === "rate-limited") {
-  fs.writeSync(2, "429 upstream refused synthetic-secret-and-body\\n");
+if (behavior === "rate-limited" || behavior === "structured-rate") {
+  fs.writeSync(2, behavior === "structured-rate" ? '{"status":429}\\n' : "429 upstream refused synthetic-secret-and-body\\n");
   process.exit(23);
 }
 if (behavior === "hidden-turns" && files.includes("target/smoke.txt") &&
@@ -442,13 +450,18 @@ if client in ('codex', 'pi'):
     sys.exit(0)
 if client == 'agy':
     settings = json.loads(pathlib.Path(arg('--settings')).read_text())
-    if os.environ['HOME'] != os.path.join(os.path.dirname(cwd), 'home') or settings['toolPermission'] != 'strict' or settings['permissions']['allow'] or not os.environ.get('GEMINI_API_KEY'): sys.exit(30)
+    if settings['toolPermission'] != 'strict' or settings['permissions']['allow']: sys.exit(30)
+    if c['authMode'] == 'native-home':
+        if os.environ['HOME'] != c['approvedLogin'] or 'GEMINI_API_KEY' in os.environ or 'modelProvider' in settings: sys.exit(30)
+    elif os.environ['HOME'] != os.path.join(os.path.dirname(cwd), 'home') or not os.environ.get('GEMINI_API_KEY') or settings.get('modelProvider') != 'gemini': sys.exit(30)
+    if (behavior in ('fallback-rate', 'fallback-auth', 'fallback-mixed', 'fallback-conflict', 'fallback-local-rate', 'fallback-origin-down', 'fallback-model', 'fallback-wrong-model') or behavior == 'fallback-second' and 'Packet: 2 of' in prompt) and model == 'claude-opus-5-5-medium':
+        sys.stderr.write('upstream 429 rate limited\\n' if behavior in ('fallback-rate', 'fallback-second') else 'Invalid rate limit configuration\\n' if behavior == 'fallback-local-rate' else 'upstream 523 overloaded\\n' if behavior == 'fallback-origin-down' else 'upstream model claude-opus-5-5-medium unavailable\\n' if behavior == 'fallback-model' else 'upstream model unrelated unavailable\\n' if behavior == 'fallback-wrong-model' else '429 model unavailable\\n' if behavior == 'fallback-conflict' else '403: model unavailable for this account\\n' if behavior == 'fallback-mixed' else '401 authentication failed\\n'); sys.exit(23)
     conversation = str(uuid.uuid4())
     emit(dict(event='init', conversation_id=conversation, init=dict(cwd=cwd, model=model, permission_mode='strict', tools=['run_command'])))
     emit(dict(event='step_update', step_update=dict(conversation_id=conversation, step_type='agent_response', state='DONE', text_delta=frame)))
     emit(dict(event='result', result=dict(conversation_id=conversation, status='SUCCESS', num_turns=1, response=frame)))
     sys.exit(0)
-if behavior == 'rate-limited': sys.stderr.write('429 upstream refused synthetic-secret-and-body\\n'); sys.exit(23)
+if behavior in ('rate-limited', 'structured-rate'): sys.stderr.write('{"status":429}\\n' if behavior == 'structured-rate' else '429 upstream refused synthetic-secret-and-body\\n'); sys.exit(23)
 if behavior == 'hidden-turns' and 'target/smoke.txt' in files and (arg('--max-turns') != '128' or arg('--max-budget-usd') != '0.01'): sys.exit(37)
 if behavior == 'wrong-second-sha' and 'Packet: 2 of' in prompt: frame = frame.replace(c['target'], 'f' * 40, 1)
 if behavior == 'bare': frame = '\\n'.join(line for line in frame.split('\\n') if line not in ('BEGIN_REVIEW_RECEIPT', 'END_REVIEW_RECEIPT'))

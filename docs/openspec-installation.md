@@ -31,7 +31,7 @@ hardening completion blockers, and WSL or case simulations do not replace them.
 
 For explicit role setup and version policy, see [external AI roles and backend setup](configurable-backends.md).
 
-Delivery 1.14.10 (in `openspec-development` 1.14.10) also includes
+Delivery 1.15.0 (in `openspec-development` 1.15.0) also includes
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
@@ -39,7 +39,7 @@ Delivery 1.14.10 (in `openspec-development` 1.14.10) also includes
 evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.9.0
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
-`autonomous-orchestration` plugin is 1.19.9 (core skill 0.29.9). Installation, account sync and
+`autonomous-orchestration` plugin is 1.20.0 (core skill 0.30.0). Installation, account sync and
 host execution verification remain separate; package byte checks establish none
 of native client discovery, Desktop acceptance or scanner approval.
 
@@ -92,7 +92,7 @@ Verification is required in the installed inventory but remains advisory in use.
 It is not an `openspec verify` CLI gate and does not independently block archive.
 Project gates, independent review and finish authority still apply. Do not use an
 upstream apply/archive prompt to bypass `openspec-delivery`: one approved local
-outcome or eligible ordered task group, orchestrator-only Git/task writes, and separately authorized finish
+outcome or eligible ordered task group, Driver-owned Git/task writes, and separately authorized finish
 remain the local policy. Other upstream workflows, including bulk archive and
 OpenSpec's own release/docs-maintainer skills, are not selected by these recipes.
 

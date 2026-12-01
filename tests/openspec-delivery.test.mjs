@@ -131,7 +131,7 @@ test("Candidate admission rejects ignored inputs and binds gates to a fresh disp
   const change = "ignored-candidate";
   const planPath = `openspec/changes/${change}`;
   await mkdir(path.join(repo, planPath), { recursive: true });
-  const env = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
+  const env = { PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}`, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
   function run(executable, args) {
     const result = spawnSync(executable, args, { stdio: ["ignore", "pipe", "pipe"], env, encoding: "utf8" });
     assert.equal(result.error, undefined);
@@ -178,8 +178,8 @@ test("Candidate admission rejects ignored inputs and binds gates to a fresh disp
   const capture = async (options) => {
     const file = path.join(root, `request-${++index}.json`);
     await writeFile(file, JSON.stringify({ output, checkout, implementation: repo, head, base: plan, plan, change, planDigest,
-      generated: ["dist"], gates: [{ argv: [process.execPath, "-e", "const fs=require('node:fs');if(fs.readFileSync('app.txt','utf8')!=='candidate')process.exit(5);fs.writeSync(1,'exact')"], timeoutMs: 5_000 }],
-      bootstrap: [{ argv: [process.execPath, "-e", "const fs=require('node:fs');fs.mkdirSync('dist');fs.writeFileSync('dist/generated.txt','built here')"], timeoutMs: 5_000 }], ...options }));
+      generated: ["dist"], gates: [{ argv: ["node", "-e", "const fs=require('node:fs');if(fs.readFileSync('app.txt','utf8')!=='candidate')process.exit(5);fs.writeSync(1,'exact')"], timeoutMs: 5_000 }],
+      bootstrap: [{ argv: ["node", "-e", "const fs=require('node:fs');fs.mkdirSync('dist');fs.writeFileSync('dist/generated.txt','built here')"], timeoutMs: 5_000 }], ...options }));
     const result = run(process.execPath, [evidence, "gate-capture", "--input", file]);
     return { status: result.status, ...JSON.parse(result.stdout) };
   };

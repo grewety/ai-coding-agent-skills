@@ -29,7 +29,7 @@ export async function gateFixture(f, head, label, gates = [gateArgv]) {
   f.git(f.repo, "worktree", "add", "--detach", checkout, head);
   const request = { output, checkout, implementation: f.workspace, head, base: f.base, plan: f.plan, change,
     mode: f.policy.mode, target: f.base, planDigest: f.planDigest, generated: ["dist"],
-    bootstrap: [{ argv: process.platform === "win32" ? [process.execPath, "-e", "require('node:fs').mkdirSync('dist')"] : ["/bin/mkdir", "dist"], timeoutMs: 5_000 }],
+    bootstrap: [{ argv: process.platform === "win32" ? ["node", "-e", "require('node:fs').mkdirSync('dist')"] : ["/bin/mkdir", "dist"], timeoutMs: 5_000 }],
     gates: gates.map((argv) => ({ argv, timeoutMs: 5_000 })) };
   const captured = await f.run("gate-capture", request, evidence);
   return { captured, checkout, request, gateRun: { file: output, sha256: captured.value.fileSha256 } };

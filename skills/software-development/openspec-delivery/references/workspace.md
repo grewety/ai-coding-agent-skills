@@ -167,7 +167,7 @@ ignored-file-aware cleanliness before any bootstrap, then permit only the
 approved generated outputs. Retain the gate record outside both workspaces
 and preserve failed attempts. See [guard.md](guard.md) and
 [evidence-retention.md](evidence-retention.md) for the capture and verification
-commands. The orchestrator owns worktree provisioning and cleanup.
+commands. The Driver owns worktree provisioning and cleanup.
 
 
 <a id="git-environment"></a>

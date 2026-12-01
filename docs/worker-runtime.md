@@ -7,9 +7,9 @@ For an adopting parent, use a schema 4 pair with independently pinned schema 2 r
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.14.10 and next 0.9.0 packages from the
-   `openspec-development` 1.14.10 bundle and the separately selected
-   orchestration 0.29.9 package from `autonomous-orchestration` 1.19.9.
+   complete delivery 1.15.0 and next 0.9.0 packages from the
+   `openspec-development` 1.15.0 bundle and the separately selected
+   orchestration 0.30.0 package from `autonomous-orchestration` 1.20.0.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.
    Check the exact CLI and supporting file bytes outside the workspace before
@@ -111,9 +111,9 @@ timeout can lead to a fresh attempt after sealed checkout progress, original
 process settlement and slot release are verified. The assignment retains its
 wall-clock and correction usage. See the [timeout evidence contract](../skills/autonomous-ai-agents/autonomous-implementation-review/references/run-implementer.md#goal-first-supervisor-timeout).
 
-The dedicated implementer makes the scoped edits. Delivery checks sealed output
-scope before the orchestrator prepares the exact candidate. The orchestrator
-alone owns task ticks and logical local commits.
+The selected sub-worker makes the scoped edits. Delivery checks sealed output
+scope before the Driver prepares the exact candidate. The Driver alone owns
+task ticks and logical local commits.
 The sealed execution grant governs local commit authority, task eligibility and
 budgets. If commits are restricted, keep the restriction and stop where an
 exact candidate cannot be produced. Verify executable gates and fresh

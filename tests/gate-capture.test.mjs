@@ -15,6 +15,9 @@ import { policyContext } from '../skills/software-development/openspec-delivery/
 function fixture(t) {
   const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'gates-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${previousPath}`;
+  t.after(() => { process.env.PATH = previousPath; });
   const repo = path.join(root, 'repo'); mkdirSync(repo);
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const write = (name, value) => { const file = path.join(repo, name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, value); };
@@ -33,12 +36,15 @@ function fixture(t) {
   const parent = commit('result');
   return { root, repo, dir, write, git, commit, base, plan, parent };
 }
-const spec = (code, timeoutMs = 5000) => ({ argv: [process.execPath, '-e', code], timeoutMs });
+const spec = (code, timeoutMs = 5000) => ({ argv: ['node', '-e', code], timeoutMs });
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
 test('parallel isolated capture binds the exact revision and retains failures', async t => {
   const f = fixture(t);
-  const ready = ['first', 'second'].map(name => JSON.stringify(path.join(f.root, name)));
+  const previous = process.env.TEST_GATE_BARRIER_ROOT;
+  process.env.TEST_GATE_BARRIER_ROOT = f.root;
+  t.after(() => { if (previous === undefined) delete process.env.TEST_GATE_BARRIER_ROOT; else process.env.TEST_GATE_BARRIER_ROOT = previous; });
+  const ready = ['first', 'second'].map(name => `require('node:path').join(process.env.TEST_GATE_BARRIER_ROOT, ${JSON.stringify(name)})`);
   const gates = ready.map((file, index) => spec(`
     const fs = require('node:fs');
     fs.writeFileSync(${file}, 'ready');
@@ -59,6 +65,16 @@ test('parallel isolated capture binds the exact revision and retains failures', 
   assert.equal(failed.ok, false);
   assert.equal(read(failed.output).results.length, 2);
   assert.equal(verifyGateBundle(read(failed.output), { head: f.parent, gates: failGates }).passed, false);
+});
+
+test('gate capture rejects private absolute paths before creating evidence', async t => {
+  const f = fixture(t);
+  for (const arg of ['/home/alice/private/rules', '--config=C:\\Users\\Alice\\rules', '/tmp/private-rules', '/srv/private/rules', '--config=/opt/private/rules', '--config:/srv/rules', '-I/srv/rules', '../outside/rules', 'D:\\private\\rules']) {
+    const output = path.join(f.root, `rejected-${Buffer.from(arg).toString('hex')}.json`);
+    await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent,
+      gates: [{ argv: ['scanner', arg], timeoutMs: 5000 }], output }), /private absolute host path/);
+    assert.throws(() => readFileSync(output), { code: 'ENOENT' });
+  }
 });
 
 test('sequential fallback runs the complete inventory in fresh snapshots', async t => {

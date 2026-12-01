@@ -20,9 +20,9 @@ export const own = `openspec/changes/${change}`;
 export const current = "openspec/specs/widget/spec.md";
 const requirement = "### Requirement: Widget works\nThe widget SHALL load.\n\n#### Scenario: Launch\n- **WHEN** the widget opens\n- **THEN** it loads\n";
 export const currentSpec = `---\nmetadata_version: 1\nartifact: spec\ncapability: widget\n---\n# Widget\n\n## Requirements\n\n${requirement}`;
-export const gateArgv = process.platform === "win32" ? [process.execPath, "-e", "const fs=require('node:fs');if(fs.readFileSync('widget.txt','utf8')!=='new')process.exit(8);fs.writeSync(1,'widget tested')"] :
+export const gateArgv = process.platform === "win32" ? ["node", "-e", "const fs=require('node:fs');if(fs.readFileSync('widget.txt','utf8')!=='new')process.exit(8);fs.writeSync(1,'widget tested')"] :
   ["/bin/sh", "-c", "[ \"$(cat widget.txt)\" = new ] && [ \"$(wc -c < widget.txt)\" -eq 3 ] && printf 'widget tested' || exit 8"];
-const env = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1",
+const env = { PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}`, GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
 export const boundary = { reversibleLocal: true, orderedDependencies: false, stagedAuthority: false, prescribedMethod: false };
 
@@ -32,7 +32,7 @@ export function exec(executable, args) {
   return result;
 }
 export async function fixture(t, { integratedOptIn = true, staged = false, exclusive = false, continuous = false,
-  proposeToFreeze = false, proposeToFinishReady = false, lowTouch = false, extraScope = [], defaultWorkspace = false, beforeFreeze } = {}) {
+  proposeToFreeze = false, proposeToFinishReady = false, lowTouch = false, extraScope = [], defaultWorkspace = false, mechanicalFixture = false, planningExtra = false, testGate = gateArgv, beforeFreeze } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "delivery-runtime-")));
   t.after(async () => {
     // The contained reviewer seals export and output directories at 0500.
@@ -64,7 +64,7 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
   const contract = { schemaVersion: 1, outcome: "Deliver the widget", scope: [current, "widget.txt", ...extraScope],
     invariants: ["Use only local synthetic fixture data"], nonGoals: ["Publish"],
     adaptableAssumptions: ["Legacy fixture still uses its previous value"], acceptance: ["Widget loads"],
-    gates: [gateArgv], localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 2 } };
+    gates: [testGate], localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 2 } };
   const writePlan = async (dir) => {
     await Promise.all([
       write(dir, "openspec/config.yaml", "schema: spec-driven\n"),
@@ -74,17 +74,21 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
       write(dir, `${own}/tasks.md`, "# Tasks\n\n## 1. Widget\n- [ ] 1.1 Pass the widget gate\n" +
         (staged ? "\n## 2. External\n- [ ] 2.1 Run separate preview\n" : "")),
     ]);
+    if (planningExtra) await write(dir, `${own}/notes.md`, "approved\n");
     if (!integratedOptIn && !exclusive) await write(dir, "AGENTS.md", "# Unintegrated opt-in\n<!-- openspec-delivery-mode: goal-first -->\n");
   };
   const templateKey = JSON.stringify(["delivery-plan", integratedOptIn, proposeToFinishReady, proposeToFreeze, exclusive, lowTouch,
-    staged, continuous, extraScope, Boolean(beforeFreeze)]);
+    staged, continuous, extraScope, mechanicalFixture, planningExtra, testGate, Boolean(beforeFreeze)]);
   const prepared = await copyGitTemplate(templateKey, repo, async (template) => {
     git(template, "init", "-b", "main");
     await write(template, "AGENTS.md", `# Fixtures\n${integratedOptIn ? "<!-- openspec-delivery-mode: goal-first -->\n" : ""}` +
       (proposeToFinishReady ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" :
         proposeToFreeze ? "<!-- openspec-proposal: propose-to-freeze -->\n" : "") +
       (exclusive ? "<!-- openspec-worker-runtime: exclusive -->\n" : "") +
-      (lowTouch ? "<!-- openspec-low-touch: {} -->\n" : ""));
+      (lowTouch ? `<!-- openspec-low-touch: ${JSON.stringify(typeof lowTouch === "object" ? lowTouch : {})} -->\n` : "") +
+      (mechanicalFixture ? '<!-- openspec-mechanical-companions: {"packages":{"skills/software-development/example-skill":["README.md"]}} -->\n' : ''));
+    if (mechanicalFixture) await write(template, 'skills/software-development/example-skill/SKILL.md', '---\nversion: 1.0.0\n---\n');
+    if (mechanicalFixture) await write(template, 'README.md', '# example-skill\nVersion 1.0.0\nalpha\nbeta\ngamma\ndelta\nepsilon\n');
     await write(template, ".gitignore", "/dist/\n/ignored-input\n");
     await write(template, "widget.txt", "old");
     const revision = commit(template, "Integrated policy and product");
@@ -114,11 +118,15 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
   const run = async (command, input, cli = delivery, nodeArgs = []) => {
     if (cli === delivery && nodeArgs.length === 0 || path.basename(cli) === "evidence-cli.mjs" && nodeArgs.length === 0) {
       let value;
+      const previousPath = process.env.PATH;
+      process.env.PATH = env.PATH;
       try {
         const copy = JSON.parse(JSON.stringify(input));
         value = await (cli === delivery ? deliveryCommand(command, copy) : evidenceCommand(command, copy));
       } catch (error) {
         value = { schemaVersion: 1, ok: false, error: error.message };
+      } finally {
+        process.env.PATH = previousPath;
       }
       const stdout = `${JSON.stringify(value)}\n`;
       return { status: value.ok === false ? 1 : 0, stdout, value: JSON.parse(stdout) };

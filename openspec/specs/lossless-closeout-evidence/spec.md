@@ -97,14 +97,15 @@ pagination or completeness state.
 
 ### Requirement: Factual closure review and successor evidence
 The delivery procedure SHALL require a fresh independent factual review for the
-exact closure SHA after local closure gates and before authorized publication.
+exact closure SHA after local closure gates and before authorized publication,
+unless the integrated policy admits the verified schema-2 record-only proof.
+Record the proof used and retain fresh review whenever that proof is unavailable.
 It SHALL preserve review identity and correction history across successors.
 
 #### Scenario: Record-only closure review
 - **WHEN** a closure branch contains receipt, evidence, and archive movement
-- **THEN** a new independent reviewer verifies retained hashes, representation
-  round-trips, archive identity, and factual claim completeness at that closure SHA
-- **AND** the review does not reuse the implementation-review session, packet, or JSON
+- **THEN** the Driver records either the permitted schema-2 deterministic proof of the complete archive-only tree, byte-identical relocation, receipt lineage and exact closure gates, or a fresh independent factual review at that closure SHA
+- **AND** any review does not reuse the implementation-review session, packet, or JSON; unavailable proof requires the fresh review
 
 #### Scenario: Closure correction successor
 - **WHEN** a closure finding requires a correction
@@ -203,3 +204,25 @@ When the candidate changes delivery or reviewer tooling, the operator workflow S
 #### Scenario: Candidate changes its own tooling
 - **WHEN** self-hosted candidate scripts are needed before merge
 - **THEN** the workflow verifies and runs the exact candidate snapshot outside the working checkout and defers installed-profile updates until separately authorized after merge
+
+### Requirement: Deterministic record-only closure evidence
+The system SHALL admit zero-cost closure proof only when complete tree comparison, byte-identical relocated planning inputs, receipt lineage and exact closure gates verify an archive-only change.
+
+#### Scenario: Verified relocation
+- **WHEN** a schema-version 2 closure contains only the dated archive relocation and its verified receipt and all closure gates pass
+- **THEN** offline receipt and relocation verification may replace a paid closure review.
+
+#### Scenario: Other changes
+- **WHEN** any non-archive path or unverified archive content changes
+- **THEN** deterministic closure is refused and independent code review is required.
+
+### Requirement: Path-free gate commands
+Gate capture SHALL reject command arrays containing private absolute host paths before capture and retain the actual command, outcome and exact revision for admitted gates.
+
+#### Scenario: Repository gates
+- **WHEN** the four approved repository-relative gate commands are captured
+- **THEN** their evidence is usable without private machine paths.
+
+#### Scenario: Private scanner path
+- **WHEN** a scanner requires a private absolute rules path
+- **THEN** it runs separately as a retained sidecar comparison rather than in the gate command array.

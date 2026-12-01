@@ -31,7 +31,8 @@ The optional second preparation form creates the request's pinned reviewer works
 
 Use a schema 2 expectation with `requestSha256`, `configurationSha256`,
 `exportSha256` (null before preparation), and `model`. Retain the returned
-`runtime` and `maxBudgetUsd` together with the export pin. Runtime binds the
+`runtime` and `maxBudgetUsd` together with the export pin. When preparation returns
+`fallbackRuntime`, retain that exact pin through checking, launch and offline verification. Runtime binds the
 installed executable, native version, supported CLI controls and supervisor.
 A candidate binds
 the exact base, plan and target, complete diff, gate evidence and assigned
@@ -130,16 +131,17 @@ receipt applies to that packet, and the original verifier replays the full
 review. Use the separately admitted full review route if any evidence fails.
 
 Set `authentication.mode` to `native-home` with an approved absolute
-`authentication.home` in the private host config for Claude OAuth or Grok
-Level 1. Claude strips both Anthropic credential variables on that route.
-Grok also accepts `xai-api-key` using its disposable profile. Codex and Pi
-retain their qualified host auth. Keep paths and values out of captures.
+`authentication.home` in the private host config for Claude OAuth, Grok
+Level 1 or `agy` receipt-only. Claude strips both Anthropic credential variables
+on that route; `agy` omits the Gemini key and provider override. Grok also
+accepts `xai-api-key` using its disposable profile. Codex and Pi retain their
+qualified host auth. Keep paths and values out of captures.
 
 `--probe-check --host-config HOST` checks version, capability and containment
 without credentials. Use `--probe --host-config HOST --expect EXPECT
 --admission GRANT --output OUTPUT` only with a separately verified one-run
 grant pinned to the host and the offline runtime and bounds. Claude retains
-native dollar and turn caps. Grok, Codex and Pi use Level 1 with a separately
+native dollar and turn caps. Grok, Codex, Pi and `agy` use Level 1 with a separately
 verified bounded entitlement or provider-side limit. One synthetic file runs
 in one fresh supervised invocation under an outer 30-second deadline through
 settlement. The result is compatibility evidence only.
@@ -163,3 +165,10 @@ Python.
 ## Compact approach receipts
 
 New Direct-CLI approach review requests set `receiptSchemaVersion: 2`. The sealed request and exported review context retain the complete correction; the terminal identity carries `correctionSha256`, the SHA-256 of recursively key-sorted canonical JSON plus LF, rather than copying the correction object. Offline replay compares the exported correction with the sealed request, reconstructs the full identity, and rechecks the before and amended planning inventories. Mixed forms and unknown versions fail. An absent version identifies a legacy receipt for offline replay; launch of a new approach requires version 2. This does not alter candidate receipt identity or grant review authority.
+
+Under an adopting `propose-to-finish-ready` parent, a new approach request pins
+`containmentClassification: "charter-v1"` and declare the exact boundary
+`Read-only reviewer cannot execute shell commands or rehash external files`.
+The prompt classifies that limitation as a containment boundary; an unread
+assigned file remains a packet gap. The sealed request selects the prompt, so
+older receipts replay unchanged.

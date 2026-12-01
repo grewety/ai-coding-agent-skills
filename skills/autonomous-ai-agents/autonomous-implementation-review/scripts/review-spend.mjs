@@ -16,7 +16,7 @@ const scopeFields = ["change", "phase", "purpose", "target", "requestSha256", "e
 
 export function reviewSpendScope(request, expect, prepared, config, admission) {
   const { identity, authority, acceptance, scope, nonGoals } = request.worker;
-  const invocations = prepared.manifest.packets.length + (expect.schemaVersion === 2 ? 0 : 1);
+  const invocations = prepared.manifest.packets.length * (config.fallbackReviewer ? 2 : 1) + (expect.schemaVersion === 2 ? 0 : 1);
   const target = request.mode === "candidate" ? request.snapshot.target :
     hash(jsonBytes({ inputs: identity.inputs, modes: request.policy?.planningModes }));
   const upperUsdMicros = invocations * usdMicros(config.maxBudgetUsd);
@@ -122,7 +122,8 @@ function extensionCaps(policy, extension, retained, identity, reservedAt) {
   }
   return extension?.plan && policy.mode === "auto-approved"
     ? reviewAuthority(extension.integrated, { phase: "execution", caps: { ...caps,
-      maxAutoRecoveries: policy.maxAutoRecoveries ?? 3 } })
+      maxAutoRecoveries: policy.maxAutoRecoveries ?? 3,
+      ...(policy.maxPackets === undefined ? {} : { maxPackets: policy.maxPackets }) } })
     : policy;
 }
 
@@ -231,6 +232,7 @@ export async function withDirectReviewSettlement(spend, run) {
 
 export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, correctionCleared = false, [ownedMarker]: markerHeld = false }) {
   await protectedLedger(root, excluded);
+  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0, "Invalid review reservation packet count");
   need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(scope.change) && scope.change.length <= 200, "Invalid review ledger change");
   const directory = path.join(root, scope.change);
   if (!extension?.envelope) {
@@ -253,7 +255,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
       fields(record, ["schemaVersion", "mode", ...scopeFields, "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
       need(reservationName(record) === name && record.change === scope.change && record.schemaVersion === 1 &&
         ["auto-approved", "explicit"].includes(record.mode) && Number.isSafeInteger(record.upperUsdMicros) &&
-        record.upperUsdMicros > 0, "Invalid retained review reservation");
+        record.upperUsdMicros > 0 && Number.isSafeInteger(record.invocations) && record.invocations > 0, "Invalid retained review reservation");
       records.push(record);
     }
     const settlements = new Map();
@@ -339,6 +341,10 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     }
     const reservedAt = new Date().toISOString();
     const effective = extensionCaps(policy, extension, retained, identity, reservedAt);
+    if (effective.maxPackets !== undefined) {
+      const packets = records.reduce((sum, entry) => sum + entry.invocations, scope.invocations);
+      need(Number.isSafeInteger(packets) && packets <= effective.maxPackets, "Review packet cap exceeded");
+    }
     if (policy.mode === "explicit") {
       verifyGrant(explicitGrant, "contained-review-single-run", scope);
       need(!records.some(({ grantReference, retryReference }) => [grantReference, retryReference].includes(explicitGrant.reference)),

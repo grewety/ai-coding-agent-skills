@@ -642,10 +642,10 @@ adapter. Do not infer a route from an environment marker or fall back silently.
 
 ## Roles and writes
 
-- The orchestrator is the sole Git and `tasks.md` writer, and it uses
+- The Driver is the sole Git and `tasks.md` writer, and it uses
   `openspec-delivery` for committed candidate, review and receipt
   checks. Stock OpenSpec apply checkbox writes are mediated: the implementer
-  reports evidence and never edits `tasks.md`; the orchestrator checks a task only
+  reports evidence and never edits `tasks.md`; the Driver checks a task only
   after verifying the implementation evidence. Include those ticks in the final
   frozen commit reviewed by the independent reviewer. A later checkbox commit
   changes the SHA and requires renewed candidate review.

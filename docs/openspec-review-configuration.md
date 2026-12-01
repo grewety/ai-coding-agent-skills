@@ -26,6 +26,11 @@ these same values.
 <!-- openspec-low-touch: {"mode":"auto-approved","maxReviews":10,"maxAutoRecoveries":3,"maxTotalUsd":25,"phases":["planning","execution","finish"],"standingTriggers":[]} -->
 ```
 
+This repository's adopting parent explicitly sets `maxReviews: 12`,
+`maxTotalUsd: 30` and `maxPackets: 10`. The packet ceiling is retained across
+the change's review ledger, including explicitly granted runs. Earlier parents
+and tighter grants retain their original bounds.
+
 `maxReviews` and `maxAutoRecoveries` are positive integer counts and `maxTotalUsd` is a positive USD
 amount with at most six decimal places. The count and cost are shared across
 the change and all configured phases. A host-owned per-run
@@ -92,8 +97,10 @@ packet feasibility. Claude reserves ten of 128 native turns. The standalone
 `--check --admission ADMISSION` verifies phase and spend scope offline.
 `--mode ... --host-config HOST --admission ADMISSION` claims a durable
 reservation before the first provider contact. Direct-CLI reserves the
-supportable per-session `maxBudgetUsd` multiplied by the packet count.
-With an independently supported USD 2.50 bound, six sessions reserve USD 15.00.
+sum of the authorized per-session bounds for every packet, including both
+primary and fallback invocations when fallback is configured. For a single-model
+run with an independently supported USD 2.50 bound, six sessions reserve USD 15.00;
+six packets with primary and fallback at that bound reserve USD 30.00.
 When any cost is reported, settled runs charge each launched packet's reported
 cost or its full packet hold when absent; unlaunched packets are not charged.
 No reported cost retains the full reservation, and malformed telemetry
@@ -251,8 +258,11 @@ installation and check/job identities, exact target strings and actual
 configuration hashes for this repository. Verify the covered data and
 **incremental $0** in the installed account and its billing configuration
 before proposing an allowlist entry. The examples below are templates.
-The repo ships an empty standing allowlist until that account evidence
-and integrated policy select actual entries. Deep Review uses credits
+The repository's prospective marker retains an empty named allowlist and selects
+`publicZeroCost` for a verified public repository. That route requires a fresh,
+repository-matched visibility observation, a complete event inventory, an exact
+zero cost, and exposure limited to existing public PR diffs or source. It does
+not admit unknown cost, private exposure, tunnels or previews. Deep Review uses credits
 and does not qualify based on the PR check display name.
 
 ```json

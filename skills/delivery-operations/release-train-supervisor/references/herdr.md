@@ -51,7 +51,7 @@ disposition.
 
 Preserve the finding, evidence and reasoning. Route any required disposition
 through the adopting project's existing review authority. Have the authorized
-implementer repair genuine logic, integrity or custody defects with regression
+Driver repair genuine logic, integrity or custody defects with regression
 coverage, then reverify and obtain the applicable independent disposition.
 A trust-model objection gives no clearance for a concrete defect.
 

@@ -141,6 +141,12 @@ export function standingTriggerDecision({ candidate, pushGrant, observed, extern
   const identities = new Set();
   const standing = [];
   const bundle = [];
+  const visibility = observed.visibility;
+  const visibilityAt = Date.parse(visibility?.observedAt);
+  const publicRepository = policy?.publicZeroCost === true && visibility?.verified === true &&
+    visibility.repository === repository && visibility.private === false && text(visibility.reference) &&
+    Number.isFinite(visibilityAt) && new Date(visibilityAt).toISOString() === visibility.observedAt &&
+    visibilityAt >= notBefore && visibilityAt <= now && now - visibilityAt <= 60_000;
   for (const entry of observed.triggers) {
     if (!entry || !text(entry.id) || identities.has(entry.id) || entry.repository !== repository ||
         entry.event !== event || entry.target !== target || entry.verified !== true ||
@@ -157,7 +163,8 @@ export function standingTriggerDecision({ candidate, pushGrant, observed, extern
       bundle.push(bundled);
       continue;
     }
-    if (zeroTrigger(live) && policy.standingTriggers.some((allowed) => same(allowed, live))) {
+    if (zeroTrigger(live) && (policy.standingTriggers.some((allowed) => same(allowed, live)) ||
+        publicRepository && ["existing-public-pr-diff", "existing-public-source"].includes(live.exposure))) {
       standing.push(entry.id);
       continue;
     }

@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gitEnvironment } from "./git-environment.mjs";
 import { readBounded, separate, sha256 } from "./evidence-retention.mjs";
-import { validateDirectHost } from "./agent-role-adapters.mjs";
+import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
 import { reviewProofLevels } from "./low-touch-policy.mjs";
 
 const directories = ["assets", "examples", "references", "scripts", "templates"];
@@ -39,6 +39,160 @@ function pinned(ref) {
   const bytes = readBounded(ref.file, 1024 * 1024);
   need(sha256(bytes) === ref.sha256, "Review input hash mismatch");
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+// Repository-declared companions are read from the verified integrated parent.
+// Declarations grant only mechanically checkable version/count edits; they do
+// not add paths to the Goal Contract or authorize arbitrary edits to a file.
+function companionGit(repo, ...args) {
+  return execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo, ...args],
+    { env: gitEnvironment(process.env), maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+function companionFile(repo, revision, file) {
+  need(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision) && relative(file) && !file.includes(':'), 'Invalid companion input');
+  const entry = companionGit(repo, 'ls-tree', '-z', revision, '--', `:(literal)${file}`).toString('utf8');
+  need(/^100644 blob [a-f0-9]{40,64}\t/.test(entry) && entry.endsWith(`\t${file}\0`), `Missing regular companion: ${file}`);
+  const bytes = companionGit(repo, 'show', `${revision}:${file}`);
+  need(bytes.length <= 1024 * 1024, 'Companion file exceeds bound');
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+function companionDeclaration(repo, parent, scope) {
+  const roots = Object.keys(integratedPolicyContext(repo, parent, parent).contractInputs).filter((file) => !file.includes('/')).sort();
+  need(roots.length > 0, 'Missing integrated root contributor contract');
+  const source = companionFile(repo, parent, roots[0]);
+  const matches = [...source.matchAll(/^<!-- openspec-mechanical-companions: (.+) -->$/gm)];
+  if (!matches.length) return [];
+  need(matches.length === 1 && matches[0][1].length <= 16384, 'Invalid companion declaration');
+  const data = JSON.parse(matches[0][1]);
+  need(data && Object.getPrototypeOf(data) === Object.prototype && Object.keys(data).join(',') === 'packages' &&
+    data.packages && Object.getPrototypeOf(data.packages) === Object.prototype && Object.keys(data.packages).length <= 32,
+  'Invalid companion declaration');
+  const selected = [];
+  for (const [skill, paths] of Object.entries(data.packages)) {
+    need(/^skills\/[a-z0-9-]+\/[a-z0-9-]+$/.test(skill) && Array.isArray(paths) && paths.length <= 64 &&
+      paths.every((file) => relative(file) && !file.startsWith('skills/') && !file.startsWith('openspec/changes/')) &&
+      new Set(paths).size === paths.length, 'Invalid companion package declaration');
+    if (scope.some((root) => skill === root || skill.startsWith(`${root}/`) || root.startsWith(`${skill}/`))) {
+      selected.push({ skill, paths });
+    }
+  }
+  return selected;
+}
+export function discoverMechanicalCompanions({ repo, parent, scope }) {
+  need(Array.isArray(scope) && scope.every(relative), 'Invalid companion scope');
+  const packages = companionDeclaration(repo, parent, scope);
+  const assertions = [];
+  for (const { skill, paths } of packages) for (const file of paths) {
+    const body = companionFile(repo, parent, file), lines = body.split(/\r?\n/);
+    const terms = [skill, skill.split('/').at(-1)];
+    if (!terms.some((term) => body.includes(term))) continue;
+    let catalogOwners;
+    if (file === '.claude-plugin/marketplace.json') {
+      const catalog = JSON.parse(body);
+      need(Array.isArray(catalog.plugins), 'Invalid companion catalog');
+      catalogOwners = new Set(catalog.plugins.filter((plugin) => Array.isArray(plugin.skills) &&
+        plugin.skills.includes('./' + skill)).map((plugin) => plugin.name));
+      need(catalog.plugins.every((plugin) => typeof plugin.name === 'string') &&
+        new Set(catalog.plugins.map((plugin) => plugin.name)).size === catalog.plugins.length, 'Ambiguous catalog ownership');
+    }
+    let catalogOwner;
+    for (const [index, line] of lines.entries()) {
+      if (catalogOwners) {
+        const name = /^\s*"name"\s*:\s*"([^"\\]+)"\s*,?\s*$/.exec(line);
+        if (name) catalogOwner = name[1];
+        if (!catalogOwner || !catalogOwners.has(catalogOwner)) continue;
+      }
+      const nearby = lines.slice(Math.max(0, index - 3), Math.min(lines.length, index + 4)).join('\n');
+      if ((catalogOwners || terms.some((term) => nearby.includes(term))) &&
+          /\b(?:version|inventory|count|length|files|packages|skills|bundles)\b/i.test(line) &&
+          (/\b\d+\.\d+\.\d+\b/.test(line) || /\b\d+\b/.test(line))) {
+        assertions.push({ skill, path: file, line: index + 1, text: line, sha256: sha256(Buffer.from(body)) });
+      }
+    }
+  }
+  return { packages, assertions };
+}
+export function verifyMechanicalCompanions({ repo, parent, plan, head, scope, paths }) {
+  const declaration = companionDeclaration(repo, parent, scope);
+  const owners = new Map();
+  for (const { skill, paths: files } of declaration) for (const file of files) {
+    const list = owners.get(file) ?? []; list.push(skill); owners.set(file, list);
+  }
+  let catalog;
+  try { catalog = JSON.parse(companionFile(repo, parent, '.claude-plugin/marketplace.json')); } catch { /* Projects may not publish a catalog. */ }
+  for (const file of paths) {
+    need(owners.has(file), `Goal Contract scope drift: ${file}`);
+    const before = companionFile(repo, plan, file), after = companionFile(repo, head, file);
+    const skills = owners.get(file);
+    const aliases = [...skills.map((skill) => skill.split('/').at(-1)),
+      ...(Array.isArray(catalog?.plugins) ? catalog.plugins.filter((plugin) => Array.isArray(plugin.skills) &&
+        skills.some((skill) => plugin.skills.includes('./' + skill))).map((plugin) => plugin.name) : [])];
+    need(aliases.every((name) => typeof name === 'string' && name) && aliases.some((name) => before.includes(name) || after.includes(name)),
+      `Companion is unrelated to scoped skill: ${file}`);
+    if (file === '.claude-plugin/marketplace.json') {
+      const old = JSON.parse(before), next = JSON.parse(after);
+      need(Array.isArray(old.plugins) && Array.isArray(next.plugins) && old.plugins.length === next.plugins.length, 'Invalid companion catalog');
+      let changes = 0;
+      for (let index = 0; index < old.plugins.length; index++) {
+        const prior = old.plugins[index], current = next.plugins[index];
+        if (prior.version !== current.version) {
+          need(Array.isArray(prior.skills) && skills.some((skill) => prior.skills.includes('./' + skill)) &&
+            /^\d+\.\d+\.\d+$/.test(prior.version) && /^\d+\.\d+\.\d+$/.test(current.version), 'Unrelated catalog version change');
+          current.version = prior.version; changes++;
+        }
+      }
+      need(changes > 0 && stableJson(old) === stableJson(next), 'Non-mechanical companion catalog edit');
+      continue;
+    }
+    const diff = companionGit(repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--unified=0', plan, head, '--', `:(literal)${file}`).toString('utf8');
+    const removed = [], added = [];
+    let oldLine = 0, newLine = 0, hunkNumber = 0;
+    for (const line of diff.split('\n')) {
+      if (line.startsWith('--- ') || line.startsWith('+++ ')) continue;
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (hunk) { oldLine = Number(hunk[1]); newLine = Number(hunk[2]); hunkNumber++; continue; }
+      if (line.startsWith('-')) removed.push({ line: line.slice(1), number: oldLine++, hunk: hunkNumber });
+      if (line.startsWith('+')) added.push({ line: line.slice(1), number: newLine++, hunk: hunkNumber });
+    }
+    need(removed.length && removed.length === added.length, `Non-mechanical companion edit: ${file}`);
+    const normalize = (line) => {
+      const versioned = /\b(?:version|v\d|plugin|skill|bundle)\b/i.test(line);
+      const counted = file.endsWith('.md') ? /\b(?:count|files|packages|skills|bundles|inventory)\b/i.test(line) :
+        /^\s*assert\.(?:strictEqual|equal|deepEqual)\([^\n]*\.length\s*,\s*\d+\s*\)\s*;?\s*$/.test(line);
+      let output = line;
+      if (versioned) output = output.replace(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g, '<VERSION>');
+      if (counted) output = file.endsWith('.md') ? output.replace(/\b\d+(?=\s+(?:files|packages|skills|bundles)\b)/gi, '<COUNT>') :
+        output.replace(/(\.length\s*,\s*)\d+/, '$1<COUNT>');
+      return output;
+    };
+    const oldLines = before.split(/\r?\n/), nextLines = after.split(/\r?\n/);
+    const versions = new Set(), counts = new Set();
+    for (const skill of skills) {
+      const metadata = companionFile(repo, head, `${skill}/SKILL.md`);
+      const match = /^version:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/m.exec(metadata);
+      need(match, `Missing scoped skill version: ${skill}`); versions.add(match[1]);
+      counts.add(String(companionGit(repo, 'ls-tree', '-r', '-z', '--name-only', head, '--', `:(literal)${skill}`).toString('utf8').split('\0').filter(Boolean).length));
+    }
+    if (catalog) {
+      const current = JSON.parse(companionFile(repo, head, '.claude-plugin/marketplace.json'));
+      for (const plugin of current.plugins ?? []) if (Array.isArray(plugin.skills) &&
+        skills.some((skill) => plugin.skills.includes('./' + skill))) versions.add(plugin.version);
+    }
+    const boundValues = (prior, next) => {
+      const a = [...prior.matchAll(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g)].map((m) => m[0]);
+      const b = [...next.matchAll(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g)].map((m) => m[0]);
+      if (a.length !== b.length || b.some((value, i) => value !== a[i] && !versions.has(value))) return false;
+      const count = (line) => [...line.matchAll(/\b(\d+)(?=\s+(?:files|packages|skills|bundles)\b)|\.length\s*,\s*(\d+)/gi)].map((m) => m[1] ?? m[2]);
+      const x = count(prior), y = count(next);
+      return x.length === y.length && y.every((value, i) => value === x[i] || counts.has(value));
+    };
+    const related = (lines, number) => aliases.some((name) => lines.slice(Math.max(0, number - 9), number + 7)
+      .some((line) => line.includes(name)));
+    need(removed.every(({ line, number, hunk }, index) => hunk === added[index].hunk && number === added[index].number && line !== added[index].line && normalize(line) === normalize(added[index].line) && boundValues(line, added[index].line) &&
+      related(oldLines, number) && related(nextLines, added[index].number)),
+      `Non-mechanical companion edit: ${file}`);
+  }
+  return true;
 }
 export function pythonProbe(source, env, { spawn = spawnSync } = {}) {
   const command = 'import importlib.util,sys; p=sys.argv[1]+"/tools/skills_guard.py"; s=importlib.util.spec_from_file_location("guard",p); m=importlib.util.module_from_spec(s); sys.modules[s.name]=m; s.loader.exec_module(m); print(m.SCANNER_VERSION)';
@@ -76,7 +230,7 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     const maxPackets = options?.maxPackets, maxUsd = options?.maxUsd;
     need(manifest.schemaVersion === 1 && Array.isArray(manifest.packets) && manifest.packets.length > 0 &&
       manifest.packets.every((packet) => Array.isArray(packet.paths) && packet.paths.length > 0 && packet.paths.every(relative)), 'Invalid review packet inventory');
-    const { proofLevel, authentication, ...baseHost } = host ?? {};
+    const { proofLevel, authentication, fallbackReviewer, ...baseHost } = host ?? {};
     const config = validateDirectHost(baseHost);
     need(proofLevel === undefined || reviewProofLevels.includes(proofLevel), 'Unsupported host review proof level');
     if (authentication !== undefined) {
@@ -85,16 +239,25 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
       const { mode, home } = authentication;
       need((mode === 'native-home' && typeof home === 'string' && path.isAbsolute(home) && Object.keys(authentication).length === 2 ||
         mode === 'xai-api-key' && home === undefined && Object.keys(authentication).length === 1) &&
-        (config.reviewer.client === 'claude' && mode === 'native-home' || config.reviewer.client === 'grok' && proofLevel === 'receipt-only'),
+      (config.reviewer.client === 'claude' && mode === 'native-home' || config.reviewer.client === 'grok' && proofLevel === 'receipt-only' ||
+        config.reviewer.client === 'agy' && mode === 'native-home' && proofLevel === 'receipt-only'),
       'Unsupported reviewer authentication binding');
     }
     need(Number.isSafeInteger(maxPackets) && maxPackets > 0 && Number.isFinite(maxUsd) && maxUsd > 0, 'Missing review cost bounds');
-    const packetCount = manifest.packets.length, estimatedUsd = packetCount * host.maxBudgetUsd;
-    need(packetCount <= maxPackets && estimatedUsd <= maxUsd, `Review estimate exceeds cap: ${packetCount} packets, ${estimatedUsd} USD`);
+    if (fallbackReviewer !== undefined) {
+      need(fallbackReviewer && Object.getPrototypeOf(fallbackReviewer) === Object.prototype &&
+        Object.keys(fallbackReviewer).every((key) => ['client', 'model', 'reasoningEffort'].includes(key)) &&
+        config.reviewer.client === 'agy' && config.reviewer.model === 'claude-opus-5-5-medium' &&
+        fallbackReviewer.client === 'agy' && fallbackReviewer.model === 'gemini-4-carbon-medium' &&
+        proofLevel === 'receipt-only' && authentication?.mode === 'native-home', 'Unsupported pinned reviewer fallback');
+      directReviewSettings({ ...fallbackReviewer, timeoutMs: config.reviewer.timeoutMs, packetConcurrency: config.reviewer.packetConcurrency });
+    }
+    const packetCount = manifest.packets.length, invocations = packetCount * (fallbackReviewer ? 2 : 1), estimatedUsd = invocations * host.maxBudgetUsd;
+    need(invocations <= maxPackets && estimatedUsd <= maxUsd, `Review estimate exceeds cap: ${invocations} invocations, ${estimatedUsd} USD`);
     // Native Claude result streams can report cost; missing or invalid telemetry
     // still retains the applicable reservation during actual settlement.
     const costSettlement = config.reviewer.client === 'claude' ? 'reported' : 'retained-upper-bound';
-    return { packetCount, maxPackets, estimatedUsd, maxUsd, costSettlement, estimateOnly: true };
+    return { packetCount, ...(fallbackReviewer ? { invocations } : {}), maxPackets, estimatedUsd, maxUsd, costSettlement, estimateOnly: true };
   });
   add('hermes', () => {
     const source = env.HERMES_SOURCE, pythonPath = env.PYTHONPATH;
@@ -124,4 +287,335 @@ export async function runPrePrHook(input, capture) {
     output: input.output, argv: input.argv, timeoutMs: input.timeoutMs, scope: 'pre-pr-local-hook',
     environmentScope: 'authorized-detached-checkout' });
   return { ...result, authorityReference: authority.reference };
+}
+
+import { ancestor, commit, goalContractContentDigest, integratedPolicyContext, planning, planningWorktree as guardedPlanningWorktree } from "./change-guard.mjs";
+import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
+import { preflight } from "./delivery-status.mjs";
+import { proposalInput, charterObservation, proposalFreeze } from "./operator-planning.mjs";
+import { cardDisplay, narrowRestrictions, observed, privateRecords, readPlanningFeedback, recordCard, recordReply, same, sealBrief, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
+import { stableJson } from "./evidence-retention.mjs";
+
+export function createPlanningHelpers(inspectPolicy) {
+function operatorIdentity(input, { context, policy, planDigest }, workspace) {
+  need(workspace && observed(input.repositoryObservation) && input.repositoryObservation.repo === input.repo &&
+    typeof input.repositoryObservation.repository === "string" && input.repositoryObservation.repository.trim(),
+  "Missing verified repository identity or registered dedicated workspace");
+  const contentBound = input.contentApproval === true || input.contentApproval !== false && context.proposeToFinishReady === true;
+  const contentDigest = contentBound && policy.mode === "goal-first" && context.ok ?
+    goalContractContentDigest(input.repo, context.plan, context.change, context.parent, context.target) : undefined;
+  return { repo: input.repo, repository: input.repositoryObservation.repository, change: context.change,
+    mode: policy.mode, policyRevision: policy.policyRevision, workspace: workspace.workspace,
+    branch: workspace.branch, plan: context.plan, planDigest, inputs: context.inputs, ...(contentDigest ? { contentDigest } : {}) };
+}
+
+async function assessProposal(input) {
+  const parent = integratedPolicyContext(input.repo, input.parent, input.target);
+  const proposal = proposalInput(input, parent);
+  need(["prepare", "assess", "correct"].includes(input.proposal.phase), "Unknown proposal phase");
+  if (input.proposal.phase === "prepare") {
+    const workspace = workspacePreview("prepare", { ...input, base: parent.parent });
+    const briefSeal = parent.proposeToFinishReady ? sealBrief({ records: input.briefRecords, repo: input.repo,
+      workspace: workspace.workspace, change: input.change, policyRevision: parent.parent,
+      proposal: { verified: true, reference: input.proposal.reference, goal: proposal.goal }, brief: input.proposal.brief }) : undefined;
+    return { action: "prepare-native-draft", proposal, workspace, ...(briefSeal ? { briefSeal } : {}) };
+  }
+  const { implementation: workspace } = reconcileWorkspace({ ...input, base: parent.parent });
+  need(workspace, "Prepare and verify the registered draft workspace before native scaffolding");
+  let revision;
+  if (input.revision) {
+    const previous = inspectPolicy({ ...input, reviewAcceptance: input.revision.reviewAcceptance,
+      plan: input.revision.plan, phase: "execute" });
+    need(previous.context.parent === parent.parent && previous.policy.proposeToFreeze, "Revision crosses the inherited integrated policy");
+    revision = { ...readPlanningFeedback(input.revision.operator, operatorIdentity(input, previous, workspace), workspace.head),
+      inputs: previous.context.inputs };
+  }
+  need(workspace.head === (revision?.plan ?? parent.parent), "Draft HEAD differs from the integrated parent or recorded predecessor");
+  const request = { ...input, repo: workspace.workspace, plan: undefined, phase: "draft", draftHead: revision?.plan };
+  const restrictions = revision ? narrowRestrictions(revision.restrictions, input.restrictions) : input.restrictions;
+  const revisionProposal = { ...proposal, revision, draftOnly: proposal.draftOnly || restrictions?.noCommits === true };
+  const evaluation = inspectPolicy(request);
+  const { context, policy } = evaluation;
+  let companionAssertions;
+  if (parent.proposeToFinishReady) {
+    const records = privateRecords(input.briefRecords, [input.repo, workspace.workspace]);
+    need(input.briefSeal?.file === path.join(records, `brief-${sha256(stableJson([input.change, parent.parent]))}.json`), "Missing sealed proposal brief");
+    const brief = sealedObservation(input.briefSeal);
+    need(brief.kind === "proposal-brief" && brief.change === input.change && brief.policyRevision === parent.parent &&
+      brief.workspace === workspace.workspace && brief.goal === proposal.goal && brief.proposalReference === input.proposal.reference,
+    "Proposal differs from its sealed brief");
+    revisionProposal.briefSha256 = input.briefSeal.sha256;
+    companionAssertions = discoverMechanicalCompanions({ repo: input.repo, parent: parent.parent, scope: brief.scope });
+  }
+  const charterRequired = policy.approachPolicy === "charter-v1" && (policy.requireApproachReview || proposal.reviewRequested);
+  if (input.proposal.phase === "correct" || charterRequired && input.charter) {
+    need(charterRequired, "Charter corrections require selected charter-v1 policy");
+    const charter = await charterObservation(input, context, revisionProposal, workspace);
+    const after = inspectPolicy(request);
+    need(same(context.inputs, after.context.inputs), "Complete draft planning inventory changed during charter verification");
+    if (input.proposal.phase === "correct") return { ...charter, proposal, workspace, policy, ...(companionAssertions ? { companionAssertions } : {}) };
+    return { ...proposalFreeze({ input, context: after.context, policy, proposal: revisionProposal, workspace, charter }),
+      ...(companionAssertions ? { companionAssertions } : {}) };
+  }
+  const result = proposalFreeze({ input: charterRequired ? { ...input, reviewAcceptance: null } : input,
+    context, policy, proposal: revisionProposal, workspace });
+  return { ...result, ...(companionAssertions ? { companionAssertions } : {}) };
+}
+
+function approvalCardCommand(command, input) {
+  const evaluation = inspectPolicy({ ...input, phase: "execute" });
+  const { context, goal, policy } = evaluation;
+  need(policy.proposeToFreeze, "Integrated plan parent has not selected short approval cards");
+  const { implementation: workspace } = reconcileWorkspace({ ...input, base: context.parent });
+  const identity = operatorIdentity(input, evaluation, workspace);
+  need(!workspace.dirty && workspace.head === identity.plan, "Frozen checkout must be clean and at the exact plan SHA");
+  need(same(guardedPlanningWorktree(workspace.workspace, identity.change, Boolean(context.lowTouch)).inputs, identity.inputs),
+    "Working planning inputs differ from the complete frozen bytes");
+  if (command === "approval-reply") return recordReply(input.operator, identity, workspace.head);
+  const freeze = sealedObservation(input.freeze);
+  need(freeze.action === "freeze-ready" && freeze.change === context.change && freeze.policyRevision === context.parent &&
+    freeze.policy?.mode === policy.mode && freeze.workspace?.workspace === workspace.workspace &&
+    freeze.workspace?.branch === workspace.branch && freeze.workspace?.head === (freeze.proposal?.revision?.plan ?? context.parent) &&
+    freeze.proposal?.draftOnly === false && same(freeze.inputs, context.inputs) && (!context.lowTouch || same(freeze.modes, context.modes)) &&
+    context.changedPaths.length > 0 && context.changedPaths.every((file) => Object.hasOwn(context.inputs, file)),
+  "Frozen commit differs from the validated plan-only freeze observation");
+  const summary = input.cardSummary;
+  if (goal) {
+    need(summary.outcome === goal.contract.outcome && same(summary.gates, goal.contract.gates) &&
+      same(summary.exclusions, goal.contract.nonGoals), "Displayed summary differs from the frozen Goal Contract");
+    if (summary.local) need(summary.local.budgets?.minutes <= goal.contract.budgets.minutes &&
+      summary.local.budgets?.corrections <= goal.contract.budgets.corrections &&
+      summary.local.stop === goal.contract.localAuthority.stop && (!summary.local.commits || goal.contract.localAuthority.commits),
+    "Displayed grant exceeds the frozen Goal Contract");
+  } else {
+    need(observed(input.cardScope) && input.cardScope.planDigest === identity.planDigest &&
+      same(input.cardScope.summary, summary), "Missing verified frozen Task-Guided scope and gate readback");
+  }
+  if (summary.local) verifyShortRoles(summary.local.roles, input.roleBindings);
+  return command === "approval-card" ? cardDisplay(input.operator, identity, summary) :
+    recordCard(input.operator, identity, summary, workspace.head, freeze.proposal?.revision?.plan);
+}
+
+return { operatorIdentity, assessProposal, approvalCardCommand };
+}
+
+export function nativeGroups(input, evaluation, workspace) {
+  const record = input.taskGuidance;
+  if (evaluation.policy.mode !== "task-guided" || !record) return undefined;
+  need(record.verified === true && typeof record.reference === "string" && record.reference &&
+    record.planDigest === evaluation.context.planDigest && Array.isArray(record.groups), "Unverified frozen task guidance");
+  const { plan, change } = evaluation.context;
+  const { taskStates } = planning(input.repo, plan, change, Boolean(evaluation.context.lowTouch));
+  const head = workspace?.head ?? plan;
+  const current = planning(workspace?.workspace ?? input.repo, head, change, Boolean(evaluation.context.lowTouch));
+  need(current.digest === record.planDigest && stableJson(taskStates.map((task) => task.id)) ===
+    stableJson(record.groups.flatMap((group) => group.taskIds)) && taskStates.every((task) => task.id) &&
+    new Set(taskStates.map((task) => task.id)).size === taskStates.length, "Frozen task guidance does not cover native tasks in order");
+  const states = new Map(current.taskStates.map(({ id, checked }) => [id, checked]));
+  return record.groups.map((group) => {
+    const { taskIds } = group;
+    need(Array.isArray(taskIds) && taskIds.length > 0 && Array.isArray(group.gates) && group.gates.length > 0, "Incomplete frozen group gates or tasks");
+    const acceptance = record.acceptedGroups?.find((entry) => entry.id === group.id);
+    let accepted = false;
+    if (acceptance) {
+      const repo = workspace?.workspace ?? input.repo;
+      need(acceptance.verified === true && acceptance.planDigest === record.planDigest &&
+        typeof acceptance.reviewReference === "string" && !!acceptance.reviewReference && digest(acceptance.gateReference),
+      "Missing exact accepted group provenance");
+      const reviewed = commit(repo, acceptance.candidateSha);
+      ancestor(repo, plan, reviewed);
+      ancestor(repo, reviewed, head);
+      const verified = planning(repo, reviewed, change, Boolean(evaluation.context.lowTouch));
+      accepted = verified.digest === record.planDigest && taskIds.every((task) => verified.taskStates.some(({ id, checked }) => id === task && checked));
+      need(accepted, "Accepted group evidence lacks reviewed native task progress");
+    }
+    return { ...group, completed: accepted && taskIds.every((task) => states.get(task) === true) };
+  });
+}
+
+export function checkedPreflight(input, policy, delegation) {
+  const observations = input.preflight ?? {};
+  const { branch, remote } = observations.live ?? {};
+  if (!policy && !input.plan && observed(observations.live) && observed(observations.checkpoint)) {
+    try {
+      const checkpoint = integratedPolicyContext(input.repo, observations.checkpoint.policyRevision, observations.live.head);
+      policy = { policyRevision: checkpoint.parent, directReviewer: checkpoint.directReviewer, proofLevel: checkpoint.proofLevel };
+    } catch { /* P7 reports blocked. */ }
+  }
+  let source;
+  if (typeof branch === "string" && typeof remote === "string") {
+    try { source = sourceObservation({ repo: input.repo, targetBranch: branch, remote }); } catch { /* P3 reports blocked. */ }
+  }
+  return preflight(observations, source, policy, delegation ? {
+    repository: delegation.repository, configuration: delegation.roles.pair.reviewer.configuration.sha256,
+    inventory: delegation.reviewerInventorySha256,
+  } : null);
+}
+
+
+import { createHash } from "node:crypto";
+import { planningBudget, planningLayout } from "./planning-inventory.mjs";
+
+export function createPlanningInventory({ repository, decode }) {
+function requireThat(condition, message) { if (!condition) throw new Error(message); }
+const fenceMark = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+const indentedCode = /^(?: {4,}|\t)/;
+const bulletList = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/;
+
+// Strict task grammar excludes code and comments and rejects ambiguity.
+function taskLines(source) {
+  const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
+  source = source.slice(bom.length);
+  const tasks = [];
+  let fence = null;
+  let comment = false;
+  let offset = bom.length;
+  const normalized = (source.match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line) => {
+    const start = offset;
+    offset += line.length;
+    const body = line.replace(/\r?\n$/, "");
+    const eol = line.slice(body.length);
+    const quote = /^(?: {0,3}> ?)*/.exec(body)[0];
+    const content = body.slice(quote.length);
+    if (fence) {
+      const close = fenceMark.exec(content);
+      if (close && close[2][0] === fence[0] && close[2].length >= fence.length && !close[3].trim()) fence = null;
+      return line;
+    }
+    const mark = fenceMark.exec(content);
+    if (mark && !(mark[2][0] === "`" && mark[3].includes("`"))) { fence = mark[2]; return line; }
+    if (comment) { if (content.includes("-->")) comment = false; return line; }
+    if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
+    requireThat(!(indentedCode.test(content) && bulletList.test(content.trimStart())), "Ambiguous indented task line; task items must start at no more than three spaces");
+    const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
+    if (!task) return line;
+    const state = task[4];
+    const rest = task[5];
+    if (!/^[ xX]$/.test(state)) {
+      // Explicit Markdown links are ordinary list text, not task checkboxes.
+      if (state.trim().length > 1 && /^[([]/.test(rest)) return line;
+      throw new Error("Unknown task checkbox state");
+    }
+    requireThat(rest === "" || /^[ \t]/.test(rest), "Task text requires whitespace after the checkbox");
+    const id = /^[ \t]+(\d+\.\d+)(?:[ \t]|$)/.exec(rest)?.[1] ?? null;
+    tasks.push({ id, checked: state.toLowerCase() === "x", state, offset: start + quote.length + task[1].length + task[2].length + task[3].length + 1 });
+    return `${quote}${task[1]}${task[2]}${task[3]}[ ]${rest}${eol}`;
+  }).join("");
+  requireThat(!fence, "Unclosed Markdown fence in task file");
+  requireThat(!comment, "Unclosed HTML comment in task file");
+  requireThat(tasks.length > 0, "Expected at least one real OpenSpec task");
+  return { normalized: bom + normalized, complete: tasks.every(({ checked }) => checked), count: tasks.length, states: tasks };
+}
+function lstatOptional(file) {
+  try { return lstatSync(file); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+}
+
+function planningWorktree(repo, change, custom = false) {
+  repository(repo);
+  const layout = planningLayout(change, custom);
+  const prefix = `${layout.directory}/`;
+  const budget = planningBudget(custom);
+  const dirs = new Map();
+  const recordDirectory = (file, info) => {
+    const old = dirs.get(file);
+    if (old) requireThat(old.dev === info.dev && old.ino === info.ino && old.mtimeMs === info.mtimeMs &&
+      old.ctimeMs === info.ctimeMs, `Planning directory changed during inventory: ${file}`);
+    else dirs.set(file, info);
+  };
+  const inspect = (relative) => {
+    let current = repo;
+    const parts = relative.split("/");
+    for (const [index, part] of parts.entries()) {
+      current = path.join(current, part);
+      const info = lstatSync(current);
+      requireThat(!info.isSymbolicLink(), `Planning symlink is unsupported: ${relative}`);
+      if (index < parts.length - 1) {
+        requireThat(info.isDirectory(), `Planning parent must be a directory: ${relative}`);
+        recordDirectory(current, info);
+      } else return info;
+    }
+  };
+  const optional = (relative) => {
+    try { return inspect(relative); }
+    catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  };
+  const files = new Map();
+  const add = (file, info) => {
+    requireThat(info.isFile() && (!custom || info.nlink === 1), `Planning input must be a bounded regular file: ${file}`);
+    budget.add(file, info.size);
+    files.set(file, info);
+  };
+  for (const file of layout.required) add(file, inspect(file));
+  const design = custom ? null : optional(layout.design);
+  if (design) add(layout.design, design);
+  const walk = (relative) => {
+    if (custom && relative !== layout.directory && !layout.includes(relative)) return;
+    const info = inspect(relative);
+    if (!info.isDirectory()) {
+      if (!files.has(relative)) add(relative, info);
+      return;
+    }
+    requireThat(!layout.required.includes(relative), "Expected regular native planning file");
+    requireThat(!custom || !lstatOptional(path.join(repo, relative, ".git")), "Nested Git repositories are unsupported planning inputs");
+    budget.add(relative, null);
+    recordDirectory(path.join(repo, relative), info);
+    const handle = opendirSync(path.join(repo, relative), { encoding: "buffer" });
+    try {
+      for (let entry; (entry = handle.readSync());) {
+        if (custom) budget.visit();
+        walk(`${relative}/${decode(entry.name, "Planning path is not valid UTF-8")}`);
+      }
+    } finally { handle.closeSync(); }
+  };
+  const specs = custom ? null : optional(layout.specs);
+  if (custom) {
+    walk(layout.directory);
+  } else if (specs) {
+    requireThat(specs.isDirectory(), "Planning specs must be a directory");
+    walk(layout.specs);
+  }
+  const inputs = {};
+  const modes = {};
+  let taskCount;
+  let normalizedTasksSha256;
+  for (const file of [...files.keys()].sort()) {
+    const before = files.get(file);
+    const descriptor = openSync(path.join(repo, file),
+      constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+    try {
+      const info = fstatSync(descriptor);
+      requireThat(info.isFile() && info.size === before.size && info.dev === before.dev && info.ino === before.ino &&
+        info.mtimeMs === before.mtimeMs && info.ctimeMs === before.ctimeMs, `Planning input changed during open: ${file}`);
+      const buffer = Buffer.alloc(info.size + 1);
+      let total = 0;
+      while (total < buffer.length) {
+        const length = readSync(descriptor, buffer, total, buffer.length - total, null);
+        if (!length) break;
+        total += length;
+      }
+      const after = fstatSync(descriptor);
+      requireThat(total === info.size && after.mtimeMs === info.mtimeMs && after.ctimeMs === info.ctimeMs, `Planning input changed during read: ${file}`);
+      const bytes = buffer.subarray(0, total);
+      if (!custom || file === `${prefix}tasks.md`) {
+        const source = decode(bytes, `Planning input is not valid UTF-8: ${file}`);
+        if (file === `${prefix}tasks.md`) {
+          const tasks = taskLines(source);
+          taskCount = tasks.count;
+          normalizedTasksSha256 = sha256(tasks.normalized);
+        }
+      }
+      modes[file] = info.mode & 0o100 ? "100755" : "100644";
+      inputs[file] = createHash("sha256").update(bytes).digest("hex");
+    } finally { closeSync(descriptor); }
+  }
+  for (const [relative, before] of files) {
+    const after = inspect(relative);
+    requireThat(after.dev === before.dev && after.ino === before.ino && after.size === before.size &&
+      after.mtimeMs === before.mtimeMs && after.ctimeMs === before.ctimeMs, `Planning input changed during inventory: ${relative}`);
+  }
+  for (const dir of dirs.keys()) recordDirectory(dir, lstatSync(dir));
+  return { ok: true, change, inputs, inventory: budget.totals(), taskCount, ...(custom ? { customPlanning: true, modes, normalizedTasksSha256 } : {}) };
+}
+return { taskLines, planningWorktree };
 }

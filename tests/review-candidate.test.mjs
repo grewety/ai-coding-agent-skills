@@ -22,7 +22,7 @@ test("deduplication requires identical reviewed postimage and retains protected 
     ["context/gate", Buffer.from("a")], ["target/gate", Buffer.from("a")]]);
   const common = ["context/same", "context/different", "context/gate"];
   assert.deepEqual(deduplicateAttachments(request, files, common), ["same"]);
-  assert.deepEqual(common, ["context/different", "context/gate"]);
+  assert.deepEqual(common, ["target/same", "context/different", "context/gate"]);
   assert.equal(files.has("target/same"), true);
   assert.equal(files.has("context/gate"), true);
   const missing = new Map([["context/same", Buffer.from("a")], ["target/same", Buffer.from("a")]]);
@@ -478,7 +478,8 @@ test("candidate export removes redundant attachment bytes while preserving revie
   assert.deepEqual(manifest.deduplicatedAttachments, [name]);
   assert.equal(files.has("context/" + name), false);
   assert.equal(files.get("target/" + name).toString(), content);
-  assert.ok(manifest.packets.some((packet) => packet.paths.includes("target/" + name)));
+  assert.ok(manifest.packets.length > 1);
+  assert.ok(manifest.packets.every((packet) => packet.paths.includes("target/" + name)));
   assert.ok(manifest.packets.every((packet) => packet.paths.includes("context/gate.txt")));
 });
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { replayDirectEditCustody } from "../skills/software-development/openspec-delivery/scripts/protected-finish.mjs";
@@ -7,6 +7,48 @@ import { verifyReceiptEvidence } from "../skills/software-development/openspec-d
 import { directEditReadiness, sealDirectEdit } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 
 export function registerDirectEditTests({ test, fixture, git }) {
+test("schema-2 direct closure verifies the archive tree without a paid closure review", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", false, false, false, true, false, true);
+  const { identity, head, repo, workspace, records, change, issue } = f;
+  const authority = f.save("record-only-authority", { schemaVersion: 1, kind: "direct-edit-authority", authorized: true,
+    reference: "operator", orchestrator: "orchestrator", identity, integrated: head, verified: head, pullRequest: f.url + "1",
+    hostConfigurationSha256: f.hostConfiguration.sha256, verifierSha256: sha256("fixture-review-verifier"), closureGates: [["npm", "test"]] });
+  const candidateGate = f.gate(head, "record-only-candidate"), integratedGate = f.gate(head, "record-only-integrated");
+  const review = f.makeReview(head, identity.plan, candidateGate.wrapperSha256, "record-only-implementation");
+  const custody = { schemaVersion: 1, kind: "direct-edit-custody", records, identity, authority,
+    implementationGate: candidateGate.ref, integratedGate: integratedGate.ref,
+    implementationReview: { session: review.session, reference: review.reference, reviewProof: review.proof },
+    handover: review.handover, mergeReadbacks: f.pr(1, head, "MERGED", head).assertion, hostConfigurationSha256: f.hostConfiguration.sha256 };
+  const receipt = f.save("record-only-receipt", { schemaVersion: 2, sample: "bound bytes" });
+  const archive = `openspec/changes/archive/2026-12-01-${change}`;
+  mkdirSync(path.join(workspace, 'openspec/changes/archive'), { recursive: true });
+  git(workspace, 'mv', `openspec/changes/${change}`, archive);
+  mkdirSync(path.join(workspace, archive, 'evidence'));
+  const receiptPath = `${archive}/evidence/receipt.json`;
+  copyFileSync(receipt.file, path.join(workspace, receiptPath));
+  git(workspace, 'add', '.'); git(workspace, 'commit', '-m', 'record-only closure');
+  const closureHead = git(workspace, 'rev-parse', 'HEAD'), closureGate = f.gate(closureHead, 'record-only-closure');
+  const closure = { schemaVersion: 2, kind: 'direct-edit-closure', integrated: head, head: closureHead, merge: closureHead,
+    receiptSha256: receipt.sha256, receiptPath, archive, pullRequest: f.url + '2', gate: closureGate.ref,
+    mergeReadbacks: f.pr(2, closureHead, 'MERGED', closureHead).assertion };
+  const request = { repo, change, head, base: identity.policyRevision, plan: identity.plan, target: identity.targetRevision,
+    mode: identity.mode, 'expect-plan': identity.planDigest };
+  const invoke = (value) => replayDirectEditCustody(request, { directEditCustody: f.save('record-only-custody', custody),
+    directClosure: f.save('record-only-closure', value), verifyHandover: f.verifyHandover, issue, pullRequest: f.url + '1',
+    integrated: head, verified: head, archiveHead: value.head, receiptSha256: receipt.sha256 });
+  assert.equal((await invoke(closure)).closureReviewProof, undefined);
+  const custodyRef = f.save('record-only-custody-for-seal', custody);
+  const sealed = await sealDirectEdit({ kind: 'closure', request, records, workspace,
+    output: path.join(records, 'record-only-closure.json'), payload: closure,
+    verification: { directEditCustody: custodyRef, issue, pullRequest: f.url + '1', integrated: head, verified: head,
+      archiveHead: closureHead, receiptSha256: receipt.sha256 } }, f.verifyHandover);
+  assert.equal(JSON.parse(readFileSync(sealed.output)).schemaVersion, 2);
+  writeFileSync(path.join(workspace, 'extra.txt'), 'unexpected source change');
+  git(workspace, 'add', '.'); git(workspace, 'commit', '-m', 'non-record change');
+  const altered = git(workspace, 'rev-parse', 'HEAD'), gate = f.gate(altered, 'record-only-altered');
+  await assert.rejects(invoke({ ...closure, head: altered, merge: altered, gate: gate.ref,
+    mergeReadbacks: f.pr(2, altered, 'MERGED', altered).assertion }), /Non-archive content changed/);
+});
 test("local direct-edit readiness verifies parent review and both exact gate bundles", async (t) => {
   const f = fixture(t, [], undefined, "receipt-only", true, true, false, true);
   const { identity, repo, change, acceptanceChild, reviewedParent } = f;

@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { admitDirectReceipt, ReceiptFramingError } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
-import { directReviewHost } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { checkConcurrencyQualification, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { randomUUID } from "node:crypto";
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { committedPostimages } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 
@@ -268,4 +268,148 @@ test("local fix verifies parent findings, exact child and offline replay", async
   await chmod(f.file("output/status.json"), 0o400);
   await chmod(f.output, 0o500);
   assert.match((await run(f, "--verify", ...flags, ...output)).error, /status changed/i);
+});
+
+test("native authentication homes use trusted canonical paths and respect protected roots", async (t) => {
+  const f = await directFixture(t);
+  const windows = process.platform === "win32";
+  const env = (home) => ({ HOME: home, USERPROFILE: home });
+  const config = { reviewer: { client: "claude" } };
+  const dedicated = (home) => ({ ...config, authentication: { mode: "native-home", home } });
+  const checkout = f.workspace;
+  const home = f.file("home");
+  const checkoutHome = path.join(checkout, "auth");
+  const sibling = f.file("home-backup");
+  const alias = f.file("checkout-alias");
+  const scratch = f.file("packet");
+  for (const dir of [checkoutHome, sibling, scratch]) await mkdir(dir, { mode: 0o700 });
+  await symlink(checkout, alias, windows ? "junction" : "dir");
+
+  for (const mode of [0o755, 0o750]) {
+    if (!windows) await chmod(f.root, mode);
+    assert.equal(reviewerAuthHome(config, { env: env(f.root), excluded: [checkout, f.output], scratch }).HOME, f.root);
+  }
+  if (!windows) await chmod(f.root, 0o700);
+  assert.equal(reviewerAuthHome(dedicated(sibling), { excluded: [home], scratch }).HOME, sibling);
+  assert.equal(reviewerAuthHome(dedicated(home), { excluded: [sibling], scratch }).HOME, home);
+
+  for (const [location, excluded] of [[checkout, checkout], [checkoutHome, alias],
+    [path.join(alias, "auth"), checkout], [scratch, scratch],
+    ...(windows ? [[checkoutHome, checkout.toUpperCase()]] : [])]) {
+    assert.throws(() => reviewerAuthHome(config, { env: env(location), excluded: [excluded] }),
+      /authentication home overlaps a protected review path/);
+  }
+  assert.throws(() => reviewerAuthHome(dedicated(f.root), { excluded: [f.output] }), /overlaps a protected review path/);
+  assert.throws(() => reviewerAuthHome(dedicated(f.root), { scratch }), /overlaps a protected review path/);
+  if (!windows) {
+    await chmod(sibling, 0o755);
+    assert.throws(() => reviewerAuthHome(dedicated(sibling)), /authentication home is unavailable or untrusted/);
+    await chmod(sibling, 0o777);
+    assert.throws(() => reviewerAuthHome(config, { env: env(sibling) }), /authentication home is unavailable or untrusted/);
+    const nested = path.join(sibling, "private-auth");
+    await mkdir(nested, { mode: 0o700 });
+    assert.throws(() => reviewerAuthHome(dedicated(nested)), /authentication home is unavailable or untrusted/);
+  }
+});
+
+test("candidate and probe preflight reject native authentication homes overlapping retained paths", async (t) => {
+  const f = await directFixture(t, "ok", { authMode: "native-home", proofLevel: "whole-file-read" });
+  const hostFile = f.file("host.json");
+  const host = JSON.parse(await readFile(hostFile, "utf8"));
+  const evidence = f.file("separate-evidence");
+  const checkout = f.file("linked-checkout");
+  const exported = f.file("export");
+  const repositoryHome = path.join(f.workspace, "auth");
+  for (const dir of [evidence, exported, repositoryHome]) await mkdir(dir, { mode: 0o700 });
+  f.git("worktree", "add", "--detach", checkout, f.request.snapshot.target);
+  if (process.platform !== "win32") await chmod(checkout, 0o700);
+  f.request.worker.identity.workspace = checkout;
+  f.request.worker.evidenceRoots.push(evidence);
+  const request = jsonBytes(f.request);
+  await writeFile(f.file("request.json"), request);
+  f.expect.requestSha256 = hash(request);
+  for (const home of [checkout, repositoryHome, exported, evidence]) {
+    const config = jsonBytes({ ...host, authentication: { ...host.authentication, home } });
+    await writeFile(hostFile, config);
+    await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, configurationSha256: hash(config) }));
+    const { error } = (await run(f, "--prepare", ...f.flags, ...f.hostFlags));
+    assert.match(error, /authentication home overlaps a protected review path/);
+    assert.ok(!error.includes(home));
+  }
+  await writeFile(hostFile, jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
+  const { error } = (await run(f, "--probe", ...f.hostFlags, "--expect", f.file("expect.json"), ...f.admissionFlags,
+    "--output", path.join(host.authentication.home, "not-yet-created")));
+  assert.match(error, /authentication home overlaps a protected review path/);
+  assert.ok(!error.includes(host.authentication.home));
+});
+
+
+async function fallbackRun(f, ...args) {
+  const offlinePath = process.platform === "win32" ? f.gitDirs : f.file("empty-path");
+  return reviewFixtureCommand(args[0] === "--verify" ? { ...f.env, PATH: offlinePath } : f.env, args);
+}
+async function fallbackPrepare(f) {
+  const prep = await fallbackRun(f, "--prepare", ...f.flags, ...f.hostFlags);
+  assert.match(prep.runtime?.supervisor.executableSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(prep));
+  Object.assign(f.expect, prep); await writeFile(f.file("expect.json"), jsonBytes(f.expect)); return prep;
+}
+async function fallbackQualify(f, prep) {
+  const filename = f.file("admission.json"), admission = JSON.parse(await readFile(filename, "utf8"));
+  const nativeQualification = { schemaVersion: 1, kind: "native-reviewer-qualification", reference: "fixture-qualification",
+    accountReference: "fixture-account", verified: true, runtimeSha256: hash(jsonBytes(prep.runtime)),
+    configurationSha256: f.expect.configurationSha256, proofLevel: prep.proofLevel };
+  await writeFile(filename, jsonBytes({ ...admission, nativeQualification }));
+}
+async function fallbackReplay(f, phase) {
+  const launch = await fallbackRun(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  assert.equal(launch.phase, phase, JSON.stringify(launch)); f.expect.statusSha256 = launch.statusSha256;
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const verified = await fallbackRun(f, "--verify", ...f.flags, ...f.evidenceFlags);
+  assert.equal(verified.phase, phase); assert.equal(verified.deliveryAccepted, false); return { launch, verified };
+}
+
+for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-auth", "upstream-auth-failed"], ["fallback-mixed", "upstream-auth-failed"], ["fallback-conflict", "client-failed"], ["fallback-local-rate", "upstream-rate-limited"], ["fallback-origin-down", "upstream-overloaded"], ["fallback-model", "complete"], ["fallback-wrong-model", "upstream-model-unavailable"]]) {
+  test(`pinned agy fallback handles ${behavior} with replayable model identity`, { skip: process.platform === "win32" }, async t => {
+    const f = await directFixture(t, behavior, { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true });
+    const prep = await fallbackPrepare(f);
+    assert.equal(prep.fallbackRuntime.model, "gemini-4-carbon-medium");
+    await fallbackQualify(f, prep);
+    const { verified } = await fallbackReplay(f, expected);
+    const capture = JSON.parse(await readFile(path.join(f.output, "launch.json"), "utf8")).launches[0];
+    assert.equal(capture.runtime.model, "claude-opus-5-5-medium");
+    if (expected === "complete") {
+      assert.equal(capture.fallback.runtime.model, "gemini-4-carbon-medium");
+      assert.notEqual(capture.session, capture.fallback.session);
+      assert.equal(verified.result.runtime.model, "gemini-4-carbon-medium");
+      assert.equal(verified.result.runtime.session, capture.fallback.session);
+      assert.equal(verified.sessions.length, 2);
+      const { fallback, ...primary } = capture;
+      const prepared = await buildExport(f.request);
+      const checkPrimary = (launch) => verifyDirectPacket({ request: f.request, context: receiptContext(f.request, prepared),
+        prepared, index: 0, launch, stdout: Buffer.alloc(0), runtime: prep.runtime, maxBudgetUsd: prep.maxBudgetUsd,
+        proofLevel: "receipt-only", reference: "fixture", requireUpstreamProof: true });
+      assert.equal(checkPrimary(primary).failure, behavior === "fallback-model" ? "upstream-model-unavailable" : "upstream-rate-limited");
+      assert.throws(() => checkPrimary({ ...primary, invocationSha256: null, process: { ...primary.process, outcome: "not-started" } }), /invocation|upstream/i);
+      assert.throws(() => checkPrimary({ ...primary, process: { ...primary.process, quiescent: false } }), /upstream/i);
+      assert.throws(() => checkPrimary({ ...primary, diagnosticEvidence: undefined }), /upstream/i);
+      assert.throws(() => checkPrimary({ ...primary, diagnostic: "upstream-overloaded", diagnosticEvidence: { schemaVersion: 1, kind: "upstream-diagnostic", message: "upstream 523 overloaded" } }), /upstream/i);
+      assert.equal(verifyDirectPacket({ request: f.request, context: receiptContext(f.request, prepared), prepared, index: 0,
+        launch: { ...primary, diagnosticEvidence: undefined }, stdout: Buffer.alloc(0), runtime: prep.runtime,
+        maxBudgetUsd: prep.maxBudgetUsd, proofLevel: "receipt-only", reference: "legacy" }).failure, primary.diagnostic);
+      f.expect.fallbackRuntime.model = "unapproved-model";
+      await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+      assert.match((await fallbackRun(f, "--verify", ...f.flags, ...f.evidenceFlags)).error, /fallback runtime/i);
+    } else assert.equal(capture.fallback, undefined);
+  });
+}
+test("mixed primary and fallback packet attribution replays each reviewer", { skip: process.platform === "win32" }, async t => {
+  const f = await directFixture(t, "fallback-second", { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true, count: 2 });
+  const prep = await fallbackPrepare(f); await fallbackQualify(f, prep);
+  const { verified } = await fallbackReplay(f, "complete");
+  const launches = JSON.parse(await readFile(path.join(f.output, "launch.json"), "utf8")).launches;
+  const receipt = JSON.parse(await readFile(path.join(f.output, "receipt.json"), "utf8"));
+  assert.equal(verified.result.runtime.model, "claude-opus-5-5-medium");
+  assert.equal(receipt.reviewers[0].session, launches[0].session);
+  assert.equal(receipt.reviewers[1].session, launches[1].fallback.session);
+  assert.equal(receipt.reviewers[1].runtime.model, "gemini-4-carbon-medium");
 });

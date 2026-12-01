@@ -240,10 +240,10 @@ export function classifyNativeOutputError(error) {
 
 const passProcess = (process) => process.quiescent === true && process.code === 0 && process.signal === null && process.outcome === "exit";
 
-export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference }) {
+export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference, requireUpstreamProof = false }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
-  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail"]);
+  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence"]);
   fields(launch.process, ["code", "signal", "outcome", "quiescent"], "Direct-CLI process settlement");
   need(launch.schemaVersion === 1 && launch.packet === index + 1 && uuid(launch.session) &&
     equal(launch.runtime, runtime) && launch.backend === runtime.supervisor.backend &&
@@ -254,7 +254,8 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
     .filter((field) => Object.hasOwn(runtime, field)).map((field) => [field, runtime[field]]));
   const files = packetBytes(prepared, index);
   const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel);
-  const { format, fingerprint } = invocation({ config: { reviewer: settings, maxBudgetUsd, proofLevel }, session: launch.session,
+  const { format, fingerprint } = invocation({ config: { reviewer: settings, maxBudgetUsd, proofLevel,
+    ...(runtime.authenticationMode ? { authentication: { mode: runtime.authenticationMode } } : {}) }, session: launch.session,
     prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256 });
   need(digest(runtime.environmentRootsSha256) && (launch.invocationSha256 === fingerprint ||
     launch.invocationSha256 === null && launch.diagnostic !== null && launch.process.outcome === "not-started"),
@@ -262,18 +263,36 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   if (launch.diagnostic !== null) {
     need(["integrity-failed", "preflight-failed", "invalid-native-output", "client-failed", "timeout",
       "canceled", "control-failed", "surviving-descendants", "supervisor-failed", "stdout-quota", "stderr-quota",
-      "capture-quota", "upstream-rate-limited", "upstream-overloaded", "upstream-auth-failed"].includes(launch.diagnostic) &&
+      "capture-quota", "upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable", "upstream-auth-failed"].includes(launch.diagnostic) &&
       (launch.diagnosticReason === undefined ||
         (launch.diagnostic === "invalid-native-output" && nativeOutputReasons.includes(launch.diagnosticReason))) &&
       (launch.diagnosticDetail === undefined ||
         (launch.diagnostic === "invalid-native-output" && !proofLevel && typeof launch.diagnosticDetail === "string" &&
           diagnosticDetailPattern.test(launch.diagnosticDetail))) &&
       stdout.length === 0, "Invalid Direct-CLI failure evidence");
+    if (requireUpstreamProof && ["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(launch.diagnostic)) {
+      const evidence = launch.diagnosticEvidence;
+      const patterns = { "upstream-rate-limited": /^upstream 429 rate limited$/i, "upstream-overloaded": /^upstream 529 overloaded$/i,
+        "upstream-model-unavailable": new RegExp(`^upstream model ${runtime.model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} unavailable$`, "i") };
+      for (const observation of [launch.before, launch.after]) {
+        fields(observation, ["head", "statusSha256", "contentSha256"], "failed worktree observation");
+        need(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(observation.head) &&
+          digest(observation.statusSha256) && digest(observation.contentSha256) &&
+          (request.mode !== "candidate" || observation.head === request.snapshot.target), "Unbound failed worktree observation");
+      }
+      need(evidence?.schemaVersion === 1 && evidence.kind === "upstream-diagnostic" &&
+        Object.keys(evidence).length === 3 && typeof evidence.message === "string" &&
+        patterns[launch.diagnostic].test(evidence.message) &&
+        launch.invocationSha256 === fingerprint && launch.process.quiescent === true && launch.process.outcome === "exit" &&
+        Number.isSafeInteger(launch.process.code) && launch.process.code > 0 && launch.process.signal === null &&
+        launch.before && launch.after && equal(launch.before, launch.after) && launch.exportBefore === true &&
+        launch.exportAfter === true && launch.copyBefore === true && launch.copyAfter === true, "Unproved upstream failure");
+    }
     return { failure: launch.diagnostic,
       ...(launch.diagnosticReason ? { reason: launch.diagnosticReason } : {}),
       ...(launch.diagnosticDetail ? { detail: launch.diagnosticDetail } : {}) };
   }
-  need(launch.diagnosticReason === undefined && launch.diagnosticDetail === undefined, "Unexpected Direct-CLI diagnostic reason");
+  need(launch.diagnosticReason === undefined && launch.diagnosticDetail === undefined && launch.diagnosticEvidence === undefined, "Unexpected Direct-CLI diagnostic reason");
   for (const observation of [launch.before, launch.after]) {
     fields(observation, ["head", "statusSha256", "contentSha256"], "worktree observation");
     need(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(observation.head) &&
@@ -382,6 +401,9 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
       "Inherent read-only, no-shell, no-network constraints and future groups are not coverageLimitations. Use [] for coverageLimitations when all assigned files were read. Report any actual gaps in reading the assigned files.",
     ] : [
       "In the JSON, copy the verdict line exactly. Populate observations and coverageLimitations when warranted, even when findings is empty.",
+      ...(request.containmentClassification === "charter-v1" ? [
+        "Inability to execute shell commands or rehash external files is the matching declared containment-boundary, not a packet-gap. An unread assigned file remains a packet-gap.",
+      ] : []),
       "Include exactly one ledgerChecks entry for each open ledger item, using its id. Use [] only when there are no open ledger items. For an applied resolution, reReviewReference must equal the supplied native reference.",
     ]),
     ...(fix ? [

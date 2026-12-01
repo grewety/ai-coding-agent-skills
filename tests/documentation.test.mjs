@@ -115,7 +115,8 @@ test("next and delivery spellings preserve authority across native host routes",
   assert.equal(contract.match(/^<!-- openspec-delivery-mode: goal-first -->$/gm)?.length, 1);
   assert.match(contract, /verified integrated plan parent contains this contract/);
   assert.match(contract, /Existing frozen approvals and authority stay bound to their integrated parent/);
-  assert.match(contract, /^<!-- openspec-low-touch: \{\} -->$/m);
+  assert.match(contract, /^<!-- openspec-proposal: propose-to-finish-ready -->$/m);
+  assert.match(contract, /^<!-- openspec-low-touch: \{"maxReviews":12,"maxTotalUsd":30,"maxPackets":10,"publicZeroCost":true\} -->$/m);
 });
 
 test("all launch examples carry the same bounded operator authorization", async () => {

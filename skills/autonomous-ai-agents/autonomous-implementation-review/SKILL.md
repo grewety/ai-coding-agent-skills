@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.29.9
+version: 0.30.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -21,7 +21,7 @@ metadata:
 
 # Autonomous Implementation Review
 
-One authorized OpenSpec change, one named task group per worker; no GitHub writes.
+One authorized change, one task group per worker; no GitHub writes.
 
 ## Portable core
 
@@ -32,8 +32,7 @@ Integrated-parent charter-v1 readiness grants no freeze, approval, execution or 
 
 Bind roles with `scripts/detect-agents.mjs` and `scripts/setup.mjs`.
 [Worker runtime](references/run-implementer.md#worker-runtime) and [Direct-CLI review](references/review-candidate.md)
-require qualification and separate inference authority. For Codex Auto-review,
-use the direct command with retained admission.
+require qualification and inference authority. Codex Auto-review uses retained admission:
 
 ```text
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
@@ -47,22 +46,24 @@ without fallback or `.claude/agents` edits. `HERDR_ENV` selects no role transpor
 [Herdr](references/terminal-adapters.md#herdr) and `references/terminal-adapters.md#lifecycle-watch`
 govern only the Herdr interaction fallback.
 
+Legacy bindings: Dispatch failed prerequisites to a fresh implementer session;
+the orchestrator does not edit worker code; the orchestrator alone decides continuation.
+
 ## Preconditions and roles
 
-- Read the contributor contract, `openspec/changes/<name>/` artifacts,
-  code/tests, branch/status, gates and authority. Load `references/terminal-adapters.md#openspec`
-  before dispatch. A planning-only request stops after proposal/spec/design/tasks;
-  do not dispatch implementation.
-- Require explicit execution authority before step 1. The orchestrator is the sole
-  Git and `tasks.md` writer through `openspec-delivery`. The executor
-  must not edit `tasks.md`, stage, commit, integrate, or retire checkouts.
-  Reviewers are read-only.
-- Dispatch roles via an explicitly selected qualified terminal adapter
+- Read the contract, change, code, status, gates and authority.
+  Load `references/terminal-adapters.md#openspec` before
+  dispatch. A planning-only request stops after proposal/spec/design/tasks.
+- Require execution authority. The Driver owns source, tests, documentation,
+  Git and `tasks.md` in its isolated worktree. The Independent Reviewer is fresh,
+  read-only and separate. Earlier frozen plans retain their role bindings.
+- When a sub-worker is explicitly selected, dispatch it via a qualified terminal adapter
   (`hermes`, `claude-code`, `codex`, `grok-build`) in `references/terminal-adapters.md`.
+  It must not edit `tasks.md`.
   Apply the route's session, provider and model independence rules. No implicit consent, `delegate_task`,
   subagent, or multiplexer fallback.
 - Use model keys as session selectors; preserve global configuration.
-- Isolate writers/services; use finite budgets; no secrets or destructive tasks.
+- Isolate writers; use finite budgets; no secrets or destructive tasks.
 - Compare installed skill version to source once; source edits do not update profiles.
 
 ## Goal and repository truth
@@ -78,9 +79,8 @@ Optional persisted-goal launch (display grants no authority):
 
 `/goal draft` starts execution; inspect `/goal show`. Resume from repository truth.
 
-Use `/goal`, not `/loop`. The operator controls pause/resume/clear and `/subgoal`.
-For earlier compression the operator runs `/goal pause`, `/compress here 2`,
-`/context`, then `/goal resume`.
+Use `/goal`, not `/loop`. The operator controls `/subgoal` and pause/resume.
+For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume`.
 
 Reuse evidence. Stop discovery once authority, ownership and gates resolve.
 
@@ -88,24 +88,24 @@ Reuse evidence. Stop discovery once authority, ownership and gates resolve.
 
 1. Confirm recovery and an isolated checkout through `openspec-delivery`.
    Do not start a second writer for the same change.
-2. Via `references/terminal-adapters.md` (profile preparation for `hermes`), bind role config (`resolveRoleConfiguration`), prepare non-argv
-   transport (`preparePromptTransport`), and launch a fresh implementer session
-   (`superviseWorkerLaunch`, `createAttempt`) with outcome, scope/non-goals,
-   workspace/base, paths, gates and budget; require focused tests and a report.
-3. Admit worker output via `readHandoff` (`references/worker-handoff.md`).
+2. The Driver performs authorized local work directly. For explicitly selected
+   sub-workers, use `references/terminal-adapters.md` (profile preparation for `hermes`), bind role config (`resolveRoleConfiguration`), prepare non-argv
+   transport (`preparePromptTransport`), and launch a fresh sub-worker session
+   (`superviseWorkerLaunch`, `createAttempt`) with scope, gates and budget;
+   require focused tests and a report.
+3. When a sub-worker was selected, admit its output via `readHandoff` (`references/worker-handoff.md`).
    On human-input waits, `exposeOperatorInteraction` exposes the same session
    natively or via a fresh Herdr fallback pane (`--resume-from` once on `inconclusive`). Worker
    caps use turn-cap recovery below. Use the worker runtime reference for
    an eligible Goal-First supervisor timeout; other incomplete outcomes stop.
-   Dispatch failed prerequisites to a fresh implementer session;
-   the orchestrator does not edit worker code.
+   Correct failed prerequisites within the retained authority and route.
 4. Freeze the clean committed candidate via `openspec-delivery`. Dispatch a
    fresh read-only reviewer via the selected qualified terminal adapter with
    base/digest, paths/diff, acceptance, gate evidence and implementation report.
 5. Apply candidate review criteria in `references/portable-core.md`; require
    actionable findings or literal `Verdict: No findings` with empty findings and
    empty coverage limitations.
-6. Reproduce findings; send confirmed fixes to a fresh implementer role in the
+6. Reproduce findings; apply confirmed fixes in the
    checkout with the original contract. Changed content needs renewed gates and
    review. Limit to eight fix/review cycles (two for already-frozen legacy work).
 7. Delivery owns publication/completion; commits use `git-commit-message`.
@@ -117,7 +117,7 @@ Reuse evidence. Stop discovery once authority, ownership and gates resolve.
 
 `Iteration budget exhausted` is incomplete. The worker stops; it never self-continues or
 switches role.
-The orchestrator alone decides via delivery's `workerContinuationDecision`
+The Driver decides via delivery's `workerContinuationDecision`
 before every cap handoff: once per native task in the existing checkout.
 Never split, relabel or change sessions to reset it; a second cap stops.
 Preserve identity, budget, review and native-input gates; follow

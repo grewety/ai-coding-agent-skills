@@ -3,11 +3,17 @@
 Read the root contract at the frozen plan's verified integrated parent.
 Only a top-level `<!-- openspec-low-touch: {} -->` marker selects this policy.
 Legacy plans and sealed reviews retain their original interpretation.
-The marker can carry `mode`, `phases`, `maxReviews`, `maxAutoRecoveries`, `maxTotalUsd` and
-`standingTriggers`. Defaults are `auto-approved`, all of
+The marker can carry `mode`, `phases`, `maxReviews`, `maxAutoRecoveries`, `maxTotalUsd`,
+`maxPackets`, `publicZeroCost` and `standingTriggers`. Legacy defaults are `auto-approved`, all of
 `["planning","execution","finish"]`, 10 primary reviews, 3 automatic recoveries and USD 25 per change,
 and an empty standing list. The file is authoritative only for a verified
 integrated parent. A candidate marker confers no authority for its own change.
+An explicit `maxPackets` selects the prospective defaults of 12 reviews and
+USD 30 unless narrower values are declared; the packet cap bounds reserved
+invocations. `publicZeroCost: true` admits a zero-cost existing public PR diff
+or source exposure only with a fresh, verified public visibility observation
+for the exact repository and the complete event inventory. Unknown cost,
+private repositories, previews and tunnels still need their own authority.
 
 ## Planning and approved identity
 
@@ -35,12 +41,31 @@ bytes for planning review and mode-bound approval. For closure, preserve
 the full relative layout and Git modes, including custom artifacts.
 
 An opted-in Goal-First approval can record `contentDigest` by setting
-`contentApproval: true` when displaying and replaying its approval card.
+`contentApproval: true` when displaying and replaying its approval card; the
+propose-to-finish-ready continuation uses this binding by default.
 The helper rechecks the old and new integrated parents and the covered
 proposal, specs, normalized task state, contract and policy markers. Legacy
 approvals remain SHA-bound. Direct non-journal delegated rebase authority
 still requires a separately matching runtime assignment. Candidate, gate,
 review and finish evidence continue to name the exact resulting SHA.
+
+For prospective direct-edit readiness, a pinned `clean-rebase-review` bundle
+retains the original approval and grant, review, reviewed and accepted heads,
+original gate, and exact successor gate. `rebaseLineage` is replayed offline;
+its ancestry, policy/content binding, range-diff and full patches must agree.
+Only a declared mechanical companion union may differ: its result must match
+the computed union, and one fresh zero-waiver packet must review the exact
+successor and all affected companion paths. The original review remains bound
+to its original head and the successor gates remain bound to the successor.
+Missing or unproven evidence requires a full exact-head review.
+
+An adopting parent may declare `openspec-mechanical-companions` as a JSON
+`packages` map from canonical skill roots to exact repository-relative companion
+files. Planning reports the matching version and inventory assertion lines with
+their parent-file hashes. Out-of-scope companion edits are admitted only for a
+scoped affected package and verified mechanical version/count changes; catalog
+version changes must belong to a plugin that actually contains the scoped skill.
+Other edits remain scope drift and need explicit authority.
 
 An integrated parent can explicitly select `openspec-proposal:
 propose-to-finish-ready`. Before drafting, the authorized `proposal`

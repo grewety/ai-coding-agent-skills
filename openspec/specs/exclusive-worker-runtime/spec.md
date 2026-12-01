@@ -166,3 +166,14 @@ The Linux-backed bounded worker supervisor and foreground implementer runtime SH
 - **WHEN** the suite runs on Linux
 - **THEN** it exercises existing process, resource and original-attempt settlement checks with their original assertions
 - **AND** tests requiring Linux process metadata or the Linux supervisor are skipped with an explicit reason on unsupported hosts.
+
+### Requirement: Optional exclusive sub-worker route
+The exclusive worker runtime SHALL remain an explicitly selected sub-worker isolation route with its existing qualification, claim, containment and settlement requirements.
+
+#### Scenario: Exclusive mode selected
+- **WHEN** an adopting project explicitly selects exclusive worker runtime
+- **THEN** the Driver uses the qualified bounded sub-worker route and retains its original settlement evidence.
+
+#### Scenario: Direct Driver mode
+- **WHEN** exclusive worker runtime is not selected
+- **THEN** the direct Driver route does not require an exclusive sub-worker dispatch.
