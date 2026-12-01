@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import { chmod, mkdir, mkdtemp, realpath, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -1046,18 +1047,59 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
       await verifyNoHandoff();
     });
   });
-  await t.test("Hermes routes require in-tree qualification before capture or launch", async (test) => {
+  const hermesCommand = path.join(root, "hermes");
+  const hermesRuntime = { ...runtime, adapter: "hermes", client: "hermes", version: "0.23.2", profile: "test-profile" };
+  const hermesWorker = `#!/bin/sh
+[ "$1" = --profile ] && [ "$2" = test-profile ] && [ "$3" = chat ] &&
+  [ "$4" = --query-file ] && [ "$6" = --oneshot ] || exit 2
+if [ "$5" = - ]; then
+  IFS= read -r assignment
+else
+  IFS= read -r assignment < "$5"
+fi
+[ "$assignment" = '# Assignment hermes-local' ] || exit 3
+echo 'Verdict: No findings'
+`;
+  await writeFile(hermesCommand, hermesWorker, { mode: 0o700 });
+  const localCli = {
+    route: "in-tree", profile: hermesRuntime.profile, version: hermesRuntime.version,
+    transport: "stdin", role: "reviewer", scratchRoot,
+    executable: { path: hermesCommand, sha256: createHash("sha256").update(hermesWorker).digest("hex") },
+  };
+  const hermesRecords = (qualification) => ({
+    ...core.CANDIDATE_RECORDS,
+    hermes: { ...core.CANDIDATE_RECORDS.hermes, localCli: qualification },
+  });
+  const hermesOptions = { runtime: hermesRuntime, command: hermesCommand, transportRoute: "stdin" };
+  await t.test("Hermes refuses gateway and unverified routes before capture or launch", async (test) => {
     await mockedAttempt(test, "hermes-gateway", () => assert.fail("Unexpected native launch"), async ({ execute, launch }) => {
       const mkdirs = test.mock.method(fs, "mkdtemp", () => assert.fail("Unexpected capture creation"));
       syncBuiltinESMExports();
-      for (const transportRoute of ["query-file", "stdin"]) {
-        await assert.rejects(execute({
-          runtime: { ...runtime, adapter: "hermes", client: "hermes", version: "0.23.2", profile: "test-profile" },
-          transportRoute,
-        }), /Hermes requires qualified in-tree execution/);
+      for (const overrides of [
+        {},
+        { transportRoute: "query-file" },
+        { records: hermesRecords({ ...localCli, route: "gateway" }) },
+        { records: hermesRecords({ ...localCli, profile: "other-profile" }) },
+        { records: hermesRecords(localCli), transportRoute: "query-file" },
+        { records: hermesRecords(localCli), args: ["gateway"] },
+        { records: hermesRecords(localCli), runnerPrefixArgs: ["gateway"] },
+      ]) {
+        await assert.rejects(execute({ ...hermesOptions, ...overrides }), /Hermes requires qualified in-tree execution/);
       }
+      const stalePin = { ...localCli, executable: { ...localCli.executable, sha256: "0".repeat(64) } };
+      await assert.rejects(execute({ ...hermesOptions, records: hermesRecords(stalePin) }), /Executable SHA-256 pin mismatch/);
       assert.equal(launch.mock.callCount(), 0);
       assert.equal(mkdirs.mock.callCount(), 0);
+    });
+  });
+  await t.test("a qualified profile-bound Hermes CLI completes through the real supervisor", async (test) => {
+    await mockedAttempt(test, "hermes-local", null, async ({ execute }) => {
+      const run = await execute({ ...hermesOptions, records: hermesRecords(localCli) });
+      assert.equal(run.transport.profile, hermesRuntime.profile);
+      assert.equal(run.admitted.executionCompleted, true);
+      assert.equal(run.admitted.result.nativeVerdict, "Verdict: No findings");
+      const lifecycle = await readFile(path.join(run.expected.directory, "lifecycle.jsonl"), "utf8");
+      assert.deepEqual(JSON.parse(lifecycle.trim().split("\n").at(-1)).supervisor, { outcome: "exit", quiescent: true });
     });
   });
   await t.test("overlapping scratch refuses before creating any directory", async (test) => {

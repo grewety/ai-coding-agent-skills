@@ -8,6 +8,7 @@ import { mkdtemp, open, realpath, statfs } from "node:fs/promises";
 import path from "node:path";
 import { createAttempt, publishResult, readHandoff } from "./worker-handoff.mjs";
 import { requireQualifiedPilot } from "./adapter-qualification.mjs";
+import { inspectPinnedFile } from "./agent-configuration.mjs";
 
 const need = (ok, message) => { if (!ok) throw new Error(message); };
 const text = (v) => typeof v === "string" && v.trim().length > 0;
@@ -847,11 +848,21 @@ async function withTransportCapture(scratchRoot, protectedRoots, execute) {
 
 export async function executeTerminalAdapterAttempt(options) {
   const { directory, request, excludedRoots, roleBinding, scratchRoot, runtime } = options;
-  // Both supported Hermes transports use chat --oneshot. No available record
-  // qualifies that gateway-backed command for in-tree execution.
-  need(runtime.client !== "hermes" && runtime.adapter !== "hermes",
-    "Hermes requires qualified in-tree execution; gateway-backed routes are refused");
   const protectedRoots = [directory, request.identity.workspace, ...excludedRoots];
+  if (runtime.client === "hermes" || runtime.adapter === "hermes") {
+    const { records = CANDIDATE_RECORDS, command, args, runnerPrefixArgs = [], transportRoute } = options;
+    const record = records.hermes;
+    // Transport help alone cannot distinguish local chat from gateway-backed chat.
+    const local = record?.localCli;
+    need(runtime.client === "hermes" && runtime.adapter === "hermes" && isRecordQualified(record, "hermes") &&
+      local?.route === "in-tree" && local.version === runtime.version && versionInRange(runtime.version, record.versionRange) &&
+      text(runtime.profile) && local.profile === runtime.profile && local.scratchRoot === scratchRoot &&
+      local.role === request.identity.role && local.transport === (transportRoute ?? record.nonArgvTransport[0]) &&
+      record.nonArgvTransport.includes(local.transport) && text(command) && command === local.executable?.path &&
+      args == null && Array.isArray(runnerPrefixArgs) && runnerPrefixArgs.length === 0,
+      "Hermes requires qualified in-tree execution; gateway-backed routes are refused");
+    inspectPinnedFile(local.executable, { executable: true, excluded: [...protectedRoots, scratchRoot] });
+  }
   if (roleBinding !== undefined) requireQualifiedPilot(request.identity.role, roleBinding,
     { excluded: protectedRoots });
   return withTransportCapture(scratchRoot, protectedRoots, (capture) => executeBoundAttempt(options, capture));
@@ -1010,11 +1021,13 @@ async function executeBoundAttempt({
   files["lifecycle.jsonl"] = Buffer.from(lifecycleEvents.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
   const desc = (name) => ({ path: path.join(directory, name), sha256: hash(files[name]), bytes: files[name].length });
   const evidence = Object.keys(files).filter((n) => n !== "report.md").map(desc);
+  const handoffRuntime = structuredClone(runtime);
+  if (runtime.client === "hermes") delete handoffRuntime.profile;
   const result = {
     schemaVersion: 1,
     identity: structuredClone(request.identity),
     requestSha256: expected.requestSha256,
-    runtime: structuredClone(runtime),
+    runtime: handoffRuntime,
     status,
     verdict,
     nativeVerdict,
@@ -1028,7 +1041,7 @@ async function executeBoundAttempt({
     completion,
   };
   await capture.verify();
-  await publishResult({ expected, runtime, result, files });
-  const admitted = await readHandoff({ expected, runtime });
+  await publishResult({ expected, runtime: handoffRuntime, result, files });
+  const admitted = await readHandoff({ expected, runtime: handoffRuntime });
   return { expected, transport, admitted };
 }
