@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.2.5
+version: 1.2.6
 ---
 
 # Maintain a Markdown delivery wiki
@@ -46,7 +46,10 @@ inspect the output and run without `--dry-run` only with authority to write that
 vault. `project-add` also requires the project key, repository identity and
 canonical repository root; it inspects that repository without changing it. The default provider host is `github.com`; pass `--repository-host <host>` for another provider. For an existing hostless binding, explicitly re-register with the chosen host after verifying the remote; preview and confirm the private-note update.
 Use `--confirm` only after previewing changes to existing vault files. `upgrade`
-refreshes only runtime files matching the installed ownership manifest. Run
+checks runtime ownership and previews differences. If `init` or `upgrade` would
+replace an existing file, the portable runtime stops before writing. Review and
+reconcile the existing files under separate vault write authority. Confirmed
+`project-add` host migration preserves the existing project and train notes. Run
 `node scripts/wiki.mjs <subcommand> --help` from the initialized vault for options.
 
 The [starter vault ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/delivery-wiki-starter.zip)
@@ -57,7 +60,7 @@ operator decisions. [Runtime provenance](references/runtime-provenance.md).
 | --- | --- |
 | `init` | Preview or initialize the selected Git vault and its managed runtime. |
 | `project-add` | Preview or register a project, keeping local bindings ignored and untracked. |
-| `upgrade` | Preview or refresh an unmodified managed runtime. |
+| `upgrade` | Check ownership and preview changes to the managed runtime. |
 | `brief-new` | Mint once, create one brief in the selected lane, and read back its identity. |
 | `brief-move` | Move the same basename and update lane metadata under the same writer. |
 | `brief-ship` | Stamp verified shipping evidence and move the brief into the matching month. |

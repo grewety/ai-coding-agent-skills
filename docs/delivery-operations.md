@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.2.6, wiki sync
-  is 1.2.5, and Supervisor is 1.1.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.2.7, wiki sync
+  is 1.2.6, and Supervisor is 1.1.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -74,7 +74,10 @@ delivery evidence.
    Dataview boards static. The wiki playbook ships the vault CLI and
    `wiki-check --strict`; the [getting-started guide](getting-started.md)
    explains the starter ZIP and preview commands. Treat uncertain writes and
-   conflicting identity as reconciliation stops.
+   conflicting identity as reconciliation stops. `init` and `upgrade` stop
+   before writing if a checked file would need replacement. `reconcile --online`
+   uses the verified repository host for GitHub.com and GitHub Enterprise Cloud
+   hosts under `ghe.com`. It leaves remote verification pending for other hosts.
 3. After verified delivery, follow the [closeout procedure](../skills/delivery-operations/wiki-delivery-sync/references/closeout.md).
    With vault write authority, apply the verified integration and archive
    evidence once per change. Match the shipped commit and raw receipt SHA-256,

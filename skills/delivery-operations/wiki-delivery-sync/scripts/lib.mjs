@@ -126,7 +126,7 @@ export function safeVaultPath(root, relative) {
   let current = canonicalRoot;
   for (const part of relative.split(/[\\/]/)) {
     current = path.join(current, part);
-    try { if (lstatSync(current).isSymbolicLink()) throw new Error("Symbolic link in vault path"); }
+    try { if (lstatSync(current).isSymbolicLink()) throw Object.assign(new Error("Symbolic link in vault path"), { code: "WIKI_SYMLINK" }); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
   }
   return current;
@@ -264,7 +264,10 @@ export function projectNames(root) {
   try {
     return readdirSync(base, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-      .map((entry) => entry.name)
+      .map((entry) => {
+        if (!slugPattern.test(entry.name)) throw new Error(`Invalid project directory name: ${entry.name}`);
+        return entry.name;
+      })
       .sort();
   } catch (error) {
     if (error.code === "ENOENT") return [];

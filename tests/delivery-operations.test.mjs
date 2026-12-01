@@ -102,7 +102,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   await writeFile(path.join(templateProposal, "proposal.md"), `\`\`\`openspec-goal-contract\n{"scope":["shared/file.mjs"]}\n\`\`\`\n`);
   await writeFile(path.join(templateOther, "proposal.md"), `\`\`\`openspec-goal-contract\n{"scope":["shared/file.mjs"]}\n\`\`\`\n`);
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), (error) => /path_overlap/.test(error.stdout));
-  await rm(path.join(templateProposal, "proposal.md")); await rm(path.join(templateOther, "proposal.md"));
+  await rm(templateProposal, { recursive: true }); await rm(templateOther, { recursive: true });
   const stale = path.join(root, "stale-worktree");
   run("git", ["-C", repo, "worktree", "add", "-q", "-b", `change/${id}`, stale]);
   await rename(stale, `${stale}-moved`); await mkdir(stale);
@@ -186,10 +186,35 @@ test("provider hosts and unborn checkouts are handled through project-add", asyn
   assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
   assert.equal(verifyBoundRepository(repo, "team/alpha", "github.com"), false);
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), true);
+  const publicFiles = ["PROJECT.md", "TRAIN.md"].map((file) => `projects/alpha/${file}`);
+  const customized = await Promise.all(publicFiles.map(async (file) => (await read(vault, file)) + "\nCustom notes.\n"));
+  await Promise.all(publicFiles.map((file, index) => write(vault, file, customized[index])));
   const local = await read(vault, "_meta/local.md");
   await write(vault, "_meta/local.md", local.replace(",\"repository_host\":\"git.example.test\"", ""));
   assert.match(run(process.execPath, args), /checkout has no commits/);
   assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
+  assert.deepEqual(await Promise.all(publicFiles.map((file) => read(vault, file))), customized);
+  const { addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const otherRepo = path.join(root, "other");
+  await mkdir(otherRepo);
+  run("git", ["init", "-q", otherRepo]);
+  run("git", ["-C", otherRepo, "remote", "add", "origin", "https://github.com/team/alpha.git"]);
+  const options = { repository: "team/alpha", repositoryRoot: otherRepo, confirm: true };
+  for (const repositoryHost of [null, "", "invalid host"]) {
+    assert.throws(() => addProject(vault, { ...options, project: "invalid", repositoryHost }), /Invalid repository host/);
+    const invalid = { ...readBindings(await read(vault, privateNote))[0], repository_host: repositoryHost };
+    assert.throws(() => readBindings(`---\nprojects: ${JSON.stringify([invalid])}\n---\n`), /Invalid repository host/);
+  }
+  addProject(vault, { ...options, project: "other" });
+  assert.throws(() => addProject(vault, { ...options, project: "duplicate", repositoryHost: "github.com" }), /already bound/);
+  const { reconcile } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  const queries = [];
+  const result = reconcile(vault, { online: true, listNumbers: (selector, kind) => {
+    queries.push([selector, kind]);
+    return new Set();
+  } });
+  assert.deepEqual(queries, [["github.com/team/alpha", "issue"], ["github.com/team/alpha", "pr"]]);
+  assert.ok(result.messages.includes("alpha github verification pending (unsupported remote provider)"));
   run("git", ["-C", repo, "remote", "set-url", "origin", "https://github.com/team/alpha.git"]);
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), false);
 });
@@ -209,6 +234,17 @@ test("spec-only brief scopes remain comparable", async (t) => {
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /spec_overlap/.test(error.stdout));
   await write(vault, second, (await read(vault, second)).replace("scope_specs: shared", "scope_specs: other"));
   assert.match(invoke("overlap-check", "--project", "alpha", a, b), /overlap-check ok/);
+  const pathScope = (await read(vault, second)).replace("scope_paths: none", "scope_paths: openspec/specs/shared/spec.md");
+  await write(vault, second, pathScope);
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /path_overlap/.test(error.stdout));
+  const projectFile = "projects/alpha/PROJECT.md";
+  const project = await read(vault, projectFile);
+  await rm(path.join(vault, projectFile));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Missing or invalid PROJECT.md/);
+  await write(vault, projectFile, project.replace(/^(repo|repository):.*\n/gm, ""));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /disagrees with private binding/);
+  await write(vault, projectFile, project);
+  await write(vault, second, pathScope.replace("scope_paths: openspec/specs/shared/spec.md", "scope_paths: none"));
   await write(vault, second, (await read(vault, second)).replace("scope_paths: none", "scope_paths: none, docs"));
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
 });
@@ -338,10 +374,99 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   assert.ok(preview.changes.some((item) => item.path === "scripts/lib.mjs"));
   assert.throws(() => upgradeVault(root), /Confirm/);
   const privateBefore = await read(root, "_meta/local.md");
-  upgradeVault(root, { confirm: true });
+  assert.throws(() => upgradeVault(root, { confirm: true }, {
+    beforeLock: () => appendFileSync(manifestFile, "\n"),
+  }), /Scaffold source changed after read: scripts\/runtime-manifest.json/);
+  assert.throws(() => upgradeVault(root, { confirm: true }, {
+    beforeLock: () => appendFileSync(runtime, "// changed before locking\n"),
+  }), /Scaffold source changed after read: scripts\/lib.mjs/);
+  await writeFile(runtime, previous);
+  assert.throws(() => upgradeVault(root, { confirm: true }, {
+    beforeReplacement: () => writeFileSync(runtime, "// edited at mutation boundary\n"),
+  }), /Atomic conditional replacement unavailable/);
+  assert.equal(await readFile(runtime, "utf8"), "// edited at mutation boundary\n");
   assert.equal(await read(root, "_meta/local.md"), privateBefore);
   await writeFile(runtime, "// user change\n");
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
+});
+
+test("initializer rechecks collisions and uses exclusive creation", async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const readme = path.join(root, "README.md");
+  assert.throws(() => initVault(root, {}, {
+    beforeLock: () => writeFileSync(readme, "Edited before locking\n"),
+  }), /Vault changed after preview/);
+  assert.equal(await readFile(readme, "utf8"), "Edited before locking\n");
+  await rm(readme);
+  assert.throws(() => initVault(root, {}, {
+    beforeCreate: (name) => {
+      if (name === "README.md") writeFileSync(readme, "Edited at creation\n");
+    },
+  }), /File changed at creation: README.md/);
+  assert.equal(await readFile(readme, "utf8"), "Edited at creation\n");
+});
+
+test("reconciliation and overlap inspect linked worktrees with an unborn primary", async (t) => {
+  const root = await scratch(t);
+  const vault = path.join(root, "vault");
+  const repo = path.join(root, "repo");
+  const checkout = path.join(root, "linked");
+  const change = exampleId;
+  await mkdir(vault); await mkdir(repo);
+  run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
+  run("git", ["-C", repo, "remote", "add", "origin", "https://github.com/team/alpha.git"]);
+  run("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial"]);
+  run("git", ["-C", repo, "worktree", "add", "-qb", `change/${change}`, checkout]);
+  run("git", ["-C", repo, "symbolic-ref", "HEAD", "refs/heads/unborn"]);
+  const { initVault, addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const { overlapCheck, reconcile } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  initVault(vault);
+  addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true });
+  const other = "other-01arz3ndektsv4rrffq69g5faw";
+  const ids = [change, other];
+  for (const id of ids) {
+    await write(vault, `projects/alpha/briefs/now/${id}.md`, markdown({
+      data: { type: "brief", project: "alpha", change_id: id, lane: "now",
+        scope_paths: id, worktree_head: "a".repeat(40) }, body: "# Brief\n",
+    }));
+  }
+  const status = reconcile(vault);
+  assert.ok(status.messages.some((line) => line.includes("checkout has no commits")));
+  assert.ok(status.messages.some((line) => line.includes(change) && line.includes("worktree_head")));
+  const plan = `openspec/changes/${change}`;
+  for (const directory of [repo, checkout]) await mkdir(path.join(directory, plan), { recursive: true });
+  const opts = { project: "alpha", changeIds: ids };
+  assert.throws(() => overlapCheck(vault, opts), /Missing or invalid proposal file/);
+  await write(checkout, `${plan}/proposal.md`, "# Linked proposal\n");
+  await write(repo, `${plan}/proposal.md`, "# Different proposal\n");
+  assert.throws(() => overlapCheck(vault, opts), /Conflicting proposal evidence/);
+  await write(repo, `${plan}/proposal.md`, "# Linked proposal\n");
+  assert.deepEqual(overlapCheck(vault, opts).conflicts, []);
+});
+
+test("vault checker reports unsafe entries and continues independent findings", async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  const { checkVault } = await import(new URL("wiki-delivery-sync/scripts/wiki-check.mjs", skills));
+  const { projectNames } = await import(new URL("wiki-delivery-sync/scripts/lib.mjs", skills));
+  await write(root, "README.md", "# Vault\n\n[Broken](missing.md)\n");
+  try {
+    await symlink("README.md", path.join(root, "linked.md"));
+  } catch (error) {
+    if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+    t.skip("Symbolic link creation is unavailable");
+    return;
+  }
+  run("git", ["-C", root, "add", "--", "linked.md"]);
+  const findings = checkVault(root);
+  assert.ok(findings.some((finding) => finding.file === "linked.md" && finding.rule === "unsafe-path"));
+  assert.ok(findings.some((finding) => finding.file === "README.md" && finding.rule === "markdown-link"));
+  if (process.platform !== "win32") {
+    await mkdir(path.join(root, "projects", "invalid\\key"), { recursive: true });
+    assert.throws(() => projectNames(root), /Invalid project directory name/);
+  }
 });
 
 test("split overlap helpers retain conflict detection through the public CLI module", async (t) => {

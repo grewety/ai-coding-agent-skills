@@ -170,6 +170,10 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   const paths = ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md", "docs/delivery-operations.md"];
   for (const file of paths) {
     const source = await readFile(new URL(file, root), "utf8");
+    if (file !== "docs/openspec-installation.md") {
+      assert.match(source, /1\.2\.7/);
+      assert.match(source, /1\.2\.6/);
+    }
     for (const item of ["delivery-operations", "release-train-supervisor", "wiki-delivery-sync"]) {
       assert.ok(source.includes(item), `${file} must name ${item}`);
     }

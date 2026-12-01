@@ -224,21 +224,23 @@ export function renderOverlapCheck(result) {
 
 function loadProjectRepoContext(root, project) {
   const projFile = projectFile(root, project, "PROJECT.md");
-  const projData = existsSync(projFile) ? parseFrontmatter(readText(projFile)).data : {};
+  if (!existsSync(projFile) || !lstatSync(projFile).isFile()) throw new Error("Missing or invalid PROJECT.md for overlap-check");
+  const projData = parseFrontmatter(readText(projFile)).data;
   const repository = projectRepository(projData, project);
-  let repoRoot = null;
-  if (repository) {
-    const localFile = safeVaultPath(root, "_meta/local.md");
-    if (existsSync(localFile)) {
-      privateSafe(root);
-      const binding = readBindings(readText(localFile)).find((entry) => entry.project_key === project && entry.repository === repository);
-      if (binding && verifyBoundRepository(binding.repository_root, repository, binding.repository_host ?? "github.com")) repoRoot = binding.repository_root;
-    }
-  } else if (project === "wiki") {
-    repoRoot = root;
+  const localFile = safeVaultPath(root, "_meta/local.md");
+  let binding;
+  if (existsSync(localFile)) {
+    privateSafe(root);
+    binding = readBindings(readText(localFile)).find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   }
-
-  if (repository && !repoRoot) throw new Error("Repository identity could not be verified for overlap-check");
+  if (binding && (binding.project_key !== project || binding.repository !== repository)) throw new Error("PROJECT.md disagrees with private binding");
+  let repoRoot = project === "wiki" && !repository ? root : null;
+  if (repository) {
+    if (!binding || !verifyBoundRepository(binding.repository_root, repository, binding.repository_host ?? "github.com")) {
+      throw new Error("Repository identity could not be verified for overlap-check");
+    }
+    repoRoot = binding.repository_root;
+  }
   if (!repoRoot || !existsSync(repoRoot) || git(repoRoot, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
     return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
@@ -310,6 +312,10 @@ function extractBriefScope(changeId, data, body, repoContext) {
     specSet.add(cap);
   }
 
+  for (const spec of specSet) {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(spec)) throw new Error("Invalid capability spec scope");
+    pathSet.add(`openspec/specs/${spec}`);
+  }
   const dependencies = extractBriefDependencies(data, body);
   return {
     paths: collapseRedundantPaths([...pathSet]),
@@ -331,29 +337,29 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     if (top.status !== 0 || common.status !== 0 || expected.status !== 0 || path.resolve(top.stdout.trim()) !== path.resolve(wt.path) || realpathSync(common.stdout.trim()) !== realpathSync(expected.stdout.trim())) throw new Error("Stale worktree identity");
     rootsToCheck.push(wt.path);
   }
-  rootsToCheck.push(repoContext.repoRoot);
-
-  for (const candidateRoot of rootsToCheck) {
+  let evidence;
+  for (const candidateRoot of new Set([...rootsToCheck, repoContext.repoRoot])) {
     const changeDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}`);
-    if (!existsSync(changeDir)) continue;
+    if (!existsSync(changeDir)) {
+      if (rootsToCheck.includes(candidateRoot)) throw new Error("Missing change directory in matching worktree");
+      continue;
+    }
     if (!lstatSync(changeDir).isDirectory()) throw new Error("Invalid change directory");
     const paths = [];
     const specs = [];
     const proposalFile = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/proposal.md`);
-    if (existsSync(proposalFile)) {
-      if (!lstatSync(proposalFile).isFile()) throw new Error("Invalid proposal file");
-      const proposalText = readText(proposalFile);
-      const contractMatch = proposalText.match(/```openspec-goal-contract\s*\n([\s\S]*?)\n```/);
-      if (!contractMatch && proposalText.includes("```openspec-goal-contract")) throw new Error("Invalid goal contract fence");
-      if (contractMatch) {
-        let parsed;
-        try { parsed = JSON.parse(contractMatch[1]); } catch { throw new Error("Invalid goal contract JSON"); }
-        if (!Array.isArray(parsed?.scope)) throw new Error("Invalid goal contract scope");
-        for (const item of parsed.scope) {
-          const norm = normalizeScopePath(item);
-          if (!norm) throw new Error("Invalid goal contract scope path");
-          paths.push(norm);
-        }
+    if (!existsSync(proposalFile) || !lstatSync(proposalFile).isFile()) throw new Error("Missing or invalid proposal file");
+    const proposalText = readText(proposalFile);
+    const contractMatch = proposalText.match(/```openspec-goal-contract\s*\n([\s\S]*?)\n```/);
+    if (!contractMatch && proposalText.includes("```openspec-goal-contract")) throw new Error("Invalid goal contract fence");
+    if (contractMatch) {
+      let parsed;
+      try { parsed = JSON.parse(contractMatch[1]); } catch { throw new Error("Invalid goal contract JSON"); }
+      if (!Array.isArray(parsed?.scope)) throw new Error("Invalid goal contract scope");
+      for (const item of parsed.scope) {
+        const norm = normalizeScopePath(item);
+        if (!norm) throw new Error("Invalid goal contract scope path");
+        paths.push(norm);
       }
     }
     const specsDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/specs`);
@@ -364,9 +370,13 @@ function readOpenSpecChangeScope(changeId, repoContext) {
         if (entry.isDirectory() && !entry.name.startsWith(".")) specs.push(entry.name);
       }
     }
-    return { paths, specs };
+    specs.sort();
+    if (evidence && (evidence.proposalText !== proposalText || JSON.stringify(evidence.specs) !== JSON.stringify(specs))) {
+      throw new Error("Conflicting proposal evidence for matching worktrees");
+    }
+    evidence = { proposalText, paths, specs };
   }
-  return { paths: [], specs: [] };
+  return { paths: evidence?.paths ?? [], specs: evidence?.specs ?? [] };
 }
 
 function extractMarkdownSection(body, headingName) {

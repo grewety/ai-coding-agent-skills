@@ -78,7 +78,14 @@ export function checkVault(root, options = {}) {
       findings.push(fail(file, 1, "unsupported-filename", "Tracked filenames containing backslashes cannot be safely inspected"));
       continue;
     }
-    const absolute = safeVaultPath(root, file);
+    let absolute;
+    try {
+      absolute = safeVaultPath(root, file);
+    } catch (error) {
+      if (error.code !== "WIKI_SYMLINK") throw error;
+      findings.push(fail(file, 1, "unsafe-path", error.message));
+      continue;
+    }
     if (!existsSync(absolute)) continue;
     const stat = statSync(absolute);
     if (!stat.isFile()) continue;
