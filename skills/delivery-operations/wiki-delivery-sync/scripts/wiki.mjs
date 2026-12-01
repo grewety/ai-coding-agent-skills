@@ -210,6 +210,12 @@ function main() {
 
   const { positionals, values, tokens } = parsed;
   const command = positionals[0];
+  const waveOption = tokens.find(({ kind, name }) => kind === "option" && (name === "max-drivers" || name === "emit-prompt"));
+  if (waveOption && command !== "wave-plan") {
+    console.error(`--${waveOption.name} is only supported by wave-plan.`);
+    process.exitCode = 1;
+    return;
+  }
 
   if (values.help || command === "help") {
     const topic = command === "help" ? positionals[1] : command;

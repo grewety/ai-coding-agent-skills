@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { date, digest, exampleId, exists, gitIn, markdown, note, privateNote, read, run, scratch, skills, wiki, write } from "./delivery-operations-fixture.mjs";
+import { date, digest, exampleId, exists, gitIn, markdown, note, privateNote, read, run, scratch, setupProviderProbe, skills, snapshotFiles, wiki, write } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
 
 const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
@@ -381,7 +381,9 @@ test("wave-plan verifies prerequisites, rejects cycles and ambiguous identities,
   const second = await put("second", { depends_on: id("first") });
   const self = await put("self", { depends_on: id("self") });
   const unknown = await put("unknown", { depends_on: id("missing") });
-  const linked = await put("linked", {}, { body: `## Dependencies\n\n- [[${id("missing")}]]\n` });
+  const linkBody = (project) => `## Dependencies\n- [[projects/${project}/briefs/shipped/2026-01/${id("missing")}.md]]\n`;
+  const linked = await put("linked", {}, { body: linkBody("alpha") });
+  const foreign = await put("foreign", { depends_on: id("missing") }, { body: linkBody("other") });
   const mistyped = await put("mistyped", {}, { body: `## Prerequisites\n\n- [[${id("missing")}i|Typo]]\n` });
   const suffixed = await put("suffixed", {}, { body: `## Dependencies\n\n- [[path/${id("missing")}-draft.md#Scope]]\n` });
   const bad = await put("bad", { depends_on: "not-an-id" });
@@ -426,8 +428,10 @@ test("wave-plan verifies prerequisites, rejects cycles and ambiguous identities,
   await put("missing", { ...shipped, receipt_sha256: "none", shipped_commit: "abc1234" }, { lane: "shipped/2026-01" });
   assert.deepEqual(recommendedIds(plan()), [linked, unknown]);
   const shippedId = await put("missing", shipped, { lane: "shipped/2026-01" });
-  assert.deepEqual(recommendedIds(plan()), [linked, unknown]);
-  assert.equal(blockersFor(plan(), suffixed)[0].type, "unresolved_prerequisite");
+  const verified = plan();
+  assert.deepEqual(recommendedIds(verified), [linked, unknown]);
+  assert.equal(blockersFor(verified, suffixed)[0].type, "unresolved_prerequisite");
+  assert.match(blockersFor(verified, foreign)[0].detail, /unresolved prerequisite link "projects\/other\//);
   await put("missing", { ...shipped, shipped_date: "2026-02-01" }, { lane: "shipped/2026-02" });
   assert.deepEqual(recommendedIds(plan()), []);
   await rm(path.join(vault, "projects/alpha/briefs/shipped/2026-02", `${shippedId}.md`));
@@ -462,40 +466,21 @@ test("wave-plan explains incomplete metadata and overlap-only sequential fallbac
     assert.equal(unresolved.recommendation.mode, "sequential");
     assert.match(unresolved.prompt, /unresolved scope token "src\/shared\/\*\.mjs"/);
   }
+  await put("a", { priority: 2, scope_paths: "src/spec.md", scope_specs: "delivery-wiki" }, {
+    body: "## Scope\n- `./src/spec.md`\n- `openspec/specs/delivery-wiki/spec.md#Purpose`\n",
+  });
+  assert.equal(plan().recommendation.mode, "parallel");
 });
 
 test("wave-plan is read-only across both roots in all output and error modes", async (t) => {
   const { root, vault, repo, cli, put } = await waveFixture(t);
   const a = await put("a", { github_issue: "https://github.com/team/alpha/issues/7" });
-  const probe = path.join(root, "provider-probe.mjs");
-  const calls = path.join(root, "provider-calls.log");
-  await writeFile(probe, `
-    import childProcess from "node:child_process";
-    import { appendFileSync } from "node:fs";
-    import { syncBuiltinESMExports } from "node:module";
-    const { spawnSync } = childProcess;
-    childProcess.spawnSync = (file, args, options) => {
-      if (/^(?:.*[\\\\/])?gh(?:\\.exe|\\.cmd)?$/i.test(file)) {
-        appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
-        return { status: 0, stdout: "[]", stderr: "" };
-      }
-      return spawnSync(file, args, options);
-    };
-    syncBuiltinESMExports();
-  `);
-  const invoke = (...args) => run(process.execPath, ["--import", probe, cli, "--root", vault, ...args]);
-  run(process.execPath, ["--import", probe, "-e", 'require("node:child_process").spawnSync("gh", ["issue", "close", "7"])']);
-  assert.match(await readFile(calls, "utf8"), /issue","close","7/);
-  await rm(calls);
+  const { preload, calls } = await setupProviderProbe(root);
+  const invoke = (...args) => run(process.execPath, [...preload, cli, "--root", vault, ...args]);
   await write(repo, "untouched.md", "uncommitted fixture");
   gitIn(repo, "add", "untouched.md");
   gitIn(vault, "add", "projects");
-  const snapshot = async (root) => {
-    const entries = await readdir(root, { withFileTypes: true, recursive: true });
-    const files = entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort();
-    return Promise.all(files.map(async (file) => [path.relative(root, file), digest(await readFile(file))]));
-  };
-  const before = await Promise.all([snapshot(vault), snapshot(repo)]);
+  const before = await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]);
   assert.match(invoke("wave-plan"), new RegExp(a));
   assert.match(invoke("wave-plan", "--json"), new RegExp(a));
   assert.match(invoke("wave-plan", "--emit-prompt"), /Zero-Prompt Wave Decision Card/);
@@ -507,7 +492,11 @@ test("wave-plan is read-only across both roots in all output and error modes", a
   assert.throws(() => invoke("wave-plan", "--project", "missing"), /Unknown project/);
   assert.throws(() => invoke("wave-plan", "--online"), /Unsupported wave-plan option/);
   assert.throws(() => invoke("wave-plan", "extra"), /takes no positional arguments/);
-  assert.deepEqual(await Promise.all([snapshot(vault), snapshot(repo)]), before);
+  for (const option of ["--emit-prompt", "--max-drivers=2"]) {
+    assert.throws(() => invoke("brief-ship", "--project", "alpha", "--change-id", a, "--summary", "Fixture",
+      "--commit", "abc1234", option), /is only supported by wave-plan/);
+  }
+  assert.deepEqual(await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]), before);
   gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/wrong.git");
   const drift = JSON.parse(invoke("wave-plan", "--project", "alpha", "--json"));
   assert.equal(drift.topSingle, null);

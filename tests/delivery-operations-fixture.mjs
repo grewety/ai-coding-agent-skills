@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parse, stringify } from "yaml";
 import { execFixtureSync } from "./test-shards.mjs";
 
@@ -40,6 +41,36 @@ async function exists(file) {
     if (error.code !== "ENOENT") throw error;
     return false;
   }
+}
+
+export async function snapshotFiles(root) {
+  const entries = await readdir(root, { withFileTypes: true, recursive: true });
+  const files = entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort();
+  return Promise.all(files.map(async (file) => [path.relative(root, file), digest(await readFile(file))]));
+}
+
+export async function setupProviderProbe(root) {
+  const probe = path.join(root, "provider-probe.mjs");
+  const calls = path.join(root, "provider-calls.log");
+  await writeFile(probe, `
+    import childProcess from "node:child_process";
+    import { appendFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const { spawnSync } = childProcess;
+    childProcess.spawnSync = (file, args, options) => {
+      if (/^(?:.*[\\\\/])?gh(?:\\.exe|\\.cmd)?$/i.test(file)) {
+        appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
+        return { status: 0, stdout: "[]", stderr: "" };
+      }
+      return spawnSync(file, args, options);
+    };
+    syncBuiltinESMExports();
+  `);
+  const preload = ["--import", pathToFileURL(probe).href];
+  run(process.execPath, [...preload, "-e", 'require("node:child_process").spawnSync("gh", ["--version"])']);
+  assert.deepEqual(JSON.parse(await readFile(calls, "utf8")), ["--version"]);
+  await rm(calls);
+  return { preload, calls };
 }
 
 export { date, digest, exampleId, exists, gitIn, markdown, note, privateNote, read, run, scratch, shell, skills, wiki, write };

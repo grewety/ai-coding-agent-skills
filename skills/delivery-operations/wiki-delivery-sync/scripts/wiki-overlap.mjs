@@ -177,7 +177,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
         conflicts.push({
           type: "unresolved_prerequisite",
           briefs: [changeId],
-          detail: `${changeId} has an unresolved prerequisite link ${JSON.stringify(dep.unresolvedLink)} (${dep.source}); use the full brief ID.`,
+          detail: `${changeId} has an unresolved prerequisite link ${JSON.stringify(dep.unresolvedLink)} (${dep.source}); use a full brief ID in this project.`,
         });
         continue;
       }
@@ -377,13 +377,22 @@ function extractBriefScope(changeId, data, body, repoContext, wave) {
     }
   }
   if (wave || (!data.scope_paths && openspec.paths.length === 0)) {
+    const declaredPaths = [...pathSet];
     for (const span of extractBacktickSpans(scopeSection)) {
       const resolved = resolveScopeToken(span, repoContext);
+      const capabilities = extractSpecNamesFromText(span);
       if (wave && !resolved.length && /[/\\*?\[\]{}]|(?:^|\s)[\w.-]+\.[a-z0-9]+(?:$|\s)/i.test(span)) {
-        unresolvedScope.add(span);
+        const normalized = normalizeScopePath(span);
+        const coveredPath = normalized && declaredPaths.some((file) => file === normalized || file === "." || normalized.startsWith(file + "/"));
+        const reference = normalizeScopePath(span.split("#", 1)[0]);
+        const coveredSpec = [...capabilities].some((capability) => {
+          const specPath = `openspec/specs/${capability}`;
+          return reference === specPath || reference === `${specPath}/spec.md`;
+        });
+        if (!coveredPath && !coveredSpec) unresolvedScope.add(span);
       }
       for (const file of resolved) pathSet.add(file);
-      for (const cap of extractSpecNamesFromText(span)) {
+      for (const cap of capabilities) {
         specSet.add(cap);
       }
     }
@@ -397,7 +406,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave) {
     if (!validSpecKey(spec)) throw new Error("Invalid capability spec scope");
     pathSet.add(`openspec/specs/${spec}`);
   }
-  const dependencies = extractBriefDependencies(data, body, wave);
+  const dependencies = extractBriefDependencies(data, body, repoContext.project, wave);
   return {
     paths: collapseRedundantPaths([...pathSet]),
     specs: [...specSet].sort(),
@@ -621,7 +630,7 @@ function extractSpecNamesFromText(text) {
   return specs;
 }
 
-function extractBriefDependencies(data, body, wave) {
+function extractBriefDependencies(data, body, project, wave) {
   const deps = [];
   const seen = new Set();
   if (data.depends_on && data.depends_on !== "none") {
@@ -649,11 +658,14 @@ function extractBriefDependencies(data, body, wave) {
     }
     if (!/\bdependenc(?:y|ies)\b|\bprerequisite/i.test(currentHeading)) continue;
     for (const match of line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)) {
-      const rawTarget = path.posix.basename(match[1].trim(), ".md");
+      const link = match[1].trim();
+      const normalizedLink = path.posix.normalize(link.replace(/\\/g, "/"));
+      const linkedProject = /(?:^|\/)projects\/([^/]+)\//.exec(normalizedLink)?.[1];
+      const rawTarget = path.posix.basename(wave ? normalizedLink : link, ".md");
       const source = `section "${currentHeading}"`;
       const id = wave ? (validChangeId(rawTarget) ? rawTarget : null) : extractChangeIdToken(rawTarget);
-      if (wave && !id) {
-        deps.push({ target: null, unresolvedLink: match[1].trim(), source });
+      if ((linkedProject && linkedProject !== project) || (wave && !id)) {
+        deps.push({ target: null, unresolvedLink: link, source });
         continue;
       }
       if (!id || seen.has(`explicit:${id}`) || seen.has(`body:${id}`)) continue;
