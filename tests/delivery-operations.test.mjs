@@ -148,6 +148,19 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
 });
 
+test("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const { overlapCheck, pathsOverlap } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  initVault(root);
+  const ids = ["first-01arz3ndektsv4rrffq69g5fav", "second-01arz3ndektsv4rrffq69g5faw"];
+  for (const id of ids) await writeFile(path.join(root, "projects/wiki/briefs/now", `${id}.md`),
+    `---\ntype: brief\nproject: wiki\nchange_id: ${id}\nlane: now\nscope_paths: src/shared\n---\n\n# Brief\n`);
+  assert.equal(pathsOverlap("src/shared", "src/shared/file.mjs"), true);
+  assert.ok(overlapCheck(root, { project: "wiki", changeIds: ids }).conflicts.some((entry) => entry.type === "path_overlap"));
+});
+
 test("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
   const root = await scratch(t);
   const dir = path.join(root, exampleId);

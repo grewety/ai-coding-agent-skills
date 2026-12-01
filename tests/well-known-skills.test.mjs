@@ -83,6 +83,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/lib.mjs",
       "scripts/scaffold.mjs",
       "scripts/wiki-check.mjs",
+      "scripts/wiki-overlap.mjs",
       "scripts/wiki.mjs",
       "templates/change-brief.md",
       "templates/decisions.md",

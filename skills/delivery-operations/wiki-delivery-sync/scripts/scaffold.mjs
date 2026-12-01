@@ -8,7 +8,7 @@ import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
-const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "scaffold.mjs"];
+const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "scaffold.mjs"];
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function nodeInfo(file) {

@@ -798,14 +798,12 @@ After building, a separately authorized live check can compare every built file 
 
 Canonical source is `skills/<category>/<name>/`. `dist/` is generated and ignored. The generator emits the complete `.well-known/skills/` inventory, with an explicit file list for each package.
 
-The same build emits `dist/downloads/`: nine complete skill ZIPs, four plugin ZIPs,
-an HTML download page, and a JSON inventory with SHA-256 checksums. The checked-in
-`.claude-plugin/marketplace.json` selects canonical source packages directly;
-no generated skill copies are committed. Its explicit skill lists separate the
-OpenSpec companion workflow from the opt-in orchestration and delivery operations
-bundles. Bump every affected plugin's version when its bundled content changes.
-The separate `intent-driven-testing` bundle is version 1.0.0 and contains only
-`openspec-spec-as-source` and `test-driven-development`; adopting either is optional.
+The build emits nine skill ZIPs, four plugin ZIPs, a download page and a
+SHA-256 inventory in `dist/downloads/`. The checked-in marketplace selects
+canonical packages; generated copies stay untracked. Its explicit lists separate
+the OpenSpec, orchestration and delivery operations bundles. Bump affected plugin
+versions when bundled content changes. Optional `intent-driven-testing` 1.0.0
+contains only `openspec-spec-as-source` and `test-driven-development`.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
 Current source versions are delivery 1.14.10 and its affected
