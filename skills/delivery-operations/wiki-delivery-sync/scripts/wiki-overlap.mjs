@@ -1,7 +1,8 @@
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { git, lanes, parseFrontmatter, projectNames, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
-import { discoverWorktrees, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject, findLocalBinding } from "./wiki.mjs";
+import { git, lanes, parseFrontmatter, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
+import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
+import { discoverWorktrees, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
   "win32",
@@ -224,17 +225,13 @@ export function renderOverlapCheck(result) {
 function loadProjectRepoContext(root, project) {
   const projFile = projectFile(root, project, "PROJECT.md");
   const projData = existsSync(projFile) ? parseFrontmatter(readText(projFile)).data : {};
-  const repoProjects = projectNames(root).filter((name) => {
-    const f = projectFile(root, name, "PROJECT.md");
-    return existsSync(f) && parseFrontmatter(readText(f)).data.repo;
-  });
-
   let repoRoot = null;
   if (projData.repo) {
     const localFile = safeVaultPath(root, "_meta/local.md");
     if (existsSync(localFile)) {
-      const local = readText(localFile);
-      repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null);
+      privateSafe(root);
+      const binding = readBindings(readText(localFile)).find((entry) => entry.project_key === project && entry.repository === projData.repo);
+      if (binding && verifyBoundRepository(binding.repository_root, projData.repo)) repoRoot = binding.repository_root;
     }
   } else if (project === "wiki") {
     repoRoot = root;
@@ -340,16 +337,13 @@ function readOpenSpecChangeScope(changeId, repoContext) {
       const proposalText = readText(proposalFile);
       const contractMatch = proposalText.match(/```openspec-goal-contract\s*\n([\s\S]*?)\n```/);
       if (contractMatch) {
-        try {
-          const parsed = JSON.parse(contractMatch[1]);
-          if (Array.isArray(parsed.scope)) {
-            for (const item of parsed.scope) {
-              const norm = normalizeScopePath(item);
-              if (norm) paths.push(norm);
-            }
+        let parsed;
+        try { parsed = JSON.parse(contractMatch[1]); } catch { /* malformed draft JSON */ }
+        if (Array.isArray(parsed?.scope)) {
+          for (const item of parsed.scope) {
+            const norm = normalizeScopePath(item);
+            if (norm) paths.push(norm);
           }
-        } catch {
-          // Ignore malformed draft Goal Contract JSON during read-only inspection.
         }
       }
     }

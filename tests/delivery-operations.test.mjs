@@ -60,17 +60,45 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   const binding = `---\nprojects:\n  - repository: team/alpha\n    project_key: alpha\n    project_path: projects/alpha\n    repository_root: ${JSON.stringify(repo)}\n---\n\n# Private bindings\n`;
   assert.equal(readBindings(binding)[0].repository_root, repo);
   assert.throws(() => readBindings(binding.replace("    project_path:", "    project_key: duplicate\n    project_path:")), /Duplicate/);
-  await write(vault, "_meta/local.md", binding);
+  const annotated = binding.replace("  - repository: team/alpha\n    project_key: alpha", "  - project_key: alpha\n    repository: team/alpha") + "\nPrivate notes must survive.\n";
+  await write(vault, "_meta/local.md", annotated);
+  assert.deepEqual(addProject(vault, { ...options, confirm: true }).changes, []);
+  assert.equal(await read(vault, "_meta/local.md"), annotated);
+  const beta = path.join(root, "beta");
+  await mkdir(beta); run("git", ["init", "-q", beta]);
+  run("git", ["-C", beta, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial"]);
+  run("git", ["-C", beta, "remote", "add", "origin", "https://github.com/team/beta.git"]);
+  addProject(vault, { project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true });
+  assert.ok((await read(vault, "_meta/local.md")).endsWith("\n\n# Private bindings\n\nPrivate notes must survive.\n"));
   const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
   const invoke = (...args) => run(process.execPath, [cli, ...args, "--root", vault]);
   assert.match(invoke("doctor"), /local:alpha:repo.*valid git checkout/);
   assert.doesNotThrow(() => invoke("reconcile"));
   const id = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
   const other = invoke("brief-new", "--project", "alpha", "--slug", "two", "--title", "Two", "--lane", "now");
+  const { reconcile } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  const before = reconcile(vault).messages.filter((line) => line.startsWith("alpha "));
+  const privateContents = await read(vault, "_meta/local.md");
+  await write(vault, "_meta/local.md", privateContents + `\nActive Worktree \`alpha\`: \`${beta}\`\n`);
+  assert.deepEqual(reconcile(vault).messages.filter((line) => line.startsWith("alpha ")), before);
+
   const first = `projects/alpha/briefs/now/${id}.md`, second = `projects/alpha/briefs/now/${other}.md`;
   await write(vault, first, (await read(vault, first)).replace("lane: now", "scope_paths: src/.., docs\nlane: now"));
   await write(vault, second, (await read(vault, second)).replace("lane: now", "scope_paths: src/secrets\nlane: now"));
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Unsafe scope path/);
+  await write(vault, first, (await read(vault, first)).replace("scope_paths: src/.., docs\n", ""));
+  const proposal = path.join(repo, "openspec/changes", id);
+  await mkdir(proposal, { recursive: true });
+  await writeFile(path.join(proposal, "proposal.md"), '```openspec-goal-contract\n{"scope":["docs", "src/..", "src/secrets"]}\n```\n');
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Unsafe scope path/);
+  await writeFile(path.join(proposal, "proposal.md"), "");
+  run("git", ["-C", vault, "add", "-f", "_meta/local.md"]);
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /private|tracked/i);
+  run("git", ["-C", vault, "rm", "--cached", "-q", "_meta/local.md"]);
+  run("git", ["-C", repo, "remote", "set-url", "origin", "https://github.com/team/wrong.git"]);
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other));
+  run("git", ["-C", repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git"]);
+
   const ship = ["brief-ship", "--project", "alpha", "--change-id", id, "--summary", "Done", "--commit", "abc1234", "--dry-run"];
   assert.throws(() => invoke(...ship, "--date", "2026-02-31"), /valid YYYY-MM-DD/);
   assert.throws(() => invoke(...ship, "--change-id", `one-8${"0".repeat(25)}`), /Invalid --change-id/);
@@ -96,6 +124,15 @@ test("portable wiki checker detects Windows AppData paths in public notes", asyn
   await writeFile(path.join(root, "README.md"), "# Example\n\nAppData/Roaming/private-note\n");
   const { checkVault } = await import(new URL("wiki-delivery-sync/scripts/wiki-check.mjs", skills));
   assert.ok(checkVault(root).some((finding) => finding.rule === "appdata-path"));
+});
+
+test("hygiene fails closed for tracked POSIX backslash filenames", { skip: process.platform === "win32" }, async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  await writeFile(path.join(root, "private\\note.md"), "secret text\n");
+  run("git", ["-C", root, "add", "--", "private\\note.md"]);
+  const { checkVault } = await import(new URL("wiki-delivery-sync/scripts/wiki-check.mjs", skills));
+  assert.ok(checkVault(root).some((item) => item.rule === "unsupported-filename"));
 });
 
 test("starter initialization previews without writes and preserves conflicting files", async (t) => {

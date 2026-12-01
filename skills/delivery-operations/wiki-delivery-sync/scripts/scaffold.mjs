@@ -234,17 +234,18 @@ export function addProject(root, { project, repository, repositoryRoot, ...optio
   privateSafe(root);
   const local = safeTarget(root, "_meta/local.md");
   if (!nodeInfo(local)?.isFile()) throw new Error("Missing private bindings");
-  const bindings = readBindings(readFileSync(local, "utf8"));
+  const localContents = readFileSync(local, "utf8");
+  const bindings = readBindings(localContents);
   const existing = bindings.find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   const binding = { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot };
-  if (existing && JSON.stringify(existing) !== JSON.stringify(binding)) throw new Error("Conflicting project binding");
+  if (existing && Object.keys(binding).some((key) => existing[key] !== binding[key])) throw new Error("Conflicting project binding");
   if (bindings.some((entry) => entry.repository === repository && entry.project_key !== project)) throw new Error("Repository is already bound to another project");
   if (!existing) bindings.push(binding);
   const base = `projects/${project}`;
   const files = {
     [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
     [`${base}/TRAIN.md`]: text(`# ${project} release train\n\n[Project](PROJECT.md)\n\nAct as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/now\"\n\`\`\`\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/shipped\"\n\`\`\``),
-    "_meta/local.md": text(`---\nprojects: ${JSON.stringify(bindings)}\n---\n\n# Private bindings`),
+    "_meta/local.md": existing ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
   };
   for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
   const collisions = inspect(root, files).filter((entry) => entry.action === "replace" && entry.path !== "_meta/local.md");

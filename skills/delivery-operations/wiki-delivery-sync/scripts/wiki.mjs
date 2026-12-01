@@ -798,8 +798,9 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   const pool = new Map();
   let hadUnavailableWorktree = false;
 
+  const registeredWorktrees = head === null ? new Set() : new Set(discoverWorktrees(repoRoot).filter((wt) => !wt.prunable).map((wt) => path.resolve(wt.path)));
   for (const binding of explicitWorktrees) {
-    if (!existsSync(binding.path) || git(binding.path, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
+    if (!registeredWorktrees.has(path.resolve(binding.path)) || !existsSync(binding.path) || git(binding.path, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
       drift = true;
       hadUnavailableWorktree = true;
       messages.push(`${project} worktree unavailable (missing or invalid git worktree)`);
@@ -976,6 +977,7 @@ export function extractChangeIdToken(text) {
 }
 
 function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRepoProjects = []) {
+  if (/^---\r?\nprojects:(?: |\r?\n)/.test(local)) return [];
   const lines = local.replace(/\r\n/g, "\n").split("\n").filter((line) => line.includes("Active Worktree"));
   const scoped = lines.filter((line) => line.includes(`\`${project}\``));
   let selected = scoped;

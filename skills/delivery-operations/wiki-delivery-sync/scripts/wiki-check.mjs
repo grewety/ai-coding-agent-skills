@@ -74,6 +74,10 @@ export function checkVault(root, options = {}) {
 
   const markdown = new Map();
   for (const file of files) {
+    if (path.sep === "/" && file.includes("\\")) {
+      findings.push(fail(file, 1, "unsupported-filename", "Tracked filenames containing backslashes cannot be safely inspected"));
+      continue;
+    }
     const absolute = safeVaultPath(root, file);
     if (!existsSync(absolute)) continue;
     const stat = statSync(absolute);
