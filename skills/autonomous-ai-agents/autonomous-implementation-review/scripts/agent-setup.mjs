@@ -116,11 +116,14 @@ function outputState(file, bytes) {
 
 function previewDirectSetup(input, workspace) {
   fields(input, ["schemaVersion", "directory", "reviewer"],
-    ["maxBudgetUsd", "interPacketDelayMs", "runTimeoutMs", "localHarness", "roles", "worksetRoots"], "Direct-CLI setup");
-  const { directory, maxBudgetUsd = 2.50, interPacketDelayMs, runTimeoutMs, localHarness } = input;
+    ["maxBudgetUsd", "versionedReviewBudget", "interPacketDelayMs", "runTimeoutMs", "localHarness", "roles", "worksetRoots"], "Direct-CLI setup");
+  const { directory, maxBudgetUsd = 2.50, versionedReviewBudget, interPacketDelayMs, runTimeoutMs, localHarness } = input;
   const identity = directoryState(directory, workspace);
   const reviewer = directReviewSettings(input.reviewer);
-  const host = jsonBytes(validateDirectHost({ schemaVersion: 3, reviewer, maxBudgetUsd,
+  need(versionedReviewBudget === undefined || versionedReviewBudget === true && !Object.hasOwn(input, "maxBudgetUsd"),
+    "Versioned reviewer host cannot mix USD settings");
+  const host = jsonBytes(validateDirectHost({ schemaVersion: versionedReviewBudget ? 4 : 3, reviewer,
+    ...(versionedReviewBudget ? {} : { maxBudgetUsd }),
     ...(interPacketDelayMs === undefined ? {} : { interPacketDelayMs }),
     ...(runTimeoutMs === undefined ? {} : { runTimeoutMs }),
     ...(localHarness === undefined ? {} : { localHarness }) }));

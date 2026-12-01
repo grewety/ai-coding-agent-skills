@@ -50,11 +50,15 @@ survive a verified clean rebase with matching covered content and policy
 markers; legacy approvals stay SHA-bound. Candidate reviews, gates and finish
 remain bound to the exact resulting SHA.
 
-For an adopting low-touch parent, review reservations are made at worst-case
-cost before launch and can settle append-only to verified reported cost.
-When any cost is reported, each launched packet without telemetry retains its
-packet hold; unlaunched packets in a settled halted run are not charged. No
-reported cost retains the full reservation, and malformed data stops without releasing it.
+The ledger reserves the full invocation bounds before launch. Under token
+accounting, only verified native usage reduces the corresponding hold. Holds
+for unreported or unlaunched packets carry into the next admission, and
+malformed telemetry retains the full reservation. For frozen USD plans, apply per-packet
+settlement only when at least one cost is reported and every reported cost
+verifies. Launched packets without costs retain their holds, and unlaunched
+packets in a settled halted run incur no charge. If any reported cost is
+malformed or unverified, or if no costs are reported, retain the full
+reservation.
 Eligible verified retries and Cycle-1 resets use a separate bounded
 recovery allowance. One held, in-scope PR logic or custody remediation cycle
 may be admitted under a bounded finish grant, with a regression gate and
@@ -866,9 +870,9 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.15.0 and `openspec-next` 0.9.0 in
-`openspec-development` 1.15.0, and core skill 0.30.0 in
-`autonomous-orchestration` 1.20.0. The `delivery-operations` bundle is 1.2.8,
+Current source versions are delivery 1.16.2 and `openspec-next` 0.9.0 in
+`openspec-development` 1.16.2, and core skill 0.31.2 in
+`autonomous-orchestration` 1.21.2. The `delivery-operations` bundle is 1.2.8,
 Supervisor is 1.1.1, and wiki sync is 1.2.7.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account

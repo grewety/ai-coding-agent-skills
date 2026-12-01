@@ -58,6 +58,43 @@ export function extractCostTelemetry(stdout, format, maxBudgetUsd, session) {
   return Number.isSafeInteger(cost) ? { state: "present", usdMicros: cost } : { state: "malformed" };
 }
 
+// Only terminal usage from supported, settled native streams can reduce a hold.
+export function extractTokenTelemetry(stdout, format, session) {
+  const absent = { state: "absent" };
+  const malformed = { state: "malformed" };
+  if (!["codex-json", "claude-read"].includes(format) || !stdout.length) return absent;
+  let events;
+  try {
+    events = new TextDecoder("utf-8", { fatal: true }).decode(stdout).trimEnd().split(/\r?\n/)
+      .map((line) => parseStrictJson(Buffer.from(line)));
+  } catch { return malformed; }
+  if (events.some((event) => !event || typeof event !== "object")) return malformed;
+  const codex = format === "codex-json";
+  const terminal = events.filter(({ type }) => type === (codex ? "turn.completed" : "result"));
+  if (!terminal.length) return absent;
+  if (terminal.length !== 1 || terminal[0] !== events.at(-1)) return malformed;
+  const event = terminal[0];
+  const nativeSession = codex ? events[0]?.thread_id : session;
+  if (codex ? events[0]?.type !== "thread.started" || typeof nativeSession !== "string" || !nativeSession.trim() ||
+      events.filter(({ type }) => type === "thread.started").length !== 1 : event.session_id !== session) return malformed;
+  if (!Object.hasOwn(event, "usage")) return absent;
+  const usage = event.usage;
+  if (!usage || Object.getPrototypeOf(usage) !== Object.prototype) return malformed;
+  const fields = codex
+    ? ["input_tokens", "output_tokens", "cached_input_tokens", "reasoning_output_tokens"]
+    : ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
+  const valid = (value) => Number.isSafeInteger(value) && value >= 0;
+  if (!valid(usage.input_tokens) || !valid(usage.output_tokens) ||
+    !fields.every((name) => !Object.hasOwn(usage, name) || valid(usage[name]))) return malformed;
+  const reasoning = codex ? usage.reasoning_output_tokens ?? 0 : 0;
+  const input = codex ? usage.input_tokens :
+    usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+  const output = usage.output_tokens - reasoning;
+  if (!valid(output) || !valid(input + output + reasoning) ||
+      codex && (usage.cached_input_tokens ?? 0) > input) return malformed;
+  return { state: "present", format, nativeSession, sha256: hash(jsonBytes({ nativeSession, event })), input, output, reasoning };
+}
+
 async function rejectAmbientConfiguration(client, scratch, { SystemRoot }) {
   const names = {
     grok: [".grok", "AGENTS.md"],
@@ -191,7 +228,10 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   const scratch = await mkdtemp(path.join(temp, "direct-review-"));
   const cwd = path.join(scratch, "packet");
   const promptFile = path.join(scratch, "prompt.txt");
+  const maxTurns = config.client === "claude" && config.maxRequests !== undefined ? Math.min(128, config.maxRequests) : undefined;
   const launch = { schemaVersion: 1, packet: index + 1, ...packetIdentity(prepared, index, session), invocationSha256: null,
+    ...(config.schemaVersion === 4 ? { canonicalCitations: true } : {}),
+    ...(maxTurns === undefined ? {} : { maxTurns }),
     backend: reviewBackends[process.platform], runtime: expect.runtime, timeoutMs: 0,
     before: null, after: null, exportBefore: false, exportAfter: false, copyBefore: false, copyAfter: false,
     process: { ...unavailableProcess, outcome: "not-started", quiescent: true }, diagnostic: null };
@@ -216,7 +256,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
         await writeClosed(file, bytes, true);
       }
-      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots, excluded });
+      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots, excluded, maxTurns });
       launch.invocationSha256 = command.fingerprint;
       if (command.attachment) supportFiles.set(promptFile, Buffer.from(command.attachment));
       if (command.home) await mkdir(command.home, { mode: 0o700 });
@@ -251,11 +291,18 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       } else {
         launch.timeoutMs = remaining;
         const proc = await superviseReview(python, command, { cwd, timeoutMs: remaining, signal, noFork });
-        costTelemetry = extractCostTelemetry(proc.stdout, command.format, config.maxBudgetUsd, session);
+        costTelemetry = config.tokenAccounting && proc.quiescent && proc.outcome === "exit" && proc.code === 0
+          ? extractTokenTelemetry(proc.stdout, command.format, session)
+          : config.tokenAccounting ? { state: "absent" } : extractCostTelemetry(proc.stdout, command.format, config.maxBudgetUsd, session);
+        if (config.tokenAccounting && (costTelemetry.state === "malformed" || costTelemetry.state === "present" &&
+            costTelemetry.input + costTelemetry.output + costTelemetry.reasoning > config.tokenAccounting.maxInvocationTokens)) {
+          costTelemetry = { state: "malformed" };
+        }
         settlementUncertain = !proc.quiescent;
         const { code, quiescent, signal: processSignal, outcome } = proc;
         launch.process = { code, quiescent, signal: processSignal, outcome };
-        if (deadline !== undefined && performance.now() >= deadline) launch.diagnostic = "timeout";
+        if (config.tokenAccounting && costTelemetry.state === "malformed") launch.diagnostic = "invalid-native-output";
+        else if (deadline !== undefined && performance.now() >= deadline) launch.diagnostic = "timeout";
         else if (outcome !== "exit" || code !== 0 || !quiescent) {
           launch.diagnostic = directDiagnostic(proc);
           if (config.fallbackReviewer && Object.hasOwn(upstreamSignals, launch.diagnostic)) {
@@ -303,6 +350,9 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         delete launch.diagnosticEvidence;
         stdout = Buffer.alloc(0);
       }
+    }
+    if (config.tokenAccounting && costTelemetry.state === "present") {
+      costTelemetry = { ...costTelemetry, packet: launch.packet, session: launch.session, attempt: expectedBefore ? "fallback" : "primary" };
     }
     return { launch, stdout, costTelemetry };
   } finally {

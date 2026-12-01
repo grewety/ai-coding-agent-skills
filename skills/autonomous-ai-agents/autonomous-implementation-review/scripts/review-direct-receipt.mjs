@@ -2,6 +2,7 @@ import path from "node:path";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
 import { directAdapter, invocation } from "./review-direct-adapters.mjs";
 import { digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, scanExport, relative, text, utf8, uuid } from "./review-inputs.mjs";
+import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream } from "./review-preflight.mjs";
 
 // Only errors emitted by the receipt frame parser qualify for a framing retry.
@@ -22,12 +23,65 @@ function packetBytes(prepared, index) {
   return new Map(prepared.manifest.packets[index].paths.map((name) => [name, prepared.files.get(name)]));
 }
 
-export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel) {
+function claudeReadTurnBytes(files) {
+  let total = 0;
+  for (const [name, bytes] of files) {
+    const filePath = "/review/" + name;
+    const content = utf8(bytes);
+    const lines = content.split("\n");
+    const width = Math.max(6, String(lines.length).length);
+    const numbered = lines.map((line, index) => String(index + 1).padStart(width) + "\t" + line).join("\n");
+    const id = "toolu_" + "0".repeat(64);
+    total += Buffer.byteLength(JSON.stringify([
+      { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: filePath } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: numbered }],
+        tool_use_result: { type: "text", file: { filePath, content, startLine: 1, numLines: lines.length, totalLines: lines.length } } },
+    ]));
+  }
+  return total;
+}
+
+export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel, legacyCitations = false) {
   const adapter = directAdapter(settings, session, maxBudgetUsd, proofLevel);
   return reviewPrompt(request, context, prepared.manifest.packets[index], index, prepared.manifest.packets.length,
     "direct-cli:" + request.session, { binding: packetIdentity(prepared, index, session), assigned: "",
+      citationPaths: request.snapshot?.citationPrior && prepared.manifest.packets[index].paths
+        .filter((name) => {
+          const file = name.slice(name.indexOf("/") + 1);
+          return (legacyCitations ? name.startsWith("target/") : /^(target|base)\//.test(name) &&
+            citationPostimage(prepared, file) === name) && citationPacket(prepared.manifest.packets, name) === index;
+        }).map((name) => name.slice(name.indexOf("/") + 1)),
+      legacyCitations,
       inline: ["inline", "file", "agy"].includes(adapter.transport) ||
         settings.client === "claude" && proofLevel === "receipt-only" });
+}
+
+export function checkPacketInputs(request, prepared, config, limits) {
+  const context = receiptContext(request, prepared);
+  const reviewers = [config.reviewer, ...(config.fallbackReviewer ? [{ ...config.reviewer, ...config.fallbackReviewer }] : [])];
+  for (const [ordinal, reviewer] of reviewers.entries()) {
+    for (const [index] of prepared.manifest.packets.entries()) {
+      const { session } = request;
+      const options = { ...config, ...reviewer, reviewer };
+      const prompt = directPacketPrompt(request, context, prepared, index, session, reviewer, config.maxBudgetUsd, config.proofLevel);
+      const files = packetBytes(prepared, index);
+      const command = invocation({ config: options, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" });
+      if (!limits) continue;
+      const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits[ordinal];
+      const input = command.input || (command.attachment ? command.attachment + "Review the supplied packet and follow its output contract." : prompt);
+      const claudeRead = reviewer.client === "claude" && config.proofLevel !== "receipt-only";
+      const argumentRead = directAdapter(reviewer, session, config.maxBudgetUsd, config.proofLevel).transport === "argument";
+      const fileBytes = argumentRead ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
+        [name, utf8(bytes)]))) : 0;
+      // Prior requests can each read the packet in parallel. The last request
+      // can carry every prior Read result and the earlier assistant output.
+      const priorTurns = claudeRead ? Math.min(128, maxRequests) - 1 : 0;
+      const readContext = claudeRead ? priorTurns * (claudeReadTurnBytes(files) * tokensPerByte + maxOutputTokens) : 0;
+      const required = overheadTokens + (Buffer.byteLength(input) + fileBytes) * tokensPerByte + readContext;
+      need(Number.isSafeInteger(required) && required <= maxInputTokens, "Packet input exceeds the qualified invocation token cap");
+      need(!claudeRead || files.size === 0 || priorTurns >= 1, "Qualified invocation token cap allows no Read round trip");
+    }
+  }
 }
 
 function jsonl(bytes) {
@@ -202,7 +256,7 @@ export function sanitizeNative({ stdout, format, cwd, files, redactions = [], la
     need(redactions.every((value) => !value || !normalized.includes(value)),
       "Native structured output exposed a host path or environment value");
     auditClaudeStream({ ...launch.process, stdout: normalized }, {
-      ...launch.runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel,
+      ...launch.runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel, maxTurns: launch.maxTurns,
     }, [...files.keys()], false, files);
     return normalized;
   }
@@ -240,10 +294,14 @@ export function classifyNativeOutputError(error) {
 
 const passProcess = (process) => process.quiescent === true && process.code === 0 && process.signal === null && process.outcome === "exit";
 
-export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference, requireUpstreamProof = false }) {
+export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference,
+  requireUpstreamProof = false, versioned = false }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
-  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence"]);
+  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations", "maxTurns"]);
+  need(launch.canonicalCitations === undefined || versioned && launch.canonicalCitations === true, "Invalid citation path policy");
+  need(launch.maxTurns === undefined || versioned && runtime.client === "claude" &&
+    Number.isSafeInteger(launch.maxTurns) && launch.maxTurns > 0 && launch.maxTurns <= 128, "Invalid Claude turn bound");
   fields(launch.process, ["code", "signal", "outcome", "quiescent"], "Direct-CLI process settlement");
   need(launch.schemaVersion === 1 && launch.packet === index + 1 && uuid(launch.session) &&
     equal(launch.runtime, runtime) && launch.backend === runtime.supervisor.backend &&
@@ -253,10 +311,11 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   const settings = Object.fromEntries(["client", "model", "reasoningEffort", "timeoutMs", "packetConcurrency"]
     .filter((field) => Object.hasOwn(runtime, field)).map((field) => [field, runtime[field]]));
   const files = packetBytes(prepared, index);
-  const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel);
+  const legacyCitations = launch.canonicalCitations === undefined;
+  const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel, legacyCitations);
   const { format, fingerprint } = invocation({ config: { reviewer: settings, maxBudgetUsd, proofLevel,
     ...(runtime.authenticationMode ? { authentication: { mode: runtime.authenticationMode } } : {}) }, session: launch.session,
-    prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256 });
+    prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256, maxTurns: launch.maxTurns });
   need(digest(runtime.environmentRootsSha256) && (launch.invocationSha256 === fingerprint ||
     launch.invocationSha256 === null && launch.diagnostic !== null && launch.process.outcome === "not-started"),
   "Retained native reviewer invocation differs");
@@ -307,7 +366,7 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   let nativeSession;
   let report;
   if (format === "claude-read") {
-    report = auditClaudeStream({ ...launch.process, stdout }, { ...runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel },
+    report = auditClaudeStream({ ...launch.process, stdout }, { ...runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel, maxTurns: launch.maxTurns },
       [...files.keys()], false, files);
     nativeSession = launch.session;
     if (proofLevel !== "receipt-only") coverage = "whole-file";
@@ -332,7 +391,7 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   let receipt;
   try {
     receipt = admitDirectReceipt(request, context, report, index, reference, prepared.manifest.packets[index], {
-      framedOnly: true, strictFrame: Boolean(proofLevel), binding: packetIdentity(prepared, index, launch.session),
+      framedOnly: true, strictFrame: Boolean(proofLevel), versioned, legacyCitations, binding: packetIdentity(prepared, index, launch.session),
     });
   } catch (error) {
     if (error instanceof ReceiptFramingError) error.nativeSession = nativeSession;
@@ -346,7 +405,10 @@ const findings = "Verdict: Findings";
 const beginReceipt = "BEGIN_REVIEW_RECEIPT";
 const endReceipt = "END_REVIEW_RECEIPT";
 const details = ["path", "line", "impact", "trigger", "remedy"];
-const body = (value) => need(relative(value.path) && Number.isSafeInteger(value.line) && value.line > 0 &&
+const body = (value, legacyAlias = false) => need((relative(value.path) ||
+  legacyAlias && typeof value.path === "string" && value.path.startsWith("/review/target/") &&
+    relative(value.path.slice("/review/target/".length))) &&
+  Number.isSafeInteger(value.line) && value.line > 0 &&
   ["impact", "trigger", "remedy"].every((key) => text(value[key])), "Invalid receipt finding");
 
 export function receiptContext(request, prepared) {
@@ -369,11 +431,12 @@ export function receiptContext(request, prepared) {
   return compact;
 }
 
-export function reviewPrompt(request, context, packet, index, count, reference, { tool = "Read", argument = "file_path", assigned = "/review/", binding, inline = false } = {}) {
+export function reviewPrompt(request, context, packet, index, count, reference, { tool = "Read", argument = "file_path", assigned = "/review/", binding, inline = false, citationPaths = [], legacyCitations = false } = {}) {
   const candidate = request.mode === "candidate";
   const packetNumber = index + 1;
   const fix = request.snapshot?.prFix;
   const localFix = request.snapshot?.localFix;
+  const citation = request.snapshot?.citationPrior;
   const header = candidate ? `Target: ${context.target}` : "Policy: charter-v1";
   const schema = candidate
     ? 'JSON object with target (the exact SHA), packet (the integer below), findings (array of objects with severity critical/high/medium/low, path, line, impact, trigger, remedy), and coverageLimitations (array of strings).'
@@ -381,6 +444,7 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
   const receipt = candidate
     ? { target: context.target, packet: packetNumber, findings: [], coverageLimitations: [],
       ...(fix ? { prFix: { declarationSha256: request.attachments[fix.declaration], determination: "verified" } } : {}),
+      ...(citation ? { citationChecks: [] } : {}),
       ...(localFix ? { localFix: { declarationSha256: request.attachments[localFix.declaration], determination: "verified" } } : {}) }
     : { identity: context.identity, readOnly: true, reference, verdict: clean, findings: [], observations: [],
       coverageLimitations: [], ledgerChecks: [] };
@@ -412,6 +476,13 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
       "Check that every hunk addresses a cited fix with no unrelated changes, each disposition is justified, all impacts are identified, and only unaffected ancestor coverage can be retained.",
       'Include prFix with the exact declarationSha256 and determination set to "verified" only when those conditions are established. Otherwise use determination "insufficient" and include the reason in coverageLimitations.',
     ] : []),
+    ...(citation ? [
+      `Read context/${citation.declaration}. Independently disposition prior warnings only for these paths: ${JSON.stringify(citationPaths)}.`,
+      "Each citationChecks entry requires id, disposition (fixed or unfounded), a repository-relative path, a one-based integer line in the assigned postimage, evidence copied verbatim from that source line (trim outer whitespace), and a reason explaining the disposition. For a fix, cite the matching replacement hunk or a surviving line next to the deletion. Leave unsupported checks absent.",
+      ...(!legacyCitations ? ["For a full-file deletion, use the assigned base preimage and quote the original cited line. A fixed disposition also requires a verified Git deletion of that file."] : []),
+      `Example entry: ${JSON.stringify({ id: "a".repeat(64), disposition: "unfounded", path: citationPaths[0] ?? "src/example.js",
+        line: 12, evidence: "if (!valid) return;", reason: "The guard rejects the reported invalid input." })}`,
+    ] : []),
     ...(localFix ? [
       `Read context/${localFix.declaration}, the ordered fix patch, and every assigned postimage. Verify each parent finding was fixed without unrelated changes or uncovered impacts.`,
       'Include localFix with the exact declarationSha256 and determination "verified" only if all dispositions and coverage are established. Report any gap in coverageLimitations.',
@@ -429,7 +500,8 @@ export class ReceiptFramingError extends Error {
   }
 }
 
-export function admitReceipt(request, context, report, index, reference, packet, { framedOnly = false, strictFrame = false, binding } = {}) {
+export function admitReceipt(request, context, report, index, reference, packet,
+  { framedOnly = false, strictFrame = false, binding, versioned = false, legacyCitations = false } = {}) {
   const frame = (condition, message) => {
     if (!condition && request.reviewProtocol === "incremental-v1") throw new ReceiptFramingError(message);
     need(condition, message);
@@ -458,7 +530,18 @@ export function admitReceipt(request, context, report, index, reference, packet,
   if (request.mode === "candidate") {
     const fix = request.snapshot?.prFix;
     const localFix = request.snapshot?.localFix;
-    fields(receipt, ["target", "packet", "findings", "coverageLimitations", ...(fix ? ["prFix"] : []), ...(localFix ? ["localFix"] : [])], "candidate receipt");
+    fields(receipt, ["target", "packet", "findings", "coverageLimitations", ...(fix ? ["prFix"] : []), ...(localFix ? ["localFix"] : []),
+      ...(request.snapshot?.citationPrior ? ["citationChecks"] : [])], "candidate receipt");
+    if (request.snapshot?.citationPrior) {
+      need(versioned && Array.isArray(receipt.citationChecks), "Invalid citation checks");
+      for (const check of receipt.citationChecks) {
+        fields(check, ["id", "disposition", "path", "line", "evidence", "reason"], "citation check");
+        need(digest(check.id) && ["fixed", "unfounded"].includes(check.disposition) && relative(check.path) &&
+          (packet.paths.includes("target/" + check.path) || !legacyCitations &&
+            check.disposition === "fixed" && packet.paths.includes("base/" + check.path)) && Number.isSafeInteger(check.line) && check.line > 0 &&
+          text(check.evidence) && text(check.reason), "Invalid or unsupported citation check");
+      }
+    }
     if (localFix) {
       fields(receipt.localFix, ["declarationSha256", "determination"], "local fix determination");
       need(receipt.localFix.declarationSha256 === request.attachments[localFix.declaration] &&
@@ -476,12 +559,21 @@ export function admitReceipt(request, context, report, index, reference, packet,
     need(Array.isArray(receipt.findings) && Array.isArray(receipt.coverageLimitations) &&
       receipt.coverageLimitations.every(text) && (verdict === clean) === (receipt.findings.length === 0),
       "Contradictory candidate receipt");
+    const warnings = [];
     for (const finding of receipt.findings) {
       fields(finding, ["severity", ...details], "candidate finding");
-      body(finding);
-      need(["critical", "high", "medium", "low"].includes(finding.severity) &&
-        ["base/", "target/"].some((prefix) => packet.paths.includes(prefix + finding.path)), "Finding outside assigned diff files");
+      body(finding, versioned && legacyCitations);
+      need(["critical", "high", "medium", "low"].includes(finding.severity), "Invalid finding severity");
+      if (!["base/", "target/"].some((prefix) => packet.paths.includes(prefix + finding.path))) {
+        need(versioned, "Finding outside assigned diff files");
+        const note = { kind: "out-of-packet", packet: index + 1, finding };
+        warnings.push({ ...note, id: hash(jsonBytes(note)) });
+      }
     }
+    if (warnings.length) return { ...receipt, verdict, warnings,
+      findings: receipt.findings.filter((finding) => !warnings.some((warning) => warning.finding === finding)),
+      coverageLimitations: [...receipt.coverageLimitations,
+        ...warnings.map(({ finding }) => `Unresolved out-of-packet citation in packet ${index + 1}: ${finding.path}:${finding.line}`)] };
     return { ...receipt, verdict };
   }
 

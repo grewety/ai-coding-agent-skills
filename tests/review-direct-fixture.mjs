@@ -132,7 +132,7 @@ function privateWindowsRoot(root) {
     { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: root }, timeout: 15000 });
 }
 
-export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, compactReceipt = mode === "approach" } = {}) {
+export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, standalone = false, compactReceipt = mode === "approach" } = {}) {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "direct-fixture-"));
   t.after(async () => {
     async function unlock(directory) {
@@ -178,22 +178,22 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
   const git = (...args) => gitAt(workspace, ...args);
   const change = "review-fixture";
   const prefix = "openspec/changes/" + change + "/";
-  const sources = {
+  const sources = standalone ? {} : {
     "openspec/config.yaml": "schema: spec-driven\n",
     [prefix + ".openspec.yaml"]: "schema: spec-driven\n",
     [prefix + "proposal.md"]: "# Proposal\n",
     [prefix + "tasks.md"]: "## 1. Work\n\n- [ ] 1.1 Implement\n",
   };
   const changedFiles = Array.from({ length: count }, (_item, index) => `file-${index + 1}.txt`);
-  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", incremental, proofLevel ?? null, mode, count, fallback]), workspace, async (template) => {
+  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", incremental, proofLevel ?? null, mode, count, fallback, standalone]), workspace, async (template) => {
     gitAt(template, "init", "-q");
-    await writeFile(path.join(template, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
+    await writeFile(path.join(template, standalone ? "README.md" : "AGENTS.md"), standalone ? "Plain Git fixture\n" : "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
       (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") + (fallback ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" : "") +
       (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
     gitAt(template, "add", ".");
     gitAt(template, "commit", "-qm", "adopt direct review");
     const parent = gitAt(template, "rev-parse", "HEAD").trim();
-    await mkdir(path.join(template, prefix), { recursive: true });
+    if (!standalone) await mkdir(path.join(template, prefix), { recursive: true });
     for (const [name, bytes] of Object.entries(sources)) await writeFile(path.join(template, name), bytes);
     for (const name of changedFiles) await writeFile(path.join(template, name), "old " + name.repeat(12) + "\n");
     gitAt(template, "add", ".");
@@ -210,12 +210,12 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
       "--src-prefix=a/", "--dst-prefix=b/", plan, target, "--");
     return { parent, plan, target, diff };
   });
-  const planDigest = hash(Object.entries(sources).sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) =>
+  const planDigest = standalone ? hash(jsonBytes({ base: plan })) : hash(Object.entries(sources).sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) =>
     JSON.stringify([name, "100644", Buffer.byteLength(value)]) + "\0" + value + "\0").join(""));
   await writeFile(path.join(workspace, "gate.txt"), "fixture passed\n");
   await writeFile(path.join(workspace, "untracked.txt"), "original bytes\n");
   const output = path.join(root, "output");
-  const request = { schemaVersion: 1, mode, session, policy: { parent, target: parent },
+  const request = { schemaVersion: 1, mode, session, ...(standalone ? { standalone: true } : { policy: { parent, target: parent } }),
     worker: { schemaVersion: 1, identity: { attempt: "review-1", predecessor: null, role: "reviewer", change,
       group: "1", task: "1.1", action: "1.1", workspace, plan, planDigest, candidate: target,
       inputs: Object.fromEntries(Object.entries(sources).map(([name, content]) => [name, hash(content)])),
@@ -312,6 +312,30 @@ if (behavior === "local-findings" && !fs.existsSync(${JSON.stringify(file("fix-r
   rows[1] = "Verdict: Findings";
   data.findings = [{ severity: "low", path: ${JSON.stringify(changedFiles[0])}, line: 1,
     impact: "Fixture issue", trigger: "Fixture input", remedy: "Correct the fixture" }];
+  rows[3] = JSON.stringify(data);
+  frame = rows.join("\\n");
+}
+if (["citation-chain", "citation-timeout"].includes(behavior)) {
+  const rows = frame.split("\\n");
+  const data = JSON.parse(rows[3]);
+  const assigned = files.map((name) => ({ name, text: fs.readFileSync(name, "utf8") }));
+  const declaration = assigned.find(({ name }) => name.startsWith("context/citation-"));
+  const warning = declaration && JSON.parse(declaration.text).warnings[0];
+  const targetFile = "file-2.txt";
+  if (data.packet === 1 && warning?.finding.impact !== "Second cross-packet warning") {
+    rows[1] = "Verdict: Findings";
+    data.findings = [{ severity: "low", path: targetFile, line: 1,
+      impact: warning ? "Second cross-packet warning" : "First cross-packet warning",
+      trigger: "Fixture input", remedy: "Inspect the assigned postimage" }];
+  }
+  if (behavior === "citation-timeout" && data.packet === 2 && !warning) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000);
+  }
+  if (data.packet === 2 && warning) {
+    const target = assigned.find(({ name }) => name === "target/" + targetFile);
+    data.citationChecks = [{ id: warning.id, disposition: "unfounded", path: targetFile, line: 1,
+      evidence: target.text.trim(), reason: "The cited fixture line contradicts the reported trigger." }];
+  }
   rows[3] = JSON.stringify(data);
   frame = rows.join("\\n");
 }
@@ -429,6 +453,23 @@ if behavior == 'local-findings' and not os.path.exists(os.path.join(c['root'], '
     rows = frame.split('\\n'); data = json.loads(rows[3]); rows[1] = 'Verdict: Findings'
     data['findings'] = [dict(severity='low', path=c['changedFile'], line=1, impact='Fixture issue', trigger='Fixture input', remedy='Correct the fixture')]
     rows[3] = json.dumps(data, ensure_ascii=False, separators=(',', ':')); frame = '\\n'.join(rows)
+if behavior in ("citation-chain", "citation-timeout"):
+    rows = frame.split("\\n"); data = json.loads(rows[3])
+    assigned = [dict(name=name, text=pathlib.Path(name).read_text()) for name in files]
+    declaration = next((f for f in assigned if f["name"].startswith("context/citation-")), None)
+    warning = json.loads(declaration["text"])["warnings"][0] if declaration else None
+    target_file = "file-2.txt"
+    if data["packet"] == 1 and (not warning or warning["finding"]["impact"] != "Second cross-packet warning"):
+        rows[1] = "Verdict: Findings"
+        data["findings"] = [dict(severity="low", path=target_file, line=1,
+            impact="Second cross-packet warning" if warning else "First cross-packet warning",
+            trigger="Fixture input", remedy="Inspect the assigned postimage")]
+    if behavior == "citation-timeout" and data["packet"] == 2 and not warning: time.sleep(7)
+    if data["packet"] == 2 and warning:
+        target = next(f for f in assigned if f["name"] == "target/" + target_file)
+        data["citationChecks"] = [dict(id=warning["id"], disposition="unfounded", path=target_file, line=1,
+            evidence=target["text"].strip(), reason="The cited fixture line contradicts the reported trigger.")]
+    rows[3] = json.dumps(data, ensure_ascii=False, separators=(",", ":")); frame = "\\n".join(rows)
 if behavior in ('retry-framing', 'retry-binding') and 'Packet: 2 of' in prompt and not os.path.exists(os.path.join(c['root'], 'retry-ready')):
     time.sleep(.5)
     frame = frame + '\\nExtra prose' if behavior == 'retry-framing' else frame.replace(c['target'], 'f' * 40, 1)

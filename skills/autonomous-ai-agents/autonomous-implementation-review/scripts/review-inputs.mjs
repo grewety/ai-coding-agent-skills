@@ -8,7 +8,7 @@ import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readF
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readClosed, safePath, validateRequest, writeClosed } from "./worker-handoff.mjs";
-import { createReviewValidation, createFixInputValidators } from "./review-preflight.mjs";
+import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter } from "./review-preflight.mjs";
 
 export const need = (condition, message) => { if (!condition) throw new Error(message); };
 export const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -29,7 +29,7 @@ export const maxPackets = 32;
 export function deduplicateAttachments(request, files, common) {
   const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
     request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
-    request.snapshot.harness]);
+    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
   const removed = [];
   for (const name of Object.keys(request.attachments).sort()) {
     const context = `context/${name}`;
@@ -736,14 +736,16 @@ function localFixInputs(request, oldTree, newTree, entries, diff, files) {
 
 const { targetedFixInputs } = createFixInputValidators({ planningPrefix, tree, blob, normalizeTasks });
 
+const addCandidatePlan = createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha, tree, blob });
+
 export async function buildExport(request) {
   validateReviewRequest(request);
   const w = request.worker;
   const { workspace, change, inputs } = w.identity;
   await safePath(workspace);
-  const custom = Boolean(await reviewPolicy(request));
+  const custom = !request.standalone && Boolean(await reviewPolicy(request));
   const layout = planningLayout(change, custom);
-  validatePlanningInputs(change, inputs, undefined, custom);
+  if (!request.standalone) validatePlanningInputs(change, inputs, undefined, custom);
   if (custom) need(Object.keys(request.attachments).every((name) => exportable(name, change)),
     "Excluded planning paths cannot be attached to reviewer exports");
   const files = new Map();
@@ -774,23 +776,7 @@ export async function buildExport(request) {
       ...entries.flatMap(entry => entry.paths.map(name => (name.startsWith("base/") ? oldTree : newTree).get(name.slice(name.indexOf("/") + 1)))),
       ...(s.prFix?.impacted ?? s.localFix?.impacted ?? []).map(name => newTree.get(name))];
     prefetchReviewBlobs(workspace, needed);
-    for (const [name, bytes] of planFiles(w, frozenTree, true, undefined, custom)) common.push(remember("plan/" + name, bytes));
-    const logicalTree = relocatedPlan({ change, targetTree: newTree, baseTree: oldTree, frozenTree,
-      predecessor: () => {
-        const [target, ...parents] = utf8(git(workspace, "rev-list", "--parents", "-n", "1", s.target)).trim().split(" ");
-        need(target === s.target && parents.length === 1 && sha(parents[0]), "Archive requires one verified immediate parent");
-        git(workspace, "merge-base", "--is-ancestor", s.plan, parents[0]);
-        git(workspace, "merge-base", "--is-ancestor", s.base, parents[0]);
-        const parentTree = tree(workspace, parents[0]);
-        planFiles(w, parentTree, false, undefined, custom);
-        return parentTree;
-      },
-      additions: (name, entry) => {
-        const expected = custom ? s.archiveEvidence : request.attachments;
-        return expected && Object.hasOwn(expected, name) && expected[name] === hash(blob(workspace, entry, name));
-      },
-    });
-    planFiles(w, logicalTree, false, undefined, custom);
+    if (!request.standalone) addCandidatePlan({ request, workspace, change, w, s, frozenTree, newTree, oldTree, common, remember, custom });
     need(hash(diff) === s.diffSha256, "Approved diff hash mismatch");
     if (s.prFix?.acceptance) {
       for (const [name, bytes] of targetedFixInputs(request, oldTree, newTree, entries, diff, files)) {

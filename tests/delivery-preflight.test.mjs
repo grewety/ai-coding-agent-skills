@@ -242,9 +242,16 @@ test('local feasibility measures package and script bounds and refuses bad evide
   input.feasibility.maxPackets = 1; input.feasibility.maxUsd = 2.5;
   input.feasibility.host = host;
   const script = path.join(root, 'skills/software-development/openspec-delivery/scripts/x.mjs');
-  writeFileSync(script, Buffer.alloc(65536));
+  const fixture = path.join(root, 'fixture.js');
+  writeFileSync(fixture, Buffer.alloc(60000));
+  execFileSync('git', ['-C', root, 'add', 'fixture.js']);
+  writeFileSync(script, Buffer.alloc(55000));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
-  writeFileSync(script, Buffer.alloc(65537));
+  writeFileSync(fixture, Buffer.alloc(65537));
+  assert.match(run().checks.find((v) => v.id === 'scripts').error, /fixture[.]js/);
+  writeFileSync(fixture, Buffer.alloc(65536));
+  assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
+  writeFileSync(script, Buffer.alloc(55001));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, false);
   for (let i = 0; i < 48; i++) writeFileSync(path.join(root, 'skills/autonomous-ai-agents/autonomous-implementation-review/scripts', `f${i}`), 'x');
   assert.equal(run().checks.find((v) => v.id === 'packages').ok, true);

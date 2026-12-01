@@ -2,14 +2,16 @@
 
 See [external AI roles and backend setup](configurable-backends.md) for explicit role settings.
 
-For an adopting parent, use a schema 4 pair with independently pinned schema 2 role bindings and schema 3 reviewer host settings. Standalone Goal-First and exclusive execution keep the same qualified native Codex supervision. Use the original qualified runtime package to read earlier frozen assignments.
+For an adopting parent, use a schema 4 pair with independently pinned schema 2 role bindings and a separate Direct-CLI reviewer host. Use reviewer host schema 4 for token
+or unlimited budgeting and select `versionedReviewBudget: true` in setup.
+Use reviewer host schema 3 for frozen USD authority. Standalone Goal-First and exclusive execution keep the same qualified native Codex supervision. Use the original qualified runtime package to read earlier frozen assignments.
 
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.15.0 and next 0.9.0 packages from the
-   `openspec-development` 1.15.0 bundle and the separately selected
-   orchestration 0.30.0 package from `autonomous-orchestration` 1.20.0.
+   complete delivery 1.16.2 and next 0.9.0 packages from the
+   `openspec-development` 1.16.2 bundle and the separately selected
+   orchestration 0.31.2 package from `autonomous-orchestration` 1.21.2.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.
    Check the exact CLI and supporting file bytes outside the workspace before

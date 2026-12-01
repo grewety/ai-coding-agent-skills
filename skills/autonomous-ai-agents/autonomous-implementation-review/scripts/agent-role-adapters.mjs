@@ -86,10 +86,11 @@ export function directReviewSettings(input) {
 
 
 export function validateDirectHost(value) {
-  fields(value, ["schemaVersion", "reviewer", "maxBudgetUsd"],
+  const legacy = value?.schemaVersion !== 4;
+  fields(value, ["schemaVersion", "reviewer", ...(legacy ? ["maxBudgetUsd"] : [])],
     ["interPacketDelayMs", "runTimeoutMs", "localHarness"], "Direct-CLI host configuration");
   const reviewer = directReviewSettings(value.reviewer);
-  need(value.schemaVersion === 3 && Number.isFinite(value.maxBudgetUsd) && value.maxBudgetUsd > 0 &&
+  need(!legacy || value.schemaVersion === 3 && Number.isFinite(value.maxBudgetUsd) && value.maxBudgetUsd > 0 &&
     value.maxBudgetUsd <= 10 && /^\d+(?:\.\d{1,6})?$/.test(String(value.maxBudgetUsd)),
     "Expected a bounded per-session reviewer cost");
   for (const [name, minimum, maximum] of [["interPacketDelayMs", 0, 600000], ["runTimeoutMs", 1, 1200000]]) {

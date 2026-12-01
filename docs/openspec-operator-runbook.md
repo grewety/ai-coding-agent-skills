@@ -20,7 +20,7 @@ and the plan-only commit. The `brief-continue` command verifies the frozen
 inputs, exact outcome, scope, invariants, non-goals and retained budget
 observation, then returns local approval and a bounded grant with no finish
 authority. It does not itself dispatch work. The grant records the remaining
-USD ceiling; later paid reviews still require normal ledger admission and its
+review ceiling; later reviews still require normal ledger admission and its
 configured cap. A mismatch or exhausted ceiling stops.
 
 For a content-bound Goal-First card, use `contentApproval: true` when
@@ -97,11 +97,15 @@ If automatic candidate execution reaches a lower review cap, a signed
 extension can raise that cap within the original integrated limits and
 existing ledger. Follow the [signed extension procedure](openspec-review-configuration.md#signed-execution-cap-extension).
 
-The ledger reserves worst-case cost before launch. When any cost is reported,
-settlement charges launched packets' reported costs or full packet holds when
-absent; a settled halted run does not charge unlaunched packets. No reported
-cost retains the full hold, and malformed data stops without
-releasing it. Eligible verified framing or
+The ledger reserves full invocation bounds before launch. Under token
+accounting, verified native usage reduces only the corresponding hold.
+Unreported and unlaunched packet holds carry into the next admission, and
+malformed telemetry retains the full reservation. For frozen USD plans, apply per-packet
+settlement only when at least one cost is reported and every reported cost
+verifies. Launched packets without costs retain their holds, and unlaunched
+packets in a settled halted run incur no charge. If any reported cost is
+malformed or unverified, or if no costs are reported, retain the full
+reservation. Eligible verified framing or
 transport retries and unchanged Cycle-1 approach resets consume the separate
 automatic recovery allowance. Other retries retain their distinct-grant rule.
 

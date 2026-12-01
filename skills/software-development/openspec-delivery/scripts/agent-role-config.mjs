@@ -1,5 +1,5 @@
 import { absolute, fields, need, roleConfig, roleNames, validatePin } from "./role-config.mjs";
-import { directReviewSettings } from "./agent-role-adapters.mjs";
+import { validateDirectHost } from "./agent-role-adapters.mjs";
 import { inspectPinnedFile, parseStrictJson } from "./agent-configuration.mjs";
 
 function validateWorksetRoots(roots) {
@@ -34,8 +34,9 @@ export function readRoleBindings(pin, excluded = []) {
   const binding = validateRoleBindings(parseStrictJson(inspectPinnedFile(pin, { read: true, excluded })));
   const host = parseStrictJson(inspectPinnedFile(binding.reviewerHost, { read: true, excluded }));
   if (binding.schemaVersion === 2) {
-    need(host.schemaVersion === 3, "Direct-CLI reviewer host differs from role schema");
-    return { ...binding, reviewer: directReviewSettings(host.reviewer) };
+    need([3, 4].includes(host.schemaVersion), "Direct-CLI reviewer host differs from role schema");
+    const { proofLevel, authentication, fallbackReviewer, ...core } = host;
+    return { ...binding, reviewer: validateDirectHost(core).reviewer };
   }
   if (![2, 4].includes(host.schemaVersion) || JSON.stringify(roleConfig(host.roleBinding)) !== JSON.stringify(binding.roles.reviewer)) {
     throw new Error("Reviewer host differs from the independently pinned role tuple");

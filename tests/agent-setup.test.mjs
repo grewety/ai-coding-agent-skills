@@ -192,6 +192,14 @@ test("setup previews exact bytes, refuses drift and reads back independent role 
   assert.equal(result.configurationSha256, hashBytes(readFileSync(preview.outputs[0].path)));
   const pin = { path: preview.outputs[1].path, sha256: preview.outputs[1].sha256 };
   assert.equal(readRoleBindings(pin).roles.implementer.reasoningEffort, "high");
+  const mixedHost = path.join(root, "mixed-host.json");
+  const bindingPath = path.join(root, "mixed-binding.json");
+  const mixedBytes = JSON.stringify({ ...JSON.parse(preview.outputs[0].utf8), schemaVersion: 4, maxBudgetUsd: 1 });
+  const bindingBytes = JSON.stringify({ ...JSON.parse(preview.outputs[1].utf8),
+    reviewerHost: { path: mixedHost, sha256: hashBytes(mixedBytes) } });
+  writeFileSync(mixedHost, mixedBytes, { mode: 0o600 });
+  writeFileSync(bindingPath, bindingBytes, { mode: 0o600 });
+  assert.throws(() => readRoleBindings({ path: bindingPath, sha256: hashBytes(bindingBytes) }), /maxBudgetUsd|Direct-CLI host configuration/);
   const repeat = previewSetup(input, options);
   assert.ok(repeat.outputs.every(({ state }) => state === "matching"));
   assert.equal(applySetup(input, repeat.confirmationSha256, options).configurationSha256, result.configurationSha256);

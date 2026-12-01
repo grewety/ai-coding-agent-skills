@@ -31,17 +31,25 @@ export function prRemediationAdmission({ policy, identity, grant, finding, spend
   const budget = grant?.remediationBudget;
   const positive = (value) => Number.isSafeInteger(value) && value > 0;
   const nonnegative = (value) => Number.isSafeInteger(value) && value >= 0;
+  const review = policy?.lowTouch?.budget;
+  const unit = review?.mode === "tokens" ? "Tokens" : "UsdMicros";
+  const unlimited = review?.mode === "unlimited";
+  const ceiling = budget?.["max" + unit];
+  const used = spend?.["used" + unit];
+  const upper = spend?.["upper" + unit];
   if (!policy?.lowTouch || identity?.mode !== "goal-first" || grant?.kind !== "protected-finish" ||
       grant.verified !== true || !text(grant.reference) || !budget || budget.maxCycles !== 1 ||
-      !positive(budget.maxUsdMicros) || !positive(budget.maxMinutes) || !Number.isFinite(now) ||
+      (!unlimited && !positive(ceiling)) || (review?.mode === "tokens" && ceiling > review.maxChangeTokens) ||
+      (review && (Object.hasOwn(budget, "maxUsdMicros") || unlimited && Object.hasOwn(budget, "maxTokens"))) ||
+      !positive(budget.maxMinutes) || !Number.isFinite(now) ||
       !(Date.parse(grant.deadline) > now)) return deny("REMEDIATION_AUTHORITY_UNVERIFIED");
   if (!spend || spend.verified !== true || !text(spend.reference) || !text(spend.ledgerReference) ||
       spend.grantReference !== grant.reference || spend.change !== identity.change || spend.head !== identity.candidate ||
       spend.processesSettled !== true || spend.holdVerified !== true || !digest(spend.holdSha256) ||
-      !nonnegative(spend.heldUsdMicros) || spend.heldUsdMicros < spend.upperUsdMicros || spend.maxUsdMicros !== budget.maxUsdMicros ||
-      !nonnegative(spend.usedUsdMicros) || !positive(spend.upperUsdMicros) ||
-      !Number.isSafeInteger(spend.usedUsdMicros + spend.upperUsdMicros) ||
-      spend.usedUsdMicros + spend.upperUsdMicros > budget.maxUsdMicros ||
+      (!unlimited && (!nonnegative(spend["held" + unit]) || spend["held" + unit] < upper ||
+        spend["max" + unit] !== ceiling || !nonnegative(used) || !positive(upper) ||
+        !Number.isSafeInteger(used + upper) || used + upper > ceiling)) ||
+      (review && Object.keys(spend).some((key) => /UsdMicros$/.test(key) || unlimited && /Tokens$/.test(key))) ||
       !Number.isFinite(spend.usedMinutes) || spend.usedMinutes < 0 || !Number.isFinite(spend.upperMinutes) ||
       spend.upperMinutes <= 0 || spend.usedMinutes + spend.upperMinutes > budget.maxMinutes)
     return deny("REMEDIATION_BUDGET_UNVERIFIED");
@@ -73,7 +81,7 @@ export function prRemediationAdmission({ policy, identity, grant, finding, spend
     return deny("REMEDIATION_SCOPE_UNVERIFIED");
   return { action: "reserve-remediation", reason: null, remoteWrites: false,
     head: identity.candidate, pullRequest: pr.url, grantReference: grant.reference,
-    upperUsdMicros: spend.upperUsdMicros, files: [...files].sort(), regressionPaths: [...tests].sort() };
+    ...(unlimited ? {} : { ["upper" + unit]: upper }), files: [...files].sort(), regressionPaths: [...tests].sort() };
 }
 
 function checkGrant({ change, inputs, paths, grant, customPlanning }) {

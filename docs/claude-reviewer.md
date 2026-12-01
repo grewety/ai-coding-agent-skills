@@ -1,6 +1,6 @@
 # Direct-CLI independent review
 
-Install core skill 0.30.0 from the optional `autonomous-orchestration` 1.20.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.31.2 from the optional `autonomous-orchestration` 1.21.2 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Under an adopting integrated parent, the independent reviewer runs the selected installed CLI in a fresh session for each assigned packet. Prepare, capability checks and replay remain offline. Linux supervises a kernel subreaper. On macOS the launcher starts an unprivileged session with a hard process creation limit of zero before executing the client. The host probe must observe both `fork` and `posix_spawn` refused. The supervisor reaps the original child and verifies both capture pipes reach EOF before reporting settlement. Clients that require child processes to start or complete a turn fail on this route. [Darwin kernel process creation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c).
 
@@ -23,7 +23,7 @@ The synthetic Direct-CLI fixtures were exercised in both full native test runs a
 | `kilo` | Headless run with a text attachment and `--variant` when selected | Supported provider environment key, embedded runtime with daemon discovery disabled, receipt-only |
 | `agy` | A single JSONL user message with `--effort` when selected | Approved native home or `GEMINI_API_KEY`, native `--settings` support with strict permissions and no interactive approvals, strict-mode and model readback, receipt-only |
 
-Claude, Codex and Pi can use their qualified host authentication. For Claude OAuth, set `"authentication":{"mode":"native-home","home":"/absolute/approved/home"}` in the external schema 3 host configuration. Both Anthropic credential variables are omitted from the client environment, and Level 2 still requires structured whole-file Read. Grok Level 1 accepts the same setting with the approved native Grok directory as its `GROK_HOME`. Select `"authentication":{"mode":"xai-api-key"}` for an explicit disposable Grok profile and supply `XAI_API_KEY` in the authorized launch environment. Antigravity receipt-only also accepts an approved private `native-home`; that route omits `GEMINI_API_KEY` and the Gemini provider override. Its disposable API-key route retains both requirements. Native-home execution and its live probe still require exact independent qualification and a separate grant. OpenCode and Kilo use disposable profiles with supported environment credentials. Keep the configuration and auth locations private. The runner does not copy login state. The provider-qualified OpenCode and Kilo routes accept `anthropic`, `openai`, `openrouter`, `xai`, `google`, `opencode` and `opencode-go` where the selected CLI supports that provider. A configured variant must exist for the selected model. [Grok headless](https://docs.x.ai/build/cli/headless-scripting), [Hermes classic CLI gateway](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/developer-guide/gateway-classic-cli.md), [OpenCode models and variants](https://opencode.ai/docs/models/), [Kilo CLI reference](https://kilo.ai/docs/code-with-ai/platforms/cli-reference), [Antigravity headless](https://antigravity.google/docs/cli/headless/), [Antigravity authentication](https://antigravity.google/docs/cli/install/).
+Claude, Codex and Pi can use their qualified host authentication. For Claude OAuth, set `"authentication":{"mode":"native-home","home":"/absolute/approved/home"}` in the external host configuration. Generate schema 4 for token and unlimited candidate reviews using `versionedReviewBudget: true` in setup. Schema 3 serves frozen USD plans. Both Anthropic credential variables are omitted from the client environment, and Level 2 still requires structured whole-file Read. Grok Level 1 accepts the same setting with the approved native Grok directory as its `GROK_HOME`. Select `"authentication":{"mode":"xai-api-key"}` for an explicit disposable Grok profile and supply `XAI_API_KEY` in the authorized launch environment. Antigravity receipt-only also accepts an approved private `native-home`; that route omits `GEMINI_API_KEY` and the Gemini provider override. Its disposable API-key route retains both requirements. Native-home execution and its live probe still require exact independent qualification and a separate grant. OpenCode and Kilo use disposable profiles with supported environment credentials. Keep the configuration and auth locations private. The runner does not copy login state. The provider-qualified OpenCode and Kilo routes accept `anthropic`, `openai`, `openrouter`, `xai`, `google`, `opencode` and `opencode-go` where the selected CLI supports that provider. A configured variant must exist for the selected model. [Grok headless](https://docs.x.ai/build/cli/headless-scripting), [Hermes classic CLI gateway](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/developer-guide/gateway-classic-cli.md), [OpenCode models and variants](https://opencode.ai/docs/models/), [Kilo CLI reference](https://kilo.ai/docs/code-with-ai/platforms/cli-reference), [Antigravity headless](https://antigravity.google/docs/cli/headless/), [Antigravity authentication](https://antigravity.google/docs/cli/install/).
 
 Under a `propose-to-finish-ready` integrated parent, an Antigravity receipt-only
 native-home host may pin `fallbackReviewer` to `agy` / `gemini-4-carbon-medium`
@@ -53,15 +53,23 @@ process settlement and findings. Level 1 reports receipt-only coverage.
 Zero-waiver acceptance at either level also requires a complete review and no
 unresolved findings or waivers.
 
-Only the verified integrated plan parent can select Level 1. An optional
-`proofLevel` on the exact external host configuration must agree with the
-parent. Unknown, repeated or conflicting selections stop admission. Retain
-`proofLevel` from preparation with the independent expectation for an explicitly
-selected level. This repository's receipt-only marker applies to future plans once they name the adopting integrated parent. Earlier plans keep their original reviewer and verifier. A Grok configuration with packet concurrency 2 or 3 requires its own exact host and runtime qualification and uses the same per-change spend ledger and process-settlement controls.
+For OpenSpec reviews, Level 1 requires selection by the verified integrated
+plan parent. A standalone versioned candidate uses Level 2 under a distinct
+single-run grant that binds the exact request, export, host, runtime, budget
+and ledger. An optional host `proofLevel` must agree with
+the selected route. Unknown, repeated or conflicting selections stop
+admission. This repository's receipt-only marker applies to future plans
+once they name the adopting integrated parent. Earlier plans keep their
+original reviewer and verifier. A Grok configuration with packet concurrency 2 or 3 requires its own exact host and runtime qualification and uses the same per-change spend ledger and process-settlement controls.
 
 ## Prepare and launch
 
-Use [external AI roles and backend setup](configurable-backends.md) to preview the client, model, optional effort, timeout and concurrency. The host pin binds the resulting bytes. Start with an independent schema 2 expectation holding `requestSha256`, `exportSha256` (initially null), `configurationSha256` and `model`. Retain `runtime` and `maxBudgetUsd` from offline preparation together with the manifest digest. Retain the expectation separately from the attempt.
+Use [external AI roles and backend setup](configurable-backends.md) to preview the client, model, optional effort, timeout and concurrency. The host pin binds the resulting bytes. Start with an independent schema 2 expectation holding `requestSha256`, `exportSha256` (initially null), `configurationSha256` and `model`. Retain the returned `exportSha256`, `runtime`, and any returned `proofLevel`
+or `fallbackRuntime` in the independent expectation. For frozen USD
+authority, also retain the returned `maxBudgetUsd`. For token or unlimited
+mode, retain the exact budget in the separate schema-2 admission. Token mode
+carries the three token caps, and unlimited mode carries its finite
+convergence limits. Keep the expectation separate from the attempt.
 
 For Codex Auto-review, run these commands with absolute paths and the standalone packaged script. The first two operations prepare and validate the export. The third sends only assigned packet inputs for paid inference after verifying the exact phase grant and claiming the complete reservation. The final command replays the sealed result offline. Add the returned `statusSha256` to the independently retained expectation before replay.
 
