@@ -219,9 +219,10 @@ Existing normalized Task-Guided digests retain their framing. The
 Synthetic inventories exercise the count, byte, depth and output boundaries.
 
 Working planning checks allow ordinary staged and unstaged draft edits while
-rejecting ignored inputs, including local dependency overrides. Candidate,
-review and receipt checkout checks include ignored files and hidden Git
-index flags. Start applicable gates in a
+rejecting ignored inputs in `openspec/config.yaml` and the selected change
+directory. Candidate, review and receipt checkout checks cover the whole
+checkout, including ignored dependencies and hidden Git index flags. Start
+applicable gates in a
 separate disposable, detached checkout at the exact candidate commit with a
 clean input inventory. Apply authorized bootstrap only after that initial
 observation. Permit only explicitly declared ignored output roots generated

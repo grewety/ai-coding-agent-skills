@@ -467,7 +467,7 @@ export function checkedPreflight(input, policy, delegation) {
 import { createHash } from "node:crypto";
 import { planningBudget, planningLayout } from "./planning-inventory.mjs";
 
-export function createPlanningInventory({ repository, decode, runGit, inspectWorktree }) {
+export function createPlanningInventory({ repository, decode, runGit, ignoredOutputs }) {
 function requireThat(condition, message) { if (!condition) throw new Error(message); }
 function blobSize(repo, oid) {
   const size = runGit(repo, 128, ["cat-file", "-s", oid]).toString("utf8").trim();
@@ -534,8 +534,8 @@ function lstatOptional(file) {
 
 function planningWorktree(repo, change, custom = false) {
   repository(repo);
-  inspectWorktree(repo);
   const layout = planningLayout(change, custom);
+  ignoredOutputs(repo, [], ["--", layout.required[0], layout.directory]);
   const prefix = `${layout.directory}/`;
   const budget = planningBudget(custom);
   const dirs = new Map();

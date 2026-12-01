@@ -70,7 +70,7 @@ test("opt-in teardown grace requires natural quiescence within the worker limits
     outcome: result.outcome, code: result.code, signal: result.signal,
     quiescent: result.quiescent, stdout: result.stdout.toString(),
   }, { outcome: "exit", code: 0, signal: null, quiescent: true, stdout: "teardown\n" });
-  assert.equal((await run(orderly)).outcome, "surviving-descendants");
+  assert.equal((await run(detached('setTimeout(() => console.log("teardown"), 1000)'))).outcome, "surviving-descendants");
   for (const [script, outcome] of [
     ["setInterval(() => {}, 1000)", "surviving-descendants"],
     ['setTimeout(() => process.kill(process.pid, "SIGKILL"), 50)', "surviving-descendants"],

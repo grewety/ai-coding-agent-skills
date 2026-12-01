@@ -122,7 +122,7 @@ async function planningFixture(t) {
   return { repo, specs, base, git, invoke };
 }
 
-test("guarded planning and checkout reject ignored dependencies and retain declared outputs", async (t) => {
+test("guarded planning rejects malformed status and checkout rejects ignored dependencies", async (t) => {
   const { repo, git, base } = await planningFixture(t);
   await mkdir(path.join(repo, "dist"));
   const execFileSync = childProcess.execFileSync;
@@ -147,8 +147,6 @@ test("guarded planning and checkout reject ignored dependencies and retain decla
     status = [" A", " T", "M ", "MT", "AD", "D ", "DD", "AU", "UD", "UA", "DU", "AA", "UU", "??"]
       .map((pair) => `${pair} openspec/config.yaml\0`).join("");
     assert.equal(planningWorktree(repo, change).ok, true);
-    status += "!! node_modules/\0";
-    assert.throws(() => planningWorktree(repo, change), /unclassified ignored input: node_modules/);
     git("add", ".");
     git("commit", "-m", "Freeze fixture plan");
     const head = git("rev-parse", "HEAD");

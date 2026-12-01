@@ -19,9 +19,7 @@ const decode = (bytes, message) => {
   try { return decoder.decode(bytes); } catch { throw new Error(message); }
 };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
-const { taskLines, planningWorktree, blobSize, planningBlob } = createPlanningInventory({
-  repository, decode, runGit, inspectWorktree: (repo) => ignoredOutputs(repo, [], true),
-});
+const { taskLines, planningWorktree, blobSize, planningBlob } = createPlanningInventory({ repository, decode, runGit, ignoredOutputs });
 export { planningWorktree };
 
 const childEnv = () => gitEnvironment(process.env);
@@ -237,13 +235,13 @@ export function repository(repo) {
   if (inspectImmutableStore(repo, childEnv())) return;
   topology(repo);
 }
-function ignoredOutputs(repo, generated, draft = false) {
+function ignoredOutputs(repo, generated, draft = []) {
   requireThat(Array.isArray(generated) && generated.every(safePlanningPath), "Invalid generated output paths");
-  const raw = git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
+  const raw = git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none", ...draft);
   requireThat(!raw || raw.endsWith("\0"), "Incomplete checkout status");
   const ignoredGenerated = [];
   for (const entry of raw.split("\0").slice(0, -1)) {
-    if (draft && entry.length > 3 && /^(?: [AMTD]|[MAT][ MTD]|D |DD|AU|UD|UA|DU|AA|UU|\?\?) /.test(entry)) continue;
+    if (draft.length && entry.length > 3 && /^(?: [AMTD]|[MAT][ MTD]|D |DD|AU|UD|UA|DU|AA|UU|\?\?) /.test(entry)) continue;
     requireThat(entry.startsWith("!! "), "Dirty checkout; preserve uncommitted work");
     const relative = entry.slice(3).replace(/\/$/, "");
     requireThat(generated.some((root) => relative === root || relative.startsWith(`${root}/`)),
