@@ -19,7 +19,9 @@ const decode = (bytes, message) => {
   try { return decoder.decode(bytes); } catch { throw new Error(message); }
 };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
-const { taskLines, planningWorktree } = createPlanningInventory({ repository, decode });
+const { taskLines, planningWorktree, blobSize, planningBlob } = createPlanningInventory({
+  repository, decode, runGit, inspectWorktree: (repo) => ignoredOutputs(repo, [], true),
+});
 export { planningWorktree };
 
 const childEnv = () => gitEnvironment(process.env);
@@ -53,8 +55,8 @@ function immutableArgs(args) {
   }
   return false;
 }
-const runGit = (repo, maxBuffer, args) => {
-  const env = childEnv(); // Refuse forbidden environment names on every call.
+function runGit(repo, maxBuffer, args) {
+  const env = childEnv();
   const store = immutableArgs(args) && inspectImmutableStore(repo, env);
   const key = store && `${store.key}\0${JSON.stringify(args)}`;
   if (key && immutableReads.has(key)) {
@@ -66,7 +68,7 @@ const runGit = (repo, maxBuffer, args) => {
   const result = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, ...args], { env, stdio: ["ignore", "pipe", "pipe"], maxBuffer });
   if (key && inspectImmutableStore(repo, env)?.key === store.key) rememberImmutable(key, result);
   return result;
-};
+}
 function prefetchBlobs(repo, oids, sizes) {
   const env = childEnv();
   const store = inspectImmutableStore(repo, env);
@@ -143,7 +145,8 @@ function entries(repo, ref, paths, shallow = false) {
     throw error;
   }
   const tree = new Map();
-  for (const line of output.split("\0").filter(Boolean)) {
+  requireThat(!output || output.endsWith("\0"), "Incomplete Git tree inventory");
+  for (const line of output.split("\0").slice(0, -1)) {
     const separator = line.indexOf("\t");
     requireThat(separator > 0, "Malformed tree entry");
     const [mode, type, oid] = line.slice(0, separator).split(" ");
@@ -186,7 +189,9 @@ export function planning(repo, ref, change, custom = false) {
   const tree = custom ? customPlanningTree(repo, ref, layout, budget) :
     entries(repo, ref, [...layout.required, layout.design, layout.specs]);
   for (const file of layout.required) requireThat(tree.has(file), `Missing planning file: ${file}`);
-  prefetchSizes(repo, [...tree].filter(([file]) => layout.includes(file)).map(([, entry]) => entry));
+  const blobs = [...tree].filter(([file, entry]) => layout.includes(file) && entry.type === "blob");
+  requireThat(blobs.length <= planningLimits.files, "Planning inventory file limit exceeded");
+  prefetchSizes(repo, blobs.map(([, entry]) => entry));
   const sizes = new Map();
   for (const [file, entry] of tree) {
     if (custom && entry.type === "tree" && !layout.required.includes(file)) continue; // Charged during traversal.
@@ -195,22 +200,20 @@ export function planning(repo, ref, change, custom = false) {
       budget.add(file, null);
     } else if (layout.includes(file)) {
       requireThat(entry.type === "blob" && ["100644", "100755"].includes(entry.mode), `Planning inputs must be regular files: ${file}`);
-      const size = Number(git(repo, "cat-file", "-s", entry.oid).trim());
+      const size = blobSize(repo, entry.oid);
       budget.add(file, size);
       sizes.set(file, size);
     }
   }
   prefetchBlobs(repo, [...sizes.keys()].map(file => tree.get(file).oid),
     new Map([...sizes].map(([file, size]) => [tree.get(file).oid, size])));
-  // Preserve the original normalized Task-Guided digest framing.
   const hash = createHash("sha256");
   const inputs = {};
   const modes = {};
   let tasks;
   for (const file of [...sizes.keys()].sort()) {
     const entry = tree.get(file);
-    let bytes = runGit(repo, sizes.get(file) + 1, ["cat-file", "blob", entry.oid]);
-    requireThat(bytes.length === sizes.get(file), `Incomplete planning input: ${file}`);
+    let bytes = planningBlob(repo, entry.oid, sizes.get(file), file);
     modes[file] = entry.mode;
     inputs[file] = createHash("sha256").update(bytes).digest("hex");
     const source = !custom || file === taskPath ? decode(bytes, `Planning input is not valid UTF-8: ${file}`) : null;
@@ -234,16 +237,13 @@ export function repository(repo) {
   if (inspectImmutableStore(repo, childEnv())) return;
   topology(repo);
 }
-export function checkoutObservation(repo, head, { detached = false, generated = [] } = {}) {
-  repository(repo);
-  commit(repo, head);
-  requireThat(git(repo, "rev-parse", "HEAD").trim() === head, "Checkout HEAD changed");
-  const branch = git(repo, "rev-parse", "--symbolic-full-name", "HEAD").trim();
-  requireThat(detached ? branch === "HEAD" : branch.startsWith("refs/heads/"), detached ? "Expected a detached gate checkout" : "Expected an attached branch");
+function ignoredOutputs(repo, generated, draft = false) {
   requireThat(Array.isArray(generated) && generated.every(safePlanningPath), "Invalid generated output paths");
-  const raw = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
+  const raw = git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
+  requireThat(!raw || raw.endsWith("\0"), "Incomplete checkout status");
   const ignoredGenerated = [];
-  for (const entry of raw.split("\0").filter(Boolean)) {
+  for (const entry of raw.split("\0").slice(0, -1)) {
+    if (draft && entry.length > 3 && /^(?:[ MADRCUT]{2}|\?\?) /.test(entry)) continue;
     requireThat(entry.startsWith("!! "), "Dirty checkout; preserve uncommitted work");
     const relative = entry.slice(3).replace(/\/$/, "");
     requireThat(generated.some((root) => relative === root || relative.startsWith(`${root}/`)),
@@ -253,10 +253,18 @@ export function checkoutObservation(repo, head, { detached = false, generated = 
       `Dirty checkout; unsafe generated path: ${relative}`);
     ignoredGenerated.push(relative);
   }
-  // Hidden index flags can suppress tracked changes in status.
+  return ignoredGenerated.sort();
+}
+export function checkoutObservation(repo, head, { detached = false, generated = [] } = {}) {
+  repository(repo);
+  commit(repo, head);
+  requireThat(git(repo, "rev-parse", "HEAD").trim() === head, "Checkout HEAD changed");
+  const branch = git(repo, "rev-parse", "--symbolic-full-name", "HEAD").trim();
+  requireThat(detached ? branch === "HEAD" : branch.startsWith("refs/heads/"), detached ? "Expected a detached gate checkout" : "Expected an attached branch");
+  const ignoredGenerated = ignoredOutputs(repo, generated);
   const index = git(repo, "ls-files", "-v", "-z").split("\0").filter(Boolean);
   requireThat(index.every((entry) => entry.startsWith("H ")), "Dirty checkout; unsupported Git index entries or flags");
-  return { head, tree: git(repo, "rev-parse", `${head}^{tree}`).trim(), ignoredGenerated: ignoredGenerated.sort() };
+  return { head, tree: git(repo, "rev-parse", `${head}^{tree}`).trim(), ignoredGenerated };
 }
 
 export function standaloneCheckoutObservation(repo, head) {
@@ -324,9 +332,9 @@ export function committedDocument(repo, ref, file) {
   requireThat(safePlanningPath(file), "Invalid committed document path");
   const entry = entries(repo, ref, [file]).get(file);
   requireThat(entry?.type === "blob" && ["100644", "100755"].includes(entry.mode), `Missing or non-regular committed document: ${file}`);
-  const size = Number(git(repo, "cat-file", "-s", entry.oid));
+  const size = blobSize(repo, entry.oid);
   requireThat(Number.isSafeInteger(size) && size >= 0 && size <= planningLimits.fileBytes, `Committed document too large: ${file}`);
-  return decode(runGit(repo, size + 1, ["cat-file", "blob", entry.oid]), `Invalid UTF-8: ${file}`);
+  return decode(planningBlob(repo, entry.oid, size, file), `Invalid UTF-8: ${file}`);
 }
 export function changedFiles(repo, before, after) {
   return git(repo, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", before, after).split("\0").filter(Boolean).sort();
@@ -367,6 +375,7 @@ export function candidate(o, requireCheckout = true) {
   root(o.change);
   ancestor(o.repo, base, head);
   ancestor(o.repo, plan, head);
+  if (requireCheckout) clean(o.repo, head);
   const parents = o.target ? commitParents(o.repo, plan) : [];
   const context = mode === "goal-first" || o.target && parents.length === 1
     ? policyContext({ repo: o.repo, change: o.change, plan, target: o.target }) : null;
@@ -397,7 +406,6 @@ export function candidate(o, requireCheckout = true) {
   } else requireThat(current.digest === approved.digest, "Planning content changed after approval");
   requireThat(Boolean(o["gate-run"]) === Boolean(o["gate-run-sha256"]), "Provide both --gate-run and --gate-run-sha256");
   if (o["expect-plan"] !== undefined) requireThat(o["expect-plan"] === planDigest, "Approved plan digest mismatch");
-  if (requireCheckout) clean(o.repo, head);
   const tree = git(o.repo, "rev-parse", `${head}^{tree}`).trim();
   if (o["gate-run"]) {
     const options = { implementation: o.repo, head, tree, mode, plan, planDigest, change: o.change, gates };

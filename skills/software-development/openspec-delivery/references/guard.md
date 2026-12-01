@@ -218,8 +218,10 @@ Existing normalized Task-Guided digests retain their framing. The
 `inventory` observation carries counts and total bytes alongside raw hashes.
 Synthetic inventories exercise the count, byte, depth and output boundaries.
 
-Candidate, review and receipt checkout checks include ignored files and
-hidden Git index flags. Fixtures cover ignored inputs, stale SHAs and reused gate checkouts. Start applicable gates in a
+Working planning checks allow ordinary staged and unstaged draft edits while
+rejecting ignored inputs, including local dependency overrides. Candidate,
+review and receipt checkout checks include ignored files and hidden Git
+index flags. Start applicable gates in a
 separate disposable, detached checkout at the exact candidate commit with a
 clean input inventory. Apply authorized bootstrap only after that initial
 observation. Permit only explicitly declared ignored output roots generated

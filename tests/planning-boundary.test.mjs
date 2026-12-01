@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import { planningLimits } from "../skills/software-development/openspec-delivery/scripts/planning-inventory.mjs";
+import { candidate, checkoutObservation, planning, planningWorktree } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const removed = [
@@ -36,6 +38,57 @@ const change = "bounded-planning";
 const planningRoot = `openspec/changes/${change}`;
 const gitEnv = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
+
+test("committed inventory checks count and all byte limits before reading blobs", (t) => {
+  const task = Buffer.from("- [ ] 1.1 Test bounds\n");
+  const required = ["openspec/config.yaml", ...[".openspec.yaml", "proposal.md", "tasks.md"]
+    .map((name) => `${planningRoot}/${name}`)];
+  const oid = (index) => String(index + 1).padStart(40, "0");
+  let paths, sizes, truncated, sizeLookups, blobReads;
+  const exec = t.mock.method(childProcess, "execFileSync", (_command, args, { maxBuffer }) => {
+    const [verb, flag, object] = args.slice(5);
+    if (verb === "ls-tree") {
+      return Buffer.from(paths.map((file, index) => `100644 blob ${oid(index)}\t${file}\0`).join(""));
+    }
+    assert.equal(verb, "cat-file");
+    const index = Number(object) - 1;
+    if (flag === "-s") {
+      sizeLookups++;
+      assert.equal(maxBuffer, 128);
+      return Buffer.from(`${sizes[index]}\n`);
+    }
+    assert.equal(flag, "blob");
+    blobReads++;
+    assert.equal(maxBuffer, sizes[index] + 1);
+    if (index === 3) return truncated ? Buffer.alloc(0) : task;
+    return Buffer.alloc(sizes[index], 65);
+  });
+  syncBuiltinESMExports();
+  const inspect = (extra, short = false) => {
+    paths = [...required, ...extra.map((_, index) => `${planningRoot}/specs/input-${index}`)];
+    sizes = [0, 0, 0, task.length, ...extra];
+    truncated = short;
+    sizeLookups = blobReads = 0;
+    return planning(path.join(os.tmpdir(), "mock-planning-git"), "a".repeat(40), change);
+  };
+  try {
+    assert.throws(() => inspect(Array(planningLimits.files - required.length + 1).fill(0)), /file limit/);
+    assert.equal(sizeLookups, 0);
+    assert.throws(() => inspect([planningLimits.fileBytes + 1]), /too large/);
+    assert.equal(blobReads, 0);
+    assert.throws(() => inspect(Array(4).fill(planningLimits.fileBytes)), /aggregate byte limit/);
+    assert.equal(blobReads, 0);
+    const complete = inspect(Array(planningLimits.files - required.length).fill(0));
+    assert.equal(complete.inventory.files, planningLimits.files);
+    assert.equal(Object.keys(complete.inputs).length, planningLimits.files);
+    const fullSize = inspect([...Array(3).fill(planningLimits.fileBytes), planningLimits.fileBytes - task.length]);
+    assert.equal(fullSize.inventory.bytes, planningLimits.bytes);
+    assert.throws(() => inspect([], true), /Incomplete planning input.*tasks\.md/);
+  } finally {
+    exec.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 function run(executable, args) {
   return spawnSync(executable, args, { env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -68,6 +121,38 @@ async function planningFixture(t) {
   };
   return { repo, specs, base, git, invoke };
 }
+
+test("guarded planning and checkout reject ignored dependencies and retain declared outputs", async (t) => {
+  const { repo, git, base } = await planningFixture(t);
+  await mkdir(path.join(repo, "dist"));
+  const execFileSync = childProcess.execFileSync;
+  let status = "?? openspec/config.yaml\0";
+  const mock = t.mock.method(childProcess, "execFileSync", (exe, args, options) => {
+    assert.equal(exe, "git");
+    if (args[5] !== "status") return execFileSync("git", args, options);
+    assert.ok(args.includes("--ignored=matching"));
+    return Buffer.from(status);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(planningWorktree(repo, change).ok, true);
+    status += "!! node_modules/\0";
+    assert.throws(() => planningWorktree(repo, change), /unclassified ignored input: node_modules/);
+    git("add", ".");
+    git("commit", "-m", "Freeze fixture plan");
+    const head = git("rev-parse", "HEAD");
+    const observe = () => checkoutObservation(repo, head, { generated: ["dist"] });
+    status = "!! dist/\0";
+    assert.deepEqual(observe().ignoredGenerated, ["dist"]);
+    status += "!! node_modules/\0";
+    assert.throws(observe, /unclassified ignored input: node_modules/);
+    status = "!! node_modules/\0";
+    assert.throws(() => candidate({ repo, base, head, plan: head, change }), /unclassified ignored input: node_modules/);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 const limitCases = [
   ["file count", /file limit/, async ({ specs }) => {

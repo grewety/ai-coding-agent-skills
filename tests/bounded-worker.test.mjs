@@ -55,8 +55,9 @@ test("detached descendants after a successful leader exit prevent completion", l
 
 const detached = (script) => `
   const child = require("node:child_process").spawn(process.execPath,
-    ["-e", ${JSON.stringify(script)}], {detached:true, stdio:["ignore", 1, 2]});
-  child.unref();
+    ["-e", ${JSON.stringify(`process.once("disconnect", () => { ${script} }); process.send("ready");`)}],
+    {detached:true, stdio:["ignore", 1, 2, "ipc"]});
+  child.once("message", () => process.exit(0));
 `;
 
 test("opt-in teardown grace requires natural quiescence within the worker limits", linuxOnly, async () => {
