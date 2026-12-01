@@ -785,7 +785,17 @@ async function verifyCaptureBinding(directory, handle) {
   }
 }
 
-async function withTransportCapture(scratchRoot, execute) {
+async function canonicalBoundary(target) {
+  try {
+    return await realpath(target);
+  } catch (error) {
+    const parent = path.dirname(target);
+    if (error.code !== "ENOENT" || parent === target) throw error;
+    return path.join(await canonicalBoundary(parent), path.basename(target));
+  }
+}
+
+async function withTransportCapture(scratchRoot, protectedRoots, execute) {
   absolute(scratchRoot);
   need(process.platform === "linux" && Number.isInteger(constants.O_DIRECTORY) &&
     Number.isInteger(constants.O_NOFOLLOW), "Stable transport capture binding unavailable");
@@ -793,6 +803,11 @@ async function withTransportCapture(scratchRoot, execute) {
   need((await statfs("/proc/self/fd")).type === 0x9fa0, "Stable transport capture binding unavailable");
   const scratch = await openCaptureDirectory(scratchRoot);
   try {
+    for (const root of protectedRoots) {
+      const canonical = await canonicalBoundary(absolute(root));
+      need([root, canonical].every((candidate) => !within(candidate, scratchRoot) && !within(scratchRoot, candidate)),
+        "Transport scratch overlaps a protected root");
+    }
     await verifyCaptureBinding(scratchRoot, scratch);
     const created = await mkdtemp(path.join(fdPath(scratch), "transport-"));
     const entryName = path.basename(created);
@@ -831,10 +846,41 @@ async function withTransportCapture(scratchRoot, execute) {
 }
 
 export async function executeTerminalAdapterAttempt(options) {
-  const { directory, request, excludedRoots, roleBinding, scratchRoot } = options;
+  const { directory, request, excludedRoots, roleBinding, scratchRoot, runtime } = options;
+  // Both supported Hermes transports use chat --oneshot. No available record
+  // qualifies that gateway-backed command for in-tree execution.
+  need(runtime.client !== "hermes" && runtime.adapter !== "hermes",
+    "Hermes requires qualified in-tree execution; gateway-backed routes are refused");
+  const protectedRoots = [directory, request.identity.workspace, ...excludedRoots];
   if (roleBinding !== undefined) requireQualifiedPilot(request.identity.role, roleBinding,
-    { excluded: [directory, request.identity.workspace, ...excludedRoots] });
-  return withTransportCapture(scratchRoot, (capture) => executeBoundAttempt(options, capture));
+    { excluded: protectedRoots });
+  return withTransportCapture(scratchRoot, protectedRoots, (capture) => executeBoundAttempt(options, capture));
+}
+
+function codexFinalMessage(stdout) {
+  let answer = null;
+  let started = false;
+  let completed = false;
+  try {
+    const source = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+    for (const line of source.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (!text(event?.type) || completed || ["error", "turn.failed"].includes(event.type)) return null;
+      if (event.type === "turn.started") {
+        if (started) return null;
+        started = true;
+      }
+      if (event.type === "item.completed" && event.item?.type === "agent_message") {
+        if (!started) return null;
+        answer = event.item.text;
+      }
+      completed = event.type === "turn.completed";
+    }
+  } catch {
+    return null;
+  }
+  return completed && text(answer) ? Buffer.from(answer, "utf8") : null;
 }
 
 async function executeBoundAttempt({
@@ -851,9 +897,6 @@ async function executeBoundAttempt({
     captureDir: capture.directory, preferredRoute: transportRoute, records,
   });
   need(transport.action === "ready", `Transport preparation failed: ${transport.reason ?? transport.status}`);
-  if (runtime.client === "hermes") {
-    need(transport.argv[0] === "--profile" && transport.argv[1] === runtime.profile, "Hermes launch must bind --profile <verified-profile> in argv");
-  }
   const requestedArgs = args === null ? [...runnerPrefixArgs, ...transport.argv] : args;
   need(Array.isArray(requestedArgs) && !requestedArgs.includes(effectivePrompt), "Spawned argv must never contain the prompt payload");
   const tail = requestedArgs.slice(requestedArgs.length - transport.argv.length);
@@ -891,8 +934,9 @@ async function executeBoundAttempt({
   await capture.write(transport.captures.exitPath, exitBytes);
   const normalExit = proc.outcome === "exit" && exitCode === 0 && signal === null;
 
-  const hasNativeOutput = stdoutBytes.length > 0;
-  const lines = hasNativeOutput ? stdoutBytes.toString("utf8").split(/\r?\n/) : [];
+  const nativeOutput = runtime.client === "codex" ? codexFinalMessage(stdoutBytes) : stdoutBytes;
+  const hasNativeOutput = Boolean(nativeOutput?.length);
+  const lines = hasNativeOutput ? nativeOutput.toString("utf8").split(/\r?\n/) : [];
   const extractedFindings = request.identity.role === "implementer" ? [] : parseNativeReviewFindings(lines);
   const hasNoFindingsLine = lines.includes("Verdict: No findings");
   const explicitFindingsLine = lines.find((l) => l === "Verdict: findings" || l === "Findings") ?? null;
@@ -921,8 +965,8 @@ async function executeBoundAttempt({
   const isCompleted = hasNativeOutput && reviewOutputValid && normalExit && (!humanWait || humanWait.decision === "approved");
   const status = !isCompleted ? (humanWait?.decision === "denied" ? "blocked" : "failed") : "completed";
   const reportKind = isCompleted ? "native" : "adapter-diagnostic";
-  const nativeBytes = hasNativeOutput ? stdoutBytes : Buffer.from("Adapter diagnostic: worker produced no native output.\n", "utf8");
-  const reportBytes = isCompleted ? stdoutBytes : Buffer.from(`Adapter diagnostic: incomplete attempt (${status}).\n`, "utf8");
+  const nativeBytes = hasNativeOutput ? nativeOutput : Buffer.from("Adapter diagnostic: worker produced no native output.\n", "utf8");
+  const reportBytes = isCompleted ? nativeBytes : Buffer.from(`Adapter diagnostic: incomplete attempt (${status}).\n`, "utf8");
 
   const files = {
     "report.md": reportBytes,
@@ -930,6 +974,7 @@ async function executeBoundAttempt({
     "stderr.log": stderrBytes,
     "exit.txt": exitBytes,
   };
+  if (runtime.client === "codex") files["stdout.jsonl"] = stdoutBytes;
   let completion;
   if (completionKind === "turn-end" && isCompleted) {
     const turnBytes = Buffer.from(JSON.stringify({

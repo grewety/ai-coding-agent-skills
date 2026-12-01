@@ -869,7 +869,7 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
     });
     const nativeOpen = fs.open;
     const opens = test.mock.method(fs, "open", (...args) => nativeOpen(...args));
-    const launch = test.mock.method(childProcess, "execFile", (_cmd, _args, options, done) => ({
+    const launch = response && test.mock.method(childProcess, "execFile", (_cmd, _args, options, done) => ({
       stdin: {
         on() {},
         end(input) {
@@ -907,18 +907,37 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
       await verifyNoHandoff();
     });
   });
-  for (const outcome of ["surviving-descendants", "timeout", "stdout-quota", "stderr-quota"]) {
+  for (const outcome of ["surviving-descendants", "timeout"]) {
     await t.test(`verified ${outcome} retains only a failed handoff with bounded captures`, async (test) => {
-      await mockedAttempt(test, outcome, (limits) => ({
-        ...settled, outcome,
-        ...(outcome.endsWith("-quota") ? { [outcome.split("-")[0]]: Buffer.alloc(limits[outcome.split("-")[0] + "Limit"]) } : {}),
-      }), async ({ execute }) => {
-        const { admitted, transport } = await execute();
+      await mockedAttempt(test, outcome, () => ({ ...settled, outcome }), async ({ execute }) => {
+        const { admitted } = await execute();
         assert.equal(admitted.executionCompleted, false);
         assert.equal(admitted.result.status, "failed");
-        assert.equal((await stat(transport.captures.stdoutPath)).size,
-          outcome === "stdout-quota" ? 4 * 1024 * 1024 : Buffer.byteLength("Verdict: No findings\n"));
-        assert.equal((await stat(transport.captures.stderrPath)).size, outcome === "stderr-quota" ? 1024 * 1024 : 0);
+      });
+    });
+  }
+  for (const [stream, fd, cap] of [["stdout", 1, 4 * 1024 * 1024], ["stderr", 2, 1024 * 1024]]) {
+    await t.test(`production capture retains only ${stream}'s capped prefix`, async (test) => {
+      const fixture = path.join(scratchRoot, stream + "-chunks.mjs");
+      await writeFile(fixture, [
+        'import { writeSync } from "node:fs";',
+        `const chunk = Buffer.alloc(8192, 97);
+        for (let remaining = ${cap - 2}; remaining > 0;) {
+          remaining -= writeSync(${fd}, chunk, 0, Math.min(remaining, chunk.length));
+        }
+        writeSync(${fd}, "WXYZ");`,
+      ].join("\n"));
+      await mockedAttempt(test, stream + "-quota", null, async ({ execute }) => {
+        const { admitted, transport } = await execute({ runnerPrefixArgs: [fixture] });
+        const capturePath = transport.captures[stream + "Path"];
+        const fixtureCapture = path.join(scratchRoot, path.basename(path.dirname(capturePath)), stream + ".log");
+        assert.equal(capturePath, fixtureCapture);
+        const bytes = await readFile(fixtureCapture);
+        assert.equal(bytes.length, cap);
+        assert.equal(bytes.subarray(-4).toString(), "aaWX");
+        const lifecycle = (await readFile(path.join(root, stream + "-quota", "lifecycle.jsonl"), "utf8")).trim().split("\n");
+        assert.deepEqual(JSON.parse(lifecycle.at(-1)).supervisor, { outcome: stream + "-quota", quiescent: true });
+        assert.equal(admitted.executionCompleted, false);
       });
     });
   }
@@ -955,6 +974,13 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
   await t.test("a lost parent binding before the prompt write prevents all capture file creation", async (test) => {
     await mockedAttempt(test, "lost-before-prompt", () => assert.fail("Unexpected native launch"), async ({ execute, opens, launch, verifyNoHandoff }) => {
       const nativeRealpath = fs.realpath;
+      const transportNames = new Set(["prompt.md", "stdout.log", "stderr.log", "exit.txt", "last-message.txt"]);
+      const isTransport = (p) => typeof p === "string" &&
+        (p.startsWith("/proc/self/fd/") || p.startsWith(scratchRoot + path.sep) || transportNames.has(path.basename(p)));
+      const fileMutators = ["writeFile", "appendFile", "truncate", "copyFile", "rename", "link", "symlink"].map((method) => {
+        const native = fs[method];
+        return test.mock.method(fs, method, (...args) => native(...args));
+      });
       let verifiedCapture = false;
       test.mock.method(fs, "realpath", async (p) => {
         const resolved = await nativeRealpath(p);
@@ -967,8 +993,14 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
       syncBuiltinESMExports();
       await assert.rejects(execute(), /binding lost/);
       assert.equal(launch.mock.callCount(), 0);
-      assert.ok(!opens.mock.calls.some(({ arguments: [p, flags] }) =>
-        p.startsWith("/proc/self/fd/") && (flags & constants.O_CREAT) !== 0));
+      const mutatingOpens = opens.mock.calls.filter(({ arguments: [p, flags] }) =>
+        isTransport(p) &&
+        (typeof flags === "number" ? (flags & (constants.O_CREAT | constants.O_TRUNC | constants.O_WRONLY | constants.O_RDWR)) !== 0 :
+          /[wa+]/.test(flags)));
+      assert.deepEqual(mutatingOpens, []);
+      for (const mutation of fileMutators) {
+        assert.deepEqual(mutation.mock.calls.filter(({ arguments: args }) => args.slice(0, 2).some(isTransport)), []);
+      }
       await verifyNoHandoff();
     });
   });
@@ -1014,18 +1046,73 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
       await verifyNoHandoff();
     });
   });
-  await t.test("Codex uses bounded stdout with no native output-file writer", async (test) => {
+  await t.test("Hermes routes require in-tree qualification before capture or launch", async (test) => {
+    await mockedAttempt(test, "hermes-gateway", () => assert.fail("Unexpected native launch"), async ({ execute, launch }) => {
+      const mkdirs = test.mock.method(fs, "mkdtemp", () => assert.fail("Unexpected capture creation"));
+      syncBuiltinESMExports();
+      for (const transportRoute of ["query-file", "stdin"]) {
+        await assert.rejects(execute({
+          runtime: { ...runtime, adapter: "hermes", client: "hermes", version: "0.23.2", profile: "test-profile" },
+          transportRoute,
+        }), /Hermes requires qualified in-tree execution/);
+      }
+      assert.equal(launch.mock.callCount(), 0);
+      assert.equal(mkdirs.mock.callCount(), 0);
+    });
+  });
+  await t.test("overlapping scratch refuses before creating any directory", async (test) => {
+    await mockedAttempt(test, "overlap", () => assert.fail("Unexpected native launch"), async ({ execute, launch }) => {
+      const alias = path.join(root, "profile-alias");
+      await fs.symlink(scratchRoot, alias);
+      const mkdirs = ["mkdir", "mkdtemp"].map((method) =>
+        test.mock.method(fs, method, () => assert.fail("Unexpected directory creation")));
+      syncBuiltinESMExports();
+      for (const options of [
+        { scratchRoot: workspace },
+        { directory: path.join(scratchRoot, "nested-attempt") },
+        { excludedRoots: [workspace, scratchRoot] },
+        { excludedRoots: [workspace, alias] },
+      ]) await assert.rejects(execute(options), /scratch overlaps a protected root/);
+      assert.equal(launch.mock.callCount(), 0);
+      assert.ok(mkdirs.every((spy) => spy.mock.callCount() === 0));
+    });
+  });
+  const codexRuntime = { ...runtime, adapter: "codex", client: "codex", version: "0.169.0" };
+  const transcript = (...items) => [
+    { type: "thread.started", thread_id: "native-codex-session" }, { type: "turn.started" },
+    ...items.map((item) => ({ type: "item.completed", item })),
+    { type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } },
+  ].map((event) => JSON.stringify(event)).join("\n") + "\n";
+  await t.test("Codex admits the final assistant verdict and retains raw JSONL separately", async (test) => {
+    const answer = "Reviewed the candidate.\nVerdict: No findings";
+    const stdout = transcript(
+      { type: "agent_message", id: "item_0", text: "Working." },
+      { type: "reasoning", id: "item_1", text: "Checking evidence." },
+      { type: "agent_message", id: "item_2", text: answer },
+    );
     await mockedAttempt(test, "codex-stdout", (spec) => {
       assert.equal(spec.argv.at(-1), "--json");
       assert.ok(!spec.argv.includes("-o"));
-      return settled;
+      return { ...settled, stdout };
     }, async ({ execute }) => {
       const { admitted, transport } = await execute({
-        runtime: { ...runtime, adapter: "codex", client: "codex", version: "0.169.0" },
+        runtime: codexRuntime,
         transportRoute: "stdin",
       });
       assert.equal(admitted.executionCompleted, true);
+      assert.equal(admitted.result.nativeVerdict, "Verdict: No findings");
+      assert.equal(await readFile(path.join(root, "codex-stdout", "report.md"), "utf8"), answer);
+      assert.equal(await readFile(path.join(root, "codex-stdout", "stdout.jsonl"), "utf8"), stdout);
       assert.ok(!transport.argv.includes("-o"));
+    });
+  });
+  await t.test("Codex refuses a verdict outside a completed assistant message", async (test) => {
+    const stdout = transcript({ type: "reasoning", id: "item_0", text: "Verdict: No findings" });
+    await mockedAttempt(test, "codex-no-final-message", () => ({ ...settled, stdout }), async ({ execute }) => {
+      const { admitted } = await execute({ runtime: codexRuntime, transportRoute: "stdin" });
+      assert.equal(admitted.executionCompleted, false);
+      assert.equal(admitted.result.nativeVerdict, null);
+      assert.equal(admitted.result.reportKind, "adapter-diagnostic");
     });
   });
 });
