@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.2.4
+version: 1.2.5
 ---
 
 # Maintain a Markdown delivery wiki
@@ -44,7 +44,7 @@ the selected vault, then preview
 `node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --dry-run`;
 inspect the output and run without `--dry-run` only with authority to write that
 vault. `project-add` also requires the project key, repository identity and
-canonical repository root; it inspects that repository without changing it.
+canonical repository root; it inspects that repository without changing it. The default provider host is `github.com`; pass `--repository-host <host>` for another provider. For an existing hostless binding, explicitly re-register with the chosen host after verifying the remote; preview and confirm the private-note update.
 Use `--confirm` only after previewing changes to existing vault files. `upgrade`
 refreshes only runtime files matching the installed ownership manifest. Run
 `node scripts/wiki.mjs <subcommand> --help` from the initialized vault for options.

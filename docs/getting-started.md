@@ -32,7 +32,9 @@ node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --dry-run
 
 For `project-add`, specify `--project`, `--repository` (`owner/name`) and
 `--repository-root`. The command inspects the target checkout but does not
-write it. Preview `upgrade` before using `--confirm` to replace managed files.
+write it. The provider host defaults to `github.com`; select another with
+`--repository-host`. To update an existing hostless binding, verify its origin
+and preview and confirm a re-registration with the selected host. Preview `upgrade` before using `--confirm` to replace managed files.
 See the [operations guide](delivery-operations.md) for workflow boundaries.
 
 ## Stage 1: One repository

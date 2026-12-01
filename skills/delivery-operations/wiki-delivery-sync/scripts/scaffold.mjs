@@ -207,32 +207,36 @@ export function readBindings(contents) {
       entry[match[2]] = value;
     }
   }
-  if (!Array.isArray(projects) || projects.some((entry) => !entry || Object.keys(entry).sort().join(",") !== "project_key,project_path,repository,repository_root")) throw new Error("Invalid private bindings");
+  if (!Array.isArray(projects) || projects.some((entry) => !entry || !["project_key,project_path,repository,repository_root", "project_key,project_path,repository,repository_host,repository_root"].includes(Object.keys(entry).sort().join(",")))) throw new Error("Invalid private bindings");
   const seen = new Set();
   for (const entry of projects) {
     validateProject(entry.project_key, entry.repository, entry.repository_root);
+    if (entry.repository_host && !validHost(entry.repository_host)) throw new Error("Invalid repository host");
     if (entry.project_path !== `projects/${entry.project_key}` || seen.has(entry.project_key.toLowerCase())) throw new Error("Conflicting private bindings");
     seen.add(entry.project_key.toLowerCase());
   }
   return projects;
 }
 
-function remoteIdentity(value) {
-  const match = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(value.trim());
-  return match?.[1] ?? null;
+function validHost(host) { return typeof host === "string" && /^(?=.{1,253}$)[a-z0-9]+(?:[a-z0-9.-]*[a-z0-9])?$/.test(host) && !host.includes(".."); }
+
+function remoteIdentity(value, host) {
+  const match = /^(?:https:\/\/([^\/:@]+)\/|ssh:\/\/git@([^\/:@]+)\/|git@([^\/:@]+):)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(value.trim());
+  return match && (match[1] ?? match[2] ?? match[3]).toLowerCase() === host && match[4];
 }
 
-export function verifyBoundRepository(root, repository) {
-  if (!path.isAbsolute(root ?? "") || !nodeInfo(root)?.isDirectory() || realpathSync(root) !== path.resolve(root)) return false;
+export function verifyBoundRepository(root, repository, host = "github.com") {
+  if (!validHost(host) || !path.isAbsolute(root ?? "") || !nodeInfo(root)?.isDirectory() || realpathSync(root) !== path.resolve(root)) return false;
   const top = git(root, ["rev-parse", "--show-toplevel"]);
   const remote = git(root, ["remote", "get-url", "origin"]);
-  return top.status === 0 && path.resolve(top.stdout.trim()) === root && remote.status === 0 && remoteIdentity(remote.stdout) === repository;
+  return top.status === 0 && path.resolve(top.stdout.trim()) === root && remote.status === 0 && remoteIdentity(remote.stdout, host) === repository;
 }
 
-export function addProject(root, { project, repository, repositoryRoot, ...options }, hooks = {}) {
+export function addProject(root, { project, repository, repositoryRoot, repositoryHost, ...options }, hooks = {}) {
   verifyRoot(root);
   validateProject(project, repository, repositoryRoot);
-  if (!verifyBoundRepository(repositoryRoot, repository)) throw new Error("Repository identity could not be verified");
+  const selectedHost = repositoryHost ?? "github.com";
+  if (!verifyBoundRepository(repositoryRoot, repository, selectedHost)) throw new Error("Repository identity could not be verified");
   if (root === repositoryRoot) throw new Error("Vault and repository roots must differ");
   privateSafe(root);
   const local = safeTarget(root, "_meta/local.md");
@@ -240,15 +244,18 @@ export function addProject(root, { project, repository, repositoryRoot, ...optio
   const localContents = readFileSync(local, "utf8");
   const bindings = readBindings(localContents);
   const existing = bindings.find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
-  const binding = { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot };
-  if (existing && Object.keys(binding).some((key) => existing[key] !== binding[key])) throw new Error("Conflicting project binding");
+  const binding = { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot, ...(repositoryHost ? { repository_host: selectedHost } : {}) };
+  if (existing && Object.keys(binding).filter((key) => key !== "repository_host").some((key) => existing[key] !== binding[key])) throw new Error("Conflicting project binding");
   if (bindings.some((entry) => entry.repository === repository && entry.project_key !== project)) throw new Error("Repository is already bound to another project");
+  if (existing && existing.repository_host && existing.repository_host !== selectedHost) throw new Error("Conflicting repository host");
+  const migrateHost = Boolean(existing && repositoryHost && !existing.repository_host);
+  if (migrateHost) existing.repository_host = selectedHost;
   if (!existing) bindings.push(binding);
   const base = `projects/${project}`;
   const files = {
     [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
     [`${base}/TRAIN.md`]: text(`# ${project} release train\n\n[Project](PROJECT.md)\n\nAct as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/now\"\n\`\`\`\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/shipped\"\n\`\`\``),
-    "_meta/local.md": existing ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
+    "_meta/local.md": existing && !migrateHost ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
   };
   for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
   const expectedChanges = inspect(root, files);

@@ -57,7 +57,7 @@ Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
 
 const subcommandHelp = {
   init: `Usage: node scripts/wiki.mjs init --root <git-vault> [--dry-run] [--confirm]\nPreview initialization before writing. Existing conflicting files require reconciliation.`,
-  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
+  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
   upgrade: `Usage: node scripts/wiki.mjs upgrade --root <git-vault> [--dry-run] [--confirm]\nPreview replacement of owned, unmodified runtime files.`,
   "brief-new": `Usage:
   node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <lane> [--root <dir>]
@@ -169,6 +169,7 @@ function main() {
         project: { type: "string" },
         repository: { type: "string" },
         "repository-root": { type: "string" },
+        "repository-host": { type: "string" },
         confirm: { type: "boolean", default: false },
         online: { type: "boolean", default: false },
         slug: { type: "string" },
@@ -231,7 +232,7 @@ function main() {
       if (!values.root) throw new Error("An explicit --root is required");
       const options = { dryRun: values["dry-run"], confirm: values.confirm };
       const result = command === "init" ? initVault(root, options) : command === "upgrade" ? upgradeVault(root, options) :
-        addProject(root, { ...options, project: values.project, repository: values.repository, repositoryRoot: values["repository-root"] });
+        addProject(root, { ...options, project: values.project, repository: values.repository, repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"] });
       if (command === "project-add" && !values["dry-run"]) {
         result.doctor = doctor(root);
         result.reconcile = reconcile(root);
@@ -633,7 +634,7 @@ export function doctor(root, options = {}) {
     for (const project of repoProjects) {
       const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
       const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
-      if (!repoRoot || !verifyBoundRepository(repoRoot, repo)) {
+      if (!repoRoot || !verifyBoundRepository(repoRoot, repo, readBindings(local).find((entry) => entry.project_key === project)?.repository_host ?? "github.com")) {
         checks.push({
           name: `local:${project}:repo`,
           status: "fail",
@@ -763,17 +764,19 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   if (!repoRoot || !existsSync(repoRoot)) {
     drift = true;
     messages.push(`${project} checkout unavailable (${repoRoot ? "missing path" : "unconfigured in _meta/local.md"})`);
-  } else if (!verifyBoundRepository(repoRoot, repo)) {
+  } else if (!verifyBoundRepository(repoRoot, repo, readBindings(local).find((entry) => entry.project_key === project)?.repository_host ?? "github.com")) {
     drift = true;
     messages.push(`${project} checkout unavailable (repository identity mismatch)`);
   } else {
     pending = true;
     messages.push(`${project} reciprocal private pointer verification pending`);
-    head = git(repoRoot, ["rev-parse", "HEAD"]).stdout.trim();
+    const headResult = git(repoRoot, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
+    if (headResult.status === 0) head = headResult.stdout.trim();
+    else messages.push(`${project} checkout has no commits`);
     const repoPorcelain = git(repoRoot, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]).stdout.trim();
     if (repoPorcelain) {
       drift = true;
-      messages.push(`${project} primary checkout dirty at ${head}`);
+      messages.push(`${project} primary checkout dirty at ${head ?? "unborn HEAD"}`);
     }
   }
 
@@ -915,7 +918,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   }
 
   if (!drift) {
-    messages.push(`reconcile ok (${project} main ${head.slice(0, 8)}; active ${active.length}; issues ${show(issues)}; pulls ${show(pulls)})`);
+    messages.push(`reconcile ok (${project} main ${head ? head.slice(0, 8) : "unborn"}; active ${active.length}; issues ${show(issues)}; pulls ${show(pulls)})`);
   }
   return { drift, pending, messages };
 }

@@ -232,7 +232,7 @@ function loadProjectRepoContext(root, project) {
     if (existsSync(localFile)) {
       privateSafe(root);
       const binding = readBindings(readText(localFile)).find((entry) => entry.project_key === project && entry.repository === repository);
-      if (binding && verifyBoundRepository(binding.repository_root, repository)) repoRoot = binding.repository_root;
+      if (binding && verifyBoundRepository(binding.repository_root, repository, binding.repository_host ?? "github.com")) repoRoot = binding.repository_root;
     }
   } else if (project === "wiki") {
     repoRoot = root;
@@ -288,7 +288,7 @@ function extractBriefScope(changeId, data, body, repoContext) {
   for (const s of openspec.specs) specSet.add(s);
 
   const readonlyScope = /^none$/i.test(String(data.scope_paths ?? "").trim()) && pathSet.size === 0 && specSet.size === 0;
-  if (data.scope_paths && !readonlyScope) {
+  if (data.scope_paths && !/^none$/i.test(String(data.scope_paths).trim())) {
     for (const raw of String(data.scope_paths).split(",")) {
       const norm = normalizeScopePath(raw);
       if (!norm || /^none$/i.test(raw.trim())) throw new Error("Invalid explicit brief scope path");

@@ -172,6 +172,47 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.equal(ulidPattern.test(`8${"0".repeat(25)}`), false);
 });
 
+test("provider hosts and unborn checkouts are handled through project-add", async (t) => {
+  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
+  await mkdir(vault); await mkdir(repo);
+  run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
+  run("git", ["-C", repo, "remote", "add", "origin", "https://git.example.test/team/alpha.git"]);
+  const { initVault, readBindings, verifyBoundRepository } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  initVault(vault);
+  const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  const args = [cli, "project-add", "--root", vault, "--project", "alpha", "--repository", "team/alpha", "--repository-root", repo, "--repository-host", "git.example.test", "--confirm"];
+  assert.match(run(process.execPath, args), /checkout has no commits/);
+  assert.match(run(process.execPath, args), /checkout has no commits/);
+  assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
+  assert.equal(verifyBoundRepository(repo, "team/alpha", "github.com"), false);
+  assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), true);
+  const local = await read(vault, "_meta/local.md");
+  await write(vault, "_meta/local.md", local.replace(",\"repository_host\":\"git.example.test\"", ""));
+  assert.match(run(process.execPath, args), /checkout has no commits/);
+  assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
+  run("git", ["-C", repo, "remote", "set-url", "origin", "https://github.com/team/alpha.git"]);
+  assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), false);
+});
+
+test("spec-only brief scopes remain comparable", async (t) => {
+  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
+  await mkdir(vault); await mkdir(repo); run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
+  run("git", ["-C", repo, "remote", "add", "origin", "https://github.com/team/alpha.git"]);
+  const { initVault, addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills)); initVault(vault); addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true});
+  const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  const invoke = (...args) => run(process.execPath, [cli, ...args, "--root", vault]);
+  const a = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
+  const b = invoke("brief-new", "--project", "alpha", "--slug", "two", "--title", "Two", "--lane", "now");
+  const first = `projects/alpha/briefs/now/${a}.md`, second = `projects/alpha/briefs/now/${b}.md`;
+  await write(vault, first, (await read(vault, first)).replace("lane: now", "scope_paths: none\nscope_specs: shared\nlane: now"));
+  await write(vault, second, (await read(vault, second)).replace("lane: now", "scope_paths: none\nscope_specs: shared\nlane: now"));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /spec_overlap/.test(error.stdout));
+  await write(vault, second, (await read(vault, second)).replace("scope_specs: shared", "scope_specs: other"));
+  assert.match(invoke("overlap-check", "--project", "alpha", a, b), /overlap-check ok/);
+  await write(vault, second, (await read(vault, second)).replace("scope_paths: none", "scope_paths: none, docs"));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
+});
+
 test("project registration rejects concurrent changes and releases its lock", async (t) => {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo);
