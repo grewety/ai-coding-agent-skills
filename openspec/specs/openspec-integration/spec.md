@@ -452,62 +452,52 @@ The project SHALL measure test performance on comparable baseline and candidate 
 - **THEN** bound caching to immutable full-OID object, tree, ancestry and attribute-free diff reads keyed by verified physical object-store identity after live environment, canonical-root, topology and attribute-absence checks; preserve graft, replace-ref and alternate rejection and live working-tree status checks
 
 ### Requirement: Bounded driver commands
-The delivery runtime SHALL provide deterministic gate-capture, PR-watch and finish-preflight commands with explicit inputs, bounded operation and machine-readable results.
+Delivery SHALL provide deterministic gate-capture, PR-watch and finish-preflight commands with machine-readable results.
 #### Scenario: Observe a PR
-- WHEN an authorized operator watches a specified PR and exact head
-- **THEN** polling observes a finite deadline and reports changed head, failure, completion or timeout without granting publication, merge or retry authority
+- **WHEN** watching a PR and head
+- **THEN** polling observes a finite deadline and reports head change, failure, completion or timeout without granting publication, merge or retry authority.
 #### Scenario: Preflight and capture
-- WHEN a driver requests finish preflight or gate capture
-- **THEN** the command validates identity and held authority, reports missing evidence, and does not bypass existing protected finish admission
+- **WHEN** requesting finish preflight or gate capture
+- **THEN** it validates identity and authority, reports missing evidence, and preserves protected finish admission.
 
 ### Requirement: Direct Driver and prospective policy
-The system SHALL distinguish the Operator, optional Supervisor, Driver and independent Reviewer, and apply new proposal policy only from a verified integrated parent.
-
+The system SHALL separate Operator, Supervisor, Driver and independent Reviewer, applying new policy only from a verified integrated parent.
 #### Scenario: Direct work under adopting parent
-- **WHEN** a later change is authorized under the adopting parent without exclusive worker mode
-- **THEN** the Driver may perform bounded plan, implementation, tests, documentation, task and Git work while review remains independent and read-only.
-
+- **WHEN** authorized under the adopting parent without exclusive worker mode
+- **THEN** the Driver runs bounded plan, code, test, doc, task and Git work while review stays independent and read-only.
 #### Scenario: Earlier plan
-- **WHEN** a change was approved under an earlier parent
+- **WHEN** approved under an earlier parent
 - **THEN** its original policy and authority remain in force.
 
 ### Requirement: Bounded mechanical companions
-The system SHALL allow only verified mechanical version, inventory and DOX companions declared by the repository when affected skill packages are in scope, and reject substantive or unrelated changes outside approved scope.
-
+The system SHALL allow only declared mechanical version, inventory and doc companions for scoped skill packages and reject unrelated drift.
 #### Scenario: Required companion
-- **WHEN** a scoped skill change requires an allowlisted version or inventory update
-- **THEN** planning preflight identifies exact affected assertions and accepts only verified mechanical companion edits.
-
+- **WHEN** a scoped skill change needs an allowlisted version or inventory update
+- **THEN** preflight identifies affected assertions and accepts only verified mechanical edits.
 #### Scenario: Unauthorized drift
-- **WHEN** an edit is unrelated or substantive beyond the approved contract
+- **WHEN** an edit is unrelated or substantive outside scope
 - **THEN** delivery stops for renewed authority.
 
 ### Requirement: Prospective review budget defaults
-Newly adopting policy SHALL declare a token or unlimited budget and finite packet or round guard. A two-round convergence guard is the default, with tighter held limits honored. Earlier policy retains its original ceilings.
-
+Adopting policy SHALL declare a token or unlimited budget and finite packet/round guard (default 2 rounds), honoring tighter limits while earlier policy retains its ceilings.
 #### Scenario: Tighter grant
-- **WHEN** the current operator grant sets a lower applicable limit
+- **WHEN** an operator grant sets a lower limit
 - **THEN** the lower limit governs all launches and settlement.
-
 #### Scenario: Legacy frozen plan
-- **WHEN** a plan was frozen under a USD-based integrated policy
-- **THEN** replay and remaining authority retain that policy rather than silently converting or resetting its ledger.
+- **WHEN** frozen under USD policy
+- **THEN** replay retains that policy without converting or resetting its ledger.
 
-### Requirement: Guard unapproved ignored dependencies and bound inventory loading
-Guarded change verification SHALL reject unapproved ignored inputs capable of affecting verification and SHALL enforce finite file-count and byte limits before loading contributor-controlled planning inventories.
-
+### Requirement: Guard ignored dependencies and bound inventory loading
+Guarded verification SHALL reject unapproved ignored inputs and bound contributor planning inventory file counts and bytes.
 #### Scenario: Ignored dependency override
-- **WHEN** a guarded change worktree contains an unapproved ignored dependency or executable override, including a local `node_modules` directory
-- **THEN** the guard refuses verification rather than treating the worktree as clean.
-
+- **WHEN** a guarded worktree has an unapproved ignored override (e.g. `node_modules`)
+- **THEN** the guard refuses verification.
 #### Scenario: Approved generated output
-- **WHEN** an explicitly approved generated output is present and satisfies the existing safe-path checks
-- **THEN** the existing approved-output handling remains available without admitting other ignored inputs.
-
+- **WHEN** an approved generated output passes safe-path checks
+- **THEN** it remains allowed without admitting other ignored inputs.
 #### Scenario: Oversized contributor inventory
-- **WHEN** the inventory exceeds its file-count, individual-byte or aggregate-byte limit, or cannot be read completely within its limits
-- **THEN** the guard fails closed before unbounded loading and does not accept a partial inventory.
-
+- **WHEN** an inventory exceeds file-count or byte limits or fails bounded reading
+- **THEN** the guard fails closed without accepting partial data.
 #### Scenario: Inventory within bounds
-- **WHEN** a safe complete inventory is within all applicable limits
-- **THEN** the guard processes it with the existing identity and coverage semantics.
+- **WHEN** a complete inventory is within limits
+- **THEN** existing identity and coverage semantics apply.
