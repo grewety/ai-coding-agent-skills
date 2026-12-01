@@ -544,8 +544,8 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
   await mkdir(worktree);
   assert.equal(await realpath(worktree), worktree);
   const pane = { id: "w1:p2", name: "widget-driver" };
-  const bindings = { worktree, pane_id: pane.id, calls_file: callsFile, mock_script: mock };
-  const observe = (script) => shell('herdr() { node "$mock_script" "$@"; }\n' + script, bindings)
+  const bindings = { worktree, pane_id: pane.id, calls_file: callsFile, mock_script: mock, mock_node: process.execPath };
+  const observe = (script) => shell('herdr() { "$mock_node" "$mock_script" "$@"; }\n' + script, bindings)
     .split("\n").map((line) => JSON.parse(line));
 
   // Exercise the documented startup read sequence and route qualification in the fixture.
