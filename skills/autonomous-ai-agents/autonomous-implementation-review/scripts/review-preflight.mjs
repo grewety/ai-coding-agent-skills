@@ -18,7 +18,7 @@ export function createDirectPacket({ verifyDirectPacket, receiptContext, Receipt
         const { fallback, ...primary } = launch;
         const failed = verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index,
           launch: primary, stdout: Buffer.alloc(0), runtime, maxBudgetUsd: expect.maxBudgetUsd,
-          proofLevel: expect.proofLevel, reference: "direct-cli:" + request.session });
+          proofLevel: expect.proofLevel, reference: "direct-cli:" + request.session, requireUpstreamProof: true });
         need(expect.fallbackRuntime && ["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(failed.failure) &&
           primary.process.quiescent === true && primary.process.outcome === "exit" &&
           Number.isSafeInteger(primary.process.code) && primary.process.code > 0 && primary.process.signal === null &&

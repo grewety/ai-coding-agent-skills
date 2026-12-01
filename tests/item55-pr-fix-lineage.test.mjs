@@ -12,7 +12,7 @@ const bubblewrapVersion = "0.9.0";
 const claudeVersion = "2.1.330";
 import { runReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs";
 import { createRepresentation, sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
-import { committedPostimages, goalContractContentDigest, goalSnapshot, policyContext, prFixRange, proveTaskCompletion, verifyArchive, verifyReceiptEvidence } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { candidate, committedPostimages, goalContractContentDigest, goalSnapshot, policyContext, prFixRange, proveTaskCompletion, verifyArchive, verifyReceiptEvidence } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { directEditReadiness, finishPrFixReadiness, finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRebaseReview, verifyRemediationCompletion, verifyRemediationEvidence } from "../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs";
 import { verifyHandover } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
@@ -23,6 +23,19 @@ test("prospective content identity binds custom frozen planning files", async (t
   await f.write(f.workspace, `${own}/notes.md`, "changed\n");
   const changed = f.commit(f.workspace, "Change covered custom planning input");
   assert.notEqual(goalContractContentDigest(f.repo, changed, change, f.base, f.base), original);
+});
+
+test("propose-to-freeze admits declared mechanical companions and rejects undeclared edits", async (t) => {
+  const skill = 'skills/software-development/example-skill';
+  const f = await fixture(t, { lowTouch: true, proposeToFreeze: true, mechanicalFixture: true, extraScope: [skill] });
+  await f.write(f.workspace, `${skill}/SKILL.md`, '---\nversion: 1.1.0\n---\n');
+  await f.write(f.workspace, 'README.md', '# example-skill\nVersion 1.1.0\nalpha\nbeta\ngamma\ndelta\nepsilon\n');
+  const head = f.commit(f.workspace, 'Scoped skill and declared companion');
+  const input = { repo: f.workspace, base: f.base, head, plan: f.plan, change, mode: 'goal-first', target: f.base, 'expect-plan': f.planDigest };
+  assert.equal(candidate(input).head, head);
+  await f.write(f.workspace, 'unrelated.txt', 'not in scope');
+  const bad = f.commit(f.workspace, 'Unrelated edit');
+  assert.throws(() => candidate({ ...input, head: bad }), /scope drift/);
 });
 
 test("clean rebase retains original independent review and requires exact successor gates", async (t) => {

@@ -349,7 +349,7 @@ test("Antigravity, Pi and standalone JSON formats require a settled single answe
 
 for (const [behavior, phase] of [["ok", "complete"], ["duplicate", "receipt-invalid"],
   ["checkout", "integrity-failed"], ["packet", "integrity-failed"], ["descendant", "surviving-descendants"],
-  ["bare", "receipt-invalid"], ["partial", "invalid-native-output"], ["rate-limited", "upstream-rate-limited"]]) {
+  ["bare", "receipt-invalid"], ["partial", "invalid-native-output"], ["rate-limited", "upstream-rate-limited"], ["structured-rate", "upstream-rate-limited"]]) {
   test("native synthetic review and offline replay with " + behavior, async (t) => {
     const f = await directFixture(t, behavior);
     const expectedEnvironment = behavior === "ok" ? await checkQualifiedEnvironment(f) : null;

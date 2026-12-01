@@ -368,7 +368,7 @@ async function fallbackReplay(f, phase) {
   assert.equal(verified.phase, phase); assert.equal(verified.deliveryAccepted, false); return { launch, verified };
 }
 
-for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-auth", "upstream-auth-failed"], ["fallback-mixed", "upstream-auth-failed"], ["fallback-conflict", "client-failed"]]) {
+for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-auth", "upstream-auth-failed"], ["fallback-mixed", "upstream-auth-failed"], ["fallback-conflict", "client-failed"], ["fallback-local-rate", "upstream-rate-limited"], ["fallback-origin-down", "upstream-overloaded"], ["fallback-model", "complete"], ["fallback-wrong-model", "upstream-model-unavailable"]]) {
   test(`pinned agy fallback handles ${behavior} with replayable model identity`, { skip: process.platform === "win32" }, async t => {
     const f = await directFixture(t, behavior, { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true });
     const prep = await fallbackPrepare(f);
@@ -387,11 +387,15 @@ for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-au
       const prepared = await buildExport(f.request);
       const checkPrimary = (launch) => verifyDirectPacket({ request: f.request, context: receiptContext(f.request, prepared),
         prepared, index: 0, launch, stdout: Buffer.alloc(0), runtime: prep.runtime, maxBudgetUsd: prep.maxBudgetUsd,
-        proofLevel: "receipt-only", reference: "fixture" });
-      assert.equal(checkPrimary(primary).failure, "upstream-rate-limited");
+        proofLevel: "receipt-only", reference: "fixture", requireUpstreamProof: true });
+      assert.equal(checkPrimary(primary).failure, behavior === "fallback-model" ? "upstream-model-unavailable" : "upstream-rate-limited");
       assert.throws(() => checkPrimary({ ...primary, invocationSha256: null, process: { ...primary.process, outcome: "not-started" } }), /invocation|upstream/i);
       assert.throws(() => checkPrimary({ ...primary, process: { ...primary.process, quiescent: false } }), /upstream/i);
       assert.throws(() => checkPrimary({ ...primary, diagnosticEvidence: undefined }), /upstream/i);
+      assert.throws(() => checkPrimary({ ...primary, diagnostic: "upstream-overloaded", diagnosticEvidence: { schemaVersion: 1, kind: "upstream-diagnostic", message: "upstream 523 overloaded" } }), /upstream/i);
+      assert.equal(verifyDirectPacket({ request: f.request, context: receiptContext(f.request, prepared), prepared, index: 0,
+        launch: { ...primary, diagnosticEvidence: undefined }, stdout: Buffer.alloc(0), runtime: prep.runtime,
+        maxBudgetUsd: prep.maxBudgetUsd, proofLevel: "receipt-only", reference: "legacy" }).failure, primary.diagnostic);
       f.expect.fallbackRuntime.model = "unapproved-model";
       await writeFile(f.file("expect.json"), jsonBytes(f.expect));
       assert.match((await fallbackRun(f, "--verify", ...f.flags, ...f.evidenceFlags)).error, /fallback runtime/i);

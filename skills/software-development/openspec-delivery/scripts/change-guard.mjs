@@ -389,9 +389,8 @@ export function candidate(o, requireCheckout = true) {
     requireThat(current.normalizedTasksSha256 === approved.normalizedTasksSha256, "Native outcome task changed after approval");
     const allowed = [...frozen.contract.scope, `${root(o.change)}tasks.md`];
     const outside = changedFiles(o.repo, plan, head).filter((file) => !safePlanningPath(file) || !withinScope(file, allowed));
-    if (outside.length && context.proposeToFinishReady) verifyMechanicalCompanions({ repo: o.repo, parent: context.parent,
+    if (outside.length) verifyMechanicalCompanions({ repo: o.repo, parent: context.parent,
       plan, head, scope: frozen.contract.scope, paths: outside });
-    else requireThat(!outside.length, `Goal Contract scope drift: ${outside[0]}`);
     requireThat(o["expect-plan"] !== undefined, "Goal-First requires an expected contract digest");
     planDigest = goal.digest;
     gates = frozen.contract.gates;

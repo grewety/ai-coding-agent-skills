@@ -104,8 +104,9 @@ export function readLowTouchPolicy(source) {
   need(markers.length === 1 && match, "Ambiguous or invalid low-touch policy marker");
   const value = policyJson(match[1]);
   need(keys(value, ["mode", "phases", "maxReviews", "maxAutoRecoveries", "maxTotalUsd", "maxPackets", "publicZeroCost", "standingTriggers"]), "Invalid low-touch policy");
-  const { mode = "auto-approved", phases = reviewPhases, maxReviews = reviewDefaults.maxReviews,
-    maxAutoRecoveries = reviewDefaults.maxAutoRecoveries, maxTotalUsd = reviewDefaults.maxTotalUsd, maxPackets, publicZeroCost, standingTriggers = [] } = value;
+  const defaults = Object.hasOwn(value, "maxPackets") ? { ...reviewDefaults, maxReviews: 12, maxTotalUsd: 30 } : reviewDefaults;
+  const { mode = "auto-approved", phases = reviewPhases, maxReviews = defaults.maxReviews,
+    maxAutoRecoveries = defaults.maxAutoRecoveries, maxTotalUsd = defaults.maxTotalUsd, maxPackets, publicZeroCost, standingTriggers = [] } = value;
   need(["auto-approved", "explicit"].includes(mode) && Array.isArray(phases) && phases.length > 0 &&
     phases.every((phase) => reviewPhases.includes(phase)) && new Set(phases).size === phases.length &&
     Number.isSafeInteger(maxReviews) && maxReviews > 0 && Number.isSafeInteger(maxAutoRecoveries) && maxAutoRecoveries > 0,

@@ -15,8 +15,8 @@ import { usdMicros } from "./low-touch-policy.mjs";
 
 const upstreamSignals = {
   "upstream-rate-limited": /rate.limit|\b429\b/i,
-  "upstream-overloaded": /overload|\b52[39]\b/i,
-  "upstream-model-unavailable": /^(?:error:\s*)?model [^\r\n]{1,80} (?:unavailable|not found)\s*$/i,
+  "upstream-overloaded": /overload|\b529\b/i,
+  "upstream-model-unavailable": /^(?:error:\s*|upstream\s+)?model [^\r\n]{1,80} (?:unavailable|not found)\s*$/i,
 };
 const authFailure = /\b40[13]\b|unauthenticated|authentication (?:required|failed)/i;
 const directDiagnostic = (proc) => {
@@ -258,12 +258,12 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         if (deadline !== undefined && performance.now() >= deadline) launch.diagnostic = "timeout";
         else if (outcome !== "exit" || code !== 0 || !quiescent) {
           launch.diagnostic = directDiagnostic(proc);
-          if (Object.hasOwn(upstreamSignals, launch.diagnostic)) {
-            const evidence = proc.stderr.toString("utf8").trim();
-            if (evidence.length <= 256 && /^[A-Za-z0-9 .:_-]+$/.test(evidence) && !authFailure.test(evidence)) {
-              const matched = upstreamSignals[launch.diagnostic].exec(evidence)[0];
-              launch.diagnosticEvidence = launch.diagnostic === "upstream-model-unavailable" ? "model unavailable" : matched;
-            } else launch.diagnostic = "client-failed";
+          if (config.fallbackReviewer && Object.hasOwn(upstreamSignals, launch.diagnostic)) {
+            const message = proc.stderr.toString("utf8").trim();
+            const expected = { "upstream-rate-limited": "upstream 429 rate limited", "upstream-overloaded": "upstream 529 overloaded",
+              "upstream-model-unavailable": `upstream model ${config.reviewer.model} unavailable` }[launch.diagnostic];
+            if (message.toLowerCase() === expected.toLowerCase())
+              launch.diagnosticEvidence = { schemaVersion: 1, kind: "upstream-diagnostic", message: expected };
           }
         }
         else {
@@ -314,6 +314,7 @@ export async function runDirectWithFallback(options, context, clock) {
   const first = await runDirectPacket(options);
   if (!first || !options.expect.fallbackRuntime ||
       !["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(first.launch.diagnostic) ||
+      !first.launch.diagnosticEvidence ||
       first.launch.process.quiescent !== true || first.launch.process.outcome !== "exit" ||
       !Number.isSafeInteger(first.launch.process.code) || first.launch.process.code <= 0 || first.launch.process.signal !== null ||
       !equal(first.launch.before, first.launch.after) ||

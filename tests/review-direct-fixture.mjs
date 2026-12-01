@@ -358,8 +358,8 @@ if (client === "agy") {
     if (process.env.HOME !== ${JSON.stringify(file("approved-login"))} || Object.hasOwn(process.env, "GEMINI_API_KEY") ||
         Object.hasOwn(config, "modelProvider")) process.exit(30);
   } else if (process.env.HOME !== path.join(path.dirname(cwd), "home") || !process.env.GEMINI_API_KEY || config.modelProvider !== "gemini") process.exit(30);
-  if ((["fallback-rate", "fallback-auth", "fallback-mixed", "fallback-conflict"].includes(behavior) || behavior === "fallback-second" && prompt.includes("Packet: 2 of")) && model === "claude-opus-5-5-medium") {
-    fs.writeSync(2, ["fallback-rate", "fallback-second"].includes(behavior) ? "429 upstream synthetic\\n" : behavior === "fallback-conflict" ? "429 model unavailable\\n" : behavior === "fallback-mixed" ? "403: model unavailable for this account\\n" : "401 authentication failed\\n");
+  if ((["fallback-rate", "fallback-auth", "fallback-mixed", "fallback-conflict", "fallback-local-rate", "fallback-origin-down", "fallback-model", "fallback-wrong-model"].includes(behavior) || behavior === "fallback-second" && prompt.includes("Packet: 2 of")) && model === "claude-opus-5-5-medium") {
+    fs.writeSync(2, ["fallback-rate", "fallback-second"].includes(behavior) ? "upstream 429 rate limited\\n" : behavior === "fallback-local-rate" ? "Invalid rate limit configuration\\n" : behavior === "fallback-origin-down" ? "upstream 523 overloaded\\n" : behavior === "fallback-model" ? "upstream model claude-opus-5-5-medium unavailable\\n" : behavior === "fallback-wrong-model" ? "upstream model unrelated unavailable\\n" : behavior === "fallback-conflict" ? "429 model unavailable\\n" : behavior === "fallback-mixed" ? "403: model unavailable for this account\\n" : "401 authentication failed\\n");
     process.exit(23);
   }
   const conversation_id = require("node:crypto").randomUUID();
@@ -369,8 +369,8 @@ if (client === "agy") {
   emit({ event: "result", result: { conversation_id, status: "SUCCESS", num_turns: 1, response: frame } });
   process.exit(0);
 }
-if (behavior === "rate-limited") {
-  fs.writeSync(2, "429 upstream refused synthetic-secret-and-body\\n");
+if (behavior === "rate-limited" || behavior === "structured-rate") {
+  fs.writeSync(2, behavior === "structured-rate" ? '{"status":429}\\n' : "429 upstream refused synthetic-secret-and-body\\n");
   process.exit(23);
 }
 if (behavior === "hidden-turns" && files.includes("target/smoke.txt") &&
@@ -454,14 +454,14 @@ if client == 'agy':
     if c['authMode'] == 'native-home':
         if os.environ['HOME'] != c['approvedLogin'] or 'GEMINI_API_KEY' in os.environ or 'modelProvider' in settings: sys.exit(30)
     elif os.environ['HOME'] != os.path.join(os.path.dirname(cwd), 'home') or not os.environ.get('GEMINI_API_KEY') or settings.get('modelProvider') != 'gemini': sys.exit(30)
-    if (behavior in ('fallback-rate', 'fallback-auth', 'fallback-mixed', 'fallback-conflict') or behavior == 'fallback-second' and 'Packet: 2 of' in prompt) and model == 'claude-opus-5-5-medium':
-        sys.stderr.write('429 upstream synthetic\\n' if behavior in ('fallback-rate', 'fallback-second') else '429 model unavailable\\n' if behavior == 'fallback-conflict' else '403: model unavailable for this account\\n' if behavior == 'fallback-mixed' else '401 authentication failed\\n'); sys.exit(23)
+    if (behavior in ('fallback-rate', 'fallback-auth', 'fallback-mixed', 'fallback-conflict', 'fallback-local-rate', 'fallback-origin-down', 'fallback-model', 'fallback-wrong-model') or behavior == 'fallback-second' and 'Packet: 2 of' in prompt) and model == 'claude-opus-5-5-medium':
+        sys.stderr.write('upstream 429 rate limited\\n' if behavior in ('fallback-rate', 'fallback-second') else 'Invalid rate limit configuration\\n' if behavior == 'fallback-local-rate' else 'upstream 523 overloaded\\n' if behavior == 'fallback-origin-down' else 'upstream model claude-opus-5-5-medium unavailable\\n' if behavior == 'fallback-model' else 'upstream model unrelated unavailable\\n' if behavior == 'fallback-wrong-model' else '429 model unavailable\\n' if behavior == 'fallback-conflict' else '403: model unavailable for this account\\n' if behavior == 'fallback-mixed' else '401 authentication failed\\n'); sys.exit(23)
     conversation = str(uuid.uuid4())
     emit(dict(event='init', conversation_id=conversation, init=dict(cwd=cwd, model=model, permission_mode='strict', tools=['run_command'])))
     emit(dict(event='step_update', step_update=dict(conversation_id=conversation, step_type='agent_response', state='DONE', text_delta=frame)))
     emit(dict(event='result', result=dict(conversation_id=conversation, status='SUCCESS', num_turns=1, response=frame)))
     sys.exit(0)
-if behavior == 'rate-limited': sys.stderr.write('429 upstream refused synthetic-secret-and-body\\n'); sys.exit(23)
+if behavior in ('rate-limited', 'structured-rate'): sys.stderr.write('{"status":429}\\n' if behavior == 'structured-rate' else '429 upstream refused synthetic-secret-and-body\\n'); sys.exit(23)
 if behavior == 'hidden-turns' and 'target/smoke.txt' in files and (arg('--max-turns') != '128' or arg('--max-budget-usd') != '0.01'): sys.exit(37)
 if behavior == 'wrong-second-sha' and 'Packet: 2 of' in prompt: frame = frame.replace(c['target'], 'f' * 40, 1)
 if behavior == 'bare': frame = '\\n'.join(line for line in frame.split('\\n') if line not in ('BEGIN_REVIEW_RECEIPT', 'END_REVIEW_RECEIPT'))

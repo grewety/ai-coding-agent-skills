@@ -240,7 +240,7 @@ export function classifyNativeOutputError(error) {
 
 const passProcess = (process) => process.quiescent === true && process.code === 0 && process.signal === null && process.outcome === "exit";
 
-export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference }) {
+export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference, requireUpstreamProof = false }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
   "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence"]);
@@ -270,23 +270,24 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
         (launch.diagnostic === "invalid-native-output" && !proofLevel && typeof launch.diagnosticDetail === "string" &&
           diagnosticDetailPattern.test(launch.diagnosticDetail))) &&
       stdout.length === 0, "Invalid Direct-CLI failure evidence");
-    if (["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(launch.diagnostic)) {
+    if (requireUpstreamProof && ["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(launch.diagnostic)) {
       const evidence = launch.diagnosticEvidence;
-      const patterns = { "upstream-rate-limited": /^(?:rate.limit|429)$/i, "upstream-overloaded": /^(?:overload|52[39])$/i,
-        "upstream-model-unavailable": /^model unavailable$/ };
+      const patterns = { "upstream-rate-limited": /^upstream 429 rate limited$/i, "upstream-overloaded": /^upstream 529 overloaded$/i,
+        "upstream-model-unavailable": new RegExp(`^upstream model ${runtime.model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} unavailable$`, "i") };
       for (const observation of [launch.before, launch.after]) {
         fields(observation, ["head", "statusSha256", "contentSha256"], "failed worktree observation");
         need(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(observation.head) &&
           digest(observation.statusSha256) && digest(observation.contentSha256) &&
           (request.mode !== "candidate" || observation.head === request.snapshot.target), "Unbound failed worktree observation");
       }
-      need(typeof evidence === "string" && evidence.length <= 256 && /^[A-Za-z0-9 .:_-]+$/.test(evidence) &&
-        patterns[launch.diagnostic].test(evidence) && !/\b40[13]\b|unauthenticated|authentication (?:required|failed)/i.test(evidence) &&
+      need(evidence?.schemaVersion === 1 && evidence.kind === "upstream-diagnostic" &&
+        Object.keys(evidence).length === 3 && typeof evidence.message === "string" &&
+        patterns[launch.diagnostic].test(evidence.message) &&
         launch.invocationSha256 === fingerprint && launch.process.quiescent === true && launch.process.outcome === "exit" &&
         Number.isSafeInteger(launch.process.code) && launch.process.code > 0 && launch.process.signal === null &&
         launch.before && launch.after && equal(launch.before, launch.after) && launch.exportBefore === true &&
         launch.exportAfter === true && launch.copyBefore === true && launch.copyAfter === true, "Unproved upstream failure");
-    } else need(launch.diagnosticEvidence === undefined, "Unexpected upstream evidence");
+    }
     return { failure: launch.diagnostic,
       ...(launch.diagnosticReason ? { reason: launch.diagnosticReason } : {}),
       ...(launch.diagnosticDetail ? { detail: launch.diagnosticDetail } : {}) };

@@ -41,6 +41,10 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
   assert.throws(() => reviewAuthority(policy, { phase: "finish", caps: null }), /caps/);
   assert.equal(reviewAuthority(policy, { phase: "finish", caps: { maxReviews: 3, maxTotalUsd: 1.25 } }).limitMicros, 1_250_000);
   assert.equal(reviewAuthority(optIn({ maxReviews: 20, maxTotalUsd: 50 }), { phase: "execution" }).maxReviews, 10);
+  const implicitProspective = optIn({ maxPackets: 10 });
+  assert.equal(implicitProspective.maxReviews, 12);
+  assert.equal(implicitProspective.maxTotalUsd, 30);
+  assert.equal(reviewAuthority(implicitProspective, { phase: "execution" }).limitMicros, 30_000_000);
   const prospective = optIn({ maxReviews: 12, maxTotalUsd: 30, maxPackets: 10 });
   assert.deepEqual(reviewAuthority(prospective, { phase: "execution" }),
     { mode: "auto-approved", maxReviews: 12, maxAutoRecoveries: 3, maxTotalUsd: 30, limitMicros: 30_000_000, maxPackets: 10 });
