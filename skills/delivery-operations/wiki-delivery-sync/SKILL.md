@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.2.6
+version: 1.2.7
 ---
 
 # Maintain a Markdown delivery wiki
@@ -45,11 +45,18 @@ the selected vault, then preview
 inspect the output and run without `--dry-run` only with authority to write that
 vault. `project-add` also requires the project key, repository identity and
 canonical repository root; it inspects that repository without changing it. The default provider host is `github.com`; pass `--repository-host <host>` for another provider. For an existing hostless binding, explicitly re-register with the chosen host after verifying the remote; preview and confirm the private-note update.
-Use `--confirm` only after previewing changes to existing vault files. `upgrade`
-checks runtime ownership and previews differences. If `init` or `upgrade` would
-replace an existing file, the portable runtime stops before writing. Review and
-reconcile the existing files under separate vault write authority. Confirmed
-`project-add` host migration preserves the existing project and train notes. Run
+Use `--confirm` only after previewing changes to existing vault files. `init`
+leaves Git hook configuration pending when the local key is absent. `upgrade`
+checks runtime ownership and previews differences. Existing files require a
+manual merge. When a confirmed `project-add` needs a private binding change, it
+writes a proposal to an ignored, private file and stops. Merge the proposal into
+the latest private note, remove the proposal, and rerun `project-add`. Host
+migration preserves the existing project and train notes and checks the public
+project identity before proposing a change.
+
+Scaffold writes require Python 3 on Linux or macOS.
+On other hosts, preview the operation and reconcile the starter files manually
+under vault write authority. The other wiki CLI commands remain portable. Run
 `node scripts/wiki.mjs <subcommand> --help` from the initialized vault for options.
 
 The [starter vault ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/delivery-wiki-starter.zip)

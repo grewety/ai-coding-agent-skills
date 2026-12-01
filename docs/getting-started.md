@@ -24,7 +24,9 @@ Download the [starter vault](https://grewety.github.io/ai-coding-agent-skills/do
 or use the complete `wiki-delivery-sync` package. Initialize a Git repository in
 the selected vault, set `WIKI_SKILL` to the installed package path and
 `VAULT_ROOT` to that vault, then preview the command below. Running it without
-`--dry-run` writes the selected vault and may configure its local Git hooks.
+`--dry-run` writes the selected vault on Linux or macOS with Python 3. On other hosts,
+use the starter ZIP and reconcile files manually. Inspect local Git settings
+before configuring `core.hooksPath`.
 
 ```sh
 node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --dry-run
@@ -34,7 +36,10 @@ For `project-add`, specify `--project`, `--repository` (`owner/name`) and
 `--repository-root`. The command inspects the target checkout but does not
 write it. The provider host defaults to `github.com`; select another with
 `--repository-host`. To update an existing hostless binding, verify its origin
-and preview and confirm a re-registration with the selected host. Preview `upgrade` before using `--confirm` to replace managed files.
+and preview and confirm a re-registration with the selected host. If the private
+note must change, merge the staged proposal into the latest private note, remove
+the proposal, and rerun `project-add`. Use `upgrade --dry-run` to inspect
+managed file changes before reconciling them manually.
 See the [operations guide](delivery-operations.md) for workflow boundaries.
 
 ## Stage 1: One repository

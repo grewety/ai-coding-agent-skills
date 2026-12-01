@@ -168,11 +168,18 @@ test("normal installer loop documents all generic software-development skills", 
 test("delivery operations docs retain standalone choices, authority and runtime checks", async () => {
   const root = new URL("../", import.meta.url);
   const paths = ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md", "docs/delivery-operations.md"];
+  const marketplace = JSON.parse(await readFile(new URL(".claude-plugin/marketplace.json", root), "utf8"));
+  const bundleVersion = marketplace.plugins.find(({ name }) => name === "delivery-operations").version;
+  const wikiSkill = await readFile(new URL("skills/delivery-operations/wiki-delivery-sync/SKILL.md", root), "utf8");
+  const wikiVersion = wikiSkill.match(/^version: ([\d.]+)$/m)[1];
+  const versionPattern = (version) => version.replaceAll(".", "\\.");
   for (const file of paths) {
     const source = await readFile(new URL(file, root), "utf8");
     if (file !== "docs/openspec-installation.md") {
-      assert.match(source, /1\.2\.7/);
-      assert.match(source, /1\.2\.6/);
+      const bundleEntry = file === "docs/delivery-operations.md" ? "bundle is" :
+        "(?:`delivery-operations`\\s+(?:bundle\\s+)?is|delivery-operations`\\s+bundle is)";
+      assert.match(source, new RegExp(`${bundleEntry}\\s+${versionPattern(bundleVersion)}(?=[,\\s])`), file);
+      assert.match(source, new RegExp(`wiki sync\\s+is\\s+${versionPattern(wikiVersion)}(?=[,\\s]|\\.(?:\\s|$))`), file);
     }
     for (const item of ["delivery-operations", "release-train-supervisor", "wiki-delivery-sync"]) {
       assert.ok(source.includes(item), `${file} must name ${item}`);

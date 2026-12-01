@@ -313,7 +313,7 @@ function extractBriefScope(changeId, data, body, repoContext) {
   }
 
   for (const spec of specSet) {
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(spec)) throw new Error("Invalid capability spec scope");
+    if (!validSpecKey(spec)) throw new Error("Invalid capability spec scope");
     pathSet.add(`openspec/specs/${spec}`);
   }
   const dependencies = extractBriefDependencies(data, body);
@@ -365,10 +365,7 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     const specsDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/specs`);
     if (existsSync(specsDir)) {
       if (!lstatSync(specsDir).isDirectory()) throw new Error("Invalid specs directory");
-      for (const entry of readdirSync(specsDir, { withFileTypes: true })) {
-        if (entry.isSymbolicLink()) throw new Error("Symbolic link in specs directory");
-        if (entry.isDirectory() && !entry.name.startsWith(".")) specs.push(entry.name);
-      }
+      specs.push(...discoverSpecKeys(specsDir));
     }
     specs.sort();
     if (evidence && (evidence.proposalText !== proposalText || JSON.stringify(evidence.specs) !== JSON.stringify(specs))) {
@@ -491,10 +488,31 @@ function normalizeScopePath(raw) {
   return stripped;
 }
 
+function validSpecKey(key) {
+  return key.split("/").every((component) => /^[a-z0-9][a-z0-9-]*$/.test(component));
+}
+
+function discoverSpecKeys(root, prefix = "") {
+  const keys = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) throw new Error("Symbolic link in specs directory");
+    if (entry.isDirectory() && !entry.name.startsWith(".")) {
+      const key = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (!validSpecKey(key)) throw new Error("Invalid capability spec scope");
+      keys.push(...discoverSpecKeys(path.join(root, entry.name), key));
+    }
+    if (entry.name === "spec.md") {
+      if (!entry.isFile() || !prefix) throw new Error("Invalid capability spec file");
+      keys.push(prefix);
+    }
+  }
+  return keys;
+}
+
 function extractSpecNamesFromText(text) {
   const specs = new Set();
   if (!text) return specs;
-  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*)(?:\/spec\.md|\b)/g)) {
+  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md|(?=[`\s),]|$))/g)) {
     specs.add(m[1]);
   }
   return specs;

@@ -120,7 +120,16 @@ export function checkVault(root, options = {}) {
     checkSupersededBy(root, file, text, files, incomingLinks, findings);
   }
 
-  for (const project of projectNames(root)) {
+  let projects = [];
+  try {
+    projects = projectNames(root);
+  } catch (error) {
+    if (error.code !== "WIKI_SYMLINK") throw error;
+    if (!findings.some((item) => item.file === "projects" && item.rule === "unsafe-path")) {
+      findings.push(fail("projects", 1, "unsafe-path", error.message));
+    }
+  }
+  for (const project of projects) {
     checkProject(project, markdown, today, staleDays, findings);
   }
   checkAdapters(markdown, findings);

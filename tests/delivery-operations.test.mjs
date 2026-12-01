@@ -43,9 +43,27 @@ const run = (program, args, options = {}) =>
 const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
 const read = (root, file) => readFile(path.join(root, file), "utf8");
 const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
+const scaffoldUnsupported = !["linux", "darwin"].includes(process.platform);
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 
-test("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
+function stagedBinding(error) {
+  return String(error.stderr ?? error.message).match(/Merge the proposed binding from (_meta\/\.local-tmp-[a-f0-9]{24})/)?.[1];
+}
+
+async function registerProject(vault, apply) {
+  try {
+    return apply();
+  } catch (error) {
+    const proposal = stagedBinding(error);
+    if (!proposal) throw error;
+    const merged = await read(vault, proposal);
+    await write(vault, privateNote, merged);
+    await rm(path.join(vault, proposal));
+    return apply();
+  }
+}
+
+test("starter runtime rejects unsafe inputs and accepts documented bindings", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo);
@@ -57,7 +75,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   const options = { project: "alpha", repository: "team/alpha", repositoryRoot: repo };
   assert.throws(() => addProject(vault, { ...options, confirm: true }), /identity/);
   run("git", ["-C", repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git"]);
-  addProject(vault, { ...options, confirm: true });
+  await registerProject(vault, () => addProject(vault, { ...options, confirm: true }));
   const binding = `---\nprojects:\n  - repository: team/alpha\n    project_key: alpha\n    project_path: projects/alpha\n    repository_root: ${JSON.stringify(repo)}\n---\n\n# Private bindings\n`;
   assert.equal(readBindings(binding)[0].repository_root, repo);
   assert.throws(() => readBindings(binding.replace("    project_path:", "    project_key: duplicate\n    project_path:")), /Duplicate/);
@@ -69,7 +87,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   await mkdir(beta); run("git", ["init", "-q", beta]);
   run("git", ["-C", beta, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial"]);
   run("git", ["-C", beta, "remote", "add", "origin", "https://github.com/team/beta.git"]);
-  addProject(vault, { project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true });
+  await registerProject(vault, () => addProject(vault, { project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true }));
   assert.equal(readBindings(await read(vault, "_meta/local.md")).find((item) => item.project_key === "beta").repository_root, beta);
   assert.ok((await read(vault, "_meta/local.md")).endsWith("\n\n# Private bindings\n\nPrivate notes must survive.\n"));
   const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
@@ -172,7 +190,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.equal(ulidPattern.test(`8${"0".repeat(25)}`), false);
 });
 
-test("provider hosts and unborn checkouts are handled through project-add", async (t) => {
+test("provider hosts and unborn checkouts are handled through project-add", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo);
   run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
@@ -181,8 +199,8 @@ test("provider hosts and unborn checkouts are handled through project-add", asyn
   initVault(vault);
   const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
   const args = [cli, "project-add", "--root", vault, "--project", "alpha", "--repository", "team/alpha", "--repository-root", repo, "--repository-host", "git.example.test", "--confirm"];
-  assert.match(run(process.execPath, args), /checkout has no commits/);
-  assert.match(run(process.execPath, args), /checkout has no commits/);
+  assert.match(await registerProject(vault, () => run(process.execPath, args)), /checkout has no commits/);
+  assert.match(await registerProject(vault, () => run(process.execPath, args)), /checkout has no commits/);
   assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
   assert.equal(verifyBoundRepository(repo, "team/alpha", "github.com"), false);
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), true);
@@ -191,21 +209,32 @@ test("provider hosts and unborn checkouts are handled through project-add", asyn
   await Promise.all(publicFiles.map((file, index) => write(vault, file, customized[index])));
   const local = await read(vault, "_meta/local.md");
   await write(vault, "_meta/local.md", local.replace(",\"repository_host\":\"git.example.test\"", ""));
-  assert.match(run(process.execPath, args), /checkout has no commits/);
+  await write(vault, publicFiles[0], customized[0].replaceAll("team/alpha", "team/contradictory"));
+  assert.throws(() => run(process.execPath, args), /PROJECT.md disagrees/);
+  await write(vault, publicFiles[0], customized[0]);
+  const { addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  let migration;
+  assert.throws(() => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo,
+    repositoryHost: "git.example.test", confirm: true }, {
+    beforeReplacement: () => appendFileSync(path.join(vault, privateNote), "Edited during migration\n"),
+  }), (error) => Boolean(migration = stagedBinding(error)));
+  assert.match(await read(vault, privateNote), /Edited during migration/);
+  assert.doesNotMatch(await read(vault, migration), /Edited during migration/);
+  await rm(path.join(vault, migration));
+  assert.match(await registerProject(vault, () => run(process.execPath, args)), /checkout has no commits/);
   assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
   assert.deepEqual(await Promise.all(publicFiles.map((file) => read(vault, file))), customized);
-  const { addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
   const otherRepo = path.join(root, "other");
   await mkdir(otherRepo);
   run("git", ["init", "-q", otherRepo]);
   run("git", ["-C", otherRepo, "remote", "add", "origin", "https://github.com/team/alpha.git"]);
   const options = { repository: "team/alpha", repositoryRoot: otherRepo, confirm: true };
-  for (const repositoryHost of [null, "", "invalid host"]) {
+  for (const repositoryHost of [null, "", "invalid host", "git.-example.test", "git.example-.test", `${"a".repeat(64)}.test`]) {
     assert.throws(() => addProject(vault, { ...options, project: "invalid", repositoryHost }), /Invalid repository host/);
     const invalid = { ...readBindings(await read(vault, privateNote))[0], repository_host: repositoryHost };
     assert.throws(() => readBindings(`---\nprojects: ${JSON.stringify([invalid])}\n---\n`), /Invalid repository host/);
   }
-  addProject(vault, { ...options, project: "other" });
+  await registerProject(vault, () => addProject(vault, { ...options, project: "other" }));
   assert.throws(() => addProject(vault, { ...options, project: "duplicate", repositoryHost: "github.com" }), /already bound/);
   const { reconcile } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
   const queries = [];
@@ -219,11 +248,12 @@ test("provider hosts and unborn checkouts are handled through project-add", asyn
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), false);
 });
 
-test("spec-only brief scopes remain comparable", async (t) => {
+test("spec-only brief scopes remain comparable", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo); run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
   run("git", ["-C", repo, "remote", "add", "origin", "https://github.com/team/alpha.git"]);
-  const { initVault, addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills)); initVault(vault); addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true});
+  const { initVault, addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills)); initVault(vault);
+  await registerProject(vault, () => addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true}));
   const cli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
   const invoke = (...args) => run(process.execPath, [cli, ...args, "--root", vault]);
   const a = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
@@ -234,7 +264,8 @@ test("spec-only brief scopes remain comparable", async (t) => {
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /spec_overlap/.test(error.stdout));
   await write(vault, second, (await read(vault, second)).replace("scope_specs: shared", "scope_specs: other"));
   assert.match(invoke("overlap-check", "--project", "alpha", a, b), /overlap-check ok/);
-  const pathScope = (await read(vault, second)).replace("scope_paths: none", "scope_paths: openspec/specs/shared/spec.md");
+  await write(vault, first, (await read(vault, first)).replace("scope_specs: shared", "scope_specs: billing/invoices"));
+  const pathScope = (await read(vault, second)).replace("scope_paths: none", "scope_paths: openspec/specs/billing/invoices/spec.md");
   await write(vault, second, pathScope);
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /path_overlap/.test(error.stdout));
   const projectFile = "projects/alpha/PROJECT.md";
@@ -244,12 +275,12 @@ test("spec-only brief scopes remain comparable", async (t) => {
   await write(vault, projectFile, project.replace(/^(repo|repository):.*\n/gm, ""));
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /disagrees with private binding/);
   await write(vault, projectFile, project);
-  await write(vault, second, pathScope.replace("scope_paths: openspec/specs/shared/spec.md", "scope_paths: none"));
+  await write(vault, second, pathScope.replace("scope_paths: openspec/specs/billing/invoices/spec.md", "scope_paths: none"));
   await write(vault, second, (await read(vault, second)).replace("scope_paths: none", "scope_paths: none, docs"));
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
 });
 
-test("project registration rejects concurrent changes and releases its lock", async (t) => {
+test("project registration rejects concurrent changes and releases its lock", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   await mkdir(vault); await mkdir(repo);
   run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
@@ -263,7 +294,15 @@ test("project registration rejects concurrent changes and releases its lock", as
   assert.throws(() => addProject(vault, opts, { beforeLock: () => { const dir = path.join(vault, "projects/race"); mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, "PROJECT.md"), "concurrent public edit\n"); } }), /changed after/);
   assert.equal(await read(vault, "projects/race/PROJECT.md"), "concurrent public edit\n");
   await rm(path.join(vault, "projects/race/PROJECT.md"));
-  addProject(vault, opts);
+  let staged;
+  assert.throws(() => addProject(vault, opts, {
+    beforeReplacement: () => appendFileSync(path.join(vault, privateNote), "Edited at replacement boundary\n"),
+  }), (error) => Boolean(staged = stagedBinding(error)));
+  assert.match(await read(vault, privateNote), /Edited at replacement boundary/);
+  assert.doesNotMatch(await read(vault, staged), /Edited at replacement boundary/);
+  assert.equal(await exists(path.join(vault, "projects/race/PROJECT.md")), false);
+  await rm(path.join(vault, staged));
+  await registerProject(vault, () => addProject(vault, opts));
   assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
 });
 
@@ -302,7 +341,7 @@ test("starter initialization previews without writes and preserves conflicting f
   assert.equal(await readFile(path.join(root, "README.md"), "utf8"), "User content\n");
 });
 
-test("starter vault initializes and registers two isolated repositories", async (t) => {
+test("starter vault initializes and registers two isolated repositories", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault");
   await mkdir(vault);
@@ -317,7 +356,7 @@ test("starter vault initializes and registers two isolated repositories", async 
     const options = { project, repository: `team/${project}`, repositoryRoot: repo };
     const preview = addProject(vault, { ...options, dryRun: true });
     assert.ok(preview.changes.length);
-    addProject(vault, { ...options, confirm: true });
+    await registerProject(vault, () => addProject(vault, { ...options, confirm: true }));
     assert.deepEqual(addProject(vault, options).changes, []);
   }
   assert.deepEqual(readBindings(await read(vault, "_meta/local.md")).map((entry) => entry.project_key), ["alpha", "beta"]);
@@ -358,7 +397,7 @@ test("Windows rename retries are bounded and non-transient errors fail immediate
   assert.equal(attempts, 1);
 });
 
-test("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
+test("runtime upgrade preserves local data and rejects unowned changes", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t);
   run("git", ["init", "-q", root]);
   const { initVault, upgradeVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
@@ -390,7 +429,7 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
 });
 
-test("initializer rechecks collisions and uses exclusive creation", async (t) => {
+test("initializer rechecks collisions and uses exclusive creation", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t);
   run("git", ["init", "-q", root]);
   const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
@@ -408,7 +447,27 @@ test("initializer rechecks collisions and uses exclusive creation", async (t) =>
   assert.equal(await readFile(readme, "utf8"), "Edited at creation\n");
 });
 
-test("reconciliation and overlap inspect linked worktrees with an unborn primary", async (t) => {
+test("initializer previews on hosts without safe scaffold creation", { skip: !scaffoldUnsupported }, async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  assert.ok(initVault(root, { dryRun: true }).changes.length);
+  assert.throws(() => initVault(root), /Safe scaffold creation is unavailable/);
+  assert.equal(await exists(path.join(root, "README.md")), false);
+});
+
+test("initializer leaves Git configuration pending", { skip: scaffoldUnsupported }, async (t) => {
+  const root = await scratch(t);
+  run("git", ["init", "-q", root]);
+  const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  const result = initVault(root, {}, {
+    beforeLock: () => run("git", ["-C", root, "config", "--local", "core.hooksPath", "custom-hooks"]),
+  });
+  assert.match(result.gitConfig, /pending/);
+  assert.equal(run("git", ["-C", root, "config", "--local", "core.hooksPath"]), "custom-hooks");
+});
+
+test("reconciliation and overlap inspect linked worktrees with an unborn primary", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault");
   const repo = path.join(root, "repo");
@@ -423,7 +482,7 @@ test("reconciliation and overlap inspect linked worktrees with an unborn primary
   const { initVault, addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
   const { overlapCheck, reconcile } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
   initVault(vault);
-  addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true });
+  await registerProject(vault, () => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true }));
   const other = "other-01arz3ndektsv4rrffq69g5faw";
   const ids = [change, other];
   for (const id of ids) {
@@ -435,6 +494,10 @@ test("reconciliation and overlap inspect linked worktrees with an unborn primary
   const status = reconcile(vault);
   assert.ok(status.messages.some((line) => line.includes("checkout has no commits")));
   assert.ok(status.messages.some((line) => line.includes(change) && line.includes("worktree_head")));
+  assert.ok(status.messages.some((line) => line.includes(other) && line.includes("missing_worktree")));
+  run("git", ["-C", checkout, "symbolic-ref", "HEAD", `refs/heads/orphan/${change}`]);
+  const unborn = reconcile(vault);
+  assert.ok(unborn.messages.some((line) => line.includes("unborn_head") && line.includes(change)));
   const plan = `openspec/changes/${change}`;
   for (const directory of [repo, checkout]) await mkdir(path.join(directory, plan), { recursive: true });
   const opts = { project: "alpha", changeIds: ids };
@@ -444,6 +507,20 @@ test("reconciliation and overlap inspect linked worktrees with an unborn primary
   assert.throws(() => overlapCheck(vault, opts), /Conflicting proposal evidence/);
   await write(repo, `${plan}/proposal.md`, "# Linked proposal\n");
   assert.deepEqual(overlapCheck(vault, opts).conflicts, []);
+  for (const directory of [repo, checkout]) {
+    const delta = `${plan}/specs/billing/invoices`;
+    await mkdir(path.join(directory, delta), { recursive: true });
+    await write(directory, `${delta}/spec.md`, "# Invoice delta\n");
+  }
+  const otherPlan = `openspec/changes/${other}`;
+  const otherDelta = `${otherPlan}/specs/billing/refunds`;
+  await mkdir(path.join(repo, otherDelta), { recursive: true });
+  await write(repo, `${otherPlan}/proposal.md`, "# Refund proposal\n");
+  await write(repo, `${otherDelta}/spec.md`, "# Refund delta\n");
+  const distinct = overlapCheck(vault, opts);
+  assert.deepEqual(distinct.conflicts, []);
+  assert.deepEqual(distinct.briefs.map((item) => item.specs), [["billing/invoices"], ["billing/refunds"]]);
+
 });
 
 test("vault checker reports unsafe entries and continues independent findings", async (t) => {
@@ -463,13 +540,19 @@ test("vault checker reports unsafe entries and continues independent findings", 
   const findings = checkVault(root);
   assert.ok(findings.some((finding) => finding.file === "linked.md" && finding.rule === "unsafe-path"));
   assert.ok(findings.some((finding) => finding.file === "README.md" && finding.rule === "markdown-link"));
+  await symlink("README.md", path.join(root, "projects"));
+  run("git", ["-C", root, "add", "--", "projects"]);
+  const projectFindings = checkVault(root);
+  assert.equal(projectFindings.filter((finding) => finding.file === "projects" && finding.rule === "unsafe-path").length, 1);
+  assert.ok(projectFindings.some((finding) => finding.file === "README.md" && finding.rule === "markdown-link"));
+  await rm(path.join(root, "projects"));
   if (process.platform !== "win32") {
     await mkdir(path.join(root, "projects", "invalid\\key"), { recursive: true });
     assert.throws(() => projectNames(root), /Invalid project directory name/);
   }
 });
 
-test("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
+test("split overlap helpers retain conflict detection through the public CLI module", { skip: scaffoldUnsupported }, async (t) => {
   const root = await scratch(t);
   run("git", ["init", "-q", root]);
   const { initVault } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
