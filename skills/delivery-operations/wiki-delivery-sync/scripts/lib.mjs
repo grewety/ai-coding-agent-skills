@@ -114,6 +114,12 @@ export function atomicWrite(file, content, options) {
   renameWithRetry(tmp, file, options);
 }
 
+export function projectRepository(data, project) {
+  const repo = data.repo ?? data.repository ?? null;
+  if ((data.repo && data.repository && data.repo !== data.repository) || (data.project_key && data.project_key !== project)) throw new Error("Contradictory project identity");
+  return repo;
+}
+
 export function safeVaultPath(root, relative) {
   const canonicalRoot = path.resolve(root);
   if (realpathSync(canonicalRoot) !== canonicalRoot || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");

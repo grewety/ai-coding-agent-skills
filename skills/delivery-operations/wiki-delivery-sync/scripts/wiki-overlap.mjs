@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { git, lanes, parseFrontmatter, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
+import { git, lanes, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
 import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
 import { discoverWorktrees, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
@@ -225,21 +225,22 @@ export function renderOverlapCheck(result) {
 function loadProjectRepoContext(root, project) {
   const projFile = projectFile(root, project, "PROJECT.md");
   const projData = existsSync(projFile) ? parseFrontmatter(readText(projFile)).data : {};
+  const repository = projectRepository(projData, project);
   let repoRoot = null;
-  if (projData.repo) {
+  if (repository) {
     const localFile = safeVaultPath(root, "_meta/local.md");
     if (existsSync(localFile)) {
       privateSafe(root);
-      const binding = readBindings(readText(localFile)).find((entry) => entry.project_key === project && entry.repository === projData.repo);
-      if (binding && verifyBoundRepository(binding.repository_root, projData.repo)) repoRoot = binding.repository_root;
+      const binding = readBindings(readText(localFile)).find((entry) => entry.project_key === project && entry.repository === repository);
+      if (binding && verifyBoundRepository(binding.repository_root, repository)) repoRoot = binding.repository_root;
     }
   } else if (project === "wiki") {
     repoRoot = root;
   }
 
-  if (projData.repo && !repoRoot) throw new Error("Repository identity could not be verified for overlap-check");
+  if (repository && !repoRoot) throw new Error("Repository identity could not be verified for overlap-check");
   if (!repoRoot || !existsSync(repoRoot) || git(repoRoot, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
-    return { project, hasExternalRepo: Boolean(projData.repo), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
+    return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
 
   const ls = git(repoRoot, ["ls-files", "-z"], { allowFailure: true });
@@ -261,7 +262,7 @@ function loadProjectRepoContext(root, project) {
 
   return {
     project,
-    hasExternalRepo: Boolean(projData.repo),
+    hasExternalRepo: Boolean(repository),
     repoRoot,
     repoFiles,
     filesByBasename,
@@ -289,9 +290,9 @@ function extractBriefScope(changeId, data, body, repoContext) {
   const readonlyScope = /^none$/i.test(String(data.scope_paths ?? "").trim()) && pathSet.size === 0 && specSet.size === 0;
   if (data.scope_paths && !readonlyScope) {
     for (const raw of String(data.scope_paths).split(",")) {
-      if (/^none$/i.test(raw.trim())) continue;
       const norm = normalizeScopePath(raw);
-      if (norm) pathSet.add(norm);
+      if (!norm || /^none$/i.test(raw.trim())) throw new Error("Invalid explicit brief scope path");
+      pathSet.add(norm);
     }
   } else if (!data.scope_paths && openspec.paths.length === 0) {
     const scopeSection = extractMarkdownSection(body, "Scope");
@@ -322,9 +323,13 @@ function readOpenSpecChangeScope(changeId, repoContext) {
   if (!repoContext.repoRoot) return { paths: [], specs: [] };
   const rootsToCheck = [];
   for (const wt of repoContext.worktrees) {
-    if (worktreeMatchesBrief(wt, changeId) && existsSync(wt.path)) {
-      rootsToCheck.push(wt.path);
-    }
+    if (!worktreeMatchesBrief(wt, changeId)) continue;
+    if (wt.prunable || !existsSync(wt.path) || realpathSync(wt.path) !== path.resolve(wt.path)) throw new Error("Stale worktree registration");
+    const top = git(wt.path, ["rev-parse", "--show-toplevel"], { allowFailure: true });
+    const common = git(wt.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFailure: true });
+    const expected = git(repoContext.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFailure: true });
+    if (top.status !== 0 || common.status !== 0 || expected.status !== 0 || path.resolve(top.stdout.trim()) !== path.resolve(wt.path) || realpathSync(common.stdout.trim()) !== realpathSync(expected.stdout.trim())) throw new Error("Stale worktree identity");
+    rootsToCheck.push(wt.path);
   }
   rootsToCheck.push(repoContext.repoRoot);
 

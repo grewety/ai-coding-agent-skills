@@ -15,6 +15,7 @@ import {
   monthUtc,
   moveFile,
   parseFrontmatter,
+  projectRepository,
   projectPlaybook,
   projectNames,
   readText,
@@ -618,7 +619,7 @@ export function doctor(root, options = {}) {
   const localFile = safeVaultPath(root, "_meta/local.md");
   const repoProjects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
-    return existsSync(file) && parseFrontmatter(readText(file)).data.repo;
+    return existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
   });
   if (!existsSync(localFile)) {
     checks.push({ name: "local", status: "warn", message: "_meta/local.md not present (machine-local bindings optional)" });
@@ -630,7 +631,7 @@ export function doctor(root, options = {}) {
       checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });
     }
     for (const project of repoProjects) {
-      const repo = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data.repo;
+      const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
       const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
       if (!repoRoot || !verifyBoundRepository(repoRoot, repo)) {
         checks.push({
@@ -732,7 +733,7 @@ export function reconcile(root, options = {}) {
   privateSafe(root);
   const local = readText(localFile);
   readBindings(local);
-  const projects = projectNames(root).filter((name) => parseFrontmatter(readText(projectFile(root, name, "PROJECT.md"))).data.repo);
+  const projects = projectNames(root).filter((name) => projectRepository(parseFrontmatter(readText(projectFile(root, name, "PROJECT.md"))).data, name));
   if (projects.length === 0) return { drift: false, messages: ["reconcile skipped: no project with repo frontmatter"] };
 
   const messages = [];
@@ -750,7 +751,7 @@ export function reconcile(root, options = {}) {
 
 function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   const totalProjects = allRepoProjects.length;
-  const repo = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data.repo;
+  const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
   const repoRoot = findLocalBinding(local, "Target Repository", project, totalProjects === 1 ? "$REPO_ROOT" : null, repo);
   const explicitWorktrees = findLocalWorktreeBindings(local, project, totalProjects === 1, allRepoProjects);
   const active = readLaneBriefs(root, project, "now");

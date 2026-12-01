@@ -112,16 +112,18 @@ function execute(root, files, options = {}) {
   if (changes.some((item) => item.action === "replace") && !options.confirm) throw new Error("Confirm changes to existing vault files after preview");
   const lock = safeTarget(root, ".wiki-scaffold.lock");
   const fd = openSync(lock, "wx", 0o600);
-  let completed = false;
+  let completed = false, started = false;
   try {
+    if (options.expectedChanges && JSON.stringify(changes) !== JSON.stringify(options.expectedChanges)) throw new Error("Vault changed after preview");
     if (options.expectedLocalSha256 && (!nodeInfo(safeTarget(root, "_meta/local.md"))?.isFile() || hash(readFileSync(safeTarget(root, "_meta/local.md"))) !== options.expectedLocalSha256)) throw new Error("Private bindings changed after read");
     if (JSON.stringify(inspect(root, files)) !== JSON.stringify(changes)) throw new Error("Vault changed after preview");
     for (const item of changes) {
       if (item.path === "_meta/local.md") privateSafe(root);
+      started = true;
       writeOne(root, item.path, files[item.path], item.action === "replace", item.beforeSha256);
     }
     completed = true;
-  } finally { closeSync(fd); if (completed) unlinkSync(lock); }
+  } finally { closeSync(fd); if (completed || !started) unlinkSync(lock); }
   return { dryRun: false, changes };
 }
 
@@ -227,7 +229,7 @@ export function verifyBoundRepository(root, repository) {
   return top.status === 0 && path.resolve(top.stdout.trim()) === root && remote.status === 0 && remoteIdentity(remote.stdout) === repository;
 }
 
-export function addProject(root, { project, repository, repositoryRoot, ...options }) {
+export function addProject(root, { project, repository, repositoryRoot, ...options }, hooks = {}) {
   verifyRoot(root);
   validateProject(project, repository, repositoryRoot);
   if (!verifyBoundRepository(repositoryRoot, repository)) throw new Error("Repository identity could not be verified");
@@ -249,8 +251,9 @@ export function addProject(root, { project, repository, repositoryRoot, ...optio
     "_meta/local.md": existing ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
   };
   for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
-  const collisions = inspect(root, files).filter((entry) => entry.action === "replace" && entry.path !== "_meta/local.md");
-  if (collisions.length) throw new Error("Existing project files require reconciliation");
-  const result = execute(root, files, { ...options, expectedLocalSha256: hash(Buffer.from(localContents)) });
+  const expectedChanges = inspect(root, files);
+  if (expectedChanges.some((entry) => entry.action === "replace" && entry.path !== "_meta/local.md")) throw new Error("Existing project files require reconciliation");
+  hooks.beforeLock?.();
+  const result = execute(root, files, { ...options, expectedChanges, expectedLocalSha256: hash(Buffer.from(localContents)) });
   return { ...result, targetRepository: "preview only; no repository files changed" };
 }

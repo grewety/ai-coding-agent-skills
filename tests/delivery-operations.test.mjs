@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
@@ -84,6 +85,34 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.deepEqual(reconcile(vault).messages.filter((line) => line.startsWith("alpha ")), before);
 
   const first = `projects/alpha/briefs/now/${id}.md`, second = `projects/alpha/briefs/now/${other}.md`;
+  const projectFile = "projects/alpha/PROJECT.md", originalProject = await read(vault, projectFile);
+  const template = (await wiki("templates/project-index.md")).replaceAll("example-org/sample-widget", "team/alpha").replaceAll("sample-widget", "alpha");
+  await write(vault, projectFile, template);
+  const { doctor } = await import(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+  assert.equal(doctor(vault).checks.find((check) => check.name === "local:alpha:repo").status, "ok");
+  assert.ok(reconcile(vault).messages.some((line) => line.startsWith("alpha reciprocal")));
+  await write(vault, first, (await read(vault, first)).replace("lane: now", "scope_paths: docs, src/shared name.mjs\nlane: now"));
+  await write(vault, second, (await read(vault, second)).replace("lane: now", "scope_paths: src/other\nlane: now"));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Invalid explicit brief scope/);
+  await write(vault, first, (await read(vault, first)).replace("scope_paths: docs, src/shared name.mjs\n", ""));
+  await write(vault, second, (await read(vault, second)).replace("scope_paths: src/other\n", ""));
+  const templateProposal = path.join(repo, "openspec/changes", id);
+  const templateOther = path.join(repo, "openspec/changes", other);
+  await mkdir(templateProposal, { recursive: true }); await mkdir(templateOther, { recursive: true });
+  await writeFile(path.join(templateProposal, "proposal.md"), `\`\`\`openspec-goal-contract\n{"scope":["shared/file.mjs"]}\n\`\`\`\n`);
+  await writeFile(path.join(templateOther, "proposal.md"), `\`\`\`openspec-goal-contract\n{"scope":["shared/file.mjs"]}\n\`\`\`\n`);
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), (error) => /path_overlap/.test(error.stdout));
+  await rm(path.join(templateProposal, "proposal.md")); await rm(path.join(templateOther, "proposal.md"));
+  const stale = path.join(root, "stale-worktree");
+  run("git", ["-C", repo, "worktree", "add", "-q", "-b", `change/${id}`, stale]);
+  await rename(stale, `${stale}-moved`); await mkdir(stale);
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Stale worktree/);
+  await rename(stale, `${stale}-replacement`); await rename(`${stale}-moved`, stale);
+  run("git", ["-C", repo, "worktree", "remove", stale]);
+  await write(vault, projectFile, template.replace("project_key: alpha", "project_key: other"));
+  assert.throws(() => doctor(vault), /Contradictory project identity/);
+  await write(vault, projectFile, originalProject);
+
   await write(vault, first, (await read(vault, first)).replace("lane: now", "scope_paths: src/.., docs\nlane: now"));
   await write(vault, second, (await read(vault, second)).replace("lane: now", "scope_paths: src/secrets\nlane: now"));
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), /Unsafe scope path/);
@@ -143,19 +172,22 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.equal(ulidPattern.test(`8${"0".repeat(25)}`), false);
 });
 
-test("project registration rejects a stale private note before creating project files", async (t) => {
-  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo"), bin = path.join(root, "bin");
-  await mkdir(vault); await mkdir(repo); await mkdir(bin);
+test("project registration rejects concurrent changes and releases its lock", async (t) => {
+  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
+  await mkdir(vault); await mkdir(repo);
   run("git", ["init", "-q", vault]); run("git", ["init", "-q", repo]);
   run("git", ["-C", repo, "remote", "add", "origin", "https://github.com/team/race.git"]);
-  const moduleUrl = new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills).href;
-  const { initVault } = await import(moduleUrl); initVault(vault);
-  const wrapper = path.join(bin, "git"), marker = path.join(root, "marker");
-  await writeFile(wrapper, `#!/bin/sh\nif [ "$1" = "-C" ] && [ "$2" = "$RACE_VAULT" ] && [ "$3" = "rev-parse" ] && [ "$4" = "--show-toplevel" ]; then\n  if [ -f "$RACE_MARKER" ]; then printf '\\nconcurrent edit\\n' >> "$RACE_VAULT/_meta/local.md"; else : > "$RACE_MARKER"; fi\nfi\nexec /usr/bin/git "$@"\n`, { mode: 0o755 });
-  const code = `import { addProject } from ${JSON.stringify(moduleUrl)}; addProject(${JSON.stringify(vault)}, { project: "race", repository: "team/race", repositoryRoot: ${JSON.stringify(repo)}, confirm: true });`;
-  assert.throws(() => run(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RACE_VAULT: vault, RACE_MARKER: marker } }), /Private bindings changed after read/);
+  const { initVault, addProject } = await import(new URL("wiki-delivery-sync/scripts/scaffold.mjs", skills));
+  initVault(vault);
+  const opts = { project: "race", repository: "team/race", repositoryRoot: repo, confirm: true };
+  assert.throws(() => addProject(vault, opts, { beforeLock: () => appendFileSync(path.join(vault, "_meta/local.md"), "concurrent edit\n") }), /changed after/);
   assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
   assert.equal(await readFile(path.join(vault, "projects/race/PROJECT.md")).then(() => true, () => false), false);
+  assert.throws(() => addProject(vault, opts, { beforeLock: () => { const dir = path.join(vault, "projects/race"); mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, "PROJECT.md"), "concurrent public edit\n"); } }), /changed after/);
+  assert.equal(await read(vault, "projects/race/PROJECT.md"), "concurrent public edit\n");
+  await rm(path.join(vault, "projects/race/PROJECT.md"));
+  addProject(vault, opts);
+  assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
 });
 
 test("portable wiki frontmatter rejects duplicate identity keys", async () => {
