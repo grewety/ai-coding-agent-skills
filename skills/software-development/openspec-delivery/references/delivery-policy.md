@@ -119,7 +119,7 @@ file or permission flags. Never infer them from the working-tree contract.
 These helpers check structure and consistency of supplied observations; they do
 not authenticate approvals, parse natural-language contracts, inspect remote
 state, run reviews or enforce process permissions. A true boolean without retained
-readback is not evidence. The orchestrator owns the complete input inventory and
+readback is not evidence. The Driver owns the complete input inventory and
 semantic policy/path interpretation; the independent reviewer verifies both.
 
 ### Named historical-successor exception
@@ -199,12 +199,12 @@ For a selected terminal route, require orchestration's `readHandoff` and
 `references/worker-handoff.md` before using worker output as evidence. Completion
 with findings is valid execution, not acceptance. Missing/invalid handoff leaves
 the group incomplete. Recheck actual output paths/hashes, approved-plan/digest,
-gates and independent review; only the orchestrator updates tasks.
+gates and independent review; only the Driver updates tasks.
 
-Use orchestration's canonical `correctionDecision` and review-record continuity
-for routine in-scope failures/findings. Dispatch source/test/documentation repairs
-to the qualified implementer; planning amendments belong to the authorized
-orchestrator. Do not prompt merely to approve an already-granted repair, waive a
+Use review-record continuity for routine in-scope failures/findings. The Driver
+performs authorized direct repairs; a selected sub-worker follows orchestration's
+canonical `correctionDecision` and qualified handoff. Preserve earlier frozen
+role bindings. Do not prompt merely to approve an already-granted repair, waive a
 failed gate or advance a later group. Changed Task-Guided planning identity or
 changed Goal Contract inputs pause execution for fresh identity, any selected
 planning review and renewed approval in the applicable mode. Missing

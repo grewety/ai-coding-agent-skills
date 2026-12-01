@@ -490,6 +490,15 @@ test("standing authority matches exact repository event, target, cost, configura
   }
   assert.equal(standingTriggerDecision({ ...request, now: now + 61000 }).reason, "TRIGGER_INVENTORY_UNVERIFIED");
   assert.equal(standingTriggerDecision({ ...request, observed: { ...request.observed, complete: false } }).action, "stop");
+  const visibility = { verified: true, repository, private: false, reference: "repository-api", observedAt: new Date(now).toISOString() };
+  const publicRequest = { ...request, policy: { standingTriggers: [], publicZeroCost: true }, observed: { ...request.observed, visibility } };
+  assert.deepEqual(standingTriggerDecision(publicRequest).standing, [live.id]);
+  for (const changed of [{ private: true }, { verified: false }, { repository: "other/repo" }, { observedAt: new Date(now - 61000).toISOString() }]) {
+    assert.equal(standingTriggerDecision({ ...publicRequest, observed: { ...publicRequest.observed, visibility: { ...visibility, ...changed } } }).action, "queue");
+  }
+  for (const changed of [{ costUsd: null }, { costUsd: 1 }, { exposure: "new-private-data" }, { kind: "deploy-preview" }]) {
+    assert.notEqual(standingTriggerDecision({ ...publicRequest, observed: { ...publicRequest.observed, triggers: [{ ...live, verified: true, ...changed }] } }).action, "proceed");
+  }
 });
 
 function harnessBinding(root) {

@@ -124,7 +124,7 @@ test("the autonomous category contract owns the OpenSpec orchestration boundary"
   const contract = await read("autonomous-ai-agents/AGENTS.md");
   assert.match(contract, /references\/terminal-adapters\.md#openspec/);
   assert.match(contract, /openspec-delivery/);
-  assert.match(contract, /sole\s+Git\/`tasks\.md`/);
+  assert.match(contract, /Driver is the sole Git and `tasks\.md` writer/);
   assert.match(contract, /`code-tab-phase-roles`/);
   assert.match(contract, /Herdr/);
   assert.doesNotMatch(contract, /phased-plan-closeout/);

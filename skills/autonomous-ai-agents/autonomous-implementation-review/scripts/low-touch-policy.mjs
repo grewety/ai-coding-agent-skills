@@ -103,32 +103,40 @@ export function readLowTouchPolicy(source) {
   const match = /^<!-- openspec-low-touch: (\{.*\}) -->$/.exec(markers[0]);
   need(markers.length === 1 && match, "Ambiguous or invalid low-touch policy marker");
   const value = policyJson(match[1]);
-  need(keys(value, ["mode", "phases", "maxReviews", "maxAutoRecoveries", "maxTotalUsd", "standingTriggers"]), "Invalid low-touch policy");
+  need(keys(value, ["mode", "phases", "maxReviews", "maxAutoRecoveries", "maxTotalUsd", "maxPackets", "publicZeroCost", "standingTriggers"]), "Invalid low-touch policy");
   const { mode = "auto-approved", phases = reviewPhases, maxReviews = reviewDefaults.maxReviews,
-    maxAutoRecoveries = reviewDefaults.maxAutoRecoveries, maxTotalUsd = reviewDefaults.maxTotalUsd, standingTriggers = [] } = value;
+    maxAutoRecoveries = reviewDefaults.maxAutoRecoveries, maxTotalUsd = reviewDefaults.maxTotalUsd, maxPackets, publicZeroCost, standingTriggers = [] } = value;
   need(["auto-approved", "explicit"].includes(mode) && Array.isArray(phases) && phases.length > 0 &&
     phases.every((phase) => reviewPhases.includes(phase)) && new Set(phases).size === phases.length &&
     Number.isSafeInteger(maxReviews) && maxReviews > 0 && Number.isSafeInteger(maxAutoRecoveries) && maxAutoRecoveries > 0,
   "Invalid integrated review mode, phases or count ceiling");
   usdMicros(maxTotalUsd);
+  need(maxPackets === undefined || Number.isSafeInteger(maxPackets) && maxPackets > 0 && maxPackets <= 10,
+    "Invalid integrated packet ceiling");
+  need(publicZeroCost === undefined || typeof publicZeroCost === "boolean", "Invalid public trigger policy");
   need(Array.isArray(standingTriggers) && standingTriggers.length <= 64 && standingTriggers.every(zeroTrigger) &&
     new Set(standingTriggers.map(({ id, repository, event, target }) => JSON.stringify([id, repository, event, target]))).size === standingTriggers.length,
   "Invalid or duplicate standing trigger");
-  return { mode, phases, maxReviews, maxAutoRecoveries, maxTotalUsd, standingTriggers };
+  return { mode, phases, maxReviews, maxAutoRecoveries, maxTotalUsd, standingTriggers,
+    ...(maxPackets === undefined ? {} : { maxPackets }), ...(publicZeroCost === undefined ? {} : { publicZeroCost }) };
 }
 
 export function reviewAuthority(policy, { mode, phase, caps = {} }) {
   need(mode === undefined || mode === "explicit", "Only an explicit per-run override is supported");
   need(!policy || policy.phases.includes(phase), "Review phase is outside the integrated phase allowlist");
-  if (!policy || policy.mode === "explicit" || mode === "explicit") return { mode: "explicit" };
-  need(keys(caps, ["maxReviews", "maxAutoRecoveries", "maxTotalUsd"]), "Automatic review caps are unverified");
-  const { maxReviews = Math.min(reviewDefaults.maxReviews, policy.maxReviews),
+  if (!policy || policy.mode === "explicit" || mode === "explicit") return { mode: "explicit",
+    ...(policy?.maxPackets === undefined ? {} : { maxPackets: policy.maxPackets }) };
+  need(keys(caps, ["maxReviews", "maxAutoRecoveries", "maxTotalUsd", ...(policy.maxPackets === undefined ? [] : ["maxPackets"])]), "Automatic review caps are unverified");
+  const defaults = policy.maxPackets === undefined ? reviewDefaults : { ...reviewDefaults, maxReviews: 12, maxTotalUsd: 30 };
+  const { maxReviews = Math.min(defaults.maxReviews, policy.maxReviews),
     maxAutoRecoveries = policy.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries,
-    maxTotalUsd = Math.min(reviewDefaults.maxTotalUsd, policy.maxTotalUsd) } = caps;
+    maxTotalUsd = Math.min(defaults.maxTotalUsd, policy.maxTotalUsd), maxPackets = policy.maxPackets } = caps;
   const limitMicros = usdMicros(maxTotalUsd);
   need(Number.isSafeInteger(maxReviews) && maxReviews > 0 && maxReviews <= policy.maxReviews &&
     Number.isSafeInteger(maxAutoRecoveries) && maxAutoRecoveries > 0 &&
     maxAutoRecoveries <= (policy.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries) &&
-    limitMicros <= usdMicros(policy.maxTotalUsd), "Automatic review caps exceed the integrated ceilings");
-  return { mode: "auto-approved", maxReviews, maxAutoRecoveries, maxTotalUsd, limitMicros };
+    limitMicros <= usdMicros(policy.maxTotalUsd) && (maxPackets === undefined ||
+      Number.isSafeInteger(maxPackets) && maxPackets > 0 && maxPackets <= policy.maxPackets), "Automatic review caps exceed the integrated ceilings");
+  return { mode: "auto-approved", maxReviews, maxAutoRecoveries, maxTotalUsd, limitMicros,
+    ...(maxPackets === undefined ? {} : { maxPackets }) };
 }

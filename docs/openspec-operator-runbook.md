@@ -6,15 +6,15 @@ Match qualification to the current runtime bytes before admitting a pilot.
 
 The [workflow](openspec-workflow.md) defines repository authority. Read the
 integrated parent of the selected plan to determine the applicable policy.
-The root `openspec-proposal: propose-to-freeze` marker applies prospectively
+The root `openspec-proposal: propose-to-finish-ready` marker applies prospectively
 after integration. Retained plans keep their existing mode, policy and
 approval. Installation does not select the workflow in another repository. Use the
 [visual tutorial](openspec-operator-tutorial.md) for exact replies and the
 [review configuration](openspec-review-configuration.md) for integrated policy,
 review budgets, host pins and harness bindings.
 
-An integrated parent may instead opt into `propose-to-finish-ready`. Its
-authorized proposal `prepare` call seals the brief in private records before
+An adopting integrated parent's `propose-to-finish-ready` policy requires the
+authorized proposal `prepare` call to seal the brief in private records before
 planning. Carry that seal through strict validation, independent charter review
 and the plan-only commit. The `brief-continue` command verifies the frozen
 inputs, exact outcome, scope, invariants, non-goals and retained budget
@@ -38,7 +38,7 @@ delegated authority requires a separately matching runtime assignment.
    performs read-only checks. Resolve a missing or drifting prerequisite or
    reviewer through its qualified route before execution.
 2. For a new change enter `/openspec-propose <slug>` or `/goal draft` with
-   the goal or a readable note. The orchestrator verifies the baseline,
+   the goal or a readable note. The Driver verifies the baseline,
    chooses mode, generates the change name once, prepares the isolated
    checkout, and uses native planning. Include applicable native validation,
    issue readback and independent charter review. An opted-in and authorized
@@ -133,7 +133,7 @@ authority. From another host use the equivalent activation syntax above.
    review, changed head, failed deployment or elapsed deadline pauses. Review
    the exact preview at the displayed URL when declared.
 3. When the footer asks for `continue`, reply in the verified finish context.
-   The orchestrator checks the same exact PR/head and grant against a new
+   The Driver checks the same exact PR/head and grant against a new
    remote readback. Preserve the original deadline and restrictions. If it
    expired, authorize a new bounded wait for the same PR and head. A changed
    head needs fresh applicable gates and review and a matching grant.

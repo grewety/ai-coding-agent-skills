@@ -39,7 +39,7 @@ presence does not qualify a terminal adapter or permit fallback to a legacy rout
 5. Neither `delegate_task` nor native subagents execute a role. Workers must not
    create multiplexers. The packet's `git` prohibition means Git writes, not
    read-only inspection; `tasks` prohibits task-progress writes. Implementers
-   report evidence only; the delivery orchestrator alone owns Git and `tasks.md`.
+   report evidence only; the Driver alone owns Git and `tasks.md`.
    Reviewers cannot edit, persist files, escalate to writes or create subagents.
    Adapter-observed violations invalidate results; preserve evidence and stop.
 6. One qualified client may supply all roles sequentially in fresh sessions. The
@@ -142,6 +142,10 @@ retained reference; record its consumption and never reuse it for another cycle.
 
 ### One correction loop and permitted writer
 
+For prospective Direct-Driver work the Driver makes authorized corrections
+in its isolated worktree. The following serialized worker protocol applies
+when a qualified sub-worker is explicitly selected, and to frozen legacy plans.
+
 `correctionDecision` extends `planningCorrection` to planning, source, test and
 implementation-documentation remedies (including repairable validation failures).
 Supply the same finding/input/path/count fields plus `actor`, `orchestrator`,
@@ -203,13 +207,13 @@ use the same retained correction count and any narrower project/authority budget
 the retained legacy host's two-cycle limit is not widened for already-frozen work.
 
 Return only verified results to delivery for progress and continuation decisions.
-The orchestrator dispatches code corrections; it does not edit worker code itself.
+For the selected worker protocol, the orchestrator dispatches code corrections.
 On native human input the qualified adapter automatically exposes the same waiting
 session without a separate notification or asking the user to open it. Suspend
 advancement; never answer, replay, substitute or change permissions. Native
 approval resumes only that session within existing authority. Denial/timeout or
 exposure failure is retained, not retried through a different route. An executor
-turn cap returns factual partial state; only the orchestrator can authorize a
+turn cap returns factual partial state; only the Driver can authorize a
 fresh bounded same-role packet through delivery's `workerContinuationDecision`:
 once per group/native task, never a capped-session resume or a broader goal.
 Every cap handoff, including a retained legacy procedure, passes that fail-closed

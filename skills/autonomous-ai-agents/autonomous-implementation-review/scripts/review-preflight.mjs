@@ -11,6 +11,64 @@ import { randomUUID } from "node:crypto";
 const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
   info.uid === process.getuid() && (info.mode & 0o077) === 0;
 
+export function createDirectPacket({ verifyDirectPacket, receiptContext, ReceiptFramingError }) {
+  return function directPacket(request, expect, prepared, index, launch, stdout) {
+    try {
+      let runtime = expect.runtime;
+      if (launch.fallback) {
+        const { fallback, ...primary } = launch;
+        const failed = verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index,
+          launch: primary, stdout: Buffer.alloc(0), runtime, maxBudgetUsd: expect.maxBudgetUsd,
+          proofLevel: expect.proofLevel, reference: "direct-cli:" + request.session });
+        need(expect.fallbackRuntime && ["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(failed.failure) &&
+          primary.process.quiescent === true && primary.process.outcome === "exit" &&
+          Number.isSafeInteger(primary.process.code) && primary.process.code > 0 && primary.process.signal === null &&
+          equal(primary.before, primary.after) && equal(primary.before, fallback.before) &&
+          primary.exportBefore && primary.exportAfter && primary.copyBefore && primary.copyAfter &&
+          uuid(fallback.session) && fallback.session !== primary.session && !fallback.fallback, "Invalid pinned fallback evidence");
+        runtime = expect.fallbackRuntime;
+        launch = fallback;
+      }
+      return verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index, launch,
+        stdout, runtime, maxBudgetUsd: expect.maxBudgetUsd, proofLevel: expect.proofLevel, reference: "direct-cli:" + request.session });
+    } catch (error) {
+      const failure = { failure: request.mode === "approach" ? "invalid-receipt" : "receipt-invalid",
+        ...(request.mode === "candidate" ? { rejection: { packet: index + 1, packetSha256: launch.inventorySha256,
+          target: request.snapshot.target, session: launch.session } } : {}) };
+      return expect.proofLevel ? { ...failure, reason: (request.reviewProtocol === "incremental-v1" ?
+        error instanceof ReceiptFramingError : /framing|markers|preamble/.test(error.message)) ?
+        "receipt-framing" : "packet-proof", ...(error instanceof ReceiptFramingError && error.nativeSession ?
+          { nativeSession: error.nativeSession } : {}) } : failure;
+    }
+  };
+}
+
+export function pinnedFallbackRuntime(runtime, fallback) {
+  need(runtime?.client === "agy" && runtime.model === "claude-opus-5-5-medium" &&
+    runtime.authenticationMode === "native-home" && fallback?.client === "agy" &&
+    fallback.model === "gemini-4-carbon-medium", "Invalid pinned fallback runtime");
+  const result = { ...runtime, model: fallback.model };
+  delete result.reasoningEffort;
+  if (fallback.reasoningEffort !== undefined) result.reasoningEffort = fallback.reasoningEffort;
+  return result;
+}
+
+export function collectFallbackSession(launch, sessions, priorSessions, nativeSessions, request) {
+  if (!launch.fallback) return;
+  const session = launch.fallback.session;
+  need(!sessions.includes(session) && !priorSessions.includes(session) && !nativeSessions.has(session) &&
+    ![request.worker.identity.implementerSession, request.worker.authority.authorSession,
+      request.worker.authority.orchestrator].includes(session), "Reused fallback session");
+  sessions.push(session);
+}
+
+export function verifyReviewContainmentPolicy(request, policy, command) {
+  need(!request.containmentClassification || policy.fallbackAllowed, 'Containment policy not adopted');
+  if (request.mode === 'approach' && policy.fallbackAllowed && command !== '--verify') {
+    need(request.containmentClassification === 'charter-v1', 'Adopted approach review requires declared containment classification');
+  }
+}
+
 // The destination is part of the independently pinned request; this helper
 // never rewrites that request or reuses an unidentified directory.
 export async function autoDetachedWorkspace(request, source) {
@@ -89,23 +147,7 @@ export async function autoDetachedWorkspace(request, source) {
 
 // An attachment is redundant only when the reviewed postimage is present and
 // byte-identical. Gate and targeted-fix evidence remains independently named.
-export function deduplicateAttachments(request, files, common) {
-  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
-    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
-    request.snapshot.harness]);
-  const removed = [];
-  for (const name of Object.keys(request.attachments).sort()) {
-    const context = `context/${name}`;
-    const covered = ['target/', 'base/', 'plan/'].some((prefix) => files.has(prefix + name) &&
-      files.get(context)?.equals(files.get(prefix + name)));
-    if (!protectedPaths.has(name) && covered) {
-      const index = common.indexOf(context);
-      need(index >= 0, "Deduplication target is missing from the common inventory");
-      common.splice(index, 1); files.delete(context); removed.push(name);
-    }
-  }
-  return removed;
-}
+export { deduplicateAttachments } from "./review-inputs.mjs";
 
 export async function trustedJson(file, excluded, privateFile = false) {
   need(absolute(file) && excluded.every((root) => separate(file, root)), "Trusted configuration overlaps the checkout or review records");
@@ -602,4 +644,297 @@ export function auditPiStream(proc, runtime, assigned, probe, files, requirePara
     typeof finalText === "string" && finalText.length > 0 && Buffer.byteLength(finalText) <= fileLimit &&
     (!probe || finalText === "REVIEW_PROBE_OK"), "Pi Read coverage or final stream result mismatch");
   return finalText;
+}
+
+export function createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical, fileLimit }) {
+function inventory(value) {
+  need(plain(value) && Object.keys(value).length <= 256 &&
+    Object.entries(value).every(([name, sha256]) => relative(name) && digest(sha256)), "Invalid approved file inventory");
+}
+
+function validateReviewRequest(request) {
+  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry", "receiptSchemaVersion", "containmentClassification"]);
+  need(request.reviewProtocol === undefined || request.reviewProtocol === "incremental-v1" && request.policy,
+    "Unsupported or unbound review protocol");
+  need(request.receiptSchemaVersion === undefined || request.receiptSchemaVersion === 2 && request.mode === "approach",
+    "Unsupported receipt schema version");
+  need(request.containmentClassification === undefined || request.mode === "approach" && request.policy &&
+    request.containmentClassification === "charter-v1" && request.snapshot?.record?.charter?.boundaries?.includes(
+      "Read-only reviewer cannot execute shell commands or rehash external files"), "Unbound containment classification");
+  if (request.packetRetry !== undefined) {
+    const retry = request.packetRetry;
+    fields(retry, ["priorDirectory", "priorStatusSha256", "priorRequestPath", "priorRequestSha256", "packets"], "packet retry");
+    need(request.reviewProtocol === "incremental-v1" && request.mode === "candidate" &&
+      absolute(retry.priorDirectory) && absolute(retry.priorRequestPath) &&
+      separate(retry.priorDirectory, retry.priorRequestPath) && digest(retry.priorStatusSha256) &&
+      digest(retry.priorRequestSha256) && Array.isArray(retry.packets) && retry.packets.length > 0 &&
+      retry.packets.length <= maxPackets && retry.packets.every((packet, index) =>
+        Number.isSafeInteger(packet) && packet >= 1 && packet <= maxPackets &&
+        (index === 0 || retry.packets[index - 1] < packet)), "Invalid packet retry binding");
+  }
+  need(request.schemaVersion === 1 && ["candidate", "approach"].includes(request.mode) && uuid(request.session), "Invalid review request version, mode or session");
+  const w = request.worker;
+  validateRequest(w);
+  need(plain(w?.identity) && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(w.identity.change) &&
+    absolute(w.identity.workspace) && plain(w.authority) && w.identity.role === (request.mode === "candidate" ? "reviewer" : "approach-reviewer") &&
+    ![w.identity.implementerSession, w.authority.authorSession, w.authority.orchestrator].includes(request.session), "Invalid independent worker binding");
+  inventory(w.identity.inputs);
+  validatePlanningInputs(w.identity.change, w.identity.inputs, undefined, Boolean(request.policy));
+  if (request.policy !== undefined) {
+    fields(request.policy, ["parent", "target"], "integrated policy binding", ["planningModes", "finishReference"]);
+    need(sha(request.policy.parent) && sha(request.policy.target) &&
+      (request.policy.finishReference === undefined || request.mode === "candidate" && text(request.policy.finishReference)),
+    "Invalid integrated policy binding");
+  }
+  if (request.fileAcceptance !== undefined) {
+    need(Array.isArray(request.fileAcceptance) && request.fileAcceptance.length > 0 && request.fileAcceptance.length <= 256,
+      "Invalid file-specific acceptance list");
+    for (const entry of request.fileAcceptance) {
+      fields(entry, ["packet", "path", "criterion"], "file-specific acceptance");
+      need(Number.isSafeInteger(entry.packet) && entry.packet > 0 && relative(entry.path) && text(entry.criterion) &&
+        !w.acceptance.includes(entry.criterion), "File-specific acceptance requires a packet and canonical path");
+    }
+    need(new Set(request.fileAcceptance.map(canonical)).size === request.fileAcceptance.length, "Duplicate file-specific acceptance");
+  }
+  inventory(request.attachments);
+  fields(request.limits, ["diffBytes"], "packet limits");
+  need(Number.isSafeInteger(request.limits.diffBytes) && request.limits.diffBytes >= 256 &&
+    request.limits.diffBytes <= fileLimit, "Invalid diff packet limit");
+  const s = request.snapshot;
+  if (request.mode === "candidate") {
+    fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix", "localFix"]);
+    if (s.archiveEvidence !== undefined) inventory(s.archiveEvidence);
+    if (s.localFix !== undefined) {
+      const fix = s.localFix;
+      fields(fix, ["declaration", "parent", "parentDirectory", "parentStatusSha256", "parentRequestPath", "parentRequestSha256", "parentExport", "parentExportSha256", "impacted"], "local fix scope");
+      need(request.reviewProtocol === "incremental-v1" && !request.packetRetry && !s.prFix && !s.archiveEvidence &&
+        relative(fix.declaration) && Object.hasOwn(request.attachments, fix.declaration) && sha(fix.parent) && fix.parent === s.base &&
+        [fix.parentDirectory, fix.parentRequestPath, fix.parentExport].every(absolute) &&
+        separate(fix.parentDirectory, fix.parentRequestPath) && separate(fix.parentDirectory, fix.parentExport) &&
+        separate(fix.parentRequestPath, fix.parentExport) &&
+        [fix.parentStatusSha256, fix.parentRequestSha256, fix.parentExportSha256].every(digest) &&
+        Array.isArray(fix.impacted) && fix.impacted.length <= 256 && fix.impacted.every(relative) &&
+        equal(fix.impacted, [...new Set(fix.impacted)].sort()), "Invalid local fix scope");
+    }
+    if (s.prFix !== undefined) {
+      fields(s.prFix, ["declaration", "source", "impacted"], "PR-fix review scope", ["acceptance"]);
+      need(request.policy && s.base !== s.plan && !s.archiveEvidence && relative(s.prFix.declaration) &&
+        relative(s.prFix.source) && s.prFix.source !== s.prFix.declaration &&
+        [s.prFix.declaration, s.prFix.source].every((file) => Object.hasOwn(request.attachments, file)) && Array.isArray(s.prFix.impacted) &&
+        s.prFix.impacted.length <= 256 && s.prFix.impacted.every(relative) &&
+        equal(s.prFix.impacted, [...new Set(s.prFix.impacted)].sort()), "Invalid PR-fix review scope");
+      if (s.prFix.acceptance !== undefined) {
+        const edge = s.prFix.acceptance;
+        fields(edge, ["reviewedParent", "acceptanceChild", "taskIds"], "PR-fix acceptance edge");
+        need(sha(edge.reviewedParent) && edge.reviewedParent !== s.base && edge.acceptanceChild === s.base &&
+          Array.isArray(edge.taskIds) && edge.taskIds.length && new Set(edge.taskIds).size === edge.taskIds.length &&
+          edge.taskIds.every((id) => typeof id === "string" && /^\d+\.\d+$/.test(id)), "Invalid PR-fix acceptance edge");
+      }
+    }
+    if (s.harness !== undefined) need(relative(s.harness) && Object.hasOwn(request.attachments, s.harness), "Missing harness attachment");
+    need([s.base, s.target, s.plan].every(sha) && [s.planDigest, s.diffSha256].every(digest) &&
+      s.target === w.identity.candidate && s.plan === w.identity.plan && s.planDigest === w.identity.planDigest, "Candidate identity mismatch");
+    need(Array.isArray(s.gates) && s.gates.length > 0, "Missing retained gates");
+    for (const gate of s.gates) {
+      fields(gate, ["command", "commit", "exitCode", "evidence"], "gate");
+      need(text(gate.command) && gate.commit === s.target && gate.exitCode === 0 &&
+        Object.hasOwn(request.attachments, gate.evidence), "Invalid or unexported candidate gate evidence");
+    }
+  } else {
+    fields(s, ["record", "correction", "authority", "priorLaunches"], "approach snapshot");
+    fields(s.record, ["schemaVersion", "change", "goal", "charter", "binding", "passRule", "budget",
+      "cumulativeCycles", "entries", "ledger"], "convergence record");
+    fields(s.record.charter, ["clauses", "boundaries", "tasks", "gates"], "review charter");
+    if (s.correction !== null) fields(s.correction, ["verified", "reference", "strictExitCode", "metadataExitCode",
+      "beforeInputs", "amendedInputs"], "planning correction");
+    need(s.record?.change === w.identity.change && (s.record.binding?.client === "claude-code" || s.record.binding?.route === "direct-cli") &&
+      Array.isArray(s.priorLaunches) && s.priorLaunches.length <= 1 &&
+      (s.correction === null || plain(s.correction)), "Invalid approach identity");
+    for (const prior of s.priorLaunches) {
+      fields(prior, ["request", "expect", "export", "output"], "prior launch");
+      need(Object.values(prior).every(absolute), "Invalid retained launch references");
+    }
+    fields(s.authority, ["reference", "write", "validate", "review"], "approach authority");
+    need(text(s.authority.reference) && s.authority.review === true &&
+      [s.authority.write, s.authority.validate].every((v) => typeof v === "boolean"), "Invalid approach authority");
+  }
+}
+
+return validateReviewRequest;
+}
+
+export function createFixInputValidators({ planningPrefix, tree, blob, normalizeTasks }) {
+function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
+  const { snapshot: s, worker: w } = request;
+  const { workspace, change } = w.identity;
+  const { reviewedParent, acceptanceChild, taskIds } = s.prFix.acceptance;
+  const parents = (revision) => utf8(git(workspace, "rev-list", "--parents", "-n", "1", revision)).trim().split(" ");
+  need(equal(parents(s.target), [s.target, acceptanceChild]) &&
+    equal(parents(acceptanceChild), [acceptanceChild, reviewedParent]), "Targeted PR-fix lineage differs from Git");
+  git(workspace, "merge-base", "--is-ancestor", s.plan, reviewedParent);
+  const changed = (left, right) => [...new Set([...left.keys(), ...right.keys()])].filter((name) =>
+    left.get(name)?.oid !== right.get(name)?.oid || left.get(name)?.mode !== right.get(name)?.mode).sort();
+  const task = planningPrefix(change) + "tasks.md";
+  const reviewedTree = tree(workspace, reviewedParent);
+  need(equal(changed(reviewedTree, oldTree), [task]) && reviewedTree.get(task)?.mode === oldTree.get(task)?.mode,
+    "Acceptance child changed more than native checkboxes");
+  const before = blob(workspace, reviewedTree.get(task), task);
+  const accepted = blob(workspace, oldTree.get(task), task);
+  const states = (bytes) => {
+    const values = new Map();
+    const normalized = normalizeTasks(utf8(bytes), (id, checked, state) => {
+      need(id && !values.has(id), "Ambiguous accepted task ID");
+      values.set(id, state);
+    });
+    return { values, normalized };
+  };
+  const original = states(before);
+  const child = states(accepted);
+  const checked = [...original.values.keys()].filter((id) => original.values.get(id) !== child.values.get(id));
+  need(original.normalized.equals(child.normalized) && equal(checked, taskIds) &&
+    checked.every((id) => original.values.get(id) === " " && child.values.get(id) === "x") &&
+    [...child.values.values()].every((state) => state.toLowerCase() === "x"), "Acceptance child task states differ");
+
+  const names = changed(oldTree, newTree);
+  need(names.length >= 1 && names.length <= 3 && equal(entries.map(({ after }) => after).sort(), names) &&
+    entries.every(({ status, after }) => status === "M" && oldTree.get(after)?.mode === newTree.get(after)?.mode &&
+      !after.startsWith(planningPrefix(change)) && after !== "openspec/config.yaml" &&
+      w.scope.some((scope) => after === scope || after.startsWith(scope + "/"))),
+  "Targeted PR-fix changed an unapproved path, mode or topology");
+  const impacted = s.prFix.impacted;
+  need(impacted.every((name) => !names.includes(name) && !name.startsWith(planningPrefix(change))),
+    "Targeted PR-fix impacted inventory conflicts with the diff");
+  const declaration = parseStrictJson(files.get("context/" + s.prFix.declaration));
+  need(declaration.schemaVersion === 2 && declaration.change === change && declaration.plan === s.plan &&
+    declaration.sourceSha256 === request.attachments[s.prFix.source] && equal(declaration.range, {
+      reviewedAncestor: reviewedParent, acceptanceChild, head: s.target, files: names,
+      edges: [{ revision: s.target, files: names, patch: diff }],
+    }) && equal(declaration.impacted, impacted) &&
+    equal(declaration.postimages, Object.fromEntries([...names, ...impacted].map((name) => [name, newTree.get(name)]))),
+  "Targeted PR-fix declaration or postimages differ from the packet");
+  return [["base/" + task, accepted], ["plan/reviewed-parent-tasks.md", before]];
+}
+
+return { targetedFixInputs };
+}
+
+export function createReviewCommands({ need, loadDirectInputs, loadInputs, packetConcurrency, equal, checkExport, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, hash, jsonBytes, separate, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, mkdir, randomUUID, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, path, sealDirectories }) {
+async function checkPrior(request, expect, prepared) {
+  if (request.mode !== "approach" || !request.snapshot.priorLaunches.length) return;
+  const [prior] = request.snapshot.priorLaunches;
+  const direct = expect.schemaVersion === 2;
+  const retained = await (direct ? loadDirectInputs : loadInputs)(prior.request, prior.expect);
+  need(retained.request.mode === "approach" && retained.request.snapshot.priorLaunches.length === 0 &&
+    retained.expect.configurationSha256 === expect.configurationSha256 && retained.expect.model === expect.model &&
+    packetConcurrency(retained.expect.packetConcurrency) === packetConcurrency(expect.packetConcurrency) &&
+    equal(retained.expect.explicit, expect.explicit) && equal(retained.expect.generator, expect.generator) &&
+    equal(retained.expect.runtime, expect.runtime) && retained.expect.maxBudgetUsd === expect.maxBudgetUsd &&
+    retained.expect.proofLevel === expect.proofLevel && equal(retained.request.policy, request.policy) &&
+    equal(retained.request.worker.identity.inputs, request.worker.identity.inputs) &&
+    equal(retained.request.attachments, request.attachments) && equal(retained.request.limits, request.limits) &&
+    equal(retained.request.snapshot.record, request.snapshot.record) &&
+    equal(retained.request.snapshot.correction, request.snapshot.correction) &&
+    equal(retained.request.snapshot.authority, request.snapshot.authority) &&
+    retained.request.worker.authority.authorSession === request.worker.authority.authorSession &&
+    retained.request.worker.identity.workspace === request.worker.identity.workspace &&
+    request.worker.identity.predecessor === retained.request.worker.identity.attempt,
+    "Retry binding differs from retained launch");
+  const oldExport = await checkExport(prior.export, retained.expect.exportSha256, retained.request);
+  need(equal(prepared.manifest.files, oldExport.manifest.files), "Retry export bytes changed");
+  const readback = await (direct ? verifyDirect : verify)(prior.output, retained.request, retained.expect, oldExport);
+  need(readback.phase === "invalid-receipt" && !readback.sessions.includes(request.session), "Prior launch does not authorize receipt retry");
+  const decision = convergenceDecision({ record: request.snapshot.record, authority: request.snapshot.authority,
+    preflight: true, launchFailures: 1, priorAttempt: { verified: true, reference: prior.output,
+      binding: request.snapshot.record.binding, inputs: request.worker.identity.inputs },
+    currentInputs: request.worker.identity.inputs, drift: false, repeated: false, contradictory: false, validation: "pass" });
+  need(decision.action === "retry-launch", "Existing convergence decision stopped the retry");
+}
+
+async function directProbe(command, options) {
+  const hostFile = options["host-config"];
+  const excluded = [options.expect, options.admission, options.output].filter(Boolean);
+  const host = await trustedJson(hostFile, excluded);
+  const config = directReviewHost(host.value);
+  const nativeCap = config.client === "claude";
+  need(config.proofLevel && (nativeCap || config.proofLevel === "receipt-only" &&
+    ["grok", "codex", "pi", "agy"].includes(config.client)) && config.maxBudgetUsd <= 0.01 &&
+    config.timeoutMs <= 30_000 && (config.runTimeoutMs ?? config.timeoutMs) <= 30_000 &&
+    config.packetConcurrency === 1 && !config.localHarness,
+  "Probe requires an eligible reviewer and proof level, one packet and bounds of $0.01 and 30 seconds");
+  const outerTimeoutMs = 30_000;
+  const deadline = performance.now() + outerTimeoutMs;
+  const observed = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true, deadline });
+  const pin = { schemaVersion: 1, kind: "standalone-review-probe", proofLevel: config.proofLevel,
+    runtime: observed.runtime, configurationSha256: host.configurationSha256, maxBudgetUsd: config.maxBudgetUsd,
+    costControl: nativeCap ? "native-dollar-and-turn-caps" : "external-bound-required",
+    outerTimeoutMs, timeoutMs: Math.min(config.timeoutMs, config.runTimeoutMs ?? config.timeoutMs) };
+  const explicitRuntimeSha256 = hash(jsonBytes(pin));
+  need(performance.now() < deadline, "Standalone probe metadata deadline exhausted");
+  if (command === "--probe-check") return { ...pin, explicitRuntimeSha256 };
+  const directory = options.output;
+  const protectedPaths = [hostFile, observed.executable, observed.python, ...excluded];
+  need(protectedPaths.filter((file) => file !== directory).every((file) => separate(directory, file)),
+    "Probe output overlaps protected inputs");
+  const expectation = await trustedJson(options.expect, protectedPaths.filter((file) => file !== options.expect), true);
+  need(equal(expectation.value, pin), "Standalone probe expectation differs from the exact runtime or bounds");
+  const spend = await checkProbeSpend({ file: options.admission, configurationSha256: pin.configurationSha256,
+    maxBudgetUsd: pin.maxBudgetUsd, explicitRuntimeSha256, nativeCap,
+    excluded: protectedPaths.filter((file) => file !== options.admission) });
+  await protectedParent(directory);
+  await newAttemptPath(directory);
+  reviewerAuthHome(config, { excluded: [...protectedPaths, spend.grant.ledger] });
+  return withProbeSettlement(spend, async () => {
+    await mkdir(directory, { mode: 0o700 });
+    const session = randomUUID();
+    const name = "target/smoke.txt";
+    const bytes = Buffer.from("Synthetic compatibility fixture.\n");
+    const manifest = { files: [{ name, bytes: bytes.length, sha256: hash(bytes) }], packets: [{ paths: [name] }] };
+    const prepared = { manifest, files: new Map([[name, bytes]]) };
+    const request = { mode: "candidate", session, snapshot: { target: hash(bytes).slice(0, 40) } };
+    const context = receiptContext(request, prepared);
+    const prompt = directPacketPrompt(request, context, prepared, 0, session, config.reviewer, pin.maxBudgetUsd, pin.proofLevel);
+    const expect = { ...pin, exportSha256: hash(jsonBytes(manifest)) };
+    const observation = await runDirectPacket({ request, expect, prepared, config, executable: observed.executable,
+      python: observed.python, excluded: [...protectedPaths, spend.grant.ledger], index: 0, session, prompt,
+      begin: () => pin.timeoutMs, probe: true, deadline });
+    const { launch, stdout } = observation;
+    const packet = directPacket(request, expect, prepared, 0, launch, stdout);
+    const expired = performance.now() >= deadline;
+    const compatible = !expired && !packet.failure && packet.receipt.verdict === "Verdict: No findings" &&
+      packet.receipt.coverageLimitations.length === 0 &&
+      packet.coverage === (pin.proofLevel === "whole-file-read" ? "whole-file" : "receipt-only");
+    const result = { ...pin, costControl: nativeCap ? pin.costControl : spend.grant.costControl.class,
+      explicitRuntimeSha256, compatible, session, packetSha256: launch.inventorySha256,
+      classification: expired ? "timeout" : packet.failure ?? (compatible ? "compatible" : "review-incomplete"),
+      ...(packet.reason ? { reason: packet.reason } : {}),
+      settled: launch.process.quiescent === true, qualification: false, deliveryAccepted: false };
+    await writeJson(directory, "launch.json", launch);
+    await writeClosed(path.join(directory, "stdout.jsonl"), stdout, true);
+    await writeJson(directory, "result.json", result);
+    await sealDirectories(directory);
+    return { ...result, resultSha256: hash(jsonBytes(result)) };
+  });
+}
+
+return { checkPrior, directProbe };
+}
+
+export function createRuntimeSettingsValidator({ digest, directReviewSettings, reviewerProvider, reviewerHelp, reviewBackends }) {
+function settingsFromRuntime(runtime, proofLevel) {
+  const { provider, version, executableSha256, capabilitySha256, environmentRootsSha256, supervisor, authenticationMode, ...settings } = runtime;
+  need(authenticationMode === undefined || settings.client === "agy" && authenticationMode === "native-home" && proofLevel === "receipt-only",
+    "Unsupported retained reviewer authentication mode");
+  need(typeof version === "string" && /^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$/.test(version) &&
+    digest(executableSha256) && digest(environmentRootsSha256),
+    "Invalid independently retained Direct-CLI runtime identity");
+  fields(supervisor, ["backend", "executableSha256"], "native supervisor identity");
+  need(Object.values(reviewBackends).includes(supervisor.backend) && digest(supervisor.executableSha256),
+    "Invalid independently retained native supervisor identity");
+  need(equal(settings, directReviewSettings(settings)), "Direct-CLI runtime settings are incomplete");
+  need(provider === reviewerProvider(settings), "Direct-CLI reviewer provider differs from the effective settings");
+  need(capabilitySha256 === hash(jsonBytes(reviewerHelp(settings, version, proofLevel))), "Native CLI capability binding differs");
+  return settings;
+}
+
+return settingsFromRuntime;
 }

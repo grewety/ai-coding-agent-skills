@@ -1,7 +1,7 @@
 import { registerDirectEditTests } from "./direct-edit-custody-fixtures.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, chmodSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, renameSync, chmodSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
@@ -18,9 +18,9 @@ const git = (cwd, ...argv) => execFileSync("git", argv, { cwd, encoding: "utf8",
 const verified = (reference, fields = {}) => ({ verified: true, reference, ...fields });
 const iso = (time) => new Date(time).toISOString();
 
-import { finishPrFixReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
+import { finishPrFixReadiness, verifyRecordOnlyClosure } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 
-function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false, reduced = false, goalFirst = false, remediation = false) {
+function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false, reduced = false, goalFirst = false, remediation = false, finishReadyPolicy = false) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "protected-finish-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, "repo");
@@ -40,6 +40,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   git(repo, "config", "user.email", "fixture@example.invalid");
   writeFileSync(path.join(repo, "AGENTS.md"), "# Fixture\n" +
     (goalFirst ? "<!-- openspec-delivery-mode: goal-first -->\n" : "") +
+    (finishReadyPolicy ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" : "") +
     (standingTriggers ? `<!-- openspec-low-touch: ${JSON.stringify({ standingTriggers })} -->\n` : "") +
     (proofLevel ? `<!-- openspec-reviewer: direct-cli-v1 -->\n<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
   writeFileSync(path.join(repo, ".gitignore"), "*.ignored\n");
@@ -471,8 +472,9 @@ test("next CLI routes contextual resume, and a declared preview pauses for revie
 test("finish advances verified closure in order and reconciles partial multi-worktree retirement", (t) => closureFixture(t));
 
 test("adopted finish requires a fresh current harness for an OPEN closure PR", (t) => closureFixture(t, true));
+test("prospective protected finish accepts a verified record-only closure without another review", (t) => closureFixture(t, false, true));
 
-async function closureFixture(t, adopted = false) {
+async function closureFixture(t, adopted = false, deterministic = false) {
   const adapterDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "finish-adapter-")));
   t.after(() => rmSync(adapterDir, { recursive: true, force: true }));
   const executable = path.join(adapterDir, "adapter");
@@ -480,7 +482,7 @@ async function closureFixture(t, adopted = false) {
   writeFileSync(executable, adapter, { mode: 0o700 });
   const binding = { id: "fixture", kind: "cli", executable, executableSha256: sha256(adapter), args: [],
     timeoutMs: 1000, maxAgeMs: 60000, exposure: "local-only" };
-  const f = adopted ? fixture(t, [], binding) : fixture(t);
+  const f = deterministic ? fixture(t, [], undefined, undefined, false, false, false, true, false, true) : adopted ? fixture(t, [], binding) : fixture(t);
   const { repo, head, change, workspace, url } = f;
   const closureWorkspace = path.join(f.root, "closure");
   const detached = path.join(f.root, "old-verification");
@@ -495,7 +497,7 @@ async function closureFixture(t, adopted = false) {
   mkdirSync(path.join(closureWorkspace, "openspec/changes/archive"));
   git(closureWorkspace, "mv", f.active, archive);
   const gates = [{ command: "npm test", commit: head, exitCode: 0, evidence: "synthetic gate" }];
-  const receiptRecord = { schemaVersion: 1, change, issueUrl: f.issue, head, plan: f.identity.plan,
+  const receiptRecord = { schemaVersion: 1, change, issueUrl: f.issue, ...(deterministic ? { mode: f.identity.mode } : {}), head, plan: f.identity.plan,
     planDigest: f.identity.planDigest, base: f.identity.policyRevision, integrated: head, verified: head,
     integrationReference: url + "1", gates,
     review: { schemaVersion: 1, change, issueUrl: f.issue, head, planDigest: f.identity.planDigest,
@@ -525,6 +527,13 @@ async function closureFixture(t, adopted = false) {
   closureCandidate.gate = f.gate(closureHead, "failed-closure-gates", 1).ref;
   assert.equal((await call({ integrated, closureCandidate })).reason, "CLOSURE_GATE_FAILED");
   closureCandidate.gate = f.gate(closureHead, "closure-gates").ref;
+  if (deterministic) {
+    closureCandidate.recordOnlyProof = { schemaVersion: 2 };
+    const result = await call({ integrated, closureCandidate });
+    assert.equal(result.action, 'pause', JSON.stringify(result));
+    assert.equal(result.reason, 'REMOTE_INVENTORY_UNVERIFIED', JSON.stringify(result));
+    return;
+  }
   assert.equal((await call({ integrated, closureCandidate })).action, "review-closure");
   const closureReview = f.bound("closure-review", { kind: "independent-closure-review", head: closureHead,
     gateSha256: closureCandidate.gate.sha256, session: "closure-reviewer", verdict: "pass", factual: true, findings: [] });
@@ -839,3 +848,32 @@ test("protected finish and receipt provenance verify the checkbox child before o
 
 
 registerDirectEditTests({ test, fixture, git });
+
+test('record-only proof binds the complete trees, relocation and new receipt', (t) => {
+  const repo = mkdtempSync(path.join(os.tmpdir(), 'record-only-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  const change = 'sample-change', active = `openspec/changes/${change}`;
+  const archive = `openspec/changes/archive/2026-12-01-${change}`;
+  mkdirSync(path.join(repo, active), { recursive: true });
+  mkdirSync(path.join(repo, 'openspec/changes/archive'), { recursive: true });
+  writeFileSync(path.join(repo, active, 'proposal.md'), 'approved bytes\n');
+  writeFileSync(path.join(repo, 'product.txt'), 'product\n');
+  git('add', '.'); git('commit', '-qm', 'integrated'); const verified = git('rev-parse', 'HEAD');
+  renameSync(path.join(repo, active), path.join(repo, archive));
+  mkdirSync(path.join(repo, archive, 'evidence'));
+  const receiptPath = `${archive}/evidence/receipt.json`, bytes = Buffer.from('{"receipt":true}\n');
+  writeFileSync(path.join(repo, receiptPath), bytes);
+  git('add', '-A'); git('commit', '-qm', 'archive'); const head = git('rev-parse', 'HEAD');
+  const proof = { repo, change, verified, head, archive, receiptPath, receiptSha256: sha256(bytes) };
+  assert.equal(verifyRecordOnlyClosure(proof), true);
+  assert.throws(() => verifyRecordOnlyClosure({ ...proof, receiptSha256: '0'.repeat(64) }), /Receipt bytes/);
+  writeFileSync(path.join(repo, 'product.txt'), 'hidden change\n');
+  git('add', '.'); git('commit', '-qm', 'unrelated');
+  assert.throws(() => verifyRecordOnlyClosure({ ...proof, head: git('rev-parse', 'HEAD') }), /Non-archive/);
+  writeFileSync(path.join(repo, 'product.txt'), 'product\n');
+  writeFileSync(path.join(repo, archive, 'proposal.md'), 'changed bytes\n');
+  git('add', '.'); git('commit', '-qm', 'altered relocation');
+  assert.throws(() => verifyRecordOnlyClosure({ ...proof, head: git('rev-parse', 'HEAD') }), /Relocated|archive content/);
+});

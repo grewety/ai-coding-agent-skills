@@ -10,7 +10,7 @@ import { absolute, hash, jsonBytes, need, separate, utf8, within } from "./revie
 const noMcp = '{"mcpServers":{}}';
 
 export function directReviewHost(value) {
-  const { proofLevel, authentication, ...host } = value ?? {};
+  const { proofLevel, authentication, fallbackReviewer, ...host } = value ?? {};
   const config = validateDirectHost(host);
   need(proofLevel === undefined || reviewProofLevels.includes(proofLevel), "Unsupported host review proof level");
   if (authentication !== undefined) {
@@ -18,10 +18,22 @@ export function directReviewHost(value) {
     const native = mode === "native-home";
     need((native && absolute(home) || mode === "xai-api-key" && home === undefined) &&
       Object.keys(authentication).length === (native ? 2 : 1) &&
-      (config.reviewer.client === "claude" && native || config.reviewer.client === "grok" && proofLevel === "receipt-only"),
+      (config.reviewer.client === "claude" && native || config.reviewer.client === "grok" && proofLevel === "receipt-only" ||
+        config.reviewer.client === "agy" && native && proofLevel === "receipt-only"),
     "Unsupported reviewer authentication binding");
   }
-  return { ...config, ...config.reviewer, ...(proofLevel ? { proofLevel } : {}), ...(authentication ? { authentication } : {}) };
+  if (fallbackReviewer !== undefined) {
+    need(fallbackReviewer && Object.getPrototypeOf(fallbackReviewer) === Object.prototype &&
+      Object.keys(fallbackReviewer).every((key) => ["client", "model", "reasoningEffort"].includes(key)) &&
+      config.reviewer.client === "agy" && config.reviewer.model === "claude-opus-5-5-medium" &&
+      fallbackReviewer.client === "agy" && fallbackReviewer.model === "gemini-4-carbon-medium" &&
+      proofLevel === "receipt-only" && authentication?.mode === "native-home",
+    "Unsupported pinned reviewer fallback");
+    directReviewSettings({ ...fallbackReviewer, timeoutMs: config.reviewer.timeoutMs,
+      packetConcurrency: config.reviewer.packetConcurrency });
+  }
+  return { ...config, ...config.reviewer, ...(proofLevel ? { proofLevel } : {}), ...(authentication ? { authentication } : {}),
+    ...(fallbackReviewer ? { fallbackReviewer } : {}) };
 }
 
 const provider = {
@@ -37,7 +49,7 @@ const agySettings = { toolPermission: "strict", agentMode: "", allowNonWorkspace
 const openCodeSettings = { permissions: [{ action: "*", resource: "*", effect: "deny" }],
   policies: ["tool.use", "mcp.use", "plugin.use", "skill.use"].map((action) => ({ action, resource: "*", effect: "deny" })) };
 
-export function directAdapter(settings, session, maxBudgetUsd, proofLevel) {
+export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authentication) {
   const { client, model, reasoningEffort } = directReviewSettings(settings);
   switch (client) {
     case "claude":
@@ -78,7 +90,8 @@ export function directAdapter(settings, session, maxBudgetUsd, proofLevel) {
     case "agy":
       return { args: ["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
         "--model", model, ...effort("--effort", reasoningEffort)], format: "agy-json", transport: "agy",
-      config: { ".gemini/antigravity-cli/settings.json": agySettings } };
+      config: { ".gemini/antigravity-cli/settings.json": authentication?.mode === "native-home" ?
+        Object.fromEntries(Object.entries(agySettings).filter(([key]) => key !== "modelProvider")) : agySettings } };
   }
 }
 
@@ -230,13 +243,13 @@ export function reviewerEnvironmentDigest(roots, config) {
 
 export function invocation({ config, executable, session, prompt, files, cwd, promptFile,
   environmentRoots, environmentRootsSha256, env = process.env, excluded }) {
-  const adapter = directAdapter(config.reviewer, session, config.maxBudgetUsd, config.proofLevel);
+  const adapter = directAdapter(config.reviewer, session, config.maxBudgetUsd, config.proofLevel, config.authentication);
   const { client } = config.reviewer;
   const args = [...adapter.args];
   const scratch = path.dirname(cwd);
   const home = path.join(scratch, "home");
   const isolated = isolatedClients.has(client);
-  const authentication = authenticationInputs(config.reviewer);
+  const authentication = client === "agy" && config.authentication?.mode === "native-home" ? [] : authenticationInputs(config.reviewer);
   const rootsSha256 = environmentRoots ? reviewerEnvironmentDigest(environmentRoots, config) : environmentRootsSha256;
   // Replay uses the retained roots digest and symbolic scratch paths. Credential values never enter the fingerprint.
   const environmentSha256 = hash(jsonBytes({ rootsSha256, authentication,

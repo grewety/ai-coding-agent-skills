@@ -41,6 +41,11 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
   assert.throws(() => reviewAuthority(policy, { phase: "finish", caps: null }), /caps/);
   assert.equal(reviewAuthority(policy, { phase: "finish", caps: { maxReviews: 3, maxTotalUsd: 1.25 } }).limitMicros, 1_250_000);
   assert.equal(reviewAuthority(optIn({ maxReviews: 20, maxTotalUsd: 50 }), { phase: "execution" }).maxReviews, 10);
+  const prospective = optIn({ maxReviews: 12, maxTotalUsd: 30, maxPackets: 10 });
+  assert.deepEqual(reviewAuthority(prospective, { phase: "execution" }),
+    { mode: "auto-approved", maxReviews: 12, maxAutoRecoveries: 3, maxTotalUsd: 30, limitMicros: 30_000_000, maxPackets: 10 });
+  assert.throws(() => reviewAuthority(prospective, { phase: "execution", caps: { maxPackets: 11 } }), /ceiling/);
+  assert.throws(() => optIn({ maxPackets: 11 }), /packet ceiling/);
   assert.throws(() => readLowTouchPolicy('<!-- openspec-low-touch: {"mode":"explicit","mode":"auto-approved"} -->'), /Duplicate/);
   assert.throws(() => optIn({ maxReviews: 0 }), /ceiling/);
   assert.throws(() => optIn({ maxAutoRecoveries: 0 }), /ceiling/);
@@ -89,10 +94,27 @@ test("review cost includes all packets and probe, and a durable per-change claim
     { manifest: { packets: [{}, {}, {}] } }, { maxBudgetUsd: 0.65 }, { phase: "execution" });
   assert.equal(calculated.upperUsdMicros, 2_600_000);
   assert.equal(calculated.invocations, 4);
+  const fallback = reviewSpendScope(input, { schemaVersion: 2, configurationSha256: digest },
+    { manifest: { packets: [{}, {}] } }, { maxBudgetUsd: 2.50, fallbackReviewer: { client: "agy", model: "fixture" } }, { phase: "execution" });
+  assert.equal(fallback.invocations, 4);
+  assert.equal(fallback.upperUsdMicros, 10_000_000);
   for (const [packets, fullCost] of [[6, 17_500_000], [7, 20_000_000]]) {
     assert.equal(reviewSpendScope(input, { configurationSha256: digest },
       { manifest: { packets: Array(packets).fill({}) } }, { maxBudgetUsd: 2.50 }, { phase: "execution" }).upperUsdMicros, fullCost);
   }
+});
+
+test("prospective packet cap includes earlier reservations in the durable ledger", async t => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "packet-cap-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policy = reviewAuthority(optIn({ maxReviews: 12, maxTotalUsd: 30, maxPackets: 10 }), { phase: "execution" });
+  await claimReviewRun({ root, excluded: [], policy, scope: { ...scope("first", "execution", 1_000_000), invocations: 9 } });
+  await assert.rejects(claimReviewRun({ root, excluded: [], policy,
+    scope: { ...scope("second", "execution", 1_000_000, "c".repeat(40)), invocations: 2 } }), /packet cap/);
+  const explicitScope = { ...scope("explicit", "execution", 1_000_000, "d".repeat(40)), invocations: 2 };
+  await assert.rejects(claimReviewRun({ root, excluded: [],
+    policy: reviewAuthority(optIn({ maxReviews: 12, maxTotalUsd: 30, maxPackets: 10 }), { phase: "execution", mode: "explicit" }),
+    scope: explicitScope, explicitGrant: grant("contained-review-single-run", "operator:explicit-cap", explicitScope) }), /packet cap/);
 });
 
 test("native cost telemetry is extracted independently of receipt validity", () => {

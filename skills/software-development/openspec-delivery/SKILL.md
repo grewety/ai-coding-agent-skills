@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.14.10
+version: 1.15.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -16,8 +16,8 @@ metadata:
 Use `scripts/detect-agents.mjs` for read-only host observations and `scripts/setup.mjs` for exact external previews and separately confirmed writes. Explicit pilot bindings require independent qualification and run authority. A candidate CLI or MCP harness uses a clean standalone detached clone at the committed SHA.
 
 Preserve a reviewed committed candidate and truthful post-merge evidence for one
-OpenSpec change in a project that explicitly selects this workflow. This is an
-orchestrator procedure, not a scheduler, distributed lock, approval service or
+OpenSpec change in a project that explicitly selects this workflow. This is a
+Driver procedure, not a scheduler, distributed lock, approval service or
 GitHub API client, and installing OpenSpec or this package never selects it.
 Read [integrated low-touch delivery](references/low-touch.md) for the
 prospective planning, result review, paid authority, local harness and finish
@@ -79,8 +79,11 @@ gate, readback and review evidence. [Evidence retention](references/evidence-ret
 
 ## Authority and writers
 
-The orchestrator is the sole Git and task-progress writer for this change.
-Implementers edit implementation/tests and report results; reviewers are read-only.
+The Driver owns planning, source, tests, documentation, Git and task progress in
+its isolated worktree. Independent Reviewers are fresh, read-only and separate.
+An explicitly selected exclusive runtime may use a qualified sub-worker; it
+retains its existing qualification and settlement requirements. Earlier frozen
+plans keep their original role and authority bindings.
 The stock OpenSpec apply action normally updates tasks: mediate that behavior in
 its handoff so it cannot compete with the designated writer. A checked task means
 implementation progress, not merge, deployment or acceptance.
@@ -136,7 +139,7 @@ not author a second specification. For new or revised unfrozen plans, apply
 planning review: the fewest complete outcomes, not procedural checklists or a
 fixed task-count target. Never automatically rewrite an approved frozen plan.
 Independent changes may be specified and
-implemented concurrently in separate checkouts, one orchestrator each. A
+implemented concurrently in separate checkouts, one Driver each. A
 dependent change may be specified against an explicit prerequisite; its
 implementation waits for that prerequisite's accepted integrated revision, not
 for a ticket state.
@@ -166,7 +169,7 @@ under the same authorized scope and revalidate; native OpenSpec does not add it.
 Before a pull request is merged, and before its branch is deleted, require a
 verdict from `/autonomous-implementation-review` by a reviewer that did not
 implement that candidate. The verdict binds the exact SHA. Disposition every
-finding. The implementer cannot review its own candidate. That verdict is not
+finding. The Driver cannot review its own candidate. That verdict is not
 a GitHub approving review and not risk acceptance. If the host cannot run a
 different reviewer, stop.
 
@@ -277,7 +280,7 @@ otherwise.
    Task-Guided only normalizes native checkbox progress. Goal-First can adapt
    implementation choices and declared legacy assumptions within the approved
    promise. Changes to covered identity or authority require renewed approval.
-   Only the orchestrator may create commits, with explicit local commit authority.
+   Only the Driver may create commits, with explicit local commit authority.
 6. Use the runtime `decision` at dispatch, each boundary, correction and result.
    Check retained P1–P8 inputs before dispatch. Implement only the authorized
    outcome or task group. A routine in-scope failure consumes the held correction

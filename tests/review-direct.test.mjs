@@ -8,8 +8,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, installedReviewer, invocation,
   reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { verifyReviewContainmentPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
-import { classifyNativeOutputError, sanitizeNative } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { classifyNativeOutputError, reviewPrompt, sanitizeNative } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, changedEntries, hash, jsonBytes, prepareExport, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -20,6 +21,19 @@ import { committedPostimages, prFixRange } from "../skills/software-development/
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+
+test("approach containment instructions are prospective and preserve actual packet gaps", () => {
+  const request = { mode: "approach", snapshot: {} }, context = { identity: {} }, packet = { paths: [] };
+  const old = reviewPrompt(request, context, packet, 0, 1, "fixture");
+  const current = reviewPrompt({ ...request, containmentClassification: "charter-v1" }, context, packet, 0, 1, "fixture");
+  assert.doesNotMatch(old, /rehash external files/);
+  assert.match(current, /containment-boundary, not a packet-gap/);
+  assert.match(current, /unread assigned file remains a packet-gap/);
+  assert.throws(() => verifyReviewContainmentPolicy(request, { fallbackAllowed: true }, '--prepare'), /requires declared containment/);
+  assert.doesNotThrow(() => verifyReviewContainmentPolicy(request, { fallbackAllowed: true }, '--verify'));
+  assert.doesNotThrow(() => verifyReviewContainmentPolicy({ ...request, containmentClassification: 'charter-v1' }, { fallbackAllowed: true }, '--prepare'));
+  assert.throws(() => verifyReviewContainmentPolicy({ ...request, containmentClassification: 'charter-v1' }, {}, '--prepare'), /not adopted/);
+});
 const nativeNoFork = process.platform === "darwin";
 const clients = { claude: "--print", codex: "exec", grok: "--single", pi: "--no-session",
   hermes: "--oneshot", opencode: "run", kilo: "run", agy: "--input-format" };
@@ -613,6 +627,58 @@ for (const client of ["agy", "grok"]) {
       assert.match((await runFixture(strict, "--prepare", ...strict.flags, ...strict.hostFlags)).error, /structured whole-file/);
       const unmarked = await directFixture(t, "ok", { client });
       assert.match((await runFixture(unmarked, "--prepare", ...unmarked.flags, ...unmarked.hostFlags)).error, /structured whole-file/);
+  });
+}
+test("agy native-home keeps its login separate from disposable settings and API keys", { skip: process.platform === "win32" }, async t => {
+  const f = await directFixture(t, "ok", { client: "agy", proofLevel: "receipt-only", authMode: "native-home" });
+  const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
+  assert.throws(() => directReviewHost({ ...host, proofLevel: "whole-file-read" }), /authentication binding/);
+  const prep = await prepareFixture(f);
+  assert.equal(prep.runtime.client, "agy");
+  await qualifyFixture(f, prep);
+  const launch = await runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  assert.equal(launch.phase, "complete", `${JSON.stringify(launch)} ${await readFile(path.join(f.output, "stderr.log"), "utf8")}`);
+  f.expect.statusSha256 = launch.statusSha256;
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const verified = await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags);
+  assert.equal(verified.proofComplete, true);
+});
+test("agy receipt-only supports offline probe eligibility", { skip: process.platform === "win32" }, async t => {
+  const f = await directFixture(t, "ok", { client: "agy", proofLevel: "receipt-only", authMode: "native-home" });
+  const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
+  await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
+  const result = await runFixture(f, "--probe-check", ...f.hostFlags);
+  assert.equal(result.runtime.client, "agy", JSON.stringify(result));
+  assert.equal(result.runtime.authenticationMode, "native-home");
+  assert.equal(result.costControl, "external-bound-required");
+});
+test("agy fallback host pin admits only the explicit Opus to Carbon tuple", () => {
+  const host = { schemaVersion: 3, reviewer: { client: "agy", model: "claude-opus-5-5-medium" },
+    maxBudgetUsd: 2, proofLevel: "receipt-only", authentication: { mode: "native-home", home: path.resolve("/tmp/approved-review-home") },
+    fallbackReviewer: { client: "agy", model: "gemini-4-carbon-medium", reasoningEffort: "medium" } };
+  assert.equal(directReviewHost(host).fallbackReviewer.model, "gemini-4-carbon-medium");
+  assert.throws(() => directReviewHost({ ...host, fallbackReviewer: { ...host.fallbackReviewer, model: "unapproved" } }), /fallback/);
+  assert.throws(() => directReviewHost({ ...host, authentication: undefined }), /fallback/);
+  assert.throws(() => directReviewHost({ ...host, proofLevel: "whole-file-read" }), /authentication|fallback/);
+});
+
+for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-auth", "upstream-auth-failed"]]) {
+  test(`pinned agy fallback handles ${behavior} with replayable model identity`, { skip: process.platform === "win32" }, async t => {
+    const f = await directFixture(t, behavior, { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true });
+    const prep = await prepareFixture(f);
+    assert.equal(prep.fallbackRuntime.model, "gemini-4-carbon-medium");
+    await qualifyFixture(f, prep);
+    const { verified } = await replayFixture(f, expected);
+    const capture = JSON.parse(await readFile(path.join(f.output, "launch.json"), "utf8")).launches[0];
+    assert.equal(capture.runtime.model, "claude-opus-5-5-medium");
+    if (expected === "complete") {
+      assert.equal(capture.fallback.runtime.model, "gemini-4-carbon-medium");
+      assert.notEqual(capture.session, capture.fallback.session);
+      assert.equal(verified.sessions.length, 2);
+      f.expect.fallbackRuntime.model = "unapproved-model";
+      await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+      assert.match((await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags)).error, /fallback runtime/i);
+    } else assert.equal(capture.fallback, undefined);
   });
 }
 test("strict proof rejects a weaker host pin", { skip: process.platform === "win32" }, async (t) => {

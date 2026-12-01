@@ -1,12 +1,16 @@
 import path from "node:path";
-import { lstatSync, mkdirSync, rmdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { ancestor, candidate, changedFiles, checkoutObservation, committedPostimages, exactTree, goalSnapshot, planning, policyContext, prFixRange, proveTaskCompletion } from "./change-guard.mjs";
 import { withinScope } from "./delivery-control.mjs";
 import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
-import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, same, text } from "./operator-records.mjs";
+import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, rebindContentAuthority, same, text } from "./operator-records.mjs";
 import { prRemediationAdmission } from "./delivery-policy.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
+import { gitEnvironment } from "./git-environment.mjs";
+import { verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -17,6 +21,50 @@ const retained = (ref, limit) => {
   return JSON.parse(decoder.decode(bytes));
 };
 const fields = (value, keys) => value && same(Object.keys(value).sort(), [...keys].sort());
+
+// Rebase comparison deliberately accepts only a complete one-to-one range
+// mapping and byte-identical aggregate patches. A clean textual merge alone is
+// insufficient, and an accepted result never substitutes old gate evidence.
+export function compareRebasedPatches({ repo, oldPlan, oldHead, newPlan, newHead, union }) {
+  const oid = (value) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value ?? '');
+  need([oldPlan, oldHead, newPlan, newHead].every(oid) && oldPlan !== oldHead && newPlan !== newHead,
+    'Invalid rebase comparison identity');
+  ancestor(repo, oldPlan, oldHead); ancestor(repo, newPlan, newHead);
+  const git = (...args) => execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo, ...args],
+    { env: gitEnvironment(process.env), maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  for (const [base, head] of [[oldPlan, oldHead], [newPlan, newHead]]) {
+    need(!git('rev-list', '--merges', `${base}..${head}`).length, 'Merge commits are not a clean rebase');
+    const commits = git('rev-list', '--count', `${base}..${head}`).toString('utf8').trim();
+    need(/^[1-9]\d*$/.test(commits) && Number(commits) <= 64, 'Invalid rebase commit count');
+  }
+  const comparison = git('range-diff', '--no-color', '--no-dual-color', '--no-patch', `${oldPlan}..${oldHead}`, `${newPlan}..${newHead}`);
+  const lines = new TextDecoder('utf-8', { fatal: true }).decode(comparison).split('\n').filter(Boolean);
+  need(lines.length > 0 && lines.every((line) => /^\s*\d+:\s+[a-f0-9]+\s+[=!]\s+\d+:\s+[a-f0-9]+\s/.test(line)),
+    'Rebase range-diff contains changed or unmatched commits');
+  const patch = (base, head, file) => git('diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames',
+    '--no-relative', '--binary', '--full-index', '--src-prefix=a/', '--dst-prefix=b/', base, head, '--', ...(file ? [`:(literal)${file}`] : []));
+  const original = patch(oldPlan, oldHead), successor = patch(newPlan, newHead);
+  need(original.length > 0, 'Rebase patch is empty');
+  const exact = original.equals(successor) && lines.every((line) => /\s=\s/.test(line));
+  if (exact) return { oldPlan, oldHead, newPlan, newHead, rangeDiffSha256: sha256(comparison), patchSha256: sha256(original) };
+  need(union && Array.isArray(union.scope), 'Rebase patch differs from reviewed content');
+  const files = [...new Set([...changedFiles(repo, oldPlan, oldHead), ...changedFiles(repo, newPlan, newHead)])].sort();
+  const changed = files.filter((file) => !patch(oldPlan, oldHead, file).equals(patch(newPlan, newHead, file)));
+  need(changed.length > 0 && changed.length <= 64, 'Invalid mechanical union inventory');
+  verifyMechanicalCompanions({ repo, parent: union.oldParent, plan: oldPlan, head: oldHead, scope: union.scope, paths: changed });
+  verifyMechanicalCompanions({ repo, parent: union.newParent, plan: newPlan, head: newHead, scope: union.scope, paths: changed });
+  for (const file of changed) {
+    const scratch = mkdtempSync(path.join(tmpdir(), 'rebase-union-'));
+    const names = ['current', 'base', 'other'].map((name) => path.join(scratch, name));
+    try {
+      [newPlan, oldPlan, oldHead].forEach((revision, index) => writeFileSync(names[index], git('show', `${revision}:${file}`), { mode: 0o600 }));
+      const merged = git('merge-file', '--stdout', '--union', ...names);
+      need(merged.equals(git('show', `${newHead}:${file}`)), `Unverified companion union merge: ${file}`);
+    } finally { for (const name of names) { try { unlinkSync(name); } catch { /* Missing input after failure. */ } } rmdirSync(scratch); }
+  }
+  return { oldPlan, oldHead, newPlan, newHead, rangeDiffSha256: sha256(comparison), patchSha256: sha256(original),
+    successorPatchSha256: sha256(successor), mechanicalUnion: changed };
+}
 
 export function readPrFixBundle(ref, repo, workspace, records) {
   const bundle = retained(ref, 1024 * 1024);
@@ -85,6 +133,86 @@ function checkReview(handoff, snapshot, context, gate, base, host, kind) {
     handoff.reviewProof.reference === result.report.sha256 && handoff.reviewProof.session === session,
   "PR-fix review proof does not bind the actual reviewed SHA");
   return { session, reference: result.report.sha256, ...(handoff.reviewProof ? { reviewProof: handoff.reviewProof } : {}) };
+}
+
+export async function verifyRebaseReview(input, ref, verifyHandover, options = {}) {
+  const { repo, change, plan, head, base, target, mode } = input;
+  need(mode === 'goal-first' && typeof verifyHandover === 'function', 'Rebase review requires Goal-First evidence');
+  const bundle = retained(ref, 1024 * 1024);
+  const targeted = bundle?.schemaVersion === 2;
+  need([1, 2].includes(bundle?.schemaVersion) && bundle.kind === 'clean-rebase-review' &&
+    fields(bundle, ['schemaVersion', 'kind', 'workspace', 'oldPlan', 'oldBase', 'oldTarget', 'reviewedHead', 'acceptedHead',
+      'oldGate', 'successorGate', 'authority', 'review', 'completion', ...(targeted ? ['deltaReview'] : [])]) && path.isAbsolute(bundle.workspace) &&
+    (!options.workspace || options.workspace === bundle.workspace), 'Invalid rebase review bundle');
+  const records = privateRecords(options.records ?? path.dirname(ref.file), [repo, bundle.workspace]);
+  for (const file of [ref.file, bundle.oldGate?.file, bundle.successorGate?.file, bundle.authority?.file,
+    ...[bundle.review, ...(targeted ? [bundle.deltaReview] : [])].flatMap((review) =>
+      ['request', 'expect', 'exportDirectory', 'output'].map((key) => review?.[key]))]) {
+    need(scopedPath(file).startsWith(records + path.sep), 'Rebase evidence is outside retained records');
+  }
+  need(bundle.review?.kind === 'review-candidate' && digest(bundle.review.requestFileSha256) &&
+    digest(bundle.review.expectFileSha256) && bundle.review.waivers === undefined &&
+    (!options.review || same(options.review, bundle.review)) &&
+    (!options.successorGate || same(options.successorGate, bundle.successorGate)), 'Rebase review or gate pin differs');
+  const oldContext = policyContext({ repo, change, plan: bundle.oldPlan, target: bundle.oldTarget });
+  const context = policyContext({ repo, change, plan, target });
+  need(oldContext.proposeToFinishReady && context.proposeToFinishReady && oldContext.parent === bundle.oldBase &&
+    context.parent === base, 'Rebase policies are not adopted integrated parents');
+  ancestor(repo, bundle.oldBase, base);
+  const oldGoal = goalSnapshot(repo, bundle.oldPlan, change, bundle.oldBase);
+  const goal = goalSnapshot(repo, plan, change, base);
+  need(goal.digest === input['expect-plan'] && same(oldGoal.contract.gates, goal.contract.gates), 'Rebase goal or gates differ');
+  const authority = retained(bundle.authority, 1024 * 1024);
+  need(fields(authority, ['approval', 'grant']), 'Invalid retained rebase authority');
+  rebindContentAuthority({ repo, target, identity: { change, workspace: bundle.workspace, plan, planDigest: goal.digest },
+    policyRevision: base, approval: authority.approval, grant: authority.grant });
+  need(authority.approval.plan === bundle.oldPlan && authority.approval.planDigest === oldGoal.digest && authority.grant,
+    'Rebase authority does not bind the reviewed plan');
+  const oldInput = { repo, change, plan: bundle.oldPlan, base: bundle.oldBase, target: bundle.oldTarget,
+    mode, 'expect-plan': oldGoal.digest };
+  const original = candidate({ ...oldInput, head: bundle.reviewedHead }, false);
+  const accepted = candidate({ ...oldInput, head: bundle.acceptedHead }, false);
+  const successor = candidate(input, false);
+  need(accepted.tasksComplete && successor.tasksComplete, 'Rebase needs completed native outcomes');
+  if (bundle.completion === null) need(bundle.acceptedHead === bundle.reviewedHead, 'Missing old task completion proof');
+  else {
+    need(Array.isArray(bundle.completion.taskIds) && bundle.completion.taskIds.length > 0 && bundle.completion.gate,
+      'Invalid old task completion proof');
+    const completion = proveTaskCompletion({ ...oldInput, head: bundle.acceptedHead }, bundle.reviewedHead, bundle.completion.taskIds);
+    need(same(completion.taskIds, bundle.completion.taskIds), 'Old task completion differs');
+    const childGate = verifyGateRun(retained(bundle.completion.gate), { implementation: bundle.workspace, head: accepted.head,
+      tree: accepted.tree, mode, change, plan: bundle.oldPlan, planDigest: oldGoal.digest, gates: oldGoal.contract.gates });
+    need(childGate.passed && scopedPath(bundle.completion.gate.file).startsWith(records + path.sep), 'Old task completion gates differ');
+  }
+  const originalGate = verifyGateRun(retained(bundle.oldGate), { implementation: bundle.workspace, head: original.head,
+    tree: original.tree, mode, change, plan: bundle.oldPlan, planDigest: oldGoal.digest, gates: oldGoal.contract.gates });
+  const finalGate = verifyGateRun(retained(bundle.successorGate), { implementation: bundle.workspace, head: successor.head,
+    tree: successor.tree, mode, change, plan, planDigest: goal.digest, gates: goal.contract.gates });
+  need(originalGate.passed && finalGate.passed, 'Rebase gates failed');
+  const handoff = await verifyHandover(bundle.review);
+  const host = options.hostConfigurationSha256 ?? handoff.reviewConfigurationSha256;
+  need(digest(host) && [repo, bundle.workspace].every((root) => separate(root, handoff.result.identity.workspace)) &&
+    handoff.request.acceptance.includes(`goal-contract:${oldGoal.digest}`), 'Rebase review scope or isolation differs');
+  const reviewed = checkReview(handoff, original, oldContext, originalGate, bundle.oldPlan, host, 'rebase ancestor');
+  const comparison = compareRebasedPatches({ repo, oldPlan: bundle.oldPlan, oldHead: bundle.acceptedHead, newPlan: plan, newHead: head,
+    ...(targeted ? { union: { oldParent: bundle.oldBase, newParent: base, scope: goal.contract.scope } } : {}) });
+  let delta;
+  if (targeted) {
+    need(comparison.mechanicalUnion?.length > 0 && bundle.deltaReview?.kind === 'review-candidate' &&
+      digest(bundle.deltaReview.requestFileSha256) && digest(bundle.deltaReview.expectFileSha256) &&
+      bundle.deltaReview.waivers === undefined, 'Mechanical rebase requires one independently pinned delta review');
+    const rereview = await verifyHandover(bundle.deltaReview);
+    need([repo, bundle.workspace].every((root) => separate(root, rereview.result.identity.workspace)) &&
+      rereview.request.acceptance.includes(`goal-contract:${goal.digest}`) &&
+      comparison.mechanicalUnion.every((file) => withinScope(file, rereview.request.scope)), 'Mechanical rebase delta scope differs');
+    delta = checkReview(rereview, successor, context, finalGate, plan, host, 'rebase delta');
+    need(Array.isArray(rereview.sessions) && rereview.sessions.length === 1 && rereview.sessions[0] === delta.session &&
+      reviewed.session !== delta.session && reviewed.reference !== delta.reference && delta.reviewProof?.zeroWaiver === true,
+    'Mechanical rebase needs one fresh zero-waiver packet');
+  } else need(!comparison.mechanicalUnion, 'Mechanical rebase lacks independent delta review');
+  return { schemaVersion: bundle.schemaVersion, bundleSha256: ref.sha256, ...comparison, reviewedHead: bundle.reviewedHead,
+    originalPlanDigest: oldGoal.digest, review: reviewed, ...(delta ? { deltaReview: delta } : {}), originalGate: originalGate.reference,
+    oldGate: bundle.oldGate, successorGate: finalGate.reference };
 }
 
 export async function verifyPrFixLineage(input, ref, verifyHandover, options = {}) {
@@ -359,4 +487,62 @@ export function verifyPrFixIntegration(input, proof, integrated, verified) {
     need(same(committedPostimages(repo, revision, reviewedPaths), expected),
       "Integrated history changed a reviewed PR-fix postimage");
   }
+}
+
+export function createPrFixRange({ repository, commit, ancestor, git, commitParents, changedFiles, fullOid, inspectImmutableStore, childEnv, entries, inspectAttributeFree, immutableReads, runGit, rememberImmutable, decode, committedPostimages }) {
+function requireThat(condition, message) { if (!condition) throw new Error(message); }
+// The review reads every edge patch, including changes invisible in the final net diff.
+function prFixRange(repo, reviewedAncestor, head, acceptanceChild) {
+  repository(repo);
+  commit(repo, reviewedAncestor);
+  commit(repo, head);
+  ancestor(repo, reviewedAncestor, head);
+  const fixBase = acceptanceChild ?? reviewedAncestor;
+  if (acceptanceChild !== undefined) {
+    commit(repo, acceptanceChild);
+    requireThat(samePaths([reviewedAncestor], commitParents(repo, acceptanceChild)) &&
+      samePaths([acceptanceChild], commitParents(repo, head)), "Targeted PR-fix requires exactly the acceptance child and one fix commit");
+  }
+  const revisions = git(repo, "rev-list", "--reverse", "--max-count=17", `${fixBase}..${head}`).trim().split(/\s+/);
+  requireThat(revisions.length > 0 && revisions.length <= 16 && revisions.at(-1) === head, "Unbounded or empty PR-fix ancestry");
+  let previous = fixBase;
+  let bytes = 0;
+  const edges = revisions.map((revision) => {
+    const parents = commitParents(repo, revision);
+    requireThat(parents.length === 1 && parents[0] === previous, "Ambiguous PR-fix ancestry");
+    const files = changedFiles(repo, previous, revision);
+    requireThat(files.length > 0 && files.length <= 256 && files.every(safePlanningPath), "Unsafe or empty PR-fix edge");
+    const args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+      "--no-relative", "--diff-algorithm=myers", "--no-indent-heuristic", "--full-index",
+      "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", previous, revision, "--"];
+    let before, after, store;
+    if (fullOid(previous) && fullOid(revision) && inspectImmutableStore(repo, childEnv())) {
+      try { before = entries(repo, previous); after = entries(repo, revision); store = inspectAttributeFree(repo, childEnv(), before, after); }
+      catch { /* Unusual inventories retain the original live Git diff path. */ }
+    }
+    const key = store && `${store.key}\0${JSON.stringify(args)}`;
+    const output = key && immutableReads.has(key) ? Buffer.from(immutableReads.get(key)) : runGit(repo, 65536, args);
+    if (store && inspectAttributeFree(repo, childEnv(), before, after)?.key === store.key) rememberImmutable(key, output);
+    const patch = decode(output, "Invalid PR-fix patch encoding");
+    bytes += Buffer.byteLength(patch);
+    requireThat(bytes <= 65536 && !/^Binary files .* differ$/m.test(patch), "PR-fix patches exceed the review boundary");
+    previous = revision;
+    return { revision, files, patch };
+  });
+  const files = changedFiles(repo, fixBase, head);
+  requireThat(files.length > 0 && samePaths(files, edges.flatMap((edge) => edge.files)), "PR-fix edges escape the final fix scope");
+  if (acceptanceChild !== undefined) {
+    requireThat(files.length <= 3, "Targeted PR-fix requires one to three modified files");
+    const before = committedPostimages(repo, fixBase, files);
+    const after = committedPostimages(repo, head, files);
+    requireThat(files.every((file) => before[file] && after[file] && before[file].mode === after[file].mode &&
+      before[file].oid !== after[file].oid), "Targeted PR-fix cannot change file mode or topology");
+  }
+  return { reviewedAncestor, ...(acceptanceChild === undefined ? {} : { acceptanceChild }), head, files, edges };
+}
+function samePaths(files, all) {
+  return JSON.stringify(files) === JSON.stringify([...new Set(all)].sort());
+}
+
+return prFixRange;
 }

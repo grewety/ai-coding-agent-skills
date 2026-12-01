@@ -3,7 +3,8 @@ import path from "node:path";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { installedReviewer, invocation, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
-import { classifyNativeOutputError, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
+import { classifyNativeOutputError, directPacketPrompt, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
+import { randomUUID } from "node:crypto";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
 import { observeWorktree } from "./review-direct-worktree.mjs";
 import { checkExport, equal, fileLimit, hash, jsonBytes, need, parseStrictJson, separate } from "./review-inputs.mjs";
@@ -16,6 +17,7 @@ const directDiagnostic = (proc) => {
   const message = proc.stderr.toString("utf8");
   if (/rate.limit|\b429\b/i.test(message)) return "upstream-rate-limited";
   if (/overload|\b52[39]\b/i.test(message)) return "upstream-overloaded";
+  if (/\bmodel\b[^\n]{0,80}\b(?:unavailable|not found)\b/i.test(message)) return "upstream-model-unavailable";
   if (/\b40[13]\b|unauthenticated|authentication (?:required|failed)/i.test(message)) return "upstream-auth-failed";
   return proc.outcome === "exit" ? "client-failed" : proc.outcome;
 };
@@ -139,6 +141,7 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
     }
     need(pinFile().sha256 === executableSha256, "Installed reviewer changed during native capability preflight");
     return { executable, python, runtime: { ...config.reviewer, provider: reviewerProvider(config.reviewer), version, executableSha256,
+      ...(config.client === "agy" && config.authentication?.mode === "native-home" ? { authenticationMode: "native-home" } : {}),
       environmentRootsSha256: reviewerEnvironmentDigest(roots, config),
       capabilitySha256: hash(jsonBytes(capabilities)), supervisor } };
   } finally {
@@ -288,4 +291,26 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   } finally {
     if (!settlementUncertain) await rm(scratch, { recursive: true, force: true, maxRetries: 2 });
   }
+}
+
+export async function runDirectWithFallback(options, context, clock) {
+  const first = await runDirectPacket(options);
+  if (!first || !options.expect.fallbackRuntime ||
+      !["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(first.launch.diagnostic) ||
+      first.launch.process.quiescent !== true || first.launch.process.outcome !== "exit" ||
+      !Number.isSafeInteger(first.launch.process.code) || first.launch.process.code <= 0 || first.launch.process.signal !== null ||
+      !equal(first.launch.before, first.launch.after) ||
+      !first.launch.exportBefore || !first.launch.exportAfter || !first.launch.copyBefore || !first.launch.copyAfter) return first;
+  const runtime = options.expect.fallbackRuntime;
+  const settings = Object.fromEntries(["client", "model", "reasoningEffort", "timeoutMs", "packetConcurrency"]
+    .filter((name) => Object.hasOwn(runtime, name)).map((name) => [name, runtime[name]]));
+  const config = { ...options.config, ...settings, reviewer: settings };
+  const session = randomUUID();
+  const prompt = directPacketPrompt(options.request, context, options.prepared, options.index, session,
+    settings, config.maxBudgetUsd, options.expect.proofLevel);
+  const second = await runDirectPacket({ ...options, config, session, prompt,
+    expect: { ...options.expect, runtime }, begin: () => options.signal?.aborted ? 0 : clock.remaining() });
+  if (!second) return first;
+  first.launch.fallback = second.launch;
+  return { launch: first.launch, stdout: second.stdout, costTelemetry: [first.costTelemetry, second.costTelemetry] };
 }

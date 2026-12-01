@@ -9,6 +9,8 @@ import { gitEnvironment, inspectAttributeFree, inspectImmutableStore, inspectSim
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { planningBudget, planningLayout, planningLimits, safePlanningPath } from "./planning-inventory.mjs";
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
+import { createPrFixRange } from "./pr-fix-lineage.mjs";
+import { createPlanningInventory, verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 import { goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
@@ -17,6 +19,8 @@ const decode = (bytes, message) => {
   try { return decoder.decode(bytes); } catch { throw new Error(message); }
 };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
+const { taskLines, planningWorktree } = createPlanningInventory({ repository, decode });
+export { planningWorktree };
 
 const childEnv = () => gitEnvironment(process.env);
 const MAX_EVIDENCE_BYTES = 1024 * 1024;
@@ -177,54 +181,6 @@ function root(change) {
 function archivePattern(change) {
   return new RegExp(`^openspec/changes/archive/\\d{4}-\\d{2}-\\d{2}-${change}/`);
 }
-const fenceMark = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const indentedCode = /^(?: {4,}|\t)/;
-const bulletList = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/;
-
-// Strict task grammar excludes code and comments and rejects ambiguity.
-function taskLines(source) {
-  const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
-  source = source.slice(bom.length);
-  const tasks = [];
-  let fence = null;
-  let comment = false;
-  let offset = bom.length;
-  const normalized = (source.match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line) => {
-    const start = offset;
-    offset += line.length;
-    const body = line.replace(/\r?\n$/, "");
-    const eol = line.slice(body.length);
-    const quote = /^(?: {0,3}> ?)*/.exec(body)[0];
-    const content = body.slice(quote.length);
-    if (fence) {
-      const close = fenceMark.exec(content);
-      if (close && close[2][0] === fence[0] && close[2].length >= fence.length && !close[3].trim()) fence = null;
-      return line;
-    }
-    const mark = fenceMark.exec(content);
-    if (mark && !(mark[2][0] === "`" && mark[3].includes("`"))) { fence = mark[2]; return line; }
-    if (comment) { if (content.includes("-->")) comment = false; return line; }
-    if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
-    requireThat(!(indentedCode.test(content) && bulletList.test(content.trimStart())), "Ambiguous indented task line; task items must start at no more than three spaces");
-    const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
-    if (!task) return line;
-    const state = task[4];
-    const rest = task[5];
-    if (!/^[ xX]$/.test(state)) {
-      // Explicit Markdown links are ordinary list text, not task checkboxes.
-      if (state.trim().length > 1 && /^[([]/.test(rest)) return line;
-      throw new Error("Unknown task checkbox state");
-    }
-    requireThat(rest === "" || /^[ \t]/.test(rest), "Task text requires whitespace after the checkbox");
-    const id = /^[ \t]+(\d+\.\d+)(?:[ \t]|$)/.exec(rest)?.[1] ?? null;
-    tasks.push({ id, checked: state.toLowerCase() === "x", state, offset: start + quote.length + task[1].length + task[2].length + task[3].length + 1 });
-    return `${quote}${task[1]}${task[2]}${task[3]}[ ]${rest}${eol}`;
-  }).join("");
-  requireThat(!fence, "Unclosed Markdown fence in task file");
-  requireThat(!comment, "Unclosed HTML comment in task file");
-  requireThat(tasks.length > 0, "Expected at least one real OpenSpec task");
-  return { normalized: bom + normalized, complete: tasks.every(({ checked }) => checked), count: tasks.length, states: tasks };
-}
 export function planning(repo, ref, change, custom = false) {
   const layout = planningLayout(change, custom);
   const taskPath = `${layout.directory}/tasks.md`;
@@ -273,117 +229,6 @@ export function planning(repo, ref, change, custom = false) {
     normalizedTasksSha256: createHash("sha256").update(tasks.normalized).digest("hex"), inputs, inventory: budget.totals(), ...(custom ? { customPlanning: true, modes } : {}) };
 }
 
-function lstatOptional(file) {
-  try { return lstatSync(file); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
-}
-
-export function planningWorktree(repo, change, custom = false) {
-  repository(repo);
-  const layout = planningLayout(change, custom);
-  const prefix = `${layout.directory}/`;
-  const budget = planningBudget(custom);
-  const dirs = new Map();
-  const recordDirectory = (file, info) => {
-    const old = dirs.get(file);
-    if (old) requireThat(old.dev === info.dev && old.ino === info.ino && old.mtimeMs === info.mtimeMs &&
-      old.ctimeMs === info.ctimeMs, `Planning directory changed during inventory: ${file}`);
-    else dirs.set(file, info);
-  };
-  const inspect = (relative) => {
-    let current = repo;
-    const parts = relative.split("/");
-    for (const [index, part] of parts.entries()) {
-      current = path.join(current, part);
-      const info = lstatSync(current);
-      requireThat(!info.isSymbolicLink(), `Planning symlink is unsupported: ${relative}`);
-      if (index < parts.length - 1) {
-        requireThat(info.isDirectory(), `Planning parent must be a directory: ${relative}`);
-        recordDirectory(current, info);
-      } else return info;
-    }
-  };
-  const optional = (relative) => {
-    try { return inspect(relative); }
-    catch (error) { if (error.code === "ENOENT") return null; throw error; }
-  };
-  const files = new Map();
-  const add = (file, info) => {
-    requireThat(info.isFile() && (!custom || info.nlink === 1), `Planning input must be a bounded regular file: ${file}`);
-    budget.add(file, info.size);
-    files.set(file, info);
-  };
-  for (const file of layout.required) add(file, inspect(file));
-  const design = custom ? null : optional(layout.design);
-  if (design) add(layout.design, design);
-  const walk = (relative) => {
-    if (custom && relative !== layout.directory && !layout.includes(relative)) return;
-    const info = inspect(relative);
-    if (!info.isDirectory()) {
-      if (!files.has(relative)) add(relative, info);
-      return;
-    }
-    requireThat(!layout.required.includes(relative), "Expected regular native planning file");
-    requireThat(!custom || !lstatOptional(path.join(repo, relative, ".git")), "Nested Git repositories are unsupported planning inputs");
-    budget.add(relative, null);
-    recordDirectory(path.join(repo, relative), info);
-    const handle = opendirSync(path.join(repo, relative), { encoding: "buffer" });
-    try {
-      for (let entry; (entry = handle.readSync());) {
-        if (custom) budget.visit();
-        walk(`${relative}/${decode(entry.name, "Planning path is not valid UTF-8")}`);
-      }
-    } finally { handle.closeSync(); }
-  };
-  const specs = custom ? null : optional(layout.specs);
-  if (custom) {
-    walk(layout.directory);
-  } else if (specs) {
-    requireThat(specs.isDirectory(), "Planning specs must be a directory");
-    walk(layout.specs);
-  }
-  const inputs = {};
-  const modes = {};
-  let taskCount;
-  let normalizedTasksSha256;
-  for (const file of [...files.keys()].sort()) {
-    const before = files.get(file);
-    const descriptor = openSync(path.join(repo, file),
-      constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
-    try {
-      const info = fstatSync(descriptor);
-      requireThat(info.isFile() && info.size === before.size && info.dev === before.dev && info.ino === before.ino &&
-        info.mtimeMs === before.mtimeMs && info.ctimeMs === before.ctimeMs, `Planning input changed during open: ${file}`);
-      const buffer = Buffer.alloc(info.size + 1);
-      let total = 0;
-      while (total < buffer.length) {
-        const length = readSync(descriptor, buffer, total, buffer.length - total, null);
-        if (!length) break;
-        total += length;
-      }
-      const after = fstatSync(descriptor);
-      requireThat(total === info.size && after.mtimeMs === info.mtimeMs && after.ctimeMs === info.ctimeMs, `Planning input changed during read: ${file}`);
-      const bytes = buffer.subarray(0, total);
-      if (!custom || file === `${prefix}tasks.md`) {
-        const source = decode(bytes, `Planning input is not valid UTF-8: ${file}`);
-        if (file === `${prefix}tasks.md`) {
-          const tasks = taskLines(source);
-          taskCount = tasks.count;
-          normalizedTasksSha256 = sha256(tasks.normalized);
-        }
-      }
-      modes[file] = info.mode & 0o100 ? "100755" : "100644";
-      inputs[file] = createHash("sha256").update(bytes).digest("hex");
-    } finally { closeSync(descriptor); }
-  }
-  for (const [relative, before] of files) {
-    const after = inspect(relative);
-    requireThat(after.dev === before.dev && after.ino === before.ino && after.size === before.size &&
-      after.mtimeMs === before.mtimeMs && after.ctimeMs === before.ctimeMs, `Planning input changed during inventory: ${relative}`);
-  }
-  for (const dir of dirs.keys()) recordDirectory(dir, lstatSync(dir));
-  return { ok: true, change, inputs, inventory: budget.totals(), taskCount, ...(custom ? { customPlanning: true, modes, normalizedTasksSha256 } : {}) };
-}
 export function repository(repo) {
   if (inspectSimpleRoot(repo, childEnv())) return;
   requireThat(path.isAbsolute(repo) && realpathSync(repo) === repo &&
@@ -488,58 +333,7 @@ export function changedFiles(repo, before, after) {
   return git(repo, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", before, after).split("\0").filter(Boolean).sort();
 }
 
-// The review reads every edge patch, including changes invisible in the final net diff.
-export function prFixRange(repo, reviewedAncestor, head, acceptanceChild) {
-  repository(repo);
-  commit(repo, reviewedAncestor);
-  commit(repo, head);
-  ancestor(repo, reviewedAncestor, head);
-  const fixBase = acceptanceChild ?? reviewedAncestor;
-  if (acceptanceChild !== undefined) {
-    commit(repo, acceptanceChild);
-    requireThat(samePaths([reviewedAncestor], commitParents(repo, acceptanceChild)) &&
-      samePaths([acceptanceChild], commitParents(repo, head)), "Targeted PR-fix requires exactly the acceptance child and one fix commit");
-  }
-  const revisions = git(repo, "rev-list", "--reverse", "--max-count=17", `${fixBase}..${head}`).trim().split(/\s+/);
-  requireThat(revisions.length > 0 && revisions.length <= 16 && revisions.at(-1) === head, "Unbounded or empty PR-fix ancestry");
-  let previous = fixBase;
-  let bytes = 0;
-  const edges = revisions.map((revision) => {
-    const parents = commitParents(repo, revision);
-    requireThat(parents.length === 1 && parents[0] === previous, "Ambiguous PR-fix ancestry");
-    const files = changedFiles(repo, previous, revision);
-    requireThat(files.length > 0 && files.length <= 256 && files.every(safePlanningPath), "Unsafe or empty PR-fix edge");
-    const args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
-      "--no-relative", "--diff-algorithm=myers", "--no-indent-heuristic", "--full-index",
-      "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", previous, revision, "--"];
-    let before, after, store;
-    if (fullOid(previous) && fullOid(revision) && inspectImmutableStore(repo, childEnv())) {
-      try { before = entries(repo, previous); after = entries(repo, revision); store = inspectAttributeFree(repo, childEnv(), before, after); }
-      catch { /* Unusual inventories retain the original live Git diff path. */ }
-    }
-    const key = store && `${store.key}\0${JSON.stringify(args)}`;
-    const output = key && immutableReads.has(key) ? Buffer.from(immutableReads.get(key)) : runGit(repo, 65536, args);
-    if (store && inspectAttributeFree(repo, childEnv(), before, after)?.key === store.key) rememberImmutable(key, output);
-    const patch = decode(output, "Invalid PR-fix patch encoding");
-    bytes += Buffer.byteLength(patch);
-    requireThat(bytes <= 65536 && !/^Binary files .* differ$/m.test(patch), "PR-fix patches exceed the review boundary");
-    previous = revision;
-    return { revision, files, patch };
-  });
-  const files = changedFiles(repo, fixBase, head);
-  requireThat(files.length > 0 && samePaths(files, edges.flatMap((edge) => edge.files)), "PR-fix edges escape the final fix scope");
-  if (acceptanceChild !== undefined) {
-    requireThat(files.length <= 3, "Targeted PR-fix requires one to three modified files");
-    const before = committedPostimages(repo, fixBase, files);
-    const after = committedPostimages(repo, head, files);
-    requireThat(files.every((file) => before[file] && after[file] && before[file].mode === after[file].mode &&
-      before[file].oid !== after[file].oid), "Targeted PR-fix cannot change file mode or topology");
-  }
-  return { reviewedAncestor, ...(acceptanceChild === undefined ? {} : { acceptanceChild }), head, files, edges };
-}
-function samePaths(files, all) {
-  return JSON.stringify(files) === JSON.stringify([...new Set(all)].sort());
-}
+export const prFixRange = createPrFixRange({ repository, commit, ancestor, git, commitParents, changedFiles, fullOid, inspectImmutableStore, childEnv, entries, inspectAttributeFree, immutableReads, runGit, rememberImmutable, decode, committedPostimages });
 
 export function committedPostimages(repo, head, paths) {
   requireThat(paths.length <= 512 && paths.every(safePlanningPath), "Unsafe postimage inventory");
@@ -595,8 +389,10 @@ export function candidate(o, requireCheckout = true) {
     requireThat(goal.digest === frozen.digest, "Goal Contract changed after approval");
     requireThat(current.normalizedTasksSha256 === approved.normalizedTasksSha256, "Native outcome task changed after approval");
     const allowed = [...frozen.contract.scope, `${root(o.change)}tasks.md`];
-    const outside = changedFiles(o.repo, plan, head).find((file) => !safePlanningPath(file) || !withinScope(file, allowed));
-    requireThat(!outside, `Goal Contract scope drift: ${outside}`);
+    const outside = changedFiles(o.repo, plan, head).filter((file) => !safePlanningPath(file) || !withinScope(file, allowed));
+    if (outside.length && context.proposeToFinishReady) verifyMechanicalCompanions({ repo: o.repo, parent: context.parent,
+      plan, head, scope: frozen.contract.scope, paths: outside });
+    else requireThat(!outside.length, `Goal Contract scope drift: ${outside[0]}`);
     requireThat(o["expect-plan"] !== undefined, "Goal-First requires an expected contract digest");
     planDigest = goal.digest;
     gates = frozen.contract.gates;
@@ -847,8 +643,8 @@ async function receipt(o, requireCheckout = true) {
     requireThat(proof.acceptanceChild === completion.acceptanceChild && JSON.stringify(proof.taskIds) === JSON.stringify(completion.taskIds),
       "Receipt task completion differs from Git proof");
   }
-  const reviewedHead = completion?.reviewedParent ?? fix?.reviewedAncestor ?? snapshot.head;
-  review(record.value.review, { ...snapshot, head: reviewedHead }, { ...o, directGates: Boolean(direct) });
+  const reviewedHead = replay?.rebase?.reviewedHead ?? completion?.reviewedParent ?? fix?.reviewedAncestor ?? snapshot.head;
+  review(record.value.review, { ...snapshot, head: reviewedHead, planDigest: replay?.rebase?.originalPlanDigest ?? snapshot.planDigest }, { ...o, directGates: Boolean(direct) });
   let reviewProof;
   let closureReviewProof;
   if (replay) {
