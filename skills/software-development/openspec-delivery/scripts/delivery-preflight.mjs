@@ -467,8 +467,18 @@ export function checkedPreflight(input, policy, delegation) {
 import { createHash } from "node:crypto";
 import { planningBudget, planningLayout } from "./planning-inventory.mjs";
 
-export function createPlanningInventory({ repository, decode }) {
+export function createPlanningInventory({ repository, decode, runGit, ignoredOutputs }) {
 function requireThat(condition, message) { if (!condition) throw new Error(message); }
+function blobSize(repo, oid) {
+  const size = runGit(repo, 128, ["cat-file", "-s", oid]).toString("utf8").trim();
+  requireThat(/^\d+$/.test(size), "Malformed Git blob size");
+  return Number(size);
+}
+function planningBlob(repo, oid, size, file) {
+  const bytes = runGit(repo, size + 1, ["cat-file", "blob", oid]);
+  requireThat(bytes.length === size, `Incomplete planning input: ${file}`);
+  return bytes;
+}
 const fenceMark = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const indentedCode = /^(?: {4,}|\t)/;
 const bulletList = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/;
@@ -525,6 +535,7 @@ function lstatOptional(file) {
 function planningWorktree(repo, change, custom = false) {
   repository(repo);
   const layout = planningLayout(change, custom);
+  ignoredOutputs(repo, [], ["--", layout.required[0], layout.directory]);
   const prefix = `${layout.directory}/`;
   const budget = planningBudget(custom);
   const dirs = new Map();
@@ -628,5 +639,5 @@ function planningWorktree(repo, change, custom = false) {
   for (const dir of dirs.keys()) recordDirectory(dir, lstatSync(dir));
   return { ok: true, change, inputs, inventory: budget.totals(), taskCount, ...(custom ? { customPlanning: true, modes, normalizedTasksSha256 } : {}) };
 }
-return { taskLines, planningWorktree };
+return { taskLines, planningWorktree, blobSize, planningBlob };
 }
