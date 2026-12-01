@@ -82,11 +82,11 @@ The disposable root was quarantined. Before/after home snapshots matched for top
 
 ## Test-suite portability observation
 
-Witness `ed859242b34415a1fad0c6a55cb016c96963a492` ran on macOS 26.7.3 on `arm64` with Node 22.22.1, OpenSpec 2.1.1 and the installed Apple Command Line Tools Python.
+Witness `d6a980f1b08f2cae656cf4d378ef4294161fe962` ran on macOS 26.7.3 on `arm64` with Node 22.22.1, OpenSpec 2.1.1 and the installed Apple Command Line Tools Python.
 
 | `TMPDIR` | Tests | Passed | Failed | Skipped |
 | --- | ---: | ---: | ---: | ---: |
-| Aliased `/tmp` | 702 | 664 | 0 | 38 |
-| Canonical `/private/tmp` | 702 | 664 | 0 | 38 |
+| Aliased `/tmp` | 705 | 667 | 0 | 38 |
+| Canonical `/private/tmp` | 705 | 667 | 0 | 38 |
 
 The build produced nine skill packages and four Claude plugins. The disposable Claude Code and Codex installation passed. The run verified the retained log checksums, compared matching top-level home metadata and quarantined the scratch directory. This observation covers the synthetic fixtures and isolated installation on the measured runner. Live reviewer qualification has its own evidence requirement.
