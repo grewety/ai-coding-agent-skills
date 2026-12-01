@@ -8,7 +8,7 @@ import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, v
 import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, rebindContentAuthority, same, text } from "./operator-records.mjs";
 import { prRemediationAdmission } from "./delivery-policy.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
-import { reviewProofMatches } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 
@@ -410,7 +410,7 @@ export async function verifyRemediationEvidence(input, evidence, lineage, verify
   return { ...verified, hostConfigurationSha256: reservation.hostConfigurationSha256 };
 }
 
-function verifyRemediationHold(spend, identity, records, hostConfigurationSha256) {
+function verifyRemediationHold(spend, identity, records, hostConfigurationSha256, lowTouch) {
   const hold = spend.holdFile;
   need(typeof hold === "string" && path.dirname(hold) === spend.ledgerReference && digest(spend.holdSha256),
     "Missing retained review spend hold");
@@ -418,27 +418,33 @@ function verifyRemediationHold(spend, identity, records, hostConfigurationSha256
   const heldBytes = readBounded(hold, 4096);
   const held = JSON.parse(decoder.decode(heldBytes));
   const stat = lstatSync(hold);
+  const budget = lowTouch.budget && reviewAuthority(lowTouch, { phase: "finish", budget: held.budget }).budget;
+  const accountingMatches = budget ? held.schemaVersion === 2 && same(budget, held.budget) &&
+    (budget.mode === "unlimited" ? !Object.hasOwn(held, "upperTokens") :
+      reviewTokenReservation(budget, held.invocations) === held.upperTokens &&
+      held.upperTokens === spend.upperTokens && spend.heldTokens === held.upperTokens) :
+    held.schemaVersion === 1 && held.upperUsdMicros === spend.upperUsdMicros && spend.heldUsdMicros === held.upperUsdMicros;
   need(stat.isFile() && stat.nlink === 1 && (stat.mode & 0o277) === 0 &&
     (process.getuid === undefined || stat.uid === process.getuid()) && sha256(heldBytes) === spend.holdSha256 &&
-    held.schemaVersion === 1 && held.mode === "auto-approved" && held.change === identity.change &&
+    accountingMatches && held.mode === "auto-approved" && held.change === identity.change &&
     held.phase === "finish" && held.purpose === "candidate" && held.target === identity.candidate &&
     [held.requestSha256, held.exportSha256, held.configurationSha256, held.scopeSha256].every(digest) &&
     held.configurationSha256 === hostConfigurationSha256 &&
     Number.isSafeInteger(held.invocations) && held.invocations > 0 &&
     typeof held.reservedAt === "string" && Number.isFinite(Date.parse(held.reservedAt)) &&
-    held.upperUsdMicros === spend.upperUsdMicros && spend.heldUsdMicros === held.upperUsdMicros && text(held.attempt) &&
+    text(held.attempt) &&
     path.basename(hold) === sha256(stableJson([held.change, held.attempt]) + "\n") + ".json" &&
     !lstatSync(path.join(spend.ledgerReference, "settlement-" + path.basename(hold)), { throwIfNoEntry: false }) &&
     !lstatSync(path.join(path.dirname(spend.ledgerReference), ".direct-review-" + sha256(stableJson(held.change) + "\n")), { throwIfNoEntry: false }),
   "Review spend hold is untrusted, settled or differs from the finish scope");
 }
 
-function withRemediationHold(spend, identity, records, hostConfigurationSha256, action) {
+function withRemediationHold(spend, identity, records, hostConfigurationSha256, lowTouch, action) {
   privateRecords(spend.ledgerReference, [identity.repo, identity.workspace, records]);
   const lock = path.join(spend.ledgerReference, "lock");
   try { mkdirSync(lock, { mode: 0o700 }); }
   catch { throw new Error("Review spend ledger is busy or unsettled"); }
-  try { verifyRemediationHold(spend, identity, records, hostConfigurationSha256); return action(); }
+  try { verifyRemediationHold(spend, identity, records, hostConfigurationSha256, lowTouch); return action(); }
   finally { rmdirSync(lock); }
 }
 
@@ -455,7 +461,7 @@ export async function protectedRemediation({ input, state, policy, remote, now, 
     const decision = prRemediationAdmission({ policy, identity, grant, finding, spend, remote,
       remoteSha256: input.finishRemote.sha256, goal, now });
     if (decision.action !== "reserve-remediation") return decision;
-    const reservation = withRemediationHold(spend, identity, records, hostConfigurationSha256, () => claimPrRemediation({ records, identity, grant, finding, spend,
+    const reservation = withRemediationHold(spend, identity, records, hostConfigurationSha256, policy.lowTouch, () => claimPrRemediation({ records, identity, grant, finding, spend,
       remoteSha256: input.finishRemote.sha256, decision, hostConfigurationSha256,
       finishCheckpoint: input.finishCheckpoint, finishRemote: input.finishRemote }));
     return { ...decision, action: "remediation-ready", reservation };
@@ -467,12 +473,16 @@ export async function protectedRemediation({ input, state, policy, remote, now, 
   "Remediation reservation differs from this finish grant");
   need(remote.implementation?.state === "OPEN" && remote.implementation.head === identity.candidate &&
     remote.implementation.url === reservation.decision.pullRequest, "Remediation PR or head changed during the local cycle");
-  verifyRemediationHold(reservation.spend, identity, records, hostConfigurationSha256);
+  verifyRemediationHold(reservation.spend, identity, records, hostConfigurationSha256, policy.lowTouch);
   const settlement = read(request.settlement);
+  const budget = policy.lowTouch.budget;
+  const unit = budget?.mode === "tokens" ? "Tokens" : "UsdMicros";
+  const used = settlement["used" + unit];
+  const amountSettled = budget?.mode === "unlimited" ? !Object.hasOwn(settlement, "usedTokens") :
+    Number.isSafeInteger(used) && used >= 0 && used <= reservation.spend["upper" + unit];
   need(observed(settlement) && settlement.reservationSha256 === request.reservation.sha256 &&
     settlement.grantReference === grant.reference && settlement.processesSettled === true &&
-    Number.isSafeInteger(settlement.usedUsdMicros) && settlement.usedUsdMicros >= 0 &&
-    settlement.usedUsdMicros <= reservation.spend.upperUsdMicros && Number.isFinite(settlement.usedMinutes) &&
+    amountSettled && (!budget || !Object.hasOwn(settlement, "usedUsdMicros")) && Number.isFinite(settlement.usedMinutes) &&
     settlement.usedMinutes >= 0 && settlement.usedMinutes <= reservation.spend.upperMinutes &&
     ![grant.reference, reservation.finding.reference, reservation.spend.reference].includes(settlement.reference),
   "Remediation settlement or held spend is unverified");
@@ -484,7 +494,7 @@ export async function protectedRemediation({ input, state, policy, remote, now, 
     regressionGate: request.regressionGate, verifyHandover });
   need(settlement.head === request.head && settlement.reviewReference === verified.proof.deltaReview.reference &&
     settlement.regressionGate === verified.regressionGate, "Remediation settlement differs from the reviewed exact candidate");
-  const completion = withRemediationHold(reservation.spend, identity, records, hostConfigurationSha256, () => completePrRemediation({
+  const completion = withRemediationHold(reservation.spend, identity, records, hostConfigurationSha256, policy.lowTouch, () => completePrRemediation({
     reservationRef: request.reservation, reservation, head: request.head,
     proof: { ...verified.proof, regressionGate: verified.regressionGate } }));
   return { action: "remediation-complete", reason: null, remoteWrites: false, head: request.head,

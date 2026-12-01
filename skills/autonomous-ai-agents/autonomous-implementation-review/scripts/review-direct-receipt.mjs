@@ -240,7 +240,8 @@ export function classifyNativeOutputError(error) {
 
 const passProcess = (process) => process.quiescent === true && process.code === 0 && process.signal === null && process.outcome === "exit";
 
-export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference, requireUpstreamProof = false }) {
+export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference,
+  requireUpstreamProof = false, versioned = false }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
   "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence"]);
@@ -332,7 +333,7 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   let receipt;
   try {
     receipt = admitDirectReceipt(request, context, report, index, reference, prepared.manifest.packets[index], {
-      framedOnly: true, strictFrame: Boolean(proofLevel), binding: packetIdentity(prepared, index, launch.session),
+      framedOnly: true, strictFrame: Boolean(proofLevel), versioned, binding: packetIdentity(prepared, index, launch.session),
     });
   } catch (error) {
     if (error instanceof ReceiptFramingError) error.nativeSession = nativeSession;
@@ -346,7 +347,9 @@ const findings = "Verdict: Findings";
 const beginReceipt = "BEGIN_REVIEW_RECEIPT";
 const endReceipt = "END_REVIEW_RECEIPT";
 const details = ["path", "line", "impact", "trigger", "remedy"];
-const body = (value) => need(relative(value.path) && Number.isSafeInteger(value.line) && value.line > 0 &&
+const body = (value, versioned = false) => need((relative(value.path) ||
+  versioned && typeof value.path === "string" && value.path.startsWith("/") && relative(value.path.slice(1))) &&
+  Number.isSafeInteger(value.line) && value.line > 0 &&
   ["impact", "trigger", "remedy"].every((key) => text(value[key])), "Invalid receipt finding");
 
 export function receiptContext(request, prepared) {
@@ -374,6 +377,7 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
   const packetNumber = index + 1;
   const fix = request.snapshot?.prFix;
   const localFix = request.snapshot?.localFix;
+  const citation = request.snapshot?.citationPrior;
   const header = candidate ? `Target: ${context.target}` : "Policy: charter-v1";
   const schema = candidate
     ? 'JSON object with target (the exact SHA), packet (the integer below), findings (array of objects with severity critical/high/medium/low, path, line, impact, trigger, remedy), and coverageLimitations (array of strings).'
@@ -381,6 +385,7 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
   const receipt = candidate
     ? { target: context.target, packet: packetNumber, findings: [], coverageLimitations: [],
       ...(fix ? { prFix: { declarationSha256: request.attachments[fix.declaration], determination: "verified" } } : {}),
+      ...(citation ? { citationChecks: [] } : {}),
       ...(localFix ? { localFix: { declarationSha256: request.attachments[localFix.declaration], determination: "verified" } } : {}) }
     : { identity: context.identity, readOnly: true, reference, verdict: clean, findings: [], observations: [],
       coverageLimitations: [], ledgerChecks: [] };
@@ -412,6 +417,10 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
       "Check that every hunk addresses a cited fix with no unrelated changes, each disposition is justified, all impacts are identified, and only unaffected ancestor coverage can be retained.",
       'Include prFix with the exact declarationSha256 and determination set to "verified" only when those conditions are established. Otherwise use determination "insufficient" and include the reason in coverageLimitations.',
     ] : []),
+    ...(citation ? [
+      `Read context/${citation.declaration}. Independently disposition each prior warning whose target path is assigned to this packet.`,
+      "In citationChecks give the warning id, disposition (fixed or unfounded), and evidence and reason that cite the assigned postimage. Report any unresolved warning by leaving its check absent. Acknowledgement is insufficient.",
+    ] : []),
     ...(localFix ? [
       `Read context/${localFix.declaration}, the ordered fix patch, and every assigned postimage. Verify each parent finding was fixed without unrelated changes or uncovered impacts.`,
       'Include localFix with the exact declarationSha256 and determination "verified" only if all dispositions and coverage are established. Report any gap in coverageLimitations.',
@@ -429,7 +438,8 @@ export class ReceiptFramingError extends Error {
   }
 }
 
-export function admitReceipt(request, context, report, index, reference, packet, { framedOnly = false, strictFrame = false, binding } = {}) {
+export function admitReceipt(request, context, report, index, reference, packet,
+  { framedOnly = false, strictFrame = false, binding, versioned = false } = {}) {
   const frame = (condition, message) => {
     if (!condition && request.reviewProtocol === "incremental-v1") throw new ReceiptFramingError(message);
     need(condition, message);
@@ -458,7 +468,17 @@ export function admitReceipt(request, context, report, index, reference, packet,
   if (request.mode === "candidate") {
     const fix = request.snapshot?.prFix;
     const localFix = request.snapshot?.localFix;
-    fields(receipt, ["target", "packet", "findings", "coverageLimitations", ...(fix ? ["prFix"] : []), ...(localFix ? ["localFix"] : [])], "candidate receipt");
+    fields(receipt, ["target", "packet", "findings", "coverageLimitations", ...(fix ? ["prFix"] : []), ...(localFix ? ["localFix"] : []),
+      ...(request.snapshot?.citationPrior ? ["citationChecks"] : [])], "candidate receipt");
+    if (request.snapshot?.citationPrior) {
+      need(versioned && Array.isArray(receipt.citationChecks), "Invalid citation checks");
+      for (const check of receipt.citationChecks) {
+        fields(check, ["id", "disposition", "path", "line", "evidence", "reason"], "citation check");
+        need(digest(check.id) && ["fixed", "unfounded"].includes(check.disposition) && relative(check.path) &&
+          packet.paths.includes("target/" + check.path) && Number.isSafeInteger(check.line) && check.line > 0 &&
+          text(check.evidence) && text(check.reason), "Invalid or unsupported citation check");
+      }
+    }
     if (localFix) {
       fields(receipt.localFix, ["declarationSha256", "determination"], "local fix determination");
       need(receipt.localFix.declarationSha256 === request.attachments[localFix.declaration] &&
@@ -476,12 +496,21 @@ export function admitReceipt(request, context, report, index, reference, packet,
     need(Array.isArray(receipt.findings) && Array.isArray(receipt.coverageLimitations) &&
       receipt.coverageLimitations.every(text) && (verdict === clean) === (receipt.findings.length === 0),
       "Contradictory candidate receipt");
+    const warnings = [];
     for (const finding of receipt.findings) {
       fields(finding, ["severity", ...details], "candidate finding");
-      body(finding);
-      need(["critical", "high", "medium", "low"].includes(finding.severity) &&
-        ["base/", "target/"].some((prefix) => packet.paths.includes(prefix + finding.path)), "Finding outside assigned diff files");
+      body(finding, versioned);
+      need(["critical", "high", "medium", "low"].includes(finding.severity), "Invalid finding severity");
+      if (!["base/", "target/"].some((prefix) => packet.paths.includes(prefix + finding.path))) {
+        need(versioned, "Finding outside assigned diff files");
+        const note = { kind: "out-of-packet", packet: index + 1, finding };
+        warnings.push({ ...note, id: hash(jsonBytes(note)) });
+      }
     }
+    if (warnings.length) return { ...receipt, verdict, warnings,
+      findings: receipt.findings.filter((finding) => !warnings.some((warning) => warning.finding === finding)),
+      coverageLimitations: [...receipt.coverageLimitations,
+        ...warnings.map(({ finding }) => `Unresolved out-of-packet citation in packet ${index + 1}: ${finding.path}:${finding.line}`)] };
     return { ...receipt, verdict };
   }
 

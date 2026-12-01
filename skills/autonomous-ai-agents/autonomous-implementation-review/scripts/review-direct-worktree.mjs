@@ -168,3 +168,57 @@ export async function retainedLocalFix(request, expect, prepared, verifyDirect) 
   "Local fix parent findings, disposition or zero-waiver coverage are unproved");
   return verified;
 }
+
+
+// Reconstruct the prior warnings from sealed receipts, then independently
+// evaluate each disposition against the assigned, committed postimage.
+export async function citationLimitations(request, expect, prepared, observations, sessions, verifyDirect) {
+  const prior = request.snapshot.citationPrior;
+  if (!prior) return [];
+  need(expect.maxBudgetUsd === undefined, "Citation disposition requires versioned review authority");
+  const workspace = request.worker.identity.workspace;
+  need([prior.directory, prior.request, prior.export].every((item) => separate(item, workspace)),
+    "Citation evidence overlaps the review workspace");
+  const bytes = await readClosed(prior.request, totalLimit);
+  const old = parseStrictJson(bytes);
+  validateReviewRequest(old);
+  need(bytes.equals(jsonBytes(old)) && hash(bytes) === prior.requestSha256 && old.mode === "candidate" &&
+    old.worker.identity.change === request.worker.identity.change && old.snapshot.plan === request.snapshot.plan &&
+    old.snapshot.planDigest === request.snapshot.planDigest && old.snapshot.base === request.snapshot.base &&
+    equal(old.policy, request.policy) && old.standalone === request.standalone && !old.snapshot.citationPrior &&
+    !old.packetRetry && !old.snapshot.localFix, "Citation predecessor differs from the original review scope");
+  if (old.snapshot.target !== request.snapshot.target)
+    git(workspace, "merge-base", "--is-ancestor", old.snapshot.target, request.snapshot.target);
+  const oldPrepared = await checkExport(prior.export, prior.exportSha256, old);
+  const verified = await verifyDirect(prior.directory, old, { ...expect, requestSha256: prior.requestSha256,
+    exportSha256: prior.exportSha256, statusSha256: prior.statusSha256 }, oldPrepared, true);
+  const warnings = verified.replay.observations.flatMap((item) => item.receipt?.warnings ?? []);
+  const declaration = parseStrictJson(prepared.files.get("context/" + prior.declaration));
+  const nativeSessions = new Set(verified.replay.observations.map((item) => item.nativeSession).filter(Boolean));
+  need(verified.phase === "complete" && verified.proofComplete === true && warnings.length > 0 &&
+    equal(declaration, { priorStatusSha256: prior.statusSha256, warnings }) &&
+    sessions.every((session) => !verified.sessions.includes(session)) &&
+    observations.every((item) => !nativeSessions.has(item.nativeSession)),
+  "Citation predecessor or independent disposition session is unproved");
+  return checkCitationCoverage(warnings, oldPrepared, prepared, observations);
+}
+
+export function checkCitationCoverage(warnings, oldPrepared, prepared, observations) {
+  const checked = new Set();
+  for (const [index, item] of observations.entries()) {
+    for (const check of item.receipt?.citationChecks ?? []) {
+      const warning = warnings.find(({ id }) => id === check.id);
+      const name = "target/" + check.path;
+      const postimage = prepared.files.get(name);
+      need(warning?.finding.path === check.path && !checked.has(check.id) && prepared.manifest.packets[index].paths.includes(name) &&
+        postimage && check.line <= utf8(postimage).split("\n").length, "Citation check is not backed by its assigned postimage");
+      if (check.disposition === "fixed") {
+        const before = oldPrepared.files.get(name);
+        need(before && !before.equals(postimage), "Fixed citation lacks a changed postimage");
+      }
+      checked.add(check.id);
+    }
+  }
+  return warnings.filter(({ id }) => !checked.has(id)).map(({ finding }) =>
+    `Unresolved prior out-of-packet citation: ${finding.path}:${finding.line}`);
+}

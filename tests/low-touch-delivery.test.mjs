@@ -532,7 +532,8 @@ test("local harness admits only the legacy schema 1 and validated Direct-CLI sch
   assert.equal(readHost("direct", { schemaVersion: 3, reviewer, maxBudgetUsd: 0.25 }), null);
   assert.throws(() => readHost("invalid-direct", { schemaVersion: 3, reviewer, maxBudgetUsd: 0 }), /per-session reviewer cost/);
   assert.throws(() => readHost("retired-pilot", { schemaVersion: 2 }), /Invalid Direct-CLI host configuration fields/);
-  assert.throws(() => readHost("worker-assignment", { schemaVersion: 4, reviewer, maxBudgetUsd: 0.25 }), /per-session reviewer cost/);
+  assert.equal(readHost("versioned-direct", { schemaVersion: 4, reviewer }), null);
+  assert.throws(() => readHost("mixed-accounting", { schemaVersion: 4, reviewer, maxBudgetUsd: 0.25 }), /Direct-CLI host configuration/);
 });
 
 test("host-owned CLI and MCP harnesses both seal the committed SHA and fail closed on mismatch", async (t) => {

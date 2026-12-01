@@ -3,12 +3,17 @@
 Read the root contract at the frozen plan's verified integrated parent.
 Only a top-level `<!-- openspec-low-touch: {} -->` marker selects this policy.
 Legacy plans and sealed reviews retain their original interpretation.
-The marker can carry `mode`, `phases`, `maxReviews`, `maxAutoRecoveries`, `maxTotalUsd`,
-`maxPackets`, `publicZeroCost` and `standingTriggers`. Legacy defaults are `auto-approved`, all of
+The marker can carry `mode`, `phases`, `maxReviews`, `maxAutoRecoveries`,
+`budget`, `publicZeroCost` and `standingTriggers`. A schema-2 budget selects
+`tokens` or `unlimited`. Token mode declares `maxInvocationTokens`,
+`maxRunTokens` and `maxChangeTokens`. Both modes default to `maxRounds: 2`
+and may set a cumulative `maxPackets`. An adopting parent uses one
+durable change ledger for all reservations. Earlier plans can still read
+the legacy `maxTotalUsd` and `maxPackets` fields. Legacy defaults are `auto-approved`, all of
 `["planning","execution","finish"]`, 10 primary reviews, 3 automatic recoveries and USD 25 per change,
 and an empty standing list. The file is authoritative only for a verified
 integrated parent. A candidate marker confers no authority for its own change.
-An explicit `maxPackets` selects the prospective defaults of 12 reviews and
+An explicit legacy `maxPackets` selects defaults of 12 reviews and
 USD 30 unless narrower values are declared; the packet cap bounds reserved
 invocations. `publicZeroCost: true` admits a zero-cost existing public PR diff
 or source exposure only with a fresh, verified public visibility observation
@@ -69,8 +74,8 @@ Other edits remain scope drift and need explicit authority.
 
 An integrated parent can explicitly select `openspec-proposal:
 propose-to-finish-ready`. Before drafting, the authorized `proposal`
-`prepare` call seals the goal, scope, invariants, non-goals and finite USD
-and minute ceilings in private `briefRecords`. Carry the returned `briefSeal`
+`prepare` call seals the goal, scope, invariants, non-goals, applicable
+review budget and finite minute ceiling in private `briefRecords`. Carry the returned `briefSeal`
 through charter review and plan-only freeze. After committing the plan,
 `brief-continue` checks the sealed freeze, exact clean planning bytes and
 modes, scope, invariant and non-goal preservation, and a retained budget
@@ -78,8 +83,8 @@ observation. It emits a brief-bound local approval and grant with
 `finishAuthorized: false`; the caller still performs local dispatch and gates.
 The frozen outcome must exactly match the sealed goal. Any drift, missing
 validation or review, or exhausted ceiling stops. Finish remains separately
-authorized. The remaining USD ceiling is recorded in the grant; later paid
-reviews still need their normal ledger admission and configured cap.
+authorized. The grant records the verified review budget or the remaining
+legacy USD ceiling. Later reviews require ledger admission under that authority.
 
 ## Exact task child
 
@@ -107,17 +112,19 @@ Any other change follows the ordinary exact-candidate review route.
 ## Host configuration and finish triggers
 
 A separately authorized planning, local execution or protected finish phase
-must be in force before a paid review. For an adopting parent, the contained
+must be in force before a contained review. For an adopting parent, the contained
 runner uses the external host configuration hash and a durable pre-launch
 claim shared across that change's configured phases. A run can select
 `explicit` with its own separate exact single-run grant. Eligible verified
 framing and transport retries, and an unchanged Cycle-1 approach reset,
 consume the separate automatic recovery allowance; other retries require a
-fresh distinct grant. Every attempt still reserves its worst-case cost before
-launch. When any cost is reported, a settled run records each launched packet's
-reported cost or its full packet hold when absent; unlaunched packets are not
-charged. No reported cost retains the full reservation; malformed telemetry fails
-closed without a lower settlement.
+fresh distinct grant. Token mode reserves the declared worst-case tokens
+before launch and retains every unreported hold across attempts, including
+reservations left by an interrupted packet sequence. Malformed or unverified
+telemetry fails closed without reducing the hold. Unlimited mode records
+the run and its finite round, packet and count authority. Legacy USD
+accounting retains its original settlement rules, including launched-only
+accounting for halted runs when some cost was reported.
 During automatic candidate execution, an
 operator-signed grant can raise lower caps under the original plan parent's
 ceilings. The reviewer verifies the independent operator key pin and binds

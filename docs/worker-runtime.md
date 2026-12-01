@@ -7,9 +7,9 @@ For an adopting parent, use a schema 4 pair with independently pinned schema 2 r
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.15.0 and next 0.9.0 packages from the
-   `openspec-development` 1.15.0 bundle and the separately selected
-   orchestration 0.30.0 package from `autonomous-orchestration` 1.20.0.
+   complete delivery 1.16.0 and next 0.9.0 packages from the
+   `openspec-development` 1.16.0 bundle and the separately selected
+   orchestration 0.31.0 package from `autonomous-orchestration` 1.21.0.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.
    Check the exact CLI and supporting file bytes outside the workspace before

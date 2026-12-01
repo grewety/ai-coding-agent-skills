@@ -29,6 +29,7 @@ export function createDirectPacket({ verifyDirectPacket, receiptContext, Receipt
         launch = fallback;
       }
       const result = verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index, launch,
+        versioned: expect.maxBudgetUsd === undefined,
         stdout, runtime, maxBudgetUsd: expect.maxBudgetUsd, proofLevel: expect.proofLevel, reference: "direct-cli:" + request.session });
       return expect.fallbackRuntime && !result.failure ? { ...result, reviewer: { runtime, session: launch.session } } : result;
     } catch (error) {
@@ -309,7 +310,9 @@ function inventory(value) {
 }
 
 function validateReviewRequest(request) {
-  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry", "receiptSchemaVersion", "containmentClassification"]);
+  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry", "receiptSchemaVersion", "containmentClassification", "standalone"]);
+  need(request.standalone === undefined || request.standalone === true && !request.policy && request.mode === "candidate",
+    "Invalid standalone review selection");
   need(request.reviewProtocol === undefined || request.reviewProtocol === "incremental-v1" && request.policy,
     "Unsupported or unbound review protocol");
   need(request.receiptSchemaVersion === undefined || request.receiptSchemaVersion === 2 && request.mode === "approach",
@@ -335,7 +338,7 @@ function validateReviewRequest(request) {
     absolute(w.identity.workspace) && plain(w.authority) && w.identity.role === (request.mode === "candidate" ? "reviewer" : "approach-reviewer") &&
     ![w.identity.implementerSession, w.authority.authorSession, w.authority.orchestrator].includes(request.session), "Invalid independent worker binding");
   inventory(w.identity.inputs);
-  validatePlanningInputs(w.identity.change, w.identity.inputs, undefined, Boolean(request.policy));
+  if (!request.standalone) validatePlanningInputs(w.identity.change, w.identity.inputs, undefined, Boolean(request.policy));
   if (request.policy !== undefined) {
     fields(request.policy, ["parent", "target"], "integrated policy binding", ["planningModes", "finishReference"]);
     need(sha(request.policy.parent) && sha(request.policy.target) &&
@@ -358,7 +361,19 @@ function validateReviewRequest(request) {
     request.limits.diffBytes <= fileLimit, "Invalid diff packet limit");
   const s = request.snapshot;
   if (request.mode === "candidate") {
-    fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix", "localFix"]);
+    fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix", "localFix", "citationPrior"]);
+    if (request.standalone) need(Object.keys(w.identity.inputs).length === 0 && s.plan === s.base &&
+      s.planDigest === hash(jsonBytes({ base: s.base })) && !s.archiveEvidence && !s.prFix && !s.localFix,
+    "Standalone identity must use the exact diff base and an empty planning inventory");
+    if (s.citationPrior !== undefined) {
+      const prior = s.citationPrior;
+      fields(prior, ["declaration", "directory", "statusSha256", "request", "requestSha256", "export", "exportSha256"],
+        "citation review predecessor");
+      need(!request.packetRetry && !s.prFix && !s.localFix && !s.archiveEvidence &&
+        relative(prior.declaration) && Object.hasOwn(request.attachments, prior.declaration) &&
+        [prior.directory, prior.request, prior.export].every(absolute) &&
+        [prior.statusSha256, prior.requestSha256, prior.exportSha256].every(digest), "Invalid citation review predecessor");
+    }
     if (s.archiveEvidence !== undefined) inventory(s.archiveEvidence);
     if (s.localFix !== undefined) {
       const fix = s.localFix;
@@ -593,4 +608,57 @@ function settingsFromRuntime(runtime, proofLevel) {
 }
 
 return settingsFromRuntime;
+}
+
+export function createDirectInputLoader({ readJson, validateReviewRequest, digest, settingsFromRuntime, reviewProofLevels, usdMicros }) {
+  return async function loadDirectInputs(requestFile, expectFile) {
+    const request = await readJson(requestFile);
+    validateReviewRequest(request);
+    const expect = await readJson(expectFile);
+    fields(expect, ["schemaVersion", "requestSha256", "exportSha256", "configurationSha256", "model"],
+      "independent Direct-CLI expectation", ["statusSha256", "harness", "runtime", "fallbackRuntime", "maxBudgetUsd", "proofLevel", "packetRetry"]);
+    need(expect.schemaVersion === 2 && expect.requestSha256 === hash(jsonBytes(request)) &&
+      (expect.exportSha256 === null || digest(expect.exportSha256)) && digest(expect.configurationSha256) &&
+      typeof expect.model === "string" && (expect.statusSha256 === undefined || digest(expect.statusSha256)),
+    "Direct-CLI request differs from independently retained binding");
+    need(expect.proofLevel === undefined || reviewProofLevels.includes(expect.proofLevel), "Invalid retained review proof level");
+    need(equal(expect.packetRetry ?? null, request.packetRetry ?? null), "Packet retry differs from independent expectation");
+    need(expect.runtime || expect.maxBudgetUsd === undefined, "Incomplete Direct-CLI runtime expectation");
+    if (expect.runtime) {
+      settingsFromRuntime(expect.runtime, expect.proofLevel);
+      if (expect.maxBudgetUsd !== undefined) usdMicros(expect.maxBudgetUsd);
+      need(expect.runtime.model === expect.model, "Direct-CLI runtime model differs");
+    }
+    if (expect.fallbackRuntime) need(expect.proofLevel === "receipt-only" && expect.runtime &&
+      equal(pinnedFallbackRuntime(expect.runtime, settingsFromRuntime(expect.fallbackRuntime, expect.proofLevel)), expect.fallbackRuntime),
+    "Fallback runtime differs from its pinned primary");
+    if (request.mode === "approach") {
+      need(expect.model === request.snapshot.record.binding.model &&
+        (!expect.runtime || expect.runtime.client === request.snapshot.record.binding.client),
+      "Approach reviewer differs from the fixed charter binding");
+    }
+    return { request, expect };
+  };
+}
+
+export function createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha, tree, blob }) {
+  return ({ request, workspace, change, w, s, frozenTree, newTree, oldTree, common, remember, custom }) => {
+  for (const [name, bytes] of planFiles(w, frozenTree, true, undefined, custom)) common.push(remember("plan/" + name, bytes));
+  const logicalTree = relocatedPlan({ change, targetTree: newTree, baseTree: oldTree, frozenTree,
+    predecessor: () => {
+      const [target, ...parents] = utf8(git(workspace, "rev-list", "--parents", "-n", "1", s.target)).trim().split(" ");
+      need(target === s.target && parents.length === 1 && sha(parents[0]), "Archive requires one verified immediate parent");
+      git(workspace, "merge-base", "--is-ancestor", s.plan, parents[0]);
+      git(workspace, "merge-base", "--is-ancestor", s.base, parents[0]);
+      const parentTree = tree(workspace, parents[0]);
+      planFiles(w, parentTree, false, undefined, custom);
+      return parentTree;
+    },
+    additions: (name, entry) => {
+      const expected = custom ? s.archiveEvidence : request.attachments;
+      return expected && Object.hasOwn(expected, name) && expected[name] === hash(blob(workspace, entry, name));
+    },
+  });
+  planFiles(w, logicalTree, false, undefined, custom);
+  };
 }

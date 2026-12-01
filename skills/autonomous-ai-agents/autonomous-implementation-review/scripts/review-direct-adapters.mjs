@@ -56,7 +56,7 @@ export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authe
       return { args: ["--print", "--output-format", "stream-json", "--verbose", "--session-id", session,
         "--model", model, ...effort("--effort", reasoningEffort), "--no-session-persistence", "--no-chrome", "--safe-mode", "--restricted",
         "--setting-sources", "", "--strict-mcp-config", "--mcp-config", noMcp, "--permission-mode", "dontAsk", "--permission-prompts", "none", "--disable-slash-commands",
-        "--tools", "Read", "--allowedTools", "Read", "--max-turns", "128", "--max-budget-usd", String(maxBudgetUsd)],
+        "--tools", "Read", "--allowedTools", "Read", "--max-turns", "128", ...(maxBudgetUsd === undefined ? [] : ["--max-budget-usd", String(maxBudgetUsd)])],
       format: "claude-read", transport: "stdin" };
     case "codex":
       return { args: ["--ask-for-approval", "never", "--disable", "shell_tool", "-c", 'web_search="disabled"',
@@ -337,7 +337,7 @@ export function auditClaudeStream(proc, runtime, assigned, probe, files) {
     Number.isSafeInteger(end.num_turns) && end.num_turns > 0 && end.num_turns <= (runtime.maxTurns ?? 128) &&
     (end.total_cost_usd === undefined || typeof end.total_cost_usd === "number" &&
       Number.isFinite(end.total_cost_usd) &&
-      end.total_cost_usd >= 0 && end.total_cost_usd <= (runtime.maxBudgetUsd ?? 1)),
+      end.total_cost_usd >= 0 && end.total_cost_usd <= (runtime.direct ? runtime.maxBudgetUsd ?? Infinity : runtime.maxBudgetUsd ?? 1)),
     "Invalid terminal native stream result");
   const paths = new Set(assigned.map((name) => "/review/" + name));
   const pending = new Map();

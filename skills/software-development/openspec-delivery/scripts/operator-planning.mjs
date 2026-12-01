@@ -3,7 +3,7 @@ import path from "node:path";
 import { readBounded, separate, sha256, stableJson } from "./evidence-retention.mjs";
 import { need, observed, same, sealedObservation, text } from "./operator-records.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
-import { reviewProofMatches } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewProofMatches } from "./low-touch-policy.mjs";
 import { withinScope } from "./delivery-control.mjs";
 
 function grantMatches(grant, context, workspace) {
@@ -188,15 +188,31 @@ export function verifyBriefContinuation({ brief, briefSha256, freeze, freezeSha2
     contract.scope.every((file) => withinScope(file, brief.scope)) &&
     brief.invariants.every((item) => contract.invariants.includes(item)) &&
     brief.nonGoals.every((item) => contract.nonGoals.includes(item)) &&
-    Number.isFinite(brief.maxMinutes) && brief.maxMinutes > 0 && Number.isFinite(brief.maxTotalUsd) && brief.maxTotalUsd > 0 &&
+    Number.isFinite(brief.maxMinutes) && brief.maxMinutes > 0 &&
     contract.budgets.minutes <= brief.maxMinutes, "Frozen Goal Contract exceeds the sealed brief");
   need(observed(spend) && spend.change === context.change && spend.briefSha256 === briefSha256 && spend.plan === context.plan &&
-    Number.isFinite(spend.minutesUsed) && spend.minutesUsed >= 0 && spend.minutesUsed < brief.maxMinutes &&
-    Number.isFinite(spend.totalUsd) && spend.totalUsd >= 0 && spend.totalUsd < brief.maxTotalUsd &&
-    /^\d+(?:\.\d{1,6})?$/.test(String(spend.totalUsd)), "Brief budget use is unverified or exhausted");
+    Number.isFinite(spend.minutesUsed) && spend.minutesUsed >= 0 && spend.minutesUsed < brief.maxMinutes,
+  "Brief budget use is unverified or exhausted");
   const remainingMinutes = Math.floor(Math.min(contract.budgets.minutes, brief.maxMinutes - spend.minutesUsed));
-  const limitMicros = Math.round(brief.maxTotalUsd * 1_000_000) - Math.round(spend.totalUsd * 1_000_000);
-  need(remainingMinutes > 0 && Number.isSafeInteger(limitMicros) && limitMicros > 0, "Brief budget exhausted");
+  need(remainingMinutes > 0, "Brief budget exhausted");
+  let accounting;
+  if (policy.lowTouch?.budget) {
+    need(Object.hasOwn(brief, "reviewBudget") && !Object.hasOwn(brief, "maxTotalUsd") && !Object.hasOwn(spend, "totalUsd"),
+      "Versioned brief and review accounting are required");
+    const { budget } = reviewAuthority(policy.lowTouch, { phase: "execution", budget: brief.reviewBudget });
+    if (budget.mode === "tokens") {
+      need(Number.isSafeInteger(spend.tokensUsed) && spend.tokensUsed >= 0 &&
+        budget.maxChangeTokens - spend.tokensUsed >= budget.maxInvocationTokens, "Brief token budget is exhausted or unverified");
+    } else need(!Object.hasOwn(spend, "tokensUsed"), "Unlimited brief cannot contain token charges");
+    accounting = { reviewBudget: budget };
+  } else {
+    need(!Object.hasOwn(brief, "reviewBudget") && Number.isFinite(brief.maxTotalUsd) && brief.maxTotalUsd > 0 &&
+      Number.isFinite(spend.totalUsd) && spend.totalUsd >= 0 && spend.totalUsd < brief.maxTotalUsd &&
+      /^\d+(?:\.\d{1,6})?$/.test(String(spend.totalUsd)), "Brief budget use is unverified or exhausted");
+    const limitMicros = Math.round(brief.maxTotalUsd * 1_000_000) - Math.round(spend.totalUsd * 1_000_000);
+    need(Number.isSafeInteger(limitMicros) && limitMicros > 0, "Brief budget exhausted");
+    accounting = { maxTotalUsd: limitMicros / 1_000_000 };
+  }
   const reference = `brief:${briefSha256}:${freezeSha256}`;
   const binding = { schemaVersion: 1, change: context.change, workspace: workspace.workspace, plan: context.plan,
     planDigest: goal.digest, mode: "goal-first", policyRevision: context.parent, verified: true,
@@ -204,6 +220,6 @@ export function verifyBriefContinuation({ brief, briefSha256, freeze, freezeSha2
   const approval = { ...binding, kind: "exact-goal-approval", approved: true, reference: `${reference}:approval` };
   const grant = { ...binding, kind: "local-execution-grant", localOnly: true, reference: `${reference}:grant`,
     approvalReference: approval.reference, budgets: { minutes: remainingMinutes, corrections: contract.budgets.corrections },
-    stop: contract.localAuthority.stop, commits: contract.localAuthority.commits, maxTotalUsd: limitMicros / 1_000_000 };
+    stop: contract.localAuthority.stop, commits: contract.localAuthority.commits, ...accounting };
   return { approval, grant, executionAuthorized: true, finishAuthorized: false };
 }

@@ -20,7 +20,7 @@ and the plan-only commit. The `brief-continue` command verifies the frozen
 inputs, exact outcome, scope, invariants, non-goals and retained budget
 observation, then returns local approval and a bounded grant with no finish
 authority. It does not itself dispatch work. The grant records the remaining
-USD ceiling; later paid reviews still require normal ledger admission and its
+review ceiling; later reviews still require normal ledger admission and its
 configured cap. A mismatch or exhausted ceiling stops.
 
 For a content-bound Goal-First card, use `contentApproval: true` when

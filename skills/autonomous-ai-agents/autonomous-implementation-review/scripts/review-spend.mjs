@@ -5,36 +5,49 @@ import { createPublicKey, verify } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, readJson, separate, sha, text } from "./review-inputs.mjs";
-import { reviewAuthority, usdMicros } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewBudget, reviewTokenReservation, usdMicros } from "./low-touch-policy.mjs";
 import { trustedJson } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 
 const maximumEntries = 1024;
 const ownedMarker = Symbol("owned review marker");
 const scopeFields = ["change", "phase", "purpose", "target", "requestSha256", "exportSha256", "configurationSha256",
-  "attempt", "scopeSha256", "upperUsdMicros", "invocations"];
+  "attempt", "scopeSha256", "invocations"];
+const accountingFields = (scope) => scope.budget
+  ? ["budget", "citationPriorStatus", ...(scope.budget.mode === "tokens" ? ["upperTokens"] : [])]
+  : ["upperUsdMicros"];
+const reservationFields = (scope) => [...scopeFields, ...accountingFields(scope)];
+const sameScope = (left, right) => reservationFields(right).every((name) => equal(left[name], right[name]));
+const positive = (value) => Number.isSafeInteger(value) && value > 0;
+const validReservation = (record) => record.budget
+  ? record.schemaVersion === 2 && (record.citationPriorStatus === null || digest(record.citationPriorStatus)) && equal(reviewBudget(record.budget), record.budget) &&
+    reviewTokenReservation(record.budget, record.invocations) === record.upperTokens
+  : record.schemaVersion === 1 && positive(record.upperUsdMicros);
 
-export function reviewSpendScope(request, expect, prepared, config, admission) {
+export function reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin) {
   const { identity, authority, acceptance, scope, nonGoals } = request.worker;
   const invocations = prepared.manifest.packets.length * (config.fallbackReviewer ? 2 : 1) + (expect.schemaVersion === 2 ? 0 : 1);
   const target = request.mode === "candidate" ? request.snapshot.target :
     hash(jsonBytes({ inputs: identity.inputs, modes: request.policy?.planningModes }));
-  const upperUsdMicros = invocations * usdMicros(config.maxBudgetUsd);
-  need(Number.isSafeInteger(upperUsdMicros), "Unproved full review cost");
+  const reservation = budget ? {
+    budget, citationPriorStatus: request.snapshot?.citationPrior?.statusSha256 ?? null, ...(budget.mode === "tokens" ? { upperTokens: reviewTokenReservation(budget, invocations) } : {}),
+  } : { upperUsdMicros: invocations * usdMicros(config.maxBudgetUsd) };
+  need(budget || positive(reservation.upperUsdMicros), "Unproved full review cost");
   return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
     requestSha256: expect.requestSha256, exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256,
     attempt: identity.attempt, scopeSha256: hash(jsonBytes({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
+      ...(identityPin ? { ledgerIdentity: identityPin } : {}),
       ...(admission.nativeQualification ? { nativeQualificationSha256: hash(jsonBytes(admission.nativeQualification)) } : {}),
       ...(admission.concurrencyQualification ? { concurrencyQualificationSha256: hash(jsonBytes(admission.concurrencyQualification)) } : {}),
       ...(expect.explicit ? { explicit: expect.explicit, generator: expect.generator } : {}),
       ...(expect.schemaVersion === 2 ? { reviewer: expect.runtime, ...(expect.proofLevel ? { proofLevel: expect.proofLevel } : {}) } : {}) })),
-    upperUsdMicros, invocations };
+    ...reservation, invocations };
 }
 
 function verifyGrant(grant, kind, scope) {
-  fields(grant, ["kind", "reference", "verified", "runs", ...scopeFields], "single-run review grant");
+  fields(grant, ["kind", "reference", "verified", "runs", ...reservationFields(scope)], "single-run review grant");
   need(grant.kind === kind && grant.verified === true && grant.runs === 1 && text(grant.reference) &&
-    scopeFields.every((name) => scope[name] === grant[name]), "Missing distinct exact single-run review or retry authority");
+    sameScope(grant, scope), "Missing distinct exact single-run review or retry authority");
 }
 
 async function protectedLedger(root, excluded) {
@@ -45,7 +58,9 @@ async function protectedLedger(root, excluded) {
 }
 
 const extensionName = (reference) => "extension-" + hash(jsonBytes(reference)) + ".json";
-const capFields = ["maxReviews", "maxTotalUsd"];
+const spendCaps = (policy) => ({ maxReviews: policy.maxReviews,
+  ...(policy.budget ? policy.budget.mode === "tokens" ? { maxChangeTokens: policy.budget.maxChangeTokens } : {} :
+    { maxTotalUsd: policy.maxTotalUsd }) });
 const planFields = ["change", "plan", "planDigest", "policyRevision", "approvalReference", "executionReference"];
 const timestamp = (value) => {
   const milliseconds = typeof value === "string" ? Date.parse(value) : NaN;
@@ -53,7 +68,7 @@ const timestamp = (value) => {
   return milliseconds;
 };
 
-async function ledgerIdentity(directory, excluded) {
+export async function ledgerIdentity(directory, excluded) {
   await protectedLedger(directory, excluded);
   const { dev, ino, birthtimeNs } = await lstat(directory, { bigint: true });
   return hash(jsonBytes([directory, String(dev), String(ino), String(birthtimeNs)]));
@@ -64,7 +79,7 @@ function verifyExtension(envelope, publicKey) {
   const { grant, signature } = envelope;
   fields(grant, ["schemaVersion", "kind", "reference", ...planFields, "ledgerIdentity", "baseCaps", "caps",
     "validFrom", "expiresAt"], "review extension grant");
-  need(grant.schemaVersion === 1 && grant.kind === "review-budget-extension" &&
+  need([1, 2].includes(grant.schemaVersion) && grant.kind === "review-budget-extension" &&
     typeof grant.reference === "string" && /^[!-~]{1,256}$/.test(grant.reference) &&
     text(grant.change) && sha(grant.plan) && digest(grant.planDigest) && sha(grant.policyRevision) &&
     text(grant.approvalReference) && text(grant.executionReference) && digest(grant.ledgerIdentity),
@@ -72,18 +87,16 @@ function verifyExtension(envelope, publicKey) {
   const from = timestamp(grant.validFrom);
   const until = timestamp(grant.expiresAt);
   need(from < until, "Invalid review extension validity window");
+  const capFields = ["maxReviews", ...(grant.schemaVersion === 1 ? ["maxTotalUsd"] :
+    Object.hasOwn(grant.baseCaps ?? {}, "maxChangeTokens") ? ["maxChangeTokens"] : [])];
   fields(grant.baseCaps, capFields, "review extension base caps");
   fields(grant.caps, [], "review extension caps", capFields);
-  need(Object.keys(grant.caps).length > 0 && Number.isSafeInteger(grant.baseCaps.maxReviews) && grant.baseCaps.maxReviews > 0,
-    "Invalid review extension caps");
-  usdMicros(grant.baseCaps.maxTotalUsd);
-  if (grant.caps.maxReviews !== undefined) {
-    need(Number.isSafeInteger(grant.caps.maxReviews) && grant.caps.maxReviews > grant.baseCaps.maxReviews,
-      "Review extension must raise the signed lower count cap");
-  }
-  if (grant.caps.maxTotalUsd !== undefined) {
-    need(usdMicros(grant.caps.maxTotalUsd) > usdMicros(grant.baseCaps.maxTotalUsd),
-      "Review extension must raise the signed lower USD cap");
+  need(Object.keys(grant.caps).length > 0, "Invalid review extension caps");
+  for (const field of capFields) {
+    const valid = field === "maxTotalUsd" ? usdMicros : positive;
+    need(valid(grant.baseCaps[field]), "Invalid review extension base cap");
+    if (Object.hasOwn(grant.caps, field)) need(valid(grant.caps[field]) && grant.caps[field] > grant.baseCaps[field],
+      "Review extension must raise the signed lower cap");
   }
   need(typeof publicKey === "string" && /^[A-Za-z0-9+/]{59}=$/.test(publicKey), "Invalid operator verification key");
   const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
@@ -96,13 +109,13 @@ function verifyExtension(envelope, publicKey) {
 }
 
 function extensionCaps(policy, extension, retained, identity, reservedAt) {
-  const base = { maxReviews: policy.maxReviews, maxTotalUsd: policy.maxTotalUsd };
+  const base = spendCaps(policy);
   const caps = { ...base };
   const samePlan = (grant) => extension?.plan && planFields.every((field) => grant[field] === extension.plan[field]);
   const now = timestamp(reservedAt);
   for (const { envelope: { grant }, keySha256 } of retained) {
     if (!samePlan(grant) || policy.mode === "explicit") continue;
-    need(base.maxReviews <= grant.baseCaps.maxReviews && base.maxTotalUsd <= grant.baseCaps.maxTotalUsd,
+    need(grant.schemaVersion === (policy.budget ? 2 : 1) && Object.keys(base).every((key) => base[key] <= grant.baseCaps[key]),
       "Review admission caps exceed the retained signed base");
     if (keySha256 !== extension.keySha256 || !equal(base, grant.baseCaps) ||
       now < timestamp(grant.validFrom) || now >= timestamp(grant.expiresAt)) continue;
@@ -112,7 +125,7 @@ function extensionCaps(policy, extension, retained, identity, reservedAt) {
     const { grant } = extension.envelope;
     need(!retained.some((entry) => entry.envelope.grant.reference === grant.reference),
       "Review extension reference was already consumed");
-    need(samePlan(grant) && grant.ledgerIdentity === identity && equal(base, grant.baseCaps),
+    need(grant.schemaVersion === (policy.budget ? 2 : 1) && samePlan(grant) && grant.ledgerIdentity === identity && equal(base, grant.baseCaps),
       "Review extension differs from the exact plan, ledger or applicable base caps");
     need(now >= timestamp(grant.validFrom) && now < timestamp(grant.expiresAt), "Review extension is expired or not yet valid");
     for (const field of Object.keys(grant.caps)) {
@@ -120,11 +133,16 @@ function extensionCaps(policy, extension, retained, identity, reservedAt) {
       caps[field] = grant.caps[field];
     }
   }
-  return extension?.plan && policy.mode === "auto-approved"
-    ? reviewAuthority(extension.integrated, { phase: "execution", caps: { ...caps,
-      maxAutoRecoveries: policy.maxAutoRecoveries ?? 3,
-      ...(policy.maxPackets === undefined ? {} : { maxPackets: policy.maxPackets }) } })
-    : policy;
+  if (!extension?.plan || policy.mode !== "auto-approved") return policy;
+  if (policy.budget) {
+    const { maxChangeTokens, maxReviews } = caps;
+    return reviewAuthority(extension.integrated, { phase: "execution",
+      budget: { ...policy.budget, ...(maxChangeTokens === undefined ? {} : { maxChangeTokens }) },
+      caps: { maxReviews, maxAutoRecoveries: policy.maxAutoRecoveries } });
+  }
+  return reviewAuthority(extension.integrated, { phase: "execution", caps: { ...caps,
+    maxAutoRecoveries: policy.maxAutoRecoveries ?? 3,
+    ...(policy.maxPackets === undefined ? {} : { maxPackets: policy.maxPackets }) } });
 }
 
 async function syncDirectory(location) {
@@ -230,8 +248,9 @@ export async function withDirectReviewSettlement(spend, run) {
   }
 }
 
-export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, correctionCleared = false, [ownedMarker]: markerHeld = false }) {
+export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, identityPin, correctionCleared = false, [ownedMarker]: markerHeld = false }) {
   await protectedLedger(root, excluded);
+  need(!identityPin || await ledgerIdentity(root, excluded) === identityPin, "Review admission ledger identity changed");
   need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0, "Invalid review reservation packet count");
   need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(scope.change) && scope.change.length <= 200, "Invalid review ledger change");
   const directory = path.join(root, scope.change);
@@ -252,12 +271,13 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     const records = [];
     for (const name of names.filter((name) => !name.startsWith("extension-") && !name.startsWith("settlement-"))) {
       const record = await readJson(path.join(directory, name), 4096, true);
-      fields(record, ["schemaVersion", "mode", ...scopeFields, "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
-      need(reservationName(record) === name && record.change === scope.change && record.schemaVersion === 1 &&
-        ["auto-approved", "explicit"].includes(record.mode) && Number.isSafeInteger(record.upperUsdMicros) &&
-        record.upperUsdMicros > 0 && Number.isSafeInteger(record.invocations) && record.invocations > 0, "Invalid retained review reservation");
+      fields(record, ["schemaVersion", "mode", ...reservationFields(record), "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
+      need(reservationName(record) === name && record.change === scope.change && validReservation(record) &&
+        ["auto-approved", "explicit"].includes(record.mode) && positive(record.invocations), "Invalid retained review reservation");
       records.push(record);
     }
+    need(records.every((entry) => entry.schemaVersion === (scope.budget ? 2 : 1) &&
+      entry.budget?.mode === scope.budget?.mode), "Ledger accounting mode differs from the authorized budget");
     const settlements = new Map();
     for (const name of names.filter((name) => name.startsWith("settlement-"))) {
       const bytes = await readClosed(path.join(directory, name), 4096, true);
@@ -340,16 +360,39 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
       "Retry authority was already consumed");
     }
     const reservedAt = new Date().toISOString();
+    need(Boolean(policy.budget) === Boolean(scope.budget), "Reservation accounting differs from authority");
     const effective = extensionCaps(policy, extension, retained, identity, reservedAt);
-    if (effective.maxPackets !== undefined) {
+    const packetCap = effective.budget?.maxPackets ?? effective.maxPackets;
+    if (packetCap !== undefined) {
       const packets = records.reduce((sum, entry) => sum + entry.invocations, scope.invocations);
-      need(Number.isSafeInteger(packets) && packets <= effective.maxPackets, "Review packet cap exceeded");
+      need(Number.isSafeInteger(packets) && packets <= packetCap, "Review packet cap exceeded");
+    }
+    if (scope.budget) {
+      const priorRuns = records.filter((entry) => entry.phase === scope.phase && entry.purpose === scope.purpose);
+      const unresolved = priorRuns.filter(({ attempt }) => settlements.get(attempt)?.openCitations &&
+        !priorRuns.some((entry) => entry.citationPriorStatus === settlements.get(attempt).statusSha256 &&
+          settlements.get(entry.attempt)?.citationResolved === true));
+      need(unresolved.every(({ attempt }) => settlements.get(attempt).statusSha256 === scope.citationPriorStatus),
+        "An unresolved citation requires a review bound to its retained evidence");
+      need(equal(scope.budget, policy.budget) && validReservation({ ...scope, schemaVersion: 2 }),
+        "Review reservation differs from authorized budget");
+      const rounds = records.filter((entry) => entry.phase === scope.phase && entry.purpose === scope.purpose);
+      need(rounds.length < effective.budget.maxRounds,
+        "Review round cap reached. Seek a cross-family second opinion or an operator Decision Card for unresolved findings.");
+      const recoveries = records.filter((entry) => entry.recovery).length;
+      need(recovery ? recoveries < effective.maxAutoRecoveries : records.length - recoveries < effective.maxReviews,
+        "Review count cap exceeded");
+      if (scope.budget.mode === "tokens") {
+        const used = records.reduce((sum, entry) => sum + (settlements.get(entry.attempt)?.chargedTokens ?? entry.upperTokens),
+          scope.upperTokens);
+        need(positive(used) && used <= effective.budget.maxChangeTokens, "Review change token cap exceeded");
+      }
     }
     if (policy.mode === "explicit") {
       verifyGrant(explicitGrant, "contained-review-single-run", scope);
       need(!records.some(({ grantReference, retryReference }) => [grantReference, retryReference].includes(explicitGrant.reference)),
         "Single-run authority was already consumed");
-    } else {
+    } else if (!scope.budget) {
       const automatic = records.filter(({ mode }) => mode === "auto-approved");
       let total = scope.upperUsdMicros;
       for (const entry of automatic) {
@@ -360,7 +403,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
         automatic.filter((entry) => !entry.recovery).length < effective.maxReviews) && total <= effective.limitMicros,
       "Automatic review count or cost cap exceeded");
     }
-    const record = { schemaVersion: 1, mode: policy.mode, ...scope, reservedAt,
+    const record = { schemaVersion: scope.budget ? 2 : 1, mode: policy.mode, ...scope, reservedAt,
       grantReference: explicitGrant?.reference ?? null, retryReference: retryGrant?.reference ?? null,
       ...(recovery ? { recovery } : {}) };
     const file = path.join(directory, reservationName(record));
@@ -389,7 +432,42 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
 const reservationName = (record) => hash(jsonBytes([record.change, record.attempt])) + ".json";
 const settlementName = (record) => "settlement-" + reservationName(record);
 
+function chargedTokens(record, packets) {
+  need(Array.isArray(packets) && packets.length <= record.invocations, "Malformed review token telemetry");
+  const bound = record.budget.maxInvocationTokens;
+  let measured = 0;
+  let reported = 0;
+  for (const packet of packets) {
+    if (equal(packet, { state: "absent" })) continue;
+    const counts = ["input", "output", "reasoning"];
+    fields(packet, ["state", "format", "sha256", ...counts], "review token telemetry");
+    need(packet.state === "present" && ["codex-json", "claude-read"].includes(packet.format) &&
+      digest(packet.sha256) && counts.every((name) => Number.isSafeInteger(packet[name]) && packet[name] >= 0),
+    "Malformed review token telemetry");
+    const total = packet.input + packet.output + packet.reasoning;
+    need(Number.isSafeInteger(total) && total <= bound, "Reported review tokens exceed the reserved invocation bound");
+    measured += total;
+    reported++;
+  }
+  // With missing usage the remaining original reservation still counts, even
+  // if the scheduler stopped before all reserved packets could be launched.
+  const charge = measured + (record.invocations - reported) * bound;
+  need(Number.isSafeInteger(charge) && charge <= record.upperTokens, "Invalid settled token charge");
+  return charge;
+}
+
 function validateSettlement(entry, record) {
+  if (record?.budget) {
+    const tokens = record.budget.mode === "tokens";
+    fields(entry, ["schemaVersion", "attempt", "requestSha256", "statusSha256", "settledAt", "openCitations", "citationResolved",
+      ...(tokens ? ["chargedTokens", "telemetry"] : [])], "versioned review settlement");
+    need(entry.schemaVersion === 2 && entry.attempt === record.attempt && entry.requestSha256 === record.requestSha256 &&
+      digest(entry.statusSha256) && typeof entry.openCitations === "boolean" && typeof entry.citationResolved === "boolean" &&
+      (!entry.citationResolved || record.citationPriorStatus !== null && !entry.openCitations) && (!tokens || chargedTokens(record, entry.telemetry) === entry.chargedTokens),
+    "Invalid retained versioned review settlement");
+    timestamp(entry.settledAt);
+    return;
+  }
   fields(entry, ["schemaVersion", "attempt", "requestSha256", "statusSha256", "reservedUsdMicros",
     "settledUsdMicros", "telemetry", "settledAt"], "review settlement");
   need(record && entry.schemaVersion === 1 && entry.attempt === record.attempt &&
@@ -403,7 +481,17 @@ function validateSettlement(entry, record) {
 
 export async function settleReviewRun({ root, excluded, scope }, result) {
   need(result.settled === true && digest(result.statusSha256), "Unverified review process settlement");
-  const packets = result.costTelemetry;
+  const telemetry = result.tokenTelemetry === undefined ? [] : result.tokenTelemetry;
+  const value = scope.budget ? {
+    schemaVersion: 2, openCitations: result.openCitations === true, citationResolved: result.citationResolved === true,
+    ...(scope.budget.mode === "tokens" ? {
+      chargedTokens: chargedTokens(scope, telemetry), telemetry,
+    } : {}),
+  } : legacySettlement(scope, result.costTelemetry);
+  return publishSettlement({ root, excluded, scope }, result.statusSha256, value);
+}
+
+function legacySettlement(scope, packets) {
   need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0 &&
     Number.isSafeInteger(scope.upperUsdMicros) && scope.upperUsdMicros > 0 &&
     scope.upperUsdMicros % scope.invocations === 0, "Invalid review reservation cost");
@@ -423,6 +511,10 @@ export async function settleReviewRun({ root, excluded, scope }, result) {
     total + (packet.state === "present" ? packet.usdMicros : maxPacketMicros), 0) : scope.upperUsdMicros;
   const telemetry = reported ? "reported" : settledUsdMicros === scope.upperUsdMicros ? "absent" : "partial";
   need(Number.isSafeInteger(settledUsdMicros) && settledUsdMicros <= scope.upperUsdMicros, "Malformed review cost telemetry");
+  return { schemaVersion: 1, reservedUsdMicros: scope.upperUsdMicros, settledUsdMicros, telemetry };
+}
+
+async function publishSettlement({ root, excluded, scope }, statusSha256, value) {
   await protectedLedger(root, excluded);
   const directory = path.join(root, scope.change);
   await protectedLedger(directory, excluded);
@@ -431,17 +523,16 @@ export async function settleReviewRun({ root, excluded, scope }, result) {
   catch { throw new Error("Review ledger reservation is busy or unsettled"); }
   try {
     const record = await readJson(path.join(directory, reservationName(scope)), 4096, true);
-    fields(record, ["schemaVersion", "mode", ...scopeFields, "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
-    need(record.schemaVersion === 1 && ["auto-approved", "explicit"].includes(record.mode) &&
-      scopeFields.every((field) => record[field] === scope[field]), "Review settlement reservation differs");
-    const entry = { schemaVersion: 1, attempt: scope.attempt, requestSha256: scope.requestSha256,
-      statusSha256: result.statusSha256, reservedUsdMicros: scope.upperUsdMicros, settledUsdMicros,
-      telemetry, settledAt: new Date().toISOString() };
+    fields(record, ["schemaVersion", "mode", ...reservationFields(record), "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
+    need(validReservation(record) && ["auto-approved", "explicit"].includes(record.mode) &&
+      sameScope(record, scope), "Review settlement reservation differs");
+    const entry = { ...value, attempt: scope.attempt, requestSha256: scope.requestSha256, statusSha256,
+      settledAt: new Date().toISOString() };
     const file = path.join(directory, settlementName(record));
     try {
       const existing = await readJson(file, 4096, true);
       validateSettlement(existing, record);
-      need(Object.keys(entry).filter((key) => key !== "settledAt").every((key) => entry[key] === existing[key]),
+      need(Object.keys(entry).filter((key) => key !== "settledAt").every((key) => equal(entry[key], existing[key])),
         "Conflicting review settlement");
       return existing;
     } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -476,9 +567,10 @@ export function checkConcurrencyQualification(request, expect, config, qualifica
 
 export async function checkReviewSpend({ file, policy, request, expect, prepared, config, excluded, extensionFiles }) {
   const { value: admission } = await trustedJson(file, excluded);
-  fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", "phaseGrant"],
-    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "concurrencyQualification"]);
-  need(admission.schemaVersion === 1 && digest(admission.configurationSha256) &&
+  const standalone = request.standalone === true;
+  fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", ...(standalone ? [] : ["phaseGrant"])],
+    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "concurrencyQualification", "budget"]);
+  need(admission.schemaVersion === (policy?.budget || standalone ? 2 : 1) && digest(admission.configurationSha256) &&
     admission.configurationSha256 === expect.configurationSha256, "Trusted host.json configuration pin mismatch");
   need(request.mode === "approach" ? admission.phase === "planning" : ["execution", "finish"].includes(admission.phase),
     "Review purpose differs from its authorized phase");
@@ -499,27 +591,33 @@ export async function checkReviewSpend({ file, policy, request, expect, prepared
       qualification.proofLevel === (expect.proofLevel ?? "whole-file-read"),
     "Native reviewer qualification differs from the exact host, runtime, account or proof level");
   }
-  const scope = reviewSpendScope(request, expect, prepared, config, admission);
-  const authority = reviewAuthority(policy, admission);
+  const authority = reviewAuthority(standalone ? null : policy, admission);
+  need(!standalone || authority.budget && admission.phase === "execution",
+    "Standalone review requires explicit versioned execution authority");
+  need(Boolean(authority.budget) === (config.schemaVersion === 4), "Host accounting schema differs from review authority");
+  const identityPin = authority.budget ? await ledgerIdentity(admission.ledger, excluded) : undefined;
+  const scope = reviewSpendScope(request, expect, prepared, config, admission, authority.budget, identityPin);
   need(!expect.explicit || authority.mode === "explicit", "Explicit reviewer binding requires an exact single-run grant");
   const grant = admission.phaseGrant;
-  fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference"],
-    "review phase grant");
+  if (!standalone) {
+  fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference",
+    ...(identityPin ? ["ledgerIdentity"] : [])], "review phase grant");
   need(grant.kind === "contained-review-phase" && grant.verified === true && text(grant.reference) &&
     grant.change === scope.change && grant.phase === scope.phase && grant.policyRevision === request.policy.parent &&
-    grant.requestSha256 === scope.requestSha256 &&
+    grant.requestSha256 === scope.requestSha256 && (!identityPin || grant.ledgerIdentity === identityPin) &&
     grant.authorityReference === (request.mode === "approach" ? request.snapshot.authority.reference :
       admission.phase === "execution" ? request.worker.authority.executionReference : request.policy.finishReference) &&
     text(grant.authorityReference) && grant.reference !== grant.authorityReference,
   "Review is outside the authorized phase or its exact scope");
+  }
   if (authority.mode === "explicit") {
     verifyGrant(admission.explicitGrant, "contained-review-single-run", scope);
-    need(admission.explicitGrant.reference !== grant.reference && admission.explicitGrant.reference !== grant.authorityReference,
+    need(admission.explicitGrant.reference !== grant?.reference && admission.explicitGrant.reference !== grant?.authorityReference,
       "Single-run authority must be separate from phase authority");
   } else need(admission.explicitGrant === undefined, "Use the explicit per-run mode for a single-run grant");
   if (admission.retryGrant !== undefined) {
     verifyGrant(admission.retryGrant, "contained-review-retry", scope);
-    need(![grant.reference, grant.authorityReference, admission.explicitGrant?.reference].includes(admission.retryGrant.reference),
+    need(![grant?.reference, grant?.authorityReference, admission.explicitGrant?.reference].includes(admission.retryGrant.reference),
       "Retry authority must be separate");
   }
   const isExecution = scope.phase === "execution" && request.mode === "candidate" && authority.mode === "auto-approved";
@@ -551,5 +649,5 @@ export async function checkReviewSpend({ file, policy, request, expect, prepared
   return { root: admission.ledger, excluded, scope, policy: authority, explicitGrant: admission.explicitGrant,
     retryGrant: admission.retryGrant, recovery: admission.recovery,
     correctionCleared: request.mode === "approach" && request.snapshot?.correction === null,
-    extension, ledgerIdentity: identity };
+    extension, identityPin, ledgerIdentity: identity ?? identityPin };
 }

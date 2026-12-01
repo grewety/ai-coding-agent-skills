@@ -4,7 +4,7 @@ import path from "node:path";
 import { gitEnvironment } from "./git-environment.mjs";
 import { readBounded, separate, sha256 } from "./evidence-retention.mjs";
 import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
-import { reviewProofLevels } from "./low-touch-policy.mjs";
+import { reviewBudget, reviewProofLevels, reviewTokenReservation } from "./low-touch-policy.mjs";
 
 const directories = ["assets", "examples", "references", "scripts", "templates"];
 const packages = ["skills/software-development/openspec-delivery", "skills/autonomous-ai-agents/autonomous-implementation-review"];
@@ -220,10 +220,10 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
       const file = path.join(root, name); let stat;
       try { stat = lstatSync(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
       need(stat.isFile(), `Non-regular script: ${name}`); count++;
-      if (stat.size > 65536) oversized.push({ path: name, bytes: stat.size });
+      if (stat.size > 55000) oversized.push({ path: name, bytes: stat.size });
     }
     need(count > 0 && oversized.length === 0, `Script byte limit exceeded or no scripts: ${JSON.stringify(oversized)}`);
-    return { count, capBytes: 65536, oversized };
+    return { count, capBytes: 55000, oversized };
   });
   add('reviewEstimate', () => {
     const manifest = pinned(options?.manifest); const host = pinned(options?.host);
@@ -243,7 +243,7 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
         config.reviewer.client === 'agy' && mode === 'native-home' && proofLevel === 'receipt-only'),
       'Unsupported reviewer authentication binding');
     }
-    need(Number.isSafeInteger(maxPackets) && maxPackets > 0 && Number.isFinite(maxUsd) && maxUsd > 0, 'Missing review cost bounds');
+
     if (fallbackReviewer !== undefined) {
       need(fallbackReviewer && Object.getPrototypeOf(fallbackReviewer) === Object.prototype &&
         Object.keys(fallbackReviewer).every((key) => ['client', 'model', 'reasoningEffort'].includes(key)) &&
@@ -252,7 +252,17 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
         proofLevel === 'receipt-only' && authentication?.mode === 'native-home', 'Unsupported pinned reviewer fallback');
       directReviewSettings({ ...fallbackReviewer, timeoutMs: config.reviewer.timeoutMs, packetConcurrency: config.reviewer.packetConcurrency });
     }
-    const packetCount = manifest.packets.length, invocations = packetCount * (fallbackReviewer ? 2 : 1), estimatedUsd = invocations * host.maxBudgetUsd;
+    const packetCount = manifest.packets.length, invocations = packetCount * (fallbackReviewer ? 2 : 1);
+    if (options?.budget !== undefined) {
+      const budget = reviewBudget(options.budget);
+      need(config.schemaVersion === 4 && maxUsd === undefined && maxPackets === undefined &&
+        (budget.maxPackets === undefined || invocations <= budget.maxPackets), "Review estimate exceeds the versioned packet or host bound");
+      const reservedTokens = reviewTokenReservation(budget, invocations);
+      return { packetCount, invocations, budget, ...(reservedTokens === undefined ? {} : { reservedTokens }), estimateOnly: true };
+    }
+    need(config.schemaVersion === 3 && Number.isSafeInteger(maxPackets) && maxPackets > 0 &&
+      Number.isFinite(maxUsd) && maxUsd > 0, "Missing review cost bounds");
+    const estimatedUsd = invocations * host.maxBudgetUsd;
     need(invocations <= maxPackets && estimatedUsd <= maxUsd, `Review estimate exceeds cap: ${invocations} invocations, ${estimatedUsd} USD`);
     // Native Claude result streams can report cost; missing or invalid telemetry
     // still retains the applicable reservation during actual settlement.

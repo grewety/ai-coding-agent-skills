@@ -17,16 +17,74 @@ derived level, actual reviewed identity and sealed status. See
 
 ## Contained review mode and budget
 
+Newly adopting projects put a schema-2 budget in their integrated root
+contributor contract. This repository selects the following ceilings for
+plans frozen under the adopting commit.
+
+```html
+<!-- openspec-low-touch: {"maxReviews":12,"budget":{"schemaVersion":2,"mode":"tokens","maxInvocationTokens":1000000,"maxRunTokens":10000000,"maxChangeTokens":20000000,"maxPackets":10},"publicZeroCost":true} -->
+```
+
+`tokens` requires positive safe integers for `maxInvocationTokens`,
+`maxRunTokens` and `maxChangeTokens`, in ascending order. The host operator
+declares a conservative token bound for each native invocation. Admission
+reserves that amount for every possible invocation, including a configured
+fallback, before reviewer contact. The ledger counts the result against the
+run and change ceilings. Verified Codex or Claude terminal usage may reduce
+the reservation. Codex cached input is included in input and reasoning
+reported as a subset is removed from output. Claude cache reads and writes
+are added to its uncached input. Missing usage keeps the bound for all
+unreported reservations, including those left after a stop. Malformed or
+out-of-bound usage stops the run and retains the reservation. Operators must
+establish the declared bound from their runtime and account limits.
+
+`"budget":{"schemaVersion":2,"mode":"unlimited"}` selects subscription
+review with a default of two rounds per phase and purpose. Set
+`maxRounds` explicitly to choose another positive limit and optionally add
+a cumulative `maxPackets` limit. Separately held review, recovery, runtime
+and packet limits still apply. At the round limit, take the unresolved
+evidence to a cross-family second opinion or an operator Decision Card.
+
+Use schema 4 for the external reviewer host. It accepts the same reviewer
+and containment settings as schema 3. Generate it with
+`versionedReviewBudget: true` in the Direct-CLI setup request. A schema-2
+admission uses `budget` for tighter limits and `caps` for tighter review
+or recovery counts. The phase grant includes the protected root ledger's
+exact `ledgerIdentity`, and the admission binds the raw host SHA and the
+exact request. Signed schema-2 cap extensions use `maxReviews` and, in
+token mode, `maxChangeTokens` in the signed cap records.
+
+For a standalone candidate set `standalone: true` on a candidate request,
+use the diff base as the plan revision, use an empty planning inventory,
+and set the plan digest to the SHA-256 of canonical JSON bytes for
+`{"base":"<base SHA>"}` (including the final newline). Select schema-2
+admission with an explicit budget and an exact `explicitGrant`. This route
+uses receipt-only proof and the outer phase grant is omitted. The scope
+digest includes the ledger identity and the exact request, export, host
+and runtime pins remain required. Use one protected ledger across runs.
+
+Versioned candidate receipts retain out-of-packet citations as warnings
+and continue eligible packets. A follow-up review can bind the prior
+request, export and status with `snapshot.citationPrior`. Attach the
+declaration containing the prior status SHA and the exact retained
+warnings. An independent reviewer supplies a check for each prior warning
+against its assigned committed postimage. A fixed disposition requires a
+changed postimage. An unfounded disposition requires cited evidence and
+reasoning. An open warning prevents acceptance and requires the next run
+to bind its prior evidence.
+
+### Frozen USD policy
+
 The following root contributor-contract marker enables schema-agnostic
 planning inventory, task-completion child admission and bounded reviews for
-later plans. The defaults are shown explicitly. An empty object selects
+plans frozen under the older policy. The defaults are shown explicitly. An empty object selects
 these same values.
 
 ```html
 <!-- openspec-low-touch: {"mode":"auto-approved","maxReviews":10,"maxAutoRecoveries":3,"maxTotalUsd":25,"phases":["planning","execution","finish"],"standingTriggers":[]} -->
 ```
 
-This repository's adopting parent explicitly sets `maxReviews: 12`,
+This repository's previous adopting parent explicitly sets `maxReviews: 12`,
 `maxTotalUsd: 30` and `maxPackets: 10`. The packet ceiling is retained across
 the change's review ledger, including explicitly granted runs. Earlier parents
 and tighter grants retain their original bounds.
@@ -110,8 +168,9 @@ Use the [reviewer guide](claude-reviewer.md) for host setup and replay.
 
 ## Signed execution cap extension
 
-Use this during automatic candidate execution when a lower count or USD
+Use this during automatic candidate execution when a lower count or token
 cap must rise within the original plan parent's integrated ceilings.
+Schema-1 USD extensions keep their original signed cap fields.
 Keep the original admission caps and host pin. The operator independently
 provides a canonical JSON key file with one `publicKey` field containing
 standard base64 Ed25519 SPKI DER, and supplies the SHA-256 of those file

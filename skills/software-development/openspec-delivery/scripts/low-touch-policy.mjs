@@ -16,6 +16,40 @@ export function usdMicros(value) {
   return amount;
 }
 
+const count = (value) => Number.isSafeInteger(value) && value > 0;
+const tokenFields = ["maxRunTokens", "maxChangeTokens", "maxInvocationTokens"];
+
+export function reviewBudget(value) {
+  need(keys(value, ["schemaVersion", "mode", "maxRounds", "maxPackets", ...tokenFields]) &&
+    value.schemaVersion === 2 && ["tokens", "unlimited"].includes(value.mode), "Invalid review budget");
+  const { maxRounds = 2, maxPackets, mode } = value;
+  need(count(maxRounds) && (maxPackets === undefined || count(maxPackets)), "Invalid review convergence guard");
+  if (mode === "tokens") {
+    need(tokenFields.every((name) => count(value[name])) &&
+      value.maxInvocationTokens <= value.maxRunTokens && value.maxRunTokens <= value.maxChangeTokens,
+    "Invalid review token bounds");
+  } else need(tokenFields.every((name) => !Object.hasOwn(value, name)), "Unlimited review budget cannot specify token ceilings");
+  return { ...value, maxRounds };
+}
+
+function boundedBudget(policy, held) {
+  const requested = held === undefined ? policy : reviewBudget(held);
+  need(requested && (!policy || requested.mode === policy.mode &&
+    requested.maxRounds <= policy.maxRounds &&
+    (policy.maxPackets === undefined || requested.maxPackets <= policy.maxPackets) &&
+    (policy.mode !== "tokens" || tokenFields.every((key) => requested[key] <= policy[key]))),
+  "Review budget exceeds integrated ceilings or changes mode");
+  return requested;
+}
+
+export function reviewTokenReservation(budget, invocations) {
+  need(count(invocations), "Invalid review invocation count");
+  if (budget.mode === "unlimited") return undefined;
+  const tokens = invocations * budget.maxInvocationTokens;
+  need(count(tokens) && tokens <= budget.maxRunTokens, "Review run token cap exceeded");
+  return tokens;
+}
+
 export function zeroTrigger(entry) {
   return keys(entry, ["id", "repository", "event", "target", "configurationSha256", "exposure", "kind", "costUsd"]) &&
     ["id", "repository", "target", "exposure"].every((field) => label(entry[field])) &&
@@ -103,7 +137,7 @@ export function readLowTouchPolicy(source) {
   const match = /^<!-- openspec-low-touch: (\{.*\}) -->$/.exec(markers[0]);
   need(markers.length === 1 && match, "Ambiguous or invalid low-touch policy marker");
   const value = policyJson(match[1]);
-  need(keys(value, ["mode", "phases", "maxReviews", "maxAutoRecoveries", "maxTotalUsd", "maxPackets", "publicZeroCost", "standingTriggers"]), "Invalid low-touch policy");
+  need(keys(value, ["mode", "phases", "maxReviews", "maxAutoRecoveries", "maxTotalUsd", "maxPackets", "publicZeroCost", "standingTriggers", "budget"]), "Invalid low-touch policy");
   const defaults = Object.hasOwn(value, "maxPackets") ? { ...reviewDefaults, maxReviews: 12, maxTotalUsd: 30 } : reviewDefaults;
   const { mode = "auto-approved", phases = reviewPhases, maxReviews = defaults.maxReviews,
     maxAutoRecoveries = defaults.maxAutoRecoveries, maxTotalUsd = defaults.maxTotalUsd, maxPackets, publicZeroCost, standingTriggers = [] } = value;
@@ -111,20 +145,35 @@ export function readLowTouchPolicy(source) {
     phases.every((phase) => reviewPhases.includes(phase)) && new Set(phases).size === phases.length &&
     Number.isSafeInteger(maxReviews) && maxReviews > 0 && Number.isSafeInteger(maxAutoRecoveries) && maxAutoRecoveries > 0,
   "Invalid integrated review mode, phases or count ceiling");
-  usdMicros(maxTotalUsd);
+  const budget = Object.hasOwn(value, "budget") ? reviewBudget(value.budget) : undefined;
+  if (budget) need(!Object.hasOwn(value, "maxTotalUsd") && !Object.hasOwn(value, "maxPackets"),
+    "Versioned review budgets cannot mix legacy ceilings");
+  else usdMicros(maxTotalUsd);
   need(maxPackets === undefined || Number.isSafeInteger(maxPackets) && maxPackets > 0 && maxPackets <= 10,
     "Invalid integrated packet ceiling");
   need(publicZeroCost === undefined || typeof publicZeroCost === "boolean", "Invalid public trigger policy");
   need(Array.isArray(standingTriggers) && standingTriggers.length <= 64 && standingTriggers.every(zeroTrigger) &&
     new Set(standingTriggers.map(({ id, repository, event, target }) => JSON.stringify([id, repository, event, target]))).size === standingTriggers.length,
   "Invalid or duplicate standing trigger");
-  return { mode, phases, maxReviews, maxAutoRecoveries, maxTotalUsd, standingTriggers,
+  return { mode, phases, maxReviews, maxAutoRecoveries, ...(budget ? { budget } : { maxTotalUsd }), standingTriggers,
     ...(maxPackets === undefined ? {} : { maxPackets }), ...(publicZeroCost === undefined ? {} : { publicZeroCost }) };
 }
 
-export function reviewAuthority(policy, { mode, phase, caps = {} }) {
+export function reviewAuthority(policy, { mode, phase, caps = {}, budget }) {
   need(mode === undefined || mode === "explicit", "Only an explicit per-run override is supported");
   need(!policy || policy.phases.includes(phase), "Review phase is outside the integrated phase allowlist");
+  if (policy?.budget || !policy && budget !== undefined) {
+    need(keys(caps, ["maxReviews", "maxAutoRecoveries"]), "Invalid versioned review count caps");
+    const effective = boundedBudget(policy?.budget, budget);
+    const maxReviews = caps.maxReviews ?? policy?.maxReviews ?? reviewDefaults.maxReviews;
+    const maxAutoRecoveries = caps.maxAutoRecoveries ?? policy?.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries;
+    need(count(maxReviews) && maxReviews <= (policy?.maxReviews ?? reviewDefaults.maxReviews) &&
+      count(maxAutoRecoveries) && maxAutoRecoveries <= (policy?.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries),
+    "Versioned review count caps exceed the integrated ceilings");
+    return { mode: !policy || policy.mode === "explicit" || mode === "explicit" ? "explicit" : "auto-approved",
+      budget: effective, maxReviews, maxAutoRecoveries };
+  }
+  need(budget === undefined, "Versioned budget cannot replace pinned USD authority");
   if (!policy || policy.mode === "explicit" || mode === "explicit") {
     need(caps && typeof caps === "object" && (caps.maxPackets === undefined ||
       Number.isSafeInteger(caps.maxPackets) && caps.maxPackets > 0 &&

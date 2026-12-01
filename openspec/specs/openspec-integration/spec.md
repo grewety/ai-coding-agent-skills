@@ -246,19 +246,24 @@ Under verified adopting policy, protected finish SHALL accept a task-completion 
 - WHEN a parent, review, waiver, task ID, status transition, mode, exact byte difference, digest, current spec or exact-head gate fails verification
 - **THEN** admission stops. A change outside the exception follows the ordinary exact-candidate review and gate route.
 ### Requirement: Bounded paid contained-review authorization
-Eligible independent reviews SHALL retain integrated-parent mode, phase and ceiling checks, pinned external host configuration and durable accounting. Support automatic and separately granted explicit launches.
+Eligible independent reviews SHALL retain integrated-parent mode, phase and ceiling checks, pinned external host configuration and durable accounting. Support automatic and separately granted explicit launches; newly adopted budgets use tokens or explicit unlimited mode, and older frozen authority retains its pinned rules.
+
 #### Scenario: Default mode and configured ceilings
-- WHEN the verified integrated parent adopts the legacy defaults
-- **THEN** apply automatic limits of 10 reviews and USD 25 shared across planning, execution and finish. A parent adopting the prospective bounded packet policy instead applies its 12-review, USD 30 and 10-packet ceilings or tighter grants. The packet ceiling counts reservations across the durable per-change ledger. Use a complete provable upper bound for all invocations and preserve existing pins.
+- **WHEN** the verified integrated parent selects a budget policy
+- **THEN** enforce that policy's finite review, packet and applicable token limits or tighter grants across the durable change ledger, including every invocation.
+
 #### Scenario: Concurrent or resumed automatic use
-- WHEN an eligible automatic launch is proposed
-- **THEN** verify exact review identity, phase, host hash and scope, then serialize a reservation for the entire bounded cost before provider contact. Retain spent and uncertain amounts and reject replay or over-allocation.
+- **WHEN** an eligible automatic launch is proposed
+- **THEN** verify exact review identity, phase, host hash and scope, and serialize the applicable bounded accounting before contact; prevent replay and over-allocation.
+
 #### Scenario: Missing or exceeded automatic bounds
-- WHEN a phase, pin, effective bound or reservation cannot be verified or is exceeded
-- **THEN** refuse launch without fallback. Only a matching signed extension can raise an eligible cap within the integrated ceiling.
+- **WHEN** a phase, pin, effective bound or required accounting cannot be verified or is exceeded
+- **THEN** refuse launch; only a matching signed extension can raise an eligible cap within the integrated ceiling.
+
 #### Scenario: Single-run authority
-- WHEN a run uses explicit admission, is a retry, or is governed by inherited single-run policy
-- **THEN** require distinct exact authority with the applicable cost and exposure. Review authority cannot grant plan approval, execution, finish or profile updates.
+- **WHEN** a run uses explicit admission, is a retry, or is governed by inherited single-run policy
+- **THEN** require distinct exact authority with the applicable budget and exposure. Review authority cannot grant plan approval, execution, finish or profile updates.
+
 ### Requirement: Optional candidate-bound local pre-PR harness
 Delivery SHALL support an optional declarative CLI or MCP harness in external host configuration. Before final review and PR push, the configured harness SHALL check the exact committed candidate in a standalone detached clone and seal JSON with `schemaVersion`, `harnessId`, `candidate`, `verdict`, `findings` and `observedAt`.
 #### Scenario: Configured harness for the committed SHA
@@ -329,14 +334,16 @@ Local and CI test gates SHALL preserve equivalent behavioral and security assert
 - **THEN** the gate retains equivalent assertions, aggregates failures and completes once for each required test
 - AND comparable baseline and candidate timings on the same documented runner class test the approximately 8–12 second target. If optimization cannot preserve deterministic isolation, retain serial scheduling for the affected component and record the blocker.
 ### Requirement: Operator-signed review cap extension
-The workflow SHALL accept a host-retained operator-signed grant for mid-execution review count or USD cap extension only against the exact approved plan, change and durable ledger. The extension SHALL operate prospectively within original integrated ceilings and retained scope.
+The workflow SHALL accept a host-retained operator-signed grant for an eligible review-count or token-cap extension only against the exact approved plan, change and durable ledger. The extension SHALL operate prospectively within original integrated ceilings and retained scope; existing USD grants retain their pinned interpretation.
+
 #### Scenario: Extend a partially consumed cap
-- WHEN the host verifies a trusted operator signature, grant identity, validity window, exact frozen plan and digest, change, execution authority and ledger identity, and requested count or USD cap
-- **THEN** admission records the extension once and applies the new caps to subsequent reservations within the verified integrated ceilings
-- AND previous reservations, uncertain spend, original authority, existing restrictions and exact-candidate evidence requirements carry forward, with no plan refreeze.
+- **WHEN** the host verifies signature, grant identity, validity window, frozen plan and digest, change, execution authority, ledger identity and requested eligible cap
+- **THEN** record the extension once and apply it prospectively within integrated ceilings, preserving prior accounting, uncertainty, restrictions and exact-candidate evidence.
+
 #### Scenario: Refuse invalid or competing extensions
-- WHEN the signature or authority is invalid, the grant is expired, stale, replayed or cross-change, ledger state is missing or ambiguous, the plan or ledger binding differs, or caps exceed permitted bounds
-- **THEN** refuse any increase. Competing reservations and claims are serialized, and unavailable budget stops inference with ledger evidence. Each retry still needs its applicable separate authority.
+- **WHEN** authority, identity, ledger binding or caps are invalid, stale, replayed, ambiguous or exceed permitted bounds
+- **THEN** refuse any increase, serialize competing claims, and stop on unavailable budget; retries still need applicable authority.
+
 ### Requirement: Direct contained review launch guidance
 Published examples SHALL use standalone Node launch and identify exact input bindings and held authority.
 #### Scenario: Review invocation in Codex
@@ -440,8 +447,12 @@ The system SHALL allow only verified mechanical version, inventory and DOX compa
 - **THEN** delivery stops for renewed authority.
 
 ### Requirement: Prospective review budget defaults
-The adopting policy SHALL set a $30 review ceiling, at most 12 reviews and 10 packets, subject to tighter grants and retained spend reservations.
+Newly adopting policy SHALL declare a token or unlimited budget and finite packet or round guard. A two-round convergence guard is the default, with tighter held limits honored. Earlier policy retains its original ceilings.
 
 #### Scenario: Tighter grant
-- **WHEN** the current operator grant sets a lower limit
+- **WHEN** the current operator grant sets a lower applicable limit
 - **THEN** the lower limit governs all launches and settlement.
+
+#### Scenario: Legacy frozen plan
+- **WHEN** a plan was frozen under a USD-based integrated policy
+- **THEN** replay and remaining authority retain that policy rather than silently converting or resetting its ledger.

@@ -16,7 +16,9 @@ before a paid launch. Preserve the original verifier for frozen reviews.
 
 For Codex Auto-review, prepare and check offline, then use the standalone Node
 launch under the exact scoped paid authority. Host permission checks still apply.
-The launch reserves cost for every assigned packet before exposing approved inputs.
+The launch claims the applicable token reservation or unlimited-mode round and
+packet authority before exposing approved inputs. Frozen USD plans use their
+original reservation.
 
 ```text
 node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST
@@ -31,7 +33,8 @@ The optional second preparation form creates the request's pinned reviewer works
 
 Use a schema 2 expectation with `requestSha256`, `configurationSha256`,
 `exportSha256` (null before preparation), and `model`. Retain the returned
-`runtime` and `maxBudgetUsd` together with the export pin. When preparation returns
+`runtime` together with the export pin. For a legacy schema 3 host also retain
+the returned `maxBudgetUsd`. When preparation returns
 `fallbackRuntime`, retain that exact pin through checking, launch and offline verification. Runtime binds the
 installed executable, native version, supported CLI controls and supervisor.
 A candidate binds
@@ -42,9 +45,10 @@ Add the returned `statusSha256` to the independent expectation before `--verify`
 
 Candidate preparation reports `deduplicatedAttachments` in the manifest when an attachment's bytes already appear in its reviewed file inventory. Gate and targeted-fix evidence remain separately named. The request and manifest remain independently pinned, and replay rebuilds the inventory before accepting it.
 
-Use a schema 3 host with `reviewer` settings (client, model, optional
-reasoning effort, timeout and concurrency) and a supportable per-session
-`maxBudgetUsd`. The timeout defaults to 300000 ms and cannot exceed 600000 ms.
+Use a schema 4 host with `reviewer` settings (client, model, optional
+reasoning effort, timeout and concurrency) for a versioned budget.
+An earlier schema 3 host binds its supportable per-session `maxBudgetUsd`.
+The timeout defaults to 300000 ms and cannot exceed 600000 ms.
 Concurrency defaults to 1 and accepts 1–3. The trusted optional
 `interPacketDelayMs`, `runTimeoutMs` and `localHarness` remain in the host pin.
 Stop new packets after failure and settle original processes before readback.
@@ -58,6 +62,41 @@ precede it. Use each marker once on its own line. With `incremental-v1`, a
 `Verdict:` line in the preamble is prose; earlier pinned protocols reject it.
 End the reply at the end marker. Read-only planning,
 candidate and finish acceptance remains subject to the applicable coverage policy.
+
+## Versioned review budgets
+
+The versioned budget uses `schemaVersion: 2` and `mode: "tokens"` or
+`mode: "unlimited"`. Token mode requires positive safe integer
+`maxInvocationTokens`, `maxRunTokens` and `maxChangeTokens` in ascending
+order. The host operator establishes a conservative per-invocation bound and
+the ledger reserves it for every possible invocation, including fallback.
+Verified non-overlapping native usage reduces the reservation. Missing
+telemetry retains the unreported bound across runs, including after a
+packet stop. Malformed or out-of-bound usage fails closed. Unlimited mode
+uses the finite schedule and durable ledger for round, packet and count
+control. Both modes default to two rounds per phase and purpose. A round
+stop with open findings requires a cross-family second opinion or an
+operator Decision Card before more review is considered.
+
+Versioned OpenSpec admission binds the protected ledger root identity to
+the exact phase grant. For a standalone candidate use `standalone: true`,
+the diff base as the plan, an empty planning inventory, and the canonical
+digest of `{base}` as the plan digest. Use receipt-only proof, a schema-2
+admission with the complete budget, and a distinct exact single-run grant.
+The computed scope digest binds the protected ledger identity. Standalone
+admission grants only the named review run.
+
+A versioned candidate records unsupported paths as warnings. Other eligible
+packets continue, while unresolved citations block zero-waiver acceptance.
+Bind a full follow-up with `snapshot.citationPrior`, including
+`declaration`, `directory`, `request`, `requestSha256`, `export`,
+`exportSha256` and `statusSha256`. The attached declaration contains
+`priorStatusSha256` and the exact prior `warnings` from the sealed receipts.
+The follow-up reviewer supplies a `citationChecks` entry for each warning
+whose postimage is assigned, with `id`, `disposition`, `path`, `line`,
+`evidence` and `reason`. A fixed disposition also requires a changed
+postimage. Acknowledgement or a clean sibling without the check leaves the
+warning open.
 
 Use native Git and Python. Linux settlement requires procfs and pidfds. Windows
 requires native executables, NTFS, PowerShell and a usable no-breakaway Job Object.

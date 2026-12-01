@@ -34,7 +34,7 @@ export function readRoleBindings(pin, excluded = []) {
   const binding = validateRoleBindings(parseStrictJson(inspectPinnedFile(pin, { read: true, excluded })));
   const host = parseStrictJson(inspectPinnedFile(binding.reviewerHost, { read: true, excluded }));
   if (binding.schemaVersion === 2) {
-    need(host.schemaVersion === 3, "Direct-CLI reviewer host differs from role schema");
+    need([3, 4].includes(host.schemaVersion), "Direct-CLI reviewer host differs from role schema");
     return { ...binding, reviewer: directReviewSettings(host.reviewer) };
   }
   if (![2, 4].includes(host.schemaVersion) || JSON.stringify(roleConfig(host.roleBinding)) !== JSON.stringify(binding.roles.reviewer)) {

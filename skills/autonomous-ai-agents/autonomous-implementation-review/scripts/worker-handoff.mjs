@@ -68,9 +68,13 @@ export function validateRequest(r) {
   need((sha(id.plan) && digest(id.planDigest)) || (id.role === "approach-reviewer" && id.plan === null && id.planDigest === null), "Invalid plan identity");
   need(id.role === "reviewer" ? sha(id.candidate) : id.candidate === null, "Invalid candidate identity");
   need(id.role === "reviewer" ? text(id.implementerSession) : id.implementerSession === null, "Missing or invalid explicit implementer session");
-  inventory(id.inputs);
-  try { validatePlanningInputs(id.change, id.inputs); }
-  catch { validatePlanningInputs(id.change, id.inputs, undefined, true); }
+  const standalone = id.role === "reviewer" && plain(id.inputs) && Object.keys(id.inputs).length === 0 &&
+    id.planDigest === hash(JSON.stringify({ base: id.plan }) + "\n");
+  if (!standalone) {
+    inventory(id.inputs);
+    try { validatePlanningInputs(id.change, id.inputs); }
+    catch { validatePlanningInputs(id.change, id.inputs, undefined, true); }
+  }
   need(text(r.outcome) && text(r.stop), "Missing outcome/stop");
   for (const field of ["acceptance", "scope", "nonGoals", "restrictions", "evidenceRoots", "requiredEvidence"]) need(list(r[field]) && r[field].length > 0 && new Set(r[field]).size === r[field].length, `Missing or duplicate ${field}`);
   r.evidenceRoots.forEach(absolute);

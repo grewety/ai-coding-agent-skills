@@ -4,7 +4,8 @@ import { admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptCon
 import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
-import { checkConcurrencyQualification, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { checkConcurrencyQualification, ledgerIdentity, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
@@ -80,6 +81,45 @@ test("incremental concurrency three requires exact separate qualification", () =
 async function run(f, ...args) {
   return reviewFixtureCommand(f.env, args);
 }
+
+test("standalone synthetic review prepares, claims and replays both versioned modes", async (t) => {
+  for (const mode of ["tokens", "unlimited"]) {
+    const f = await directFixture(t, "ok", { client: "codex", proofLevel: "receipt-only" });
+    const { request, expect } = f;
+    delete request.policy;
+    request.standalone = true;
+    request.worker.identity.inputs = {};
+    request.worker.identity.planDigest = request.snapshot.planDigest = hash(jsonBytes({ base: request.snapshot.base }));
+    const host = JSON.parse(await readFile(f.file("host.json")));
+    delete host.maxBudgetUsd;
+    host.schemaVersion = 4;
+    expect.requestSha256 = hash(jsonBytes(request));
+    expect.configurationSha256 = hash(jsonBytes(host));
+    await writeFile(f.file("request.json"), jsonBytes(request));
+    await writeFile(f.file("expect.json"), jsonBytes(expect));
+    await writeFile(f.file("host.json"), jsonBytes(host));
+    const prep = await run(f, "--prepare", ...f.flags, ...f.hostFlags);
+    assert.ok(prep.exportSha256, JSON.stringify(prep));
+    Object.assign(expect, prep);
+    assert.equal(Object.hasOwn(expect, "maxBudgetUsd"), false);
+    await writeFile(f.file("expect.json"), jsonBytes(expect));
+    const ledger = f.file("ledger");
+    const budget = reviewBudget({ schemaVersion: 2, mode, ...(mode === "tokens" ?
+      { maxInvocationTokens: 10, maxRunTokens: 10, maxChangeTokens: 20 } : {}) });
+    const admission = { schemaVersion: 2, configurationSha256: expect.configurationSha256, ledger, phase: "execution", budget };
+    const binding = reviewSpendScope(request, expect, await buildExport(request), directReviewHost(host), admission,
+      budget, await ledgerIdentity(ledger, []));
+    admission.explicitGrant = { kind: "contained-review-single-run", reference: "standalone-fixture", verified: true, runs: 1, ...binding };
+    await writeFile(f.file("admission.json"), jsonBytes(admission));
+    const result = await run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+    assert.equal(result.phase, "complete", JSON.stringify(result));
+    if (mode === "tokens") assert.deepEqual(result.tokenTelemetry, [{ state: "absent" }]);
+    expect.statusSha256 = result.statusSha256;
+    await writeFile(f.file("expect.json"), jsonBytes(expect));
+    const replay = await run(f, "--verify", ...f.flags, ...f.evidenceFlags);
+    assert.equal(replay.result?.verdict, "no_findings", JSON.stringify(replay));
+  }
+});
 
 async function priorAndRetry(t, behavior) {
   const f = await directFixture(t, behavior, { count: 2, concurrency: 2, proofLevel: "receipt-only", incremental: true });
