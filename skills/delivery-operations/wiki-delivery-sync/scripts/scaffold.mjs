@@ -257,9 +257,9 @@ export function initVault(root, options = {}, hooks = {}) {
     files[".gitignore"] = text(old + (old && !old.endsWith("\n") ? "\n" : "") + missing.join("\n"));
   }
   if (!nodeInfo(safeTarget(root, "_meta/local.md"))) files["_meta/local.md"] = text("---\nprojects: []\n---\n\n# Private bindings");
-  // Initialization never replaces unrelated pre-existing content.
+  // Initialization never replaces unrelated pre-existing content; an incomplete .gitignore requires manual merge.
   const expectedChanges = inspect(root, files);
-  const collisions = expectedChanges.filter((item) => item.action === "replace" && item.path !== ".gitignore");
+  const collisions = expectedChanges.filter((item) => item.action === "replace");
   if (collisions.length) throw new Error(`Existing files require reconciliation: ${collisions.map((item) => item.path).join(", ")}`);
   const result = execute(root, files, {
     ...options, expectedChanges, expectedSources: { ".gitignore": ignoreSha256 },

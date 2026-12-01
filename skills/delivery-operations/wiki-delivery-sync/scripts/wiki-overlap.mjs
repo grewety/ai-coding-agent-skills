@@ -383,6 +383,9 @@ function readGoalContract(text) {
   for (const line of text.split(/\r?\n/)) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
+      if (!fence.lines && marker && marker[1][0] === "`" && marker[2].trim().startsWith("openspec-goal-contract")) {
+        throw new Error("Invalid nested goal contract fence");
+      }
       if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) {
         if (fence.lines) contract = fence.lines.join("\n");
         fence = null;
