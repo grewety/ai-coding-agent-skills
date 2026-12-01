@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
 import { stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { planningWorktree } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
-import { rebindContentAuthority } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
+import { cardDisplay, readShortAuthority, recordCard, recordReply, rebindContentAuthority } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
 import { operatorStatus } from "../skills/software-development/openspec-delivery/scripts/operator-status.mjs";
 import { startConvergenceReview, convergencePacket, acceptConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 import { boundary, change, fixture, own, twoGroupGuidance } from "./delivery-runtime-setup.mjs";
@@ -297,6 +297,39 @@ test("strict proposal review accepts matching evidence and rejects a crossed app
       else assert.equal(result.value.action, "freeze-ready", result.stdout);
     }
   });
+});
+
+test("combined approval displays and replays the tighter token budget", async (t) => {
+  const ceiling = { schemaVersion: 2, mode: "tokens", maxInvocationTokens: 10, maxRunTokens: 20, maxChangeTokens: 30 };
+  const tight = { ...ceiling, maxChangeTokens: 25, maxRounds: 2 };
+  const f = await fixture(t, { lowTouch: { budget: ceiling } });
+  const { plan } = f;
+  const identity = { repo: f.workspace, repository: "fixture", workspace: f.workspace, change, mode: "goal-first", plan,
+    policyRevision: f.base, planDigest: f.planDigest, inputs: f.evaluated.context.inputs, branch: "change/" + change };
+  const journal = path.join(f.root, "journal");
+  await mkdir(journal, { mode: 0o700 });
+  const at = Date.now();
+  const control = { records: journal, card: "card", thread: "thread", operator: "operator",
+    displayedAt: new Date(at - 1000).toISOString(), expiresAt: new Date(at + 60_000).toISOString() };
+  const role = (hash, readOnly) => ({ verified: true, reference: hash, route: "fixture", bindingSha256: hash.repeat(64), readOnly });
+  const summary = { outcome: "Deliver result", gates: [["npm", "test"]], exclusions: ["Publish"],
+    restrictions: { inspect: false, noCommits: false, group: null, keepWorktree: true },
+    local: { budgets: { minutes: 45, corrections: 1 }, commits: true, stop: "Done",
+      roles: { implementer: role("a", false), reviewer: role("b", true) }, reviewBudget: tight } };
+  assert.throws(() => cardDisplay(control, identity, { ...summary,
+    local: { ...summary.local, reviewBudget: { ...tight, maxChangeTokens: 31 } } }), /ceilings/);
+  const display = cardDisplay(control, identity, summary);
+  assert.deepEqual(display.summary.local.reviewBudget, tight);
+  assert.match(display.markdown, /"maxChangeTokens":25/);
+  const turn = { verified: true, reference: "conversation", operator: control.operator, thread: control.thread };
+  const card = recordCard({ ...control, turn: { ...turn, id: "display", kind: "display", card: control.card,
+    at: control.displayedAt, displaySha256: display.displaySha256 } }, identity, summary, plan);
+  const reply = recordReply({ ...control, cardSha256: card.sha256, turn: { ...turn, id: "reply", kind: "reply",
+    immediate: true, inReplyTo: "display", at: new Date(at).toISOString(), text: "approve and run" } }, identity, plan);
+  assert.deepEqual(reply.entry.grant.reviewBudget, tight);
+  const replay = readShortAuthority({ ...control, replySha256: reply.sha256, at: new Date(at).toISOString() },
+    identity, plan, "dispatch", false);
+  assert.deepEqual(replay.grant.reviewBudget, tight);
 });
 
 test("unique displayed approval yields separately retained approval and bounded execution through next", async (t) => {
