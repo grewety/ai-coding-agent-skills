@@ -1,0 +1,73 @@
+{
+  "base": "22745b85128579454bda6be4b0d3d6514314884a",
+  "change": "starter-vault-scaffolder-and-onboarding-guide-01m8kdw9z0gexgz5gxfarpajpj",
+  "finalDeltaReview": {
+    "candidate": "ed80ce8fe8260a437479a7acce7785202b0bb84e",
+    "disposition": "Operator J1 waived further Astra delta review and deferred the six findings to wiki-delivery-sync-adversarial-cli-hardening-01m8s2z0z36qn9aq2sxnz77swc.",
+    "findingCount": 6,
+    "severityCounts": {
+      "high": 2,
+      "low": 1,
+      "medium": 3
+    },
+    "statusSha256": "99d1a76e453f5bcc9eef346956f505de5b737ef761ceb56ff40c276cb6add126",
+    "verdict": "findings"
+  },
+  "head": "ed80ce8fe8260a437479a7acce7785202b0bb84e",
+  "integrated": "702472233f369607ad221c93947b53cd15b03bfc",
+  "integratedGates": {
+    "captureSha256": "f7465a635906e3b52ac35acb0c6f8ad681aa7ea66e6946f2df631ead6eb571b1",
+    "commands": [
+      "npm test",
+      "npm run build",
+      "openspec validate --all --strict",
+      "npm run validate:openspec -- --require-issue"
+    ],
+    "commit": "702472233f369607ad221c93947b53cd15b03bfc",
+    "exitCodes": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "wrapperSha256": "2e63874bd6bc84510206a967314189533ec1971eac0a8cf768b5022e7d4beb7b"
+  },
+  "integrationReference": "https://github.com/grewety/ai-coding-agent-skills/pull/134",
+  "issueUrl": "https://github.com/grewety/ai-coding-agent-skills/issues/133",
+  "kind": "operator-waived-closure-record",
+  "mode": "goal-first",
+  "otherDeferredFindings": {
+    "aikidoLowThreads": [
+      "PRRT_kwDOVCmNi86-I0S8",
+      "PRRT_kwDOVCmNi86-I0zR"
+    ],
+    "disposition": "Operator I1 deferred four H4 findings; operator K1 deferred the two Low Aikido findings.",
+    "h4Count": 4,
+    "reference": "wiki-delivery-sync-adversarial-cli-hardening-01m8s2z0z36qn9aq2sxnz77swc"
+  },
+  "pagesParity": {
+    "commit": "702472233f369607ad221c93947b53cd15b03bfc",
+    "files": 164,
+    "matched": 164,
+    "publishRun": "https://github.com/grewety/ai-coding-agent-skills/actions/runs/46682739354"
+  },
+  "plan": "3c6abe8901c144aadf804e70dc9a1db2d7601d76",
+  "planDigest": "bc8bf4fdda9c295b3176d96fe82a815217f57de56df76bcdff62b9d5bc314d8d",
+  "priorReview": {
+    "candidate": "7ac3b2a6ca81a7f871c812b43260b4d6feca54f7",
+    "coverageLimitations": [],
+    "note": "This review predates the final PR remediation commits.",
+    "reference": "0ce6773ed3d34217e831a9e6643a9b76bb993f9e78a1d2ecfca7c5dda2ab7a2b",
+    "statusSha256": "e2a07cf35b04c4019e8388a40c17e916f017a79994ffa72d2f3b1f39c1d185d0",
+    "verdict": "no_findings"
+  },
+  "reviewWaiver": {
+    "closureReview": "Not performed under the current no-additional-review instruction",
+    "directEditCustody": "Not established: zero-waiver implementation review is unavailable.",
+    "operator": "J1",
+    "receiptGuard": "Not passed: schema 2 requires direct-edit custody and the retained evidence has no zero-waiver implementation review at the final candidate.",
+    "scope": "Further Astra delta rounds"
+  },
+  "schemaVersion": 2,
+  "verified": "702472233f369607ad221c93947b53cd15b03bfc"
+}
