@@ -142,7 +142,7 @@ test("missing, stale, tracked, unsafe and conflicting reciprocal pointers preser
     await mutate(f);
     for (const root of [f.vault, f.repo]) await assert.rejects(discoverFrom(f, root));
     assert.equal(await read(f.project, "TRAIN.md"), before);
-    assert.deepEqual(await readdir(path.join(f.project, "briefs")), ["later", "next", "now", "parked", "shipped"]);
+    assert.deepEqual((await readdir(path.join(f.project, "briefs"))).sort(), ["later", "next", "now", "parked", "shipped"]);
   });
 });
 
@@ -256,6 +256,8 @@ test("closeout walkthrough verifies receipt bytes and replays one shipped brief 
     if (shippedPresent) {
       assert.equal(current.data.receipt_sha256, receiptSha256, "shipped readback differs");
       assert.equal(current.data.shipped_commit, readback.integrated);
+      assert.equal(current.data.worktree_head, readback.integrated, "shipped worktree head differs");
+      assert.equal(current.data.stage, "verified", "shipped stage differs");
       assert.equal(current.data.lane, "shipped");
       assert.equal(current.data.status, "shipped");
       assert.equal(current.data.shipped_date, date);
@@ -287,4 +289,12 @@ test("closeout walkthrough verifies receipt bytes and replays one shipped brief 
   const conflicting = await snapshot();
   await assert.rejects(ship(receipt), /shipped readback differs/);
   assert.deepEqual(await snapshot(), conflicting);
+  for (const [key, value] of [["worktree_head", "c".repeat(40)], ["stage", "brief"]]) {
+    const altered = note(completed[1]);
+    altered.data[key] = value;
+    await write(project, shipped, markdown(altered));
+    const conflicting = await snapshot();
+    await assert.rejects(ship(receipt), /shipped (?:worktree head|stage) differs/);
+    assert.deepEqual(await snapshot(), conflicting);
+  }
 });

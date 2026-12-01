@@ -8,4 +8,7 @@ overlap-check helpers from `wiki.mjs` now reside in `scripts/wiki-overlap.mjs`.
 The managed runtime also includes `scripts/wiki-wave.mjs`, which uses those
 same comparisons to recommend a wave from the next lane.
 For a prior managed inventory, `upgrade --dry-run` previews that script as an
-addition. Reconcile any existing unowned file at that path before upgrading.
+addition and the ownership manifest as a replacement. If the runtime cannot
+replace existing files, it leaves the manifest and script inventory intact.
+Reconcile the reviewed runtime and manifest together, including any unowned
+file at the planner path.

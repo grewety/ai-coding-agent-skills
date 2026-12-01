@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { datePattern, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, validChangeId } from "./lib.mjs";
+import { briefIdClaims, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, validCalendarDate, validChangeId } from "./lib.mjs";
 import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
@@ -102,8 +102,9 @@ export function createOverlapCheck(root, project, { wave = false } = {}) {
     for (const item of shipped) {
       const { change_id: id, status, shipped_date: shippedDate, shipped_commit: commit, receipt_sha256: receipt, summary } = item.data;
       if (matchesBriefIdentity(item, project, "shipped") && status === "shipped" &&
-        datePattern.test(shippedDate ?? "") && shippedDate.slice(0, 7) === path.basename(path.dirname(item.file)) &&
-        commit && receipt && summary &&
+        validCalendarDate(shippedDate) && shippedDate.slice(0, 7) === path.basename(path.dirname(item.file)) &&
+        /^(?:[a-f0-9]{7,40}|[a-f0-9]{64})$/i.test(commit ?? "") &&
+        (receipt === "none" || /^[a-f0-9]{64}$/i.test(receipt ?? "")) && summary &&
         shippedClaims.get(id) === 1 && !activeClaims.has(id)) {
         shippedIds.add(id);
       }
@@ -113,12 +114,13 @@ export function createOverlapCheck(root, project, { wave = false } = {}) {
 }
 
 function countBriefClaims(item, claims) {
-  for (const id of new Set([item.data.change_id, path.basename(item.file, ".md")].filter(validChangeId))) {
+  for (const id of briefIdClaims(item)) {
     claims.set(id, (claims.get(id) ?? 0) + 1);
   }
 }
 
 function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims }) {
+  const wave = activeClaims !== null;
   const sharedCompanions = new Set();
   const candidateSet = new Set(ids);
   const summaries = [];
@@ -143,7 +145,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
         throw new Error("Invalid scope_specs. Use comma-separated capability keys.");
       }
     }
-    const extracted = extractBriefScope(changeId, data, body, repoContext);
+    const extracted = extractBriefScope(changeId, data, body, repoContext, wave);
     summaries.push({
       changeId,
       lane: data.lane ?? path.basename(path.dirname(file)),
@@ -152,7 +154,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
       companionPaths: extracted.paths.filter((p) => companions.has(p)),
       readonlyScope: extracted.readonlyScope,
       specs: extracted.specs,
-      dependencies: extracted.dependencies,
+      dependencies: extracted.dependencies.filter(({ target }) => target !== null),
       ...(activeClaims && { declaresDependencies: Boolean(data.depends_on) }),
     });
 
@@ -166,8 +168,19 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
     if (extracted.paths.length && extracted.paths.every((p) => companions.has(p))) {
       conflicts.push({ type: "companion_only_scope", briefs: [changeId], detail: `${changeId} declares only parallel companions (fail-closed)` });
     }
+    for (const token of extracted.unresolvedScope) {
+      conflicts.push({ type: "unresolved_scope", briefs: [changeId], detail: `${changeId} has unresolved scope token ${JSON.stringify(token)}; declare concrete paths.` });
+    }
 
     for (const dep of extracted.dependencies) {
+      if (dep.target === null) {
+        conflicts.push({
+          type: "unresolved_prerequisite",
+          briefs: [changeId],
+          detail: `${changeId} has an unresolved prerequisite link ${JSON.stringify(dep.unresolvedLink)} (${dep.source}); use the full brief ID.`,
+        });
+        continue;
+      }
       if (dep.target === changeId) {
         if (activeClaims) {
           conflicts.push({
@@ -338,9 +351,11 @@ function loadProjectRepoContext(root, project) {
   };
 }
 
-function extractBriefScope(changeId, data, body, repoContext) {
+function extractBriefScope(changeId, data, body, repoContext, wave) {
   const pathSet = new Set();
   const specSet = new Set();
+  const unresolvedScope = new Set();
+  const scopeSection = extractMarkdownSection(body, "Scope");
 
   if (data.scope_specs) {
     for (const raw of String(data.scope_specs).split(",")) {
@@ -360,19 +375,21 @@ function extractBriefScope(changeId, data, body, repoContext) {
       if (!norm || /^none$/i.test(raw.trim())) throw new Error("Invalid explicit brief scope path");
       pathSet.add(norm);
     }
-  } else if (!data.scope_paths && openspec.paths.length === 0) {
-    const scopeSection = extractMarkdownSection(body, "Scope");
+  }
+  if (wave || (!data.scope_paths && openspec.paths.length === 0)) {
     for (const span of extractBacktickSpans(scopeSection)) {
-      for (const resolved of resolveScopeToken(span, repoContext)) {
-        pathSet.add(resolved);
+      const resolved = resolveScopeToken(span, repoContext);
+      if (wave && !resolved.length && /[/\\*?\[\]{}]|(?:^|\s)[\w.-]+\.[a-z0-9]+(?:$|\s)/i.test(span)) {
+        unresolvedScope.add(span);
       }
+      for (const file of resolved) pathSet.add(file);
       for (const cap of extractSpecNamesFromText(span)) {
         specSet.add(cap);
       }
     }
   }
 
-  for (const cap of extractSpecNamesFromText(extractMarkdownSection(body, "Scope"))) {
+  for (const cap of extractSpecNamesFromText(scopeSection)) {
     specSet.add(cap);
   }
 
@@ -380,11 +397,12 @@ function extractBriefScope(changeId, data, body, repoContext) {
     if (!validSpecKey(spec)) throw new Error("Invalid capability spec scope");
     pathSet.add(`openspec/specs/${spec}`);
   }
-  const dependencies = extractBriefDependencies(data, body);
+  const dependencies = extractBriefDependencies(data, body, wave);
   return {
     paths: collapseRedundantPaths([...pathSet]),
     specs: [...specSet].sort(),
     dependencies,
+    unresolvedScope,
     readonlyScope: readonlyScope && pathSet.size === 0 && specSet.size === 0,
   };
 }
@@ -603,7 +621,7 @@ function extractSpecNamesFromText(text) {
   return specs;
 }
 
-function extractBriefDependencies(data, body) {
+function extractBriefDependencies(data, body, wave) {
   const deps = [];
   const seen = new Set();
   if (data.depends_on && data.depends_on !== "none") {
@@ -632,10 +650,15 @@ function extractBriefDependencies(data, body) {
     if (!/\bdependenc(?:y|ies)\b|\bprerequisite/i.test(currentHeading)) continue;
     for (const match of line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)) {
       const rawTarget = path.posix.basename(match[1].trim(), ".md");
-      const id = extractChangeIdToken(rawTarget);
+      const source = `section "${currentHeading}"`;
+      const id = wave ? (validChangeId(rawTarget) ? rawTarget : null) : extractChangeIdToken(rawTarget);
+      if (wave && !id) {
+        deps.push({ target: null, unresolvedLink: match[1].trim(), source });
+        continue;
+      }
       if (!id || seen.has(`explicit:${id}`) || seen.has(`body:${id}`)) continue;
       seen.add(`body:${id}`);
-      deps.push({ target: id, explicit: false, source: `section "${currentHeading || "body"}"` });
+      deps.push({ target: id, explicit: false, source });
     }
   }
   return deps;

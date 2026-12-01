@@ -91,11 +91,14 @@ Default output is a terminal summary. `--emit-prompt` renders an advisory
 Decision Card. Combine it with `--json` to include the card in the JSON `prompt`
 field. Output grants no permission, and the command performs no writes or launches.
 
-- In `next`, statuses `ready` and `brief` are open. Use the existing scope
+- In `next`, records of type `brief` with status `ready` or `brief` are open. Use the existing scope
   fields or scope sources supported by `overlap-check`. Declare `depends_on`
   using full brief IDs or `none`. Listed or linked prerequisites must resolve
-  to a matching shipped brief in the same project. Invalid identity, scope
-  or dependency values and unmet prerequisites block that brief.
+  to a matching shipped brief in the same project with a valid calendar date,
+  commit SHA and receipt field. Use the full brief ID as the linked basename.
+  Invalid identity, scope or dependency values and unmet prerequisites block
+  that brief. Unresolved path-like code spans in Markdown Scope require
+  concrete scope before parallel selection.
 - Rank higher nonnegative integer `priority` first (default 0), then newer
   `updated` dates, then ascending project and full ID. Missing or unusable
   dates sort last. Use the first passing pair in rank order, then add each
@@ -105,8 +108,9 @@ field. Output grants no permission, and the command performs no writes or launch
 - With incomplete scope or missing `depends_on` on an eligible brief, or
   when no pair passes, the planner recommends the top eligible single and
   explains the blockers. An empty or all-blocked next lane has no dispatch
-  target. Ready briefs in `projects/wiki/briefs/later/` appear separately as
-  candidates for possible promotion, including when a project filter is used.
+  target. Ready briefs in `projects/wiki/briefs/later/` with unique active and
+  shipped identity appear separately as candidates for possible promotion,
+  including when a project filter is used.
 
 Use the adopting `node scripts/wiki-check.mjs --strict` check before publishing
 or accepting template changes. Verify filename/frontmatter agreement, one copy

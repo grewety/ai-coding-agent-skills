@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   atomicWrite,
-  datePattern,
   generateChangeId,
   git,
   lanes,
@@ -26,6 +25,7 @@ import {
   todayUtc,
   ulidPattern,
   upsertField,
+  validCalendarDate,
   vaultRoot,
   wikiSubcommands,
   withLock,
@@ -1222,7 +1222,7 @@ function requireSingleLine(value, label, command) {
 }
 
 function requireDate(value) {
-  if (!datePattern.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) throw new Error("date must be a valid YYYY-MM-DD");
+  if (!validCalendarDate(value)) throw new Error("date must be a valid YYYY-MM-DD");
   return value;
 }
 

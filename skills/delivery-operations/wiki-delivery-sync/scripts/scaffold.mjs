@@ -209,6 +209,8 @@ function execute(root, files, options, hooks) {
   try {
     verifySources(root, expectedSources);
     if (JSON.stringify(inspect(root, files)) !== JSON.stringify(changes)) throw new Error("Vault changed after preview");
+    // Resolve every replacement prerequisite before creating any files. In
+    // particular, a new runtime script must never outlive a refused manifest replacement.
     const replacement = changes.find((item) => item.action === "replace");
     if (replacement) {
       hooks.beforeReplacement?.(replacement.path);

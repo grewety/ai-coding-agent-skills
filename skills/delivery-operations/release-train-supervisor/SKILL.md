@@ -35,8 +35,12 @@ When the next lane is empty or all entries are blocked, state the planner's
 reason and specific blockers. Offer only option 3 with no selectable dispatch
 target. A single digit selects an available option on the current card. For
 option 1 or 2, read back the current lanes, brief identities, dependencies,
-overlap where applicable, and live Driver ownership. If evidence changes,
-present a refreshed card. Obtain explicit confirmation and verify each
+overlap within the selection, and live Driver ownership. Before confirming
+either dispatch option, compare each selected brief with every active Driver's
+`briefs/now/` brief in the same project using `overlap-check` and the project's
+parallel companion rules. If a pair conflicts, active scope cannot be verified,
+or other evidence changes, show the blockers and present a refreshed card
+before seeking confirmation. Obtain explicit confirmation and verify each
 applicable phase grant before launch. The decision card, the digit and the
 wiki later observation track carry no dispatch or promotion authority.
 

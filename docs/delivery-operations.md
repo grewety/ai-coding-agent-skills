@@ -70,8 +70,10 @@ empty or all-blocked Next lane, only inspection is available.
 The planner checks prerequisites and compares scope using the project's
 overlap and companion rules. Ready wiki Later observations appear in their own
 track for possible promotion. After selecting a Driver target, the Supervisor
-revalidates the live state, asks for explicit confirmation and verifies each
-applicable phase grant before dispatch. Planning and selection perform no launch.
+revalidates the live state and checks each selected brief against every active
+Now Driver in the same project using the overlap and companion rules. Conflicts
+or unverifiable scope require a refreshed card. The Supervisor asks for explicit
+confirmation and verifies each applicable phase grant before dispatch.
 See the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md#plan-a-driver-wave)
 for metadata and priority rules.
 

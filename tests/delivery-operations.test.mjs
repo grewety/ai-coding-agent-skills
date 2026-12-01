@@ -308,7 +308,7 @@ async function waveFixture(t) {
     return changeId;
   };
   const plan = (...args) => JSON.parse(invoke("wave-plan", "--json", ...args));
-  return { vault, repo, invoke, put, plan, id };
+  return { root, vault, repo, cli, invoke, put, plan, id };
 }
 
 const recommendedIds = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
@@ -326,6 +326,8 @@ test("wave-plan keeps a maximal safe wave alongside excluded overlap, with compa
   project.body += "\n## Parallelism & Conflict Playbook\n\nReconcile README.md on rebase.\n";
   await write(vault, projectFile, markdown(project));
   const observation = await put("wiki-note", {}, { project: "wiki", lane: "later" });
+  const alreadyShipped = await put("already-shipped", {}, { project: "wiki", lane: "later" });
+  await put("already-shipped", { lane: "shipped", status: "shipped" }, { project: "wiki", lane: "shipped/2026-01" });
   await put("wiki-draft", { status: "brief" }, { project: "wiki", lane: "later" });
   await put("product-later", { priority: 20 }, { lane: "later" });
   const result = plan("--project", "alpha", "--emit-prompt");
@@ -336,12 +338,15 @@ test("wave-plan keeps a maximal safe wave alongside excluded overlap, with compa
   assert.equal(result.topSingle.changeId, a);
   assert.ok(blockersFor(result, c).some(({ type }) => type === "path_overlap"));
   assert.deepEqual(result.observations.map(({ changeId }) => changeId), [observation]);
+  assert.ok(result.observationDiagnostics.some(({ brief, detail }) => brief.changeId === alreadyShipped && /Duplicate.*shipped/.test(detail)));
   assert.match(result.prompt, /^1\. Recommended parallel wave — .*\/a-.*\/b-.*\/d-/m);
   assert.match(result.prompt, /^2\. Top single brief — alpha\/a-/m);
   assert.match(result.prompt, /^3\. Inspect or adjust the plan\./m);
   assert.match(result.prompt, /explicit confirmation.*phase grant/);
+  const playbook = /Shared companions — README\.md.*Parallelism & Conflict Playbook in projects\/alpha\/PROJECT\.md/;
+  assert.match(result.prompt, playbook);
   assert.equal(invoke("wave-plan", "--project", "alpha", "--emit-prompt"), result.prompt);
-  assert.match(invoke("wave-plan"), /Recommended parallel wave/);
+  assert.match(invoke("wave-plan"), playbook);
   assert.match(invoke("overlap-check", "--project", "alpha", a, b), /overlap-check ok/);
 
   const limited = plan("--max-drivers", "2");
@@ -377,12 +382,15 @@ test("wave-plan verifies prerequisites, rejects cycles and ambiguous identities,
   const self = await put("self", { depends_on: id("self") });
   const unknown = await put("unknown", { depends_on: id("missing") });
   const linked = await put("linked", {}, { body: `## Dependencies\n\n- [[${id("missing")}]]\n` });
+  const mistyped = await put("mistyped", {}, { body: `## Prerequisites\n\n- [[${id("missing")}i|Typo]]\n` });
+  const suffixed = await put("suffixed", {}, { body: `## Dependencies\n\n- [[path/${id("missing")}-draft.md#Scope]]\n` });
   const bad = await put("bad", { depends_on: "not-an-id" });
   const invalid = await put("invalid", { scope_paths: "../private" });
   const closed = await put("closed", { status: "blocked" });
   const duplicate = await put("duplicate");
   await put("duplicate", {}, { lane: "parked" });
   const identity = await put("moved", { project: "different" });
+  const wrongType = await put("an-activity", { type: "log-entry" });
   const allBlocked = plan("--emit-prompt");
   assert.deepEqual(recommendedIds(allBlocked), []);
   assert.match(allBlocked.recommendation.reason, /all next briefs are blocked/i);
@@ -397,11 +405,29 @@ test("wave-plan verifies prerequisites, rejects cycles and ambiguous identities,
   assert.equal(blockersFor(allBlocked, closed)[0].type, "brief_status");
   assert.match(blockersFor(allBlocked, duplicate)[0].detail, /Duplicate active brief/);
   assert.equal(blockersFor(allBlocked, identity)[0].type, "brief_identity");
+  assert.match(blockersFor(allBlocked, wrongType)[0].detail, /type: brief/);
+  assert.equal(blockersFor(allBlocked, mistyped)[0].type, "unresolved_prerequisite");
+  assert.match(blockersFor(allBlocked, suffixed)[0].detail, /-draft\.md/);
 
   const shipped = { status: "shipped", lane: "shipped", shipped_date: date, shipped_commit: "a".repeat(40),
     receipt_sha256: "b".repeat(64), summary: "Shipped fixture prerequisite" };
+  for (const [field, value] of [
+    ["shipped_date", "2026-02-31"], ["shipped_commit", "pending"], ["receipt_sha256", "pending"],
+    ["shipped_commit", null], ["receipt_sha256", null], ["type", "log-entry"],
+  ]) {
+    const lane = field === "shipped_date" ? "shipped/2026-02" : "shipped/2026-01";
+    await put("missing", { ...shipped, [field]: value }, { lane });
+    const invalidEvidence = plan();
+    for (const dependent of [linked, unknown]) {
+      assert.match(blockersFor(invalidEvidence, dependent)[0].detail, /no verified shipped brief/, field);
+    }
+    await rm(path.join(vault, "projects/alpha/briefs", lane, `${id("missing")}.md`));
+  }
+  await put("missing", { ...shipped, receipt_sha256: "none", shipped_commit: "abc1234" }, { lane: "shipped/2026-01" });
+  assert.deepEqual(recommendedIds(plan()), [linked, unknown]);
   const shippedId = await put("missing", shipped, { lane: "shipped/2026-01" });
   assert.deepEqual(recommendedIds(plan()), [linked, unknown]);
+  assert.equal(blockersFor(plan(), suffixed)[0].type, "unresolved_prerequisite");
   await put("missing", { ...shipped, shipped_date: "2026-02-01" }, { lane: "shipped/2026-02" });
   assert.deepEqual(recommendedIds(plan()), []);
   await rm(path.join(vault, "projects/alpha/briefs/shipped/2026-02", `${shippedId}.md`));
@@ -427,11 +453,40 @@ test("wave-plan explains incomplete metadata and overlap-only sequential fallbac
   assert.deepEqual(recommendedIds(overlap), [a]);
   assert.match(overlap.recommendation.reason, /No pair passed overlap-check/);
   assert.match(overlap.prompt, /src\/a.mjs.*overlaps/);
+  const scope = "## Scope\n- `src/a.mjs`\n- `src/shared/*.mjs`\n";
+  await put("b", { scope_paths: "src/shared/b.mjs" });
+  for (const paths of [null, "src/a.mjs"]) {
+    await put("a", { priority: 2, scope_paths: paths }, { body: scope });
+    const unresolved = plan("--emit-prompt");
+    assert.deepEqual(recommendedIds(unresolved), [a]);
+    assert.equal(unresolved.recommendation.mode, "sequential");
+    assert.match(unresolved.prompt, /unresolved scope token "src\/shared\/\*\.mjs"/);
+  }
 });
 
 test("wave-plan is read-only across both roots in all output and error modes", async (t) => {
-  const { vault, repo, invoke, put } = await waveFixture(t);
-  const a = await put("a");
+  const { root, vault, repo, cli, put } = await waveFixture(t);
+  const a = await put("a", { github_issue: "https://github.com/team/alpha/issues/7" });
+  const probe = path.join(root, "provider-probe.mjs");
+  const calls = path.join(root, "provider-calls.log");
+  await writeFile(probe, `
+    import childProcess from "node:child_process";
+    import { appendFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const { spawnSync } = childProcess;
+    childProcess.spawnSync = (file, args, options) => {
+      if (/^(?:.*[\\\\/])?gh(?:\\.exe|\\.cmd)?$/i.test(file)) {
+        appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
+        return { status: 0, stdout: "[]", stderr: "" };
+      }
+      return spawnSync(file, args, options);
+    };
+    syncBuiltinESMExports();
+  `);
+  const invoke = (...args) => run(process.execPath, ["--import", probe, cli, "--root", vault, ...args]);
+  run(process.execPath, ["--import", probe, "-e", 'require("node:child_process").spawnSync("gh", ["issue", "close", "7"])']);
+  assert.match(await readFile(calls, "utf8"), /issue","close","7/);
+  await rm(calls);
   await write(repo, "untouched.md", "uncommitted fixture");
   gitIn(repo, "add", "untouched.md");
   gitIn(vault, "add", "projects");
@@ -457,6 +512,7 @@ test("wave-plan is read-only across both roots in all output and error modes", a
   const drift = JSON.parse(invoke("wave-plan", "--project", "alpha", "--json"));
   assert.equal(drift.topSingle, null);
   assert.match(blockersFor(drift, a)[0].detail, /Repository identity/);
+  assert.equal(await exists(calls), false, "planning makes no provider CLI calls");
 });
 
 test("Supervisor wave selection preserves the recommendation and gates all launches", async () => {
@@ -468,6 +524,8 @@ test("Supervisor wave selection preserves the recommendation and gates all launc
   assert.match(wave, /next lane is empty or all entries are blocked[\s\S]*?only option 3 with no selectable dispatch\s+target/);
   assert.match(wave, /single digit selects an available option on the current card/);
   assert.match(wave, /read back the current lanes[\s\S]*?Obtain explicit confirmation and verify each\s+applicable phase grant before launch/);
+  assert.match(wave, /either dispatch option, compare each selected brief with every active Driver's\s+`briefs\/now\/` brief in the same project using `overlap-check`/);
+  assert.match(wave, /active scope cannot be verified,[\s\S]*?show the blockers and present a refreshed card/);
   assert.match(wave, /carry no dispatch or promotion authority/);
 });
 
@@ -635,8 +693,11 @@ test("runtime upgrade recognizes the wave planner as an addition to the prior ma
   await rm(path.join(root, wave));
   const { changes } = upgradeVault(root, { dryRun: true });
   assert.ok(changes.some(({ path, action }) => path === wave && action === "create"));
+  const originalManifest = await read(root, manifestFile);
   assert.throws(() => upgradeVault(root, { confirm: true }), /Atomic conditional replacement unavailable/);
-  await write(root, wave, "// Local addition\n");
+  assert.equal(await read(root, manifestFile), originalManifest);
+  assert.equal(await exists(path.join(root, wave)), false);
+  await write(root, wave, "// Local addition\n", "wx");
   assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path/);
   assert.equal(await read(root, wave), "// Local addition\n");
 });

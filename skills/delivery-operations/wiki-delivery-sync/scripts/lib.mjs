@@ -24,13 +24,23 @@ export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
 export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "doctor"];
 
+export function validCalendarDate(value) {
+  if (typeof value !== "string" || !datePattern.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
 export function validChangeId(id) {
   return typeof id === "string" && slugPattern.test(id.slice(0, -27)) && id.at(-27) === "-" && ulidPattern.test(id.slice(-26));
 }
 
 export function matchesBriefIdentity({ file, data }, project, lane) {
-  return validChangeId(data.change_id) && data.project === project && data.lane === lane &&
+  return data.type === "brief" && validChangeId(data.change_id) && data.project === project && data.lane === lane &&
     data.slug === data.change_id.slice(0, -27) && path.basename(file) === `${data.change_id}.md`;
+}
+
+export function briefIdClaims({ file, data }) {
+  return new Set([data.change_id, path.basename(file, ".md")].filter(validChangeId));
 }
 
 export function sha256Hex(content) {
