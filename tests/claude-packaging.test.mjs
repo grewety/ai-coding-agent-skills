@@ -33,7 +33,8 @@ const operationsFiles = {
     "templates/decision-card.md", "templates/hot.md",
   ],
   "wiki-delivery-sync": [
-    "SKILL.md", "references/closeout.md", "templates/change-brief.md", "templates/decisions.md",
+    "SKILL.md", "assets/pre-commit", "references/closeout.md", "references/runtime-provenance.md",
+    "scripts/lib.mjs", "scripts/scaffold.mjs", "scripts/wiki-check.mjs", "scripts/wiki-overlap.mjs", "scripts/wiki.mjs", "templates/change-brief.md", "templates/decisions.md",
     "templates/hot.md", "templates/log.md", "templates/project-index.md", "templates/release-train.md",
     "templates/repository-agents.md", "templates/repository-local.md",
     "templates/vault-agents.md", "templates/vault-local.md",
@@ -95,6 +96,14 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   await buildDistribution({ root, output });
   const packages = await discoverSkillPackages({ root });
   const catalog = JSON.parse(await readFile(path.join(output, "downloads/index.json"), "utf8"));
+  const starter = catalog.starters.find(({ name }) => name === "delivery-wiki-starter");
+  assert.ok(starter);
+  const { starterFiles } = await import(new URL("../skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs", import.meta.url));
+  const starterArchive = unzipSync(await readFile(path.join(output, "downloads", starter.file)));
+  const starterSource = starterFiles();
+  assert.deepEqual(Object.keys(starterArchive).sort(), Object.keys(starterSource).sort());
+  for (const [name, bytes] of Object.entries(starterSource)) assert.deepEqual(Buffer.from(starterArchive[name]), bytes);
+  assert.equal(starterArchive["_meta/local.md"], undefined);
   assert.deepEqual(catalog.skills.map(({ name }) => name), packages.map(({ name }) => name));
   assert.equal(catalog.skills.length, 9);
   const endpoint = path.join(output, ".well-known/skills");

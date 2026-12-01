@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.1.0
+version: 1.2.5
 ---
 
 # Maintain a Markdown delivery wiki
@@ -38,19 +38,34 @@ only in its private location.
 
 ### Vault CLI and hygiene
 
-Use the adopter's compatible `node scripts/wiki.mjs <subcommand>` if installed.
-Check its help and project scope. The skill ships Markdown templates.
+The package ships a portable vault CLI and starter templates. From a selected
+Git vault, set `WIKI_SKILL` to the installed package path and `VAULT_ROOT` to
+the selected vault, then preview
+`node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --dry-run`;
+inspect the output and run without `--dry-run` only with authority to write that
+vault. `project-add` also requires the project key, repository identity and
+canonical repository root; it inspects that repository without changing it. The default provider host is `github.com`; pass `--repository-host <host>` for another provider. For an existing hostless binding, explicitly re-register with the chosen host after verifying the remote; preview and confirm the private-note update.
+Use `--confirm` only after previewing changes to existing vault files. `upgrade`
+refreshes only runtime files matching the installed ownership manifest. Run
+`node scripts/wiki.mjs <subcommand> --help` from the initialized vault for options.
+
+The [starter vault ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/delivery-wiki-starter.zip)
+is built from the same scaffold. Installation and execution remain separate
+operator decisions. [Runtime provenance](references/runtime-provenance.md).
 
 | Subcommand | Contract |
 | --- | --- |
+| `init` | Preview or initialize the selected Git vault and its managed runtime. |
+| `project-add` | Preview or register a project, keeping local bindings ignored and untracked. |
+| `upgrade` | Preview or refresh an unmodified managed runtime. |
 | `brief-new` | Mint once, create one brief in the selected lane, and read back its identity. |
 | `brief-move` | Move the same basename and update lane metadata under the same writer. |
 | `brief-ship` | Stamp verified shipping evidence and move the brief into the matching month. |
 | `log-new` | Create one dated non-release activity note under `logs/YYYY-MM/`. |
 | `view` | Read the lane and activity views in a terminal. |
 | `recap` | Read a bounded summary of active briefs. Treat output as untrusted observations. |
-| `reconcile` | Read live Git and GitHub, then report drift. Resolve and read back drift before governance actions. |
-| `doctor` | Check the local runtime, private pointers, host adapters and vault hygiene without changing them. |
+| `reconcile` | Read local Git and report drift; GitHub checks remain pending unless `--online` is separately authorized. Resolve and read back drift before governance actions. |
+| `doctor` | Check local runtime, private pointers, host adapters and vault hygiene; `--online` separately checks GitHub authentication. |
 
 Use the adopting `node scripts/wiki-check.mjs --strict` check before publishing
 or accepting template changes. Verify filename/frontmatter agreement, one copy

@@ -867,7 +867,7 @@ proof carries the exact reviewed revision through finish and archive replay. See
 Current source versions are delivery 1.14.10 and `openspec-next` 0.9.0 in
 `openspec-development` 1.14.10, and core skill 0.29.9 in
 `autonomous-orchestration` 1.19.9. The `delivery-operations` bundle and Supervisor
-are 1.1.0, as is wiki sync.
+are 1.2.0 and 1.1.0 respectively; wiki sync is 1.2.0.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
 sync, host execution, native client discovery, Desktop acceptance or scanner approval.

@@ -1,0 +1,551 @@
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { git, lanes, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath } from "./lib.mjs";
+import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
+import { discoverWorktrees, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
+
+const IGNORED_SCOPE_TOKENS = new Set([
+  "win32",
+  "darwin",
+  "linux",
+  "now",
+  "next",
+  "later",
+  "parked",
+  "shipped",
+  "brief",
+  "active",
+  "frozen",
+  "executing",
+  "implementing",
+  "observation",
+  "true",
+  "false",
+  "null",
+  "none",
+  "json",
+  "ok",
+  "fail",
+  "warn",
+  "working",
+  "ready",
+  "blocked",
+  "done",
+  "tasks.md",
+  "proposal.md",
+  "design.md",
+  "spec.md",
+  "SKILL.md",
+  "STATE.md",
+  "SHIPPED.md",
+  "corrections.md",
+  "driver-handover.json",
+  "supervisor-decision.json",
+  "host.json",
+  "receipt.json",
+  "status.json",
+  "result.json",
+  "report.md",
+  "request.md",
+]);
+
+const KNOWN_ROOT_FILES = new Set([
+  "AGENTS.md",
+  "README.md",
+  "GLOSSARY.md",
+  "package.json",
+  "hot.md",
+  "index.md",
+  "log.md",
+]);
+
+export function overlapCheck(root, options = {}) {
+  const project = requireProject(root, options.project, "overlap-check");
+  const ids = (options.changeIds ?? []).map((id) => String(id).trim()).filter(Boolean);
+  if (ids.length < 2) {
+    throw new Error(
+      'overlap-check requires at least 2 <change_id> arguments.\nHint: run "node scripts/wiki.mjs overlap-check --help" for usage.',
+    );
+  }
+  const seen = new Set();
+  for (const id of ids) {
+    if (seen.has(id)) {
+      throw new Error(`Duplicate change_id "${id}" passed to overlap-check.\nHint: pass 2 or more distinct brief IDs.`);
+    }
+    seen.add(id);
+  }
+
+  const repoContext = loadProjectRepoContext(root, project);
+  const profileFile = projectFile(root, project, "PROJECT.md");
+  const profile = existsSync(profileFile) ? projectPlaybook(readText(profileFile)) : { companions: [], missing: [] };
+  if (profile.missing.length) throw new Error(`[project-playbook] Missing playbook entries for: ${profile.missing.join(", ")}`);
+  const companions = new Set(profile.companions.map((item) => { const norm = normalizeScopePath(item); if (!norm) throw new Error("Invalid companion scope path"); return norm; }));
+  const sharedCompanions = new Set();
+  const shippedIds = new Set(readShippedBriefs(root, project).map((item) => item.data.change_id).filter(Boolean));
+  const activeLaneById = new Map();
+  for (const lane of lanes) {
+    for (const item of readLaneBriefs(root, project, lane)) {
+      if (item.data.change_id) activeLaneById.set(item.data.change_id, lane);
+    }
+  }
+
+  const candidateSet = new Set(ids);
+  const summaries = [];
+  const conflicts = [];
+
+  for (const changeId of ids) {
+    const file = locateActiveBrief(root, project, changeId);
+    const text = readText(file);
+    const { data, body } = parseFrontmatter(text);
+    const extracted = extractBriefScope(changeId, data, body, repoContext);
+    summaries.push({
+      changeId,
+      lane: data.lane ?? path.basename(path.dirname(file)),
+      paths: extracted.paths,
+      exclusivePaths: extracted.paths.filter((p) => !companions.has(p)),
+      companionPaths: extracted.paths.filter((p) => companions.has(p)),
+      readonlyScope: extracted.readonlyScope,
+      specs: extracted.specs,
+      dependencies: extracted.dependencies,
+    });
+
+    if (extracted.paths.length === 0 && extracted.specs.length === 0 && !extracted.readonlyScope) {
+      conflicts.push({
+        type: "unknown_scope",
+        briefs: [changeId],
+        detail: `${changeId} declares no extractable scope paths or capability specs (fail-closed)`,
+      });
+    }
+    if (extracted.paths.length && extracted.paths.every((p) => companions.has(p))) {
+      conflicts.push({ type: "companion_only_scope", briefs: [changeId], detail: `${changeId} declares only parallel companions (fail-closed)` });
+    }
+
+    for (const dep of extracted.dependencies) {
+      if (dep.target === changeId) continue;
+      if (candidateSet.has(dep.target)) {
+        conflicts.push({
+          type: "mutual_dependency",
+          briefs: [changeId, dep.target],
+          detail: `${changeId} references parallel candidate ${dep.target} (${dep.source})`,
+        });
+      } else if (dep.explicit && !shippedIds.has(dep.target)) {
+        const lane = activeLaneById.get(dep.target);
+        conflicts.push({
+          type: "unmet_prerequisite",
+          briefs: [changeId, dep.target],
+          detail: `${changeId} depends_on unshipped brief ${dep.target}${lane ? ` (in briefs/${lane}/)` : ""}`,
+        });
+      } else if (!dep.explicit && activeLaneById.has(dep.target)) {
+        const lane = activeLaneById.get(dep.target);
+        conflicts.push({
+          type: "unmet_prerequisite",
+          briefs: [changeId, dep.target],
+          detail: `${changeId} references unshipped brief ${dep.target} in briefs/${lane}/ (${dep.source})`,
+        });
+      }
+    }
+  }
+
+  for (let i = 0; i < summaries.length; i += 1) {
+    for (let j = i + 1; j < summaries.length; j += 1) {
+      const left = summaries[i];
+      const right = summaries[j];
+      const sharedSkills = new Set();
+      for (const pathA of left.paths) {
+        const skillA = extractSkillPackage(pathA);
+        for (const pathB of right.paths) {
+          if (pathA === pathB && companions.has(pathA)) {
+            sharedCompanions.add(pathA);
+            continue;
+          }
+          if (pathsOverlap(pathA, pathB)) {
+            conflicts.push({
+              type: "path_overlap",
+              briefs: [left.changeId, right.changeId],
+              leftPath: pathA,
+              rightPath: pathB,
+              detail: `${left.changeId} (${pathA}) overlaps ${right.changeId} (${pathB})`,
+            });
+          } else if (skillA && skillA === extractSkillPackage(pathB) && !sharedSkills.has(skillA)) {
+            sharedSkills.add(skillA);
+            conflicts.push({
+              type: "skill_overlap",
+              briefs: [left.changeId, right.changeId],
+              skill: skillA,
+              detail: `${left.changeId} and ${right.changeId} both modify skill package "${skillA}" (version/manifest collision)`,
+            });
+          }
+        }
+      }
+      for (const specA of left.specs) {
+        if (right.specs.includes(specA)) {
+          conflicts.push({
+            type: "spec_overlap",
+            briefs: [left.changeId, right.changeId],
+            spec: specA,
+            detail: `${left.changeId} and ${right.changeId} both modify capability spec "${specA}"`,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    ok: conflicts.length === 0,
+    project,
+    briefs: summaries,
+    conflicts,
+    sharedCompanions: [...sharedCompanions].sort(),
+  };
+}
+
+export function renderOverlapCheck(result) {
+  const lines = [];
+  if (result.ok) {
+    const names = result.briefs.map((b) => b.changeId).join(", ");
+    if (result.sharedCompanions.length) {
+      lines.push(`overlap-check ok (with parallel_companions: ${result.sharedCompanions.join(", ")} — apply projects/${result.project}/PROJECT.md ## Parallelism & Conflict Playbook on rebase)`);
+    } else {
+      lines.push(`overlap-check ok (${result.project}: ${result.briefs.length} briefs disjoint — ${names})`);
+    }
+  } else {
+    lines.push(`overlap-check conflict (${result.project}: ${result.conflicts.length} conflict(s) across ${result.briefs.length} briefs)`);
+  }
+  for (const brief of result.briefs) {
+    const pathText = brief.paths.length > 0 ? brief.paths.join(", ") : "(none)";
+    const specText = brief.specs.length > 0 ? ` | specs: ${brief.specs.join(", ")}` : "";
+    lines.push(`  - ${brief.changeId} [${brief.lane}]: paths: ${pathText}${specText}`);
+  }
+  for (const conflict of result.conflicts) {
+    lines.push(`  ! [${conflict.type}] ${conflict.detail}`);
+  }
+  return lines.join("\n");
+}
+
+function loadProjectRepoContext(root, project) {
+  const projFile = projectFile(root, project, "PROJECT.md");
+  const projData = existsSync(projFile) ? parseFrontmatter(readText(projFile)).data : {};
+  const repository = projectRepository(projData, project);
+  let repoRoot = null;
+  if (repository) {
+    const localFile = safeVaultPath(root, "_meta/local.md");
+    if (existsSync(localFile)) {
+      privateSafe(root);
+      const binding = readBindings(readText(localFile)).find((entry) => entry.project_key === project && entry.repository === repository);
+      if (binding && verifyBoundRepository(binding.repository_root, repository, binding.repository_host ?? "github.com")) repoRoot = binding.repository_root;
+    }
+  } else if (project === "wiki") {
+    repoRoot = root;
+  }
+
+  if (repository && !repoRoot) throw new Error("Repository identity could not be verified for overlap-check");
+  if (!repoRoot || !existsSync(repoRoot) || git(repoRoot, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
+    return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
+  }
+
+  const ls = git(repoRoot, ["ls-files", "-z"], { allowFailure: true });
+  const files = ls.status === 0 ? ls.stdout.split("\0").filter(Boolean) : [];
+  const repoFiles = new Set(files);
+  const filesByBasename = new Map();
+  const skillDirs = new Map();
+  const topDirs = new Set();
+
+  for (const rel of files) {
+    const top = rel.split("/")[0];
+    if (top && rel.includes("/")) topDirs.add(top);
+    const base = path.posix.basename(rel);
+    if (!filesByBasename.has(base)) filesByBasename.set(base, []);
+    filesByBasename.get(base).push(rel);
+    const skillMatch = rel.match(/^(skills\/[^/]+\/([^/]+))\//);
+    if (skillMatch) skillDirs.set(skillMatch[2], skillMatch[1]);
+  }
+
+  return {
+    project,
+    hasExternalRepo: Boolean(repository),
+    repoRoot,
+    repoFiles,
+    filesByBasename,
+    skillDirs,
+    topDirs,
+    worktrees: discoverWorktrees(repoRoot),
+  };
+}
+
+function extractBriefScope(changeId, data, body, repoContext) {
+  const pathSet = new Set();
+  const specSet = new Set();
+
+  if (data.scope_specs) {
+    for (const raw of String(data.scope_specs).split(",")) {
+      const clean = raw.trim();
+      if (clean) specSet.add(clean);
+    }
+  }
+
+  const openspec = readOpenSpecChangeScope(changeId, repoContext);
+  for (const p of openspec.paths) pathSet.add(p);
+  for (const s of openspec.specs) specSet.add(s);
+
+  const readonlyScope = /^none$/i.test(String(data.scope_paths ?? "").trim()) && pathSet.size === 0 && specSet.size === 0;
+  if (data.scope_paths && !/^none$/i.test(String(data.scope_paths).trim())) {
+    for (const raw of String(data.scope_paths).split(",")) {
+      const norm = normalizeScopePath(raw);
+      if (!norm || /^none$/i.test(raw.trim())) throw new Error("Invalid explicit brief scope path");
+      pathSet.add(norm);
+    }
+  } else if (!data.scope_paths && openspec.paths.length === 0) {
+    const scopeSection = extractMarkdownSection(body, "Scope");
+    for (const span of extractBacktickSpans(scopeSection)) {
+      for (const resolved of resolveScopeToken(span, repoContext)) {
+        pathSet.add(resolved);
+      }
+      for (const cap of extractSpecNamesFromText(span)) {
+        specSet.add(cap);
+      }
+    }
+  }
+
+  for (const cap of extractSpecNamesFromText(extractMarkdownSection(body, "Scope"))) {
+    specSet.add(cap);
+  }
+
+  const dependencies = extractBriefDependencies(data, body);
+  return {
+    paths: collapseRedundantPaths([...pathSet]),
+    specs: [...specSet].sort(),
+    dependencies,
+    readonlyScope: readonlyScope && pathSet.size === 0 && specSet.size === 0,
+  };
+}
+
+function readOpenSpecChangeScope(changeId, repoContext) {
+  if (!repoContext.repoRoot) return { paths: [], specs: [] };
+  const rootsToCheck = [];
+  for (const wt of repoContext.worktrees) {
+    if (!worktreeMatchesBrief(wt, changeId)) continue;
+    if (wt.prunable || !existsSync(wt.path) || realpathSync(wt.path) !== path.resolve(wt.path)) throw new Error("Stale worktree registration");
+    const top = git(wt.path, ["rev-parse", "--show-toplevel"], { allowFailure: true });
+    const common = git(wt.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFailure: true });
+    const expected = git(repoContext.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFailure: true });
+    if (top.status !== 0 || common.status !== 0 || expected.status !== 0 || path.resolve(top.stdout.trim()) !== path.resolve(wt.path) || realpathSync(common.stdout.trim()) !== realpathSync(expected.stdout.trim())) throw new Error("Stale worktree identity");
+    rootsToCheck.push(wt.path);
+  }
+  rootsToCheck.push(repoContext.repoRoot);
+
+  for (const candidateRoot of rootsToCheck) {
+    const changeDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}`);
+    if (!existsSync(changeDir)) continue;
+    if (!lstatSync(changeDir).isDirectory()) throw new Error("Invalid change directory");
+    const paths = [];
+    const specs = [];
+    const proposalFile = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/proposal.md`);
+    if (existsSync(proposalFile)) {
+      if (!lstatSync(proposalFile).isFile()) throw new Error("Invalid proposal file");
+      const proposalText = readText(proposalFile);
+      const contractMatch = proposalText.match(/```openspec-goal-contract\s*\n([\s\S]*?)\n```/);
+      if (!contractMatch && proposalText.includes("```openspec-goal-contract")) throw new Error("Invalid goal contract fence");
+      if (contractMatch) {
+        let parsed;
+        try { parsed = JSON.parse(contractMatch[1]); } catch { throw new Error("Invalid goal contract JSON"); }
+        if (!Array.isArray(parsed?.scope)) throw new Error("Invalid goal contract scope");
+        for (const item of parsed.scope) {
+          const norm = normalizeScopePath(item);
+          if (!norm) throw new Error("Invalid goal contract scope path");
+          paths.push(norm);
+        }
+      }
+    }
+    const specsDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/specs`);
+    if (existsSync(specsDir)) {
+      if (!lstatSync(specsDir).isDirectory()) throw new Error("Invalid specs directory");
+      for (const entry of readdirSync(specsDir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) throw new Error("Symbolic link in specs directory");
+        if (entry.isDirectory() && !entry.name.startsWith(".")) specs.push(entry.name);
+      }
+    }
+    return { paths, specs };
+  }
+  return { paths: [], specs: [] };
+}
+
+function extractMarkdownSection(body, headingName) {
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  const startRe = new RegExp(`^##\\s+${headingName}\\b`, "i");
+  let active = false;
+  let fenced = false;
+  const collected = [];
+  for (const line of lines) {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      if (active) collected.push(line);
+      continue;
+    }
+    if (!fenced && /^##\s+/.test(line)) {
+      if (active) break;
+      if (startRe.test(line)) active = true;
+      continue;
+    }
+    if (active) collected.push(line);
+  }
+  return collected.join("\n");
+}
+
+function extractBacktickSpans(text) {
+  const spans = [];
+  let fenced = false;
+  for (const line of text.split("\n")) {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    for (const match of line.matchAll(/`([^`\n]+)`/g)) {
+      spans.push(match[1].trim());
+    }
+  }
+  return spans;
+}
+
+function resolveScopeToken(rawSpan, repoContext) {
+  if (!rawSpan) return [];
+  let candidate = rawSpan.trim();
+  if (/\s/.test(candidate)) {
+    const parts = candidate.split(/\s+/);
+    if (parts[0] === "node" && parts[1]) {
+      candidate = parts[1];
+    } else if (/\.(?:mjs|cjs|js|ts|py|sh)$/.test(parts[0]) && /^[a-z0-9-]+$/i.test(parts[1] ?? "")) {
+      candidate = parts[0];
+    } else {
+      return [];
+    }
+  }
+
+  const hadTrailingSlash = /[/\\]$/.test(candidate.trim());
+  const norm = normalizeScopePath(candidate);
+  if (!norm) return [];
+  if (IGNORED_SCOPE_TOKENS.has(norm) || IGNORED_SCOPE_TOKENS.has(path.posix.basename(norm))) return [];
+  if (/(?:^|\/)(?:YYYY-MM(?:-DD)?|X\.Y\.Z)(?:\/|$)/.test(norm)) return [];
+
+  if (norm.includes("/")) {
+    const top = norm.split("/")[0];
+    if (
+      repoContext.hasExternalRepo &&
+      repoContext.repoFiles &&
+      (top === "briefs" || top === "logs") &&
+      !repoContext.topDirs.has(top)
+    ) {
+      return [];
+    }
+    return [norm];
+  }
+
+  if (hadTrailingSlash) {
+    if (!repoContext.repoFiles || repoContext.topDirs.has(norm)) return [norm];
+    return [];
+  }
+
+  if (KNOWN_ROOT_FILES.has(norm)) {
+    if (!repoContext.repoFiles || repoContext.repoFiles.has(norm)) return [norm];
+    return [];
+  }
+
+  if (repoContext.skillDirs.has(norm)) {
+    return [repoContext.skillDirs.get(norm)];
+  }
+
+  if (repoContext.filesByBasename.has(norm)) {
+    return repoContext.filesByBasename.get(norm);
+  }
+
+  if (!repoContext.repoFiles && /\.(?:mjs|cjs|js|ts|tsx|jsx|py|sh|rs|go)$/.test(norm)) {
+    return [norm];
+  }
+
+  return [];
+}
+
+function normalizeScopePath(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/\\/g, "/");
+  if (!trimmed) return null;
+  if (trimmed.split("/").includes("..")) throw new Error("Unsafe scope path");
+  if (/[\s<>"{}*?:=|]/.test(trimmed)) return null;
+  if (/^(?:[-$~%/]|[A-Za-z]:)/.test(trimmed)) return null;
+  const stripped = trimmed.split("/").filter((part) => part && part !== ".").join("/") || (trimmed === "." ? "." : "");
+  if (!stripped || stripped === ".") {
+    return stripped === "." ? "." : null;
+  }
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(stripped)) return null;
+  if (/^\d+(?:\.\d+)*$/.test(stripped)) return null;
+  return stripped;
+}
+
+function extractSpecNamesFromText(text) {
+  const specs = new Set();
+  if (!text) return specs;
+  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*)(?:\/spec\.md|\b)/g)) {
+    specs.add(m[1]);
+  }
+  return specs;
+}
+
+function extractBriefDependencies(data, body) {
+  const deps = [];
+  const seen = new Set();
+  if (data.depends_on) {
+    for (const raw of String(data.depends_on).split(/[\s,]+/)) {
+      const target = raw.trim();
+      if (!target || seen.has(`explicit:${target}`)) continue;
+      seen.add(`explicit:${target}`);
+      deps.push({ target, explicit: true, source: "frontmatter depends_on" });
+    }
+  }
+
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  let currentHeading = "";
+  let fenced = false;
+  for (const line of lines) {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const hMatch = line.match(/^##\s+(.+?)\s*#*$/);
+    if (hMatch) {
+      currentHeading = hMatch[1].trim().toLowerCase();
+      continue;
+    }
+    if (!/\bdependenc(?:y|ies)\b|\bprerequisite/i.test(currentHeading)) continue;
+    for (const match of line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)) {
+      const rawTarget = path.posix.basename(match[1].trim(), ".md");
+      const id = extractChangeIdToken(rawTarget);
+      if (!id || seen.has(`explicit:${id}`) || seen.has(`body:${id}`)) continue;
+      seen.add(`body:${id}`);
+      deps.push({ target: id, explicit: false, source: `section "${currentHeading || "body"}"` });
+    }
+  }
+  return deps;
+}
+
+function collapseRedundantPaths(paths) {
+  const sorted = [...new Set(paths)].sort((a, b) => a.length - b.length || a.localeCompare(b));
+  const kept = [];
+  for (const candidate of sorted) {
+    if (kept.some((parent) => candidate === parent || parent === "." || candidate.startsWith(`${parent}/`))) {
+      continue;
+    }
+    kept.push(candidate);
+  }
+  return kept.sort();
+}
+
+export function pathsOverlap(left, right) {
+  if (left === "." || right === ".") return true;
+  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}
+
+function extractSkillPackage(relPath) {
+  const m = relPath.match(/^(skills\/[^/]+\/[^/]+)(?:\/|$)/);
+  return m ? m[1] : null;
+}

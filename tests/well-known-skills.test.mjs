@@ -77,7 +77,14 @@ test("well-known build publishes every skill and all advertised files", async ()
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     assert.deepEqual([...wiki.files].sort(), [
       "SKILL.md",
+      "assets/pre-commit",
       "references/closeout.md",
+      "references/runtime-provenance.md",
+      "scripts/lib.mjs",
+      "scripts/scaffold.mjs",
+      "scripts/wiki-check.mjs",
+      "scripts/wiki-overlap.mjs",
+      "scripts/wiki.mjs",
       "templates/change-brief.md",
       "templates/decisions.md",
       "templates/hot.md",

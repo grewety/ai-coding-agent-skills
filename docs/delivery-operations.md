@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle and Supervisor
-  is 1.1.0, as is wiki sync. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle and wiki sync
+  is 1.2.0; Supervisor is 1.1.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -71,8 +71,9 @@ delivery evidence.
    naming helper. Proposal and issue steps require the relevant policy and grant.
    Reuse the same full name through lane moves, native proposal, issue readback
    and shipping. Store live state in the brief frontmatter and keep the
-   Dataview boards static. The wiki playbook documents compatible adopter-owned
-   CLI commands and `wiki-check --strict`. Treat uncertain writes and
+   Dataview boards static. The wiki playbook ships the vault CLI and
+   `wiki-check --strict`; the [getting-started guide](getting-started.md)
+   explains the starter ZIP and preview commands. Treat uncertain writes and
    conflicting identity as reconciliation stops.
 3. After verified delivery, follow the [closeout procedure](../skills/delivery-operations/wiki-delivery-sync/references/closeout.md).
    With vault write authority, apply the verified integration and archive
