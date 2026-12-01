@@ -127,14 +127,25 @@ test("guarded planning and checkout reject ignored dependencies and retain decla
   await mkdir(path.join(repo, "dist"));
   const execFileSync = childProcess.execFileSync;
   let status = "?? openspec/config.yaml\0";
+  let nextStatus;
   const mock = t.mock.method(childProcess, "execFileSync", (exe, args, options) => {
     assert.equal(exe, "git");
     if (args[5] !== "status") return execFileSync("git", args, options);
     assert.ok(args.includes("--ignored=matching"));
-    return Buffer.from(status);
+    const result = Buffer.from(status);
+    status = nextStatus ?? status;
+    nextStatus = undefined;
+    return result;
   });
   syncBuiltinESMExports();
   try {
+    assert.equal(planningWorktree(repo, change).ok, true);
+    for (const pair of ["  ", "DA", "UM", "R "]) {
+      status = `${pair} openspec/config.yaml\0`;
+      assert.throws(() => planningWorktree(repo, change), /Dirty checkout/, pair);
+    }
+    status = [" A", " T", "M ", "MT", "AD", "D ", "DD", "AU", "UD", "UA", "DU", "AA", "UU", "??"]
+      .map((pair) => `${pair} openspec/config.yaml\0`).join("");
     assert.equal(planningWorktree(repo, change).ok, true);
     status += "!! node_modules/\0";
     assert.throws(() => planningWorktree(repo, change), /unclassified ignored input: node_modules/);
@@ -147,7 +158,11 @@ test("guarded planning and checkout reject ignored dependencies and retain decla
     status += "!! node_modules/\0";
     assert.throws(observe, /unclassified ignored input: node_modules/);
     status = "!! node_modules/\0";
-    assert.throws(() => candidate({ repo, base, head, plan: head, change }), /unclassified ignored input: node_modules/);
+    const verify = () => candidate({ repo, base, head, plan: head, change });
+    assert.throws(verify, /unclassified ignored input: node_modules/);
+    status = "";
+    nextStatus = "!! node_modules/\0";
+    assert.throws(verify, /unclassified ignored input: node_modules/);
   } finally {
     mock.mock.restore();
     syncBuiltinESMExports();

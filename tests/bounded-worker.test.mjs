@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { runBoundedWorker } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.mjs";
 
 const linuxOnly = { skip: process.platform !== "linux" && "bounded-worker requires Linux" };
@@ -78,7 +80,54 @@ test("opt-in teardown grace requires natural quiescence within the worker limits
     assert.equal(refused.outcome, outcome);
     assert.equal(refused.quiescent, true);
   }
-  const timedOut = await run(detached("setInterval(() => {}, 1000)"), { ...grace, timeoutMs: 150 });
-  assert.equal(timedOut.outcome, "timeout");
-  assert.equal(timedOut.quiescent, true);
+});
+
+test("the worker deadline caps grace after successful leader exit with a live descendant", linuxOnly, async () => {
+  const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.py", import.meta.url));
+  const spec = { argv: [process.execPath, "-e", detached("setInterval(() => {}, 1000)")],
+    cwd: process.cwd(), env: {}, input: "", timeoutMs: 150, postLeaderGraceMs: 250,
+    stdoutLimit: 1024, stderrLimit: 1024 };
+  const { stdout } = await promisify(childProcess.execFile)("/usr/bin/python3", ["-I", "-B", "-c", `
+import importlib.util
+import json
+import sys
+
+module = importlib.util.spec_from_file_location("worker", sys.argv[1])
+worker = importlib.util.module_from_spec(module)
+module.loader.exec_module(worker)
+spec = json.loads(sys.argv[2])
+real_clock = worker.time.monotonic
+real_reap = worker.reap
+start = real_clock()
+expired_at = None
+live_observations = 0
+
+def reap(process):
+    global live_observations
+    quiescent, signaled = real_reap(process)
+    if expired_at is None and process.returncode == 0 and not quiescent and not signaled:
+        live_observations += 1
+    return quiescent, signaled
+
+def clock():
+    global expired_at
+    now = real_clock()
+    # The first live observation arms grace. Advance only after the next reap,
+    # or expire as a watchdog if the fixture never reaches that state.
+    if expired_at is None and (live_observations == 2 or now - start > 10):
+        expired_at = now
+    if expired_at is None:
+        return start
+    return start + (spec["timeoutMs"] + 1) / 1000 + (now - expired_at)
+
+worker.reap = reap
+worker.time.monotonic = clock
+print(json.dumps(dict(worker.run(spec), live_observations=live_observations)))
+`, helper, JSON.stringify(spec)]);
+  const result = JSON.parse(stdout);
+  assert.equal(result.live_observations, 2);
+  assert.equal(result.code, 0);
+  assert.equal(result.signal, null);
+  assert.equal(result.outcome, "timeout");
+  assert.equal(result.quiescent, true);
 });

@@ -194,7 +194,7 @@ export function planning(repo, ref, change, custom = false) {
   prefetchSizes(repo, blobs.map(([, entry]) => entry));
   const sizes = new Map();
   for (const [file, entry] of tree) {
-    if (custom && entry.type === "tree" && !layout.required.includes(file)) continue; // Charged during traversal.
+    if (custom && entry.type === "tree" && !layout.required.includes(file)) continue;
     if (!custom && (file === layout.specs || entry.type === "tree" && file.startsWith(`${layout.specs}/`))) {
       requireThat(entry.type === "tree", `Planning specs must be a directory: ${file}`);
       budget.add(file, null);
@@ -243,7 +243,7 @@ function ignoredOutputs(repo, generated, draft = false) {
   requireThat(!raw || raw.endsWith("\0"), "Incomplete checkout status");
   const ignoredGenerated = [];
   for (const entry of raw.split("\0").slice(0, -1)) {
-    if (draft && entry.length > 3 && /^(?:[ MADRCUT]{2}|\?\?) /.test(entry)) continue;
+    if (draft && entry.length > 3 && /^(?: [AMTD]|[MAT][ MTD]|D |DD|AU|UD|UA|DU|AA|UU|\?\?) /.test(entry)) continue;
     requireThat(entry.startsWith("!! "), "Dirty checkout; preserve uncommitted work");
     const relative = entry.slice(3).replace(/\/$/, "");
     requireThat(generated.some((root) => relative === root || relative.startsWith(`${root}/`)),
@@ -414,6 +414,7 @@ export function candidate(o, requireCheckout = true) {
     const attested = verifyGateRun(JSON.parse(decode(bytes, "Gate evidence is not valid UTF-8")), options);
     requireThat(attested.passed, "Failed exact-SHA disposable gate evidence");
   }
+  if (requireCheckout) clean(o.repo, head);
   return { base, head, plan, planDigest, tree, tasksComplete: current.complete, ...(custom ? { customPlanning: true } : {}) };
 }
 export function proveTaskCompletion(input, reviewedParent, acceptedTaskIds) {
