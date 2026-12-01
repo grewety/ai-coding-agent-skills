@@ -203,6 +203,8 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
   const hotTemplate = startup.get("hot.md");
   assert.equal(await wiki("templates/hot.md"), hotTemplate);
   assert.match(hotTemplate, /dataview/);
+  assert.match(playbook, /exact `change_id` across `briefs\/\{now,next,later,parked\}\//);
+  assert.match(playbook, /reject duplicate matches/i);
   const briefCheckpoint = note(startup.get("briefs/now/")).data;
   assert.equal(briefCheckpoint.stage, "finish-ready");
   assert.equal(briefCheckpoint.change_id, exampleId);
@@ -306,6 +308,7 @@ async function setupVault(t) {
   }
   await mkdir(path.join(vault, "decisions"));
   await mkdir(path.join(vault, "runbooks"));
+  await mkdir(path.join(vault, "logs"));
   await write(vault, "AGENTS.md", await wiki("templates/vault-agents.md"));
   await write(repo, "AGENTS.md", (await wiki("templates/repository-agents.md")) + "\nAdopt full Change Brief names.\n");
   await write(vault, "_meta/voice.md", "# Voice\n\nUse concise observed progress.\n");
@@ -376,6 +379,16 @@ test("vault templates bootstrap portable navigation and route either root with p
     await assertNavigation(f.vault, file);
     for (const value of [f.vault, f.repo]) assert.ok(!(await read(f.vault, file)).includes(value));
   }
+  const plainMarkdown = (source) => source.replace(/^`{3}dataview\n[\s\S]*?^`{3}$/gm, "");
+  const train = plainMarkdown(await read(f.project, "TRAIN.md"));
+  for (const lane of ["now", "next", "later", "parked", "shipped"]) {
+    assert.ok(train.includes(`[briefs/${lane}/](briefs/${lane}/)`), lane);
+  }
+  assert.match(train, /wiki\.mjs view/);
+  assert.match(plainMarkdown(await read(f.vault, "hot.md")), /\]\(projects\/sample-widget\/briefs\/now\/\)/);
+  const log = plainMarkdown(await read(f.vault, "log.md"));
+  assert.match(log, /\]\(logs\/\)/);
+  assert.match(log, /\]\(projects\/sample-widget\/briefs\/shipped\/\)/);
 });
 
 test("missing, stale, tracked, unsafe and conflicting reciprocal pointers preserve both roots", async (t) => {
