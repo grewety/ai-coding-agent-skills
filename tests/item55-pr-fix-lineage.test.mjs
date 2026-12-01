@@ -329,6 +329,28 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
       usedUsdMicros: 1_000_000, upperUsdMicros: 2_000_000, usedMinutes: 1, upperMinutes: 2 });
     const state = { identity, records, grant, read: (ref) => { const data = readFileSync(ref.file); assert.equal(sha256(data), ref.sha256); return JSON.parse(data); } };
     const baseInput = { finishRemote, finishCheckpoint };
+    const { upperUsdMicros, ...commonHold } = hold;
+    const { maxUsdMicros, ...commonGrant } = grant.remediationBudget;
+    const spendFields = state.read(spend);
+    const { heldUsdMicros, maxUsdMicros: spendMax, usedUsdMicros, upperUsdMicros: spendUpper, ...commonSpend } = spendFields;
+    for (const mode of ["tokens", "unlimited"]) {
+      const tokens = mode === "tokens";
+      const tokenBounds = tokens ? { maxInvocationTokens: 10, maxRunTokens: 20, maxChangeTokens: 30 } : {};
+      const budget = { schemaVersion: 2, mode, maxPackets: 1, maxRounds: 2, ...tokenBounds };
+      const attempt = "fallback-" + mode;
+      const fallbackHold = { ...commonHold, schemaVersion: 2, attempt, invocations: 2, budget,
+        ...(tokens ? { upperTokens: 20 } : {}) };
+      const fallbackBytes = jsonBytes(fallbackHold);
+      const fallbackFile = path.join(ledger, sha256(jsonBytes([change, attempt])) + ".json");
+      await writeFile(fallbackFile, fallbackBytes, { mode: 0o400 });
+      const fallbackSpend = await save(attempt, { ...commonSpend, holdFile: fallbackFile,
+        holdSha256: sha256(fallbackBytes), ...(tokens ? { heldTokens: 20, maxTokens: 25, usedTokens: 0, upperTokens: 20 } : {}) });
+      const localGrant = { ...grant, remediationBudget: { ...commonGrant, ...(tokens ? { maxTokens: 25 } : {}) } };
+      const lowTouch = { budget, phases: ["finish"], maxReviews: 10, maxAutoRecoveries: 3 };
+      await assert.rejects(protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend: fallbackSpend } },
+        state: { ...state, grant: localGrant }, policy: { lowTouch }, remote, now: Date.now(),
+        hostConfigurationSha256: configurationSha256, verifyHandover }), /versioned packet bound/);
+    }
     const admitted = await protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend } },
       state, policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover });
     assert.equal(admitted.action, "remediation-ready");

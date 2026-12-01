@@ -1,9 +1,10 @@
+import { lstatSync, readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { readBounded, separate, sha256, stableJson } from "./evidence-retention.mjs";
-import { need, observed, same, sealedObservation, text } from "./operator-records.mjs";
+import { need, observed, privateRecords, same, sealedObservation, text } from "./operator-records.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
-import { reviewAuthority, reviewProofMatches } from "./low-touch-policy.mjs";
+import { chargedTokens, reviewAuthority, reviewBudget, reviewLedgerAnchor, reviewLedgerIdentity, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
 import { withinScope } from "./delivery-control.mjs";
 
 function grantMatches(grant, context, workspace) {
@@ -167,6 +168,55 @@ export function proposalFreeze({ input, context, policy, proposal, workspace, ch
     ...(matchingProof ? { reviewProof: proof } : {}) };
 }
 
+function verifyPlanningCharges(spend, context, workspace) {
+  const root = privateRecords(spend.ledger, [workspace.workspace]);
+  const directory = privateRecords(path.join(root, context.change), [workspace.workspace]);
+  const read = (file, limit) => {
+    const stat = lstatSync(file);
+    const raw = readBounded(file, limit);
+    const record = JSON.parse(raw.toString("utf8"));
+    need(stat.nlink === 1 && (process.getuid === undefined || stat.uid === process.getuid() &&
+      (stat.mode & 0o077) === 0) && raw.toString("utf8") === stableJson(record) + "\n", "Unverified planning ledger record");
+    return record;
+  };
+  const identity = () => reviewLedgerIdentity(directory, lstatSync(directory, { bigint: true }));
+  const anchor = reviewLedgerAnchor(root, context.change);
+  const pin = identity();
+  need(pin === spend.ledgerIdentity && same(read(anchor, 1024), { change: context.change, identity: pin }),
+    "Planning review ledger identity changed");
+  const entries = () => readdirSync(directory).sort();
+  const names = entries();
+  need(names.length < 1024 && names.every((name) => /^(?:(?:extension|settlement)-)?[a-f0-9]{64}\.json$/.test(name)),
+    "Planning review ledger is busy or incomplete");
+  const namesSet = new Set(names);
+  let tokens = 0;
+  let planningRuns = 0;
+  for (const name of names.filter((file) => /^[a-f0-9]{64}\.json$/.test(file))) {
+    const entry = read(path.join(directory, name), 4096);
+    if (entry.phase !== "planning") continue;
+    const budget = reviewBudget(entry.budget);
+    const expected = sha256(stableJson([entry.change, entry.attempt]) + "\n") + ".json";
+    need(entry.change === context.change && name === expected && entry.schemaVersion === 2 &&
+      entry.purpose === "approach" && budget.mode === "tokens" && reviewTokenReservation(budget, entry.invocations) === entry.upperTokens,
+    "Planning review reservation differs from the original charge");
+    const settlementName = "settlement-" + name;
+    let charged = entry.upperTokens;
+    if (entry.tokenInvocations && namesSet.has(settlementName)) {
+      const settled = read(path.join(directory, settlementName), 4096 + 65 * 512);
+      need(settled.schemaVersion === 2 && settled.attempt === entry.attempt && settled.requestSha256 === entry.requestSha256 &&
+        /^[a-f0-9]{64}$/.test(settled.statusSha256) && settled.openCitations === false && settled.citationResolved === false &&
+        chargedTokens(entry, settled.telemetry, settled.launches) === settled.chargedTokens, "Unverified planning token settlement");
+      charged = settled.chargedTokens;
+    }
+    tokens += charged;
+    planningRuns++;
+  }
+  need(planningRuns > 0 && Number.isSafeInteger(tokens) && tokens === spend.tokensUsed &&
+    identity() === pin && same(entries(), names) && same(read(anchor, 1024), { change: context.change, identity: pin }),
+  "Planning charges or outstanding holds differ from the retained ledger");
+  return pin;
+}
+
 export function verifyBriefContinuation({ brief, briefSha256, freeze, freezeSha256, context, policy, goal, workspace, spend }) {
   const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
   need(policy.proposeToFinishReady === true && policy.mode === "goal-first" && policy.approachPolicy === "charter-v1" &&
@@ -195,12 +245,14 @@ export function verifyBriefContinuation({ brief, briefSha256, freeze, freezeSha2
   "Brief budget use is unverified or exhausted");
   const remainingMinutes = Math.floor(Math.min(contract.budgets.minutes, brief.maxMinutes - spend.minutesUsed));
   need(remainingMinutes > 0, "Brief budget exhausted");
-  let accounting;
+  let accounting, ledgerSuffix = "";
   if (policy.lowTouch?.budget) {
     need(Object.hasOwn(brief, "reviewBudget") && !Object.hasOwn(brief, "maxTotalUsd") && !Object.hasOwn(spend, "totalUsd"),
       "Versioned brief and review accounting are required");
     const { budget } = reviewAuthority(policy.lowTouch, { phase: "execution", budget: brief.reviewBudget });
     if (budget.mode === "tokens") {
+      const pin = verifyPlanningCharges(spend, context, workspace);
+      ledgerSuffix = `:ledger:${pin}:tokens:${spend.tokensUsed}:${budget.maxRunTokens}:${budget.maxChangeTokens}`;
       need(Number.isSafeInteger(spend.tokensUsed) && spend.tokensUsed >= 0 &&
         budget.maxChangeTokens - spend.tokensUsed >= budget.maxInvocationTokens, "Brief token budget is exhausted or unverified");
     } else need(!Object.hasOwn(spend, "tokensUsed"), "Unlimited brief cannot contain token charges");
@@ -218,7 +270,7 @@ export function verifyBriefContinuation({ brief, briefSha256, freeze, freezeSha2
     planDigest: goal.digest, mode: "goal-first", policyRevision: context.parent, verified: true,
     briefSha256, freezeSha256 };
   const approval = { ...binding, kind: "exact-goal-approval", approved: true, reference: `${reference}:approval` };
-  const grant = { ...binding, kind: "local-execution-grant", localOnly: true, reference: `${reference}:grant`,
+  const grant = { ...binding, kind: "local-execution-grant", localOnly: true, reference: `${reference}:grant${ledgerSuffix}`,
     approvalReference: approval.reference, budgets: { minutes: remainingMinutes, corrections: contract.budgets.corrections },
     stop: contract.localAuthority.stop, commits: contract.localAuthority.commits, ...accounting };
   return { approval, grant, executionAuthorized: true, finishAuthorized: false };

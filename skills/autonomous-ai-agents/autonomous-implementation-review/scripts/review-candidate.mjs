@@ -12,7 +12,7 @@ import { absolute, buildExport, checkExport, checkSealedDirectory, digest, equal
 import { observeDirectRuntime, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
 import { autoDetachedWorkspace, checkPacketTurns, reviewClock, trustedJson } from "./review-preflight.mjs";
-import { checkProbeSpend, checkReviewSpend, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
+import { tokenLaunchIdentity, checkProbeSpend, checkReviewSpend, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
 import { auditVersion } from "./runtime-version.mjs";
@@ -507,14 +507,14 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
   let handoff;
   let approach;
   let result;
-  let citations;
+  const citations = request.mode === "candidate" && (complete || expect.maxBudgetUsd === undefined)
+    ? await citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth, complete) : undefined;
   if (phase === "complete" && request.mode === "candidate") {
     files["native.txt"] = native;
     files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: observations.map((item) => item.receipt),
       ...(expect.fallbackRuntime ? { reviewers: observations.map((item) => item.reviewer) } : {}) });
     const review = observations.map(({ receipt, coverage: packetCoverage }) => packetCoverage === "whole-file" || proofLevel === "receipt-only" ? receipt :
       { ...receipt, coverageLimitations: [...receipt.coverageLimitations, "Receipt-only packet has no independent whole-file coverage"] });
-    citations = await citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth);
     if (citations.limitations.length) review[0] = { ...review[0],
       coverageLimitations: [...review[0].coverageLimitations, ...citations.limitations] };
     handoff = candidateResult(bound, runtime, review, files, describe);
@@ -635,11 +635,11 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
     const statusSha256 = hash(status);
     const verified = await verifyDirect(directory, request, { ...expect, statusSha256 }, prepared, false, retry, localParent);
     return { phase: verified.phase, transport: verified.transport, coverage: verified.coverage, ...replay.proof, statusSha256,
-      ...(config.schemaVersion === 4 ? { openCitations: Boolean(replay.proof.proofComplete && replay.citations?.pending.length),
+      ...(config.schemaVersion === 4 ? { openCitations: Boolean(replay.citations?.pending.length),
         citationResolved: Boolean(request.snapshot.citationPrior && replay.proof.proofComplete &&
           replay.citations?.pending.length === 0) } : {}),
       ...(verified.rejection ? { rejection: verified.rejection } : {}),
-      settled: launches.every(({ process, fallback }) => process.quiescent === true && (!fallback || fallback.process.quiescent === true)), ...(config.tokenAccounting ? { tokenTelemetry: telemetry.flat() } : { costTelemetry: telemetry.flat() }), deliveryAccepted: false };
+      settled: launches.every(({ process, fallback }) => process.quiescent === true && (!fallback || fallback.process.quiescent === true)), ...(config.tokenAccounting ? { tokenTelemetry: telemetry.flat(), tokenLaunches: launches.map(tokenLaunchIdentity) } : { costTelemetry: telemetry.flat() }), deliveryAccepted: false };
   } finally {
     for (const name of signalNames) process.off(name, cancel);
   }
@@ -654,7 +654,7 @@ async function directCommand(command, mode, options) {
   const exportDirectory = options.export;
   const workspace = request.worker.identity.workspace;
   const policy = request.standalone
-    ? { directReviewer: true, proofLevel: "receipt-only" }
+    ? { directReviewer: true, proofLevel: "whole-file-read" }
     : await reviewPolicy(request);
   need(policy?.directReviewer, "The exact integrated parent has not adopted Direct-CLI review");
   verifyReviewContainmentPolicy(request, policy, command);
@@ -751,7 +751,7 @@ async function directCommand(command, mode, options) {
     extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
       record: options["budget-extension"] } }) : null;
   if (spend) {
-    if (spend.policy.budget?.mode === "tokens") checkPacketInputs(request, prepared, config, spend.policy.budget);
+    if (spend.policy.budget?.mode === "tokens") checkPacketInputs(request, prepared, config, spend.tokenLimits);
     reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
   }
   if (command === "--check") return { exportSha256: expect.exportSha256, packets: prepared.manifest.packets.length,

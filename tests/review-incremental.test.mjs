@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { checkPacketInputs, admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { checkConcurrencyQualification, ledgerIdentity, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
+import { execFixtureSync } from "./test-shards.mjs";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -83,12 +84,12 @@ async function run(f, ...args) {
 }
 
 async function standaloneFixture(t, behavior = "ok", count = 1) {
-  const f = await directFixture(t, behavior, { client: "codex", proofLevel: "receipt-only", count });
+  const f = await directFixture(t, behavior, { standalone: true, proofLevel: "whole-file-read", count });
   const { request, expect } = f;
-  delete request.policy;
-  request.standalone = true;
-  request.worker.identity.inputs = {};
-  request.worker.identity.planDigest = request.snapshot.planDigest = hash(jsonBytes({ base: request.snapshot.base }));
+  for (const ref of [request.snapshot.base, request.snapshot.target]) {
+    const files = execFixtureSync("git", ["ls-tree", "-r", "--name-only", ref], { cwd: f.workspace, encoding: "utf8" });
+    assert.doesNotMatch(files, /^(?:openspec\/|AGENTS\.md$)/m);
+  }
   const host = JSON.parse(await readFile(f.file("host.json")));
   delete host.maxBudgetUsd;
   host.schemaVersion = 4;
@@ -115,6 +116,13 @@ async function prepareStandalone(f, request, ordinal = 1) {
 async function authorizeStandalone(f, request, prepared, budget, retry = false) {
   const { expect } = prepared;
   const admission = { schemaVersion: 2, configurationSha256: expect.configurationSha256, ledger: f.ledger, phase: "execution", budget };
+  if (budget.mode === "tokens") admission.tokenQualification = {
+    schemaVersion: 1, kind: "bounded-review-tokens", verified: true, reference: "synthetic input/output control",
+    enforcementReference: "synthetic runner", configurationSha256: expect.configurationSha256, runtimes: [{
+      runtimeSha256: hash(jsonBytes(expect.runtime)), maxRequests: 10, maxInputTokens: 7000, maxOutputTokens: 1000,
+      overheadTokens: 100, tokensPerByte: 1,
+    }],
+  };
   const scope = reviewSpendScope(request, expect, await buildExport(request), f.config, admission,
     budget, await ledgerIdentity(f.ledger, []));
   admission.explicitGrant = { kind: "contained-review-single-run", reference: "single-" + request.session, verified: true, runs: 1, ...scope };
@@ -130,6 +138,19 @@ async function replayStandalone(f, prepared, statusSha256) {
   await writeFile(prepared.expectFile, jsonBytes({ ...prepared.expect, statusSha256 }));
   return run(f, "--verify", ...prepared.flags, "--output", prepared.output);
 }
+
+test("token preflight measures complete model input for inline and Read transports", async (t) => {
+  const { request } = await standaloneFixture(t);
+  const prepared = await buildExport(request);
+  const enlarged = { ...prepared, files: new Map(prepared.files) };
+  enlarged.files.set("target/file-1.txt", Buffer.from("bounded payload ".repeat(512)));
+  const limits = [{ maxInputTokens: 7000, overheadTokens: 64, tokensPerByte: 1 }];
+  for (const client of ["codex", "pi", "agy", "claude"]) {
+    const config = { reviewer: { client, model: "fixture" }, proofLevel: client === "claude" ? "whole-file-read" : "receipt-only" };
+    assert.doesNotThrow(() => checkPacketInputs(request, prepared, config, limits), client);
+    assert.throws(() => checkPacketInputs(request, enlarged, config, limits), /Packet input exceeds/, client);
+  }
+});
 
 test("standalone synthetic review prepares, claims and replays both versioned modes", async (t) => {
   for (const mode of ["tokens", "unlimited"]) {
@@ -152,11 +173,12 @@ test("standalone synthetic review prepares, claims and replays both versioned mo
     if (mode === "tokens") assert.deepEqual(result.tokenTelemetry, [{ state: "absent" }]);
     const replay = await replayStandalone(f, prepared, result.statusSha256);
     assert.equal(replay.result?.verdict, "no_findings", JSON.stringify(replay));
+    assert.equal(replay.coverage, "whole-file");
   }
 });
 
-test("sequential CLI continues after a warning and independently replays three citation rounds", async (t) => {
-  const f = await standaloneFixture(t, "citation-chain", 2);
+for (const behavior of ["citation-chain", "citation-timeout"]) test("sequential CLI replays warning rounds: " + behavior, async (t) => {
+  const f = await standaloneFixture(t, behavior, 2);
   const budget = reviewBudget({ schemaVersion: 2, mode: "unlimited", maxRounds: 3 });
   let prior;
   for (const ordinal of [1, 2, 3]) {
@@ -177,13 +199,18 @@ test("sequential CLI continues after a warning and independently replays three c
     const prepared = await prepareStandalone(f, request, ordinal);
     await authorizeStandalone(f, request, prepared, budget, Boolean(prior));
     const launch = await launchStandalone(f, prepared);
-    assert.equal(launch.phase, "complete", JSON.stringify(launch));
+    const halted = ordinal === 1 && behavior === "citation-timeout";
+    assert.equal(launch.phase, halted ? "timeout" : "complete", JSON.stringify(launch));
+    assert.equal(launch.openCitations, ordinal < 3);
     const events = JSON.parse(await readFile(path.join(prepared.output, "launch.json")));
     assert.equal(events.launches.length, 2);
-    const receipt = JSON.parse(await readFile(path.join(prepared.output, "receipt.json")));
-    assert.deepEqual(receipt.packets.map(({ packet }) => packet), [1, 2]);
+    if (!halted) {
+      const receipt = JSON.parse(await readFile(path.join(prepared.output, "receipt.json")));
+      assert.deepEqual(receipt.packets.map(({ packet }) => packet), [1, 2]);
+    }
     const replay = await replayStandalone(f, prepared, launch.statusSha256);
-    assert.equal(replay.result?.status, ordinal < 3 ? "blocked" : "completed", JSON.stringify(replay));
+    if (halted) assert.equal(replay.phase, "timeout", JSON.stringify(replay));
+    else assert.equal(replay.result?.status, ordinal < 3 ? "blocked" : "completed", JSON.stringify(replay));
     if (ordinal < 3) {
       assert.deepEqual(replay.citationWarnings.map(({ finding }) => finding.impact),
         [ordinal === 1 ? "First cross-packet warning" : "Second cross-packet warning"]);

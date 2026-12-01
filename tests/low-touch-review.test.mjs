@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
-import { chmod, readFile, mkdir, mkdtemp, realpath, readdir, rm, writeFile } from "node:fs/promises";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { chmod, readFile, mkdir, mkdtemp, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,7 +13,7 @@ import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-impl
 import { admitDirectReceipt, admitReceipt, candidateResult, reviewPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { checkCitationCoverage, citationFixHunk } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 
-import { execFileSync } from "node:child_process";
+import { execFixtureSync } from "./test-shards.mjs";
 
 const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(fields)} -->`);
 const digest = "a".repeat(64);
@@ -23,6 +23,10 @@ const scope = (attempt, phase = "execution", amount = 2_000_000, target = sha) =
   exportSha256: digest, configurationSha256: digest, attempt, scopeSha256: digest, upperUsdMicros: amount, invocations: 2,
 });
 const grant = (kind, reference, binding) => ({ kind, reference, ...binding, verified: true, runs: 1 });
+const tokenLaunches = (count) => Array.from({ length: count }, (_value, index) => ({ packet: index + 1, session: randomUUID() }));
+const tokenInventory = (count) => ({ packets: Array.from({ length: count }, (_value, index) => index + 1), fallback: false });
+const usageFor = ({ packet, session }) => ({ state: "present", format: "codex-json", sha256: hash(session), packet, session,
+  nativeSession: session, attempt: "primary", input: 5, output: 1, reasoning: 1 });
 const tokenBudget = { schemaVersion: 2, mode: "tokens", maxInvocationTokens: 10, maxRunTokens: 20, maxChangeTokens: 25 };
 
 test("versioned policy rejects mixed units, missing token bounds and malformed defaults", () => {
@@ -31,6 +35,8 @@ test("versioned policy rejects mixed units, missing token bounds and malformed d
   assert.throws(() => optIn({ budget: tokenBudget, maxTotalUsd: 1 }), /mix legacy/);
   assert.throws(() => reviewAuthority(optIn({}), { phase: "execution", budget: tokenBudget }), /pinned USD/);
   assert.throws(() => reviewAuthority(policy, { phase: "execution", caps: null }), /caps/);
+  assert.throws(() => reviewAuthority(policy, { phase: "execution",
+    budget: { ...tokenBudget, maxInvocationTokens: 1 } }), /established invocation bound/);
   const defaults = reviewAuthority(policy, { phase: "execution", caps: {} });
   for (const [field, expected] of [["maxReviews", 10], ["maxAutoRecoveries", 3]]) {
     assert.equal(defaults[field], expected);
@@ -52,7 +58,7 @@ test("unreported and halted token reservations count across later invocations", 
     const binding = scope(attempt, "execution", 1, target);
     delete binding.upperUsdMicros;
     return { root, excluded: [], policy, scope: { ...binding, budget: policy.budget, citationPriorStatus: null,
-      upperTokens: 10 * invocations, invocations } };
+      upperTokens: 10 * invocations, invocations, tokenInvocations: tokenInventory(invocations) } };
   };
   const first = request("first", sha, 2);
   const second = request("second", "c".repeat(40), 1);
@@ -61,12 +67,23 @@ test("unreported and halted token reservations count across later invocations", 
   await assert.rejects(settleReviewRun(first, { settled: true, statusSha256: digest,
     tokenTelemetry: [{ state: "malformed" }] }), /telemetry/);
   await assert.rejects(claimReviewRun(second), /change token cap/);
-  const tok = { state: "present", format: "codex-json", sha256: digest, input: 5, output: 1, reasoning: 1 };
-  const settled = await settleReviewRun(first, { settled: true, statusSha256: digest, tokenTelemetry: [tok] });
+  const launches = tokenLaunches(2);
+  const tok = usageFor(launches[0]);
+  const result = { settled: true, statusSha256: digest, tokenLaunches: launches };
+  await assert.rejects(settleReviewRun(first, { ...result, tokenTelemetry: [tok, tok] }), /telemetry/);
+  await assert.rejects(settleReviewRun(first, { ...result, tokenTelemetry: [tok, { ...usageFor(launches[1]),
+    nativeSession: tok.nativeSession }] }), /telemetry/);
+  await assert.rejects(settleReviewRun(first, { ...result, citationResolved: true }), /Invalid retained versioned review settlement/);
+  const settled = await settleReviewRun(first, { ...result, tokenTelemetry: [tok] });
   assert.equal(settled.chargedTokens, 17);
   assert.deepEqual(settled.telemetry, [tok]);
   await assert.rejects(claimReviewRun(second), /change token cap/);
   await assert.rejects(settleReviewRun(first, { settled: true, statusSha256: digest, tokenTelemetry: [] }), /Conflicting/);
+  await rename(path.join(root, first.scope.change), path.join(root, "retained-history"));
+  await assert.rejects(claimReviewRun(second), /ENOENT/);
+  await mkdir(path.join(root, first.scope.change), { mode: 0o700 });
+  await assert.rejects(claimReviewRun(second), /ledger identity changed/);
+  await assert.rejects(settleReviewRun(first, { ...result, tokenTelemetry: [tok] }), /ledger identity changed/);
 });
 
 test("standalone exact grants bind the budget and ledger in both modes", async (t) => {
@@ -78,13 +95,18 @@ test("standalone exact grants bind the budget and ledger in both modes", async (
     const otherLedger = path.join(root, budget.mode + "-other");
     await mkdir(otherLedger, { mode: 0o700 });
     const file = path.join(root, "admission.json");
-    const expect = { schemaVersion: 2, configurationSha256: digest, requestSha256: digest, exportSha256: digest };
+    const expect = { schemaVersion: 2, configurationSha256: digest, requestSha256: digest, exportSha256: digest, runtime: { client: "fixture" } };
     const config = { schemaVersion: 4, packetConcurrency: 1 };
     const prepared = { manifest: { packets: [{}] } };
     const admission = { schemaVersion: 2, configurationSha256: digest, ledger, phase: "execution", budget };
     const request = { mode: "candidate", standalone: true, snapshot: { target: sha }, worker: {
       identity: { change: "standalone", attempt: "review-a" }, authority: {}, acceptance: [], scope: [], nonGoals: [],
     } };
+    if (budget.mode === "tokens") admission.tokenQualification = {
+      schemaVersion: 1, kind: "bounded-review-tokens", verified: true, reference: "limits", enforcementReference: "test",
+      configurationSha256: digest, runtimes: [{ runtimeSha256: hash(jsonBytes(expect.runtime)),
+        maxInputTokens: 5, maxOutputTokens: 2, maxRequests: 1, overheadTokens: 1, tokensPerByte: 1 }],
+    };
     const pin = await ledgerIdentity(ledger, []);
     for (const n of [1, 2, 3]) {
       request.worker.identity.attempt = "review-" + n;
@@ -114,7 +136,8 @@ test("native terminal usage accounts for overlapping token counts and rejects ma
   const usage = { input_tokens: 80, cached_input_tokens: 40, output_tokens: 20, reasoning_output_tokens: 12 };
   const read = (event) => extractTokenTelemetry(event, "codex-json", "session");
   assert.deepEqual(read(codex(usage)), { state: "present", format: "codex-json",
-    sha256: hash(jsonBytes({ type: "turn.completed", usage })), input: 80, output: 8, reasoning: 12 });
+    nativeSession: "native", sha256: hash(jsonBytes({ nativeSession: "native", event: { type: "turn.completed", usage } })),
+    input: 80, output: 8, reasoning: 12 });
   assert.deepEqual(read(codex()), { state: "absent" });
   assert.deepEqual(read(codex({ ...usage, reasoning_output_tokens: 21 })), { state: "malformed" });
   assert.deepEqual(read(codex({ ...usage, cached_input_tokens: 81 })), { state: "malformed" });
@@ -143,7 +166,9 @@ test("versioned out-of-packet warnings allow later receipts but prevent acceptan
   assert.equal(result.status, "blocked");
   assert.equal(result.verdict, "unavailable");
   assert.throws(() => admit(0, [potential], false), /outside assigned/);
-  assert.throws(() => admit(0, [{ ...potential, path: "../other" }]), /Invalid receipt finding/);
+  for (const unsafe of ["../other", "/review/target/other", "/somewhere/other", "dir/../other", "C:\\\\other"]) {
+    assert.throws(() => admit(0, [{ ...potential, path: unsafe }]), /Invalid receipt finding/);
+  }
 });
 
 test("citation export keeps the declaration when its bytes match a changed postimage", () => {
@@ -160,8 +185,9 @@ test("citation export keeps the declaration when its bytes match a changed posti
 test("citation closure binds the first assigned postimage, exact excerpt and relevant hunk", async (t) => {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "citation-hunks-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=Fixture",
-    "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8" }).trim();
+  const git = (...args) => execFixtureSync("git", ["-C", root, "-c", "user.name=Fixture",
+    "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" } }).trim();
   git("init", "-q");
   const save = async (value) => {
     await writeFile(path.join(root, "other"), value);
@@ -187,6 +213,16 @@ test("citation closure binds the first assigned postimage, exact excerpt and rel
     { ...check, disposition: "unfounded", evidence: "Acknowledged" }), pending);
   assert.deepEqual(await result("corrected line\nunchanged\nchanged again\n", { ...check, disposition: "unfounded" }), []);
   await assert.rejects(result("corrected line\nunchanged\nlast\n", check, 1), /assigned postimage/);
+  git("rm", "other");
+  git("commit", "-qm", "Remove the cited file");
+  const deleted = git("rev-parse", "HEAD");
+  const preimage = Buffer.from("reported line\nunchanged\nunrelated\n");
+  const alias = [{ ...pending[0], warning: { ...pending[0].warning, finding: { path: "/review/target/other", line: 1 } } }];
+  const prepared = { manifest: { packets: [{ paths: ["base/other"] }] }, files: new Map([["base/other", preimage]]) };
+  const deletion = { ...check, evidence: "reported line" };
+  const matches = (before, finding, line, bytes) => citationFixHunk(root, before, deleted, finding, line, bytes);
+  assert.deepEqual(checkCitationCoverage(alias, prepared, [packet(deletion)], matches), []);
+  assert.deepEqual(checkCitationCoverage(alias, prepared, [packet({ ...deletion, evidence: "fabricated" })], matches), alias);
 });
 
 test("citation settlements carry the outstanding chain from execution through finish", async (t) => {
@@ -221,12 +257,12 @@ test("large token settlements remain readable on idempotent settlement and later
   const run = (attempt, target, invocations) => {
     const { upperUsdMicros, ...binding } = scope(attempt, "execution", 1, target);
     return { root, excluded: [], policy, scope: { ...binding, invocations, budget: policy.budget,
-      citationPriorStatus: null, upperTokens: 10 * invocations } };
+      citationPriorStatus: null, upperTokens: 10 * invocations, tokenInvocations: tokenInventory(invocations) } };
   };
   const first = run("large", sha, 32);
   await claimReviewRun(first);
-  const packet = { state: "present", format: "codex-json", sha256: digest, input: 5, output: 1, reasoning: 1 };
-  const result = { settled: true, statusSha256: digest, tokenTelemetry: Array(32).fill(packet) };
+  const launches = tokenLaunches(32);
+  const result = { settled: true, statusSha256: digest, tokenTelemetry: launches.map(usageFor), tokenLaunches: launches };
   const settlement = await settleReviewRun(first, result);
   assert.ok(jsonBytes(settlement).length > 4096);
   assert.deepEqual(await settleReviewRun(first, result), settlement);

@@ -74,7 +74,8 @@ export function extractTokenTelemetry(stdout, format, session) {
   if (!terminal.length) return absent;
   if (terminal.length !== 1 || terminal[0] !== events.at(-1)) return malformed;
   const event = terminal[0];
-  if (codex ? events[0]?.type !== "thread.started" || typeof events[0].thread_id !== "string" ||
+  const nativeSession = codex ? events[0]?.thread_id : session;
+  if (codex ? events[0]?.type !== "thread.started" || typeof nativeSession !== "string" || !nativeSession.trim() ||
       events.filter(({ type }) => type === "thread.started").length !== 1 : event.session_id !== session) return malformed;
   if (!Object.hasOwn(event, "usage")) return absent;
   const usage = event.usage;
@@ -91,7 +92,7 @@ export function extractTokenTelemetry(stdout, format, session) {
   const output = usage.output_tokens - reasoning;
   if (!valid(output) || !valid(input + output + reasoning) ||
       codex && (usage.cached_input_tokens ?? 0) > input) return malformed;
-  return { state: "present", format, sha256: hash(jsonBytes(event)), input, output, reasoning };
+  return { state: "present", format, nativeSession, sha256: hash(jsonBytes({ nativeSession, event })), input, output, reasoning };
 }
 
 async function rejectAmbientConfiguration(client, scratch, { SystemRoot }) {
@@ -228,6 +229,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   const cwd = path.join(scratch, "packet");
   const promptFile = path.join(scratch, "prompt.txt");
   const launch = { schemaVersion: 1, packet: index + 1, ...packetIdentity(prepared, index, session), invocationSha256: null,
+    ...(config.schemaVersion === 4 ? { canonicalCitations: true } : {}),
     backend: reviewBackends[process.platform], runtime: expect.runtime, timeoutMs: 0,
     before: null, after: null, exportBefore: false, exportAfter: false, copyBefore: false, copyAfter: false,
     process: { ...unavailableProcess, outcome: "not-started", quiescent: true }, diagnostic: null };
@@ -346,6 +348,9 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         delete launch.diagnosticEvidence;
         stdout = Buffer.alloc(0);
       }
+    }
+    if (config.tokenAccounting && costTelemetry.state === "present") {
+      costTelemetry = { ...costTelemetry, packet: launch.packet, session: launch.session, attempt: expectedBefore ? "fallback" : "primary" };
     }
     return { launch, stdout, costTelemetry };
   } finally {

@@ -1,6 +1,6 @@
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
@@ -330,6 +330,22 @@ test("combined approval displays and replays the tighter token budget", async (t
   const replay = readShortAuthority({ ...control, replySha256: reply.sha256, at: new Date(at).toISOString() },
     identity, plan, "dispatch", false);
   assert.deepEqual(replay.grant.reviewBudget, tight);
+
+  const other = await fixture(t, { lowTouch: { budget: ceiling } });
+  const next = { ...identity, repo: other.workspace, workspace: other.workspace, plan: other.plan,
+    policyRevision: other.base, planDigest: other.planDigest, inputs: other.evaluated.context.inputs };
+  const nextControl = { ...control, card: "unrelated-card" };
+  const moved = path.join(f.root, "unavailable-historical-workspace");
+  await rename(f.workspace, moved);
+  try {
+    const nextDisplay = cardDisplay(nextControl, next, summary);
+    const recorded = recordCard({ ...nextControl, turn: { ...turn, id: "display-next", kind: "display", card: nextControl.card,
+      at: nextControl.displayedAt, displaySha256: nextDisplay.displaySha256 } }, next, summary, next.plan);
+    const nextReply = recordReply({ ...nextControl, cardSha256: recorded.sha256,
+      turn: { ...turn, id: "reply-next", kind: "reply", immediate: true, inReplyTo: "display-next",
+        at: new Date(at).toISOString(), text: "approve and run" } }, next, next.plan);
+    assert.deepEqual(nextReply.entry.grant.reviewBudget, tight);
+  } finally { await rename(moved, f.workspace); }
 });
 
 test("unique displayed approval yields separately retained approval and bounded execution through next", async (t) => {

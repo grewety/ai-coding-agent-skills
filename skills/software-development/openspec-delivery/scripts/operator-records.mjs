@@ -177,7 +177,7 @@ function journal(control, identity) {
     const record = { ...entry, file: location, sha256: previous };
     if (entry.kind === "approval-card") {
       need(!cards.has(entry.card) && !turns.has(entry.turn), "Repeated card or display context");
-      const expected = cardDisplay(entry, entry.identity, entry.summary);
+      const expected = renderCard(entry, entry.identity, entry.summary, true);
       need(observed(entry.display) && id(entry.turn) && entry.display.kind === "display" &&
         entry.display.thread === entry.thread && entry.display.operator === entry.operator &&
         entry.display.card === entry.card && entry.display.id === entry.turn && entry.display.at === entry.displayedAt &&
@@ -244,7 +244,7 @@ export function narrowRestrictions(held, requested = {}) {
     noCommits: held.noCommits || requested.noCommits === true, keepWorktree: held.keepWorktree || requested.keepWorktree === true };
 }
 
-function executionTerms(value, identity, held) {
+function executionTerms(value, identity, held, retained) {
   const { budgets, stop, commits, eligibleGroups, roles } = value ?? {};
   const budget = value?.budget;
   need(Number.isFinite(budgets?.minutes) && budgets.minutes > 0 &&
@@ -259,10 +259,14 @@ function executionTerms(value, identity, held) {
     roles.implementer.bindingSha256 !== roles.reviewer.bindingSha256, "Missing qualified independent role pair");
   let accounting;
   if (Object.hasOwn(value, "reviewBudget")) {
-    const policy = policyContext({ repo: identity.repo, change: identity.change, plan: identity.plan, target: identity.policyRevision });
-    need(policy.parent === identity.policyRevision && policy.lowTouch?.budget &&
-      !Object.hasOwn(value, "maxTotalUsd"), "Local review budget differs from integrated policy");
-    accounting = { reviewBudget: reviewAuthority(policy.lowTouch, { phase: "execution", budget: reviewBudget(value.reviewBudget) }).budget };
+    const review = reviewBudget(value.reviewBudget);
+    need(!Object.hasOwn(value, "maxTotalUsd"), "Local review budget differs from integrated policy");
+    if (retained) accounting = { reviewBudget: review };
+    else {
+      const policy = policyContext({ repo: identity.repo, change: identity.change, plan: identity.plan, target: identity.policyRevision });
+      need(policy.parent === identity.policyRevision && policy.lowTouch?.budget, "Local review budget differs from integrated policy");
+      accounting = { reviewBudget: reviewAuthority(policy.lowTouch, { phase: "execution", budget: review }).budget };
+    }
   }
   return { budgets, stop, commits: commits && !held.noCommits, eligibleGroups, budget, roles, ...accounting };
 }
@@ -307,6 +311,10 @@ export function recordCard(control, identity, summary, head, predecessor) {
 }
 
 export function cardDisplay(control, identity, summary) {
+  return renderCard(control, identity, summary, false);
+}
+
+function renderCard(control, identity, summary, retained) {
   const { card, displayedAt, expiresAt, thread, operator } = control;
   const life = instant(expiresAt) - instant(displayedAt);
   need(id(card) && id(thread) && id(operator) && life > 0 && life <= 24 * hour,
@@ -315,7 +323,7 @@ export function cardDisplay(control, identity, summary) {
     "Incomplete displayed planning scope");
   const held = restrictions(summary.restrictions);
   need(identity.mode !== "goal-first" || held.group === null, "A fixed group restriction requires Task-Guided delivery");
-  const local = summary.local == null ? null : executionTerms(summary.local, identity, held);
+  const local = summary.local == null ? null : executionTerms(summary.local, identity, held, retained);
   const lines = [
     `### Approval card ${card}`,
     `${identity.repository} · ${identity.change} · ${identity.mode}`,

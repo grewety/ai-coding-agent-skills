@@ -1,4 +1,14 @@
 // This contract is also shipped with the independently installable reviewer.
+import { createHash } from "node:crypto";
+import path from "node:path";
+
+const pinHash = (value) => createHash("sha256").update(JSON.stringify(value) + "\n").digest("hex");
+export const reviewLedgerIdentity = (directory, { dev, ino, birthtimeNs }) =>
+  pinHash([directory, String(dev), String(ino), String(birthtimeNs)]);
+export const reviewLedgerAnchor = (root, change) => path.join(root, ".change-" + pinHash(change) + ".json");
+export const briefLedgerBinding = (reference) =>
+  /^brief:[a-f0-9]{64}:[a-f0-9]{64}:grant:ledger:([a-f0-9]{64}):tokens:(0|[1-9][0-9]{0,15}):([1-9][0-9]{0,15}):([1-9][0-9]{0,15})$/.exec(reference);
+const uuid = (value) => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 export const reviewPhases = Object.freeze(["planning", "execution", "finish"]);
 export const reviewDefaults = Object.freeze({ maxReviews: 10, maxAutoRecoveries: 3, maxTotalUsd: 25 });
 const need = (ok, reason) => { if (!ok) throw new Error(reason); };
@@ -37,17 +47,65 @@ function boundedBudget(policy, held) {
   need(requested && (!policy || requested.mode === policy.mode &&
     requested.maxRounds <= policy.maxRounds &&
     (policy.maxPackets === undefined || requested.maxPackets <= policy.maxPackets) &&
-    (policy.mode !== "tokens" || tokenFields.every((key) => requested[key] <= policy[key]))),
-  "Review budget exceeds integrated ceilings or changes mode");
+    (policy.mode !== "tokens" || requested.maxInvocationTokens === policy.maxInvocationTokens &&
+      requested.maxRunTokens <= policy.maxRunTokens && requested.maxChangeTokens <= policy.maxChangeTokens)),
+  "Review budget exceeds integrated ceilings or changes mode or alters the established invocation bound");
   return requested;
 }
 
 export function reviewTokenReservation(budget, invocations) {
-  need(count(invocations), "Invalid review invocation count");
+  need(count(invocations) && (budget.maxPackets === undefined || invocations <= budget.maxPackets),
+    "Review invocation count exceeds the versioned packet bound");
   if (budget.mode === "unlimited") return undefined;
   const tokens = invocations * budget.maxInvocationTokens;
   need(count(tokens) && tokens <= budget.maxRunTokens, "Review run token cap exceeded");
   return tokens;
+}
+
+export function chargedTokens(record, packets, launches) {
+  need(Array.isArray(packets) && record.invocations <= 65 && packets.length <= record.invocations, "Malformed review token telemetry");
+  need(record.tokenInvocations && Array.isArray(launches) &&
+    launches.length <= record.tokenInvocations.packets.length, "Malformed token launch inventory");
+  const inventory = new Map(), sessions = new Set(), nativeSessions = new Set();
+  for (const launch of launches) {
+    need(keys(launch, ["packet", "session", "fallback"]), "Invalid token launch");
+    need(record.tokenInvocations.packets.includes(launch.packet) && !inventory.has(launch.packet) &&
+      uuid(launch.session) && !sessions.has(launch.session), "Token launch is outside the reserved invocation inventory");
+    sessions.add(launch.session);
+    if (launch.fallback !== undefined) {
+      need(record.tokenInvocations.fallback && uuid(launch.fallback) && !sessions.has(launch.fallback), "Invalid fallback token launch");
+      sessions.add(launch.fallback);
+    }
+    inventory.set(launch.packet, launch);
+  }
+  const reportedSessions = new Set();
+  const bound = record.budget.maxInvocationTokens;
+  let measured = 0;
+  let reported = 0;
+  for (const packet of packets) {
+    if (keys(packet, ["state"]) && packet.state === "absent") continue;
+    const counts = ["input", "output", "reasoning"];
+    need(keys(packet, ["state", "format", "sha256", "packet", "session", "attempt", "nativeSession", ...counts]), "Invalid review token telemetry");
+    const launch = inventory.get(packet.packet);
+    need(packet.state === "present" && ["codex-json", "claude-read"].includes(packet.format) &&
+      ["primary", "fallback"].includes(packet.attempt) && uuid(packet.session) &&
+      packet.session === launch?.[packet.attempt === "primary" ? "session" : "fallback"] &&
+      !reportedSessions.has(packet.session) && label(packet.nativeSession) && !nativeSessions.has(packet.nativeSession) &&
+      (packet.format !== "claude-read" || packet.nativeSession === packet.session) &&
+      sha256Value(packet.sha256) && counts.every((name) => Number.isSafeInteger(packet[name]) && packet[name] >= 0),
+    "Malformed review token telemetry");
+    const total = packet.input + packet.output + packet.reasoning;
+    need(Number.isSafeInteger(total) && total <= bound, "Reported review tokens exceed the reserved invocation bound");
+    reportedSessions.add(packet.session);
+    nativeSessions.add(packet.nativeSession);
+    measured += total;
+    reported++;
+  }
+  // With missing usage the remaining original reservation still counts, even
+  // if the scheduler stopped before all reserved packets could be launched.
+  const charge = measured + (record.invocations - reported) * bound;
+  need(Number.isSafeInteger(charge) && charge <= record.upperTokens, "Invalid settled token charge");
+  return charge;
 }
 
 export function zeroTrigger(entry) {

@@ -419,9 +419,10 @@ function verifyRemediationHold(spend, identity, records, hostConfigurationSha256
   const held = JSON.parse(decoder.decode(heldBytes));
   const stat = lstatSync(hold);
   const budget = lowTouch.budget && reviewAuthority(lowTouch, { phase: "finish", budget: held.budget }).budget;
+  const upperTokens = budget && reviewTokenReservation(budget, held.invocations);
   const accountingMatches = budget ? held.schemaVersion === 2 && same(budget, held.budget) &&
     (budget.mode === "unlimited" ? !Object.hasOwn(held, "upperTokens") :
-      reviewTokenReservation(budget, held.invocations) === held.upperTokens &&
+      upperTokens === held.upperTokens &&
       held.upperTokens === spend.upperTokens && spend.heldTokens === held.upperTokens) :
     held.schemaVersion === 1 && held.upperUsdMicros === spend.upperUsdMicros && spend.heldUsdMicros === held.upperUsdMicros;
   need(stat.isFile() && stat.nlink === 1 && (stat.mode & 0o277) === 0 &&

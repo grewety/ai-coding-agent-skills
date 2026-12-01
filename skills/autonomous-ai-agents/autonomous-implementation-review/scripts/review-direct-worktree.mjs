@@ -171,7 +171,7 @@ export async function retainedLocalFix(request, expect, prepared, verifyDirect) 
 
 
 // Replay sealed predecessors and preserve the original target of each open warning.
-export async function citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth = 0) {
+export async function citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth = 0, complete = false) {
   const prior = request.snapshot.citationPrior;
   const target = request.snapshot.target;
   const workspace = request.worker.identity.workspace;
@@ -198,13 +198,13 @@ export async function citationReview(request, expect, prepared, observations, se
       exportSha256: prior.exportSha256, statusSha256: prior.statusSha256 }, oldPrepared, true, null, null, depth + 1);
     const { pending, sessions: priorSessions } = verified.replay.citations ?? {};
     const declaration = parseStrictJson(prepared.files.get("context/" + prior.declaration));
-    need(verified.phase === "complete" && verified.proofComplete === true && pending?.length > 0 &&
+    need(pending?.length > 0 &&
       equal(declaration, { priorStatusSha256: prior.statusSha256, warnings: pending.map(({ warning }) => warning) }) &&
       currentSessions.every((session) => !priorSessions.includes(session)),
     "Citation predecessor or independent disposition session is unproved");
     history = [...priorSessions, ...currentSessions];
-    outstanding = checkCitationCoverage(pending, prepared, observations, (origin, finding, line) =>
-      citationFixHunk(workspace, origin, target, finding, line));
+    outstanding = complete ? checkCitationCoverage(pending, prepared, observations, (origin, finding, line, preimage) =>
+      citationFixHunk(workspace, origin, target, finding, line, preimage)) : pending;
   }
   const limitations = outstanding.map(({ warning: { finding } }) =>
     `Unresolved prior out-of-packet citation: ${finding.path}:${finding.line}`);
@@ -217,7 +217,13 @@ export async function citationReview(request, expect, prepared, observations, se
   return { pending: [...pending.values()], sessions: history, limitations };
 }
 
-export function citationFixHunk(workspace, origin, target, finding, line) {
+export function citationFixHunk(workspace, origin, target, finding, line, preimage) {
+  if (preimage) {
+    const deletion = utf8(git(workspace, "--literal-pathspecs", "diff", "--name-status", "-z",
+      "--no-renames", origin, target, "--", finding.path));
+    return deletion === `D\0${finding.path}\0` && finding.line === line &&
+      git(workspace, "show", `${origin}:${finding.path}`).equals(preimage);
+  }
   const patch = utf8(git(workspace, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
     "--no-renames", "--unified=0", origin, target, "--", finding.path));
   return [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)]
@@ -232,20 +238,30 @@ export function citationPacket(packets, name) {
   return packets.findIndex((packet) => packet.paths.includes(name));
 }
 
+export function citationPostimage(prepared, file) {
+  const target = "target/" + file;
+  return prepared.files.has(target) ? target : "base/" + file;
+}
+
 export function checkCitationCoverage(pending, prepared, observations, fixMatches) {
   const warnings = new Map(pending.map((entry) => [entry.warning.id, entry]));
   const checked = new Set();
   for (const [index, item] of observations.entries()) {
     for (const check of item.receipt?.citationChecks ?? []) {
       const entry = warnings.get(check.id);
-      const name = "target/" + check.path;
-      const postimage = prepared.files.get(name);
-      need(entry?.warning.finding.path === check.path && !checked.has(check.id) &&
-        citationPacket(prepared.manifest.packets, name) === index, "Citation check is not backed by its assigned postimage");
+      const finding = entry?.warning.finding;
+      const original = finding?.path;
+      const canonical = original?.startsWith("/review/target/") ? original.slice("/review/target/".length) : original;
+      const name = citationPostimage(prepared, check.path);
+      const image = prepared.files.get(name);
+      const deletion = name.startsWith("base/");
+      need(canonical === check.path && !checked.has(check.id) && image &&
+        (!deletion || check.disposition === "fixed") &&
+        citationPacket(prepared.manifest.packets, name) === index, "Citation check is not backed by its assigned postimage or deletion preimage");
       checked.add(check.id);
-      const excerpt = postimage && utf8(postimage).split("\n")[check.line - 1]?.trim();
+      const excerpt = utf8(image).split("\n")[check.line - 1]?.trim();
       if (excerpt === check.evidence && (check.disposition === "unfounded" ||
-          fixMatches(entry.origin, entry.warning.finding, check.line))) warnings.delete(check.id);
+          fixMatches(entry.origin, { ...finding, path: canonical }, check.line, deletion ? image : undefined))) warnings.delete(check.id);
     }
   }
   return [...warnings.values()];

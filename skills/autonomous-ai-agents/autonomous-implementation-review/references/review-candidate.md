@@ -13,11 +13,10 @@ explicitly select `<!-- openspec-review-proof: receipt-only -->` or
 default. Require any host proof pin to agree. Bind an explicit selection to
 the expectation and sealed status. Refuse ambiguity or unsupported settings
 before a paid launch. Preserve the original verifier for frozen reviews.
-The standalone candidate route selects only receipt-only proof through its
-schema-2 single-run grant. The grant binds the proof level, exact request,
-export, runtime, host, budget and ledger. Offline result replay reconstructs
-the standalone proof selection from the sealed request, verifies it against
-the independent expectation and replays all receipt and integrity checks.
+The standalone candidate route uses the whole-file proof default. Its schema-2
+single-run grant binds the exact request, export, runtime, host, budget and
+ledger. Offline replay verifies each receipt and the structured Read evidence
+against the independent expectation.
 Use offline `--check` with the admission to verify the pre-launch grant.
 
 For Codex Auto-review, prepare and check offline, then use the standalone Node
@@ -87,12 +86,12 @@ operator Decision Card before more review is considered.
 Versioned OpenSpec admission binds the protected ledger root identity to
 the exact phase grant. For a standalone candidate use `standalone: true`,
 the diff base as the plan, an empty planning inventory, and the canonical
-digest of `{base}` as the plan digest. Use receipt-only proof, a schema-2
+digest of `{base}` as the plan digest. Use whole-file read proof, a schema-2
 admission with the complete budget, and a distinct exact single-run grant.
 The computed scope digest binds the protected ledger identity. Standalone
 admission grants only the named review run.
 
-A versioned candidate records unsupported paths as warnings. Other eligible
+A versioned candidate records canonical out-of-packet paths as warnings. Other eligible
 packets continue, while unresolved citations block zero-waiver acceptance.
 Bind a full follow-up with `snapshot.citationPrior`, including
 `declaration`, `directory`, `request`, `requestSha256`, `export`,

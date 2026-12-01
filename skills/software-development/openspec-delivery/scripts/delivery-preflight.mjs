@@ -256,8 +256,8 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     const packetCount = manifest.packets.length, invocations = packetCount * (fallbackReviewer ? 2 : 1);
     if (options?.budget !== undefined) {
       const budget = reviewBudget(options.budget);
-      need(config.schemaVersion === 4 && maxUsd === undefined && maxPackets === undefined &&
-        (budget.maxPackets === undefined || invocations <= budget.maxPackets), "Review estimate exceeds the versioned packet or host bound");
+      need(config.schemaVersion === 4 && maxUsd === undefined && maxPackets === undefined,
+        "Review estimate differs from the versioned host bound");
       const reservedTokens = reviewTokenReservation(budget, invocations);
       return { packetCount, invocations, budget, ...(reservedTokens === undefined ? {} : { reservedTokens }), estimateOnly: true };
     }

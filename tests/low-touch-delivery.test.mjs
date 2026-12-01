@@ -15,10 +15,12 @@ import { harnessConfiguration, verifyLocalHarness } from "../skills/software-dev
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { standingTriggerDecision } from "../skills/software-development/openspec-delivery/scripts/external-verification.mjs";
 import { claimPrRemediation, completePrRemediation, rebindContentAuthority, sealBrief } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
+import { readLowTouchPolicy, reviewAuthority } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
 import { prRemediationAdmission } from "../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs";
 import { buildExport, changedEntries, git as reviewGit, jsonBytes, tree } from
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 
+import { claimReviewRun, ledgerIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs";
 const change = "sample-low-touch";
 const dir = `openspec/changes/${change}`;
@@ -153,7 +155,7 @@ test("Goal Contract content identity survives equivalent parent commits and bind
   assert.throws(() => goalContractContentDigest(f.repo, plan, change, changedPolicy, changedPolicy), /ancestry/i);
 });
 
-test("sealed brief continues only a reviewed exact freeze within its scope and budget", (t) => {
+test("sealed brief continues only a reviewed exact freeze within its scope and budget", async (t) => {
   const f = fixture(t, true, false, undefined, true);
   for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
   const records = path.join(f.root, "records");
@@ -195,6 +197,35 @@ test("sealed brief continues only a reviewed exact freeze within its scope and b
     { spend: { ...spend, totalUsd: 5 } },
     { workspace: { ...workspace, dirty: true } },
   ]) assert.throws(() => verifyBriefContinuation({ ...args, ...altered }));
+
+  const { maxTotalUsd, ...briefFields } = brief;
+  const { totalUsd, ...spendFields } = spend;
+  const reviewBudget = { schemaVersion: 2, mode: "tokens", maxInvocationTokens: 100, maxRunTokens: 1000, maxChangeTokens: 1000 };
+  const lowTouch = readLowTouchPolicy("<!-- openspec-low-touch: " + JSON.stringify({ budget: reviewBudget }) + " -->");
+  const ledger = path.join(f.root, "review-ledger");
+  mkdirSync(ledger, { mode: 0o700 });
+  const held = reviewAuthority(lowTouch, { phase: "planning" });
+  const tokenScope = { change, phase: "planning", purpose: "approach", attempt: "charter-review", target: plan,
+    requestSha256: "a".repeat(64), exportSha256: "b".repeat(64), configurationSha256: "c".repeat(64), scopeSha256: "d".repeat(64),
+    citationPriorStatus: null, budget: held.budget };
+  await claimReviewRun({ root: ledger, excluded: [], policy: held,
+    scope: { ...tokenScope, invocations: 9, upperTokens: 900,
+      tokenInvocations: { packets: [1, 2, 3, 4, 5, 6, 7, 8, 9], fallback: false } } });
+  const pin = await ledgerIdentity(path.join(ledger, change), []);
+  const tokenArgs = { ...args, brief: { ...briefFields, reviewBudget }, policy: { ...policy, lowTouch },
+    spend: { ...spendFields, ledger, ledgerIdentity: pin, tokensUsed: 900 } };
+  const continued = verifyBriefContinuation(tokenArgs);
+  assert.match(continued.grant.reference, /:tokens:900:1000:1000$/);
+  assert.throws(() => verifyBriefContinuation({ ...tokenArgs, spend: { ...tokenArgs.spend, tokensUsed: 0 } }), /planning charges/i);
+  const scope = { ...tokenScope, phase: "execution", purpose: "candidate", attempt: "first-candidate", invocations: 1,
+    upperTokens: 100, tokenInvocations: { packets: [1], fallback: false } };
+  const candidateClaim = { root: ledger, excluded: [], policy: reviewAuthority(lowTouch, { phase: "execution" }), scope,
+    briefLedger: { identity: pin, tokens: 900, maxChangeTokens: 1000 } };
+  await assert.rejects(claimReviewRun({ ...candidateClaim, scope: { ...scope, invocations: 2, upperTokens: 200,
+    tokenInvocations: { packets: [1, 2], fallback: false } } }), /change token cap/);
+  await claimReviewRun(candidateClaim);
+  assert.deepEqual(verifyBriefContinuation(tokenArgs), continued);
+  await assert.rejects(claimReviewRun({ ...candidateClaim, scope: { ...scope, attempt: "another", target: "e".repeat(40) } }), /change token cap/);
 });
 
 test("finish-ready proposal mode is selected only by the integrated parent", (t) => {
@@ -260,7 +291,9 @@ test("one PR remediation requires verified scope, a genuine finding and held spe
   assert.deepEqual(upperFields(decision), { upperUsdMicros });
   for (const mode of ["tokens", "unlimited"]) {
     const tokens = mode === "tokens";
-    const next = prRemediationAdmission({ ...args, policy: { lowTouch: { budget: { mode, maxChangeTokens: 100 } } },
+    const budget = { schemaVersion: 2, mode, ...(tokens ? { maxInvocationTokens: 30, maxRunTokens: 60, maxChangeTokens: 100 } : {}) };
+    const lowTouch = readLowTouchPolicy("<!-- openspec-low-touch: " + JSON.stringify({ budget }) + " -->");
+    const next = prRemediationAdmission({ ...args, policy: { lowTouch },
       grant: { ...grant, remediationBudget: { ...timeBudget, ...(tokens ? { maxTokens: 90 } : {}) } },
       spend: { ...timeSpend, ...(tokens ? { heldTokens: 30, maxTokens: 90, usedTokens: 10, upperTokens: 30 } : {}) } });
     assert.equal(next.action, "reserve-remediation");
