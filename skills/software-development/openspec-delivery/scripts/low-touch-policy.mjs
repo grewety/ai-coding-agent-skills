@@ -53,9 +53,20 @@ function boundedBudget(policy, held) {
   return requested;
 }
 
-export function reviewTokenReservation(budget, invocations) {
-  need(count(invocations) && (budget.maxPackets === undefined || invocations <= budget.maxPackets),
-    "Review invocation count exceeds the versioned packet bound");
+export function reviewPacketCount({ invocations, tokenInvocations }) {
+  if (tokenInvocations === undefined) return invocations;
+  const { packets, fallback } = tokenInvocations ?? {};
+  need(keys(tokenInvocations, ["packets", "fallback"]) && typeof fallback === "boolean" &&
+    Array.isArray(packets) && packets.every((packet) => count(packet) && packet <= 32) &&
+    new Set(packets).size === packets.length && packets.length * (fallback ? 2 : 1) === invocations,
+  "Invalid retained review packet inventory");
+  return packets.length;
+}
+
+export function reviewTokenReservation(budget, invocations, packets = invocations) {
+  need(count(invocations) && count(packets) && (invocations === packets || invocations === packets * 2) &&
+    (budget.maxPackets === undefined || packets <= budget.maxPackets),
+    "Review packet count exceeds the versioned packet bound");
   if (budget.mode === "unlimited") return undefined;
   const tokens = invocations * budget.maxInvocationTokens;
   need(count(tokens) && tokens <= budget.maxRunTokens, "Review run token cap exceeded");

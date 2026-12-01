@@ -350,6 +350,17 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
       await assert.rejects(protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend: fallbackSpend } },
         state: { ...state, grant: localGrant }, policy: { lowTouch }, remote, now: Date.now(),
         hostConfigurationSha256: configurationSha256, verifyHandover }), /versioned packet bound/);
+      const pinnedAttempt = attempt + "-pinned";
+      const inventoryFile = path.join(ledger, sha256(jsonBytes([change, pinnedAttempt])) + ".json");
+      const inventoryHold = jsonBytes({ ...fallbackHold, attempt: pinnedAttempt, tokenInvocations: { packets: [1], fallback: true } });
+      await writeFile(inventoryFile, inventoryHold, { mode: 0o400 });
+      const pinnedSpend = await save(pinnedAttempt, { ...state.read(fallbackSpend),
+        holdFile: inventoryFile, holdSha256: sha256(inventoryHold) });
+      const pinned = await protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend: pinnedSpend } },
+        state: { ...state, grant: localGrant }, policy: { lowTouch }, remote, now: Date.now(),
+        hostConfigurationSha256: configurationSha256, verifyHandover });
+      assert.equal(pinned.action, "remediation-ready");
+      await rm(pinned.reservation.file);
     }
     const admitted = await protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend } },
       state, policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover });

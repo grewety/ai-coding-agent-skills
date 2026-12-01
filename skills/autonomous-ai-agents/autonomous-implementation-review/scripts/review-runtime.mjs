@@ -228,8 +228,10 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   const scratch = await mkdtemp(path.join(temp, "direct-review-"));
   const cwd = path.join(scratch, "packet");
   const promptFile = path.join(scratch, "prompt.txt");
+  const maxTurns = config.client === "claude" && config.maxRequests !== undefined ? Math.min(128, config.maxRequests) : undefined;
   const launch = { schemaVersion: 1, packet: index + 1, ...packetIdentity(prepared, index, session), invocationSha256: null,
     ...(config.schemaVersion === 4 ? { canonicalCitations: true } : {}),
+    ...(maxTurns === undefined ? {} : { maxTurns }),
     backend: reviewBackends[process.platform], runtime: expect.runtime, timeoutMs: 0,
     before: null, after: null, exportBefore: false, exportAfter: false, copyBefore: false, copyAfter: false,
     process: { ...unavailableProcess, outcome: "not-started", quiescent: true }, diagnostic: null };
@@ -254,7 +256,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
         await writeClosed(file, bytes, true);
       }
-      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots, excluded });
+      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots, excluded, maxTurns });
       launch.invocationSha256 = command.fingerprint;
       if (command.attachment) supportFiles.set(promptFile, Buffer.from(command.attachment));
       if (command.home) await mkdir(command.home, { mode: 0o700 });

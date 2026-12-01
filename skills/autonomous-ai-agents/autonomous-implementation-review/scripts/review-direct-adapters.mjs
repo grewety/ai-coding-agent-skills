@@ -49,14 +49,14 @@ const agySettings = { toolPermission: "strict", agentMode: "", allowNonWorkspace
 const openCodeSettings = { permissions: [{ action: "*", resource: "*", effect: "deny" }],
   policies: ["tool.use", "mcp.use", "plugin.use", "skill.use"].map((action) => ({ action, resource: "*", effect: "deny" })) };
 
-export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authentication) {
+export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authentication, maxTurns = 128) {
   const { client, model, reasoningEffort } = directReviewSettings(settings);
   switch (client) {
     case "claude":
       return { args: ["--print", "--output-format", "stream-json", "--verbose", "--session-id", session,
         "--model", model, ...effort("--effort", reasoningEffort), "--no-session-persistence", "--no-chrome", "--safe-mode", "--restricted",
         "--setting-sources", "", "--strict-mcp-config", "--mcp-config", noMcp, "--permission-mode", "dontAsk", "--permission-prompts", "none", "--disable-slash-commands",
-        "--tools", "Read", "--allowedTools", "Read", "--max-turns", "128", ...(maxBudgetUsd === undefined ? [] : ["--max-budget-usd", String(maxBudgetUsd)])],
+        "--tools", "Read", "--allowedTools", "Read", "--max-turns", String(maxTurns), ...(maxBudgetUsd === undefined ? [] : ["--max-budget-usd", String(maxBudgetUsd)])],
       format: "claude-read", transport: "stdin" };
     case "codex":
       return { args: ["--ask-for-approval", "never", "--disable", "shell_tool", "-c", 'web_search="disabled"',
@@ -242,8 +242,8 @@ export function reviewerEnvironmentDigest(roots, config) {
 }
 
 export function invocation({ config, executable, session, prompt, files, cwd, promptFile,
-  environmentRoots, environmentRootsSha256, env = process.env, excluded }) {
-  const adapter = directAdapter(config.reviewer, session, config.maxBudgetUsd, config.proofLevel, config.authentication);
+  environmentRoots, environmentRootsSha256, env = process.env, excluded, maxTurns }) {
+  const adapter = directAdapter(config.reviewer, session, config.maxBudgetUsd, config.proofLevel, config.authentication, maxTurns);
   const { client } = config.reviewer;
   const args = [...adapter.args];
   const scratch = path.dirname(cwd);
@@ -343,6 +343,7 @@ export function auditClaudeStream(proc, runtime, assigned, probe, files) {
   const pending = new Map();
   const usedIds = new Set();
   const seenPaths = new Set();
+  const turnPaths = new Set();
   let activeMessageId;
   let finalText = [];
   for (const event of events.slice(1, -1)) {
@@ -361,6 +362,7 @@ export function auditClaudeStream(proc, runtime, assigned, probe, files) {
       if (!sameMessage) {
         activeMessageId = messageId;
         finalText = [];
+        turnPaths.clear();
       }
       for (const block of blocks(event)) {
         if (block.type === "text") {
@@ -388,6 +390,9 @@ export function auditClaudeStream(proc, runtime, assigned, probe, files) {
         const pathname = block.input.file_path;
         need(!probe && block.type === "tool_use" && block.name === "Read" && text(block.id) &&
           !usedIds.has(block.id) && paths.has(pathname), "Unexpected native Read");
+        need(runtime.maxTurns === undefined || runtime.proofLevel === "receipt-only" || !turnPaths.has(pathname),
+          "Duplicate whole-file Read in one bounded Claude turn");
+        turnPaths.add(pathname);
         usedIds.add(block.id);
         pending.set(block.id, pathname);
       }

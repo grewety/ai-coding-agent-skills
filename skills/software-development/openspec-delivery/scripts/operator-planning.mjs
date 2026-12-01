@@ -4,7 +4,7 @@ import path from "node:path";
 import { readBounded, separate, sha256, stableJson } from "./evidence-retention.mjs";
 import { need, observed, privateRecords, same, sealedObservation, text } from "./operator-records.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
-import { chargedTokens, reviewAuthority, reviewBudget, reviewLedgerAnchor, reviewLedgerIdentity, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
+import { chargedTokens, reviewAuthority, reviewBudget, reviewLedgerAnchor, reviewLedgerIdentity, reviewPacketCount, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
 import { withinScope } from "./delivery-control.mjs";
 
 function grantMatches(grant, context, workspace) {
@@ -197,7 +197,8 @@ function verifyPlanningCharges(spend, context, workspace) {
     const budget = reviewBudget(entry.budget);
     const expected = sha256(stableJson([entry.change, entry.attempt]) + "\n") + ".json";
     need(entry.change === context.change && name === expected && entry.schemaVersion === 2 &&
-      entry.purpose === "approach" && budget.mode === "tokens" && reviewTokenReservation(budget, entry.invocations) === entry.upperTokens,
+      entry.purpose === "approach" && budget.mode === "tokens" &&
+      reviewTokenReservation(budget, entry.invocations, reviewPacketCount(entry)) === entry.upperTokens,
     "Planning review reservation differs from the original charge");
     const settlementName = "settlement-" + name;
     let charged = entry.upperTokens;

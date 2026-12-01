@@ -14,7 +14,7 @@ const execFileAsync = promisify(execFile);
 
 test("Pages artifact includes the hidden endpoint and Claude downloads", async (t) => {
   const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-  assert.equal(manifest.scripts.build, "node scripts/build-distribution.mjs --out dist");
+  assert.equal(manifest.scripts.build, "node scripts/build-distribution.mjs");
   const workflow = parse(await readFile(path.join(root, ".github/workflows/publish-skills.yml"), "utf8"));
   const archive = workflow.jobs.build.steps.find((step) => step.name === "Archive complete site");
   assert.ok(archive, "explicit archive step must preserve dot-directories");

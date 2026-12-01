@@ -76,11 +76,13 @@ that already admitted a receipt. A follow-up review can bind the prior
 request, export and status with `snapshot.citationPrior`. Attach the
 declaration containing the prior status SHA and the exact retained
 warnings. An independent reviewer supplies a check for each prior warning
-against its assigned committed postimage. Both dispositions require the
-exact cited line text and independent reasoning. A fix must also cite a
-postimage line in the same hunk as the original finding, or a surviving line
-beside its deletion. A whole-file deletion uses the assigned base preimage,
-the exact original cited line and the pinned Git deletion. For a retained
+against its assigned committed postimage, with exact line text and independent
+reasoning. An unfounded disposition quotes the original line at its surviving
+position, accounting for insertions and deletions above it. A fix must show
+that the original line changed or was removed and cite a replacement in that
+hunk or a surviving line beside the deletion. A whole-file deletion uses the
+assigned base preimage, the exact original cited line and the pinned Git
+deletion. For a retained
 legacy `/review/target/` citation, the independent disposition uses the
 verified repository-relative mapping and preserves the original warning.
 Use `citationWarnings` from offline replay to carry all
@@ -100,8 +102,11 @@ JSON and declares the enforced `maxInputTokens`, `maxOutputTokens`,
 `overheadTokens` for system and transport framing. Request and output
 limits include retries, repeated context, tool turns and reasoning. Launch
 requires a verified control for that exact account, client and model. The
-runner checks the encoded packet and Read input against the qualified
-envelope. A route without enforceable limits cannot run in token mode.
+runner checks the encoded packet against the qualified envelope. For Claude
+whole-file Read, it budgets tool-call framing, numbered results, path and
+line metadata, and earlier context and assistant output in subsequent
+requests. The invocation bounds Claude's `--max-turns` by `maxRequests`.
+A route without enforceable limits cannot run in token mode.
 
 The same per-change ledger backs token continuations from a frozen brief.
 The sealed spend observation includes `ledger`, the change-directory
@@ -193,8 +198,10 @@ packet feasibility. Claude reserves ten of 128 native turns. The standalone
 `--mode ... --host-config HOST --admission ADMISSION` claims a durable
 reservation before the first provider contact. Direct-CLI reserves the
 sum of the authorized per-session bounds for every packet, including both
-primary and fallback invocations when fallback is configured. For a single-model
-run with an independently supported USD 2.50 bound, six sessions reserve USD 15.00;
+primary and fallback invocations when fallback is configured. Under versioned
+review budgets, the packet cap counts each reserved packet once per run.
+For a single-model run with an independently supported USD 2.50 bound, six
+sessions reserve USD 15.00;
 six packets with primary and fallback at that bound reserve USD 30.00.
 When any cost is reported, settled runs charge each launched packet's reported
 cost or its full packet hold when absent; unlaunched packets are not charged.

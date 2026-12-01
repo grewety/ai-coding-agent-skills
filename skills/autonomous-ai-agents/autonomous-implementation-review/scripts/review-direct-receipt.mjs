@@ -23,6 +23,24 @@ function packetBytes(prepared, index) {
   return new Map(prepared.manifest.packets[index].paths.map((name) => [name, prepared.files.get(name)]));
 }
 
+function claudeReadTurnBytes(files) {
+  let total = 0;
+  for (const [name, bytes] of files) {
+    const filePath = "/review/" + name;
+    const content = utf8(bytes);
+    const lines = content.split("\n");
+    const width = Math.max(6, String(lines.length).length);
+    const numbered = lines.map((line, index) => String(index + 1).padStart(width) + "\t" + line).join("\n");
+    const id = "toolu_" + "0".repeat(64);
+    total += Buffer.byteLength(JSON.stringify([
+      { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: filePath } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: numbered }],
+        tool_use_result: { type: "text", file: { filePath, content, startLine: 1, numLines: lines.length, totalLines: lines.length } } },
+    ]));
+  }
+  return total;
+}
+
 export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel, legacyCitations = false) {
   const adapter = directAdapter(settings, session, maxBudgetUsd, proofLevel);
   return reviewPrompt(request, context, prepared.manifest.packets[index], index, prepared.manifest.packets.length,
@@ -49,16 +67,19 @@ export function checkPacketInputs(request, prepared, config, limits) {
       const files = packetBytes(prepared, index);
       const command = invocation({ config: options, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" });
       if (!limits) continue;
-      const { maxInputTokens, overheadTokens, tokensPerByte } = limits[ordinal];
+      const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits[ordinal];
       const input = command.input || (command.attachment ? command.attachment + "Review the supplied packet and follow its output contract." : prompt);
-      // The exact transport includes inline file bodies and any JSON framing.
-      // Read-based transports also need room for the tool results.
-      const reads = directAdapter(reviewer, session, config.maxBudgetUsd, config.proofLevel).transport === "argument" ||
-        reviewer.client === "claude" && config.proofLevel !== "receipt-only";
-      const fileBytes = reads ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
+      const claudeRead = reviewer.client === "claude" && config.proofLevel !== "receipt-only";
+      const argumentRead = directAdapter(reviewer, session, config.maxBudgetUsd, config.proofLevel).transport === "argument";
+      const fileBytes = argumentRead ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
         [name, utf8(bytes)]))) : 0;
-      const required = overheadTokens + (Buffer.byteLength(input) + fileBytes) * tokensPerByte;
+      // Prior requests can each read the packet in parallel. The last request
+      // can carry every prior Read result and the earlier assistant output.
+      const priorTurns = claudeRead ? Math.min(128, maxRequests) - 1 : 0;
+      const readContext = claudeRead ? priorTurns * (claudeReadTurnBytes(files) * tokensPerByte + maxOutputTokens) : 0;
+      const required = overheadTokens + (Buffer.byteLength(input) + fileBytes) * tokensPerByte + readContext;
       need(Number.isSafeInteger(required) && required <= maxInputTokens, "Packet input exceeds the qualified invocation token cap");
+      need(!claudeRead || files.size === 0 || priorTurns >= 1, "Qualified invocation token cap allows no Read round trip");
     }
   }
 }
@@ -235,7 +256,7 @@ export function sanitizeNative({ stdout, format, cwd, files, redactions = [], la
     need(redactions.every((value) => !value || !normalized.includes(value)),
       "Native structured output exposed a host path or environment value");
     auditClaudeStream({ ...launch.process, stdout: normalized }, {
-      ...launch.runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel,
+      ...launch.runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel, maxTurns: launch.maxTurns,
     }, [...files.keys()], false, files);
     return normalized;
   }
@@ -277,8 +298,10 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   requireUpstreamProof = false, versioned = false }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
-  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations"]);
+  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations", "maxTurns"]);
   need(launch.canonicalCitations === undefined || versioned && launch.canonicalCitations === true, "Invalid citation path policy");
+  need(launch.maxTurns === undefined || versioned && runtime.client === "claude" &&
+    Number.isSafeInteger(launch.maxTurns) && launch.maxTurns > 0 && launch.maxTurns <= 128, "Invalid Claude turn bound");
   fields(launch.process, ["code", "signal", "outcome", "quiescent"], "Direct-CLI process settlement");
   need(launch.schemaVersion === 1 && launch.packet === index + 1 && uuid(launch.session) &&
     equal(launch.runtime, runtime) && launch.backend === runtime.supervisor.backend &&
@@ -292,7 +315,7 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel, legacyCitations);
   const { format, fingerprint } = invocation({ config: { reviewer: settings, maxBudgetUsd, proofLevel,
     ...(runtime.authenticationMode ? { authentication: { mode: runtime.authenticationMode } } : {}) }, session: launch.session,
-    prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256 });
+    prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256, maxTurns: launch.maxTurns });
   need(digest(runtime.environmentRootsSha256) && (launch.invocationSha256 === fingerprint ||
     launch.invocationSha256 === null && launch.diagnostic !== null && launch.process.outcome === "not-started"),
   "Retained native reviewer invocation differs");
@@ -343,7 +366,7 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   let nativeSession;
   let report;
   if (format === "claude-read") {
-    report = auditClaudeStream({ ...launch.process, stdout }, { ...runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel },
+    report = auditClaudeStream({ ...launch.process, stdout }, { ...runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel, maxTurns: launch.maxTurns },
       [...files.keys()], false, files);
     nativeSession = launch.session;
     if (proofLevel !== "receipt-only") coverage = "whole-file";

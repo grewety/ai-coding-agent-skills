@@ -8,7 +8,7 @@ import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, v
 import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, rebindContentAuthority, same, text } from "./operator-records.mjs";
 import { prRemediationAdmission } from "./delivery-policy.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
-import { reviewAuthority, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewPacketCount, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 
@@ -419,7 +419,7 @@ function verifyRemediationHold(spend, identity, records, hostConfigurationSha256
   const held = JSON.parse(decoder.decode(heldBytes));
   const stat = lstatSync(hold);
   const budget = lowTouch.budget && reviewAuthority(lowTouch, { phase: "finish", budget: held.budget }).budget;
-  const upperTokens = budget && reviewTokenReservation(budget, held.invocations);
+  const upperTokens = budget && reviewTokenReservation(budget, held.invocations, reviewPacketCount(held));
   const accountingMatches = budget ? held.schemaVersion === 2 && same(budget, held.budget) &&
     (budget.mode === "unlimited" ? !Object.hasOwn(held, "upperTokens") :
       upperTokens === held.upperTokens &&

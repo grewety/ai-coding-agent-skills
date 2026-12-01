@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkPacketInputs, admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { checkPacketInputs, directPacketPrompt, admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
@@ -119,7 +119,7 @@ async function authorizeStandalone(f, request, prepared, budget, retry = false) 
   if (budget.mode === "tokens") admission.tokenQualification = {
     schemaVersion: 1, kind: "bounded-review-tokens", verified: true, reference: "synthetic input/output control",
     enforcementReference: "synthetic runner", configurationSha256: expect.configurationSha256, runtimes: [{
-      runtimeSha256: hash(jsonBytes(expect.runtime)), maxRequests: 10, maxInputTokens: 7000, maxOutputTokens: 1000,
+      runtimeSha256: hash(jsonBytes(expect.runtime)), maxRequests: 3, maxInputTokens: 26000, maxOutputTokens: 1000,
       overheadTokens: 100, tokensPerByte: 1,
     }],
   };
@@ -144,12 +144,22 @@ test("token preflight measures complete model input for inline and Read transpor
   const prepared = await buildExport(request);
   const enlarged = { ...prepared, files: new Map(prepared.files) };
   enlarged.files.set("target/file-1.txt", Buffer.from("bounded payload ".repeat(512)));
-  const limits = [{ maxInputTokens: 7000, overheadTokens: 64, tokensPerByte: 1 }];
+  const limits = [{ maxInputTokens: 7000, overheadTokens: 64, tokensPerByte: 1, maxRequests: 2, maxOutputTokens: 100 }];
   for (const client of ["codex", "pi", "agy", "claude"]) {
     const config = { reviewer: { client, model: "fixture" }, proofLevel: client === "claude" ? "whole-file-read" : "receipt-only" };
-    assert.doesNotThrow(() => checkPacketInputs(request, prepared, config, limits), client);
-    assert.throws(() => checkPacketInputs(request, enlarged, config, limits), /Packet input exceeds/, client);
+    const qualified = client === "claude" ? [{ ...limits[0], maxInputTokens: 12000 }] : limits;
+    assert.doesNotThrow(() => checkPacketInputs(request, prepared, config, qualified), client);
+    assert.throws(() => checkPacketInputs(request, enlarged, config, qualified), /Packet input exceeds/, client);
   }
+  const claude = { reviewer: { client: "claude", model: "fixture" }, proofLevel: "whole-file-read" };
+  const prompt = directPacketPrompt(request, receiptContext(request, prepared), prepared, 0,
+    request.session, claude.reviewer, undefined, claude.proofLevel);
+  const files = prepared.manifest.packets[0].paths.map((name) => [name, prepared.files.get(name).toString()]);
+  const flatReadBound = 64 + 100 + Buffer.byteLength(prompt) + Buffer.byteLength(JSON.stringify(files));
+  assert.throws(() => checkPacketInputs(request, prepared, claude, [{ ...limits[0], maxInputTokens: flatReadBound }]),
+    /Packet input exceeds/);
+  assert.throws(() => checkPacketInputs(request, prepared, claude, [{ ...limits[0], maxInputTokens: 12000, maxRequests: 20 }]),
+    /Packet input exceeds/);
 });
 
 test("standalone synthetic review prepares, claims and replays both versioned modes", async (t) => {
@@ -171,6 +181,8 @@ test("standalone synthetic review prepares, claims and replays both versioned mo
     const result = await launchStandalone(f, prepared);
     assert.equal(result.phase, "complete", JSON.stringify(result));
     if (mode === "tokens") assert.deepEqual(result.tokenTelemetry, [{ state: "absent" }]);
+    const { launches: [launch] } = JSON.parse(await readFile(path.join(prepared.output, "launch.json")));
+    assert.equal(launch.maxTurns, mode === "tokens" ? 3 : undefined);
     const replay = await replayStandalone(f, prepared, result.statusSha256);
     assert.equal(replay.result?.verdict, "no_findings", JSON.stringify(replay));
     assert.equal(replay.coverage, "whole-file");

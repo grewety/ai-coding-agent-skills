@@ -258,7 +258,7 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
       const budget = reviewBudget(options.budget);
       need(config.schemaVersion === 4 && maxUsd === undefined && maxPackets === undefined,
         "Review estimate differs from the versioned host bound");
-      const reservedTokens = reviewTokenReservation(budget, invocations);
+      const reservedTokens = reviewTokenReservation(budget, invocations, packetCount);
       return { packetCount, invocations, budget, ...(reservedTokens === undefined ? {} : { reservedTokens }), estimateOnly: true };
     }
     need(config.schemaVersion === 3 && Number.isSafeInteger(maxPackets) && maxPackets > 0 &&

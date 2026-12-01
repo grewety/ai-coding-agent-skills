@@ -764,7 +764,8 @@ async function directCommand(command, mode, options) {
   await protectedParent(directory);
   await newAttemptPath(directory);
   return withDirectReviewSettlement(spend, () => directLaunch({ directory, request, expect, prepared,
-    config: { ...config, tokenAccounting: spend.policy.budget?.mode === "tokens" ? spend.policy.budget : undefined }, python, executable: observed.executable, exportDirectory, repositoryRoots, retry, localParent,
+    config: { ...config, tokenAccounting: spend.tokenLimits && spend.policy.budget, maxRequests: spend.tokenLimits?.[0].maxRequests },
+    python, executable: observed.executable, exportDirectory, repositoryRoots, retry, localParent,
     excluded: [workspace, hostFile, exportDirectory, options.request, options.expect, options.admission, spend.root,
       options["operator-key"], options["budget-extension"], observed.executable, python, ...localRoots].filter(Boolean) }));
 }

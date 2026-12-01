@@ -11,7 +11,7 @@ import { deduplicateAttachments, hash, jsonBytes } from "../skills/autonomous-ai
 import { checkPacketTurns, reviewClock } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { admitDirectReceipt, admitReceipt, candidateResult, reviewPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
-import { checkCitationCoverage, citationFixHunk } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
+import { checkCitationCoverage, citationDispositionMatches } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 
 import { execFixtureSync } from "./test-shards.mjs";
 
@@ -84,6 +84,38 @@ test("unreported and halted token reservations count across later invocations", 
   await mkdir(path.join(root, first.scope.change), { mode: 0o700 });
   await assert.rejects(claimReviewRun(second), /ledger identity changed/);
   await assert.rejects(settleReviewRun(first, { ...result, tokenTelemetry: [tok] }), /ledger identity changed/);
+});
+
+test("fallback holds reserve two invocations for each distinct ledger packet", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "fallback-packets-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const budget of [{ ...tokenBudget, maxChangeTokens: 50, maxPackets: 2 },
+    { schemaVersion: 2, mode: "unlimited", maxPackets: 2 }]) {
+    const ledger = path.join(root, budget.mode);
+    await mkdir(ledger, { mode: 0o700 });
+    const policy = reviewAuthority(optIn({ budget }), { phase: "execution" });
+    const admission = { phase: "execution" };
+    const expect = { schemaVersion: 2, requestSha256: digest, exportSha256: digest, configurationSha256: digest };
+    const config = { fallbackReviewer: {} };
+    const run = (ordinal, count, phase = "execution") => {
+      const request = { mode: "candidate", snapshot: { target: String(ordinal).repeat(40) }, worker: {
+        identity: { change: "fallback", attempt: String(ordinal) },
+      } };
+      return { root: ledger, excluded: [], policy,
+        scope: reviewSpendScope(request, expect, { manifest: { packets: Array(count).fill({}) } }, config,
+          { ...admission, phase }, policy.budget) };
+    };
+    const first = run(1, 1);
+    assert.equal(first.scope.invocations, 2);
+    assert.deepEqual(first.scope.tokenInvocations, { packets: [1], fallback: true });
+    if (budget.mode === "tokens") {
+      assert.equal(first.scope.upperTokens, 20);
+      assert.throws(() => run(4, 2), /run token cap/);
+    }
+    await claimReviewRun(first);
+    await claimReviewRun(run(2, 1));
+    await assert.rejects(claimReviewRun(run(3, 1, "finish")), /packet cap/);
+  }
 });
 
 test("standalone exact grants bind the budget and ledger in both modes", async (t) => {
@@ -205,13 +237,19 @@ test("citation closure binds the first assigned postimage, exact excerpt and rel
     const prepared = { manifest: { packets: [{ paths: ["target/other"] }, { paths: ["target/other"] }] },
       files: new Map([["target/other", Buffer.from(value)]]) };
     return checkCitationCoverage(pending, prepared, index === 0 ? [packet(disposition), {}] : [{}, packet(disposition)],
-      (before, finding, line) => citationFixHunk(root, before, target, finding, line));
+      (before, ...args) => citationDispositionMatches(root, before, target, ...args));
   };
   assert.deepEqual(await result("reported line\nunchanged\ncorrected line\n", { ...check, line: 3 }), pending);
   assert.deepEqual(await result("corrected line\nunchanged\nunrelated\n"), []);
   assert.deepEqual(await result("corrected line\nunchanged\nchanged\n",
     { ...check, disposition: "unfounded", evidence: "Acknowledged" }), pending);
-  assert.deepEqual(await result("corrected line\nunchanged\nchanged again\n", { ...check, disposition: "unfounded" }), []);
+  assert.deepEqual(await result("corrected line\nunchanged\nchanged again\n", { ...check, disposition: "unfounded" }), pending);
+  assert.deepEqual(await result("inserted\nreported line\nunchanged\nreported line\n",
+    { ...check, disposition: "unfounded", line: 2, evidence: "reported line" }), []);
+  assert.deepEqual(await result("inserted\nreported line\nunchanged\nreported line\nnew line\n",
+    { ...check, disposition: "unfounded", line: 4, evidence: "reported line" }), pending);
+  assert.deepEqual(await result("corrected line\nreported line\nunchanged\nother\n", check), pending);
+  assert.deepEqual(await result("unchanged\nunrelated\n", { ...check, evidence: "unchanged" }), []);
   await assert.rejects(result("corrected line\nunchanged\nlast\n", check, 1), /assigned postimage/);
   git("rm", "other");
   git("commit", "-qm", "Remove the cited file");
@@ -220,7 +258,7 @@ test("citation closure binds the first assigned postimage, exact excerpt and rel
   const alias = [{ ...pending[0], warning: { ...pending[0].warning, finding: { path: "/review/target/other", line: 1 } } }];
   const prepared = { manifest: { packets: [{ paths: ["base/other"] }] }, files: new Map([["base/other", preimage]]) };
   const deletion = { ...check, evidence: "reported line" };
-  const matches = (before, finding, line, bytes) => citationFixHunk(root, before, deleted, finding, line, bytes);
+  const matches = (before, ...args) => citationDispositionMatches(root, before, deleted, ...args);
   assert.deepEqual(checkCitationCoverage(alias, prepared, [packet(deletion)], matches), []);
   assert.deepEqual(checkCitationCoverage(alias, prepared, [packet({ ...deletion, evidence: "fabricated" })], matches), alias);
 });

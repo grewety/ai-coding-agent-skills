@@ -5,7 +5,7 @@ import { createPublicKey, verify } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
-import { reviewAuthority, reviewBudget, reviewTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewBudget, reviewPacketCount, reviewTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
 import { trustedJson } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 
@@ -16,31 +16,28 @@ const ownedMarker = Symbol("owned review marker");
 const scopeFields = ["change", "phase", "purpose", "target", "requestSha256", "exportSha256", "configurationSha256",
   "attempt", "scopeSha256", "invocations"];
 const accountingFields = (scope) => scope.budget
-  ? ["budget", "citationPriorStatus", ...(scope.budget.mode === "tokens" ? ["upperTokens", ...(scope.tokenInvocations ? ["tokenInvocations"] : [])] : [])]
+  ? ["budget", "citationPriorStatus", ...(scope.budget.mode === "tokens" ? ["upperTokens"] : []),
+    ...(scope.tokenInvocations === undefined ? [] : ["tokenInvocations"])]
   : ["upperUsdMicros"];
 const reservationFields = (scope) => [...scopeFields, ...accountingFields(scope)];
 const sameScope = (left, right) => reservationFields(right).every((name) => equal(left[name], right[name]));
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
-const validInventory = (value, invocations) => value && typeof value.fallback === "boolean" &&
-  Object.keys(value).length === 2 && Array.isArray(value.packets) && value.packets.every((packet) => positive(packet) && packet <= maxPackets) &&
-  new Set(value.packets).size === value.packets.length && value.packets.length * (value.fallback ? 2 : 1) === invocations;
 const validReservation = (record) => record.budget
   ? record.schemaVersion === 2 && (record.citationPriorStatus === null || digest(record.citationPriorStatus)) && equal(reviewBudget(record.budget), record.budget) &&
-    reviewTokenReservation(record.budget, record.invocations) === record.upperTokens &&
-    (!record.tokenInvocations || validInventory(record.tokenInvocations, record.invocations))
+    reviewTokenReservation(record.budget, record.invocations, reviewPacketCount(record)) === record.upperTokens
   : record.schemaVersion === 1 && positive(record.upperUsdMicros);
 
 export function reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin) {
   const { identity, authority, acceptance, scope, nonGoals } = request.worker;
-  const invocations = ((budget && request.packetRetry?.packets.length) || prepared.manifest.packets.length) * (config.fallbackReviewer ? 2 : 1) + (expect.schemaVersion === 2 ? 0 : 1);
+  const packets = (budget && request.packetRetry?.packets) || prepared.manifest.packets.map((_packet, index) => index + 1);
+  const fallback = Boolean(config.fallbackReviewer);
+  const invocations = packets.length * (fallback ? 2 : 1) + (expect.schemaVersion === 2 ? 0 : 1);
   const target = request.mode === "candidate" ? request.snapshot.target :
     hash(jsonBytes({ inputs: identity.inputs, modes: request.policy?.planningModes }));
   const reservation = budget ? {
-    budget, citationPriorStatus: request.snapshot?.citationPrior?.statusSha256 ?? null, ...(budget.mode === "tokens" ? {
-      upperTokens: reviewTokenReservation(budget, invocations),
-      tokenInvocations: { packets: request.packetRetry?.packets ?? prepared.manifest.packets.map((_packet, index) => index + 1),
-        fallback: Boolean(config.fallbackReviewer) },
-    } : {}),
+    budget, citationPriorStatus: request.snapshot?.citationPrior?.statusSha256 ?? null,
+    ...(budget.mode === "tokens" || fallback ? { tokenInvocations: { packets, fallback } } : {}),
+    ...(budget.mode === "tokens" ? { upperTokens: reviewTokenReservation(budget, invocations, packets.length) } : {}),
   } : { upperUsdMicros: invocations * usdMicros(config.maxBudgetUsd) };
   need(budget || positive(reservation.upperUsdMicros), "Unproved full review cost");
   return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
@@ -402,7 +399,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     const effective = extensionCaps(policy, extension, retained, identity, reservedAt);
     const packetCap = effective.budget?.maxPackets ?? effective.maxPackets;
     if (packetCap !== undefined) {
-      const packets = records.reduce((sum, entry) => sum + entry.invocations, scope.invocations);
+      const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry), reviewPacketCount(scope));
       need(Number.isSafeInteger(packets) && packets <= packetCap, "Review packet cap exceeded");
     }
     if (scope.budget) {

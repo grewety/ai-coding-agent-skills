@@ -11,7 +11,7 @@
     "test": "node tests/test-shards.mjs",
     "validate:openspec": "node scripts/validate-openspec-metadata.mjs",
     "test:openspec": "node tests/openspec-cli-compatibility.mjs",
-    "build": "node scripts/build-distribution.mjs --out dist",
+    "build": "node scripts/build-distribution.mjs",
     "install:local": "node scripts/install-local-skills.mjs",
     "test:local-update": "node tests/local-update-integration.mjs",
     "test:security": "npm run build && python3 -B tests/security_scan_test.py && python3 -B scripts/check-skill-security.py"

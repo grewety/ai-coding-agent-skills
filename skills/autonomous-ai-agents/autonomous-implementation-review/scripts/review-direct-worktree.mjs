@@ -203,8 +203,8 @@ export async function citationReview(request, expect, prepared, observations, se
       currentSessions.every((session) => !priorSessions.includes(session)),
     "Citation predecessor or independent disposition session is unproved");
     history = [...priorSessions, ...currentSessions];
-    outstanding = complete ? checkCitationCoverage(pending, prepared, observations, (origin, finding, line, preimage) =>
-      citationFixHunk(workspace, origin, target, finding, line, preimage)) : pending;
+    outstanding = complete ? checkCitationCoverage(pending, prepared, observations, (origin, finding, check, image, deletion) =>
+      citationDispositionMatches(workspace, origin, target, finding, check, image, deletion)) : pending;
   }
   const limitations = outstanding.map(({ warning: { finding } }) =>
     `Unresolved prior out-of-packet citation: ${finding.path}:${finding.line}`);
@@ -217,21 +217,37 @@ export async function citationReview(request, expect, prepared, observations, se
   return { pending: [...pending.values()], sessions: history, limitations };
 }
 
-export function citationFixHunk(workspace, origin, target, finding, line, preimage) {
-  if (preimage) {
-    const deletion = utf8(git(workspace, "--literal-pathspecs", "diff", "--name-status", "-z",
+export function citationDispositionMatches(workspace, origin, target, finding, check, image, deletion) {
+  const { line, disposition, evidence } = check;
+  const preimage = git(workspace, "show", `${origin}:${finding.path}`);
+  const original = utf8(preimage).replace(/\n$/, "").split("\n")[finding.line - 1];
+  if (!preimage.length || original === undefined) return false;
+  if (deletion) {
+    const status = utf8(git(workspace, "--literal-pathspecs", "diff", "--name-status", "-z",
       "--no-renames", origin, target, "--", finding.path));
-    return deletion === `D\0${finding.path}\0` && finding.line === line &&
-      git(workspace, "show", `${origin}:${finding.path}`).equals(preimage);
+    return status === `D\0${finding.path}\0` && finding.line === line &&
+      image.equals(preimage);
   }
   const patch = utf8(git(workspace, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
-    "--no-renames", "--unified=0", origin, target, "--", finding.path));
-  return [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)]
-    .some(([, oldStart, oldCount = "1", newStart, newCount = "1"]) => {
-      const inRange = (value, start, count) => value >= Number(start) && value < Number(start) + Number(count);
-      return inRange(finding.line, oldStart, oldCount) && (newCount === "0" ?
-        line === Number(newStart) || line === Number(newStart) + 1 : inRange(line, newStart, newCount));
-    });
+    "--no-renames", "--no-color", "--text", "--diff-algorithm=myers", "--no-indent-heuristic",
+    "--unified=0", "--inter-hunk-context=0", origin, target, "--", finding.path));
+  let mapped = finding.line;
+  for (const [, oldAt, oldLength = "1", newAt, newLength = "1"] of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
+    const oldCount = Number(oldLength), newCount = Number(newLength);
+    const oldStart = Number(oldAt) + (oldCount === 0 ? 1 : 0), newStart = Number(newAt);
+    if (finding.line < oldStart) break;
+    if (finding.line >= oldStart + oldCount) {
+      mapped += newCount - oldCount;
+      continue;
+    }
+    if (disposition !== "fixed") return false;
+    if (newCount === 0) return line === newStart || line === newStart + 1;
+    const replacement = utf8(image).split("\n").slice(newStart - 1, newStart - 1 + newCount);
+    return line >= newStart && line < newStart + newCount &&
+      !replacement.includes(original);
+  }
+  return disposition === "unfounded" && line === mapped && evidence === original.trim() &&
+    utf8(image).split("\n")[mapped - 1] === original;
 }
 
 export function citationPacket(packets, name) {
@@ -243,7 +259,7 @@ export function citationPostimage(prepared, file) {
   return prepared.files.has(target) ? target : "base/" + file;
 }
 
-export function checkCitationCoverage(pending, prepared, observations, fixMatches) {
+export function checkCitationCoverage(pending, prepared, observations, dispositionMatches) {
   const warnings = new Map(pending.map((entry) => [entry.warning.id, entry]));
   const checked = new Set();
   for (const [index, item] of observations.entries()) {
@@ -260,8 +276,8 @@ export function checkCitationCoverage(pending, prepared, observations, fixMatche
         citationPacket(prepared.manifest.packets, name) === index, "Citation check is not backed by its assigned postimage or deletion preimage");
       checked.add(check.id);
       const excerpt = utf8(image).split("\n")[check.line - 1]?.trim();
-      if (excerpt === check.evidence && (check.disposition === "unfounded" ||
-          fixMatches(entry.origin, { ...finding, path: canonical }, check.line, deletion ? image : undefined))) warnings.delete(check.id);
+      if (excerpt === check.evidence &&
+          dispositionMatches(entry.origin, { ...finding, path: canonical }, check, image, deletion)) warnings.delete(check.id);
     }
   }
   return [...warnings.values()];
