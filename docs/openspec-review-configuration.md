@@ -68,10 +68,12 @@ and continue eligible packets. A follow-up review can bind the prior
 request, export and status with `snapshot.citationPrior`. Attach the
 declaration containing the prior status SHA and the exact retained
 warnings. An independent reviewer supplies a check for each prior warning
-against its assigned committed postimage. A fixed disposition requires a
-changed postimage. An unfounded disposition requires cited evidence and
-reasoning. An open warning prevents acceptance and requires the next run
-to bind its prior evidence.
+against its assigned committed postimage. Both dispositions require the
+exact cited line text and independent reasoning. A fix must also cite a
+postimage line in the same hunk as the original finding, or a surviving line
+beside its deletion. Use `citationWarnings` from offline replay to carry all
+open citations across execution and finish, including warnings added during
+a follow-up. Every open warning blocks acceptance.
 
 ### Frozen USD policy
 
@@ -185,18 +187,32 @@ signed payload (recursively sorted object keys, compact UTF-8 and one
 trailing newline). The signature is standard base64 Ed25519 over the
 canonical `grant` bytes. The operator retains the signing key separately.
 
-The grant requires these fields.
+Both grant formats require these common fields.
 
 | Field | Value |
 | --- | --- |
-| `schemaVersion`, `kind` | `1`, `review-budget-extension` |
+| `kind` | `review-budget-extension` |
 | `reference` | Unique operator grant reference for this ledger |
 | `change`, `plan`, `planDigest`, `policyRevision` | Exact change, approved plan commit, plan digest and verified integrated parent |
 | `approvalReference`, `executionReference` | Exact approval and local execution authority references from the request |
 | `ledgerIdentity` | Existing per-change directory identity from the offline check |
-| `baseCaps` | Both original effective caps, `maxReviews` and `maxTotalUsd` |
-| `caps` | One or both caps to raise, as new absolute ceilings |
 | `validFrom`, `expiresAt` | Canonical UTC timestamps with milliseconds, with the expiry exclusive |
+
+Versioned review budgets use these fields.
+
+| Field | Schema 2 token mode | Schema 2 unlimited mode |
+| --- | --- | --- |
+| `schemaVersion` | `2` | `2` |
+| `baseCaps` | Original effective `maxReviews` and `maxChangeTokens` | Original effective `maxReviews` |
+| `caps` | One or both of `maxReviews` and `maxChangeTokens` as higher absolute ceilings | Higher absolute `maxReviews` |
+
+Frozen USD plans use the legacy format.
+
+| Field | Schema 1 USD mode |
+| --- | --- |
+| `schemaVersion` | `1` |
+| `baseCaps` | Original effective `maxReviews` and `maxTotalUsd` |
+| `caps` | One or both of `maxReviews` and `maxTotalUsd` as higher absolute ceilings |
 
 Keep the private grant file outside checkout, export and evidence roots.
 Append the key options and `--budget-extension GRANT` to the authorized
@@ -205,8 +221,8 @@ run. An offline check verifies the file and binding. The launch rechecks
 expiry, replay and available budget under the ledger lock. Later execution
 launches use the key options alone to apply a retained, unexpired extension
 for the same plan, authority and lower caps. Keep spent and uncertain
-reservations and the retained extension record after expiry. Earlier
-reservations without verified actual-cost settlement count in full. Eligible
+reservations and the retained extension record after expiry. Unsettled
+reservations count in full under their original accounting mode. Eligible
 automatic recoveries use their bounded allowance; other retries need separate authority.
 
 ## Optional local harness

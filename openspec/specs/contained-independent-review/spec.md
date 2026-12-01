@@ -166,16 +166,16 @@ The default independent Reviewer SHALL use a fresh non-interactive session with 
 
 ### Requirement: Strict offline review receipt replay
 
-The reviewer SHALL publish independently verifiable evidence for the approved request and native output. Offline `--verify` SHALL require a unique framed receipt per assigned packet and verify the bound identity, contents and disposition under the plan parent's proof policy.
+The reviewer SHALL publish independently verifiable evidence for the approved request and native output. Offline `--verify` SHALL require a unique framed receipt per assigned packet and verify the bound identity, contents and disposition under the integrated plan parent's proof policy or the standalone candidate's explicitly granted receipt-only policy.
 
 #### Scenario: Verify a complete receipt
 - **WHEN** a settled fresh session ends with exactly one five-line receipt block between its `BEGIN_REVIEW_RECEIPT` and `END_REVIEW_RECEIPT` marker lines, with valid schema and a consistent verdict and findings
 - **THEN** offline replay permits ordinary prose ahead of the block and verifies the exact candidate SHA or complete raw planning identity, assigned packet paths and digests, session, coverage claim, and finding paths against the independently retained expectation and sealed evidence
-- **AND** only paired supported structured Read events reconstructing every assigned file byte substantiate whole-file coverage. A receipt alone satisfies an accepting gate only where a verified integrated parent explicitly selected receipt-only proof and the review has no unresolved findings or waivers.
+- **AND** only paired supported structured Read events reconstructing every assigned file byte substantiate whole-file coverage. A receipt alone satisfies an accepting gate only under explicitly selected receipt-only proof, with no unresolved findings or waivers. For OpenSpec, selection comes from the verified integrated parent. For a standalone versioned candidate, the single-run grant binds receipt-only proof to the exact request, export, runtime, host, budget and ledger.
 
 #### Scenario: Reject adverse output
-- **WHEN** a frame is absent, repeated, malformed, truncated, ambiguous or stale, its end marker is followed by text, or the frame contains an unassigned path or inconsistent verdict or findings
-- **THEN** offline replay refuses acceptance without network or profile access. It also rejects changed packet bytes, unverified settlement, dirty postflight, missing packets and unsupported coverage claims.
+- **WHEN** a frame is absent, repeated, malformed, truncated, ambiguous or stale, its end marker is followed by text, or the frame contains an unsafe path or inconsistent verdict or findings
+- **THEN** offline replay refuses acceptance without network or profile access. It also rejects changed packet bytes, unverified settlement, dirty postflight, missing packets and unsupported coverage claims. Versioned candidate replay retains canonical unassigned citations as unresolved warnings.
 
 ### Requirement: Integrated review proof level selection
 
@@ -185,6 +185,10 @@ A Direct-CLI project SHALL choose receipt-only proof explicitly in the verified 
 - **WHEN** the original integrated plan parent selects Level 1 (`receipt-only`) and the pinned reviewer supplies a verified fresh receipt for every assigned packet
 - **THEN** approach, candidate, finish and closure gates accept that proof level when all their existing identity, integrity, gates, authority and zero-waiver predicates also pass
 - **AND** configured supported Direct-CLI adapters are eligible at this level subject to exact native runtime and host qualification.
+
+#### Scenario: Replay a standalone candidate
+- **WHEN** a standalone versioned candidate uses an exact single-run grant with receipt-only proof
+- **THEN** offline replay reconstructs that proof selection from the sealed standalone request and verifies it against the independent expectation, retained status and complete receipts.
 
 #### Scenario: Enforce whole-file read proof
 - **WHEN** the verified parent selects Level 2 (`whole-file-read`) or follows the original strict Direct-CLI default

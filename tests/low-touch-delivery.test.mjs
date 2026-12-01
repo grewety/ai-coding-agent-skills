@@ -14,7 +14,7 @@ import { deliveryCommand } from "../skills/software-development/openspec-deliver
 import { harnessConfiguration, verifyLocalHarness } from "../skills/software-development/openspec-delivery/scripts/local-harness.mjs";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { standingTriggerDecision } from "../skills/software-development/openspec-delivery/scripts/external-verification.mjs";
-import { claimPrRemediation, completePrRemediation, rebindContentAuthority, sealBrief } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
+import { cardDisplay, claimPrRemediation, completePrRemediation, readShortAuthority, recordCard, recordReply, rebindContentAuthority, sealBrief } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
 import { prRemediationAdmission } from "../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs";
 import { buildExport, changedEntries, git as reviewGit, jsonBytes, tree } from
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -208,6 +208,56 @@ test("finish-ready proposal mode is selected only by the integrated parent", (t)
   assert.equal(integratedPolicyContext(f.repo, f.parent, parent).proposeToFinishReady, undefined);
 });
 
+test("versioned brief and combined approval preserve tighter verified token ceilings", (t) => {
+  const f = fixture(t, true, false, undefined, true);
+  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
+  const ceiling = { schemaVersion: 2, mode: "tokens", maxInvocationTokens: 10, maxRunTokens: 20, maxChangeTokens: 30 };
+  f.write("AGENTS.md", `<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-low-touch: ${JSON.stringify({ budget: ceiling })} -->\n`);
+  f.git("add", "AGENTS.md");
+  f.git("commit", "-m", "Adopt token review");
+  const parent = f.head();
+  const records = path.join(f.root, "brief-records");
+  mkdirSync(records, { mode: 0o700 });
+  const brief = { scope: ["src"], invariants: ["Preserve safety"], nonGoals: ["Publish"], maxMinutes: 45 };
+  const proposal = { verified: true, reference: "brief-authority", goal: "Deliver result" };
+  const options = { records, repo: f.repo, workspace: f.repo, change, policyRevision: parent, proposal };
+  const tight = { ...ceiling, maxChangeTokens: 25, maxRounds: 2 };
+  for (const reviewBudget of [{ schemaVersion: 2, mode: "unlimited" }, { ...tight, maxChangeTokens: 31 }]) {
+    assert.throws(() => sealBrief({ ...options, brief: { ...brief, reviewBudget } }), /ceilings or changes mode/);
+    assert.deepEqual(readdirSync(records), []);
+  }
+  assert.ok(sealBrief({ ...options, brief: { ...brief, reviewBudget: tight } }).sha256);
+
+  const plan = f.save("Freeze planning");
+  const context = policyContext({ repo: f.repo, change, plan, target: parent });
+  const identity = { repo: f.repo, repository: "fixture", workspace: f.repo, change, mode: "goal-first", plan,
+    policyRevision: parent, planDigest: context.planDigest, inputs: context.inputs, branch: "change/" + change };
+  const journal = path.join(f.root, "journal");
+  mkdirSync(journal, { mode: 0o700 });
+  const at = Date.now();
+  const control = { records: journal, card: "card", thread: "thread", operator: "operator",
+    displayedAt: new Date(at - 1000).toISOString(), expiresAt: new Date(at + 60_000).toISOString() };
+  const role = (hash, readOnly) => ({ verified: true, reference: hash, route: "fixture", bindingSha256: hash.repeat(64), readOnly });
+  const summary = { outcome: "Deliver result", gates: [["npm", "test"]], exclusions: ["Publish"],
+    restrictions: { inspect: false, noCommits: false, group: null, keepWorktree: true },
+    local: { budgets: { minutes: 45, corrections: 1 }, commits: true, stop: "Done",
+      roles: { implementer: role("a", false), reviewer: role("b", true) }, reviewBudget: tight } };
+  assert.throws(() => cardDisplay(control, identity, { ...summary,
+    local: { ...summary.local, reviewBudget: { ...tight, maxChangeTokens: 31 } } }), /ceilings/);
+  const display = cardDisplay(control, identity, summary);
+  assert.deepEqual(display.summary.local.reviewBudget, tight);
+  assert.match(display.markdown, /"maxChangeTokens":25/);
+  const turn = { verified: true, reference: "conversation", operator: control.operator, thread: control.thread };
+  const card = recordCard({ ...control, turn: { ...turn, id: "display", kind: "display", card: control.card,
+    at: control.displayedAt, displaySha256: display.displaySha256 } }, identity, summary, plan);
+  const reply = recordReply({ ...control, cardSha256: card.sha256, turn: { ...turn, id: "reply", kind: "reply",
+    immediate: true, inReplyTo: "display", at: new Date(at).toISOString(), text: "approve and run" } }, identity, plan);
+  assert.deepEqual(reply.entry.grant.reviewBudget, tight);
+  const replay = readShortAuthority({ ...control, replySha256: reply.sha256, at: new Date(at).toISOString() },
+    identity, plan, "dispatch", false);
+  assert.deepEqual(replay.grant.reviewBudget, tight);
+});
+
 test("one PR remediation requires verified scope, a genuine finding and held spend", (t) => {
   const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "pr-remediation-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -232,6 +282,19 @@ test("one PR remediation requires verified scope, a genuine finding and held spe
     goal: { contract: { scope: ["src", "tests"] } }, now: Date.parse("2030-01-01T00:00:00.000Z") };
   const decision = prRemediationAdmission(args);
   assert.equal(decision.action, "reserve-remediation");
+  const { maxUsdMicros, ...timeBudget } = grant.remediationBudget;
+  const { heldUsdMicros, maxUsdMicros: spendMax, usedUsdMicros, upperUsdMicros, ...timeSpend } = spend;
+  const upperFields = (value) => Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(value)))
+    .filter(([key]) => key.startsWith("upper")));
+  assert.deepEqual(upperFields(decision), { upperUsdMicros });
+  for (const mode of ["tokens", "unlimited"]) {
+    const tokens = mode === "tokens";
+    const next = prRemediationAdmission({ ...args, policy: { lowTouch: { budget: { mode, maxChangeTokens: 100 } } },
+      grant: { ...grant, remediationBudget: { ...timeBudget, ...(tokens ? { maxTokens: 90 } : {}) } },
+      spend: { ...timeSpend, ...(tokens ? { heldTokens: 30, maxTokens: 90, usedTokens: 10, upperTokens: 30 } : {}) } });
+    assert.equal(next.action, "reserve-remediation");
+    assert.deepEqual(upperFields(next), tokens ? { upperTokens: 30 } : {});
+  }
   for (const update of [
     { finding: { ...finding, kind: "unknown" } }, { finding: { ...finding, disposition: "false-positive" } },
     { finding: { ...finding, safeguardWeakening: true } }, { finding: { ...finding, files: ["other/file"] } },

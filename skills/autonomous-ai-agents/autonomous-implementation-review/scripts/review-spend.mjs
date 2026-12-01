@@ -4,12 +4,14 @@ import path from "node:path";
 import { createPublicKey, verify } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
-import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, readJson, separate, sha, text } from "./review-inputs.mjs";
+import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
 import { reviewAuthority, reviewBudget, reviewTokenReservation, usdMicros } from "./low-touch-policy.mjs";
 import { trustedJson } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 
 const maximumEntries = 1024;
+const maximumInvocations = maxPackets * 2 + 1;
+const settlementLimit = 4096 + maximumInvocations * 256;
 const ownedMarker = Symbol("owned review marker");
 const scopeFields = ["change", "phase", "purpose", "target", "requestSha256", "exportSha256", "configurationSha256",
   "attempt", "scopeSha256", "invocations"];
@@ -36,7 +38,7 @@ export function reviewSpendScope(request, expect, prepared, config, admission, b
   return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
     requestSha256: expect.requestSha256, exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256,
     attempt: identity.attempt, scopeSha256: hash(jsonBytes({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
-      ...(identityPin ? { ledgerIdentity: identityPin } : {}),
+      ...(identityPin ? { ledgerIdentity: identityPin, budget } : {}),
       ...(admission.nativeQualification ? { nativeQualificationSha256: hash(jsonBytes(admission.nativeQualification)) } : {}),
       ...(admission.concurrencyQualification ? { concurrencyQualificationSha256: hash(jsonBytes(admission.concurrencyQualification)) } : {}),
       ...(expect.explicit ? { explicit: expect.explicit, generator: expect.generator } : {}),
@@ -251,7 +253,7 @@ export async function withDirectReviewSettlement(spend, run) {
 export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, identityPin, correctionCleared = false, [ownedMarker]: markerHeld = false }) {
   await protectedLedger(root, excluded);
   need(!identityPin || await ledgerIdentity(root, excluded) === identityPin, "Review admission ledger identity changed");
-  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0, "Invalid review reservation packet count");
+  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0 && (!scope.budget || scope.invocations <= maximumInvocations), "Invalid review reservation packet count");
   need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(scope.change) && scope.change.length <= 200, "Invalid review ledger change");
   const directory = path.join(root, scope.change);
   if (!extension?.envelope) {
@@ -280,7 +282,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
       entry.budget?.mode === scope.budget?.mode), "Ledger accounting mode differs from the authorized budget");
     const settlements = new Map();
     for (const name of names.filter((name) => name.startsWith("settlement-"))) {
-      const bytes = await readClosed(path.join(directory, name), 4096, true);
+      const bytes = await readClosed(path.join(directory, name), settlementLimit, true);
       const entry = parseStrictJson(bytes);
       const record = records.find((item) => settlementName(item) === name);
       validateSettlement(entry, record);
@@ -368,11 +370,15 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
       need(Number.isSafeInteger(packets) && packets <= packetCap, "Review packet cap exceeded");
     }
     if (scope.budget) {
-      const priorRuns = records.filter((entry) => entry.phase === scope.phase && entry.purpose === scope.purpose);
-      const unresolved = priorRuns.filter(({ attempt }) => settlements.get(attempt)?.openCitations &&
-        !priorRuns.some((entry) => entry.citationPriorStatus === settlements.get(attempt).statusSha256 &&
-          settlements.get(entry.attempt)?.citationResolved === true));
-      need(unresolved.every(({ attempt }) => settlements.get(attempt).statusSha256 === scope.citationPriorStatus),
+      const priorRuns = records.filter((entry) => entry.purpose === scope.purpose);
+      const superseded = new Set(priorRuns.filter(({ attempt }) => {
+        const settlement = settlements.get(attempt);
+        return settlement?.openCitations || settlement?.citationResolved;
+      }).map(({ citationPriorStatus }) => citationPriorStatus));
+      const unresolved = priorRuns.map(({ attempt }) => settlements.get(attempt))
+        .filter((entry) => entry?.openCitations && !superseded.has(entry.statusSha256));
+      need(unresolved.length ? unresolved.every(({ statusSha256 }) => statusSha256 === scope.citationPriorStatus) :
+        scope.citationPriorStatus === null,
         "An unresolved citation requires a review bound to its retained evidence");
       need(equal(scope.budget, policy.budget) && validReservation({ ...scope, schemaVersion: 2 }),
         "Review reservation differs from authorized budget");
@@ -433,7 +439,7 @@ const reservationName = (record) => hash(jsonBytes([record.change, record.attemp
 const settlementName = (record) => "settlement-" + reservationName(record);
 
 function chargedTokens(record, packets) {
-  need(Array.isArray(packets) && packets.length <= record.invocations, "Malformed review token telemetry");
+  need(Array.isArray(packets) && record.invocations <= maximumInvocations && packets.length <= record.invocations, "Malformed review token telemetry");
   const bound = record.budget.maxInvocationTokens;
   let measured = 0;
   let reported = 0;
@@ -530,14 +536,16 @@ async function publishSettlement({ root, excluded, scope }, statusSha256, value)
       settledAt: new Date().toISOString() };
     const file = path.join(directory, settlementName(record));
     try {
-      const existing = await readJson(file, 4096, true);
+      const existing = await readJson(file, settlementLimit, true);
       validateSettlement(existing, record);
       need(Object.keys(entry).filter((key) => key !== "settledAt").every((key) => equal(entry[key], existing[key])),
         "Conflicting review settlement");
       return existing;
     } catch (error) { if (error.code !== "ENOENT") throw error; }
     const temporary = path.join(lock, "settlement");
-    await writeClosed(temporary, jsonBytes(entry), true);
+    const bytes = jsonBytes(entry);
+    need(bytes.length <= settlementLimit, "Review settlement exceeds its retained byte limit");
+    await writeClosed(temporary, bytes, true);
     await link(temporary, file);
     await unlink(temporary);
     await syncDirectory(directory);
@@ -565,7 +573,7 @@ export function checkConcurrencyQualification(request, expect, config, qualifica
     qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
 }
 
-export async function checkReviewSpend({ file, policy, request, expect, prepared, config, excluded, extensionFiles }) {
+export async function checkReviewSpend({ file, policy, request, expect, prepared, config, excluded, extensionFiles, transport }) {
   const { value: admission } = await trustedJson(file, excluded);
   const standalone = request.standalone === true;
   fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", ...(standalone ? [] : ["phaseGrant"])],
@@ -594,7 +602,7 @@ export async function checkReviewSpend({ file, policy, request, expect, prepared
   const authority = reviewAuthority(standalone ? null : policy, admission);
   need(!standalone || authority.budget && admission.phase === "execution",
     "Standalone review requires explicit versioned execution authority");
-  need(Boolean(authority.budget) === (config.schemaVersion === 4), "Host accounting schema differs from review authority");
+  need(Boolean(authority.budget) === (transport === "direct-cli" && config.schemaVersion === 4), "Host accounting schema differs from review authority");
   const identityPin = authority.budget ? await ledgerIdentity(admission.ledger, excluded) : undefined;
   const scope = reviewSpendScope(request, expect, prepared, config, admission, authority.budget, identityPin);
   need(!expect.explicit || authority.mode === "explicit", "Explicit reviewer binding requires an exact single-run grant");

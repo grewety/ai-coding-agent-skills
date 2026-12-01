@@ -50,11 +50,14 @@ survive a verified clean rebase with matching covered content and policy
 markers; legacy approvals stay SHA-bound. Candidate reviews, gates and finish
 remain bound to the exact resulting SHA.
 
-For an adopting low-touch parent, review reservations are made at worst-case
-cost before launch and can settle append-only to verified reported cost.
-When any cost is reported, each launched packet without telemetry retains its
-packet hold; unlaunched packets in a settled halted run are not charged. No
-reported cost retains the full reservation, and malformed data stops without releasing it.
+The ledger reserves the full invocation bounds before launch. Under token
+accounting, only verified native usage reduces the corresponding hold. Holds
+for unreported or unlaunched packets carry into the next admission, and
+malformed telemetry retains the full reservation. For frozen USD plans,
+reported costs settle append-only. When any cost is reported, launched
+packets without telemetry retain their holds and unlaunched packets in a
+settled halted run incur no charge. Missing or malformed cost telemetry for
+the entire run retains the full reservation.
 Eligible verified retries and Cycle-1 resets use a separate bounded
 recovery allowance. One held, in-scope PR logic or custody remediation cycle
 may be admitted under a bounded finish grant, with a regression gate and

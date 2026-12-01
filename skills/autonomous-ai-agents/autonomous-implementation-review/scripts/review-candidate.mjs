@@ -23,10 +23,10 @@ import { createAttempt, legacyReviewFields, legacyReviewIdentity, publishResult,
 import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-preflight.mjs";
 
 import { directReviewSettings } from "./agent-role-adapters.mjs";
-import { directReviewHost, invocation, reviewerAuthHome, reviewerHelp, reviewerProvider } from "./review-direct-adapters.mjs";
-import { directPacketPrompt, ReceiptFramingError, verifyDirectPacket } from "./review-direct-receipt.mjs";
+import { directReviewHost, reviewerAuthHome, reviewerHelp, reviewerProvider } from "./review-direct-adapters.mjs";
+import { checkPacketInputs, directPacketPrompt, ReceiptFramingError, verifyDirectPacket } from "./review-direct-receipt.mjs";
 import { reviewProofLevels, usdMicros } from "./low-touch-policy.mjs";
-import { citationLimitations, retainedLocalFix, retainedPacketRetry } from "./review-direct-worktree.mjs";
+import { citationReview, retainedLocalFix, retainedPacketRetry } from "./review-direct-worktree.mjs";
 
 const claudeVersion = "2.1.330";
 const bubblewrapVersion = "0.9.0";
@@ -439,7 +439,7 @@ const loadDirectInputs = createDirectInputLoader({
 const directRead = (directory, name, limit = totalLimit) => readSealed(directory, name, limit);
 const packetCaptureName = (index) => String(index + 1) + ".jsonl";
 
-async function deriveDirect(directory, request, expect, prepared, launches, schedule, retry = null, localParent = null) {
+async function deriveDirect(directory, request, expect, prepared, launches, schedule, retry = null, localParent = null, depth = 0) {
   need(expect.runtime && digest(expect.exportSha256) && Array.isArray(launches) &&
     launches.length <= prepared.manifest.packets.length, "Unbound Direct-CLI packet captures");
   const raw = path.join(directory, "raw");
@@ -507,14 +507,16 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
   let handoff;
   let approach;
   let result;
+  let citations;
   if (phase === "complete" && request.mode === "candidate") {
     files["native.txt"] = native;
     files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: observations.map((item) => item.receipt),
       ...(expect.fallbackRuntime ? { reviewers: observations.map((item) => item.reviewer) } : {}) });
     const review = observations.map(({ receipt, coverage: packetCoverage }) => packetCoverage === "whole-file" || proofLevel === "receipt-only" ? receipt :
       { ...receipt, coverageLimitations: [...receipt.coverageLimitations, "Receipt-only packet has no independent whole-file coverage"] });
-    const outstanding = await citationLimitations(request, expect, prepared, observations, sessions, verifyDirect);
-    if (outstanding.length) review[0] = { ...review[0], coverageLimitations: [...review[0].coverageLimitations, ...outstanding] };
+    citations = await citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth);
+    if (citations.limitations.length) review[0] = { ...review[0],
+      coverageLimitations: [...review[0].coverageLimitations, ...citations.limitations] };
     handoff = candidateResult(bound, runtime, review, files, describe);
     result = handoff;
   } else {
@@ -541,10 +543,10 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
     deliveryAccepted: false,
     files: [...Object.entries(files), ["request.md", requestBytes], ["result.json", resultBytes]]
       .map(([name, bytes]) => describe(name, bytes)) });
-  return { phase, sessions, coverage, proof, runtime, handoff, approach, result, files, status, failure, bound, observations };
+  return { phase, sessions, coverage, proof, runtime, handoff, approach, result, files, status, failure, bound, observations, citations };
 }
 
-async function verifyDirect(directory, request, expect, prepared, internal = false, retry = null, localParent = null) {
+async function verifyDirect(directory, request, expect, prepared, internal = false, retry = null, localParent = null, depth = 0) {
   need(digest(expect.statusSha256) && request.worker.evidenceRoots.includes(directory), "Missing independent Direct-CLI status pin");
   await checkSealedDirectory(directory);
   await checkSealedDirectory(path.join(directory, "raw"));
@@ -552,7 +554,7 @@ async function verifyDirect(directory, request, expect, prepared, internal = fal
   need(hash(statusBytes) === expect.statusSha256, "Direct-CLI status changed after publication");
   const launchBytes = await directRead(directory, "launch.json");
   const launch = parseStrictJson(launchBytes);
-  const replay = await deriveDirect(directory, request, expect, prepared, launch.launches, launch.schedule, retry, localParent);
+  const replay = await deriveDirect(directory, request, expect, prepared, launch.launches, launch.schedule, retry, localParent, depth);
   need((await directRead(directory, "request.md")).equals(workerRequestBytes(request.worker)), "Changed Direct-CLI worker request");
   for (const [name, bytes] of Object.entries(replay.files)) {
     need((await directRead(directory, name)).equals(bytes), "Direct-CLI reconstructed evidence differs");
@@ -568,6 +570,7 @@ async function verifyDirect(directory, request, expect, prepared, internal = fal
   return { phase: replay.phase, transport: "direct-cli", coverage: replay.coverage, ...replay.proof, sessions: replay.sessions,
     ...(replay.failure?.rejection ? { rejection: replay.failure.rejection } : {}),
     result: replay.result, ...(replay.approach ? { approach: replay.approach } : {}), deliveryAccepted: false,
+    ...(replay.citations?.pending.length ? { citationWarnings: replay.citations.pending.map(({ warning }) => warning) } : {}),
     ...(internal ? { replay } : {}) };
 }
 
@@ -632,9 +635,9 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
     const statusSha256 = hash(status);
     const verified = await verifyDirect(directory, request, { ...expect, statusSha256 }, prepared, false, retry, localParent);
     return { phase: verified.phase, transport: verified.transport, coverage: verified.coverage, ...replay.proof, statusSha256,
-      ...(config.schemaVersion === 4 ? { openCitations: replay.observations.some((item) => item.receipt?.warnings?.length),
-        citationResolved: Boolean(request.snapshot.citationPrior && verified.phase === "complete" &&
-          replay.result.status === "completed" && replay.result.coverageLimitations?.length === 0) } : {}),
+      ...(config.schemaVersion === 4 ? { openCitations: Boolean(replay.proof.proofComplete && replay.citations?.pending.length),
+        citationResolved: Boolean(request.snapshot.citationPrior && replay.proof.proofComplete &&
+          replay.citations?.pending.length === 0) } : {}),
       ...(verified.rejection ? { rejection: verified.rejection } : {}),
       settled: launches.every(({ process, fallback }) => process.quiescent === true && (!fallback || fallback.process.quiescent === true)), ...(config.tokenAccounting ? { tokenTelemetry: telemetry.flat() } : { costTelemetry: telemetry.flat() }), deliveryAccepted: false };
   } finally {
@@ -709,13 +712,7 @@ async function directCommand(command, mode, options) {
   }
   const preflight = (prepared) => {
     if (config.client === "claude" && proofLevel !== "receipt-only") checkPacketTurns(prepared, 128);
-    const context = receiptContext(request, prepared);
-    for (const [index, packet] of prepared.manifest.packets.entries()) {
-      const files = new Map(packet.paths.map((name) => [name, prepared.files.get(name)]));
-      const session = request.session;
-      const prompt = directPacketPrompt(request, context, prepared, index, session, config.reviewer, config.maxBudgetUsd, proofLevel);
-      invocation({ config, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" });
-    }
+    checkPacketInputs(request, prepared, config);
     if (request.mode !== "candidate") return;
     if (config.localHarness) {
       const attachment = prepared.files.get("context/" + request.snapshot.harness);
@@ -737,7 +734,7 @@ async function directCommand(command, mode, options) {
       const prepared = await buildExport(request);
       const bound = { ...expect, ...runtimeReadback };
       if (localFix) await retainedLocalFix(request, bound, prepared, verifyDirect);
-      if (citation) await citationLimitations(request, bound, prepared, [], [], verifyDirect);
+      if (citation) await citationReview(request, bound, prepared, [], [], verifyDirect);
     }
     return { exportSha256: await prepareExport(exportDirectory, request, expect.exportSha256, preflight), ...runtimeReadback,
       ...(autoWorkspace ? { autoDetachedWorkspace: autoWorkspace } : {}) };
@@ -746,14 +743,17 @@ async function directCommand(command, mode, options) {
   const prepared = retry?.prepared ?? await checkExport(exportDirectory, expect.exportSha256, request);
   const localParent = localFix ? await retainedLocalFix(request, expect, prepared, verifyDirect) : null;
   preflight(prepared);
-  if (citation) await citationLimitations(request, expect, prepared, [], [], verifyDirect);
+  if (citation) await citationReview(request, expect, prepared, [], [], verifyDirect);
   receiptContext(request, prepared);
   await checkPrior(request, expect, prepared);
-  const spend = options.admission ? await checkReviewSpend({ file: options.admission, policy, request,
+  const spend = options.admission ? await checkReviewSpend({ transport: "direct-cli", file: options.admission, policy, request,
     expect: { ...expect, ...runtimeReadback }, prepared, config, excluded: [...excluded, hostFile, observed.executable, python],
     extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
       record: options["budget-extension"] } }) : null;
-  if (spend) reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
+  if (spend) {
+    if (spend.policy.budget?.mode === "tokens") checkPacketInputs(request, prepared, config, spend.policy.budget);
+    reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
+  }
   if (command === "--check") return { exportSha256: expect.exportSha256, packets: prepared.manifest.packets.length,
     ...runtimeReadback, ...(spend ? { admission: spend.policy.mode, scope: spend.scope } : {}),
     ...(spend?.ledgerIdentity ? { ledgerIdentity: spend.ledgerIdentity } : {}) };

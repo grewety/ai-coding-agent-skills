@@ -7,11 +7,13 @@ import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
 import { checkReviewSpend, claimReviewRun, ledgerIdentity, reviewSpendScope, settleReviewRun, withDirectReviewSettlement } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { extractCostTelemetry, extractTokenTelemetry } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
-import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { deduplicateAttachments, hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { checkPacketTurns, reviewClock } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { admitDirectReceipt, admitReceipt, candidateResult, reviewPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
-import { checkCitationCoverage } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
+import { checkCitationCoverage, citationFixHunk } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
+
+import { execFileSync } from "node:child_process";
 
 const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(fields)} -->`);
 const digest = "a".repeat(64);
@@ -29,6 +31,11 @@ test("versioned policy rejects mixed units, missing token bounds and malformed d
   assert.throws(() => optIn({ budget: tokenBudget, maxTotalUsd: 1 }), /mix legacy/);
   assert.throws(() => reviewAuthority(optIn({}), { phase: "execution", budget: tokenBudget }), /pinned USD/);
   assert.throws(() => reviewAuthority(policy, { phase: "execution", caps: null }), /caps/);
+  const defaults = reviewAuthority(policy, { phase: "execution", caps: {} });
+  for (const [field, expected] of [["maxReviews", 10], ["maxAutoRecoveries", 3]]) {
+    assert.equal(defaults[field], expected);
+    assert.throws(() => reviewAuthority(policy, { phase: "execution", caps: { [field]: null } }), /ceilings/);
+  }
   assert.throws(() => reviewAuthority(policy, { phase: "execution", budget: { ...tokenBudget, maxRounds: 3 } }), /ceilings/);
   for (const bad of [{ mode: "unlimited" }, { schemaVersion: 2, mode: "unlimited", maxRounds: 0 },
     { schemaVersion: 2, mode: "unlimited", maxChangeTokens: 10 },
@@ -68,6 +75,8 @@ test("standalone exact grants bind the budget and ledger in both modes", async (
   for (const budget of [reviewBudget(tokenBudget), reviewBudget({ schemaVersion: 2, mode: "unlimited" })]) {
     const ledger = path.join(root, budget.mode);
     await mkdir(ledger, { mode: 0o700 });
+    const otherLedger = path.join(root, budget.mode + "-other");
+    await mkdir(otherLedger, { mode: 0o700 });
     const file = path.join(root, "admission.json");
     const expect = { schemaVersion: 2, configurationSha256: digest, requestSha256: digest, exportSha256: digest };
     const config = { schemaVersion: 4, packetConcurrency: 1 };
@@ -83,14 +92,16 @@ test("standalone exact grants bind the budget and ledger in both modes", async (
       const binding = reviewSpendScope(request, expect, prepared, config, admission, budget, pin);
       admission.explicitGrant = grant("contained-review-single-run", "operator-" + n, binding);
       await writeFile(file, jsonBytes(admission), { mode: 0o600 });
-      const admitted = await checkReviewSpend({ file, policy: null, request, expect, prepared, config, excluded: [] });
+      const inputs = { file, policy: null, request, expect, prepared, config, transport: "direct-cli", excluded: [] };
+      const admitted = await checkReviewSpend(inputs);
       assert.equal(admitted.policy.mode, "explicit");
       assert.equal(Object.hasOwn(admitted.scope, "upperUsdMicros"), false);
       if (n < 3) await claimReviewRun(admitted);
       else await assert.rejects(claimReviewRun(admitted), /round cap reached/);
-      admission.explicitGrant.scopeSha256 = "f".repeat(64);
-      await writeFile(file, jsonBytes(admission));
-      await assert.rejects(checkReviewSpend({ file, policy: null, request, expect, prepared, config, excluded: [] }), /exact single-run/);
+      for (const altered of [{ ledger: otherLedger }, { budget: { ...budget, maxRounds: 1 } }]) {
+        await writeFile(file, jsonBytes({ ...admission, ...altered }));
+        await assert.rejects(checkReviewSpend(inputs), /exact single-run/);
+      }
     }
   }
 });
@@ -135,20 +146,111 @@ test("versioned out-of-packet warnings allow later receipts but prevent acceptan
   assert.throws(() => admit(0, [{ ...potential, path: "../other" }]), /Invalid receipt finding/);
 });
 
-test("citation closure requires a bound check from the packet with the postimage", () => {
-  const warnings = [{ id: digest, finding: { path: "other", line: 1 } }];
-  const original = { files: new Map([["target/other", Buffer.from("original line\n")]]) };
-  const prepared = { ...original, manifest: { packets: [{ paths: [] }, { paths: ["target/other"] }] } };
-  const check = { id: digest, disposition: "unfounded", path: "other", line: 1,
-    evidence: "First line validates the input", reason: "The cited trigger is rejected" };
+test("citation export keeps the declaration when its bytes match a changed postimage", () => {
+  const declaration = "citation.json";
+  const bytes = jsonBytes({ priorStatusSha256: digest, warnings: [] });
+  const request = { snapshot: { citationPrior: { declaration } }, attachments: { [declaration]: hash(bytes) } };
+  const names = [`context/${declaration}`, `target/${declaration}`];
+  const files = new Map(names.map((name) => [name, bytes]));
+  const common = names.slice(0, 1);
+  assert.deepEqual(deduplicateAttachments(request, files, common), []);
+  assert.deepEqual([...files.keys()], names);
+});
+
+test("citation closure binds the first assigned postimage, exact excerpt and relevant hunk", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "citation-hunks-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=Fixture",
+    "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  const save = async (value) => {
+    await writeFile(path.join(root, "other"), value);
+    git("add", "other");
+    git("commit", "-qm", "Fixture");
+    return git("rev-parse", "HEAD");
+  };
+  const origin = await save("reported line\nunchanged\nunrelated\n");
+  const pending = [{ warning: { id: digest, finding: { path: "other", line: 1 } }, origin }];
+  const check = { id: digest, disposition: "fixed", path: "other", line: 1,
+    evidence: "corrected line", reason: "The guard now rejects the invalid input" };
   const packet = (check) => ({ receipt: { citationChecks: [check] } });
-  assert.equal(checkCitationCoverage(warnings, original, prepared, [{}, {}]).length, 1);
-  assert.throws(() => checkCitationCoverage(warnings, original, prepared, [packet(check), {}]), /assigned postimage/);
-  assert.deepEqual(checkCitationCoverage(warnings, original, prepared, [{}, packet(check)]), []);
-  const fixed = packet({ ...check, disposition: "fixed" });
-  assert.throws(() => checkCitationCoverage(warnings, original, prepared, [{}, fixed]), /changed postimage/);
-  const changed = { ...prepared, files: new Map([["target/other", Buffer.from("corrected line\n")]]) };
-  assert.deepEqual(checkCitationCoverage(warnings, original, changed, [{}, fixed]), []);
+  const result = async (value, disposition = check, index = 0) => {
+    const target = await save(value);
+    const prepared = { manifest: { packets: [{ paths: ["target/other"] }, { paths: ["target/other"] }] },
+      files: new Map([["target/other", Buffer.from(value)]]) };
+    return checkCitationCoverage(pending, prepared, index === 0 ? [packet(disposition), {}] : [{}, packet(disposition)],
+      (before, finding, line) => citationFixHunk(root, before, target, finding, line));
+  };
+  assert.deepEqual(await result("reported line\nunchanged\ncorrected line\n", { ...check, line: 3 }), pending);
+  assert.deepEqual(await result("corrected line\nunchanged\nunrelated\n"), []);
+  assert.deepEqual(await result("corrected line\nunchanged\nchanged\n",
+    { ...check, disposition: "unfounded", evidence: "Acknowledged" }), pending);
+  assert.deepEqual(await result("corrected line\nunchanged\nchanged again\n", { ...check, disposition: "unfounded" }), []);
+  await assert.rejects(result("corrected line\nunchanged\nlast\n", check, 1), /assigned postimage/);
+});
+
+test("citation settlements carry the outstanding chain from execution through finish", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "citation-ledger-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policy = reviewAuthority(optIn({ budget: { schemaVersion: 2, mode: "unlimited", maxRounds: 3 } }), { phase: "execution" });
+  const run = (attempt, phase, target, prior = null) => {
+    const { upperUsdMicros, ...binding } = scope(attempt, phase, 1, target);
+    return { root, excluded: [], policy, scope: { ...binding, budget: policy.budget, citationPriorStatus: prior } };
+  };
+  const first = run("a", "execution", sha);
+  await claimReviewRun(first);
+  await settleReviewRun(first, { settled: true, statusSha256: digest, openCitations: true });
+  const bypass = run("bypass", "finish", sha);
+  bypass.retryGrant = grant("contained-review-retry", "distinct-retry", bypass.scope);
+  await assert.rejects(claimReviewRun(bypass), /unresolved citation/);
+  const second = run("b", "finish", "c".repeat(40), digest);
+  await claimReviewRun(second);
+  const newer = "d".repeat(64);
+  await settleReviewRun(second, { settled: true, statusSha256: newer, openCitations: true });
+  await assert.rejects(claimReviewRun(run("stale", "finish", "d".repeat(40), digest)), /unresolved citation/);
+  const third = run("c", "finish", "d".repeat(40), newer);
+  await claimReviewRun(third);
+  await settleReviewRun(third, { settled: true, statusSha256: "e".repeat(64), citationResolved: true });
+  await claimReviewRun(run("d", "finish", "e".repeat(40)));
+});
+
+test("large token settlements remain readable on idempotent settlement and later admission", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "large-settlement-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policy = reviewAuthority(optIn({ budget: { ...tokenBudget, maxRunTokens: 320, maxChangeTokens: 400 } }), { phase: "execution" });
+  const run = (attempt, target, invocations) => {
+    const { upperUsdMicros, ...binding } = scope(attempt, "execution", 1, target);
+    return { root, excluded: [], policy, scope: { ...binding, invocations, budget: policy.budget,
+      citationPriorStatus: null, upperTokens: 10 * invocations } };
+  };
+  const first = run("large", sha, 32);
+  await claimReviewRun(first);
+  const packet = { state: "present", format: "codex-json", sha256: digest, input: 5, output: 1, reasoning: 1 };
+  const result = { settled: true, statusSha256: digest, tokenTelemetry: Array(32).fill(packet) };
+  const settlement = await settleReviewRun(first, result);
+  assert.ok(jsonBytes(settlement).length > 4096);
+  assert.deepEqual(await settleReviewRun(first, result), settlement);
+  await claimReviewRun(run("next", "c".repeat(40), 2));
+});
+
+test("schema-4 role-bound hosts retain USD review admission", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "legacy-role-budget-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ledger = path.join(root, "ledger");
+  await mkdir(ledger, { mode: 0o700 });
+  const admission = { schemaVersion: 1, configurationSha256: digest, ledger, phase: "execution", phaseGrant: {
+    kind: "contained-review-phase", verified: true, reference: "phase", change: "legacy-role", phase: "execution",
+    policyRevision: sha, requestSha256: digest, authorityReference: "execution" } };
+  const file = path.join(root, "admission.json");
+  await writeFile(file, jsonBytes(admission), { mode: 0o600 });
+  const request = { mode: "candidate", policy: { parent: sha }, snapshot: { target: sha }, worker: {
+    identity: { change: "legacy-role", attempt: "one" }, authority: { executionReference: "execution" },
+  } };
+  const inputs = { file, policy: optIn({}), request, expect: { schemaVersion: 1, configurationSha256: digest,
+    requestSha256: digest, exportSha256: digest }, prepared: { manifest: { packets: [{}] } },
+    config: { schemaVersion: 4, maxBudgetUsd: 1 }, transport: "role-bound", excluded: [] };
+  assert.equal((await checkReviewSpend(inputs)).scope.upperUsdMicros, 2_000_000);
+  await assert.rejects(checkReviewSpend({ ...inputs, transport: "direct-cli" }), /accounting schema/);
 });
 
 test("verified policy defaults, phase ceilings and explicit override stay bounded", async () => {

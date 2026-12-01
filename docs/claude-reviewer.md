@@ -53,15 +53,23 @@ process settlement and findings. Level 1 reports receipt-only coverage.
 Zero-waiver acceptance at either level also requires a complete review and no
 unresolved findings or waivers.
 
-Only the verified integrated plan parent can select Level 1. An optional
-`proofLevel` on the exact external host configuration must agree with the
-parent. Unknown, repeated or conflicting selections stop admission. Retain
-`proofLevel` from preparation with the independent expectation for an explicitly
-selected level. This repository's receipt-only marker applies to future plans once they name the adopting integrated parent. Earlier plans keep their original reviewer and verifier. A Grok configuration with packet concurrency 2 or 3 requires its own exact host and runtime qualification and uses the same per-change spend ledger and process-settlement controls.
+For OpenSpec reviews, Level 1 requires selection by the verified integrated
+plan parent. A standalone versioned candidate uses Level 1 under a distinct
+single-run grant that binds the proof level, exact request, export, host,
+runtime, budget and ledger. An optional host `proofLevel` must agree with
+the selected route. Unknown, repeated or conflicting selections stop
+admission. This repository's receipt-only marker applies to future plans
+once they name the adopting integrated parent. Earlier plans keep their
+original reviewer and verifier. A Grok configuration with packet concurrency 2 or 3 requires its own exact host and runtime qualification and uses the same per-change spend ledger and process-settlement controls.
 
 ## Prepare and launch
 
-Use [external AI roles and backend setup](configurable-backends.md) to preview the client, model, optional effort, timeout and concurrency. The host pin binds the resulting bytes. Start with an independent schema 2 expectation holding `requestSha256`, `exportSha256` (initially null), `configurationSha256` and `model`. Retain `runtime` and `maxBudgetUsd` from offline preparation together with the manifest digest. Retain the expectation separately from the attempt.
+Use [external AI roles and backend setup](configurable-backends.md) to preview the client, model, optional effort, timeout and concurrency. The host pin binds the resulting bytes. Start with an independent schema 2 expectation holding `requestSha256`, `exportSha256` (initially null), `configurationSha256` and `model`. Retain the returned `exportSha256`, `runtime`, and any returned `proofLevel`
+or `fallbackRuntime` in the independent expectation. For frozen USD
+authority, also retain the returned `maxBudgetUsd`. For token or unlimited
+mode, retain the exact budget in the separate schema-2 admission. Token mode
+carries the three token caps, and unlimited mode carries its finite
+convergence limits. Keep the expectation separate from the attempt.
 
 For Codex Auto-review, run these commands with absolute paths and the standalone packaged script. The first two operations prepare and validate the export. The third sends only assigned packet inputs for paid inference after verifying the exact phase grant and claiming the complete reservation. The final command replays the sealed result offline. Add the returned `statusSha256` to the independently retained expectation before replay.
 

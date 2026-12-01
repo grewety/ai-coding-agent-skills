@@ -13,6 +13,12 @@ explicitly select `<!-- openspec-review-proof: receipt-only -->` or
 default. Require any host proof pin to agree. Bind an explicit selection to
 the expectation and sealed status. Refuse ambiguity or unsupported settings
 before a paid launch. Preserve the original verifier for frozen reviews.
+The standalone candidate route selects only receipt-only proof through its
+schema-2 single-run grant. The grant binds the proof level, exact request,
+export, runtime, host, budget and ledger. Offline result replay reconstructs
+the standalone proof selection from the sealed request, verifies it against
+the independent expectation and replays all receipt and integrity checks.
+Use offline `--check` with the admission to verify the pre-launch grant.
 
 For Codex Auto-review, prepare and check offline, then use the standalone Node
 launch under the exact scoped paid authority. Host permission checks still apply.
@@ -43,7 +49,7 @@ files. Approach mode binds the raw planning inventory, charter, author and
 reviewer identities, and retained ledger. Keep expectations external to the run.
 Add the returned `statusSha256` to the independent expectation before `--verify`.
 
-Candidate preparation reports `deduplicatedAttachments` in the manifest when an attachment's bytes already appear in its reviewed file inventory. Gate and targeted-fix evidence remain separately named. The request and manifest remain independently pinned, and replay rebuilds the inventory before accepting it.
+Candidate preparation reports `deduplicatedAttachments` in the manifest when an attachment's bytes already appear in its reviewed file inventory. Gate, targeted-fix and citation evidence remain separately named. The request and manifest remain independently pinned, and replay rebuilds the inventory before accepting it.
 
 Use a schema 4 host with `reviewer` settings (client, model, optional
 reasoning effort, timeout and concurrency) for a versioned budget.
@@ -91,12 +97,15 @@ packets continue, while unresolved citations block zero-waiver acceptance.
 Bind a full follow-up with `snapshot.citationPrior`, including
 `declaration`, `directory`, `request`, `requestSha256`, `export`,
 `exportSha256` and `statusSha256`. The attached declaration contains
-`priorStatusSha256` and the exact prior `warnings` from the sealed receipts.
-The follow-up reviewer supplies a `citationChecks` entry for each warning
-whose postimage is assigned, with `id`, `disposition`, `path`, `line`,
-`evidence` and `reason`. A fixed disposition also requires a changed
-postimage. Acknowledgement or a clean sibling without the check leaves the
-warning open.
+`priorStatusSha256` and the exact `citationWarnings` from offline replay.
+Replay verifies the chain of up to 64 predecessors. The latest status carries
+prior warnings still open and warnings reported in its own packets, including
+across execution and finish. Only the first packet holding a warning's
+target postimage can disposition it. Each `citationChecks` entry includes
+`id`, `disposition`, `path`, `line`, `evidence` and `reason`. Cite the
+exact source line with outer whitespace trimmed. A fix must also match the
+original finding and the cited line in the same Git hunk, or cite a surviving
+line beside the deletion. An unsupported disposition leaves the warning open.
 
 Use native Git and Python. Linux settlement requires procfs and pidfds. Windows
 requires native executables, NTFS, PowerShell and a usable no-breakaway Job Object.

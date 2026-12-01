@@ -8,7 +8,7 @@ import { checkConcurrencyQualification, ledgerIdentity, reviewSpendScope } from 
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { committedPostimages } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 
@@ -82,42 +82,113 @@ async function run(f, ...args) {
   return reviewFixtureCommand(f.env, args);
 }
 
+async function standaloneFixture(t, behavior = "ok", count = 1) {
+  const f = await directFixture(t, behavior, { client: "codex", proofLevel: "receipt-only", count });
+  const { request, expect } = f;
+  delete request.policy;
+  request.standalone = true;
+  request.worker.identity.inputs = {};
+  request.worker.identity.planDigest = request.snapshot.planDigest = hash(jsonBytes({ base: request.snapshot.base }));
+  const host = JSON.parse(await readFile(f.file("host.json")));
+  delete host.maxBudgetUsd;
+  host.schemaVersion = 4;
+  expect.configurationSha256 = hash(jsonBytes(host));
+  await writeFile(f.file("host.json"), jsonBytes(host));
+  return { ...f, config: directReviewHost(host), ledger: f.file("ledger") };
+}
+
+async function prepareStandalone(f, request, ordinal = 1) {
+  const requestFile = ordinal === 1 ? f.file("request.json") : f.file(`request-${ordinal}.json`);
+  const expectFile = ordinal === 1 ? f.file("expect.json") : f.file(`expect-${ordinal}.json`);
+  const exportDir = ordinal === 1 ? f.file("export") : f.file(`export-${ordinal}`);
+  const expect = { ...f.expect, requestSha256: hash(jsonBytes(request)), exportSha256: null };
+  const flags = ["--request", requestFile, "--expect", expectFile, "--export", exportDir];
+  await writeFile(requestFile, jsonBytes(request), { mode: 0o600 });
+  await writeFile(expectFile, jsonBytes(expect), { mode: 0o600 });
+  const prep = await run(f, "--prepare", ...flags, ...f.hostFlags);
+  assert.ok(prep.exportSha256, JSON.stringify(prep));
+  Object.assign(expect, prep);
+  await writeFile(expectFile, jsonBytes(expect));
+  return { expect, requestFile, expectFile, exportDir, flags, output: request.worker.evidenceRoots[0] };
+}
+
+async function authorizeStandalone(f, request, prepared, budget, retry = false) {
+  const { expect } = prepared;
+  const admission = { schemaVersion: 2, configurationSha256: expect.configurationSha256, ledger: f.ledger, phase: "execution", budget };
+  const scope = reviewSpendScope(request, expect, await buildExport(request), f.config, admission,
+    budget, await ledgerIdentity(f.ledger, []));
+  admission.explicitGrant = { kind: "contained-review-single-run", reference: "single-" + request.session, verified: true, runs: 1, ...scope };
+  if (retry) admission.retryGrant = { ...admission.explicitGrant, kind: "contained-review-retry", reference: "retry-" + request.session };
+  await writeFile(f.file("admission.json"), jsonBytes(admission));
+}
+
+async function launchStandalone(f, prepared) {
+  return run(f, "--mode", "candidate", ...prepared.flags, ...f.hostFlags, ...f.admissionFlags, "--output", prepared.output);
+}
+
+async function replayStandalone(f, prepared, statusSha256) {
+  await writeFile(prepared.expectFile, jsonBytes({ ...prepared.expect, statusSha256 }));
+  return run(f, "--verify", ...prepared.flags, "--output", prepared.output);
+}
+
 test("standalone synthetic review prepares, claims and replays both versioned modes", async (t) => {
   for (const mode of ["tokens", "unlimited"]) {
-    const f = await directFixture(t, "ok", { client: "codex", proofLevel: "receipt-only" });
-    const { request, expect } = f;
-    delete request.policy;
-    request.standalone = true;
-    request.worker.identity.inputs = {};
-    request.worker.identity.planDigest = request.snapshot.planDigest = hash(jsonBytes({ base: request.snapshot.base }));
-    const host = JSON.parse(await readFile(f.file("host.json")));
-    delete host.maxBudgetUsd;
-    host.schemaVersion = 4;
-    expect.requestSha256 = hash(jsonBytes(request));
-    expect.configurationSha256 = hash(jsonBytes(host));
-    await writeFile(f.file("request.json"), jsonBytes(request));
-    await writeFile(f.file("expect.json"), jsonBytes(expect));
-    await writeFile(f.file("host.json"), jsonBytes(host));
-    const prep = await run(f, "--prepare", ...f.flags, ...f.hostFlags);
-    assert.ok(prep.exportSha256, JSON.stringify(prep));
-    Object.assign(expect, prep);
-    assert.equal(Object.hasOwn(expect, "maxBudgetUsd"), false);
-    await writeFile(f.file("expect.json"), jsonBytes(expect));
-    const ledger = f.file("ledger");
+    const f = await standaloneFixture(t);
+    const prepared = await prepareStandalone(f, f.request);
+    assert.equal(Object.hasOwn(prepared.expect, "maxBudgetUsd"), false);
+    if (mode === "tokens") {
+      const tiny = reviewBudget({ schemaVersion: 2, mode, maxInvocationTokens: 1, maxRunTokens: 1, maxChangeTokens: 1 });
+      await authorizeStandalone(f, f.request, prepared, tiny);
+      const refused = await launchStandalone(f, prepared);
+      assert.match(refused.error, /invocation token cap/);
+      assert.deepEqual(await readdir(f.ledger), []);
+      await assert.rejects(readFile(path.join(prepared.output, "launch.json")), /ENOENT/);
+    }
     const budget = reviewBudget({ schemaVersion: 2, mode, ...(mode === "tokens" ?
-      { maxInvocationTokens: 10, maxRunTokens: 10, maxChangeTokens: 20 } : {}) });
-    const admission = { schemaVersion: 2, configurationSha256: expect.configurationSha256, ledger, phase: "execution", budget };
-    const binding = reviewSpendScope(request, expect, await buildExport(request), directReviewHost(host), admission,
-      budget, await ledgerIdentity(ledger, []));
-    admission.explicitGrant = { kind: "contained-review-single-run", reference: "standalone-fixture", verified: true, runs: 1, ...binding };
-    await writeFile(f.file("admission.json"), jsonBytes(admission));
-    const result = await run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+      { maxInvocationTokens: 100_000, maxRunTokens: 100_000, maxChangeTokens: 200_000 } : {}) });
+    await authorizeStandalone(f, f.request, prepared, budget);
+    const result = await launchStandalone(f, prepared);
     assert.equal(result.phase, "complete", JSON.stringify(result));
     if (mode === "tokens") assert.deepEqual(result.tokenTelemetry, [{ state: "absent" }]);
-    expect.statusSha256 = result.statusSha256;
-    await writeFile(f.file("expect.json"), jsonBytes(expect));
-    const replay = await run(f, "--verify", ...f.flags, ...f.evidenceFlags);
+    const replay = await replayStandalone(f, prepared, result.statusSha256);
     assert.equal(replay.result?.verdict, "no_findings", JSON.stringify(replay));
+  }
+});
+
+test("sequential CLI continues after a warning and independently replays three citation rounds", async (t) => {
+  const f = await standaloneFixture(t, "citation-chain", 2);
+  const budget = reviewBudget({ schemaVersion: 2, mode: "unlimited", maxRounds: 3 });
+  let prior;
+  for (const ordinal of [1, 2, 3]) {
+    const request = structuredClone(f.request);
+    if (prior) {
+      request.session = randomUUID();
+      request.worker.identity.attempt = `review-${ordinal}`;
+      request.worker.evidenceRoots = [f.file(`output-${ordinal}`)];
+      const declaration = `citation-${ordinal}.json`;
+      const { prepared, statusSha256, citationWarnings } = prior;
+      const bytes = jsonBytes({ priorStatusSha256: statusSha256, warnings: citationWarnings });
+      await writeFile(path.join(f.workspace, declaration), bytes);
+      request.attachments[declaration] = hash(bytes);
+      request.snapshot.citationPrior = { declaration, directory: prepared.output, request: prepared.requestFile,
+        requestSha256: prepared.expect.requestSha256, export: prepared.exportDir,
+        exportSha256: prepared.expect.exportSha256, statusSha256 };
+    }
+    const prepared = await prepareStandalone(f, request, ordinal);
+    await authorizeStandalone(f, request, prepared, budget, Boolean(prior));
+    const launch = await launchStandalone(f, prepared);
+    assert.equal(launch.phase, "complete", JSON.stringify(launch));
+    const events = JSON.parse(await readFile(path.join(prepared.output, "launch.json")));
+    assert.equal(events.launches.length, 2);
+    const receipt = JSON.parse(await readFile(path.join(prepared.output, "receipt.json")));
+    assert.deepEqual(receipt.packets.map(({ packet }) => packet), [1, 2]);
+    const replay = await replayStandalone(f, prepared, launch.statusSha256);
+    assert.equal(replay.result?.status, ordinal < 3 ? "blocked" : "completed", JSON.stringify(replay));
+    if (ordinal < 3) {
+      assert.deepEqual(replay.citationWarnings.map(({ finding }) => finding.impact),
+        [ordinal === 1 ? "First cross-packet warning" : "Second cross-packet warning"]);
+    } else assert.equal(replay.citationWarnings, undefined);
+    prior = { prepared, statusSha256: launch.statusSha256, citationWarnings: replay.citationWarnings };
   }
 });
 

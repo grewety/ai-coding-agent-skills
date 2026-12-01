@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fsyncSync, linkSync, lstatSync, openSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readBounded, scopedPath, separate, sha256, stableJson } from "./evidence-retention.mjs";
-import { ancestor, goalContractContentDigest, goalSnapshot, policyContext } from "./change-guard.mjs";
+import { ancestor, goalContractContentDigest, goalSnapshot, integratedPolicyContext, policyContext } from "./change-guard.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
-import { reviewBudget } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewBudget, usdMicros } from "./low-touch-policy.mjs";
 
 export const need = (condition, message) => { if (!condition) throw new Error(message); };
 export const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -92,9 +92,13 @@ export function sealBrief({ records, repo, workspace, change, policyRevision, pr
     brief && Object.keys(brief).sort().join(",") === ["invariants", "maxMinutes", amount, "nonGoals", "scope"].sort().join(",") &&
     list(brief.scope, safePlanningPath) && brief.scope.every((file) => !file.startsWith("openspec/changes/") && !["openspec", "openspec/changes"].includes(file)) &&
     list(brief.invariants, text) && list(brief.nonGoals, text) && Number.isFinite(brief.maxMinutes) && brief.maxMinutes > 0 &&
-    (versioned ? reviewBudget(brief.reviewBudget) :
-      Number.isFinite(brief.maxTotalUsd) && brief.maxTotalUsd > 0 && /^\d+(?:\.\d{1,6})?$/.test(String(brief.maxTotalUsd))),
+    (versioned || Number.isFinite(brief.maxTotalUsd) && brief.maxTotalUsd > 0 && /^\d+(?:\.\d{1,6})?$/.test(String(brief.maxTotalUsd))),
   "Invalid brief or proposal authority");
+  const { lowTouch } = integratedPolicyContext(repo, policyRevision, policyRevision);
+  need(versioned === Boolean(lowTouch?.budget), "Brief accounting differs from integrated review policy");
+  if (versioned) reviewAuthority(lowTouch, { phase: "execution", budget: reviewBudget(brief.reviewBudget) });
+  else if (lowTouch) need(usdMicros(brief.maxTotalUsd) <= usdMicros(lowTouch.maxTotalUsd),
+    "Brief USD budget exceeds the integrated ceiling");
   const record = { schemaVersion: 1, kind: "proposal-brief", change, policyRevision, workspace,
     proposalReference: proposal.reference, goal: proposal.goal.trim(), ...brief };
   const content = bytes(record);
@@ -114,7 +118,8 @@ export function claimPrRemediation({ records, identity, grant, finding, spend, r
   finishCheckpoint, finishRemote }) {
   const dir = privateRecords(records, [identity.repo, identity.workspace]);
   need(decision?.action === "reserve-remediation" && decision.grantReference === grant.reference &&
-    decision.head === identity.candidate && decision.upperUsdMicros === spend.upperUsdMicros && digest(hostConfigurationSha256),
+    decision.head === identity.candidate && decision.upperUsdMicros === spend.upperUsdMicros &&
+    decision.upperTokens === spend.upperTokens && digest(hostConfigurationSha256),
   "Missing exact remediation admission");
   const record = { schemaVersion: 1, kind: "pr-remediation-reservation", identity, grantReference: grant.reference,
     records: dir, finding, spend, remoteSha256, decision, hostConfigurationSha256, finishCheckpoint, finishRemote,
@@ -252,7 +257,14 @@ function executionTerms(value, identity, held) {
   const qualified = (role) => observed(role) && text(role.route) && /^[a-f0-9]{64}$/.test(role.bindingSha256);
   need(qualified(roles?.implementer) && qualified(roles?.reviewer) && roles.reviewer.readOnly === true &&
     roles.implementer.bindingSha256 !== roles.reviewer.bindingSha256, "Missing qualified independent role pair");
-  return { budgets, stop, commits: commits && !held.noCommits, eligibleGroups, budget, roles };
+  let accounting;
+  if (Object.hasOwn(value, "reviewBudget")) {
+    const policy = policyContext({ repo: identity.repo, change: identity.change, plan: identity.plan, target: identity.policyRevision });
+    need(policy.parent === identity.policyRevision && policy.lowTouch?.budget &&
+      !Object.hasOwn(value, "maxTotalUsd"), "Local review budget differs from integrated policy");
+    accounting = { reviewBudget: reviewAuthority(policy.lowTouch, { phase: "execution", budget: reviewBudget(value.reviewBudget) }).budget };
+  }
+  return { budgets, stop, commits: commits && !held.noCommits, eligibleGroups, budget, roles, ...accounting };
 }
 
 function fresh(card, time, live = false) {

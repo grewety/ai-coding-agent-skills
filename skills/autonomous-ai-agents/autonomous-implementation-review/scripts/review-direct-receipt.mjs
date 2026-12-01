@@ -2,6 +2,7 @@ import path from "node:path";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
 import { directAdapter, invocation } from "./review-direct-adapters.mjs";
 import { digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, scanExport, relative, text, utf8, uuid } from "./review-inputs.mjs";
+import { citationPacket } from "./review-direct-worktree.mjs";
 import { auditClaudeStream } from "./review-preflight.mjs";
 
 // Only errors emitted by the receipt frame parser qualify for a framing retry.
@@ -26,8 +27,28 @@ export function directPacketPrompt(request, context, prepared, index, session, s
   const adapter = directAdapter(settings, session, maxBudgetUsd, proofLevel);
   return reviewPrompt(request, context, prepared.manifest.packets[index], index, prepared.manifest.packets.length,
     "direct-cli:" + request.session, { binding: packetIdentity(prepared, index, session), assigned: "",
+      citationPaths: request.snapshot?.citationPrior && prepared.manifest.packets[index].paths
+        .filter((name) => name.startsWith("target/") && citationPacket(prepared.manifest.packets, name) === index)
+        .map((name) => name.slice("target/".length)),
       inline: ["inline", "file", "agy"].includes(adapter.transport) ||
         settings.client === "claude" && proofLevel === "receipt-only" });
+}
+
+export function checkPacketInputs(request, prepared, config, budget) {
+  const context = receiptContext(request, prepared);
+  for (const [index] of prepared.manifest.packets.entries()) {
+    const { session } = request;
+    const prompt = directPacketPrompt(request, context, prepared, index, session, config.reviewer, config.maxBudgetUsd, config.proofLevel);
+    const command = invocation({ config, session, prompt, files: packetBytes(prepared, index),
+      cwd: "packet", promptFile: "packet-prompt.txt" });
+    if (budget?.mode === "tokens") {
+      // A deliberately generous bytes-per-token bound screens out impossible
+      // text budgets. Native usage still governs settlement of the full hold.
+      const content = command.attachment ?? (["codex", "claude"].includes(config.client) ? command.input : prompt);
+      need(Math.ceil(Buffer.byteLength(content) / 256) < budget.maxInvocationTokens,
+        "Packet input leaves no room for a receipt under the invocation token cap");
+    }
+  }
 }
 
 function jsonl(bytes) {
@@ -372,7 +393,7 @@ export function receiptContext(request, prepared) {
   return compact;
 }
 
-export function reviewPrompt(request, context, packet, index, count, reference, { tool = "Read", argument = "file_path", assigned = "/review/", binding, inline = false } = {}) {
+export function reviewPrompt(request, context, packet, index, count, reference, { tool = "Read", argument = "file_path", assigned = "/review/", binding, inline = false, citationPaths = [] } = {}) {
   const candidate = request.mode === "candidate";
   const packetNumber = index + 1;
   const fix = request.snapshot?.prFix;
@@ -418,8 +439,10 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
       'Include prFix with the exact declarationSha256 and determination set to "verified" only when those conditions are established. Otherwise use determination "insufficient" and include the reason in coverageLimitations.',
     ] : []),
     ...(citation ? [
-      `Read context/${citation.declaration}. Independently disposition each prior warning whose target path is assigned to this packet.`,
-      "In citationChecks give the warning id, disposition (fixed or unfounded), and evidence and reason that cite the assigned postimage. Report any unresolved warning by leaving its check absent. Acknowledgement is insufficient.",
+      `Read context/${citation.declaration}. Independently disposition prior warnings only for these paths: ${JSON.stringify(citationPaths)}.`,
+      "Each citationChecks entry requires id, disposition (fixed or unfounded), a repository-relative path, a one-based integer line in the assigned postimage, evidence copied verbatim from that source line (trim outer whitespace), and a reason explaining the disposition. For a fix, cite the matching replacement hunk or a surviving line next to the deletion. Leave unsupported checks absent.",
+      `Example entry: ${JSON.stringify({ id: "a".repeat(64), disposition: "unfounded", path: citationPaths[0] ?? "src/example.js",
+        line: 12, evidence: "if (!valid) return;", reason: "The guard rejects the reported invalid input." })}`,
     ] : []),
     ...(localFix ? [
       `Read context/${localFix.declaration}, the ordered fix patch, and every assigned postimage. Verify each parent finding was fixed without unrelated changes or uncovered impacts.`,

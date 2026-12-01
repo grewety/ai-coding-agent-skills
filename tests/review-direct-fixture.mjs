@@ -315,6 +315,27 @@ if (behavior === "local-findings" && !fs.existsSync(${JSON.stringify(file("fix-r
   rows[3] = JSON.stringify(data);
   frame = rows.join("\\n");
 }
+if (behavior === "citation-chain") {
+  const rows = frame.split("\\n");
+  const data = JSON.parse(rows[3]);
+  const assigned = JSON.parse(prompt.split("Assigned files encoded as JSON data:\\n").at(-1));
+  const declaration = assigned.find(({ name }) => name.startsWith("context/citation-"));
+  const warning = declaration && JSON.parse(declaration.text).warnings[0];
+  const targetFile = "file-2.txt";
+  if (data.packet === 1 && warning?.finding.impact !== "Second cross-packet warning") {
+    rows[1] = "Verdict: Findings";
+    data.findings = [{ severity: "low", path: targetFile, line: 1,
+      impact: warning ? "Second cross-packet warning" : "First cross-packet warning",
+      trigger: "Fixture input", remedy: "Inspect the assigned postimage" }];
+  }
+  if (data.packet === 2 && warning) {
+    const target = assigned.find(({ name }) => name === "target/" + targetFile);
+    data.citationChecks = [{ id: warning.id, disposition: "unfounded", path: targetFile, line: 1,
+      evidence: target.text.trim(), reason: "The cited fixture line contradicts the reported trigger." }];
+  }
+  rows[3] = JSON.stringify(data);
+  frame = rows.join("\\n");
+}
 if (["retry-framing", "retry-binding"].includes(behavior) && prompt.includes("Packet: 2 of") &&
     !fs.existsSync(${JSON.stringify(file("retry-ready"))})) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
@@ -429,6 +450,22 @@ if behavior == 'local-findings' and not os.path.exists(os.path.join(c['root'], '
     rows = frame.split('\\n'); data = json.loads(rows[3]); rows[1] = 'Verdict: Findings'
     data['findings'] = [dict(severity='low', path=c['changedFile'], line=1, impact='Fixture issue', trigger='Fixture input', remedy='Correct the fixture')]
     rows[3] = json.dumps(data, ensure_ascii=False, separators=(',', ':')); frame = '\\n'.join(rows)
+if behavior == "citation-chain":
+    rows = frame.split("\\n"); data = json.loads(rows[3])
+    assigned = json.loads(prompt.split("Assigned files encoded as JSON data:\\n")[-1])
+    declaration = next((f for f in assigned if f["name"].startswith("context/citation-")), None)
+    warning = json.loads(declaration["text"])["warnings"][0] if declaration else None
+    target_file = "file-2.txt"
+    if data["packet"] == 1 and (not warning or warning["finding"]["impact"] != "Second cross-packet warning"):
+        rows[1] = "Verdict: Findings"
+        data["findings"] = [dict(severity="low", path=target_file, line=1,
+            impact="Second cross-packet warning" if warning else "First cross-packet warning",
+            trigger="Fixture input", remedy="Inspect the assigned postimage")]
+    if data["packet"] == 2 and warning:
+        target = next(f for f in assigned if f["name"] == "target/" + target_file)
+        data["citationChecks"] = [dict(id=warning["id"], disposition="unfounded", path=target_file, line=1,
+            evidence=target["text"].strip(), reason="The cited fixture line contradicts the reported trigger.")]
+    rows[3] = json.dumps(data, ensure_ascii=False, separators=(",", ":")); frame = "\\n".join(rows)
 if behavior in ('retry-framing', 'retry-binding') and 'Packet: 2 of' in prompt and not os.path.exists(os.path.join(c['root'], 'retry-ready')):
     time.sleep(.5)
     frame = frame + '\\nExtra prose' if behavior == 'retry-framing' else frame.replace(c['target'], 'f' * 40, 1)

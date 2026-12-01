@@ -29,7 +29,7 @@ export const maxPackets = 32;
 export function deduplicateAttachments(request, files, common) {
   const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
     request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
-    request.snapshot.harness]);
+    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
   const removed = [];
   for (const name of Object.keys(request.attachments).sort()) {
     const context = `context/${name}`;

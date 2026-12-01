@@ -220,10 +220,11 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
       const file = path.join(root, name); let stat;
       try { stat = lstatSync(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
       need(stat.isFile(), `Non-regular script: ${name}`); count++;
-      if (stat.size > 55000) oversized.push({ path: name, bytes: stat.size });
+      const cap = packages.some((pkg) => name.startsWith(pkg + "/scripts/")) ? 55000 : 65536;
+      if (stat.size > cap) oversized.push({ path: name, bytes: stat.size, cap });
     }
     need(count > 0 && oversized.length === 0, `Script byte limit exceeded or no scripts: ${JSON.stringify(oversized)}`);
-    return { count, capBytes: 55000, oversized };
+    return { count, capBytes: 65536, coreCapBytes: 55000, oversized };
   });
   add('reviewEstimate', () => {
     const manifest = pinned(options?.manifest); const host = pinned(options?.host);

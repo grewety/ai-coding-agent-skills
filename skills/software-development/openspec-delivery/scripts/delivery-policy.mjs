@@ -81,7 +81,7 @@ export function prRemediationAdmission({ policy, identity, grant, finding, spend
     return deny("REMEDIATION_SCOPE_UNVERIFIED");
   return { action: "reserve-remediation", reason: null, remoteWrites: false,
     head: identity.candidate, pullRequest: pr.url, grantReference: grant.reference,
-    upperUsdMicros: spend.upperUsdMicros, files: [...files].sort(), regressionPaths: [...tests].sort() };
+    ...(unlimited ? {} : { ["upper" + unit]: upper }), files: [...files].sort(), regressionPaths: [...tests].sort() };
 }
 
 function checkGrant({ change, inputs, paths, grant, customPlanning }) {

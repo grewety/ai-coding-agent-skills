@@ -165,8 +165,8 @@ export function reviewAuthority(policy, { mode, phase, caps = {}, budget }) {
   if (policy?.budget || !policy && budget !== undefined) {
     need(keys(caps, ["maxReviews", "maxAutoRecoveries"]), "Invalid versioned review count caps");
     const effective = boundedBudget(policy?.budget, budget);
-    const maxReviews = caps.maxReviews ?? policy?.maxReviews ?? reviewDefaults.maxReviews;
-    const maxAutoRecoveries = caps.maxAutoRecoveries ?? policy?.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries;
+    const { maxReviews = policy?.maxReviews ?? reviewDefaults.maxReviews,
+      maxAutoRecoveries = policy?.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries } = caps;
     need(count(maxReviews) && maxReviews <= (policy?.maxReviews ?? reviewDefaults.maxReviews) &&
       count(maxAutoRecoveries) && maxAutoRecoveries <= (policy?.maxAutoRecoveries ?? reviewDefaults.maxAutoRecoveries),
     "Versioned review count caps exceed the integrated ceilings");
