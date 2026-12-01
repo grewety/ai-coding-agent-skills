@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { readFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, realpath, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
@@ -53,7 +54,7 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
 });
 
 test("review cost includes all packets and probe, and a durable per-change claim rejects replay and excess", async (t) => {
-  const root = await mkdtemp("/tmp/ls-");
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "ls-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const policy = reviewAuthority(optIn({ maxReviews: 2, maxTotalUsd: 5 }), { phase: "execution" });
   const one = scope("first", "planning", 3_000_000);
@@ -114,7 +115,7 @@ test("native cost telemetry is extracted independently of receipt validity", () 
 });
 
 test("settlement releases only verified cost and is immutable and idempotent", async (t) => {
-  const root = await mkdtemp("/tmp/review-settlement-");
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-settlement-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const policy = reviewAuthority(optIn({ maxReviews: 5, maxTotalUsd: 3 }), { phase: "execution" });
   const first = { root, excluded: [], policy, scope: scope("settled", "execution", 2_000_000) };
@@ -136,7 +137,7 @@ test("settlement releases only verified cost and is immutable and idempotent", a
 });
 
 test("halted reviews charge launched packets and retain uncertain settlement markers", async (t) => {
-  const root = await mkdtemp("/tmp/review-halted-");
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-halted-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const policy = reviewAuthority(optIn({ maxReviews: 5, maxTotalUsd: 10 }), { phase: "execution" });
   const spend = { root, excluded: [], policy, scope: { ...scope("halted", "execution", 4_000_000), invocations: 4 } };
@@ -164,7 +165,7 @@ test("halted reviews charge launched packets and retain uncertain settlement mar
 });
 
 test("automatic recoveries use a separate bounded count and retain spend limits", async (t) => {
-  const root = await mkdtemp("/tmp/review-recovery-");
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-recovery-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const policy = reviewAuthority(optIn({ maxReviews: 1, maxAutoRecoveries: 1, maxTotalUsd: 3 }), { phase: "execution" });
   const first = { root, excluded: [], policy, scope: scope("primary", "execution", 1_000_000) };
@@ -182,7 +183,7 @@ test("automatic recoveries use a separate bounded count and retain spend limits"
 });
 
 test("approach baseline reset requires a cleared correction and unchanged target", async (t) => {
-  const root = await mkdtemp("/tmp/review-reset-");
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-reset-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const policy = reviewAuthority(optIn({ maxReviews: 1 }), { phase: "planning" });
   const primary = { root, excluded: [], policy, scope: { ...scope("initial", "planning"), purpose: "approach" } };
@@ -196,7 +197,7 @@ test("approach baseline reset requires a cleared correction and unchanged target
 
 async function extensionFixture(t) {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2030-01-01T00:01:00.000Z") });
-  const root = await mkdtemp("/tmp/review-extension-");
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-extension-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const ledger = await mkdtemp(path.join(root, "ledger-"));
   const plan = { change: scope("initial").change, plan: sha, planDigest: digest, policyRevision: sha,

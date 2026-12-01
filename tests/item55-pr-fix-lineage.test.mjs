@@ -103,7 +103,7 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
     return { file, sha256: sha256(bytes) };
   };
   const hostConfiguration = await save("host", { schemaVersion: 1, localHarness: null });
-  const approvedGates = goalFirst ? [gateArgv] : [gateArgv, process.platform === "win32" ? [process.execPath, "--version"] : ["/bin/true"]];
+  const approvedGates = goalFirst ? [gateArgv] : [gateArgv, [process.execPath, "--version"]];
   const unrelated = [process.platform === "win32" ? [process.execPath, "-e", "process.exit(0)"] : ["/bin/echo", "ok"]];
   const guidance = twoGroupGuidance(f.planDigest);
   const taskGuidance = goalFirst ? undefined : { ...guidance, groups: [{ ...guidance.groups[0], gates: approvedGates }] };
@@ -292,8 +292,13 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
   const now = Date.now();
   const deadline = new Date(now + 50000).toISOString();
   const grantReference = "fixture-finish";
-  const bound = (fields) => ({ verified: true, reference: "synthetic", observedAt, identity, grantReference, ...fields });
+  const bound = (fields) => ({ verified: true, reference: "synthetic", observedAt: new Date(now).toISOString(), identity, grantReference, ...fields });
   const startedAt = new Date(now - 40000).toISOString();
+  const runFinish = async (input) => {
+    const clock = t.mock.method(Date, "now", () => now);
+    try { return await f.run("finish", input); }
+    finally { clock.mock.restore(); }
+  };
   const grant = await save("finish-grant", bound({ schemaVersion: 1, kind: "protected-finish", reference: grantReference,
     startedAt, deadline, keepWorktree: false, uiDeclaration: null, integratedGates: approvedGates }));
   const anchorValue = bound({ kind: "finish-readiness-readback", ready: true, keepWorktree: false,
@@ -307,7 +312,7 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
   const finishRemote = await save("finish-remote", bound({ implementation: bound({
     state: "OPEN", url: pullRequest, head: reviewedAncestor, complete: true, target: "main",
   }) }));
-  const finish = (await f.run("finish", { repo: f.repo, change, head, finishCheckpoint, finishRemote })).value;
+  const finish = (await runFinish({ repo: f.repo, change, head, finishCheckpoint, finishRemote })).value;
   assert.equal(finish.reason, "PR_HEAD_CHANGED", JSON.stringify(finish));
   assert.deepEqual(finish.prFixLineage, proof);
   const archive = "openspec/changes/archive/2026-11-26-" + change;
@@ -394,11 +399,11 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
     const checkpointArgs = referenceArgs("finish-checkpoint", finishCheckpoint);
     const readbackArgs = referenceArgs("finish-readback", postMergeRemote);
     evidenceArgs = [...checkpointArgs, ...readbackArgs];
-    const closeout = (await f.run("finish", { repo: f.repo, change, head, finishCheckpoint, finishRemote: postMergeRemote })).value;
+    const closeout = (await runFinish({ repo: f.repo, change, head, finishCheckpoint, finishRemote: postMergeRemote })).value;
     assert.equal(closeout.action, "verify-closure", JSON.stringify(closeout));
     const unpinnedAnchor = await save("unpinned-anchor", { ...anchorValue, gateAuthority: undefined });
     const unpinnedCheckpoint = await save("unpinned-checkpoint", { ...checkpointValue, anchor: unpinnedAnchor });
-    const unpinned = (await f.run("finish", { repo: f.repo, change, head,
+    const unpinned = (await runFinish({ repo: f.repo, change, head,
       finishCheckpoint: unpinnedCheckpoint, finishRemote: postMergeRemote })).value;
     assert.equal(unpinned.reason, "FINISH_OBSERVATIONS_UNVERIFIED", JSON.stringify(unpinned));
     assert.equal(unpinned.detail, "Missing approved Task-Guided PR-fix gate authority");

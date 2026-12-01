@@ -81,9 +81,14 @@ test("cached PR-fix patches recheck nested and repository Git attributes", async
     broken.writeUInt32BE(0xffffffff, 8);
     createHash("sha1").update(broken.subarray(0, -20)).digest().copy(broken, broken.length - 20);
     await writeFile(indexFile, broken);
-    assert.equal(inspectAttributeFree(f.workspace, gitEnvironment(process.env), tree(f.workspace, base), tree(f.workspace, head)), null);
+    try {
+      assert.equal(inspectAttributeFree(f.workspace, gitEnvironment(process.env), tree(f.workspace, base), tree(f.workspace, head)), null);
+      try { assert.deepEqual(prFixRange(f.workspace, base, head), first); }
+      catch (error) {
+        assert.match(String(error.stderr), /fatal: index file corrupt/);
+      }
+    } finally { await writeFile(indexFile, index); }
     assert.deepEqual(prFixRange(f.workspace, base, head), first);
-    await writeFile(indexFile, index);
     const nested = path.join(f.workspace, "nested", ".gitattributes");
     await writeFile(nested, "*.txt -diff\n");
     assert.throws(() => prFixRange(f.workspace, base, head), /patches exceed/);

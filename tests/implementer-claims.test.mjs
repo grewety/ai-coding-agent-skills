@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -11,7 +11,7 @@ const claimsModule = new URL("../skills/autonomous-ai-agents/autonomous-implemen
 const change = "fixture-01m84dt53xh6x16nwwqebacz8m";
 
 async function root(t) {
-  const directory = await mkdtemp(path.join(tmpdir(), "claims-"));
+  const directory = await mkdtemp(path.join(await realpath(tmpdir()), "claims-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }

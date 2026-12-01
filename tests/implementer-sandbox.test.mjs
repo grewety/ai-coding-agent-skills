@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import { checkoutStatus } from "../skills/autonomous-ai-agents/autonomous-implem
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
 async function fixture(t, { linked = false } = {}) {
-  const root = await mkdtemp(path.join(tmpdir(), "sandbox-"));
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "sandbox-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const p = (...names) => path.join(root, ...names);
   const checkout = p("operator-home", "src", "checkout");
@@ -195,7 +195,8 @@ test("the isolated profile rejects other skills directory layouts", async (t) =>
   }
 });
 
-test("the read-only then workspace-write smoke probes keep the checkout clean and refuse an uncontained route", async (t) => {
+test("the read-only then workspace-write smoke probes keep the checkout clean and refuse an uncontained route",
+  { skip: process.platform !== "linux" && "bounded-worker requires Linux" }, async (t) => {
   for (const bypass of [false, true]) {
     const f = await fixture(t);
     const modes = [];

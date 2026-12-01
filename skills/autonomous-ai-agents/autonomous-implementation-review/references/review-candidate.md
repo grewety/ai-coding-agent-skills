@@ -64,8 +64,10 @@ After leader exit, Windows verifies membership and exit using a complete bounded
 Job PID list and process handles, with up to 250 ms for descendants to exit
 within the original deadline. Pipe EOF is checked separately.
 On macOS, the unprivileged launcher must prove that `fork` and `posix_spawn`
-are unavailable to the review process. The selected client must complete its
-turn under that limit. Validate the selected installed CLI in an isolated scratch
+are unavailable to the review process. The supervisor tracks and reaps the
+original child under the hard limit and separately verifies capture pipe EOF.
+The selected client must complete its turn under that limit.
+Validate the selected installed CLI in an isolated scratch
 profile without inference before seeking live review authority.
 
 ## Incremental-v1

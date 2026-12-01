@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
+import { fixturePythonPath } from "./review-direct-fixture.mjs";
 import { candidate, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, policyContext, proveTaskCompletion } from
   "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { charterObservation, proposalFreeze, verifyBriefContinuation } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
@@ -39,7 +40,7 @@ function templatePermissions(dir, writable) {
 process.once("exit", () => { for (const root of templateRoots) { templatePermissions(root, true); rmSync(root, { recursive: true, force: true }); } });
 
 function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "lt-"));
+  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "lt-"));
   t.after(() => {
     const entries = (dir) => {
       chmodSync(dir, 0o700);
@@ -51,7 +52,7 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
   const repo = path.join(root, "repo");
   const key = JSON.stringify([adopt, direct, proofLevel ?? null, goalFirst]);
   if (!baselineTemplates.has(key)) {
-    const template = mkdtempSync(path.join(os.tmpdir(), "lt-tpl-"));
+    const template = mkdtempSync(path.join(realpathSync(os.tmpdir()), "lt-tpl-"));
     templateRoots.add(template);
     const templateGit = (...args) => execFileSync("/usr/bin/git", ["-C", template, ...args], {
       encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
@@ -208,7 +209,7 @@ test("finish-ready proposal mode is selected only by the integrated parent", (t)
 });
 
 test("one PR remediation requires verified scope, a genuine finding and held spend", (t) => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "pr-remediation-"));
+  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "pr-remediation-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const records = path.join(root, "records");
   mkdirSync(records, { mode: 0o700 });
@@ -401,9 +402,18 @@ test("a pre-adoption parent preserves plan identity even when the candidate sele
 test("unsafe, aliased and over-budget planning entries refuse complete inventory", (t) => {
   const f = fixture(t);
   const alias = dir + "/ADR/0001-decision.md";
-  f.write(alias, "Alias\n");
-  assert.throws(() => draftPolicyContext(f), /alias|duplicate/);
-  rmSync(path.join(f.repo, "openspec/changes/sample-low-touch/ADR"), { recursive: true });
+  if (!existsSync(path.join(f.repo, alias))) {
+    f.write(alias, "Alias\n");
+    assert.throws(() => draftPolicyContext(f), /alias|duplicate/);
+    rmSync(path.join(f.repo, dir, "ADR"), { recursive: true });
+  }
+  // The committed tree can contain both spellings even on a case-insensitive disk.
+  f.git("add", "--all");
+  const blob = f.git("rev-parse", ":" + dir + "/adr/0001-decision.md");
+  f.git("-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", "100644", blob, alias);
+  const aliased = f.git("commit-tree", f.git("write-tree"), "-p", f.parent, "-m", "Case-aliased plan");
+  assert.throws(() => policyContext({ ...f, plan: aliased }), /alias|duplicate/);
+  f.git("-c", "core.ignorecase=false", "update-index", "--force-remove", "--", alias);
   const link = path.join(f.repo, dir, "adr/alias.md");
   symlinkSync("0001-decision.md", link);
   assert.throws(() => draftPolicyContext(f), /symlink/);
@@ -661,12 +671,12 @@ test("candidate export includes custom artifacts and omits reserved vault preima
   const bin = path.join(f.root, "bin");
   mkdirSync(bin, { mode: 0o700 });
   const fake = path.join(bin, "claude");
-  writeFileSync(fake, `#!/bin/sh
-case "$1" in
-  --version) printf '2.1.330 (Claude Code)\\n';;
-  --help) printf '%s\\n' '--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools';;
-  *) exit 91;;
-esac
+  const python = fixturePythonPath();
+  writeFileSync(fake, `#!${python} -I
+import sys
+if '--version' in sys.argv: print('2.1.330 (Claude Code)')
+elif '--help' in sys.argv: print('--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools')
+else: sys.exit(91)
 `, { mode: 0o700 });
   const originalPath = process.env.PATH;
   process.env.PATH = bin + path.delimiter + originalPath;

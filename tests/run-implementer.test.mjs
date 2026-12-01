@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,7 @@ test("candidate runtime identity is read-only and the implementer CLI has no arg
 });
 
 test("invalid evidence path, unsealed input and changed SHA fail before any original-attempt operation", async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), "run-imp-"));
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "run-imp-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bytes = jsonBytes({ schemaVersion: 1, assignments: [] });
   const unsealed = path.join(root, "unsealed.json");
@@ -49,7 +49,7 @@ test("invalid evidence path, unsealed input and changed SHA fail before any orig
 
 
 test("retained state and pin readers require canonical paths and a direct state filename", async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), "runtime-paths-"));
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "runtime-paths-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = path.join(root, "private");
   const alias = path.join(root, "alias");

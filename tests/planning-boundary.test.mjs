@@ -83,9 +83,10 @@ const limitCases = [
     await writeFile(path.join(deep, "input"), "x");
   }],
   ["inventory output", /output limit/, async ({ specs }) => {
-    const deep = path.join(specs, ...Array.from({ length: 5 }, (_, index) => String(index).repeat(200)));
+    const deep = path.join(specs, ...Array.from({ length: 4 }, (_, index) => String(index).repeat(150)));
     await mkdir(deep, { recursive: true });
-    await Promise.all(Array.from({ length: 125 }, (_, index) => writeFile(path.join(deep, `input-${index}`), "x")));
+    await Promise.all(Array.from({ length: 165 }, (_, index) =>
+      writeFile(path.join(deep, `input-${String(index).padStart(170, "0")}`), "x")));
   }],
 ];
 

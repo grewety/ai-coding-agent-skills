@@ -10,16 +10,17 @@ import { directAdapter, directReviewHost, installedReviewer, invocation,
   reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { classifyNativeOutputError, sanitizeNative } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
-import { reviewBackends, superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, changedEntries, hash, jsonBytes, prepareExport, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { spawnFixtureSync } from "./test-shards.mjs";
-import { directFixture, session, windowsDescendant } from "./review-direct-fixture.mjs";
+import { directFixture, macosOriginalChild, session, windowsDescendant } from "./review-direct-fixture.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { committedPostimages, prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+const nativeNoFork = process.platform === "darwin";
 const clients = { claude: "--print", codex: "exec", grok: "--single", pi: "--no-session",
   hermes: "--oneshot", opencode: "run", kilo: "run", agy: "--input-format" };
 const reasoning = { claude: ["--effort", "xhigh"], codex: ["-c", 'model_reasoning_effort="high"'], grok: ["--effort", "high"],
@@ -127,7 +128,7 @@ test("native process passes each adapter argument form and prompt without shell 
       const fileArgument = (flag) => args.includes(flag) ? f.readFileSync(args[args.indexOf(flag) + 1], 'utf8') : null;
       f.writeSync(1, JSON.stringify({args, input: f.readFileSync(0, 'utf8'), file: fileArgument('--file'), settings: fileArgument('--settings'), env: process.env}));`,
       "--", ...command.args];
-    const captured = await superviseReview(python, { ...command, args }, { cwd: packet, timeoutMs: 3000 });
+    const captured = await superviseReview(python, { ...command, args }, { cwd: packet, timeoutMs: 3000, noFork: nativeNoFork });
     assert.equal(captured.quiescent, true, client);
     assert.equal(captured.outcome, "exit", client);
     const actual = JSON.parse(captured.stdout);
@@ -179,7 +180,7 @@ test("Grok receipt-only sends large distinct file bodies through a native prompt
     const args = process.argv.slice(1);
     const attachment = fs.readFileSync(args[args.indexOf('--prompt-file') + 1]);
     fs.writeSync(1, attachment);`, "--", ...command.args];
-  const captured = await superviseReview(python, { ...command, args }, { cwd: f.workspace, timeoutMs: 3000 });
+  const captured = await superviseReview(python, { ...command, args }, { cwd: f.workspace, timeoutMs: 3000, noFork: nativeNoFork });
   assert.equal(captured.code, 0);
   assert.equal(captured.quiescent, true);
   assert.deepEqual(captured.stdout, Buffer.from(command.attachment));
@@ -228,7 +229,7 @@ test("native supervisor captures success, settles timeout, and rejects descendan
   const f = await directFixture(t);
   const python = supervisorCommand();
   const run = (code, timeoutMs) => superviseReview(python, { executable: process.execPath,
-    args: ["-e", code], env: f.env, input: "" }, { cwd: f.root, timeoutMs });
+    args: ["-e", code], env: f.env, input: "" }, { cwd: f.root, timeoutMs, noFork: nativeNoFork });
   const clean = await run("console.log('fixture')", 2000);
   assert.equal(clean.outcome, "exit");
   assert.equal(clean.quiescent, true);
@@ -237,6 +238,11 @@ test("native supervisor captures success, settles timeout, and rejects descendan
   assert.equal(timeout.outcome, "timeout");
   assert.equal(timeout.quiescent, true);
   assert.equal(timeout.stdout.length, 131072);
+  if (process.platform === "darwin") {
+    const observed = await observeSupervisor(python, []);
+    assert.equal(observed.backend, "macos-no-fork");
+    return;
+  }
   if (process.platform === "win32") {
     assert.equal(typeof timeout.code, "number");
     const runPython = (code) => superviseReview(python, { executable: python,
@@ -288,6 +294,12 @@ for drained in [True, False]:
     worker = Worker()
     assert settle(worker, lambda _: False, [Pipe(worker, drained)]) == (1, drained)
 `, helper], { encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+});
+
+test("macOS no-fork supervisor settles only the original child and its capture", () => {
+  const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
+  const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", macosOriginalChild, helper], { encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
 

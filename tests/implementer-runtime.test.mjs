@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import fsPromises from "node:fs/promises";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, realpath, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -22,6 +22,7 @@ import { applySetup, previewSetup } from "../skills/autonomous-ai-agents/autonom
 import { hashBytes, jsonBytes as roleBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import { roleConfig } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/role-config.mjs";
 
+const linuxOnly = { skip: process.platform !== "linux" && "implementer-runtime requires Linux" };
 const probe = async () => ({ proof: [{ mode: "read-only", quiescent: true }, { mode: "workspace-write", quiescent: true }] });
 const change = "synthetic-runtime-01m84dt53xh6x16nwwqebacz8m";
 const prefix = "openspec/changes/" + change + "/";
@@ -111,7 +112,7 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
     source[prefix + "tasks.md"] = "- [ ] 1.1 Fixture local outcome\n";
     source[prefix + "specs/fixture/spec.md"] = "# Fixture scope\n";
   }
-  const root = await mkdtemp(path.join(tmpdir(), "worker-runtime-"));
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "worker-runtime-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const dir = (...pieces) => path.join(root, ...pieces);
   const workspace = dir(label);
@@ -302,7 +303,26 @@ const run = (f, entries, extra = {}) => runImplementers(entries, { registry: f.r
 const attemptDirectory = (f, attempt) => path.join(claimPath(f.registry, repository, change), "attempt-" + attempt);
 const resultPath = (f, name) => path.join(f.evidence, name, "result.json");
 
-test("explicit pair launches the same sealed native Codex route for standalone Goal-First and exclusive assignments", async (t) => {
+test("foreground implementer refuses darwin and win32 before creating worker state", async (t) => {
+  const f = await fixture(t, "unsupported-platform");
+  const entry = await f.assignment("unsupported");
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const launch = () => assert.fail("Unsupported host attempted preflight");
+  const checkout = f.git(f.workspace, "status", "--porcelain", "--untracked-files=all");
+  for (const value of ["darwin", "win32"]) {
+    try {
+      Object.defineProperty(process, "platform", { ...platform, value });
+      await assert.rejects(run(f, [entry], { runProbe: launch }), /Unsupported host or invalid foreground batch bound/);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+    await assert.rejects(lstat(f.registry), { code: "ENOENT" });
+    assert.deepEqual(await fsPromises.readdir(f.evidence), []);
+    assert.equal(f.git(f.workspace, "status", "--porcelain", "--untracked-files=all"), checkout);
+  }
+});
+
+test("explicit pair launches the same sealed native Codex route for standalone Goal-First and exclusive assignments", linuxOnly, async (t) => {
   for (const [mode, standalone] of [["goal-first", true], ["task-guided", false]]) {
     await t.test(mode, async (t) => {
       const f = await fixture(t, "explicit", mode);
@@ -321,7 +341,7 @@ test("explicit pair launches the same sealed native Codex route for standalone G
   }
 });
 
-test("explicit pair refuses stale readback and failed qualification before native preflight", async (t) => {
+test("explicit pair refuses stale readback and failed qualification before native preflight", linuxOnly, async (t) => {
   for (const [fault, reason] of [
     ["runtime", /runtimeSha256/], ["config", /configurationSha256/], ["reviewer", /reviewer effective identity/],
     ["effort", /reasoningEffort/], ["executable", /executableSha256/], ["control", /protectedPathsDenied/],
@@ -338,7 +358,7 @@ test("explicit pair refuses stale readback and failed qualification before nativ
   }
 });
 
-test("paired OpenCode and Kilo admission binds the configured model provider", async (t) => {
+test("paired OpenCode and Kilo admission binds the configured model provider", linuxOnly, async (t) => {
   for (const [client, fault] of [["kilo", undefined], ["opencode", "provider"], ["kilo", "provider"]]) {
     await t.test(`${client} ${fault ? "brand mismatch" : "explicit prefix"}`, async (t) => {
       const f = await fixture(t, "explicit", "goal-first");
@@ -359,7 +379,7 @@ test("paired OpenCode and Kilo admission binds the configured model provider", a
   }
 });
 
-test("sealed completion, immutable recovery and explicit slot/claim retirement", async (t) => {
+test("sealed completion, immutable recovery and explicit slot/claim retirement", linuxOnly, async (t) => {
   const f = await fixture(t);
   const entry = await f.assignment("original", "startup-warning");
   const phases = [];
@@ -394,7 +414,7 @@ test("sealed completion, immutable recovery and explicit slot/claim retirement",
   await assert.rejects(lstat(claimPath(f.registry, repository, change)), { code: "ENOENT" });
 });
 
-test("process observation treats Linux ESRCH as absence only for the verified procfs stat read", async (t) => {
+test("process observation treats Linux ESRCH as absence only for the verified procfs stat read", linuxOnly, async (t) => {
   const procStat = "/proc/2/stat";
   const bootId = "/proc/sys/kernel/random/boot_id";
   const boot = (await readFile(bootId, "utf8")).trim();
@@ -425,7 +445,7 @@ test("process observation treats Linux ESRCH as absence only for the verified pr
   }
 });
 
-test("native cap remains separate and permits at most one retained, verified same-action continuation", async (t) => {
+test("native cap remains separate and permits at most one retained, verified same-action continuation", linuxOnly, async (t) => {
   const f = await fixture(t);
   const initial = await f.assignment("cap1", "cap");
   const [first] = await run(f, [initial]);
@@ -459,7 +479,7 @@ test("native cap remains separate and permits at most one retained, verified sam
   await assert.rejects(lstat(resultPath(f, "cap3")), { code: "ENOENT" });
 });
 
-test("recovery observes the original native wait, cancels it with the matching supervisor, and keeps the slot", async (t) => {
+test("recovery observes the original native wait, cancels it with the matching supervisor, and keeps the slot", linuxOnly, async (t) => {
   const f = await fixture(t);
   const entry = await f.assignment("waiting", "wait");
   let waiter;
@@ -479,7 +499,7 @@ test("recovery observes the original native wait, cancels it with the matching s
   assert.equal((await observeImplementer(entry, { registry: f.registry, action: "cancel" })).phase, "blocked");
 });
 
-test("raw echoes, surviving descendants, native failures, quota and out-of-scope files never admit completion", async (t) => {
+test("raw echoes, surviving descendants, native failures, quota and out-of-scope files never admit completion", linuxOnly, async (t) => {
   for (const [behavior, phase, reason] of [
     ["echo", "blocked", /missing-or-conflicting-native-session/],
     ["descendant", "stopped", /surviving-descendants/],
@@ -499,7 +519,7 @@ test("raw echoes, surviving descendants, native failures, quota and out-of-scope
   }
 });
 
-test("recovery can validate a late result once and refuses a substituted result", async (t) => {
+test("recovery can validate a late result once and refuses a substituted result", linuxOnly, async (t) => {
   const f = await fixture(t);
   const entry = await f.assignment("late", "late");
   const [result] = await run(f, [entry]);
@@ -516,7 +536,7 @@ test("recovery can validate a late result once and refuses a substituted result"
   assert.equal((await observeImplementer(entry, { registry: f.registry, action: "recover" })).phase, "blocked");
 });
 
-test("wrong order, changed scope and unapproved role override stop before native preflight", async (t) => {
+test("wrong order, changed scope and unapproved role override stop before native preflight", linuxOnly, async (t) => {
   for (const behavior of ["order", "scope", "override", "unsafe", "expired", "inference"]) {
     const f = await fixture(t);
     let options;
@@ -541,7 +561,7 @@ test("wrong order, changed scope and unapproved role override stop before native
   }
 });
 
-test("approved paired override and separately mapped conflicting batch entries", async (t) => {
+test("approved paired override and separately mapped conflicting batch entries", linuxOnly, async (t) => {
   const f = await fixture(t);
   const override = { attempt: "override", expiresAt: f.expiresAt, pair: f.pair };
   const hostPin = await f.locator("valid-override.json", { ...f.hostValue, override });
@@ -553,7 +573,7 @@ test("approved paired override and separately mapped conflicting batch entries",
   if (results[0].result) assert.equal(results[0].result.runtime.configurationSource, "per-run-override");
 });
 
-test("bounded foreground run rejects out-of-budget turns, stream limits and ambiguous mapping", async (t) => {
+test("bounded foreground run rejects out-of-budget turns, stream limits and ambiguous mapping", linuxOnly, async (t) => {
   const f = await fixture(t);
   const entry = await f.assignment("over", "valid", { grant: { limits: { maxTurns: 500, stdoutBytes: 9000000 } } });
   const [result] = await run(f, [entry]);
@@ -562,7 +582,7 @@ test("bounded foreground run rejects out-of-budget turns, stream limits and ambi
   await assert.rejects(run(f, [entry, entry]), /mapping is ambiguous/);
 });
 
-test("a killed foreground launcher leaves an original supervisor that can publish one late handover on recovery", async (t) => {
+test("a killed foreground launcher leaves an original supervisor that can publish one late handover on recovery", linuxOnly, async (t) => {
   const f = await fixture(t);
   const entry = await f.assignment("recovery", "recover", { grant: { limits: { timeoutMs: 15000 } } });
   const attempt = attemptDirectory(f, "recovery");
@@ -633,7 +653,7 @@ await runImplementers([JSON.parse(serialized)], {
   assert.deepEqual(await readFile(resultPath(f, "recovery")), sealed);
 });
 
-test("independent repositories keep independent foreground batch results", async (t) => {
+test("independent repositories keep independent foreground batch results", linuxOnly, async (t) => {
   const first = await fixture(t, "one");
   const second = await fixture(t, "two");
   const entryOne = await first.assignment("first");
@@ -658,7 +678,7 @@ test("independent repositories keep independent foreground batch results", async
   assert.notEqual(results[0].result.runtime.session, results[1].result.runtime.session);
 });
 
-test("Goal-First binds its sole native outcome and governed contract independently of the normalized Git plan", async (t) => {
+test("Goal-First binds its sole native outcome and governed contract independently of the normalized Git plan", linuxOnly, async (t) => {
   const good = await fixture(t, "goal", "goal-first");
   const [completed] = await run(good, [await good.assignment("goal")]);
   assert.equal(completed.phase, "completed", completed.reason);
@@ -668,7 +688,7 @@ test("Goal-First binds its sole native outcome and governed contract independent
   assert.match(blocked.reason, /Goal Contract digest or invocation changed/);
 });
 
-test("prospective Goal-First admission reports the default, finite overrides and a tighter held window", async (t) => {
+test("prospective Goal-First admission reports the default, finite overrides and a tighter held window", linuxOnly, async (t) => {
   for (const [label, setting, expiresIn, expected] of [
     ["default", null, null, 1800000],
     ["override", 2100000, null, 2100000],
@@ -699,7 +719,7 @@ test("prospective Goal-First admission reports the default, finite overrides and
   }
 });
 
-test("productive supervisor timeout permits one sealed same-outcome continuation", async (t) => {
+test("productive supervisor timeout permits one sealed same-outcome continuation", linuxOnly, async (t) => {
   const f = await fixture(t, "productive", "goal-first", true);
   const nextHost = (name) => f.locator(name + "-host.json", { ...f.hostValue, goalFirstTimeoutMs: 450,
     pair: { ...f.pair, reviewer: { ...f.pair.reviewer, session: randomUUID() } } });
@@ -769,7 +789,7 @@ test("productive supervisor timeout permits one sealed same-outcome continuation
   await refused(third, /continuation was consumed/);
 });
 
-test("a timeout with empty or out-of-scope checkout output seals no reusable progress", async (t) => {
+test("a timeout with empty or out-of-scope checkout output seals no reusable progress", linuxOnly, async (t) => {
   for (const name of ["timeout-empty", "timeout-outside"]) {
     const f = await fixture(t, name, "goal-first", true);
     const hostPin = await f.locator("short-time.json", { ...f.hostValue, goalFirstTimeoutMs: 450 });
@@ -782,7 +802,7 @@ test("a timeout with empty or out-of-scope checkout output seals no reusable pro
 });
 
 
-test("schema-4 explicit Codex 0.172 uses its checked version and qualified identity", async (t) => {
+test("schema-4 explicit Codex 0.172 uses its checked version and qualified identity", linuxOnly, async (t) => {
   const f = await fixture(t, "explicit-172", "goal-first", false, "0.172.0");
   const hostPin = await explicitHost(t, f, undefined, "claude", true);
   const entry = await f.assignment("explicit-172", "valid", { hostPin });
@@ -794,7 +814,7 @@ test("schema-4 explicit Codex 0.172 uses its checked version and qualified ident
 });
 
 
-test("schema-4 rejects a checked Codex version mismatch", async (t) => {
+test("schema-4 rejects a checked Codex version mismatch", linuxOnly, async (t) => {
   const f = await fixture(t, "explicit-172", "goal-first", false, "0.172.0");
   const hostPin = await explicitHost(t, f, "version", "claude", true);
   const entry = await f.assignment("explicit-172-mismatch", "valid", { hostPin });

@@ -8,6 +8,8 @@ Qualification of release `4214628870d08fcb91f390d82e6ec9dd3a1a6a8a` on one arm64
 
 The full native test suite failed: the canonical-path rerun reported 588 passed, 102 failed and 13 skipped. Some failures exercise the bounded worker supervisor, which explicitly requires Linux; the complete failure log must be consulted before attributing other failures. The focused Direct-CLI fixture reported 21 passed and 38 failed. The macOS process-creation denial probe passed, but that does not establish a working reviewer session. A live smoke remained blocked: the operator reported Claude Code 2.1.332 unauthenticated, and no credentials were copied or live inference run. These observations apply to the named release and runner, not to all macOS installations.
 
+Portability witness `d6a980f1b08f2cae656cf4d378ef4294161fe962` passed both full test runs on macOS 26.7.3 on `arm64` with Node 22.22.1, OpenSpec 2.1.1 and the installed Apple Command Line Tools Python. The aliased `TMPDIR` run recorded 667 passed, 0 failed and 38 skipped. The canonical run recorded 667 passed, 0 failed and 38 skipped. The build and local installation into disposable Claude Code and Codex homes passed. The run retained checksummed logs and matching top-level host-home metadata. The bounded worker and foreground implementer still require Linux, with deterministic refusal tests for `darwin` and `win32`.
+
 ## Preview and confirm Direct-CLI setup
 
 Create a private canonical directory outside the repository, live client profiles and authority or evidence destinations. Provide a schema 2 setup request. It takes only the reviewer selection and a directory when no other roles or harness are required.
