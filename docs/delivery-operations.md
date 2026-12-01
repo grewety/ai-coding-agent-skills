@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.2.8, wiki sync
-  is 1.2.7, and Supervisor is 1.1.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.3.0, wiki sync
+  is 1.3.0, and Supervisor is 1.2.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -54,6 +54,28 @@ delivery evidence.
    work remains in flight. One authorized writer updates and reads back the
    selected brief at a stop or terminal completion. Use a Decision Card for
    the applicable governance decision.
+
+### Plan the next wave
+
+Ask the Supervisor to plan the next wave, or resume a train with an empty Now
+lane. From the verified vault it runs
+`node scripts/wiki.mjs wave-plan --project <name> --json`. Use
+`--max-drivers <n>` to change the default limit of 3 or `--emit-prompt` for the
+advisory card. With an eligible target, reply `1` for the planner's recommendation,
+`2` for the top single brief, or `3` to inspect or adjust. Option 1 retains a safe
+wave even when an excluded brief overlaps one of its members. If the planner
+reports sequential mode, the card includes its reason and blockers. With an
+empty or all-blocked Next lane, only inspection is available.
+
+The planner checks prerequisites and compares scope using the project's
+overlap and companion rules. Ready wiki Later observations appear in their own
+track for possible promotion. After selecting a Driver target, the Supervisor
+revalidates the live state and checks each selected brief against every active
+Now Driver in the same project using the overlap and companion rules. Conflicts
+or unverifiable scope require a refreshed card. The Supervisor asks for explicit
+confirmation and verifies each applicable phase grant before dispatch.
+See the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md#plan-a-driver-wave)
+for metadata and priority rules.
 
 ## Run wiki intake and closeout
 

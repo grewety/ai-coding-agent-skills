@@ -34,7 +34,7 @@ const operationsFiles = {
   ],
   "wiki-delivery-sync": [
     "SKILL.md", "assets/pre-commit", "references/closeout.md", "references/runtime-provenance.md",
-    "scripts/lib.mjs", "scripts/scaffold.mjs", "scripts/wiki-check.mjs", "scripts/wiki-overlap.mjs", "scripts/wiki.mjs", "templates/change-brief.md", "templates/decisions.md",
+    "scripts/lib.mjs", "scripts/scaffold.mjs", "scripts/wiki-check.mjs", "scripts/wiki-overlap.mjs", "scripts/wiki-wave.mjs", "scripts/wiki.mjs", "templates/change-brief.md", "templates/decisions.md",
     "templates/hot.md", "templates/log.md", "templates/project-index.md", "templates/release-train.md",
     "templates/repository-agents.md", "templates/repository-local.md",
     "templates/vault-agents.md", "templates/vault-local.md",
@@ -45,7 +45,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.2.8");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.3.0");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));

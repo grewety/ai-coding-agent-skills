@@ -15,7 +15,7 @@ Portable engineering workflows for AI coding agents that use OpenSpec. This repo
 | [Claude installation](docs/claude-installation.md) | Native marketplace, ZIP installation and host checks. |
 | [Direct-CLI independent review](docs/claude-reviewer.md) | Native review through supported installed CLI clients, with offline packet preparation and receipt verification. |
 | [Exclusive worker runtime](docs/worker-runtime.md) | Qualified worker setup, role bindings and recovery. |
-| [Delivery operations](docs/delivery-operations.md) | Optional release-train dispatch, one-shot monitoring, and Markdown wiki coordination. |
+| [Delivery operations](docs/delivery-operations.md) | Optional wave planning, release-train dispatch, one-shot monitoring, and Markdown wiki coordination. |
 | [OpenSpec metadata](docs/openspec-metadata.md) | Native identity, issue links, validation and vault views. |
 
 For a portable wiki starter and progressive setup prompts, see [Getting started](docs/getting-started.md).
@@ -810,7 +810,7 @@ See the [Claude release checks](docs/claude-installation.md#maintainer-verificat
 Current source versions are delivery 1.16.5 and its affected
 `openspec-development` plugin 1.16.5; `openspec-next` is 0.9.0 and
 `autonomous-orchestration` is 1.21.3 (core skill 0.31.2). The `delivery-operations`
-bundle is 1.2.8, wiki sync is 1.2.7, and Supervisor is 1.1.1. Complete well-known output,
+bundle is 1.3.0, wiki sync is 1.3.0, and Supervisor is 1.2.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Include `scripts/delegated-delivery.mjs`

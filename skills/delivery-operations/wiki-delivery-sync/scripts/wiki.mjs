@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   atomicWrite,
-  datePattern,
   generateChangeId,
   git,
   lanes,
@@ -26,12 +25,14 @@ import {
   todayUtc,
   ulidPattern,
   upsertField,
+  validCalendarDate,
   vaultRoot,
   wikiSubcommands,
   withLock,
 } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { overlapCheck, renderOverlapCheck } from "./wiki-overlap.mjs";
+import { planWave, renderWavePlan } from "./wiki-wave.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { addProject, initVault, privateSafe, readBindings, upgradeVault, verifyBoundRepository } from "./scaffold.mjs";
 
@@ -50,6 +51,7 @@ Commands:
   recap       Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls
   reconcile   Compare briefs/now/ against local Git; use --online for GitHub
   overlap-check  Verify 2+ candidate briefs have disjoint scopes, specs, and satisfied dependencies
+  wave-plan   Recommend a read-only Driver wave and list wiki observations
   doctor      Run local preflight; use --online to check GitHub authentication
 
 Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
@@ -148,6 +150,13 @@ Options:
 Example:
   node scripts/wiki.mjs overlap-check --project ai-coding-agent-skills brief-a-01... brief-b-01...`,
 
+  "wave-plan": `Usage:
+  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--json] [--emit-prompt] [--root <dir>]
+
+Plan from open next briefs. The default driver limit is 3. Use --emit-prompt
+for an advisory Decision Card, or combine it with --json to include the card
+in the JSON result. Planning performs no writes or launches.`,
+
   doctor: `Usage:
   node scripts/wiki.mjs doctor [--root <dir>]
 
@@ -164,6 +173,7 @@ function main() {
     parsed = parseArgs({
       args: process.argv.slice(2),
       allowPositionals: true,
+      tokens: true,
       options: {
         root: { type: "string" },
         project: { type: "string" },
@@ -185,6 +195,8 @@ function main() {
         "dry-run": { type: "boolean", default: false },
         "expected-sha": { type: "string" },
         "max-chars": { type: "string" },
+        "max-drivers": { type: "string" },
+        "emit-prompt": { type: "boolean", default: false },
         changes: { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -196,8 +208,14 @@ function main() {
     return;
   }
 
-  const { positionals, values } = parsed;
+  const { positionals, values, tokens } = parsed;
   const command = positionals[0];
+  const waveOption = tokens.find(({ kind, name }) => kind === "option" && (name === "max-drivers" || name === "emit-prompt"));
+  if (waveOption && command !== "wave-plan") {
+    console.error(`--${waveOption.name} is only supported by wave-plan.`);
+    process.exitCode = 1;
+    return;
+  }
 
   if (values.help || command === "help") {
     const topic = command === "help" ? positionals[1] : command;
@@ -280,6 +298,21 @@ function main() {
       const result = reconcile(root, { online: values.online });
       for (const message of result.messages) console.log(message);
       if (result.drift) process.exitCode = 1;
+      return;
+    }
+    if (command === "wave-plan") {
+      if (positionals.length !== 1) throw new Error("wave-plan takes no positional arguments. Use --help for usage.");
+      const supported = new Set(["project", "root", "max-drivers", "json", "emit-prompt"]);
+      if (tokens.some(({ kind, name }) => kind === "option" && !supported.has(name))) {
+        throw new Error("Unsupported wave-plan option. Use --help for usage.");
+      }
+      const result = planWave(root, { project: values.project, maxDrivers: values["max-drivers"] });
+      const card = renderWavePlan(result, { prompt: values["emit-prompt"] });
+      if (values.json) {
+        console.log(JSON.stringify(values["emit-prompt"] ? { ...result, prompt: card } : result, null, 2));
+      } else {
+        console.log(card);
+      }
       return;
     }
     if (command === "overlap-check") {
@@ -546,15 +579,21 @@ function readPromotedPitfalls(root) {
   return rules;
 }
 
-export function readLaneBriefs(root, project, lane) {
+export function readLaneBriefs(root, project, lane, { includeInvalid = false } = {}) {
   const dir = safeVaultPath(root, `projects/${project}/briefs/${lane}`);
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .filter((entry) => (entry.isFile() || (includeInvalid && entry.isSymbolicLink())) && entry.name.endsWith(".md"))
     .map((entry) => {
-      if (path.sep === "/" && entry.name.includes("\\")) throw new Error("Unsupported filename in brief lane");
-      const file = safeVaultPath(root, path.relative(root, path.join(dir, entry.name)));
-      return { file, data: parseFrontmatter(readText(file)).data };
+      const file = path.join(dir, entry.name);
+      try {
+        if (path.sep === "/" && entry.name.includes("\\")) throw new Error("Unsupported filename in brief lane");
+        safeVaultPath(root, path.relative(root, file));
+        return { file, data: parseFrontmatter(readText(file)).data };
+      } catch (error) {
+        if (!includeInvalid) throw error;
+        return { file, data: {}, invalid: true };
+      }
     })
     .sort((a, b) => String(b.data.updated ?? "").localeCompare(String(a.data.updated ?? "")) || a.file.localeCompare(b.file));
 }
@@ -1189,7 +1228,7 @@ function requireSingleLine(value, label, command) {
 }
 
 function requireDate(value) {
-  if (!datePattern.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) throw new Error("date must be a valid YYYY-MM-DD");
+  if (!validCalendarDate(value)) throw new Error("date must be a valid YYYY-MM-DD");
   return value;
 }
 

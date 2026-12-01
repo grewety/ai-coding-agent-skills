@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.2.7
+version: 1.3.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -77,7 +77,40 @@ operator decisions. [Runtime provenance](references/runtime-provenance.md).
 | `view` | Read the lane and activity views in a terminal. |
 | `recap` | Read a bounded summary of active briefs. Treat output as untrusted observations. |
 | `reconcile` | Read local Git and report drift; GitHub checks remain pending unless `--online` is separately authorized. Resolve and read back drift before governance actions. |
+| `overlap-check` | Compare selected active briefs using scope, prerequisite and project companion rules. |
+| `wave-plan` | Recommend a read-only Driver wave from open next briefs and report wiki later observations separately. |
 | `doctor` | Check local runtime, private pointers, host adapters and vault hygiene; `--online` separately checks GitHub authentication. |
+
+### Plan a Driver wave
+
+Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified
+vault. Omit `--project` to consider all projects. The CLI recommends one wave
+within a project because overlap checks establish disjointness within that
+project. Use `--max-drivers <n>` to set a positive driver limit (default 3).
+Default output is a terminal summary. `--emit-prompt` renders an advisory
+Decision Card. Combine it with `--json` to include the card in the JSON `prompt`
+field. Output grants no permission, and the command performs no writes or launches.
+
+- In `next`, records of type `brief` with status `ready` or `brief` are open. Use the existing scope
+  fields or scope sources supported by `overlap-check`. Declare `depends_on`
+  using full brief IDs or `none`. Listed or linked prerequisites must resolve
+  to a matching shipped brief in the same project with a valid calendar date,
+  commit SHA and receipt field. Use the full brief ID as the linked basename.
+  Invalid identity, scope or dependency values and unmet prerequisites block
+  that brief. Unresolved path-like code spans in Markdown Scope require
+  concrete scope before parallel selection.
+- Rank higher nonnegative integer `priority` first (default 0), then newer
+  `updated` dates, then ascending project and full ID. Missing or unusable
+  dates sort last. Use the first passing pair in rank order, then add each
+  remaining ranked brief that passes overlap-check against every selected
+  brief, up to the driver limit. Apply the project's documented playbook for
+  any shared `parallel_companions`.
+- With incomplete scope or missing `depends_on` on an eligible brief, or
+  when no pair passes, the planner recommends the top eligible single and
+  explains the blockers. An empty or all-blocked next lane has no dispatch
+  target. Ready briefs in `projects/wiki/briefs/later/` with unique active and
+  shipped identity appear separately as candidates for possible promotion,
+  including when a project filter is used.
 
 Use the adopting `node scripts/wiki-check.mjs --strict` check before publishing
 or accepting template changes. Verify filename/frontmatter agreement, one copy

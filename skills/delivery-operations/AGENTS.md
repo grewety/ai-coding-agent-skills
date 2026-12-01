@@ -4,6 +4,7 @@ This category owns the optional release-train coordination and Markdown wiki pla
 
 - `release-train-supervisor` owns verified Driver dispatch, one-shot monitoring and the private handover CLI and schema. Herdr and explicitly selected Orca are terminal adapter routes. Verify adapter capabilities before enabling early wakeup and preserve the timeout fallback. The adopting repository owns phase admission, grants and task state.
 - `wiki-delivery-sync` owns the portable vault runtime and scaffold, Dataview lanes, reciprocal private pointers, stable Change Briefs and evidence-bound closeout. Keep templates synthetic and dashboards static. One authorized writer updates the selected brief and reads it back.
+- Wiki wave planning is read-only and uses the existing overlap comparisons. The Supervisor owns the operator's wave Decision Card, live revalidation and dispatch confirmation. Keep wiki later observations separate from Driver targets.
 - Keep support files package-relative and verify exact package inventories, mocked terminal and scheduler behavior, and temporary vault scenarios. Keep live vaults and installed profiles outside these tests.
 
 Parent contract: [skills/AGENTS.md](../AGENTS.md).
