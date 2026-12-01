@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 2,
+  "recordKind": "operator-waived-closure-receipt",
+  "change": "direct-driver-autopilot-zero-cost-closure-and-headroom-01m8pnzyp4eag523gd89mnyt4n",
+  "issue": 132,
+  "implementationPr": 136,
+  "implementationHead": "7884ebb00defa51842c635b31c49ead72533486d",
+  "mergedCommit": "38741f77ab7ac599814fc10a6884dec385d0b297",
+  "frozenPlanDigest": "99092cdb6446058f9e73b9e3dc3e950860f95a0125a6c43bb4a2433cf77d9dfd",
+  "custodyProof": {
+    "zeroWaiverReviewVerified": false,
+    "operatorWaiver": "N1+O1",
+    "reason": "After candidate-06 (30 findings fixed at ac4412d) and candidate-07 (2 High + 2 concrete Medium code bugs fixed at 7884ebb), operator N1 waived a 3rd Astra pass and operator O1 dispositioned 4 Medium Aikido PR #136 threads; all 4 GitHub/Aikido checks passed on PR #136."
+  },
+  "exactHeadGates": {
+    "commit": "7884ebb00defa51842c635b31c49ead72533486d",
+    "passed": true,
+    "commands": [
+      "npm test",
+      "npm run build",
+      "openspec validate --all --strict",
+      "npm run validate:openspec -- --require-issue"
+    ],
+    "scanners": {
+      "opengrepAdded": 0,
+      "skillsGuardAdded": 0
+    }
+  },
+  "deferredItems": {
+    "followUpBrief": "delivery-docs-spec-wording-and-edge-case-cleanup-01m8s9psn0h5yskardzp5dkj2g",
+    "items": [
+      { "source": "candidate-07", "severity": "medium", "path": "docs/openspec-operator-runbook.md", "line": 29, "disposition": "deferred", "summary": "Clarify rebase review-inheritance reporting wording" },
+      { "source": "candidate-07", "severity": "medium", "path": "docs/openspec-operator-runbook.md", "line": 162, "disposition": "deferred", "summary": "Prevent non-archive code changes from routing through record-only closure wording" },
+      { "source": "candidate-07", "severity": "medium", "path": "README.md", "line": 465, "disposition": "deferred", "summary": "Align Hermes delivery example with direct Driver delivery" },
+      { "source": "candidate-07", "severity": "low", "path": "docs/claude-installation.md", "line": 221, "disposition": "deferred", "summary": "Include delivery-operations bundle in maintainer check example" },
+      { "source": "candidate-07", "severity": "medium", "path": "openspec/specs/openspec-integration/spec.md", "line": 30, "disposition": "deferred", "summary": "Reconcile merge-readiness rebase recognition wording across scenarios" },
+      { "source": "candidate-07", "severity": "medium", "path": "openspec/specs/lossless-closeout-evidence/spec.md", "line": 107, "disposition": "deferred", "summary": "Reconcile deterministic closure provenance wording and fresh-review checklist obligations" },
+      { "source": "candidate-07", "severity": "medium", "path": "skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md", "line": 91, "disposition": "deferred", "summary": "Clarify integrated-parent authorization check before direct source edits" },
+      { "source": "candidate-07", "severity": "low", "path": "skills/software-development/openspec-delivery/references/delivery-policy.md", "line": 193, "disposition": "deferred", "summary": "Reconcile continuation vs worker-handoff writer instructions" },
+      { "source": "candidate-07", "severity": "medium", "path": "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs", "line": 414, "disposition": "deferred", "summary": "Whole-file coverage proof for assigned empty regular files in Claude adapter" },
+      { "source": "candidate-07", "severity": "medium", "path": "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs", "line": 55, "disposition": "deferred", "summary": "Surface mixed-model execution explicitly in run-level reviewer metadata" },
+      { "source": "aikido-pr136", "severity": "medium", "path": "skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs", "line": 164, "disposition": "deferred-O1", "summary": "Bind mechanical companion version-line substitution to discovered assertion lines" },
+      { "source": "aikido-pr136", "severity": "medium", "path": "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs", "line": 94, "disposition": "deferred-O1", "summary": "Prove fresh-conversation creation on agy native-home launches" },
+      { "source": "aikido-pr136", "severity": "medium", "path": "skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs", "line": 584, "disposition": "dispositioned-O1", "summary": "Local-CLI SAST false positive on caller-supplied file path read" },
+      { "source": "aikido-pr136", "severity": "medium", "path": "skills/software-development/openspec-delivery/scripts/external-verification.mjs", "line": 149, "disposition": "dispositioned-O1", "summary": "Local-CLI trust-boundary disposition on serverless finish readback validation" }
+    ]
+  }
+}
