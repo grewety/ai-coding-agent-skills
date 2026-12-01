@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { constants } from "node:fs";
+import fs from "node:fs/promises";
 import { chmod, mkdir, mkdtemp, realpath, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -846,4 +850,182 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
   assert.equal(emptyRun.admitted.result.verdict, "unavailable");
   assert.equal(emptyRun.admitted.result.reportKind, "adapter-diagnostic");
   assert.deepEqual(emptyRun.admitted.result.findings, []);
+
+  const mockedAttempt = async (test, name, response, check = () => {}) => {
+    const directory = path.join(root, name);
+    const execute = (options = {}) => core.executeTerminalAdapterAttempt({
+      directory,
+      request: {
+        ...request,
+        identity: { ...request.identity, attempt: name },
+        evidenceRoots: [directory],
+        requiredEvidence: ["native.txt", "stderr.log", "exit.txt", "lifecycle.jsonl"],
+      },
+      excludedRoots: [workspace, profile],
+      runtime,
+      scratchRoot,
+      transportRoute: "prompt-file",
+      ...options,
+    });
+    const nativeOpen = fs.open;
+    const opens = test.mock.method(fs, "open", (...args) => nativeOpen(...args));
+    const launch = test.mock.method(childProcess, "execFile", (_cmd, _args, options, done) => ({
+      stdin: {
+        on() {},
+        end(input) {
+          const spec = JSON.parse(input);
+          assert.equal(spec.stdoutLimit, 4 * 1024 * 1024);
+          assert.equal(spec.stderrLimit, 1024 * 1024);
+          assert.ok(options.maxBuffer < 8 * 1024 * 1024);
+          const { stdout, stderr, ...settlement } = response(spec);
+          done(null, JSON.stringify({
+            stdout: Buffer.from(stdout ?? "Verdict: No findings\n").toString("base64"),
+            stderr: Buffer.from(stderr ?? "").toString("base64"),
+            ...settlement,
+          }));
+        },
+      },
+    }));
+    syncBuiltinESMExports();
+    const verifyNoHandoff = async () => {
+      await assert.rejects(stat(path.join(directory, "result.json")), { code: "ENOENT" });
+      assert.equal(opens.mock.calls.filter(({ arguments: [p] }) => p === path.join(directory, "request.md")).length, 1);
+    };
+    try {
+      await check({ execute, launch, opens, verifyNoHandoff });
+    } finally {
+      test.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  };
+  const settled = { quiescent: true, outcome: "exit", code: 0, signal: null };
+  await t.test("empty group without verified descendant coverage blocks both handoff operations", async (test) => {
+    await mockedAttempt(test, "uncertain-coverage", () => ({
+      ...settled, quiescent: false, groupEmpty: true, descendantCoverage: "unknown",
+    }), async ({ execute, verifyNoHandoff }) => {
+      await assert.rejects(execute(), /no verified quiescence/);
+      await verifyNoHandoff();
+    });
+  });
+  for (const outcome of ["surviving-descendants", "timeout", "stdout-quota", "stderr-quota"]) {
+    await t.test(`verified ${outcome} retains only a failed handoff with bounded captures`, async (test) => {
+      await mockedAttempt(test, outcome, (limits) => ({
+        ...settled, outcome,
+        ...(outcome.endsWith("-quota") ? { [outcome.split("-")[0]]: Buffer.alloc(limits[outcome.split("-")[0] + "Limit"]) } : {}),
+      }), async ({ execute }) => {
+        const { admitted, transport } = await execute();
+        assert.equal(admitted.executionCompleted, false);
+        assert.equal(admitted.result.status, "failed");
+        assert.equal((await stat(transport.captures.stdoutPath)).size,
+          outcome === "stdout-quota" ? 4 * 1024 * 1024 : Buffer.byteLength("Verdict: No findings\n"));
+        assert.equal((await stat(transport.captures.stderrPath)).size, outcome === "stderr-quota" ? 1024 * 1024 : 0);
+      });
+    });
+  }
+  await t.test("invalid stream size blocks handoff and writes no stream capture", async (test) => {
+    await mockedAttempt(test, "unverified-quota", ({ stderrLimit }) => ({
+      ...settled, stderr: Buffer.alloc(stderrLimit + 1),
+    }), async ({ execute, opens, verifyNoHandoff }) => {
+      await assert.rejects(execute(), /capture limit unverifiable/);
+      assert.ok(!opens.mock.calls.some(({ arguments: [p] }) => p.endsWith("/stdout.log")));
+      await verifyNoHandoff();
+    });
+  });
+  await t.test("losing the stable capture binding blocks creation and handoff", async (test) => {
+    let launched = false;
+    await mockedAttempt(test, "lost-binding", () => {
+      launched = true;
+      return settled;
+    }, async ({ execute, opens, verifyNoHandoff }) => {
+      const nativeRealpath = fs.realpath;
+      test.mock.method(fs, "realpath", async (p) => {
+        const resolved = await nativeRealpath(p);
+        return launched && p.startsWith("/proc/self/fd/") ? path.join(root, "unbound") : resolved;
+      });
+      syncBuiltinESMExports();
+      await assert.rejects(execute(), /binding lost/);
+      const captureWrites = opens.mock.calls.filter(({ arguments: [p, flags] }) =>
+        p.startsWith("/proc/self/fd/") && (flags & constants.O_CREAT) !== 0);
+      assert.deepEqual(captureWrites.map(({ arguments: [p] }) => path.basename(p)), ["prompt.md"]);
+      assert.ok((captureWrites[0].arguments[1] & (constants.O_EXCL | constants.O_NOFOLLOW)) ===
+        (constants.O_EXCL | constants.O_NOFOLLOW));
+      await verifyNoHandoff();
+    });
+  });
+  await t.test("a lost parent binding before the prompt write prevents all capture file creation", async (test) => {
+    await mockedAttempt(test, "lost-before-prompt", () => assert.fail("Unexpected native launch"), async ({ execute, opens, launch, verifyNoHandoff }) => {
+      const nativeRealpath = fs.realpath;
+      let verifiedCapture = false;
+      test.mock.method(fs, "realpath", async (p) => {
+        const resolved = await nativeRealpath(p);
+        if (path.basename(resolved).startsWith("transport-")) {
+          if (verifiedCapture) return path.join(root, "unbound");
+          verifiedCapture = true;
+        }
+        return resolved;
+      });
+      syncBuiltinESMExports();
+      await assert.rejects(execute(), /binding lost/);
+      assert.equal(launch.mock.callCount(), 0);
+      assert.ok(!opens.mock.calls.some(({ arguments: [p, flags] }) =>
+        p.startsWith("/proc/self/fd/") && (flags & constants.O_CREAT) !== 0));
+      await verifyNoHandoff();
+    });
+  });
+  await t.test("unavailable binding stops before launch or attempt creation", async (test) => {
+    await mockedAttempt(test, "missing-binding", () => assert.fail("Unexpected native launch"), async ({ execute, opens, launch }) => {
+      test.mock.method(fs, "statfs", async () => ({ type: 0 }));
+      syncBuiltinESMExports();
+      await assert.rejects(execute(), /binding unavailable/);
+      assert.equal(launch.mock.callCount(), 0);
+      assert.equal(opens.mock.callCount(), 0);
+    });
+  });
+  await t.test("Darwin and Windows refuse launch without equivalent transport binding", async (test) => {
+    await mockedAttempt(test, "unsupported-platform", () => assert.fail("Unexpected native launch"), async ({ execute, opens, launch }) => {
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      try {
+        for (const value of ["darwin", "win32"]) {
+          Object.defineProperty(process, "platform", { ...platform, value });
+          await assert.rejects(execute(), /binding unavailable/);
+        }
+        assert.equal(launch.mock.callCount(), 0);
+        assert.equal(opens.mock.callCount(), 0);
+      } finally {
+        Object.defineProperty(process, "platform", platform);
+      }
+    });
+  });
+  await t.test("a no-follow refusal on the anchored target blocks handoff", async (test) => {
+    await mockedAttempt(test, "unsafe-target", () => settled, async ({ execute, opens, verifyNoHandoff }) => {
+      const original = fs.open;
+      test.mock.method(fs, "open", (p, flags, ...rest) => {
+        if (p.endsWith("/stdout.log")) {
+          assert.match(p, /^\/proc\/self\/fd\/\d+\/stdout\.log$/);
+          assert.equal(flags & (constants.O_EXCL | constants.O_NOFOLLOW | constants.O_TRUNC),
+            constants.O_EXCL | constants.O_NOFOLLOW);
+          throw Object.assign(new Error("Target exists"), { code: "EEXIST" });
+        }
+        return original(p, flags, ...rest);
+      });
+      syncBuiltinESMExports();
+      await assert.rejects(execute(), { code: "EEXIST" });
+      assert.ok(!opens.mock.calls.some(({ arguments: [p] }) => p.endsWith("/stderr.log")));
+      await verifyNoHandoff();
+    });
+  });
+  await t.test("Codex uses bounded stdout with no native output-file writer", async (test) => {
+    await mockedAttempt(test, "codex-stdout", (spec) => {
+      assert.equal(spec.argv.at(-1), "--json");
+      assert.ok(!spec.argv.includes("-o"));
+      return settled;
+    }, async ({ execute }) => {
+      const { admitted, transport } = await execute({
+        runtime: { ...runtime, adapter: "codex", client: "codex", version: "0.169.0" },
+        transportRoute: "stdin",
+      });
+      assert.equal(admitted.executionCompleted, true);
+      assert.ok(!transport.argv.includes("-o"));
+    });
+  });
 });

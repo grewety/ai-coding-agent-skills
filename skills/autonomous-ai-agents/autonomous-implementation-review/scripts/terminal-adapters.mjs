@@ -3,9 +3,10 @@
 // exception admission/expiry, and legacy-route migration.
 import { runBoundedWorker, captureLimit } from "./bounded-worker.mjs";
 import { createHash } from "node:crypto";
-import { lstat, mkdtemp } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdtemp, open, realpath, statfs } from "node:fs/promises";
 import path from "node:path";
-import { createAttempt, publishResult, readHandoff, safePath, writeClosed } from "./worker-handoff.mjs";
+import { createAttempt, publishResult, readHandoff } from "./worker-handoff.mjs";
 import { requireQualifiedPilot } from "./adapter-qualification.mjs";
 
 const need = (ok, message) => { if (!ok) throw new Error(message); };
@@ -745,35 +746,121 @@ function parseNativeReviewFindings(lines) {
   return parsed;
 }
 
-export async function executeTerminalAdapterAttempt({
-  directory, request, excludedRoots, runtime, scratchRoot, roleBinding,
-  command = process.execPath, runnerPrefixArgs = [], args = null, promptText, transportRoute = null,
-  completionKind = "exit", turnId = "turn-1", humanWait = null, records = CANDIDATE_RECORDS,
-}) {
+const streamLimits = Object.freeze({ stdoutLimit: 4 * 1024 * 1024, stderrLimit: 1024 * 1024 });
+const fdPath = (handle) => `/proc/self/fd/${handle.fd}`;
+
+function openCaptureEntry(parent, name, flags, mode) {
+  const parts = name.split("/");
+  if (parts.includes("..") || parts.length !== 1 || name === "." || !name) {
+    throw new Error("Unsafe transport directory entry");
+  }
+  return open(path.join(fdPath(parent), name), flags | constants.O_NOFOLLOW, mode);
+}
+
+async function openCaptureDirectory(directory) {
+  const flags = constants.O_DIRECTORY | constants.O_RDONLY;
+  let handle = await open("/", flags | constants.O_NOFOLLOW);
+  try {
+    // Walk from the filesystem root with one pinned, no-follow lookup per component.
+    for (const component of directory.split("/").filter(Boolean)) {
+      const parent = handle;
+      handle = await openCaptureEntry(parent, component, flags);
+      await parent.close();
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+async function verifyCaptureBinding(directory, handle) {
+  need(await realpath(fdPath(handle)) === directory, "Transport capture directory binding lost");
+  const current = await openCaptureDirectory(directory);
+  try {
+    const [bound, visible] = await Promise.all([handle.stat({ bigint: true }), current.stat({ bigint: true })]);
+    need(bound.dev === visible.dev && bound.ino === visible.ino, "Transport capture directory binding lost");
+  } finally {
+    await current.close();
+  }
+}
+
+async function withTransportCapture(scratchRoot, execute) {
+  absolute(scratchRoot);
+  need(process.platform === "linux" && Number.isInteger(constants.O_DIRECTORY) &&
+    Number.isInteger(constants.O_NOFOLLOW), "Stable transport capture binding unavailable");
+  // Linux procfs magic links resolve against the already-open directory descriptor.
+  need((await statfs("/proc/self/fd")).type === 0x9fa0, "Stable transport capture binding unavailable");
+  const scratch = await openCaptureDirectory(scratchRoot);
+  try {
+    await verifyCaptureBinding(scratchRoot, scratch);
+    const created = await mkdtemp(path.join(fdPath(scratch), "transport-"));
+    const entryName = path.basename(created);
+    const directory = path.join(scratchRoot, entryName);
+    const handle = await openCaptureEntry(scratch, entryName, constants.O_RDONLY | constants.O_DIRECTORY);
+    try {
+      const verify = () => verifyCaptureBinding(directory, handle);
+      await verify();
+      const write = async (target, bytes) => {
+        const name = path.basename(target);
+        need(target === path.join(directory, name) && name !== "." && name !== "..", "Unsafe transport capture target");
+        await verify();
+        const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
+        const file = await openCaptureEntry(handle, name, flags, 0o400);
+        try {
+          const entry = await file.stat();
+          need(entry.isFile() && entry.nlink === 1, "Unsafe transport capture sink");
+          let offset = 0;
+          while (offset < bytes.length) {
+            const { bytesWritten } = await file.write(bytes, offset, bytes.length - offset, offset);
+            need(bytesWritten > 0, "Incomplete transport capture write");
+            offset += bytesWritten;
+          }
+          await file.sync();
+        } finally {
+          await file.close();
+        }
+      };
+      return await execute({ directory, verify, write });
+    } finally {
+      await handle.close();
+    }
+  } finally {
+    await scratch.close();
+  }
+}
+
+export async function executeTerminalAdapterAttempt(options) {
+  const { directory, request, excludedRoots, roleBinding, scratchRoot } = options;
   if (roleBinding !== undefined) requireQualifiedPilot(request.identity.role, roleBinding,
     { excluded: [directory, request.identity.workspace, ...excludedRoots] });
-  await safePath(scratchRoot);
-  need((await lstat(scratchRoot)).isDirectory(), "Unsafe worker scratch root");
-  const captureDir = await mkdtemp(path.join(scratchRoot, "transport-"));
+  return withTransportCapture(scratchRoot, (capture) => executeBoundAttempt(options, capture));
+}
+
+async function executeBoundAttempt({
+  directory, request, excludedRoots, runtime, scratchRoot,
+  command = process.execPath, runnerPrefixArgs = [], args = null, promptText, transportRoute = null,
+  completionKind = "exit", turnId = "turn-1", humanWait = null, records = CANDIDATE_RECORDS,
+}, capture) {
   const effectivePrompt = promptText ?? `# Assignment ${request.identity.attempt}\n${request.outcome}\n`;
   const transport = preparePromptTransport({
     client: runtime.client, version: runtime.version, role: request.identity.role,
     session: runtime.session, workspace: request.identity.workspace,
     profile: runtime.profile ?? null,
     prompt: effectivePrompt,
-    captureDir, preferredRoute: transportRoute, records,
+    captureDir: capture.directory, preferredRoute: transportRoute, records,
   });
   need(transport.action === "ready", `Transport preparation failed: ${transport.reason ?? transport.status}`);
   if (runtime.client === "hermes") {
     need(transport.argv[0] === "--profile" && transport.argv[1] === runtime.profile, "Hermes launch must bind --profile <verified-profile> in argv");
   }
-  const spawnedArgs = args === null ? [...runnerPrefixArgs, ...transport.argv] : args;
-  need(Array.isArray(spawnedArgs) && !spawnedArgs.includes(effectivePrompt), "Spawned argv must never contain the prompt payload");
-  const tail = spawnedArgs.slice(spawnedArgs.length - transport.argv.length);
+  const requestedArgs = args === null ? [...runnerPrefixArgs, ...transport.argv] : args;
+  need(Array.isArray(requestedArgs) && !requestedArgs.includes(effectivePrompt), "Spawned argv must never contain the prompt payload");
+  const tail = requestedArgs.slice(requestedArgs.length - transport.argv.length);
   need(tail.length === transport.argv.length && tail.every((v, idx) => v === transport.argv[idx]), "Spawned argv must preserve transport.argv");
   need(Buffer.byteLength(effectivePrompt, "utf8") <= captureLimit, "Prompt capture limit exceeded");
   const expected = await createAttempt({ directory, request, excludedRoots: [...excludedRoots, scratchRoot] });
-  if (transport.promptFilePath) await writeClosed(transport.promptFilePath, Buffer.from(effectivePrompt), true);
+  if (transport.promptFilePath) await capture.write(transport.promptFilePath, Buffer.from(effectivePrompt));
   const env = {
     PATH: process.env.PATH,
     HOME: scratchRoot,
@@ -781,17 +868,27 @@ export async function executeTerminalAdapterAttempt({
     WORKER_ATTEMPT_DIR: directory,
     WORKER_PROMPT_FILE: transport.promptFilePath ?? "",
   };
+  // Codex's optional output-file flag gives the worker a pathname-based write.
+  // The adapter uses its bounded stdout instead, with no unmanaged capture sink.
+  const spawnedArgs = runtime.client === "codex" ? requestedArgs.slice(0, -2) : requestedArgs;
+  if (runtime.client === "codex") transport.argv = transport.argv.slice(0, -2);
+  await capture.verify();
   const proc = await runBoundedWorker(command, spawnedArgs, {
-    cwd: request.identity.workspace, env, input: transport.stdinBytes ?? undefined,
+    cwd: request.identity.workspace, env, input: transport.stdinBytes ?? undefined, ...streamLimits,
   });
+  // The Linux supervisor reports quiescence only after subreaper adoption
+  // and waitpid establish that it owns no remaining children. Group emptiness
+  // or an exit report without that positive readback cannot authorize handoff.
+  need(proc.quiescent === true && ["exit", "surviving-descendants", "timeout",
+    "stdout-quota", "stderr-quota"].includes(proc.outcome) &&
+    (Number.isSafeInteger(proc.code) || text(proc.signal)), "Worker process tree has no verified quiescence");
   const { stdout: stdoutBytes, stderr: stderrBytes, code: exitCode, signal } = proc;
+  need(Buffer.isBuffer(stdoutBytes) && stdoutBytes.length <= streamLimits.stdoutLimit &&
+    Buffer.isBuffer(stderrBytes) && stderrBytes.length <= streamLimits.stderrLimit, "Worker capture limit unverifiable");
   const exitBytes = Buffer.from(`${signal ?? exitCode ?? "unknown"}\n`, "utf8");
-  await Promise.all([
-    writeClosed(transport.captures.stdoutPath, stdoutBytes, true),
-    writeClosed(transport.captures.stderrPath, stderrBytes, true),
-    writeClosed(transport.captures.exitPath, exitBytes, true),
-  ]);
-  need(proc.quiescent, "Worker process tree has no verified quiescence");
+  await capture.write(transport.captures.stdoutPath, stdoutBytes);
+  await capture.write(transport.captures.stderrPath, stderrBytes);
+  await capture.write(transport.captures.exitPath, exitBytes);
   const normalExit = proc.outcome === "exit" && exitCode === 0 && signal === null;
 
   const hasNativeOutput = stdoutBytes.length > 0;
@@ -885,6 +982,7 @@ export async function executeTerminalAdapterAttempt({
     outputs: {},
     completion,
   };
+  await capture.verify();
   await publishResult({ expected, runtime, result, files });
   const admitted = await readHandoff({ expected, runtime });
   return { expected, transport, admitted };
