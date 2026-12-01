@@ -42,9 +42,11 @@ delegated authority requires a separately matching runtime assignment.
    chooses mode, generates the change name once, prepares the isolated
    checkout, and uses native planning. Include applicable native validation,
    issue readback and independent charter review. An opted-in and authorized
-   proposal freezes one plan-only commit with its exact approval card.
-   Append `draft only` or `no commits` to preserve the uncommitted stop.
-3. Reply `changes: <feedback>` to revise within scope, `approve` to approve
+   proposal freezes one plan-only commit. For a verified `propose-to-finish-ready`
+   parent, validate the sealed brief and charter, then continue only after the
+   exact matching brief-bound approval and local grant are verified. Other
+   policies retain their required approval card. Append `draft only` or `no commits` to preserve the uncommitted stop.
+3. Where an approval card is required, reply `changes: <feedback>` to revise within scope, `approve` to approve
    the displayed freeze only, or `approve and run` to also record a
    separately bounded local grant. A replacement freeze needs its own card.
    If identity, reply context or a prior handoff cannot be verified, use the
@@ -154,8 +156,11 @@ authority. From another host use the equivalent activation syntax above.
 4. Once protected merge is verified, run the declared integrated gates on
    the actual containing revision. Prepare the receipt and record-only
    archive. Run full `npm test` on the exact archived tree using the packaged
-   disposable gate procedure and obtain a fresh independent factual review
-   bound to its SHA and gates before publishing the closure PR. Use a factual
+   disposable gate procedure. A qualifying schema-2 record-only closure may
+   instead use the verified complete archive-only tree comparison, byte-identical
+   relocation, receipt lineage and exact closure gates when the integrated policy
+   permits it. Otherwise obtain a fresh independent factual review bound to the
+   closure SHA and gates before publishing the closure PR. Use a factual
    issue link and explain that the issue will be closed explicitly after
    protected merge and archive readback. Automatic closure could precede that
    evidence. Verify the accepted receipt, close explicitly, and read back the

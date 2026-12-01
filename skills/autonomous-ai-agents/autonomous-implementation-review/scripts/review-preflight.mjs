@@ -28,8 +28,9 @@ export function createDirectPacket({ verifyDirectPacket, receiptContext, Receipt
         runtime = expect.fallbackRuntime;
         launch = fallback;
       }
-      return verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index, launch,
+      const result = verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index, launch,
         stdout, runtime, maxBudgetUsd: expect.maxBudgetUsd, proofLevel: expect.proofLevel, reference: "direct-cli:" + request.session });
+      return expect.fallbackRuntime && !result.failure ? { ...result, reviewer: { runtime, session: launch.session } } : result;
     } catch (error) {
       const failure = { failure: request.mode === "approach" ? "invalid-receipt" : "receipt-invalid",
         ...(request.mode === "candidate" ? { rejection: { packet: index + 1, packetSha256: launch.inventorySha256,
@@ -50,6 +51,13 @@ export function pinnedFallbackRuntime(runtime, fallback) {
   delete result.reasoningEffort;
   if (fallback.reasoningEffort !== undefined) result.reasoningEffort = fallback.reasoningEffort;
   return result;
+}
+
+export function directRuntime(expect, session, observations) {
+  const reviewer = observations.find((item) => item?.reviewer)?.reviewer;
+  const { client, model, version, provider } = reviewer?.runtime ?? expect.runtime;
+  return { adapter: client, client, model, version, session: reviewer?.session ?? session, provider,
+    configurationSource: expect.configurationSha256, configurationScope: "direct-cli", readOnly: true };
 }
 
 export function collectFallbackSession(launch, sessions, priorSessions, nativeSessions, request) {

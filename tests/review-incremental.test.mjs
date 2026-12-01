@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { admitDirectReceipt, ReceiptFramingError } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
@@ -341,4 +341,71 @@ test("candidate and probe preflight reject native authentication homes overlappi
     "--output", path.join(host.authentication.home, "not-yet-created")));
   assert.match(error, /authentication home overlaps a protected review path/);
   assert.ok(!error.includes(host.authentication.home));
+});
+
+
+async function fallbackRun(f, ...args) {
+  const offlinePath = process.platform === "win32" ? f.gitDirs : f.file("empty-path");
+  return reviewFixtureCommand(args[0] === "--verify" ? { ...f.env, PATH: offlinePath } : f.env, args);
+}
+async function fallbackPrepare(f) {
+  const prep = await fallbackRun(f, "--prepare", ...f.flags, ...f.hostFlags);
+  assert.match(prep.runtime?.supervisor.executableSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(prep));
+  Object.assign(f.expect, prep); await writeFile(f.file("expect.json"), jsonBytes(f.expect)); return prep;
+}
+async function fallbackQualify(f, prep) {
+  const filename = f.file("admission.json"), admission = JSON.parse(await readFile(filename, "utf8"));
+  const nativeQualification = { schemaVersion: 1, kind: "native-reviewer-qualification", reference: "fixture-qualification",
+    accountReference: "fixture-account", verified: true, runtimeSha256: hash(jsonBytes(prep.runtime)),
+    configurationSha256: f.expect.configurationSha256, proofLevel: prep.proofLevel };
+  await writeFile(filename, jsonBytes({ ...admission, nativeQualification }));
+}
+async function fallbackReplay(f, phase) {
+  const launch = await fallbackRun(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  assert.equal(launch.phase, phase, JSON.stringify(launch)); f.expect.statusSha256 = launch.statusSha256;
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const verified = await fallbackRun(f, "--verify", ...f.flags, ...f.evidenceFlags);
+  assert.equal(verified.phase, phase); assert.equal(verified.deliveryAccepted, false); return { launch, verified };
+}
+
+for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-auth", "upstream-auth-failed"], ["fallback-mixed", "upstream-auth-failed"], ["fallback-conflict", "client-failed"]]) {
+  test(`pinned agy fallback handles ${behavior} with replayable model identity`, { skip: process.platform === "win32" }, async t => {
+    const f = await directFixture(t, behavior, { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true });
+    const prep = await fallbackPrepare(f);
+    assert.equal(prep.fallbackRuntime.model, "gemini-4-carbon-medium");
+    await fallbackQualify(f, prep);
+    const { verified } = await fallbackReplay(f, expected);
+    const capture = JSON.parse(await readFile(path.join(f.output, "launch.json"), "utf8")).launches[0];
+    assert.equal(capture.runtime.model, "claude-opus-5-5-medium");
+    if (expected === "complete") {
+      assert.equal(capture.fallback.runtime.model, "gemini-4-carbon-medium");
+      assert.notEqual(capture.session, capture.fallback.session);
+      assert.equal(verified.result.runtime.model, "gemini-4-carbon-medium");
+      assert.equal(verified.result.runtime.session, capture.fallback.session);
+      assert.equal(verified.sessions.length, 2);
+      const { fallback, ...primary } = capture;
+      const prepared = await buildExport(f.request);
+      const checkPrimary = (launch) => verifyDirectPacket({ request: f.request, context: receiptContext(f.request, prepared),
+        prepared, index: 0, launch, stdout: Buffer.alloc(0), runtime: prep.runtime, maxBudgetUsd: prep.maxBudgetUsd,
+        proofLevel: "receipt-only", reference: "fixture" });
+      assert.equal(checkPrimary(primary).failure, "upstream-rate-limited");
+      assert.throws(() => checkPrimary({ ...primary, invocationSha256: null, process: { ...primary.process, outcome: "not-started" } }), /invocation|upstream/i);
+      assert.throws(() => checkPrimary({ ...primary, process: { ...primary.process, quiescent: false } }), /upstream/i);
+      assert.throws(() => checkPrimary({ ...primary, diagnosticEvidence: undefined }), /upstream/i);
+      f.expect.fallbackRuntime.model = "unapproved-model";
+      await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+      assert.match((await fallbackRun(f, "--verify", ...f.flags, ...f.evidenceFlags)).error, /fallback runtime/i);
+    } else assert.equal(capture.fallback, undefined);
+  });
+}
+test("mixed primary and fallback packet attribution replays each reviewer", { skip: process.platform === "win32" }, async t => {
+  const f = await directFixture(t, "fallback-second", { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true, count: 2 });
+  const prep = await fallbackPrepare(f); await fallbackQualify(f, prep);
+  const { verified } = await fallbackReplay(f, "complete");
+  const launches = JSON.parse(await readFile(path.join(f.output, "launch.json"), "utf8")).launches;
+  const receipt = JSON.parse(await readFile(path.join(f.output, "receipt.json"), "utf8"));
+  assert.equal(verified.result.runtime.model, "claude-opus-5-5-medium");
+  assert.equal(receipt.reviewers[0].session, launches[0].session);
+  assert.equal(receipt.reviewers[1].session, launches[1].fallback.session);
+  assert.equal(receipt.reviewers[1].runtime.model, "gemini-4-carbon-medium");
 });

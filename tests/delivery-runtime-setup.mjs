@@ -32,7 +32,7 @@ export function exec(executable, args) {
   return result;
 }
 export async function fixture(t, { integratedOptIn = true, staged = false, exclusive = false, continuous = false,
-  proposeToFreeze = false, proposeToFinishReady = false, lowTouch = false, extraScope = [], defaultWorkspace = false, mechanicalFixture = false, beforeFreeze } = {}) {
+  proposeToFreeze = false, proposeToFinishReady = false, lowTouch = false, extraScope = [], defaultWorkspace = false, mechanicalFixture = false, planningExtra = false, testGate = gateArgv, beforeFreeze } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "delivery-runtime-")));
   t.after(async () => {
     // The contained reviewer seals export and output directories at 0500.
@@ -64,7 +64,7 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
   const contract = { schemaVersion: 1, outcome: "Deliver the widget", scope: [current, "widget.txt", ...extraScope],
     invariants: ["Use only local synthetic fixture data"], nonGoals: ["Publish"],
     adaptableAssumptions: ["Legacy fixture still uses its previous value"], acceptance: ["Widget loads"],
-    gates: [gateArgv], localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 2 } };
+    gates: [testGate], localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 2 } };
   const writePlan = async (dir) => {
     await Promise.all([
       write(dir, "openspec/config.yaml", "schema: spec-driven\n"),
@@ -74,18 +74,20 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
       write(dir, `${own}/tasks.md`, "# Tasks\n\n## 1. Widget\n- [ ] 1.1 Pass the widget gate\n" +
         (staged ? "\n## 2. External\n- [ ] 2.1 Run separate preview\n" : "")),
     ]);
+    if (planningExtra) await write(dir, `${own}/notes.md`, "approved\n");
     if (!integratedOptIn && !exclusive) await write(dir, "AGENTS.md", "# Unintegrated opt-in\n<!-- openspec-delivery-mode: goal-first -->\n");
   };
   const templateKey = JSON.stringify(["delivery-plan", integratedOptIn, proposeToFinishReady, proposeToFreeze, exclusive, lowTouch,
-    staged, continuous, extraScope, mechanicalFixture, Boolean(beforeFreeze)]);
+    staged, continuous, extraScope, mechanicalFixture, planningExtra, testGate, Boolean(beforeFreeze)]);
   const prepared = await copyGitTemplate(templateKey, repo, async (template) => {
     git(template, "init", "-b", "main");
     await write(template, "AGENTS.md", `# Fixtures\n${integratedOptIn ? "<!-- openspec-delivery-mode: goal-first -->\n" : ""}` +
       (proposeToFinishReady ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" :
         proposeToFreeze ? "<!-- openspec-proposal: propose-to-freeze -->\n" : "") +
       (exclusive ? "<!-- openspec-worker-runtime: exclusive -->\n" : "") +
-      (lowTouch ? "<!-- openspec-low-touch: {} -->\n" : "") +
+      (lowTouch ? `<!-- openspec-low-touch: ${JSON.stringify(typeof lowTouch === "object" ? lowTouch : {})} -->\n` : "") +
       (mechanicalFixture ? '<!-- openspec-mechanical-companions: {"packages":{"skills/software-development/example-skill":["README.md"]}} -->\n' : ''));
+    if (mechanicalFixture) await write(template, 'skills/software-development/example-skill/SKILL.md', '---\nversion: 1.0.0\n---\n');
     if (mechanicalFixture) await write(template, 'README.md', '# example-skill\nVersion 1.0.0\nalpha\nbeta\ngamma\ndelta\nepsilon\n');
     await write(template, ".gitignore", "/dist/\n/ignored-input\n");
     await write(template, "widget.txt", "old");

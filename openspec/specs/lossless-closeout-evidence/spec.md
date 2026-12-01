@@ -97,14 +97,15 @@ pagination or completeness state.
 
 ### Requirement: Factual closure review and successor evidence
 The delivery procedure SHALL require a fresh independent factual review for the
-exact closure SHA after local closure gates and before authorized publication.
+exact closure SHA after local closure gates and before authorized publication,
+unless the integrated policy admits the verified schema-2 record-only proof.
+Record the proof used and retain fresh review whenever that proof is unavailable.
 It SHALL preserve review identity and correction history across successors.
 
 #### Scenario: Record-only closure review
 - **WHEN** a closure branch contains receipt, evidence, and archive movement
-- **THEN** a new independent reviewer verifies retained hashes, representation
-  round-trips, archive identity, and factual claim completeness at that closure SHA
-- **AND** the review does not reuse the implementation-review session, packet, or JSON
+- **THEN** the Driver records either the permitted schema-2 deterministic proof of the complete archive-only tree, byte-identical relocation, receipt lineage and exact closure gates, or a fresh independent factual review at that closure SHA
+- **AND** any review does not reuse the implementation-review session, packet, or JSON; unavailable proof requires the fresh review
 
 #### Scenario: Closure correction successor
 - **WHEN** a closure finding requires a correction

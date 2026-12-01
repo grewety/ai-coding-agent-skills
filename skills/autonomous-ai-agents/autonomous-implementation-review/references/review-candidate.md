@@ -31,7 +31,8 @@ The optional second preparation form creates the request's pinned reviewer works
 
 Use a schema 2 expectation with `requestSha256`, `configurationSha256`,
 `exportSha256` (null before preparation), and `model`. Retain the returned
-`runtime` and `maxBudgetUsd` together with the export pin. Runtime binds the
+`runtime` and `maxBudgetUsd` together with the export pin. When preparation returns
+`fallbackRuntime`, retain that exact pin through checking, launch and offline verification. Runtime binds the
 installed executable, native version, supported CLI controls and supervisor.
 A candidate binds
 the exact base, plan and target, complete diff, gate evidence and assigned

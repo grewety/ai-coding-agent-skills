@@ -16,7 +16,7 @@ Under `finish`, delivery SHALL bound waits for exact reviewed PR head checks, re
 #### Scenario: Same-head checks complete
 - WHEN authorized checks and reviews pass on the reviewed SHA
 - THEN perform protected merge, integrated gates, scope-bound spec promotion, record-only archive, acceptance-bound issue closure and cleanup; skip completed merges
-- AND run full tests and fresh exact-closure review before archive publication
+- AND run full tests and exact closure gates before archive publication; require fresh exact-closure review unless the integrated policy admits the verified schema-2 deterministic record-only proof
 #### Scenario: Wait stops
 - WHEN required checks or deploy gates fail, human action is needed, head changes or time expires
 - THEN pause with exact head, evidence, reason and protection/ruleset checks; seek bounded disposition for optional queues without requiring or rerunning them

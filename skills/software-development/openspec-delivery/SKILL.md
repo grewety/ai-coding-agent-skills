@@ -169,7 +169,10 @@ under the same authorized scope and revalidate; native OpenSpec does not add it.
 Before a pull request is merged, and before its branch is deleted, require a
 verdict from `/autonomous-implementation-review` by a reviewer that did not
 implement that candidate. The verdict binds the exact SHA. Disposition every
-finding. The Driver cannot review its own candidate. That verdict is not
+finding. The Driver cannot review its own candidate. A qualifying schema-2 record-only
+closure may use its verified archive-only tree, byte-identical relocation,
+receipt lineage and exact closure gates when the integrated policy permits;
+otherwise require fresh independent closure review. That verdict is not
 a GitHub approving review and not risk acceptance. If the host cannot run a
 different reviewer, stop.
 
@@ -325,8 +328,11 @@ otherwise.
    required gates on a named integrated/containing revision and retain output.
    Failure blocks completion and requires an explicit repair/revert decision.
 11. Only after successful integrated verification, prepare an append-only truthful
-    receipt and record-only archive PR. Use the receipt check and independently
-    review factual claims. Do not reapply deltas already incorporated in current
+    receipt and record-only archive PR. Use the receipt check and verify the exact
+    closure gates. Where the integrated policy admits schema-2 deterministic
+    proof, verify complete archive-only trees, byte-identical relocation and receipt
+    lineage; otherwise independently review factual claims at the closure SHA.
+    Do not reapply deltas already incorporated in current
     specs; reconcile differing current specs explicitly. An archive requiring new
     current-spec changes needs renewed verification, not a record-only exception.
 12. Under `finish` authority, retire clean dedicated worktrees using `workspace.md`

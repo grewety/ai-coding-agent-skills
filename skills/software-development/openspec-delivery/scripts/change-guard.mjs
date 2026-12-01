@@ -115,8 +115,6 @@ const gitBytes = (repo, ...args) => runGit(repo, 64 * 1024 * 1024, args);
 const git = (repo, ...args) => decode(gitBytes(repo, ...args), "Git output is not valid UTF-8");
 
 export function commit(repo, value) {
-  // The simple-store inspection admits only format-0 repositories without
-  // extensions; all other layouts ask Git live for their object format.
   const length = inspectImmutableStore(repo, childEnv()) ? 40 : git(repo, "rev-parse", "--show-object-format").trim() === "sha256" ? 64 : 40;
   requireThat(typeof value === "string" && new RegExp(`^[a-f0-9]{${length}}$`).test(value), "Expected a full literal commit SHA");
   requireThat(git(repo, "rev-parse", "--verify", `${value}^{commit}`).trim() === value, "Commit identity mismatch");
@@ -305,8 +303,9 @@ export function goalContractContentDigest(repo, ref, change, policyRevision, tar
   const layout = planningLayout(change);
   const proposal = `${layout.directory}/proposal.md`;
   const task = `${layout.directory}/tasks.md`;
-  const paths = Object.keys(snapshot.inputs).filter((file) => file === proposal || file === task ||
-    file.startsWith(`${layout.specs}/`)).sort();
+  // Preserve legacy content identity until the packet-cap policy is adopted.
+  const paths = Object.keys(snapshot.inputs).filter((file) => policy.lowTouch?.maxPackets !== undefined ||
+    file === proposal || file === task || file.startsWith(`${layout.specs}/`)).sort();
   requireThat(paths.includes(proposal) && paths.includes(task) && paths.some((file) => file.startsWith(`${layout.specs}/`)),
     "Incomplete Goal Contract content inventory");
   const tree = entries(repo, ref, paths);
@@ -446,8 +445,6 @@ function evidence(file, versions = [1]) {
   const absolute = path.resolve(file);
   const before = lstatSync(absolute);
   requireThat(before.isFile() && !before.isSymbolicLink() && before.size <= MAX_EVIDENCE_BYTES, "Expected a regular bounded evidence JSON file");
-  // Read through one descriptor: the path cannot be swapped for a symlink or larger
-  // file between inspection and use. O_NOFOLLOW is applied where the platform has it.
   let descriptor;
   try { descriptor = openSync(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0)); }
   catch { throw new Error("Expected a regular bounded evidence JSON file"); }

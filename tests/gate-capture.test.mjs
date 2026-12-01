@@ -69,7 +69,7 @@ test('parallel isolated capture binds the exact revision and retains failures', 
 
 test('gate capture rejects private absolute paths before creating evidence', async t => {
   const f = fixture(t);
-  for (const arg of ['/home/alice/private/rules', '--config=C:\\Users\\Alice\\rules', '/tmp/private-rules']) {
+  for (const arg of ['/home/alice/private/rules', '--config=C:\\Users\\Alice\\rules', '/tmp/private-rules', '/srv/private/rules', '--config=/opt/private/rules', '--config:/srv/rules', '-I/srv/rules', '../outside/rules', 'D:\\private\\rules']) {
     const output = path.join(f.root, `rejected-${Buffer.from(arg).toString('hex')}.json`);
     await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent,
       gates: [{ argv: ['scanner', arg], timeoutMs: 5000 }], output }), /private absolute host path/);

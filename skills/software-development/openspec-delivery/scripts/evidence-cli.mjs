@@ -19,9 +19,10 @@ const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(val
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const noNul = (value) => typeof value === "string" && !value.includes("\0");
 // Host-private paths are not portable gate evidence and can disclose profile state.
-const privateGatePath = (arg) => /(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg);
+const privateGatePath = (arg) => /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
 function portableGateCommands(commands) {
-  requireThat(commands.every(({ argv }) => Array.isArray(argv) && argv.every(arg => typeof arg === "string" && !privateGatePath(arg))),
+  requireThat(commands.every(({ argv }) => Array.isArray(argv) && argv.every((arg, index) => typeof arg === "string" &&
+    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg)))),
     "Gate command contains a private absolute host path");
 }
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });

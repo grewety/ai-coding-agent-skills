@@ -243,7 +243,7 @@ const passProcess = (process) => process.quiescent === true && process.code === 
 export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
-  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail"]);
+  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence"]);
   fields(launch.process, ["code", "signal", "outcome", "quiescent"], "Direct-CLI process settlement");
   need(launch.schemaVersion === 1 && launch.packet === index + 1 && uuid(launch.session) &&
     equal(launch.runtime, runtime) && launch.backend === runtime.supervisor.backend &&
@@ -270,11 +270,28 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
         (launch.diagnostic === "invalid-native-output" && !proofLevel && typeof launch.diagnosticDetail === "string" &&
           diagnosticDetailPattern.test(launch.diagnosticDetail))) &&
       stdout.length === 0, "Invalid Direct-CLI failure evidence");
+    if (["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(launch.diagnostic)) {
+      const evidence = launch.diagnosticEvidence;
+      const patterns = { "upstream-rate-limited": /^(?:rate.limit|429)$/i, "upstream-overloaded": /^(?:overload|52[39])$/i,
+        "upstream-model-unavailable": /^model unavailable$/ };
+      for (const observation of [launch.before, launch.after]) {
+        fields(observation, ["head", "statusSha256", "contentSha256"], "failed worktree observation");
+        need(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(observation.head) &&
+          digest(observation.statusSha256) && digest(observation.contentSha256) &&
+          (request.mode !== "candidate" || observation.head === request.snapshot.target), "Unbound failed worktree observation");
+      }
+      need(typeof evidence === "string" && evidence.length <= 256 && /^[A-Za-z0-9 .:_-]+$/.test(evidence) &&
+        patterns[launch.diagnostic].test(evidence) && !/\b40[13]\b|unauthenticated|authentication (?:required|failed)/i.test(evidence) &&
+        launch.invocationSha256 === fingerprint && launch.process.quiescent === true && launch.process.outcome === "exit" &&
+        Number.isSafeInteger(launch.process.code) && launch.process.code > 0 && launch.process.signal === null &&
+        launch.before && launch.after && equal(launch.before, launch.after) && launch.exportBefore === true &&
+        launch.exportAfter === true && launch.copyBefore === true && launch.copyAfter === true, "Unproved upstream failure");
+    } else need(launch.diagnosticEvidence === undefined, "Unexpected upstream evidence");
     return { failure: launch.diagnostic,
       ...(launch.diagnosticReason ? { reason: launch.diagnosticReason } : {}),
       ...(launch.diagnosticDetail ? { detail: launch.diagnosticDetail } : {}) };
   }
-  need(launch.diagnosticReason === undefined && launch.diagnosticDetail === undefined, "Unexpected Direct-CLI diagnostic reason");
+  need(launch.diagnosticReason === undefined && launch.diagnosticDetail === undefined && launch.diagnosticEvidence === undefined, "Unexpected Direct-CLI diagnostic reason");
   for (const observation of [launch.before, launch.after]) {
     fields(observation, ["head", "statusSha256", "contentSha256"], "worktree observation");
     need(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(observation.head) &&

@@ -89,9 +89,10 @@ preserves both streams and hashes, and checks retained readback claims offline.
 Keep `references/evidence-retention.md`, `scripts/evidence-retention.mjs` and
 `scripts/evidence-cli.mjs` in complete packages and copies.
 Rejected records remain distinct from successor dispositions with inherited
-two-cycle continuity. Closure requires local closure gates, fresh independent
-factual review at the exact closure SHA, then separately authorized publication;
-implementation, integrated and closure evidence are not interchangeable.
+two-cycle continuity. Closure requires exact closure gates and, unless the
+integrated policy admits a verified schema-2 record-only archive proof, fresh
+independent factual review at the closure SHA. Publication remains separately
+authorized; implementation, integrated and closure evidence are not interchangeable.
 
 Companion installation: [Claude Desktop (no terminal)](#install-with-claude-desktop) ·
 [Hermes](#install-with-hermes) ·
@@ -421,7 +422,7 @@ same-session human-input fallback).
 For a project that explicitly adopts the short-invocation policy, the operator
 sends the host-native next or delivery invocation to advance the approved local
 outcome or Task-Guided group. The bounded grant includes setup, bootstrap,
-orchestrator-only task updates and previewed local commits. Operator restrictions
+Driver-owned task updates and previewed local commits; an explicitly selected sub-worker does not write Git or task progress. Operator restrictions
 persist and inspect is read-only.
 
 | Host | Inspect | Continue | Local delivery |
@@ -495,7 +496,7 @@ artifact, use only its documented repository-tracked location.
 #### What persists across sessions and machines
 
 - `openspec/changes/<name>/tasks.md` is the sole mutable task authority for the
-  selected change. The orchestrator is the only writer. Executors do not edit it.
+  selected change. The Driver is the only writer. An explicitly selected sub-worker does not edit it.
 - A GitHub issue or pull request, when the operator asked for one, is a
   documentation or review record. It is not another plan.
 - Scratch logs, patches, and agent reports are temporary evidence only. They are

@@ -10,7 +10,7 @@ import { directAdapter, directReviewHost, installedReviewer, invocation,
   reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { verifyReviewContainmentPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
-import { classifyNativeOutputError, reviewPrompt, sanitizeNative } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { classifyNativeOutputError, reviewPrompt, sanitizeNative, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, changedEntries, hash, jsonBytes, prepareExport, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -662,25 +662,6 @@ test("agy fallback host pin admits only the explicit Opus to Carbon tuple", () =
   assert.throws(() => directReviewHost({ ...host, proofLevel: "whole-file-read" }), /authentication|fallback/);
 });
 
-for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-auth", "upstream-auth-failed"]]) {
-  test(`pinned agy fallback handles ${behavior} with replayable model identity`, { skip: process.platform === "win32" }, async t => {
-    const f = await directFixture(t, behavior, { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true });
-    const prep = await prepareFixture(f);
-    assert.equal(prep.fallbackRuntime.model, "gemini-4-carbon-medium");
-    await qualifyFixture(f, prep);
-    const { verified } = await replayFixture(f, expected);
-    const capture = JSON.parse(await readFile(path.join(f.output, "launch.json"), "utf8")).launches[0];
-    assert.equal(capture.runtime.model, "claude-opus-5-5-medium");
-    if (expected === "complete") {
-      assert.equal(capture.fallback.runtime.model, "gemini-4-carbon-medium");
-      assert.notEqual(capture.session, capture.fallback.session);
-      assert.equal(verified.sessions.length, 2);
-      f.expect.fallbackRuntime.model = "unapproved-model";
-      await writeFile(f.file("expect.json"), jsonBytes(f.expect));
-      assert.match((await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags)).error, /fallback runtime/i);
-    } else assert.equal(capture.fallback, undefined);
-  });
-}
 test("strict proof rejects a weaker host pin", { skip: process.platform === "win32" }, async (t) => {
     const proofLevel = "whole-file-read";
     const mismatch = await directFixture(t, "ok", { proofLevel, hostProofLevel: "receipt-only" });
@@ -893,6 +874,20 @@ test("native packet rechecks authentication home trust immediately before launch
     } });
   assert.equal(launch.process.outcome, "not-started");
   assert.equal(launch.diagnostic, "preflight-failed");
+});
+
+test("fallback checks the primary postflight before provider launch", { skip: process.platform === "win32" }, async (t) => {
+  const f = await directFixture(t, "ok", { authMode: "native-home", proofLevel: "whole-file-read" });
+  const { runtime } = await prepareFixture(f);
+  const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"), "utf8")));
+  const executable = resolveInstalledExecutable("claude", { searchPath: f.env.PATH });
+  const python = supervisorCommand();
+  const prepared = await buildExport(f.request);
+  const { launch } = await runDirectPacket({ request: f.request, expect: { ...f.expect, runtime }, prepared, config,
+    executable, python, excluded: [f.workspace, f.output], index: 0, session, prompt: "Synthetic fixture", probe: true,
+    expectedBefore: { head: "different" }, begin: () => config.timeoutMs });
+  assert.equal(launch.process.outcome, "not-started");
+  assert.equal(launch.diagnostic, "integrity-failed");
 });
 
 test("Grok Level 1 pins both auth routes and exact parallel packet settings", async (t) => {

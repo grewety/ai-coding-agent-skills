@@ -654,12 +654,12 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
     need(!fix || closureReviewProof.session !== fix.deltaReview.session && closureReviewProof.reference !== fix.deltaReview.reference,
       "Closure review must use independent evidence from the PR-fix review");
   }
-  if (policy.lowTouch && !recordOnly && ["ABSENT", "OPEN"].includes(remote.closure?.state)) {
+  if (policy.lowTouch && ["ABSENT", "OPEN"].includes(remote.closure?.state)) {
     const harness = verifyReviewHostHarness(policy, { hostConfiguration: input.hostConfiguration, harness: closure.harness,
       candidate: closure.head, excluded: [repo, workspace], now });
-    need(input.hostConfiguration.sha256 === anchor.hostConfigurationSha256 &&
-      (!harness || remote.closureReview.harnessSha256 === harness.sha256 &&
-        time(harness.observedAt) <= time(remote.closureReview.observedAt)), "Closure review host or harness binding differs");
+    need(input.hostConfiguration.sha256 === anchor.hostConfigurationSha256, "Closure host binding differs");
+    if (!recordOnly && harness) need(remote.closureReview.harnessSha256 === harness.sha256 &&
+      time(harness.observedAt) <= time(remote.closureReview.observedAt), "Closure review harness binding differs");
   }
   const closed = await verifyReadyPublication(publication(identity, grant, remote, "closure", closure.head, checkpoint, now, triggerPolicy, credits),
     remote.closure, records);

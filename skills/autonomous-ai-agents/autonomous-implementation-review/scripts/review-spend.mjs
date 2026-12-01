@@ -232,6 +232,7 @@ export async function withDirectReviewSettlement(spend, run) {
 
 export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, correctionCleared = false, [ownedMarker]: markerHeld = false }) {
   await protectedLedger(root, excluded);
+  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0, "Invalid review reservation packet count");
   need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(scope.change) && scope.change.length <= 200, "Invalid review ledger change");
   const directory = path.join(root, scope.change);
   if (!extension?.envelope) {
@@ -254,7 +255,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
       fields(record, ["schemaVersion", "mode", ...scopeFields, "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
       need(reservationName(record) === name && record.change === scope.change && record.schemaVersion === 1 &&
         ["auto-approved", "explicit"].includes(record.mode) && Number.isSafeInteger(record.upperUsdMicros) &&
-        record.upperUsdMicros > 0, "Invalid retained review reservation");
+        record.upperUsdMicros > 0 && Number.isSafeInteger(record.invocations) && record.invocations > 0, "Invalid retained review reservation");
       records.push(record);
     }
     const settlements = new Map();

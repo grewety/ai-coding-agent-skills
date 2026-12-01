@@ -83,7 +83,7 @@ Finish readiness SHALL preserve exact original review provenance and require exa
 
 #### Scenario: Mechanical union merge
 - **WHEN** the only changed hunks are authorized mechanical companion union merges
-- **THEN** readiness requires at most one independently accepted targeted delta review and exact successor gates.
+- **THEN** readiness requires one independently accepted targeted delta review covering every changed companion hunk at the exact successor SHA and exact successor gates.
 
 #### Scenario: Unproven rebase
 - **WHEN** ancestry, scope, comparison or successor gate evidence is missing or other changes occur

@@ -92,7 +92,7 @@ Verification is required in the installed inventory but remains advisory in use.
 It is not an `openspec verify` CLI gate and does not independently block archive.
 Project gates, independent review and finish authority still apply. Do not use an
 upstream apply/archive prompt to bypass `openspec-delivery`: one approved local
-outcome or eligible ordered task group, orchestrator-only Git/task writes, and separately authorized finish
+outcome or eligible ordered task group, Driver-owned Git/task writes, and separately authorized finish
 remain the local policy. Other upstream workflows, including bulk archive and
 OpenSpec's own release/docs-maintainer skills, are not selected by these recipes.
 

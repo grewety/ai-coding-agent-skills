@@ -86,8 +86,25 @@ export function discoverMechanicalCompanions({ repo, parent, scope }) {
     const body = companionFile(repo, parent, file), lines = body.split(/\r?\n/);
     const terms = [skill, skill.split('/').at(-1)];
     if (!terms.some((term) => body.includes(term))) continue;
+    let catalogOwners;
+    if (file === '.claude-plugin/marketplace.json') {
+      const catalog = JSON.parse(body);
+      need(Array.isArray(catalog.plugins), 'Invalid companion catalog');
+      catalogOwners = new Set(catalog.plugins.filter((plugin) => Array.isArray(plugin.skills) &&
+        plugin.skills.includes('./' + skill)).map((plugin) => plugin.name));
+      need(catalog.plugins.every((plugin) => typeof plugin.name === 'string') &&
+        new Set(catalog.plugins.map((plugin) => plugin.name)).size === catalog.plugins.length, 'Ambiguous catalog ownership');
+    }
+    let catalogOwner;
     for (const [index, line] of lines.entries()) {
-      if (/\b(?:version|inventory|count|length|files|packages|skills|bundles)\b/i.test(line) &&
+      if (catalogOwners) {
+        const name = /^\s*"name"\s*:\s*"([^"\\]+)"\s*,?\s*$/.exec(line);
+        if (name) catalogOwner = name[1];
+        if (!catalogOwner || !catalogOwners.has(catalogOwner)) continue;
+      }
+      const nearby = lines.slice(Math.max(0, index - 3), Math.min(lines.length, index + 4)).join('\n');
+      if ((catalogOwners || terms.some((term) => nearby.includes(term))) &&
+          /\b(?:version|inventory|count|length|files|packages|skills|bundles)\b/i.test(line) &&
           (/\b\d+\.\d+\.\d+\b/.test(line) || /\b\d+\b/.test(line))) {
         assertions.push({ skill, path: file, line: index + 1, text: line, sha256: sha256(Buffer.from(body)) });
       }
@@ -129,13 +146,13 @@ export function verifyMechanicalCompanions({ repo, parent, plan, head, scope, pa
     }
     const diff = companionGit(repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--unified=0', plan, head, '--', `:(literal)${file}`).toString('utf8');
     const removed = [], added = [];
-    let oldLine = 0, newLine = 0;
+    let oldLine = 0, newLine = 0, hunkNumber = 0;
     for (const line of diff.split('\n')) {
       if (line.startsWith('--- ') || line.startsWith('+++ ')) continue;
       const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-      if (hunk) { oldLine = Number(hunk[1]); newLine = Number(hunk[2]); continue; }
-      if (line.startsWith('-')) removed.push({ line: line.slice(1), number: oldLine++ });
-      if (line.startsWith('+')) added.push({ line: line.slice(1), number: newLine++ });
+      if (hunk) { oldLine = Number(hunk[1]); newLine = Number(hunk[2]); hunkNumber++; continue; }
+      if (line.startsWith('-')) removed.push({ line: line.slice(1), number: oldLine++, hunk: hunkNumber });
+      if (line.startsWith('+')) added.push({ line: line.slice(1), number: newLine++, hunk: hunkNumber });
     }
     need(removed.length && removed.length === added.length, `Non-mechanical companion edit: ${file}`);
     const normalize = (line) => {
@@ -144,13 +161,34 @@ export function verifyMechanicalCompanions({ repo, parent, plan, head, scope, pa
         /^\s*assert\.(?:strictEqual|equal|deepEqual)\([^\n]*\.length\s*,\s*\d+\s*\)\s*;?\s*$/.test(line);
       let output = line;
       if (versioned) output = output.replace(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g, '<VERSION>');
-      if (counted) output = output.replace(/\b\d+\b/g, '<COUNT>');
+      if (counted) output = file.endsWith('.md') ? output.replace(/\b\d+(?=\s+(?:files|packages|skills|bundles)\b)/gi, '<COUNT>') :
+        output.replace(/(\.length\s*,\s*)\d+/, '$1<COUNT>');
       return output;
     };
     const oldLines = before.split(/\r?\n/), nextLines = after.split(/\r?\n/);
+    const versions = new Set(), counts = new Set();
+    for (const skill of skills) {
+      const metadata = companionFile(repo, head, `${skill}/SKILL.md`);
+      const match = /^version:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/m.exec(metadata);
+      need(match, `Missing scoped skill version: ${skill}`); versions.add(match[1]);
+      counts.add(String(companionGit(repo, 'ls-tree', '-r', '-z', '--name-only', head, '--', `:(literal)${skill}`).toString('utf8').split('\0').filter(Boolean).length));
+    }
+    if (catalog) {
+      const current = JSON.parse(companionFile(repo, head, '.claude-plugin/marketplace.json'));
+      for (const plugin of current.plugins ?? []) if (Array.isArray(plugin.skills) &&
+        skills.some((skill) => plugin.skills.includes('./' + skill))) versions.add(plugin.version);
+    }
+    const boundValues = (prior, next) => {
+      const a = [...prior.matchAll(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g)].map((m) => m[0]);
+      const b = [...next.matchAll(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g)].map((m) => m[0]);
+      if (a.length !== b.length || b.some((value, i) => value !== a[i] && !versions.has(value))) return false;
+      const count = (line) => [...line.matchAll(/\b(\d+)(?=\s+(?:files|packages|skills|bundles)\b)|\.length\s*,\s*(\d+)/gi)].map((m) => m[1] ?? m[2]);
+      const x = count(prior), y = count(next);
+      return x.length === y.length && y.every((value, i) => value === x[i] || counts.has(value));
+    };
     const related = (lines, number) => aliases.some((name) => lines.slice(Math.max(0, number - 9), number + 7)
       .some((line) => line.includes(name)));
-    need(removed.every(({ line, number }, index) => line !== added[index].line && normalize(line) === normalize(added[index].line) &&
+    need(removed.every(({ line, number, hunk }, index) => hunk === added[index].hunk && number === added[index].number && line !== added[index].line && normalize(line) === normalize(added[index].line) && boundValues(line, added[index].line) &&
       related(oldLines, number) && related(nextLines, added[index].number)),
       `Non-mechanical companion edit: ${file}`);
   }

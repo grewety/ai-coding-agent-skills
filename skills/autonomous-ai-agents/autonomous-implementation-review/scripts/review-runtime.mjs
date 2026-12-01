@@ -13,13 +13,19 @@ import { inspectPinnedFile, privatePath } from "./agent-configuration.mjs";
 import { reportedVersion } from "./runtime-version.mjs";
 import { usdMicros } from "./low-touch-policy.mjs";
 
+const upstreamSignals = {
+  "upstream-rate-limited": /rate.limit|\b429\b/i,
+  "upstream-overloaded": /overload|\b52[39]\b/i,
+  "upstream-model-unavailable": /^(?:error:\s*)?model [^\r\n]{1,80} (?:unavailable|not found)\s*$/i,
+};
+const authFailure = /\b40[13]\b|unauthenticated|authentication (?:required|failed)/i;
 const directDiagnostic = (proc) => {
-  const message = proc.stderr.toString("utf8");
-  if (/rate.limit|\b429\b/i.test(message)) return "upstream-rate-limited";
-  if (/overload|\b52[39]\b/i.test(message)) return "upstream-overloaded";
-  if (/\bmodel\b[^\n]{0,80}\b(?:unavailable|not found)\b/i.test(message)) return "upstream-model-unavailable";
-  if (/\b40[13]\b|unauthenticated|authentication (?:required|failed)/i.test(message)) return "upstream-auth-failed";
-  return proc.outcome === "exit" ? "client-failed" : proc.outcome;
+  const message = proc.stderr.toString("utf8").trim();
+  if (authFailure.test(message)) return "upstream-auth-failed";
+  const matches = Object.entries(upstreamSignals).filter(([, pattern]) => pattern.test(message));
+  if (/\bmodel\b[^\n]{0,80}\b(?:unavailable|not found)\b/i.test(message) &&
+      !upstreamSignals["upstream-model-unavailable"].test(message)) return "client-failed";
+  return matches.length === 1 ? matches[0][0] : proc.outcome === "exit" ? "client-failed" : proc.outcome;
 };
 
 // Read private cost evidence before receipt projection can reject the stream.
@@ -175,7 +181,7 @@ async function packetCopyStatus(root, files) {
 }
 
 export async function runDirectPacket({ request, expect, prepared, config, executable, python, exportDirectory,
-  excluded, index, session, prompt, begin, signal, probe = false, deadline }) {
+  excluded, index, session, prompt, begin, signal, probe = false, deadline, expectedBefore }) {
   const workspace = probe ? null : request.worker.identity.workspace;
   const checkSource = () => probe ? true : checkExport(exportDirectory, expect.exportSha256, request);
   const observeSource = () => probe ? { head: request.snapshot.target, statusSha256: hash("synthetic"),
@@ -196,6 +202,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
     const supportFiles = new Map();
     try {
       launch.before = await observeSource();
+      need(expectedBefore === undefined || equal(launch.before, expectedBefore), "Fallback workspace differs from primary postflight");
       await checkSource();
       launch.exportBefore = true;
       need(excluded.every((root) => separate(scratch, root)) && privatePath(scratch), "Disposable workspace is not separate and private");
@@ -249,7 +256,16 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         const { code, quiescent, signal: processSignal, outcome } = proc;
         launch.process = { code, quiescent, signal: processSignal, outcome };
         if (deadline !== undefined && performance.now() >= deadline) launch.diagnostic = "timeout";
-        else if (outcome !== "exit" || code !== 0 || !quiescent) launch.diagnostic = directDiagnostic(proc);
+        else if (outcome !== "exit" || code !== 0 || !quiescent) {
+          launch.diagnostic = directDiagnostic(proc);
+          if (Object.hasOwn(upstreamSignals, launch.diagnostic)) {
+            const evidence = proc.stderr.toString("utf8").trim();
+            if (evidence.length <= 256 && /^[A-Za-z0-9 .:_-]+$/.test(evidence) && !authFailure.test(evidence)) {
+              const matched = upstreamSignals[launch.diagnostic].exec(evidence)[0];
+              launch.diagnosticEvidence = launch.diagnostic === "upstream-model-unavailable" ? "model unavailable" : matched;
+            } else launch.diagnostic = "client-failed";
+          }
+        }
         else {
           try {
             const redactions = [workspace, scratch, homedir(), command.env.HOME, command.env.USERPROFILE, command.env.GROK_HOME,
@@ -284,6 +300,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         launch.diagnostic = "integrity-failed";
         delete launch.diagnosticReason;
         delete launch.diagnosticDetail;
+        delete launch.diagnosticEvidence;
         stdout = Buffer.alloc(0);
       }
     }
@@ -308,7 +325,7 @@ export async function runDirectWithFallback(options, context, clock) {
   const session = randomUUID();
   const prompt = directPacketPrompt(options.request, context, options.prepared, options.index, session,
     settings, config.maxBudgetUsd, options.expect.proofLevel);
-  const second = await runDirectPacket({ ...options, config, session, prompt,
+  const second = await runDirectPacket({ ...options, config, session, prompt, expectedBefore: first.launch.after,
     expect: { ...options.expect, runtime }, begin: () => options.signal?.aborted ? 0 : clock.remaining() });
   if (!second) return first;
   first.launch.fallback = second.launch;

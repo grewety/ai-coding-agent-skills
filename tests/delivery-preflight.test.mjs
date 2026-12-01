@@ -48,6 +48,20 @@ test('rebase comparison binds both ranges and refuses altered successor content'
   assert.throws(() => compareRebasedPatches({ ...comparison, oldPlan: oldHead }), /identity/);
 });
 
+test('rebase exact-match parsing ignores equals signs in commit subjects', (t) => {
+  const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'rebase-subject-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  const save = (file, value, subject) => { writeFileSync(path.join(repo, file), value); git('add', '.'); git('commit', '-qm', subject); return git('rev-parse', 'HEAD'); };
+  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  const base = save('base', 'base', 'base'); const oldPlan = save('plan', 'plan', 'plan');
+  save('code', 'old intermediate', 'review = first'); const oldHead = save('code', 'final', 'review = second');
+  git('checkout', '-qb', 'new', base); save('upstream', 'upstream', 'upstream');
+  git('cherry-pick', oldPlan); const newPlan = git('rev-parse', 'HEAD');
+  save('code', 'new intermediate', 'review = first'); const newHead = save('code', 'final', 'review = second');
+  assert.throws(() => compareRebasedPatches({ repo, oldPlan, oldHead, newPlan, newHead }), /patch differs|range-diff/);
+});
+
 test('rebase comparison accepts only a computed declared mechanical union', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'rebase-union-'));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
@@ -55,14 +69,18 @@ test('rebase comparison accepts only a computed declared mechanical union', (t) 
   const save = (message) => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
   const skill = 'skills/software-development/example-skill';
+  mkdirSync(path.join(repo, skill), { recursive: true });
+  writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.0.0\n---\n');
   writeFileSync(path.join(repo, 'AGENTS.md'), `<!-- openspec-mechanical-companions: ${JSON.stringify({ packages: { [skill]: ['README.md'] } })} -->\n`);
   const original = '# example-skill\nVersion 1.0.0\nalpha\nbeta\ngamma\ndelta\nepsilon\n';
   writeFileSync(path.join(repo, 'README.md'), original); const oldParent = save('parent');
   writeFileSync(path.join(repo, 'plan.txt'), 'plan\n'); const oldPlan = save('plan');
+  writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.1.0\n---\n');
   writeFileSync(path.join(repo, 'README.md'), original.replace('1.0.0', '1.1.0')); const oldHead = save('implementation');
   git('checkout', '-qb', 'upstream', oldParent);
   writeFileSync(path.join(repo, 'README.md'), original + 'upstream note\n'); const newParent = save('upstream');
   git('cherry-pick', oldPlan); const newPlan = git('rev-parse', 'HEAD');
+  writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.1.0\n---\n');
   writeFileSync(path.join(repo, 'README.md'), original.replace('1.0.0', '1.1.0') + 'upstream note\n');
   const newHead = save('implementation');
   const input = { repo, oldPlan, oldHead, newPlan, newHead };
@@ -75,6 +93,29 @@ test('rebase comparison accepts only a computed declared mechanical union', (t) 
   assert.throws(() => compareRebasedPatches({ ...input, newHead: changed, union: { oldParent, newParent, scope: [skill] } }));
 });
 
+test('mechanical union rejects a transient unreviewed non-companion edit', (t) => {
+  const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'rebase-transient-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  const save = (message) => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
+  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  const skill = 'skills/software-development/example-skill';
+  writeFileSync(path.join(repo, 'AGENTS.md'), `<!-- openspec-mechanical-companions: ${JSON.stringify({ packages: { [skill]: ['README.md'] } })} -->\n`);
+  const original = '# example-skill\nVersion 1.0.0\na\nb\nc\nd\ne\n';
+  writeFileSync(path.join(repo, 'README.md'), original); writeFileSync(path.join(repo, 'code.txt'), 'old\n');
+  const oldParent = save('parent'); writeFileSync(path.join(repo, 'plan.txt'), 'plan\n'); const oldPlan = save('plan');
+  writeFileSync(path.join(repo, 'README.md'), original.replace('1.0.0', '1.1.0'));
+  writeFileSync(path.join(repo, 'code.txt'), 'temporary reviewed\n'); save('first');
+  writeFileSync(path.join(repo, 'code.txt'), 'old\n'); const oldHead = save('second');
+  git('checkout', '-qb', 'upstream', oldParent); writeFileSync(path.join(repo, 'README.md'), original + 'upstream\n');
+  const newParent = save('upstream'); git('cherry-pick', oldPlan); const newPlan = git('rev-parse', 'HEAD');
+  writeFileSync(path.join(repo, 'README.md'), original.replace('1.0.0', '1.1.0') + 'upstream\n');
+  writeFileSync(path.join(repo, 'code.txt'), 'temporary unreviewed\n'); save('first');
+  writeFileSync(path.join(repo, 'code.txt'), 'old\n'); const newHead = save('second');
+  assert.throws(() => compareRebasedPatches({ repo, oldPlan, oldHead, newPlan, newHead,
+    union: { oldParent, newParent, scope: [skill] } }), /range-diff|mapping|patch differs/);
+});
+
 test('declared companions discover exact assertions and admit only scoped mechanical edits', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'mechanical-companion-'));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
@@ -84,6 +125,8 @@ test('declared companions discover exact assertions and admit only scoped mechan
   mkdirSync(path.join(repo, '.claude-plugin'), { recursive: true });
   const skill = 'skills/software-development/example-skill', file = 'tests/inventory.test.mjs';
   const catalog = '.claude-plugin/marketplace.json';
+  mkdirSync(path.join(repo, skill), { recursive: true });
+  writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.2.3\n---\n');
   const marker = `<!-- openspec-mechanical-companions: ${JSON.stringify({ packages: { [skill]: [file, catalog] } })} -->\n`;
   writeFileSync(path.join(repo, 'AGENTS.md'), marker);
   const manifest = { plugins: [{ name: 'example-plugin', version: '1.0.0', skills: ['./' + skill] },
@@ -93,6 +136,10 @@ test('declared companions discover exact assertions and admit only scoped mechan
   git('add', '.'); git('commit', '-qm', 'parent'); const parent = git('rev-parse', 'HEAD');
   const discovered = discoverMechanicalCompanions({ repo, parent, scope: [skill] });
   assert.ok(discovered.assertions.some((entry) => entry.path === file && entry.line === 2));
+  const catalogAssertions = discovered.assertions.filter((entry) => entry.path === catalog);
+  assert.equal(catalogAssertions.length, 1);
+  assert.ok(catalogAssertions[0].text.includes('1.0.0'));
+  writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.3.0\n---\n');
   writeFileSync(path.join(repo, file), 'const skill = "example-skill";\nconst version = "1.3.0";\nassert.equal(security.mode, 1); // skills\n');
   git('add', '.'); git('commit', '-qm', 'version'); const head = git('rev-parse', 'HEAD');
   const proof = { repo, parent, plan: parent, head, scope: [skill], paths: [file] };
@@ -113,6 +160,39 @@ test('declared companions discover exact assertions and admit only scoped mechan
   writeFileSync(path.join(repo, catalog), JSON.stringify(manifest, null, 2));
   git('add', '.'); git('commit', '-qm', 'unrelated catalog version');
   assert.throws(() => verifyMechanicalCompanions({ ...proof, head: git('rev-parse', 'HEAD'), paths: [catalog] }), /Unrelated catalog/);
+});
+
+test('mechanical companion rejects moved assertions and unrelated numeric edits', (t) => {
+  const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'companion-hardening-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  const skill = 'skills/software-development/example-skill';
+  mkdirSync(path.join(repo, skill), { recursive: true });
+  writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.0.0\n---\n');
+  writeFileSync(path.join(repo, 'AGENTS.md'), `<!-- openspec-mechanical-companions: ${JSON.stringify({ packages: { [skill]: ['README.md'] } })} -->\n`);
+  writeFileSync(path.join(repo, 'README.md'), 'example-skill has 49 files and budget 25 USD.\n');
+  git('add', '.'); git('commit', '-qm', 'plan'); const parent = git('rev-parse', 'HEAD');
+  writeFileSync(path.join(repo, 'README.md'), 'example-skill has 50 files and budget 30 USD.\n');
+  git('add', '.'); git('commit', '-qm', 'bad numeric edit'); const head = git('rev-parse', 'HEAD');
+  assert.throws(() => verifyMechanicalCompanions({ repo, parent, plan: parent, head, scope: [skill], paths: ['README.md'] }), /Non-mechanical/);
+});
+
+test('mechanical companion rejects moving an assertion into a skipped test', (t) => {
+  const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'companion-move-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  const skill = 'skills/software-development/example-skill', file = 'tests/inventory.test.mjs';
+  mkdirSync(path.join(repo, skill), { recursive: true }); mkdirSync(path.join(repo, 'tests'));
+  writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.0.0\n---\n');
+  writeFileSync(path.join(repo, 'AGENTS.md'), `<!-- openspec-mechanical-companions: ${JSON.stringify({ packages: { [skill]: [file] } })} -->\n`);
+  const spacer = '// unrelated\n'.repeat(20);
+  writeFileSync(path.join(repo, file), 'const skill = "example-skill";\ntest("active", () => {\nassert.equal(files.length, 2);\n});\n' + spacer + 'test.skip("inactive", () => {\n});\n');
+  git('add', '.'); git('commit', '-qm', 'plan'); const parent = git('rev-parse', 'HEAD');
+  writeFileSync(path.join(repo, file), 'const skill = "example-skill";\ntest("active", () => {\n});\n' + spacer + 'test.skip("inactive", () => {\nassert.equal(files.length, 1);\n});\n');
+  git('add', '.'); git('commit', '-qm', 'moved'); const head = git('rev-parse', 'HEAD');
+  assert.throws(() => verifyMechanicalCompanions({ repo, parent, plan: parent, head, scope: [skill], paths: [file] }), /Non-mechanical/);
 });
 
 test('local feasibility measures package and script bounds and refuses bad evidence', (t) => {
@@ -143,7 +223,7 @@ test('local feasibility measures package and script bounds and refuses bad evide
     ['grok', 'grok', 'receipt-only', { mode: 'native-home', home: '/tmp/grok-home' }, true],
     ['claude', 'claude', undefined, { mode: 'native-home', home: '/tmp/claude-home' }, true],
     ['agy', 'agy', 'receipt-only', { mode: 'native-home', home: '/tmp/agy-home' }, true],
-    ['agy-whole-file', 'agy', 'whole-file', { mode: 'native-home', home: '/tmp/agy-home' }, false],
+    ['agy-whole-file', 'agy', 'whole-file-read', { mode: 'native-home', home: '/tmp/agy-home' }, false],
     ['bad-proof', 'grok', 'invalid', { mode: 'native-home', home: '/tmp/grok-home' }, false],
     ['bad-auth', 'claude', 'receipt-only', { mode: 'xai-api-key' }, false],
   ]) {

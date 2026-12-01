@@ -45,12 +45,28 @@ export function compareRebasedPatches({ repo, oldPlan, oldHead, newPlan, newHead
     '--no-relative', '--binary', '--full-index', '--src-prefix=a/', '--dst-prefix=b/', base, head, '--', ...(file ? [`:(literal)${file}`] : []));
   const original = patch(oldPlan, oldHead), successor = patch(newPlan, newHead);
   need(original.length > 0, 'Rebase patch is empty');
-  const exact = original.equals(successor) && lines.every((line) => /\s=\s/.test(line));
+  const exact = original.equals(successor) && lines.every((line) => /^\s*\d+:\s+[a-f0-9]+\s+(=)\s+\d+:/.test(line));
   if (exact) return { oldPlan, oldHead, newPlan, newHead, rangeDiffSha256: sha256(comparison), patchSha256: sha256(original) };
   need(union && Array.isArray(union.scope), 'Rebase patch differs from reviewed content');
   const files = [...new Set([...changedFiles(repo, oldPlan, oldHead), ...changedFiles(repo, newPlan, newHead)])].sort();
   const changed = files.filter((file) => !patch(oldPlan, oldHead, file).equals(patch(newPlan, newHead, file)));
   need(changed.length > 0 && changed.length <= 64, 'Invalid mechanical union inventory');
+  const revisions = (base, head) => git('rev-list', '--reverse', `${base}..${head}`).toString('utf8').trim().split('\n');
+  const oldCommits = revisions(oldPlan, oldHead), newCommits = revisions(newPlan, newHead);
+  need(oldCommits.length === newCommits.length && lines.length === oldCommits.length,
+    'Rebase commit mapping differs');
+  for (const line of lines) {
+    const mapping = /^\s*(\d+):\s+[a-f0-9]+\s+[=!]\s+(\d+):/.exec(line);
+    need(mapping && Number(mapping[1]) === Number(mapping[2]), 'Rebase commit order differs');
+    const index = Number(mapping[1]) - 1, oldCommit = oldCommits[index], newCommit = newCommits[index];
+    need(oldCommit && newCommit, 'Rebase commit mapping is incomplete');
+    const oldParent = git('rev-parse', `${oldCommit}^`).toString('utf8').trim();
+    const newParent = git('rev-parse', `${newCommit}^`).toString('utf8').trim();
+    const edgeFiles = [...new Set([...changedFiles(repo, oldParent, oldCommit), ...changedFiles(repo, newParent, newCommit)])];
+    need(edgeFiles.filter((file) => !changed.includes(file)).every((file) =>
+      patch(oldParent, oldCommit, file).equals(patch(newParent, newCommit, file))),
+    'Non-companion rebase commit patch differs');
+  }
   verifyMechanicalCompanions({ repo, parent: union.oldParent, plan: oldPlan, head: oldHead, scope: union.scope, paths: changed });
   verifyMechanicalCompanions({ repo, parent: union.newParent, plan: newPlan, head: newHead, scope: union.scope, paths: changed });
   for (const file of changed) {
@@ -207,7 +223,8 @@ export async function verifyRebaseReview(input, ref, verifyHandover, options = {
       comparison.mechanicalUnion.every((file) => withinScope(file, rereview.request.scope)), 'Mechanical rebase delta scope differs');
     delta = checkReview(rereview, successor, context, finalGate, plan, host, 'rebase delta');
     need(Array.isArray(rereview.sessions) && rereview.sessions.length === 1 && rereview.sessions[0] === delta.session &&
-      reviewed.session !== delta.session && reviewed.reference !== delta.reference && delta.reviewProof?.zeroWaiver === true,
+      Array.isArray(handoff.sessions) && handoff.sessions.length > 0 && !handoff.sessions.includes(delta.session) &&
+      reviewed.reference !== delta.reference && delta.reviewProof?.zeroWaiver === true,
     'Mechanical rebase needs one fresh zero-waiver packet');
   } else need(!comparison.mechanicalUnion, 'Mechanical rebase lacks independent delta review');
   return { schemaVersion: bundle.schemaVersion, bundleSha256: ref.sha256, ...comparison, reviewedHead: bundle.reviewedHead,

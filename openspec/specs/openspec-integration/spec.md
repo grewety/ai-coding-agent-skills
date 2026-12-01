@@ -27,7 +27,7 @@ Approval SHALL bind committed Task-Guided planning or an immutable Goal-First co
 #### Scenario: Changed candidate
 - WHEN the candidate SHA changes after review
 - THEN the previous review cannot satisfy the new SHA's candidate gate
-- AND finish admission can retain the original review and SHA only with the independent Native task completion admission or Verified post-review PR-fix lineage proof, as applicable
+- AND finish admission can retain the original review and SHA only with independent Native task completion admission, Verified post-review PR-fix lineage, or Reviewed candidate rebase proof, as applicable; retain the reviewed SHA and bind successor gates and finish authority to the new SHA
 #### Scenario: Changed Goal Contract
 - WHEN an approved goal outcome, allowed scope, hard invariant, non-goal, acceptance gate, or local authority boundary changes
 - THEN the previous approval cannot admit execution against the changed contract
@@ -102,7 +102,7 @@ Adopters SHALL let the orchestrator perform workspace setup, bootstrap, verifica
 #### Scenario: Explicit terminal delivery
 - WHEN the operator sends `/openspec-delivery finish <name>` under the adopted contract
 - THEN the orchestrator resumes that candidate's protected publication, integrated verification, factual receipt/archive closure, acceptance-bound issue closure and clean-worktree retirement within the named grant
-- AND changed candidates require renewed gates and review except for independently proved native task-completion admission, which requires renewed exact-head gates
+- AND changed candidates require renewed gates and review except for independently proved native task-completion admission, PR-fix lineage or reviewed candidate rebase proof; each requires renewed exact-head gates
 - AND already merged implementation is not replayed, and branch deletion, bypass, release or another change remains unauthorized
 #### Scenario: Next approved local goal
 - WHEN the operator grants a local Goal-First run for the verified current change
@@ -248,8 +248,8 @@ Under verified adopting policy, protected finish SHALL accept a task-completion 
 ### Requirement: Bounded paid contained-review authorization
 Eligible independent reviews SHALL retain integrated-parent mode, phase and ceiling checks, pinned external host configuration and durable accounting. Support automatic and separately granted explicit launches.
 #### Scenario: Default mode and configured ceilings
-- WHEN the integrated parent adopts defaults
-- **THEN** apply automatic limits of 10 reviews and USD 25 shared across planning, execution and finish. Use a complete provable upper bound for all invocations. Existing pins and prospective project ceilings retain their applicability.
+- WHEN the verified integrated parent adopts the legacy defaults
+- **THEN** apply automatic limits of 10 reviews and USD 25 shared across planning, execution and finish. A parent adopting the prospective bounded packet policy instead applies its 12-review, USD 30 and 10-packet ceilings or tighter grants. The packet ceiling counts reservations across the durable per-change ledger. Use a complete provable upper bound for all invocations and preserve existing pins.
 #### Scenario: Concurrent or resumed automatic use
 - WHEN an eligible automatic launch is proposed
 - **THEN** verify exact review identity, phase, host hash and scope, then serialize a reservation for the entire bounded cost before provider contact. Retain spent and uncertain amounts and reject replay or over-allocation.

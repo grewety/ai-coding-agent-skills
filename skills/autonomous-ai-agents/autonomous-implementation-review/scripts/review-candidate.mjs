@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { collectFallbackSession, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
+import { directRuntime, collectFallbackSession, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import { lstat, mkdir, readdir } from "node:fs/promises";
@@ -464,12 +464,6 @@ async function loadDirectInputs(requestFile, expectFile) {
 const directRead = (directory, name, limit = totalLimit) => readSealed(directory, name, limit);
 const packetCaptureName = (index) => String(index + 1) + ".jsonl";
 
-function directRuntime(expect, session) {
-  const { client, model, version, provider } = expect.runtime;
-  return { adapter: client, client, model, version, session, provider,
-    configurationSource: expect.configurationSha256, configurationScope: "direct-cli", readOnly: true };
-}
-
 async function deriveDirect(directory, request, expect, prepared, launches, schedule, retry = null, localParent = null) {
   need(expect.runtime && digest(expect.exportSha256) && Array.isArray(launches) &&
     launches.length <= prepared.manifest.packets.length, "Unbound Direct-CLI packet captures");
@@ -527,7 +521,7 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
   const proof = proofLevel ? { proofLevel, proofComplete: complete && (proofLevel === "receipt-only" || wholeFile) } : {};
   const native = Buffer.from(observations.flatMap((item) => item?.report ? [item.report.trimEnd()] : []).join("\n\n") +
     (observations.some((item) => item?.report) ? "\n" : ""));
-  const runtime = directRuntime(expect, request.session);
+  const runtime = directRuntime(expect, request.session, observations);
   const record = { schemaVersion: 2, transport: "direct-cli", requestSha256: expect.requestSha256,
     exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256, ...proof, launches, schedule, captures };
   const files = { "launch.json": jsonBytes(record),
@@ -540,7 +534,8 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
   let result;
   if (phase === "complete" && request.mode === "candidate") {
     files["native.txt"] = native;
-    files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: observations.map((item) => item.receipt) });
+    files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: observations.map((item) => item.receipt),
+      ...(expect.fallbackRuntime ? { reviewers: observations.map((item) => item.reviewer) } : {}) });
     const review = observations.map(({ receipt, coverage: packetCoverage }) => packetCoverage === "whole-file" || proofLevel === "receipt-only" ? receipt :
       { ...receipt, coverageLimitations: [...receipt.coverageLimitations, "Receipt-only packet has no independent whole-file coverage"] });
     handoff = candidateResult(bound, runtime, review, files, describe);

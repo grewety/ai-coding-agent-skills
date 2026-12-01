@@ -124,8 +124,13 @@ export function readLowTouchPolicy(source) {
 export function reviewAuthority(policy, { mode, phase, caps = {} }) {
   need(mode === undefined || mode === "explicit", "Only an explicit per-run override is supported");
   need(!policy || policy.phases.includes(phase), "Review phase is outside the integrated phase allowlist");
-  if (!policy || policy.mode === "explicit" || mode === "explicit") return { mode: "explicit",
-    ...(policy?.maxPackets === undefined ? {} : { maxPackets: policy.maxPackets }) };
+  if (!policy || policy.mode === "explicit" || mode === "explicit") {
+    need(caps && typeof caps === "object" && (caps.maxPackets === undefined ||
+      Number.isSafeInteger(caps.maxPackets) && caps.maxPackets > 0 &&
+      (policy?.maxPackets === undefined || caps.maxPackets <= policy.maxPackets)), "Explicit packet ceiling invalid");
+    const maxPackets = caps.maxPackets ?? policy?.maxPackets;
+    return { mode: "explicit", ...(maxPackets === undefined ? {} : { maxPackets }) };
+  }
   need(keys(caps, ["maxReviews", "maxAutoRecoveries", "maxTotalUsd", ...(policy.maxPackets === undefined ? [] : ["maxPackets"])]), "Automatic review caps are unverified");
   const defaults = policy.maxPackets === undefined ? reviewDefaults : { ...reviewDefaults, maxReviews: 12, maxTotalUsd: 30 };
   const { maxReviews = Math.min(defaults.maxReviews, policy.maxReviews),

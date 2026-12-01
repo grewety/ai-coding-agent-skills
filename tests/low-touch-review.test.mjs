@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { readFile, mkdir, mkdtemp, realpath, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, readFile, mkdir, mkdtemp, realpath, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -45,6 +45,8 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
   assert.deepEqual(reviewAuthority(prospective, { phase: "execution" }),
     { mode: "auto-approved", maxReviews: 12, maxAutoRecoveries: 3, maxTotalUsd: 30, limitMicros: 30_000_000, maxPackets: 10 });
   assert.throws(() => reviewAuthority(prospective, { phase: "execution", caps: { maxPackets: 11 } }), /ceiling/);
+  assert.equal(reviewAuthority(prospective, { phase: "execution", mode: "explicit", caps: { maxPackets: 3 } }).maxPackets, 3);
+  assert.throws(() => reviewAuthority(prospective, { phase: "execution", mode: "explicit", caps: { maxPackets: -1 } }), /ceiling/);
   assert.throws(() => optIn({ maxPackets: 11 }), /packet ceiling/);
   assert.throws(() => readLowTouchPolicy('<!-- openspec-low-touch: {"mode":"explicit","mode":"auto-approved"} -->'), /Duplicate/);
   assert.throws(() => optIn({ maxReviews: 0 }), /ceiling/);
@@ -56,6 +58,17 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
     const reviewer = new URL(`../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/${file}`, import.meta.url);
     assert.deepEqual(await readFile(delivery), await readFile(reviewer), file);
   }
+});
+
+test("reservation rejects invalid packet counts", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "invalid-packets-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policy = reviewAuthority(optIn({ maxPackets: 10 }), { phase: "execution" });
+  await assert.rejects(claimReviewRun({ root, excluded: [], policy, scope: { ...scope("negative"), invocations: -1 } }), /reservation/);
+  const first = await claimReviewRun({ root, excluded: [], policy, scope: scope("valid") });
+  const old = JSON.parse(await readFile(first.file)); old.invocations = -1;
+  await chmod(first.file, 0o600); await writeFile(first.file, jsonBytes(old)); await chmod(first.file, 0o400);
+  await assert.rejects(claimReviewRun({ root, excluded: [], policy, scope: scope("later") }), /reservation/);
 });
 
 test("review cost includes all packets and probe, and a durable per-change claim rejects replay and excess", async (t) => {

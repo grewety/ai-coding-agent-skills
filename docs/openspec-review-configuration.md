@@ -97,8 +97,10 @@ packet feasibility. Claude reserves ten of 128 native turns. The standalone
 `--check --admission ADMISSION` verifies phase and spend scope offline.
 `--mode ... --host-config HOST --admission ADMISSION` claims a durable
 reservation before the first provider contact. Direct-CLI reserves the
-supportable per-session `maxBudgetUsd` multiplied by the packet count.
-With an independently supported USD 2.50 bound, six sessions reserve USD 15.00.
+sum of the authorized per-session bounds for every packet, including both
+primary and fallback invocations when fallback is configured. For a single-model
+run with an independently supported USD 2.50 bound, six sessions reserve USD 15.00;
+six packets with primary and fallback at that bound reserve USD 30.00.
 When any cost is reported, settled runs charge each launched packet's reported
 cost or its full packet hold when absent; unlaunched packets are not charged.
 No reported cost retains the full reservation, and malformed telemetry
