@@ -104,8 +104,8 @@ Companion installation: [Claude Desktop (no terminal)](#install-with-claude-desk
 | [git-commit-message](skills/software-development/git-commit-message/SKILL.md) | Dependency-aware logical Git batches, a preview before apply (or autonomous execution), and tiered Conventional Commit messages. |
 | [capability-wireframes](skills/software-development/capability-wireframes/SKILL.md) | Stable HTML/PNG visual handoff for a human-facing surface. |
 | [autonomous-implementation-review](skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md) | Bounded implementation and independent review loop. |
-| [release-train-supervisor](skills/delivery-operations/release-train-supervisor/SKILL.md) | Authorized Driver dispatch, one-shot monitoring and exact handoff. |
-| [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Portable vault, Change Brief identity and verified release history. |
+| [release-train-supervisor](skills/delivery-operations/release-train-supervisor/SKILL.md) | Verified Driver dispatch, bounded monitoring and private atomic handovers. |
+| [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Dataview vault templates, stable Change Brief identity and verified release history. |
 | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Opt-in executable Gherkin extraction and delta-aware composition. |
 | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Opt-in vertical test-driven development and model counterexample replay. |
 
@@ -806,10 +806,10 @@ The separate `intent-driven-testing` bundle is version 1.0.0 and contains only
 `openspec-spec-as-source` and `test-driven-development`; adopting either is optional.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.14.9 and its affected
-`openspec-development` plugin 1.14.9; `openspec-next` is 0.9.0 and
+Current source versions are delivery 1.14.10 and its affected
+`openspec-development` plugin 1.14.10; `openspec-next` is 0.9.0 and
 `autonomous-orchestration` is 1.19.8 (core skill 0.29.8). The `delivery-operations`
-bundle and Supervisor are 1.0.2; wiki sync is 1.0.1. Complete well-known output,
+bundle and Supervisor are 1.1.0, as is wiki sync. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Include `scripts/delegated-delivery.mjs`

@@ -59,6 +59,8 @@ test("documented recipes copy nine complete packages to all four native user loc
         assert.deepEqual(await readFile(path.join(installed, file)), await readFile(path.join(canonical, file)));
       }
     }
+    assert.ok((await readFile(path.join(destination, "release-train-supervisor", "scripts/handover-write.mjs"))).length <= 65_536);
+    assert.match(await readFile(path.join(destination, "wiki-delivery-sync", "templates/log.md"), "utf8"), /dataview/);
     for (const name of ["autonomous-implementation-review"]) {
       const script = "scripts/herdr-pane-state.mjs";
       assert.deepEqual(await readFile(path.join(destination, name, script)), await readFile(path.join(root, "skills", packages[name], script)));

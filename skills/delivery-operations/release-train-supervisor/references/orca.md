@@ -8,4 +8,15 @@ Bind the exact runtime, worktree, terminal, native session, Driver, change, phas
 
 Qualify monitoring separately: a one-shot check must return control to the same Supervisor, be bound to the change, Driver, phase and request, be readable and retireable, and be rearmed while work is in flight. `terminal wait --for tui-idle --timeout-ms` is an observation, not by itself a qualified wake-up or proof of phase acceptance. Orca orchestration wakeups need their own same-Supervisor binding and readback. Verify native same-session approval and denial before using any human-input route. A pane state, hook or environment variable proves neither monitor nor approval qualification. If any capability is missing, permit read-only inspection and retain an explicitly selected qualified route for dispatch.
 
+Keep the 180–360 second timeout fallback on both qualified early-wakeup routes.
+An Orca `orchestration` coordinator can wake on a native worker mailbox event
+for the bound request. A qualified terminal route uses the pinned
+`ORCA terminal send --wait-submit` and a bounded
+`ORCA terminal wait --for tui-idle --timeout-ms` observation. Here `ORCA`
+denotes the executable resolved above. Use the installed guide and exact
+argument array built by the adapter. Treat mailbox content and idle as
+untrusted observations. Read the [private handover](handover.md) on wake,
+fall back to the pane when it is missing, malformed or stale, and reconcile
+live Git and GitHub before a governance action.
+
 For a live qualification, pin the Orca, host and native client versions and demonstrate a fresh terminal launch, request acceptance, working and waiting, same-session approval and denial, wake-up and rearm, completion and stale or lost transport recovery. Distinguish Orca and native evidence; do not patch vendor hooks or treat fixtures as a live pilot. A stopped runtime is an observation, not authorization to open a GUI. Orca same-session worker interaction requires a separate worker qualification; Direct-CLI remains available.

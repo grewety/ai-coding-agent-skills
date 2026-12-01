@@ -1,9 +1,15 @@
 ---
+type: brief
+project: sample-widget
 slug: pin-note
 change_id: pin-note-01arz3ndektsv4rrffq69g5fav
 github_issue: null
-lane: Now
-status: ready-to-specify
+lane: now
+status: ready
+stage: brief
+prs: []
+next_action: Confirm planning authority
+worktree_head: null
 updated: "2026-01-12"
 ---
 

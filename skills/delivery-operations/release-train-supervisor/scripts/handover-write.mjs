@@ -1,0 +1,266 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync,
+  renameSync, unlinkSync, writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+
+const limit = 64 * 1024;
+const sha = /^[0-9a-f]{40}$/;
+const digest = /^[0-9a-f]{64}$/;
+const changeId = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/;
+const stage = /^[a-z][a-z0-9-]{0,62}$/;
+const states = ["working", "blocked", "ready", "completed"];
+const actions = ["approve", "approve-and-run", "finish", "retry", "disposition", "stop"];
+const text = (value) => typeof value === "string" && value.trim().length > 0 && value.length <= 2048 &&
+  !/\p{Cc}/u.test(value);
+const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const count = (value) => Number.isSafeInteger(value) && value >= 0;
+const matches = (pattern, value) => typeof value === "string" && pattern.test(value);
+
+function need(ok, message) {
+  if (!ok) throw new Error(message);
+}
+
+function fields(value, required, optional = []) {
+  return object(value) && required.every((key) => Object.hasOwn(value, key)) &&
+    Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
+}
+
+function utc(value) {
+  const match = typeof value === "string" && /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/.exec(value);
+  if (!match) return NaN;
+  const canonical = `${match[1]}.${(match[2] ?? "").padEnd(3, "0")}Z`;
+  const time = Date.parse(canonical);
+  return Number.isFinite(time) && new Date(time).toISOString() === canonical ? time : NaN;
+}
+
+function parseJson(source) {
+  need(Buffer.byteLength(source) <= limit, "JSON exceeds the handover size limit");
+  const value = JSON.parse(source);
+  const stack = [];
+  for (const token of source.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]]/gs)) {
+    const [part] = token;
+    if (part === "{" || part === "[") stack.push(part === "{" ? new Set() : null);
+    else if (part === "}" || part === "]") stack.pop();
+    else if (stack.at(-1) && /^\s*:/.test(source.slice(token.index + part.length))) {
+      const key = JSON.parse(part);
+      need(!stack.at(-1).has(key), "Duplicate JSON field");
+      stack.at(-1).add(key);
+    }
+  }
+  return value;
+}
+
+function pathname(root, change, file) {
+  need(typeof root === "string" && path.isAbsolute(root), "Use an absolute records directory");
+  need(matches(changeId, change) && change.length <= 200, "Invalid change ID");
+  const canonicalRoot = realpathSync(root);
+  const rootInfo = lstatSync(canonicalRoot);
+  const directory = path.join(canonicalRoot, change);
+  const info = lstatSync(directory);
+  need(info.isDirectory() && realpathSync(directory) === directory &&
+    path.dirname(directory) === canonicalRoot, "Expected a canonical per-change directory");
+  if (typeof process.getuid === "function") {
+    const uid = process.getuid();
+    need(rootInfo.uid === uid && (rootInfo.mode & 0o022) === 0 &&
+      info.uid === uid && (info.mode & 0o077) === 0, "Use an owner-private per-change directory under a protected records root");
+  }
+  return path.join(directory, file);
+}
+
+function regularFile(filename) {
+  // Only an absent leaf or a single regular file may participate in replacement.
+  const info = lstatSync(filename, { throwIfNoEntry: false });
+  if (info) need(info.isFile() && info.nlink === 1 && realpathSync(filename) === filename,
+    "Expected a confined regular file");
+  return info;
+}
+
+function readRecord(filename) {
+  if (!regularFile(filename)) return null;
+  const descriptor = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(descriptor);
+    need(info.isFile() && info.nlink === 1 && info.size > 0 && info.size <= limit, "Unsafe decision record");
+    const buffer = Buffer.alloc(info.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const size = readSync(descriptor, buffer, length, buffer.length - length, null);
+      if (!size) break;
+      length += size;
+    }
+    need(length === info.size, "Decision record changed while reading");
+    return parseJson(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)));
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function planIdentity(value) {
+  return matches(sha, value.planCommit) && matches(digest, value.planDigest);
+}
+
+function prObservation(pr) {
+  return pr === null || (fields(pr, ["number", "url"], ["head", "state"]) &&
+    count(pr.number) && pr.number > 0 && matches(/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+$/, pr.url) &&
+    (pr.head === undefined || matches(sha, pr.head)) &&
+    (pr.state === undefined || ["open", "closed", "merged"].includes(pr.state)));
+}
+
+function handover(value, change) {
+  need(fields(value, ["schema_version", "change_id", "state", "stage", "head", "packets",
+    "gates", "pr", "blocker", "next_action", "updated_at"], ["planCommit", "planDigest"]) &&
+    value.schema_version === 1 && value.change_id === change, "Invalid handover schema or change identity");
+  need(states.includes(value.state) && matches(stage, value.stage) && (value.head === null || matches(sha, value.head)) &&
+    Number.isFinite(utc(value.updated_at)) && text(value.next_action) && (value.blocker === null || text(value.blocker)),
+  "Invalid handover state, head or checkpoint fields");
+  need(fields(value.packets, ["completed", "total"]) && count(value.packets.completed) &&
+    count(value.packets.total) && value.packets.completed <= value.packets.total, "Invalid review packets");
+  need(object(value.gates) && Object.entries(value.gates).every(([key, status]) =>
+    /^[a-z][a-z0-9_]*$/.test(key) && ["pass", "fail", "pending", "blocked", "skipped"].includes(status)), "Invalid gate results");
+  need(prObservation(value.pr), "Invalid PR observation");
+  if (value.stage === "freeze-ready" || Object.hasOwn(value, "planCommit") || Object.hasOwn(value, "planDigest")) {
+    need(planIdentity(value) && (value.stage !== "freeze-ready" || value.head === value.planCommit), "Invalid frozen plan identity");
+  }
+  if (value.stage === "shipped") {
+    need(value.state === "completed" && matches(sha, value.head) &&
+      value.gates.pages_parity === "pass" && value.gates.local_sync === "pass",
+    "Shipped requires a completed checkpoint with passing pages_parity and local_sync gates");
+  }
+  return value.state === "completed" ? { ...value, blocker: null } : value;
+}
+
+function publish(root, change, record) {
+  const filename = pathname(root, change, "driver-handover.json");
+  const temporary = path.join(path.dirname(filename), `.driver-handover-${randomUUID()}.tmp`);
+  const data = JSON.stringify(record) + "\n";
+  need(Buffer.byteLength(data) <= limit, "Handover output exceeds the size limit");
+  regularFile(filename);
+  const descriptor = openSync(temporary, "wx", 0o600);
+  try {
+    try { writeFileSync(descriptor, data, { flush: true }); } finally { closeSync(descriptor); }
+    need(pathname(root, change, "driver-handover.json") === filename, "Records directory changed");
+    regularFile(filename);
+    renameSync(temporary, filename);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch { /* Preserve the original publication error. */ }
+    throw error;
+  }
+}
+
+function grants(value) {
+  if (value === undefined) return true;
+  if (!fields(value, [], ["max_packets", "budget_usd", "change_cap_usd", "reviewer_host_config", "reviewer_configuration_sha256"])) return false;
+  const { max_packets: packets, budget_usd: budget, change_cap_usd: cap,
+    reviewer_host_config: host, reviewer_configuration_sha256: pin } = value;
+  const dollars = (amount) => amount === undefined || (Number.isFinite(amount) && amount >= 0);
+  return (packets === undefined || (count(packets) && packets > 0)) && dollars(budget) && dollars(cap) &&
+    (budget === undefined || cap === undefined || budget <= cap) &&
+    (host === undefined && pin === undefined || text(host) && path.isAbsolute(host) && matches(digest, pin));
+}
+
+function validDecision(value) {
+  if (!fields(value, ["schema_version", "change_id", "decision_id", "action", "issued_at"],
+    ["summary", "planCommit", "planDigest", "candidate", "stage", "grants"]) ||
+    value.schema_version !== 1 || !matches(changeId, value.change_id) || !text(value.decision_id) ||
+    !actions.includes(value.action) || !Number.isFinite(utc(value.issued_at)) ||
+    (value.summary !== undefined && !text(value.summary)) || !grants(value.grants) ||
+    (value.stage !== undefined && !matches(stage, value.stage))) return false;
+  const planBound = ["approve", "approve-and-run"].includes(value.action) ||
+    Object.hasOwn(value, "planCommit") || Object.hasOwn(value, "planDigest");
+  const candidateBound = value.action === "finish" || Object.hasOwn(value, "candidate");
+  return (!planBound || planIdentity(value)) && (!candidateBound || matches(sha, value.candidate));
+}
+
+function readDecision(root, change, options) {
+  const now = options.at === undefined ? Date.now() : utc(options.at);
+  const age = Number(options["max-age-seconds"] ?? 360);
+  const expectedPlan = { planCommit: options["plan-commit"], planDigest: options["plan-digest"] };
+  const expectedCandidate = options.candidate;
+  const expectedStage = options.stage;
+  need(Number.isFinite(now) && count(age) && age > 0 && age <= 86_400, "Invalid decision check time or age");
+  need((expectedPlan.planCommit === undefined && expectedPlan.planDigest === undefined || planIdentity(expectedPlan)) &&
+    (expectedCandidate === undefined || matches(sha, expectedCandidate)) &&
+    (expectedStage === undefined || matches(stage, expectedStage)), "Invalid expected decision identity");
+  const fallback = (status) => ({ status, next_action: "Hold the current checkpoint and verify the decision with the Supervisor." });
+  let value;
+  try { value = readRecord(pathname(root, change, "supervisor-decision.json")); }
+  catch (error) { return fallback(error.code === "ENOENT" ? "missing" : "invalid"); }
+  if (value === null) return fallback("missing");
+  if (!validDecision(value)) return fallback("invalid");
+  if (value.change_id !== change ||
+    (value.planCommit !== undefined && (value.planCommit !== expectedPlan.planCommit || value.planDigest !== expectedPlan.planDigest)) ||
+    (value.candidate !== undefined && value.candidate !== expectedCandidate) ||
+    (value.stage !== undefined && value.stage !== expectedStage) ||
+    (["approve", "approve-and-run"].includes(value.action) && expectedStage !== "freeze-ready") ||
+    (value.action === "finish" && expectedStage !== "finish-ready")) return fallback("mismatch");
+  const elapsed = now - utc(value.issued_at);
+  return elapsed < 0 || elapsed > age * 1000 ? fallback("stale") : { status: "current", decision: value };
+}
+
+function reportHerdr(record) {
+  const pane = process.env.HERDR_PANE_ID;
+  if (process.env.HERDR_ENV !== "1" || !matches(/^w\d+:p[A-Za-z0-9_-]+$/, pane)) return "skipped";
+  const options = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000, maxBuffer: limit };
+  const source = "openspec-delivery";
+  const call = (args) => execFileSync("herdr", args, options);
+  const reportAgent = () => {
+    const state = record.state === "working" || record.state === "blocked" ? record.state : "idle";
+    call(["pane", "report-agent", pane, "--source", source, "--agent", source, "--state", state]);
+    return "agent";
+  };
+  try {
+    let agent;
+    try { agent = parseJson(call(["agent", "get", pane])); }
+    catch (error) {
+      if (error.status !== 1 || !error.stderr) return "unavailable";
+      const response = parseJson(error.stderr);
+      if (response.error?.code !== "agent_not_found") return "unavailable";
+      const paneResponse = parseJson(call(["pane", "get", pane]));
+      const observed = paneResponse.result?.pane;
+      if (observed?.pane_id !== pane || !text(observed.terminal_id) || observed.agent != null ||
+        observed.agent_session != null || observed.launch_pending) return "unavailable";
+      return reportAgent();
+    }
+    const owner = agent.result?.agent;
+    if (owner?.pane_id !== pane || !text(owner.terminal_id) || !text(owner.agent)) return "unavailable";
+    if (owner.agent === source && owner.agent_session == null && !owner.launch_pending) return reportAgent();
+    call(["pane", "report-metadata", pane, "--source", source, "--token", `delivery_stage=${record.stage}`]);
+    return "metadata";
+  } catch {
+    return "unavailable";
+  }
+}
+
+function main() {
+  const { values, tokens } = parseArgs({ options: {
+    "records-dir": { type: "string" }, "change-id": { type: "string" }, json: { type: "string" },
+    "read-decision": { type: "boolean" }, "report-herdr": { type: "boolean" },
+    at: { type: "string" }, "max-age-seconds": { type: "string" }, "plan-commit": { type: "string" },
+    "plan-digest": { type: "string" }, candidate: { type: "string" }, stage: { type: "string" },
+  }, tokens: true });
+  need(new Set(tokens.map(({ name }) => name)).size === tokens.length, "Duplicate CLI option");
+  const { "records-dir": root, "change-id": change, json } = values;
+  need(matches(changeId, change) && change.length <= 200, "Invalid change ID");
+  need(typeof root === "string" && path.isAbsolute(root), "Use an absolute records directory");
+  const readOnly = ["at", "max-age-seconds", "plan-commit", "plan-digest", "candidate", "stage"];
+  if (values["read-decision"]) {
+    need(json === undefined && !values["report-herdr"], "Decision reads cannot write or report");
+    return readDecision(root, change, values);
+  }
+  need(json !== undefined && readOnly.every((option) => values[option] === undefined), "Use --json or --read-decision");
+  const record = handover(parseJson(json), change);
+  publish(root, change, record);
+  return { status: "written", ...(values["report-herdr"] ? { herdr: reportHerdr(record) } : {}) };
+}
+
+try {
+  process.stdout.write(JSON.stringify(main()) + "\n");
+} catch (error) {
+  process.stderr.write(`handover-write: ${error.message}\n`);
+  process.exitCode = 1;
+}

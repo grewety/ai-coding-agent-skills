@@ -431,7 +431,8 @@ test("CLI update supports dry-run and updates all nine complete packages in sele
     const destination = path.join(home, "skills/software-development/git-commit-message");
     assert.deepEqual(await readFile(path.join(destination, "SKILL.md")), await readFile(path.join(sourceDir, "SKILL.md")));
     assert.equal(await stat(path.join(destination, "scripts")).then(() => true, () => false), false);
-    for (const [name, file] of [["release-train-supervisor", "references/herdr.md"], ["wiki-delivery-sync", "references/closeout.md"]]) {
+    for (const [name, file] of [["release-train-supervisor", "scripts/handover-write.mjs"],
+      ["wiki-delivery-sync", "templates/log.md"]]) {
       assert.deepEqual(await readFile(path.join(home, "skills/delivery-operations", name, file)),
         await readFile(new URL(`../skills/delivery-operations/${name}/${file}`, import.meta.url)));
     }

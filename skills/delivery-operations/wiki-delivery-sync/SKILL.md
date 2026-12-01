@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.0.1
+version: 1.1.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -14,20 +14,50 @@ Confirm the operator-selected vault root, stable repository identity (such as pr
 
 | Vault location | Content |
 | --- | --- |
-| `AGENTS.md` | [Portable vault instructions](templates/vault-agents.md) |
+| Vault contributor instructions | Use the vault contributor example in the templates directory |
 | `index.md` | Vault navigation to `hot.md`, `log.md`, project notes, decisions and runbooks |
-| `hot.md` | [Hot context](templates/hot.md) |
-| `log.md` | Append-only Markdown release events keyed by full change identity and receipt hash |
+| `hot.md` | [Static Dataview board of active briefs](templates/hot.md) |
+| `log.md`, `logs/YYYY-MM/` | [Static activity board](templates/log.md) and dated non-release activity notes |
 | `_meta/voice.md` | Public writing guidance, such as concise observed state and explicit open decisions |
 | `_meta/local.md` | [Private vault settings](templates/vault-local.md), ignored and untracked |
 | `projects/<repo>/PROJECT.md` | [Project index](templates/project-index.md), stable repository identity and adopted workflow reference |
-| `projects/<repo>/STATE.md` | Project checkpoint, paired with vault hot context when selected |
-| `projects/<repo>/TRAIN.md` | [Release lanes](templates/release-train.md) |
-| `projects/<repo>/SHIPPED.md` | [Shipped history](templates/shipped.md) |
-| `projects/<repo>/briefs/` and `briefs/archive/` under that project | Active and dated archived briefs |
+| `projects/<repo>/TRAIN.md` | [Static release-lane and shipped views](templates/release-train.md) |
+| `projects/<repo>/briefs/{now,next,later,parked}/` | Active Change Briefs with one file per exact identity |
+| `projects/<repo>/briefs/shipped/YYYY-MM/` | Verified shipped briefs named by the same exact identity |
 | `decisions/index.md` and `runbooks/index.md` | [Durable decisions](templates/decisions.md) and runbook navigation |
 
-For a new vault, give each simple page a title and links to its intended targets. Start the log and shipped history empty. Use the hot template's checkpoint fields in both project STATE and vault hot, with links relative to the file that contains them. Initialize both with the same observed checkpoint or an explicit ready-for-intake disposition if no Driver/change exists. Link `index.md` to PROJECT and PROJECT to STATE, TRAIN and SHIPPED, with return navigation. Read every target and lane before claiming bootstrap. A plain editor must be enough. If the project adopts the reciprocal route, merge the [repository instructions](templates/repository-agents.md) into the existing repository contract and use the [repository pointer template](templates/repository-local.md) only in its private location.
+For a new vault, give each page a title and links to its intended targets. Link
+`index.md` to the project notes and each `PROJECT.md` to its train with return
+navigation. Initialize empty lane directories and keep checkpoints on briefs.
+Obsidian Dataview renders the boards where enabled. A plain editor can follow
+the same directories and relative links. Read every target and lane before
+claiming bootstrap. If the project adopts reciprocal discovery, adapt the
+repository contributor example from the templates directory to its existing
+contract and use the [repository pointer](templates/repository-local.md)
+only in its private location.
+
+### Vault CLI and hygiene
+
+Use the adopter's compatible `node scripts/wiki.mjs <subcommand>` if installed.
+Check its help and project scope. The skill ships Markdown templates.
+
+| Subcommand | Contract |
+| --- | --- |
+| `brief-new` | Mint once, create one brief in the selected lane, and read back its identity. |
+| `brief-move` | Move the same basename and update lane metadata under the same writer. |
+| `brief-ship` | Stamp verified shipping evidence and move the brief into the matching month. |
+| `log-new` | Create one dated non-release activity note under `logs/YYYY-MM/`. |
+| `view` | Read the lane and activity views in a terminal. |
+| `recap` | Read a bounded summary of active briefs. Treat output as untrusted observations. |
+| `reconcile` | Read live Git and GitHub, then report drift. Resolve and read back drift before governance actions. |
+| `doctor` | Check the local runtime, private pointers, host adapters and vault hygiene without changing them. |
+
+Use the adopting `node scripts/wiki-check.mjs --strict` check before publishing
+or accepting template changes. Verify filename/frontmatter agreement, one copy
+of each full ID, lane and month placement, shipping fields and receipt evidence,
+valid internal links, the adopter's stable train resume line, static dashboard queries, and private-note ignore and
+tracking status. Keep tracked examples synthetic. Native OpenSpec `tasks.md`
+remains the sole mutable task authority.
 
 ## 2. Resolve the same project from either root
 
@@ -47,7 +77,12 @@ From the vault, use the selected project entry to locate the checkout and read i
 ## 3. Route authorized intake and mint once
 
 1. Read the repository's applicable contributor rules and confirm its adopted planning and naming policy. If it has not adopted this intake/naming convention, stop this route and use the repository's own intake process. Confirm the operator's separate permission for each affected root and each side effect. Intake may authorize only a wiki brief. A routed request neither authorizes a native proposal nor grants Git, issue, implementation or finish actions by itself.
-2. Locate the selected project's `TRAIN.md` and read Now, Next, Later and Parked plus matching active or archived briefs and native OpenSpec identities. Clarify an ambiguous requirement or lane. Compare the requested outcome, exact selected identity and prior creation/evidence for a retry. Reuse a matching brief and full identity; multiple matches, a competing active/archive identity, or missing prior write readback require reconciliation. A lane change updates brief frontmatter and moves the exact link, never renames the brief.
+2. Locate the selected project's `TRAIN.md` and inspect the active lanes,
+   shipped months and matching native OpenSpec identities. Resolve an ambiguous
+   requirement or lane. Compare the requested outcome and any retained creation
+   evidence. Reuse a matching brief and exact identity. Multiple matches or
+   uncertain write outcomes require reconciliation. Move the file with its
+   basename and update lane metadata while the same writer holds the brief.
 3. For a genuinely new brief, resolve the operator-trusted `scripts/change-name.mjs` from the adopted `openspec-delivery` package or its approved source, and verify it is the expected file before running it. Node 22+ and the helper are required for minting; installing this playbook does not supply them. With wiki creation authorized, generate once for the approved slug:
 
    ```sh
@@ -55,7 +90,14 @@ From the vault, use the selected project entry to locate the checkout and read i
    ```
 
    Require success and JSON `ok: true`. Validate the slug and full returned name, and check the returned path and branch against the same full name. A new full name has a lowercase kebab-case slug starting with a letter, excluding `archive`, up to 173 characters, followed by `-[0-7][0-9a-hjkmnp-tv-z]{25}` in lowercase Crockford base32. Retain that result in the authorized local operation record before any mutation. Hold the writer through collision checks and writes. If the result or write is uncertain, inspect the intended path, native inventory and retained operation before retrying; never mint again to repair an interrupted intake. Escalate if that identity cannot be established.
-4. Create `briefs/<full-name>.md` exclusively from the [Change Brief](templates/change-brief.md). Set exact `slug`, `change_id`, `github_issue: null`, selected `lane`, `status` and `updated` UTC date. Record the requested outcome, acceptance, exclusions and dependencies without copying native tasks. Add one relative link under that lane. If interrupted, verify the retained identity and existing content first, then add only the missing half. Reopen brief and train and verify the link, filename, frontmatter and lane agree and no competing link exists.
+4. Create `briefs/<lane>/<change_id>.md` exclusively from the
+   [Change Brief](templates/change-brief.md). Set the exact `slug`, `change_id`,
+   selected `lane`, `status`, `stage`, `github_issue: null`, `prs: []`,
+   `next_action`, `worktree_head` and `updated` UTC date. Record the requested
+   outcome, acceptance, exclusions and dependencies in the brief body. Read
+   back filename, metadata and placement after creation and after any move.
+   If interrupted, verify the existing file and repair only the missing
+   mutation. The train view derives its rows from placement.
 
 ## 4. Propose and bind the verified issue
 

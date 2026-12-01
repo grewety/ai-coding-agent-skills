@@ -128,6 +128,10 @@ test("current operator guides name the packaged routes and the exact workspace-s
   for (const command of ["proposal", "approval-card", "record-approval-card", "approval-reply", "status", "checkpoint-relay"]) {
     assert.ok(operator.includes(`node "$delivery_runtime" ${command} --input "$request" --json`));
   }
+  assert.match(operator, /handover-write\.mjs/);
+  assert.match(operator, /--read-decision/);
+  assert.match(operator, /under 900 characters, or at most\s+650/);
+  assert.match(operator, /separate approval, local grant or finish\s+authority/);
 });
 
 test("short proposal replays pinned charter convergence with grounded corrections and a finite ledger", async (t) => {

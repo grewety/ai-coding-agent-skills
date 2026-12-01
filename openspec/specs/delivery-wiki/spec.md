@@ -12,12 +12,13 @@ Keep a portable Markdown release train and evidence-bound shipping history that 
 ## Requirements
 
 ### Requirement: Scaffold a portable vault
-The wiki skill SHALL scaffold and maintain the vault index, hot context, log, voice guidance, private local settings, per-project navigation, release lanes and shipped history. It SHALL preserve existing user content and keep host-local values outside tracked files.
+
+The wiki skill SHALL scaffold and maintain directory-based release lanes, derived vault views, voice guidance, private local settings and per-project navigation. It SHALL preserve existing user content and keep host-local values outside tracked files.
 
 #### Scenario: New project vault
 - **WHEN** the operator selects an empty vault root and project
-- **THEN** scaffold `index.md`, `hot.md`, `log.md`, `_meta/voice.md`, gitignored `_meta/local.md`, `projects/<repo>/{PROJECT,STATE,TRAIN,SHIPPED}.md`, the project's `briefs/` and `briefs/archive/`, and navigable `decisions/` and `runbooks/`
-- **AND** the tracked examples and navigation work without private paths or a vault plugin
+- **THEN** scaffold `index.md`, `hot.md`, `log.md`, `_meta/voice.md`, gitignored `_meta/local.md`, `projects/<repo>/{PROJECT,TRAIN}.md`, project lane directories and navigable `decisions/`, `runbooks/` and monthly activity logs
+- **AND** the tracked examples and navigation remain readable in plain Markdown with synthetic values and no private paths
 
 #### Scenario: Existing or public vault
 - **WHEN** the selected vault contains some or all of the expected files
@@ -38,13 +39,14 @@ The wiki skill SHALL document portable `AGENTS.md` instructions at the wiki and 
 - **AND** do not execute pointer contents or treat their presence as write authority
 
 ### Requirement: Keep release lanes and stable brief identity
-The wiki skill SHALL maintain Now, Next, Later and Parked lanes and one-page Change Briefs with standard frontmatter. It SHALL generate a full lowercase ULID name once per newly created brief and retain it through lane moves, proposal, issue binding and archive.
+
+The wiki skill SHALL maintain `briefs/{now,next,later,parked}` and `briefs/shipped/YYYY-MM` lanes and a one-page Change Brief for each change. It SHALL mint a full lowercase ULID name once for every new brief and retain its basename through lane moves, proposal, issue binding and shipping.
 
 #### Scenario: Create and move a brief
 - **WHEN** the operator creates a genuinely new brief with a readable slug
-- **THEN** invoke the trusted OpenSpec naming helper once and create `briefs/<slug>-<ulid>.md` without overwriting a collision
-- **AND** set `slug`, `change_id`, `github_issue`, `lane`, `status` and `updated`, initialize the issue as null, and keep lane navigation in agreement with the brief
-- **AND** a subsequent lane move or retry reuses the same identity
+- **THEN** invoke the trusted OpenSpec naming helper once and create `briefs/<lane>/<change_id>.md` without overwriting a collision
+- **AND** set the stable identity fields, lane and per-brief `status`, `stage`, `github_issue`, `prs`, `next_action`, `worktree_head` and `updated` fields, with the issue initially null
+- **AND** a later move or retry preserves that identity and keeps placement and lane metadata consistent
 
 #### Scenario: Propose from a brief
 - **WHEN** an operator authorizes a proposal for the new pre-minted identity
@@ -52,16 +54,17 @@ The wiki skill SHALL maintain Now, Next, Later and Parked lanes and one-page Cha
 - **AND** bind the verified proposal-time issue to the brief after readback, preserving null when issue binding is pending and stopping on conflicting identity or issue state
 
 ### Requirement: Distil verified closeout
-The wiki skill SHALL derive closeout from verified integration and archive evidence. It SHALL preserve brief identity, capture the shipped commit and receipt SHA-256, update wiki navigation and project history, and promote only durable decisions. OpenSpec retains progress, specifications and evidence.
+
+The wiki skill SHALL derive closeout from verified integration, receipt and archive evidence. It SHALL preserve brief identity, record shipping evidence on the brief and promote only durable decisions. OpenSpec SHALL retain progress, specifications and evidence.
 
 #### Scenario: Verified release
 - **WHEN** the immutable delivery records confirm the exact change, shipped commit, receipt and archive
-- **THEN** move the brief to `briefs/archive/YYYY-MM-DD-<slug>-<ulid>.md` with `status: archived`, `shipped_commit` and `receipt_sha256`
-- **AND** add a single exact-change row in `SHIPPED.md`, update `TRAIN.md`, `STATE.md`, `log.md`, `hot.md` and `index.md`, and retain durable decisions in `decisions/` when warranted
+- **THEN** record status `shipped`, shipping date, shipped commit and receipt SHA-256 on the brief and move it to `briefs/shipped/YYYY-MM/<change_id>.md`
+- **AND** let the static dashboards derive the updated view and retain durable decisions in `decisions/` when warranted
 
 #### Scenario: Repeated or interrupted closeout
 - **WHEN** the same evidence is applied again or an earlier update stopped partway
-- **THEN** reconcile each file against the same verified identity and repair the incomplete update without duplicate archive entries, shipped rows or log entries
+- **THEN** reconcile placement and frontmatter for the same verified identity without duplicating briefs, shipping entries or activity logs
 
 #### Scenario: Stale or conflicting closeout evidence
 - **WHEN** the receipt is absent, changed, or inconsistent with the integrated and archived record
@@ -75,3 +78,24 @@ The portable Change Brief template SHALL help adopters express a verifiable outc
 - **WHEN** an operator starts a brief from the bundled template
 - **THEN** the sample models a fail-closed alternative in the outcome, distinguishes hard invariants from adaptable legacy assumptions, and separates planning acceptance from execution acceptance
 - **AND** it models outcome-oriented wording with only necessary safety or authority mechanisms and points readers to native OpenSpec for execution tasks and evidence
+
+### Requirement: Document vault tooling and hygiene
+
+The packaged guidance SHALL describe the adopter's compatible vault CLI, read-only views and validation, identity-safe mutations, static dashboards and tracked-content hygiene. It SHALL preserve the native OpenSpec task list as the sole mutable task authority.
+
+#### Scenario: Operate the vault from a terminal
+- **WHEN** an adopter uses `brief-new`, `brief-move`, `brief-ship` or `log-new`
+- **THEN** the guidance identifies the authorized brief or log write and its identity and evidence requirements
+- **AND** `view`, `recap`, `reconcile` and `doctor` describe read-only views or checks, with reconciliation mandatory before governance actions
+
+#### Scenario: Verify tracked hygiene
+- **WHEN** the adopter runs the documented `wiki-check` before publishing a vault or accepting a template change
+- **THEN** the guidance calls for checking brief filename and frontmatter agreement, uniqueness, placement, shipping evidence, links, Dataview shape and the exclusion of private values from tracked content
+
+### Requirement: Route documentation by intent
+
+The wiki and repository contributor templates SHALL explain where commit-coupled product documentation and cross-project operational material belong. Both SHALL surface conflicts with a numbered Decision Card.
+
+#### Scenario: Placement conflicts with the request or the intended outcome
+- **WHEN** a request blurs the default placement boundary or applying the default would conflict with the operator's intent
+- **THEN** explain the trade-off and seek a placement decision before editing across scopes

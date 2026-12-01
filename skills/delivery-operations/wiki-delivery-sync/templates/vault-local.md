@@ -3,7 +3,7 @@ projects:
   - repository: example-org/sample-widget
     project_key: sample-widget
     project_path: projects/sample-widget
-    repository_root: /example/checkouts/sample-widget
+    repository_root: "<canonical-checkout>"
 ---
 
 # Private vault pointer example

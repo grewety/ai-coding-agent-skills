@@ -35,6 +35,10 @@ Arm and read back the verified one-shot or equivalent in-session monitor from th
 
 Confirm acceptance and actual phase using native evidence tied to the same session and exact request. A transport acknowledgment, pane output or status change alone leaves delivery unproven. If startup or delivery is uncertain, treat the original Driver as potentially active and inspect the same session, request and relevant repository evidence. Retry only when positive evidence shows the action did not take effect, the original request cannot still run, and the same grant still permits retry.
 
+For a qualified foreground Driver, verify `herdr agent get` and integration status, relay the literal short decision trigger with `herdr agent prompt`, and use `herdr agent wait <target> --timeout <milliseconds>` for early wakeup. Keep a separate 180–360 second bounded fallback check (180–240 seconds for short phases, 300–360 seconds for implementation or multi-packet review). Unrecognized panes and detached jobs still use the timer. Verify request and phase on wake. For an unexpected idle or native input wait, inspect the pane and any `default_known_agent_idle_fallback` observation before relaying input.
+
+Read the [private handover](handover.md) first on wakeup, fall back to the pane for missing, invalid or stale records, and reconcile live Git and GitHub before a governance action. See the [Herdr agent automation](https://herdr.dev/tui/docs/agent-automation/) and [CLI reference](https://herdr.dev/tui/docs/cli-reference/) for supported host forms.
+
 ## Local-CLI Trust-Boundary Filter
 
 Use this triage with any qualified adapter. Read the pinned verifier's
