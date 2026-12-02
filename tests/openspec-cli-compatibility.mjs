@@ -10,10 +10,10 @@ import { lifecycle } from "./openspec-cli-lifecycle.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const packageName = "@fission-ai/openspec";
-const version = "2.1.1";
-const commit = "0c737dc1b543249b38b0f4716816fcf493d894dd";
-const url = "https://registry.npmjs.org/@fission-ai/openspec/-/openspec-2.1.1.tgz";
-const sri = "sha512-GQv1xU4uLrTVJ6MfOKNIxo/BgEk+e8C/XBmjTfzd/W3LNh4v2UMAsfTdn8mjHdjDA/KjfGstwUhZedQW4hdcZQ==";
+const version = "2.2.0";
+const commit = "f1cd852f4edce22b8df9548a4df889172ca8ff25";
+const url = `https://registry.npmjs.org/@fission-ai/openspec/-/openspec-${version}.tgz`;
+const sri = "sha512-tSLMp9NhjF8zqNI53lZcaeVOFxE25pmMA7WZDsHZbK1Rds4R6nXeCm3mSxvBN1DdiDbKPBHuEkoJrBzF3PVacA==";
 // SHA-256 of each independent SKILL.md at the pinned upstream tag commit.
 const workflowSkills = {
   explore: ["openspec-explore", "8eb7074d34277cf09e630ebd189a127154b8007d48445824b2c4c676806d501a"],
@@ -26,6 +26,13 @@ const workflowSkills = {
 };
 const workflows = Object.keys(workflowSkills);
 const names = Object.values(workflowSkills).map(([name]) => name).sort();
+const coreSkills = Object.fromEntries(Object.entries(workflowSkills).filter(([id]) => id !== "verify"));
+const routerFiles = {
+  "SKILL.md": "d1a7bc41fef98ad98c3b69fa926901908f7b3e95be38b9ade39287056cb3b0b3",
+  "references/answers.md": "ffa8c242ba1a5cea9e0f16c9ca2641ddecc0a7de0a7c4d2dca7aab2b321cb806",
+  "references/where-things-stand.md": "7abd5d2b62a3818a7a8e920d2207e609150564b7fd9c26043e922463380f8371",
+  "references/without-skills.md": "43bb917fb50249b066efb711a4dc1c8bf2ea982ca490d9a475e6a88cacf9ed1d",
+};
 const hash = (bytes, algorithm = "sha256", encoding = "hex") =>
   createHash(algorithm).update(bytes).digest(encoding);
 const assertSri = (bytes) => assert.equal(
@@ -65,7 +72,7 @@ function environment(base, node) {
   const home = path.join(base, "home");
   const temp = path.join(base, "tmp");
   return {
-    HOME: home, XDG_CONFIG_HOME: path.join(base, "config"),
+    HOME: home, USERPROFILE: path.join(base, "profile"), XDG_CONFIG_HOME: path.join(base, "config"),
     XDG_CACHE_HOME: path.join(base, "cache"), XDG_STATE_HOME: path.join(base, "state"),
     XDG_DATA_HOME: path.join(base, "data"),
     TMPDIR: temp, TMP: temp, TEMP: temp,
@@ -116,38 +123,49 @@ function assertWorkflowSelection(actual) {
   assertExact(actual, workflows, "required workflow identities");
 }
 
-async function inspectSkills(runRoot, target, other, scope, expectedSkills = workflowSkills) {
+async function inspectSkills(runRoot, target, other, scope, expectedSkills = workflowSkills, router = true) {
   const shared = await regularPath(runRoot, path.join(target, ".agents/skills"), "directory");
   const claude = await regularPath(runRoot, path.join(target, ".claude/skills"), "directory");
   // The release writes a tool-list marker for project setup.
   const projectMarker = ".openspec-target";
-  const sharedEntries = scope === "project" ? [...names, projectMarker] : names;
+  const expectedNames = Object.values(expectedSkills).map(([name]) => name);
+  if (router) expectedNames.push("openspec");
+  const sharedEntries = scope === "project" ? [...expectedNames, projectMarker] : expectedNames;
   assertExact(await fs.readdir(shared), sharedEntries, "shared skill selection");
   if (scope === "project") {
     const marker = await regularPath(runRoot, path.join(shared, projectMarker), "file");
     assert.equal(await fs.readFile(marker, "utf8"), "claude own-files\n", "project tool-list marker");
   }
-  assertExact(await fs.readdir(claude), names, "Claude skill selection");
-  for (const dir of [".agents", ".claude"]) {
-    await assert.rejects(fs.lstat(path.join(other, dir)), { code: "ENOENT" });
+  assertExact(await fs.readdir(claude), expectedNames, "Claude skill selection");
+  if (other) {
+    for (const dir of [".agents", ".claude"]) {
+      await assert.rejects(fs.lstat(path.join(other, dir)), { code: "ENOENT" });
+    }
   }
   await assert.rejects(fs.lstat(path.join(target, ".claude/commands")), { code: "ENOENT" });
   const observed = {};
   for (const [workflow, [name, expectedHash]] of Object.entries(expectedSkills)) {
+    observed[workflow] = await inspectPackage(name, { "SKILL.md": expectedHash });
+  }
+  if (router) observed.router = await inspectPackage("openspec", routerFiles);
+  return observed;
+
+  async function inspectPackage(name, files) {
     const skillDir = await regularPath(runRoot, path.join(shared, name), "directory");
-    assertExact(await fs.readdir(skillDir), ["SKILL.md"], `${name} package inventory`);
     const link = path.join(claude, name);
     assert.ok((await fs.lstat(link)).isSymbolicLink(), `Expected Claude skill link: ${link}`);
     const rawLink = await fs.readlink(link);
     assert.equal(path.resolve(claude, rawLink), skillDir, `${name}: Claude link target`);
     assert.equal(await fs.realpath(link), skillDir, `${name}: resolved Claude target`);
-    const bytes = await fs.readFile(await regularPath(runRoot, path.join(skillDir, "SKILL.md"), "file"));
-    const actualHash = hash(bytes);
-    assert.equal(actualHash, expectedHash, `${name}: generated SHA-256 differs from pinned GitHub file`);
-    assert.match(bytes.toString(), new RegExp(`^---\\nname: ${name}\\n`));
-    observed[workflow] = { name, sha256: actualHash, rawLink, resolved: skillDir };
+    const expectedInventory = {};
+    if (name === "openspec") expectedInventory.references = { directory: true };
+    for (const [file, sha256] of Object.entries(files)) expectedInventory[file] = { sha256 };
+    assert.deepEqual(await inventory(skillDir), expectedInventory,
+      `${name}: package inventory or generated SHA-256 differs from pinned source`);
+    const skill = await fs.readFile(await regularPath(runRoot, path.join(skillDir, "SKILL.md"), "file"), "utf8");
+    assert.match(skill, new RegExp(`^---\\nname: ${name}\\n`));
+    return { name, files, rawLink, resolved: skillDir };
   }
-  return observed;
 }
 
 async function main() {
@@ -171,14 +189,20 @@ async function main() {
     const base = await fs.mkdtemp(path.join(runRoot, `${label}-`));
     const env = environment(base, process.execPath);
     const cwd = path.join(base, "project");
-    for (const dir of [cwd, env.HOME, env.TMPDIR, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME,
+    for (const dir of [cwd, env.HOME, env.USERPROFILE, env.TMPDIR, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME,
       env.XDG_DATA_HOME, env.XDG_STATE_HOME, env.npm_config_cache]) await fs.mkdir(dir);
     for (const file of [env.npm_config_userconfig, env.npm_config_globalconfig]) await fs.writeFile(file, "");
     return { base, cwd, env };
   };
   let commandIndex = 0;
-  const run = async ({ cwd, env }, executable, argv, expected = 0, timeout = 30_000) => {
+  const run = async ({ base, cwd, env }, executable, argv, expected = 0, timeout = 30_000) => {
     await regularPath(runRoot, cwd, "directory");
+    const homes = [env.HOME, env.USERPROFILE, env.XDG_CONFIG_HOME];
+    assert.equal(new Set(homes).size, homes.length, "profile roots must be distinct");
+    for (const home of homes) {
+      inside(base, home);
+      await regularPath(runRoot, home, "directory");
+    }
     const capture = await fs.mkdtemp(path.join(runRoot, `command-${++commandIndex}-`));
     const command = { executable, argv, cwd, env, timeout, capture };
     await emit({ command });
@@ -211,7 +235,7 @@ async function main() {
 
   console.log(`OpenSpec compatibility evidence: ${runRoot}`);
   try {
-    await putJson(path.join(runRoot, "release.json"), { packageName, version, commit, url, sri, workflowSkills });
+    await putJson(path.join(runRoot, "release.json"), { packageName, version, commit, url, sri, workflowSkills, routerFiles });
 
     await step("offline negative controls", async () => {
       const control = await fixture("controls");
@@ -219,7 +243,8 @@ async function main() {
       for (const good of ["v22.20.0", "v24.0.0"]) checkNode(good);
       assert.throws(() => assertSri(Buffer.from("synthetic tampered artifact")), /tarball SRI/);
       const contaminants = {
-        HOME: "/synthetic/home", XDG_CONFIG_HOME: "/synthetic/config", NODE_OPTIONS: "--require /synthetic/module",
+        HOME: "/synthetic/home", USERPROFILE: "/synthetic/profile", XDG_CONFIG_HOME: "/synthetic/config",
+        NODE_OPTIONS: "--require /synthetic/module",
         PATH: "/synthetic/bin", CLAUDE_CONFIG_DIR: "/synthetic/claude", HERMES_HOME: "/synthetic/hermes",
         CODEX_HOME: "/synthetic/codex", GH_TOKEN: "synthetic-token", NPM_TOKEN: "synthetic-token",
         AWS_SECRET_ACCESS_KEY: "synthetic-key", OPENAI_API_KEY: "synthetic-key",
@@ -237,6 +262,10 @@ async function main() {
       assert.deepEqual(JSON.parse(observed.stdout), control.env);
       const childEnv = await run(control, process.execPath, ["-p", "JSON.stringify(process.env)"]);
       assert.deepEqual(JSON.parse(childEnv.stdout), control.env);
+      for (const key of ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"]) {
+        const misconfigured = { ...control, env: { ...control.env, [key]: contaminants[key] } };
+        await assert.rejects(run(misconfigured, process.execPath, ["--version"]), /escapes/);
+      }
 
       assert.throws(() => inside(control.base, path.join(runRoot, "outside-control")), /escapes/);
       const wrong = path.join(runRoot, "wrong-target");
@@ -260,7 +289,7 @@ async function main() {
         await fs.writeFile(path.join(shared, name, "SKILL.md"), bytes);
         await fs.symlink(path.relative(claude, path.join(shared, name)), path.join(claude, name));
       }
-      await inspectSkills(runRoot, layout.cwd, layout.env.HOME, "global", syntheticSkills);
+      await inspectSkills(runRoot, layout.cwd, layout.env.HOME, "global", syntheticSkills, false);
 
       // Keep each failing control as a separate tree or retained input.
       const wrongLayout = await fixture("bad-layout-control");
@@ -269,11 +298,11 @@ async function main() {
       const wrongLink = path.join(wrongLayout.cwd, ".claude/skills", first);
       await fs.rename(wrongLink, path.join(wrongLayout.base, "original-link"));
       await fs.symlink(path.join(wrongLayout.cwd, ".agents/skills", names[1]), wrongLink);
-      await assert.rejects(inspectSkills(runRoot, wrongLayout.cwd, wrongLayout.env.HOME, "global", syntheticSkills), /Claude link target/);
+      await assert.rejects(inspectSkills(runRoot, wrongLayout.cwd, wrongLayout.env.HOME, "global", syntheticSkills, false), /Claude link target/);
       const changedLayout = await fixture("bad-bytes-control");
       await fs.cp(layout.cwd, changedLayout.cwd, { recursive: true, verbatimSymlinks: true });
       await fs.appendFile(path.join(changedLayout.cwd, ".agents/skills", first, "SKILL.md"), "\nSynthetic mutation.\n");
-      await assert.rejects(inspectSkills(runRoot, changedLayout.cwd, changedLayout.env.HOME, "global", syntheticSkills), /generated SHA-256 differs/);
+      await assert.rejects(inspectSkills(runRoot, changedLayout.cwd, changedLayout.env.HOME, "global", syntheticSkills, false), /generated SHA-256 differs/);
       await emit({ controls: ["Node minimum", "tarball SRI", "ambient environment",
         "escaping path and link", "missing and extra identity", "wrong Claude target", "mutated generated bytes"] });
     });
@@ -289,7 +318,7 @@ async function main() {
 
     const install = await fixture("install");
     const prefix = install.cwd;
-    const tarball = path.join(install.base, "openspec-2.1.1.tgz");
+    const tarball = path.join(install.base, `openspec-${version}.tgz`);
     const npm = path.join(path.dirname(process.execPath), "npm");
     const cli = await step("tag, SRI and exact local installation", async () => {
       const tagRef = `refs/tags/v${version}`;
@@ -323,7 +352,7 @@ async function main() {
       await putJson(path.join(runRoot, "dependencies.json"), JSON.parse(deps.stdout));
       await emit({ binary, sha256: hash(await fs.readFile(binary)) });
       return async (fixture, argv, expected) => {
-        assert.ok(["--version", "config", "init", "validate", "new", "instructions", "status", "archive"].includes(argv[0]),
+        assert.ok(["--version", "config", "init", "update", "validate", "new", "instructions", "status", "archive"].includes(argv[0]),
           `CLI operation outside probe scope: ${argv[0]}`);
         await regularPath(prefix, binary, "file");
         return run(fixture, process.execPath, [binary, ...argv], expected);
@@ -360,8 +389,8 @@ async function main() {
       const emitted = [...Object.keys(project), ...Object.keys(home)];
       assert.ok(emitted.every((entry) => !entry.includes(unknownId)), "Unknown workflow emitted an install path");
       if (init.status === 0) {
-        // Native init may ignore the unknown identity. Only the seven pinned
-        // skills can be emitted and the requested selection still fails.
+        // Native init may ignore the unknown identity and emit the seven
+        // pinned workflows plus the router. The requested selection still fails.
         await inspectSkills(runRoot, context.cwd, context.env.HOME, "project");
       }
     });
@@ -379,17 +408,64 @@ async function main() {
         const other = scope === "global" ? context.cwd : context.env.HOME;
         const init = await cli(context, ["init", "--tools", "claude", "--profile", "custom",
           ...(scope === "project" ? ["--scope", "project"] : []), "--no-animation"]);
-        assert.match(init.stdout, /7 skills in (?:~\/)?\.agents\/skills\//);
+        assert.match(init.stdout, /8 skills in (?:~\/)?\.agents\/skills\//);
         const observed = await inspectSkills(runRoot, target, other, scope);
         await putJson(path.join(context.base, "generated.json"), {
           observed, project: await inventory(context.cwd), home: await inventory(context.env.HOME),
         });
       });
     }
+    await step("empty custom profile emits no skills", async () => {
+      const context = await fixture("empty-custom");
+      await cli(context, ["init", "--tools", "claude", "--profile", "custom",
+        "--scope", "project", "--no-animation"]);
+      const observed = { project: await inventory(context.cwd), home: await inventory(context.env.HOME) };
+      await putJson(path.join(context.base, "empty-custom.json"), observed);
+      for (const entries of Object.values(observed)) {
+        assert.ok(Object.keys(entries).every((file) => !/(^|\/)SKILL\.md$/.test(file)),
+          "empty custom profile installed a skill");
+      }
+    });
+    for (const profile of ["core", "custom"]) {
+      await step(`${profile} router reference repair and sibling preservation`, async () => {
+        const context = await fixture(`update-${profile}`);
+        await run(context, "/usr/bin/git", ["init", "--quiet"]);
+        await cli(context, ["config", "set", "profile", profile]);
+        if (profile === "custom") await cli(context, ["config", "set", "workflows", JSON.stringify(workflows)]);
+        const expected = profile === "core" ? coreSkills : workflowSkills;
+        const init = ["init", "--tools", "claude", "--profile", profile, "--no-animation"];
+        await cli(context, init);
+        await cli(context, [...init, "--scope", "project"]);
+
+        const locations = [[context.cwd, "project"], [context.env.HOME, "global"]];
+        const before = {};
+        const siblings = async (target) => Object.fromEntries(Object.entries(await inventory(target))
+          .filter(([file]) => /^\.(agents|claude)\/skills\//.test(file) &&
+            !/^\.(agents|claude)\/skills\/openspec(?:\/|$)/.test(file)));
+        for (const [target, scope] of locations) {
+          const shared = path.join(target, ".agents/skills");
+          await inspectSkills(runRoot, target, null, scope, expected);
+          const sibling = path.join(shared, "fixture-sibling");
+          await fs.mkdir(sibling);
+          await fs.writeFile(path.join(sibling, "SKILL.md"), "---\nname: fixture-sibling\n---\nPreserve these bytes.\n");
+          before[scope] = await siblings(target);
+          const references = path.join(shared, "openspec/references");
+          await fs.rename(path.join(references, "answers.md"), path.join(context.base, `${scope}-answers.md`));
+          await fs.appendFile(path.join(references, "where-things-stand.md"), "\nDamaged reference.\n");
+        }
+        await cli(context, ["update"]);
+        for (const [target, scope] of locations) {
+          assert.deepEqual(await siblings(target), before[scope], `${scope} sibling packages and links changed`);
+          await fs.rename(path.join(target, ".agents/skills/fixture-sibling"), path.join(context.base, `${scope}-sibling`));
+          await inspectSkills(runRoot, target, null, scope, expected);
+        }
+        await putJson(path.join(context.base, "repair.json"), before);
+      });
+    }
     await lifecycle({
       step, fixture, cli, inventory, root, putJson,
     });
-    console.log("PASS OpenSpec 2.1.1 compatibility");
+    console.log(`PASS OpenSpec ${version} compatibility`);
   } catch (error) {
     await emit({ state: "fail", error: error.stack });
     throw new Error(`Gate "${gate}" failed. Evidence: ${log}\n${error.message}`, { cause: error });

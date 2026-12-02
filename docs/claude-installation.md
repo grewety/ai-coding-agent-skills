@@ -8,7 +8,7 @@ scripts before enabling; do not use another client to evade an unresolved securi
 
 This guide covers nine packages from this catalog. Before running the OpenSpec workflow, complete
 the [separate OpenSpec prerequisite setup](openspec-installation.md) for CLI
-2.1.1, Node 22.20.0+ for the OpenSpec npm package, Git and the seven required
+2.2.0, Node 22.20.0+ for the OpenSpec npm package, Git and the seven required
 upstream workflows. Its
 [account upload section](openspec-installation.md#claude-desktop-account-uploads-and-cowork)
 covers preparing complete individual upstream ZIPs and the unverified metadata/
@@ -184,8 +184,8 @@ Bump the affected plugin version in the catalog whenever its selected skills or
 support files change; skill versions alone do not update the enclosing plugin.
 See [external AI roles and backend setup](configurable-backends.md) for host setup and qualification status after installation.
 
-The source catalog's `openspec-development` 1.18.0 includes `openspec-delivery`
-1.18.0 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.19.0 includes `openspec-delivery`
+1.19.0 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -196,7 +196,7 @@ capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
 `autonomous-orchestration` is 1.23.0 (core skill 0.33.0) and `openspec-next` is
-0.9.0. The current source version of `delivery-operations` is 1.4.0, wiki sync is
+0.10.0. The current source version of `delivery-operations` is 1.4.0, wiki sync is
 1.4.0, and Supervisor is 1.3.0. Check the public marketplace and downloads for published versions.
 Preserve delivery's policy/task-authoring references and `delivery-policy.mjs`,
 and orchestration's `references/portable-core.md`, `scripts/orchestration-core.mjs`,

@@ -21,18 +21,18 @@ The package SHALL act only for adopted OpenSpec scope, never infer authority fro
 - AND check separate authority for implementation and publication
 
 ### Requirement: Immutable review identity
-Approval SHALL bind committed Task-Guided planning or an immutable Goal-First contract; review SHALL bind the exact candidate in both modes. Finish admission SHALL use a scoped verified task-completion or post-review PR-fix lineage proof when applicable.
+Approval SHALL bind committed Task-Guided planning or an immutable Goal-First contract. Review SHALL bind the exact candidate. Where applicable, finish SHALL verify scoped task-completion or post-review PR-fix lineage.
 #### Scenario: Changed task definition
 - WHEN a task or gate changes after Task-Guided plan approval
 - THEN the previous plan digest is rejected
 - AND only task-checkbox progress changes preserve that digest
 #### Scenario: Changed candidate
 - WHEN the candidate SHA changes after review
-- THEN the previous review cannot satisfy the new SHA's candidate gate
-- AND finish admission can retain the original review and SHA only with independent Native task completion admission, Verified post-review PR-fix lineage, or Reviewed candidate rebase proof, as applicable; retain the reviewed SHA and bind successor gates and finish authority to the new SHA
+- THEN the previous review fails the new SHA's candidate gate
+- AND finish retains that review and SHA only with independent proof of Native task completion admission, Verified post-review PR-fix lineage, or Reviewed candidate rebase, as applicable. Bind successor gates and finish authority to the new SHA.
 #### Scenario: Changed Goal Contract
-- WHEN an approved goal outcome, allowed scope, hard invariant, non-goal, acceptance gate, or local authority boundary changes
-- THEN the previous approval cannot admit execution against the changed contract
+- WHEN an approved goal outcome, scope, hard invariant, non-goal, acceptance gate or local authority boundary changes
+- THEN the previous approval cannot admit execution
 
 ### Requirement: Truthful integrated evidence
 The guard SHALL require successful exact-revision gate evidence, candidate integration

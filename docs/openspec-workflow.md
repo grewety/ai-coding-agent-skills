@@ -9,7 +9,7 @@ already keep older records leave those records in place.
 OpenSpec's own CLI and native workflows remain a separate prerequisite. Follow
 [Install the upstream OpenSpec prerequisites](openspec-installation.md) for the
 authoritative seven-skill inventory, host-specific installation/enablement and
-loading checks. This repository does not vendor them. Use OpenSpec 2.1.1 through
+loading checks. This repository does not vendor them. Use OpenSpec 2.2.0 through
 its npm package on Node 22.20.0+, with Git. Review upstream packages before
 executing them. Verification is
 a mandatory setup skill but an advisory workflow: `/openspec-verify-change` for
@@ -20,6 +20,13 @@ The picture and the field-notes walk-through below are unexecuted examples.
 Displaying them grants no Git or GitHub authority.
 
 ## Short operator commands
+
+The upstream `/openspec` router (`$openspec` in Codex) is optional. Apply the
+project's ULID naming and `propose-to-finish-ready` rules before routing a
+proposal, including charter review and exact frozen approval. Use the explicit
+`openspec-next` command for approved local execution and `openspec-delivery finish`
+for separately authorized protected publication. Each step in a chained request
+retains its own authority boundary. [Router setup and updates](openspec-installation.md#what-native-initialization-does).
 
 For new and revised unfrozen plans, use
 [minimum-outcome task authoring](../skills/software-development/openspec-delivery/references/delivery-policy.md#minimum-outcome-task-authoring).
@@ -872,8 +879,8 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.18.0 and `openspec-next` 0.9.0 in
-`openspec-development` 1.18.0, and core skill 0.33.0 in
+Current source versions are delivery 1.19.0 and `openspec-next` 0.10.0 in
+`openspec-development` 1.19.0, and core skill 0.33.0 in
 `autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.4.0,
 Supervisor is 1.3.0, and wiki sync is 1.4.0.
 
@@ -937,8 +944,8 @@ of the exact candidate. Do not replace retained failures with prototype results.
 Local authority is defined above, not attributed to upstream:
 
 - [OpenSpec skill actions by host](#lifecycle-picture) for the direct-directory Claude Code and Hermes routes and Codex skill mentions.
-- [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/0c737dc1b543249b38b0f4716816fcf493d894dd/skills/openspec-verify-change/SKILL.md)
-- [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/0c737dc1b543249b38b0f4716816fcf493d894dd/docs/customization.md)
+- [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/f1cd852f4edce22b8df9548a4df889172ca8ff25/skills/openspec-verify-change/SKILL.md)
+- [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/f1cd852f4edce22b8df9548a4df889172ca8ff25/docs/customization.md)
 
 ## Exact revision gate bundles
 

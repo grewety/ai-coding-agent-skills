@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.18.0
+version: 1.19.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -68,6 +68,11 @@ gate, readback and review evidence. [Evidence retention](references/evidence-ret
   allowlist, trusted configuration selectors and native-platform acceptance limits.
 - A separately reviewed OpenSpec CLI/native workflow installation; this package
   does not install it or assert host execution support.
+- When the host has the optional OpenSpec 2.2.0 router, apply the adopting
+  project's naming, charter review and frozen approval requirements at each
+  routed step. Keep local delivery and protected finish separately authorized.
+  `openspec update` can refresh global skills from the project directory. Use
+  isolated HOME, USERPROFILE and XDG_CONFIG_HOME for compatibility probes.
 - Explicit project policy naming target, required gates, evidence retention and
   source/deployment completion boundaries.
 - For a documentation or review record: a real issue or pull request with explicit

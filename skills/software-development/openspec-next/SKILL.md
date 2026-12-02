@@ -1,7 +1,7 @@
 ---
 name: openspec-next
 description: Inspect or advance an approved OpenSpec goal or task group.
-version: 0.9.0
+version: 0.10.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -34,6 +34,11 @@ Use the installed client's spelling in verified OpenSpec context:
 A bare invocation or `next` reuses verified current-change context.
 Task-Guided advances one task group by default. Report a verified closure with
 no next change.
+
+The optional OpenSpec 2.2.0 router can select and chain upstream workflows.
+Keep this explicit continuation entry point for governed local execution and
+retain the adopting project's naming, charter review and frozen approval.
+Protected finish still requires its separate explicit delivery invocation.
 
 - Do not use to invent a new proposal, prioritize several independent changes,
   approve a plan, infer remote authority or start the next change after closure.

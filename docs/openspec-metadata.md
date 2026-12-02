@@ -46,7 +46,7 @@ a delta into the current spec. Keep OpenSpec's Markdown headings and task syntax
 
 Delta specs have **no frontmatter** by repository policy. Keep native delta
 headings and derive change and capability identity from directory paths.
-OpenSpec 2.1.1 strict validation accepts the frontmatter-bearing test delta.
+OpenSpec 2.2.0 strict validation accepts the frontmatter-bearing test delta.
 The read-only local checker inventories deltas and rejects their frontmatter
 independently. Run both checks.
 
@@ -89,14 +89,15 @@ metadata hashing exemption and no extra Markdown index.
   issue exists, is in the intended repository, or was authorized; exact GitHub
   readback remains the operator's responsibility.
 - `npm test` runs offline metadata fixtures and checks the actual repository.
-- `npm run test:openspec` is the opt-in OpenSpec 2.1.1 compatibility probe.
+- `npm run test:openspec` is the opt-in OpenSpec 2.2.0 compatibility probe.
   On Linux it requires Node 22.20.0+, npm alongside Node, Git, curl and network
-  access. It checks the release tag commit, tarball SRI, and seven generated
-  Claude skills against pinned content hashes in both global and project scope.
+  access. It checks the release tag commit, tarball SRI, and the seven generated
+  Claude workflows plus the router against pinned content hashes in both global
+  and project scope.
   It also checks strict validation on an isolated copy of the repository's
   OpenSpec tree and exercises task discovery, agent-driven sync and native
-  archive in synthetic fixtures. HOME, XDG paths and npm config/cache are
-  separate per fixture. The allowlist minimizes inherited credentials without
+  archive in synthetic fixtures. Each fixture isolates `HOME`, `USERPROFILE`,
+  `XDG_CONFIG_HOME` and npm config/cache. The allowlist minimizes inherited credentials without
   providing OS sandboxing. SRI pins the top-level tarball; the probe retains the
   resolved dependency inventory and captures command/fixture evidence at the
   reported scratch path. Client loading and execution require separate checks.

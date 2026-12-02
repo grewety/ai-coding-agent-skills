@@ -62,6 +62,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 
 ## Work Guidance
 
+- Use OpenSpec 2.2.0 on Node 22.20.0+ for the current SDLC. Its optional router preserves ULID naming, charter review, frozen approval and separate finish authority. Every CLI compatibility probe isolates HOME, USERPROFILE and XDG_CONFIG_HOME because `openspec update` may refresh global `~/.agents/skills` from a project directory. See [OpenSpec prerequisites](docs/openspec-installation.md).
 - Use Agent Skills frontmatter with name, description, and version. Keep related skill names resolvable and support files portable.
 - Keep the build dependency-light; reject malformed metadata, unsafe paths, duplicate names, and symlinks rather than publishing incomplete packages.
 - Tests use synthetic fixtures and local output; live endpoint and installer probes are release checks, not ordinary CI dependencies.

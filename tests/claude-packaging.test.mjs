@@ -216,6 +216,8 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   }
   assert.ok(Object.keys(reviewArchive).filter((key) => !key.endsWith("/")).length <= 50);
   const deliveryVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-delivery").directory, "SKILL.md"), "utf8"))[1];
+  const nextVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-next").directory, "SKILL.md"), "utf8"))[1];
+  const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
   for (const file of ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md",
@@ -223,9 +225,11 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     const guide = await readFile(path.join(root, file), "utf8");
     const reviewerLink = file === "README.md" ? "(docs/claude-reviewer.md)" : "(claude-reviewer.md)";
     assert.ok(guide.includes(reviewerLink), `${file} links to reviewer setup`);
-    assert.ok(guide.includes(deliveryVersion), `${file} lists delivery and workflow bundle versions`);
+    assert.ok(guide.includes(deliveryVersion) && guide.includes(developmentVersion), `${file} lists delivery and workflow bundle versions`);
+    assert.ok(guide.includes(nextVersion), `${file} lists the continuation skill version`);
     assert.ok(guide.includes(reviewerVersion) && guide.includes(orchestrationVersion), `${file} lists paired orchestration versions`);
   }
+  assert.ok(packages.every(({ name }) => name !== "openspec"), "The upstream router is installed separately");
   const reviewerGuide = await readFile(path.join(root, "docs/claude-reviewer.md"), "utf8");
   assert.ok(reviewerGuide.includes(reviewerVersion) && reviewerGuide.includes(orchestrationVersion), "reviewer guide lists paired versions");
   const reviewerReference = await readFile(path.join(reviewPackage.directory, "references/review-candidate.md"), "utf8");
