@@ -19,7 +19,11 @@ Resolve any unowned file at either path before upgrading.
 
 Tracked `_meta/baseline/<generation>.json` records the skill version, sorted
 vault-relative starter hashes, baseline revision, event time and any preserved
-unmanaged differences. An upgrade adds a generation linked by the previous
+unmanaged differences. A missing file is recorded as missing. For differing
+content the record includes a SHA-256, so later inspections can distinguish a
+preserved customization from a subsequent edit. A historical difference
+without a digest cannot prove that the bytes were preserved.
+An upgrade adds a generation linked by the previous
 record's SHA-256. Use `doctor --json` and the [migration
 runbook](bootstrap-and-migration.md) to inspect these records, reconcile
 runtime changes or establish the installed baseline on a manifest-only vault.

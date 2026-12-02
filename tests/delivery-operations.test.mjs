@@ -13,6 +13,10 @@ import "./delivery-operations-workflows.mjs";
 import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 
 const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
+function boot(init, root, hooks) {
+  const { previewId } = init(root, { dryRun: true });
+  return init(root, { confirm: true, previewId }, hooks);
+}
 function commitFixture(root) {
   gitIn(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial");
 }
@@ -61,7 +65,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   const { root, vault, repo } = await repoPair(t, "https://evil.example/team/alpha.git");
   commitFixture(repo);
   const { initVault, addProject, readBindings } = await loadWiki("scaffold");
-  initVault(vault);
+  boot(initVault, vault);
   const wikiTrain = await read(vault, "projects/wiki/TRAIN.md");
   const { resumeLine } = await loadWiki("lib");
   assert.ok(wikiTrain.split("\n").includes(resumeLine("wiki")));
@@ -204,7 +208,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
 test("provider hosts and unborn checkouts are handled through project-add", async (t) => {
   const { root, vault, repo } = await repoPair(t, "https://git.example.test/team/alpha.git");
   const { initVault, readBindings, verifyBoundRepository } = await loadWiki("scaffold");
-  initVault(vault);
+  boot(initVault, vault);
   const args = [wikiCli, "project-add", "--root", vault, "--project", "alpha", "--repository", "team/alpha", "--repository-root", repo, "--repository-host", "git.example.test", "--confirm"];
   assert.match(await registerProject(root, vault, () => run(process.execPath, args)), /checkout has no commits/);
   assert.match(run(process.execPath, args), /checkout has no commits/);
@@ -260,7 +264,7 @@ test("provider hosts and unborn checkouts are handled through project-add", asyn
 
 test("spec-only brief scopes remain comparable", async (t) => {
   const { root, vault, repo } = await repoPair(t);
-  const { initVault, addProject } = await loadWiki("scaffold"); initVault(vault);
+  const { initVault, addProject } = await loadWiki("scaffold"); boot(initVault, vault);
   await registerProject(root, vault, () => addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true}));
   const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
   const a = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
@@ -301,7 +305,7 @@ async function waveFixture(t) {
   const { root, vault, repo } = await repoPair(t);
   commitFixture(repo);
   const { initVault, addProject } = await loadWiki("scaffold");
-  initVault(vault);
+  boot(initVault, vault);
   await registerProject(root, vault, () => addProject(vault, {
     project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true,
   }));
@@ -327,7 +331,13 @@ async function waveFixture(t) {
 const recommendedIds = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
 const blockersFor = (plan, changeId) => plan.excluded.find(({ brief }) => brief.changeId === changeId)?.blockers ?? [];
 
-testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersFor });
+testWaveTrain({
+  async loadWiki(script) {
+    const module = await loadWiki(script);
+    return script === "scaffold" ? { ...module, initVault: (root) => boot(module.initVault, root) } : module;
+  },
+  waveFixture, recommendedIds, blockersFor,
+});
 
 test("wave-plan keeps a maximal safe wave alongside excluded overlap, with companions and limits", async (t) => {
   const { vault, invoke, put, plan } = await waveFixture(t);
@@ -536,7 +546,7 @@ test("Supervisor wave selection preserves the recommendation and gates all launc
 test("project registration rejects concurrent changes and releases its lock", async (t) => {
   const { root, vault, repo } = await repoPair(t, "https://github.com/team/race.git");
   const { initVault, addProject } = await loadWiki("scaffold");
-  initVault(vault);
+  boot(initVault, vault);
   const opts = { project: "race", repository: "team/race", repositoryRoot: repo, confirm: true };
   assert.throws(() => addProject(vault, opts, { beforeLock: () => appendFileSync(path.join(vault, "_meta/local.md"), "concurrent edit\n") }), /changed after/);
   assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
@@ -602,7 +612,7 @@ test("starter vault initializes and registers two isolated repositories", async 
   await mkdir(vault);
   run("git", ["init", "-q", vault]);
   const { initVault, addProject, readBindings } = await loadWiki("scaffold");
-  initVault(vault);
+  boot(initVault, vault);
   for (const project of ["alpha", "beta"]) {
     const repo = path.join(root, project);
     await mkdir(repo);
@@ -626,7 +636,7 @@ test("starter refuses linked or tracked private paths and recognizes platform pa
   run("git", ["init", "-q", vault]);
   await symlink(outside, path.join(vault, "_meta"), "junction");
   const { initVault, portableAbsolute } = await loadWiki("scaffold");
-  assert.throws(() => initVault(vault), /Unsafe path/);
+  assert.throws(() => boot(initVault, vault), /Unsafe path/);
   assert.ok(!await exists(path.join(outside, "local.md")));
   const trackedVault = path.join(root, "tracked-vault");
   await mkdir(path.join(trackedVault, "_meta"), { recursive: true });
@@ -656,7 +666,7 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault, upgradeVault } = await loadWiki("scaffold");
-  initVault(root);
+  boot(initVault, root);
   const runtime = path.join(root, "scripts/lib.mjs");
   const manifestFile = path.join(root, "scripts/runtime-manifest.json");
   const previous = Buffer.from("// previous runtime\n");
@@ -692,12 +702,12 @@ test("initializer rechecks collisions and uses exclusive creation", async (t) =>
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");
   const readme = path.join(root, "README.md");
-  assert.throws(() => initVault(root, {}, {
+  assert.throws(() => boot(initVault, root, {
     beforeLock: () => writeFileSync(readme, "Edited before locking\n"),
   }), /Vault changed after preview/);
   assert.equal(await readFile(readme, "utf8"), "Edited before locking\n");
   await rm(readme);
-  assert.throws(() => initVault(root, {}, {
+  assert.throws(() => boot(initVault, root, {
     beforeCreate: (name) => {
       if (name === "README.md") writeFileSync(readme, "Edited at creation\n");
     },
@@ -711,7 +721,7 @@ test("initializer leaves Git configuration pending and rejects drift", async (t)
   const { initVault } = await loadWiki("scaffold");
   const preview = initVault(root, { dryRun: true });
   assert.match(preview.gitConfig, /pending/);
-  assert.throws(() => initVault(root, { previewId: preview.previewId }, {
+  assert.throws(() => initVault(root, { confirm: true, previewId: preview.previewId }, {
     beforeLock: () => gitIn(root, "config", "--local", "core.hooksPath", "custom-hooks"),
   }), /changed after preview/);
   assert.ok(!await exists(path.join(root, "README.md")));
@@ -733,14 +743,14 @@ test("scaffold lock release writes only through the original owner's descriptor"
   });
   syncBuiltinESMExports();
   try {
-    assert.throws(() => initVault(root), /Scaffold lock ownership changed/);
+    assert.throws(() => boot(initVault, root), /Scaffold lock ownership changed/);
   } finally {
     open.mock.restore();
     syncBuiltinESMExports();
   }
   assert.equal(await readFile(owner, "utf8"), "released\n");
   assert.equal(await readFile(successor, "utf8"), "");
-  assert.throws(() => initVault(root), /Scaffold lock is held/);
+  assert.throws(() => boot(initVault, root), /Scaffold lock is held/);
   assert.equal(await exists(path.join(root, "README.md")), false);
 });
 
@@ -753,7 +763,7 @@ test("reconciliation and overlap inspect linked worktrees with an unborn primary
   gitIn(repo, "symbolic-ref", "HEAD", "refs/heads/unborn");
   const { initVault, addProject } = await loadWiki("scaffold");
   const { overlapCheck, reconcile, gitAbsolutePath } = await loadWiki("wiki");
-  initVault(vault);
+  boot(initVault, vault);
   await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true }));
   const other = "other-01arz3ndektsv4rrffq69g5faw";
   const ids = [change, other];
@@ -905,7 +915,7 @@ test("split overlap helpers retain conflict detection through the public CLI mod
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");
   const { overlapCheck, pathsOverlap } = await loadWiki("wiki");
-  initVault(root);
+  boot(initVault, root);
   const ids = ["first-01arz3ndektsv4rrffq69g5fav", "second-01arz3ndektsv4rrffq69g5faw"];
   for (const id of ids) await writeFile(path.join(root, "projects/wiki/briefs/now", `${id}.md`),
     `---\ntype: brief\nproject: wiki\nchange_id: ${id}\nlane: now\nscope_paths: src/shared\n---\n\n# Brief\n`);

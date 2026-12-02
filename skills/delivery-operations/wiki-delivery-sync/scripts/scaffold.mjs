@@ -52,8 +52,8 @@ function safeTarget(root, name) {
   return current;
 }
 
-function git(root, args) {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+function git(root, args, encoding = "utf8") {
+  const result = spawnSync("git", ["-C", root, ...args], { encoding });
   if (result.error) throw result.error;
   return result;
 }
@@ -125,21 +125,32 @@ function fileDigest(root, name) {
   return hash(readFileSync(file));
 }
 
-class MissingTrackedBaseline extends Error {}
+class BaselineConflict extends Error {}
 
 function verifyTrackedGenerations(root, files) {
-  const index = git(root, ["ls-files", "-z", "--cached", "--", baselineDir]);
+  const index = git(root, ["ls-files", "-z", "--stage", "--", baselineDir]);
   const head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   const committed = head.status === 0 ?
-    git(root, ["ls-tree", "-r", "-z", "--name-only", head.stdout.trim(), "--", baselineDir]) : null;
+    git(root, ["ls-tree", "-r", "-z", head.stdout.trim(), "--", baselineDir]) : null;
   if (index.status !== 0 || ![0, 1].includes(head.status) || (committed && committed.status !== 0)) {
     throw new Error("Unable to verify tracked baseline history");
   }
   const available = new Set(files.map((file) => `${baselineDir}/${file}`));
-  const tracked = [index.stdout, committed?.stdout ?? ""].flatMap((output) => output.split("\0").filter(Boolean));
-  if (tracked.some((name) => !available.has(name))) {
-    throw new MissingTrackedBaseline("Missing tracked baseline generation. Reconcile _meta/baseline/ against Git before continuing.");
+  const tracked = new Map();
+  for (const [output, pattern] of [
+    [index.stdout, /^100(?:644|755) ([0-9a-f]{40,64}) 0\t(.+)$/],
+    [committed?.stdout ?? "", /^100(?:644|755) blob ([0-9a-f]{40,64})\t(.+)$/],
+  ]) {
+    for (const entry of output.split("\0").filter(Boolean)) {
+      const match = pattern.exec(entry);
+      if (!match) throw new BaselineConflict("Invalid or unmerged Git baseline generation");
+      const [, oid, name] = match;
+      if (!available.has(name)) throw new BaselineConflict("Missing tracked baseline generation");
+      if (!tracked.has(name)) tracked.set(name, new Set());
+      tracked.get(name).add(oid);
+    }
   }
+  return tracked;
 }
 
 function historicalStarterPath(name) {
@@ -155,7 +166,7 @@ function baselineHistory(root) {
   if (info && !info.isDirectory()) throw new Error("Invalid baseline directory");
   const files = info ? readdirSync(directory) : [];
   if (files.length > 1024) throw new Error("Baseline history exceeds its supported size");
-  verifyTrackedGenerations(root, files);
+  const tracked = verifyTrackedGenerations(root, files);
   const sources = {};
   let recorded = null;
   for (let index = 1; index <= files.length; index += 1) {
@@ -164,6 +175,12 @@ function baselineHistory(root) {
     const stat = nodeInfo(file);
     if (!stat?.isFile() || stat.size > 16384n) throw new Error("Missing or invalid baseline generation");
     const bytes = readFileSync(file);
+    for (const oid of tracked.get(name) ?? []) {
+      const blob = git(root, ["cat-file", "blob", oid], "buffer");
+      if (blob.status !== 0 || !bytes.equals(blob.stdout)) {
+        throw new BaselineConflict(`Tracked baseline generation differs from Git: ${name}`);
+      }
+    }
     const record = JSON.parse(bytes.toString("utf8"));
     const { manifest, baseline_revision } = canonicalBaseline(record.manifest);
     const validDate = (value) => typeof value === "string" &&
@@ -177,12 +194,15 @@ function baselineHistory(root) {
         manifest.length === 0 || manifest.some(({ path }) => !historicalStarterPath(path)) ||
         !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
           !manifest.some(({ path }) => path === entry.path) || runtimeNames.includes(entry.path) ||
-          !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i)) {
+          !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
+          (entry.sha256 !== undefined && (entry.status !== "differs" ||
+            typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
       throw new Error("Invalid baseline evidence");
     }
     const canonical = { schemaVersion: 1, skill_version: record.skill_version, manifest, baseline_revision,
       event: record.event, recorded_at: record.recorded_at, previous_sha256: record.previous_sha256,
-      customizations: record.customizations.map(({ path, status }) => ({ path, status })) };
+      customizations: record.customizations.map(({ path, status, sha256 }) =>
+        ({ path, status, ...(sha256 !== undefined ? { sha256 } : {}) })) };
     if (!bytes.equals(text(JSON.stringify(canonical, null, 2)))) throw new Error("Noncanonical baseline evidence");
     sources[name] = hash(bytes);
     recorded = canonical;
@@ -197,7 +217,7 @@ function inspectBaseline(root, installed) {
     history = baselineHistory(root);
   } catch (error) {
     history = { recorded: null, sources: {}, invalid: true,
-      conflict: error instanceof MissingTrackedBaseline ? error.message : "Invalid baseline evidence" };
+      conflict: error instanceof BaselineConflict ? error.message : "Invalid baseline evidence" };
   }
   const { recorded, invalid } = history;
   const before = new Map(recorded?.manifest.map(({ path, sha256 }) => [path, sha256]));
@@ -214,7 +234,8 @@ function inspectBaseline(root, installed) {
       known === candidate ? "unchanged" : "changed";
     const vaultState = current === undefined ? "unverifiable" : current === null ? "missing" : !known ? "unknown" :
       current === known ? "baseline" : current === candidate ? "installed" :
-      recorded.customizations.some(({ path }) => path === name) ? "preserved difference" : "differs from baseline";
+      recorded.customizations.some(({ path, status, sha256 }) => path === name && status === "differs" && sha256 === current) ?
+        "preserved difference" : "differs from baseline";
     differences.push({ path: name, ownership: "unmanaged", packageChange, vaultState,
       installedComparison: current === undefined ? "unverifiable" : !candidate ? "not in package" : current === null ? "missing" :
         current === candidate ? "matches" : "differs" });
@@ -345,6 +366,12 @@ function stageBinding(root, bytes, beforeWrite) {
   return path.join(directory, "local.md");
 }
 
+function requireTrackableBaseline(root, name) {
+  if (git(root, ["check-ignore", "--quiet", "--", name]).status !== 1) {
+    throw new BaselineConflict("Baseline record must be trackable in Git");
+  }
+}
+
 // Publish only new generations, leaving every existing record untouched.
 function publishBaseline(root, rootIdentity, name, bytes, beforePublish) {
   assertDirectory(root, rootIdentity);
@@ -366,9 +393,7 @@ function publishBaseline(root, rootIdentity, name, bytes, beforePublish) {
     assertDirectory(root, rootIdentity);
     assertDirectory(meta, metaIdentity);
     assertDirectory(directory, directoryIdentity);
-    if (git(root, ["check-ignore", "--quiet", "--", name]).status !== 1) {
-      throw new Error("Baseline record must be trackable in Git");
-    }
+    requireTrackableBaseline(root, name);
     beforePublish();
     assertDirectory(staging, stagingIdentity);
     linkSync(stagedFile, safeTarget(root, name));
@@ -480,7 +505,8 @@ function previewInit(root) {
   if (collisions.length) throw new Error(`Existing files require reconciliation: ${collisions.map((item) => item.path).join(", ")}`);
   const update = history.recorded ? null : baselineWrite(installed, {}, "init",
     hash(files[".gitignore"]) === installed.manifest.find(({ path }) => path === ".gitignore").sha256 ?
-      [] : [{ path: ".gitignore", status: "differs" }]);
+      [] : [{ path: ".gitignore", status: "differs", sha256: hash(files[".gitignore"]) }]);
+  if (update) requireTrackableBaseline(root, update.path);
   const expectedSources = { ".gitignore": ignoreSha256, [ownershipPath]: ownership, ...history.sources };
   const previewId = hash(JSON.stringify({
     operation: "init", root, installed, expectedSources, changes: expectedChanges,
@@ -493,6 +519,9 @@ function previewInit(root) {
 export function initVault(root, options = {}, hooks = {}) {
   verifyRoot(root);
   const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig } = previewInit(root);
+  if (!options.dryRun && (expectedChanges.length || update) && (options.confirm !== true || !options.previewId)) {
+    throw new Error("Preview init, then confirm the vault write with its preview ID");
+  }
   if (options.previewId !== undefined && options.previewId !== previewId) throw new Error("Vault or package changed after init preview");
   const result = execute(root, files, {
     ...options, expectedChanges, expectedSources,
@@ -500,7 +529,8 @@ export function initVault(root, options = {}, hooks = {}) {
     verifyPreview() {
       try {
         if (previewInit(root).previewId === previewId) return;
-      } catch {
+      } catch (error) {
+        if (error instanceof BaselineConflict) throw error;
         // A newly conflicting snapshot invalidates the authorized preview.
       }
       throw new Error("Vault changed after preview or installed package changed");
@@ -579,7 +609,8 @@ function lifecyclePreview(root, establish) {
   }
   const customizations = baseline.report.differences.filter(({ ownership, installedComparison }) =>
     ownership === "unmanaged" && ["missing", "differs"].includes(installedComparison))
-    .map(({ path, installedComparison }) => ({ path, status: installedComparison }));
+    .map(({ path, installedComparison }) => ({ path, status: installedComparison,
+      ...(installedComparison === "differs" ? { sha256: baseline.observed[path] } : {}) }));
   const expectedSources = { ...baseline.observed, ...runtime?.sources, ...baseline.sources };
   const previewId = conflicts.length ? null : hash(JSON.stringify({
     operation: establish ? "establish" : "upgrade", root, installed, expectedSources, changes,

@@ -523,6 +523,11 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 
+function initializeVault(initVault, root) {
+  const { previewId } = initVault(root, { dryRun: true });
+  return initVault(root, { confirm: true, previewId });
+}
+
 test("baseline canonicalization uses exact UTF-8 bytes and code point order", async () => {
   const { canonicalBaseline } = await loadWiki("scaffold");
   const a = { path: "a.txt", sha256: digest(Buffer.from("alpha\n")) };
@@ -553,6 +558,11 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
   assert.ok(previewed.changes.some((entry) => entry.path === recordPath));
   assert.ok(!await exists(path.join(root, recordPath)));
   assert.equal(cli("init").status, 1);
+  const unconfirmed = cli("init", "--preview-id", previewed.previewId);
+  assert.equal(unconfirmed.status, 1);
+  assert.match(unconfirmed.stderr, /confirm/);
+  assert.ok(!await exists(path.join(root, "README.md")));
+  assert.ok(!await exists(path.join(root, recordPath)));
   assert.equal(cli("init", "--confirm").status, 1);
   gitIn(root, "config", "--local", "core.hooksPath", ".githooks");
   const stale = cli("init", "--confirm", "--preview-id", previewed.previewId);
@@ -569,7 +579,18 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
   const skill = await readFile(new URL("wiki-delivery-sync/SKILL.md", skills), "utf8");
   assert.equal(record.skill_version, skill.match(/^version: (.+)$/m)[1]);
   assert.equal(new Date(record.recorded_at).toISOString(), record.recorded_at);
-  assert.ok(record.manifest.some(({ path }) => path === "_meta/voice.md"));
+  const starterInventory = [
+    ".gitignore", "README.md", "index.md", "hot.md", "log.md", "GLOSSARY.md", "AGENTS.md", "_meta/voice.md",
+    "decisions/index.md", "runbooks/index.md", "runbooks/adapters/README.md", "projects/wiki/PROJECT.md",
+    "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
+    ...["now", "next", "later", "parked", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
+    ...["lib", "wiki", "wiki-check", "wiki-overlap", "wiki-wave", "wiki-wave-recap", "scaffold"].map((script) => `scripts/${script}.mjs`),
+  ].sort();
+  assert.equal(record.schemaVersion, 1);
+  assert.deepEqual(record.manifest.map((entry) => entry.path), starterInventory);
+  for (const entry of record.manifest) {
+    assert.equal(entry.sha256, digest(await readFile(path.join(root, entry.path))), entry.path);
+  }
   for (const secret of [root, "private-value", "_meta/local.md", "runtime-manifest.json"]) {
     assert.ok(!raw.includes(secret));
   }
@@ -586,11 +607,34 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
   assert.ok(!report.stdout.includes("private-value"));
 });
 
+test("init checks baseline trackability before preview and under the write lock", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault } = await loadWiki("scaffold");
+  const exclude = path.join(root, ".git/info/exclude");
+  const ignoreBaseline = () => appendFileSync(exclude, "\n/_meta/baseline/\n");
+  const excludeBefore = await readFile(exclude);
+  const preview = initVault(root, { dryRun: true });
+  assert.throws(() => initVault(root, { previewId: preview.previewId }), /confirm/);
+  ignoreBaseline();
+  assert.throws(() => initVault(root, { dryRun: true }), /trackable/);
+  await writeFile(exclude, excludeBefore);
+  assert.throws(() => initVault(root, { confirm: true, previewId: preview.previewId }, {
+    beforeCreate: ignoreBaseline,
+  }), /trackable/);
+  for (const name of [".gitignore", "README.md", "_meta/baseline"]) {
+    assert.ok(!await exists(path.join(root, name)), name);
+  }
+  assert.equal(await read(root, ".git/wiki-scaffold-generation-1"), "released\n");
+  await writeFile(exclude, excludeBefore);
+  initializeVault(initVault, root);
+});
+
 test("legacy establishment requires an acknowledged and separately confirmed snapshot", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
-  const { initVault, upgradeVault } = await loadWiki("scaffold");
-  initVault(root);
+  const { initVault, upgradeVault, inspectVaultBaseline } = await loadWiki("scaffold");
+  initializeVault(initVault, root);
   const baselineDir = path.join(root, "_meta/baseline");
   const recordPath = "_meta/baseline/1.json";
   await rm(baselineDir, { recursive: true });
@@ -598,6 +642,7 @@ test("legacy establishment requires an acknowledged and separately confirmed sna
   const ownership = await read(root, ownershipPath);
   const custom = "# A customized README\n";
   await write(root, "README.md", custom);
+  await rm(path.join(root, "_meta/voice.md"));
   const ordinary = upgradeVault(root, { dryRun: true });
   assert.equal(ordinary.baseline.status, "legacy");
   assert.match(ordinary.baseline.guidance, /Historical baseline is unknown/);
@@ -609,7 +654,11 @@ test("legacy establishment requires an acknowledged and separately confirmed sna
   const establish = true;
   const preview = upgradeVault(root, { dryRun: true, establish });
   assert.notEqual(preview.previewId, ordinary.previewId);
-  assert.deepEqual(preview.customizations, [{ path: "README.md", status: "differs" }]);
+  const differences = (readme) => [
+    { path: "README.md", status: "differs", sha256: digest(readme) },
+    { path: "_meta/voice.md", status: "missing" },
+  ];
+  assert.deepEqual(preview.customizations, differences(custom));
   assert.ok(!await exists(baselineDir));
   const options = { establish, previewId: preview.previewId };
   assert.throws(() => upgradeVault(root, { ...options, confirm: true }), /Confirm/);
@@ -638,7 +687,7 @@ test("legacy establishment requires an acknowledged and separately confirmed sna
   assert.throws(() => upgradeVault(root, accepted), /changed after preview/);
   const fresh = upgradeVault(root, { dryRun: true, establish });
   assert.notEqual(fresh.previewId, preview.previewId);
-  assert.deepEqual(fresh.customizations, [{ path: "README.md", status: "differs" }]);
+  assert.deepEqual(fresh.customizations, differences(reconciledReadme));
   assert.ok(!await exists(baselineDir));
   const result = upgradeVault(root, { ...accepted, previewId: fresh.previewId });
   assert.equal(result.recorded.event, "established");
@@ -646,13 +695,51 @@ test("legacy establishment requires an acknowledged and separately confirmed sna
   assert.deepEqual(JSON.parse(await read(root, recordPath)), result.recorded);
   assert.equal(await read(root, "README.md"), reconciledReadme);
   assert.equal(await read(root, ownershipPath), ownership);
+  const states = () => Object.fromEntries(inspectVaultBaseline(root).differences.map((entry) => [entry.path, entry.vaultState]));
+  assert.equal(states()["README.md"], "preserved difference");
+  await write(root, "_meta/voice.md", "# Created after establishment\n");
+  await write(root, "README.md", custom);
+  const current = states();
+  assert.equal(current["README.md"], "differs from baseline");
+  assert.equal(current["_meta/voice.md"], "differs from baseline");
+});
+
+test("provenance rejects baseline bytes that conflict with Git or unmerged stages", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault, upgradeVault } = await loadWiki("scaffold");
+  initializeVault(initVault, root);
+  const recordPath = "_meta/baseline/1.json";
+  const original = await read(root, recordPath);
+  gitIn(root, "add", "--", recordPath);
+  gitIn(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Save baseline");
+  const changed = { ...JSON.parse(original), recorded_at: "2026-01-01T00:00:00.000Z" };
+  await write(root, recordPath, JSON.stringify(changed, null, 2) + "\n");
+  const expectConflict = (message) => {
+    const preview = upgradeVault(root, { dryRun: true });
+    assert.equal(preview.baseline.status, "invalid");
+    assert.equal(preview.previewId, null);
+    assert.match(preview.conflicts.join(" "), message);
+  };
+  expectConflict(/differs from Git/);
+  gitIn(root, "add", "--", recordPath);
+  expectConflict(/differs from Git/); // The index now matches the worktree, while HEAD differs.
+  await write(root, recordPath, original);
+  const oid = gitIn(root, "rev-parse", `HEAD:${recordPath}`);
+  const stages = spawnSync("git", ["-C", root, "update-index", "--index-info"], {
+    encoding: "utf8", input: `0 ${"0".repeat(oid.length)}\t${recordPath}\n100644 ${oid} 2\t${recordPath}\n`,
+  });
+  assert.equal(stages.status, 0, stages.stderr);
+  expectConflict(/unmerged Git baseline generation/);
+  gitIn(root, "add", "--", recordPath);
+  assert.equal(upgradeVault(root, { dryRun: true }).baseline.status, "recorded");
 });
 
 test("missing index or committed baseline records cannot be established again", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault, upgradeVault } = await loadWiki("scaffold");
-  initVault(root);
+  initializeVault(initVault, root);
   const recordPath = "_meta/baseline/1.json";
   const baselineDir = path.dirname(path.join(root, recordPath));
   const record = await read(root, recordPath);
@@ -683,7 +770,7 @@ test("upgrade records a new generation only after runtime reconciliation and fre
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault, upgradeVault, canonicalBaseline } = await loadWiki("scaffold");
-  initVault(root);
+  initializeVault(initVault, root);
   const firstPath = "_meta/baseline/1.json";
   const secondPath = "_meta/baseline/2.json";
   const original = JSON.parse(await read(root, firstPath));
