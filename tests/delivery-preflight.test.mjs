@@ -58,6 +58,12 @@ test('PR watch settles required checks by default and waits for optional Deep Re
   const timedOut = await watchPullRequest({ ...input, settleAll: true, timeoutMs: 1000 }, options);
   assert.equal(timedOut.state, 'timeout');
   assert.equal(timedOut.checks[1].state, 'pending');
+  const failedOptional = await watchPullRequest({ ...input, settleAll: true }, {
+    ...options,
+    observe: async () => ({ head, prState: 'OPEN', checks: ['success', 'failure'], mergeStateStatus: 'BLOCKED', reviewThreads: threads,
+      namedChecks: [{ name: 'verify', state: 'success' }, { name: 'Aikido Security: Deep Review', state: 'failure' }] })
+  });
+  assert.equal(failedOptional.state, 'failure');
 });
 
 test('settle-all confirms every paginated run and rechecks the PR head', async () => {

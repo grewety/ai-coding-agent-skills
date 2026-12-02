@@ -102,7 +102,8 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
         unresolvedThreads: threads.unresolvedThreads, reviewThreads: threads };
       if (last.checks.every((check) => check.state !== "pending")) {
         if (threads.totalUnresolved) return report("unresolved-threads", last);
-        return report(states.some((state) => state === "failure" || state === "skipped") ? "failure" : "complete", last);
+        return report(states.some((state) => state === "failure" || state === "skipped") ||
+          last.checks.some((check) => check.state === "failure") ? "failure" : "complete", last);
       }
     } else {
       if (!states.length || states.some((state) => !watchStates.has(state))) return report("unverified");
