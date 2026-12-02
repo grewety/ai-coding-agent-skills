@@ -178,6 +178,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   const bundleVersion = marketplace.plugins.find(({ name }) => name === "delivery-operations").version;
   const wikiSkill = await readFile(new URL("skills/delivery-operations/wiki-delivery-sync/SKILL.md", root), "utf8");
   const wikiVersion = wikiSkill.match(/^version: ([\d.]+)$/m)[1];
+  const supervisorSkill = await readFile(new URL("skills/delivery-operations/release-train-supervisor/SKILL.md", root), "utf8");
+  const supervisorVersion = supervisorSkill.match(/^version: ([\d.]+)$/m)[1];
   const versionPattern = (version) => version.replaceAll(".", "\\.");
   for (const file of paths) {
     const source = await readFile(new URL(file, root), "utf8");
@@ -186,6 +188,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
         "(?:`delivery-operations`\\s+(?:bundle\\s+)?is|delivery-operations`\\s+bundle is)";
       assert.match(source, new RegExp(`${bundleEntry}\\s+${versionPattern(bundleVersion)}(?=[,\\s])`), file);
       assert.match(source, new RegExp(`wiki sync\\s+is\\s+${versionPattern(wikiVersion)}(?=[,\\s]|\\.(?:\\s|$))`), file);
+      assert.match(source, new RegExp(`Supervisor\\s+is\\s+${versionPattern(supervisorVersion)}(?=[,\\s]|\\.(?:\\s|$))`), file);
     }
     for (const item of ["delivery-operations", "release-train-supervisor", "wiki-delivery-sync"]) {
       assert.ok(source.includes(item), `${file} must name ${item}`);

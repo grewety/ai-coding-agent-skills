@@ -4,7 +4,8 @@ import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promis
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
-import { date, digest, exists, gitIn, note, read, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
+import { fileURLToPath } from "node:url";
+import { date, digest, exists, gitIn, note, read, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
 
 export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("runtime upgrade recognizes both previous wave inventories and rejects unowned modules", async (t) => {
@@ -265,6 +266,31 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
 
   const loadTrain = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
+  test("short Wave-Train requests require explicit entry and reject ambiguous bounds", async () => {
+    const { parseWaveTrainRequest } = await loadTrain();
+    const defaults = { project: null, max_waves: 3, max_wall_hours: 6, pause_file: "wave-train.pause",
+      auto_promote_loop_improvements: true };
+    assert.deepEqual(parseWaveTrainRequest(["wave-train"]), defaults);
+    assert.deepEqual(parseWaveTrainRequest(["wave-train", "alpha"]), { ...defaults, project: "alpha" });
+    assert.deepEqual(parseWaveTrainRequest(["wave-train", "beta", "auto-promote=false", "max-waves=2", "max-wall-hours=1.5"]),
+      { ...defaults, project: "beta", max_waves: 2, max_wall_hours: 1.5, auto_promote_loop_improvements: false });
+    assert.deepEqual(parseWaveTrainRequest(["wave-train", "max-waves=1", "auto-promote=true"]), { ...defaults, max_waves: 1 });
+    assert.throws(() => parseWaveTrainRequest([]), /explicit wave-train/);
+    const cli = fileURLToPath(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
+    assert.deepEqual(JSON.parse(run(process.execPath, [cli, "wave-train"])), defaults);
+    assert.throws(() => run(process.execPath, [cli]), /explicit wave-train/);
+    assert.throws(() => run(process.execPath, [cli, "wave-train", "auto-promote=flase"]),
+      (error) => error.stdout === "" && /Invalid auto-promote/.test(error.stderr));
+    const rejected = [
+      ["auto-promote=flase"], ["auto-promote=TRUE"], ["auto-promote=false=true"], ["auto-promote=true\n"],
+      ["max-waves=0"], ["max-waves=1.5"], ["max-waves=9007199254740992"], ["max-wall-hours=Infinity"],
+      ["max-wall-hours=0.000000001"], ["max-wall-hours=-1"], ["max-wall-hours="], ["pause-file=elsewhere"],
+      ["max-waves=2", "max-waves=2"], ["auto-promote=false", "auto-promote=true"],
+      ["max-waves=2", "--max-waves=3"], ["alpha", "beta"], ["max-waves=2", "alpha"],
+    ];
+    for (const args of rejected) assert.throws(() => parseWaveTrainRequest(["wave-train", ...args]), /Wave-Train|Invalid/);
+  });
+
   async function trainFixture(t, settings = {}) {
     const directory = await scratch(t);
     const train = await loadTrain();
@@ -313,6 +339,23 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     } }), /paused/);
     await rm(pause);
     assert.throws(() => claimWave(input), /Unresolved wave claim/);
+  });
+
+  test("short-entry pause basename retains grant confinement and fail-closed checks", async (t) => {
+    const { claimWave, directory, grant, proposal } = await trainFixture(t, { pause_file: "wave-train.pause" });
+    const { input } = proposal(1);
+    for (const pause_file of ["../wave-train.pause", "elsewhere/wave-train.pause", "wave-train.pause-old"]) {
+      assert.throws(() => claimWave({ ...input, grant: { ...grant, pause_file } }), /invalid Wave-Train grant/);
+    }
+    const pause = path.join(directory, grant.pause_file);
+    for (const create of [() => writeFile(pause, "paused"), () => mkdir(pause),
+      () => symlink(path.join(directory, "missing"), pause)]) {
+      await create();
+      assert.throws(() => claimWave(input), /paused/);
+      assert.deepEqual(await readdir(directory), [grant.pause_file]);
+      await rm(pause, { recursive: true });
+    }
+    assert.equal(claimWave(input).wave, 1);
   });
 
   test("exclusive final-wave claim survives interleaved contenders and lost acknowledgement", async (t) => {

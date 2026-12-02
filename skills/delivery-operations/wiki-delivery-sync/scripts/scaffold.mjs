@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseFrontmatter, projectRepository, slugPattern } from "./lib.mjs";
+import { parseFrontmatter, projectRepository, resumeLine, slugPattern } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -394,7 +394,14 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
   const files = {
     [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
-    [`${base}/TRAIN.md`]: text(`# ${project} release train\n\n[Project](PROJECT.md)\n\nAct as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/now\"\n\`\`\`\n\n\`\`\`dataview\nLIST FROM \"projects/${project}/briefs/shipped\"\n\`\`\``),
+    [`${base}/TRAIN.md`]: text([
+      `# ${project} release train`,
+      "[Project](PROJECT.md)",
+      resumeLine(project),
+      `For a bounded train, explicitly request \`/release-train-supervisor wave-train ${project}\` or \`$release-train-supervisor wave-train ${project}\`. Plain Supervisor resume stays manual. This guidance grants no authority.`,
+      `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/now"\n\`\`\``,
+      `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/shipped"\n\`\`\``,
+    ].join("\n\n")),
     "_meta/local.md": existing && !migrateHost ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
   };
   for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);

@@ -871,7 +871,9 @@ those roles.
 Intent-driven testing is optional and requires explicit project adoption. Its executable Gherkin helpers do not change this repository's own specifications or tests.
 
 [Delivery operations](delivery-operations.md) is a separate opt-in for authorized
-Supervisor handoff, read-only wave planning and evidence-bound Markdown wiki maintenance. It adds no
+Supervisor handoff, read-only wave planning and evidence-bound Markdown wiki maintenance.
+An adopting project can use the explicit Supervisor `wave-train` entrypoint with
+verified wiki context and its own revocable grant. Plain Supervisor resume is manual. It adds no
 OpenSpec workflow or orchestration prerequisite. Tasks and delivery evidence
 stay with native OpenSpec.
 
@@ -883,8 +885,8 @@ proof carries the exact reviewed revision through finish and archive replay. See
 
 Current source versions are delivery 1.19.0 and `openspec-next` 0.10.0 in
 `openspec-development` 1.19.0, and core skill 0.33.0 in
-`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.4.0,
-Supervisor is 1.3.0, and wiki sync is 1.4.0.
+`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.5.0,
+Supervisor is 1.4.0, and wiki sync is 1.5.0.
 
 The delivery PR watcher can settle required checks or use `--settle-all` to
 wait for optional active checks at the same head. Review operators with held

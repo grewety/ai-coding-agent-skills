@@ -3,7 +3,9 @@
 [Project](PROJECT.md) · [Activity](../../log.md)
 
 > [!tip] Resume Supervisor
-> Act as Supervisor for projects/sample-widget under the vault's contributor instructions. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.
+> Act as Supervisor for projects/sample-widget per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.
+
+For a bounded train, explicitly request `/release-train-supervisor wave-train sample-widget` or `$release-train-supervisor wave-train sample-widget`. Plain Supervisor resume stays manual. This guidance grants no authority.
 
 Open the lane directories in a text editor or use the adopting vault's
 `node scripts/wiki.mjs view --project sample-widget` for a terminal listing.

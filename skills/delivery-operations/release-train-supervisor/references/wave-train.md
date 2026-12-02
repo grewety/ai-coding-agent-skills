@@ -6,6 +6,41 @@ one revocable Wave-Train grant for the named project. Preserve the verified gran
 and its identity across sessions. A new or amended grant requires operator
 authority. The manual Decision Card remains available when no train is granted.
 
+## Short-entry startup
+
+1. Validate the entire explicit invocation using the [skill entrypoint](../SKILL.md#choose-the-entrypoint).
+   Resolve one verified canonical Git vault from the selected project and trusted
+   operator or repository context. Inventory the non-wiki projects in that vault.
+   When a project key was supplied, require its exact eligible match. Otherwise
+   select only when exactly one non-wiki project exists.
+2. Verify the selected project's reciprocal repository association for both
+   named and automatic selection. Check the vault registration against the
+   project's `PROJECT.md` and the live canonical Git checkout and remote identity.
+   Verify both `_meta/local.md` notes are regular files reached without symlinks,
+   ignored and untracked in their respective roots. Read them as data and require
+   the repository pointer to return to the same canonical vault, project path
+   and repository identity. Use the adopter's verified pointer contract.
+   A checkout or wiki planner alone cannot establish reciprocity.
+3. Read the selected repository's policy. Require its adoption of Wave-Train
+   and one canonical, owner-private records directory designated by trusted
+   policy or verified operator context, outside all checkouts. Check the actual
+   directory, ownership and permissions before constructing the grant or pause
+   path. For missing, conflicting, stale, unsafe or ambiguous project, vault,
+   association or records evidence, present a manual Decision Card and stop
+   without a grant, pause path, launch or promotion.
+4. Bind the request to a verified bounded, revocable operator grant within the
+   project's ceilings. The short request defaults to three waves, six wall hours,
+   operational auto-promotion enabled, and `wave-train.pause` in the verified
+   private directory. Apply only valid explicit overrides. Keep phase grants
+   and any external, spend or wiki write authority separate. Stop at a decision
+   if any required authority is absent or conflicting.
+5. From the verified vault, run `node scripts/wiki.mjs wave-plan --project <name> --emit-handover`
+   and retain the structured advisory result. Verify its project, recommendation
+   and live inputs before binding it to the private train handover. Recheck grant,
+   pause, safety and separate phase authority before the exclusive claim and
+   again before dispatch. Follow the claim, recap and rotation steps below for
+   the initial wave and any successors. A plain Supervisor resume stays manual.
+
 ## Grant and stop conditions
 
 The version 1 grant binds `grant_id`, `project`, `issued_at_ms`, `expires_at_ms`,
@@ -15,7 +50,8 @@ Use a positive integer wave limit and positive finite hours with millisecond
 precision. Apply the earlier of explicit expiry and issue time plus the wall-time
 cap. Count the initial wave and every later claim, even when reconciliation
 proves that a claimed launch never occurred. Keep the pause file under the
-private directory with a name of the form `pause-<id>`. Its presence, including
+private directory with the basename `wave-train.pause` or `pause-<id>`. Preserve
+the exact path in existing grants. The pause entry's presence, including
 an unexpected file type, pauses continuation. Check operator revocation
 independently. Removing a pause file still requires fresh readback of authority.
 
