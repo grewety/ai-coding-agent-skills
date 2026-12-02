@@ -1,0 +1,450 @@
+import assert from "node:assert/strict";
+import fs, { fstatSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import path from "node:path";
+import { test } from "node:test";
+import { date, digest, exists, gitIn, note, read, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
+
+export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersFor }) {
+  test("runtime upgrade recognizes both previous wave inventories and rejects unowned modules", async (t) => {
+    const root = await scratch(t);
+    gitIn(root, "init", "-q");
+    const { initVault, upgradeVault } = await loadWiki("scaffold");
+    initVault(root);
+    const wave = "scripts/wiki-wave.mjs";
+    const recap = "scripts/wiki-wave-recap.mjs";
+    const manifestFile = "scripts/runtime-manifest.json";
+    const manifest = JSON.parse(await read(root, manifestFile));
+    const recapBytes = await read(root, recap);
+    delete manifest[recap];
+    await write(root, manifestFile, JSON.stringify(manifest));
+    await rm(path.join(root, recap));
+    assert.ok(upgradeVault(root, { dryRun: true }).changes.some(({ path, action }) => path === recap && action === "create"));
+    await write(root, recap, recapBytes, "wx");
+    assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path.*wiki-wave-recap/);
+    await rm(path.join(root, recap));
+    delete manifest[wave];
+    await write(root, manifestFile, JSON.stringify(manifest));
+    await rm(path.join(root, wave));
+    const { changes } = upgradeVault(root, { dryRun: true });
+    assert.ok(changes.some(({ path, action }) => path === wave && action === "create"));
+    assert.ok(changes.some(({ path, action }) => path === recap && action === "create"));
+    const originalManifest = await read(root, manifestFile);
+    assert.throws(() => upgradeVault(root, { confirm: true }), /Atomic conditional replacement unavailable/);
+    assert.equal(await read(root, manifestFile), originalManifest);
+    assert.equal(await exists(path.join(root, wave)), false);
+    assert.equal(await exists(path.join(root, recap)), false);
+    await write(root, wave, "// Local addition\n", "wx");
+    assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path: scripts\/wiki-wave\.mjs/);
+    assert.equal(await read(root, wave), "// Local addition\n");
+  });
+
+  test("wave-plan favors eligible improvements, suggests narrower paths and emits advisory JSON", async (t) => {
+    const { invoke, put, plan, repo, vault } = await waveFixture(t);
+    const improvement = await put("improve", { track: "loop-improvement", scope_paths: "src/one", priority: 1 }, {
+      body: "## Scope\n- `phase/guard?`\n- `scope.concept`\n",
+    });
+    const feature = await put("feature", { scope_paths: "src/one/feature.mjs, src/one/other.mjs", priority: 100 });
+    const disjoint = await put("disjoint", { scope_paths: "src/two" });
+    const unsafe = await put("unsafe", { track: "loop-improvement", scope_paths: "../other", priority: 999 });
+    const governance = await put("unresolved-governance", { track: "loop-improvement", gate: "human-required", priority: 999 });
+    const expected = [improvement, disjoint];
+    const snapshot = await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]);
+    const result = plan();
+    assert.deepEqual(recommendedIds(result), expected);
+    assert.equal(result.topSingle.changeId, improvement);
+    assert.match(blockersFor(result, unsafe)[0].detail, /Unsafe scope path/);
+    assert.equal(blockersFor(result, governance)[0].type, "human_required");
+    assert.equal(blockersFor(result, feature)[0].type, "path_overlap");
+    assert.equal(result.decouplingHints[0].coarsePath, "src/one");
+    assert.equal(result.decouplingHints.length, 2);
+    const comparison = JSON.parse(invoke("overlap-check", "--project", "alpha", improvement, disjoint, "--json"));
+    assert.deepEqual(comparison.briefs[0].paths, ["src/one"]);
+    const raw = invoke("wave-plan", "--project", "alpha", "--emit-handover");
+    assert.equal(raw.split("\n").length, 1);
+    const handover = JSON.parse(raw);
+    assert.equal(handover.schema_version, 1);
+    assert.equal(handover.authority, "none");
+    assert.deepEqual(handover.recommendation.briefs.map(({ changeId }) => changeId), expected);
+    assert.deepEqual(handover.provisional_hints, [
+      { kind: "coarse_path_collision", project: "alpha", changeIds: [improvement, feature], coarsePath: "src/one", occurrences: 2 },
+    ]);
+    assert.equal(handover.omitted_collision_hints, 0);
+    assert.equal(handover.evidence.brief_lane, "next");
+    for (const { source, sha256 } of handover.evidence.briefs) assert.equal(sha256, digest(await read(vault, source)));
+    assert.throws(() => invoke("wave-plan", "--emit-handover", "--emit-prompt"), /Select one/);
+    assert.deepEqual(await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]), snapshot);
+  });
+
+  test("wave planning rechecks governance on the same bytes as scope and eligibility", async (t) => {
+    const { vault, put } = await waveFixture(t);
+    const { planWave } = await loadWiki("wiki-wave");
+    const safeA = await put("safe-a");
+    const safeB = await put("safe-b");
+    for (const [limit, expected] of [["1", [safeA]], ["3", [safeA, safeB]]]) {
+      const guarded = await put("guarded", { priority: 100, track: "loop-improvement" });
+      const file = path.join(vault, "projects/alpha/briefs/next", guarded + ".md");
+      const originalRead = fs.readFileSync;
+      let changed = false;
+      fs.readFileSync = (name, options) => {
+        // The lane's readText uses a UTF-8 argument. Change the brief before the
+        // overlap assessment reads the bytes it will hash.
+        if (name === file && options === undefined && !changed) {
+          changed = true;
+          writeFileSync(file, originalRead(file, "utf8").replace("status: ready", "status: ready\ngate: human-required"));
+        }
+        return originalRead(name, options);
+      };
+      syncBuiltinESMExports();
+      try {
+        const result = planWave(vault, { project: "alpha", maxDrivers: limit });
+        assert.ok(changed);
+        assert.equal(result.topSingle.changeId, safeA);
+        assert.deepEqual(recommendedIds(result), expected);
+        assert.equal(blockersFor(result, guarded)[0].type, "human_required");
+      } finally {
+        fs.readFileSync = originalRead;
+        syncBuiltinESMExports();
+      }
+    }
+  });
+
+  test("wave handover caps distinct collision hints by count and JSON bytes", async () => {
+    const { waveHandover } = await loadWiki("wiki-wave");
+    const base = { project: "alpha", maxDrivers: 1, recommendation: { mode: "empty", briefs: [], sharedCompanions: [] } };
+    const hints = (size) => Array.from({ length: 25 }, (_, i) => ({
+      project: "alpha", changeIds: ["a", "b"], coarsePath: "path/" + "a".repeat(size) + i,
+    }));
+    const byCount = waveHandover({ ...base, decouplingHints: hints(1) });
+    assert.equal(byCount.provisional_hints.length, 20);
+    assert.equal(byCount.omitted_collision_hints, 5);
+    const byBytes = waveHandover({ ...base, decouplingHints: hints(650) });
+    assert.ok(byBytes.provisional_hints.length > 0 && byBytes.provisional_hints.length < 20);
+    assert.ok(Buffer.byteLength(JSON.stringify(byBytes.provisional_hints)) <= 4096);
+    assert.equal(byBytes.provisional_hints.length + byBytes.omitted_collision_hints, 25);
+  });
+
+  test("wave recap reports only the approved relative verification source and error category", async (t) => {
+    const { root, invoke } = await waveFixture(t);
+    const records = path.join(root, "records");
+    const alias = "nested/verification.json";
+    await mkdir(path.join(records, "nested"), { recursive: true });
+    const args = ["--project", "alpha", "--evidence-root", records, "--wave-record", alias];
+    const expectStderr = (command, reason) => assert.throws(command, (error) => {
+      assert.equal(String(error.stderr).trim(), `Wave verification record ${alias}: ${reason}`);
+      return true;
+    });
+    expectStderr(() => invoke("wave-recap", ...args), "missing");
+    await write(records, alias, 'private-fragment: "hidden content"');
+    expectStderr(() => invoke("wave-recap", ...args), "malformed JSON");
+    expectStderr(() => invoke("wave-plan", "--emit-handover", ...args), "malformed JSON");
+    await rm(path.join(records, alias));
+    await mkdir(path.join(records, alias));
+    expectStderr(() => invoke("wave-recap", ...args), "unreadable");
+  });
+
+  test("one verification record yields distinct handovers for unavailable and measured zero", async (t) => {
+    const { root, invoke } = await waveFixture(t);
+    const record = "verification.json";
+    const source = "friction.json";
+    const header = { schema_version: 1, project: "alpha", wave_id: "wave-zero" };
+    const log = JSON.stringify({ ...header, complete: true, events: [] });
+    const sha256 = digest(log);
+    await write(root, record, JSON.stringify({ ...header, date, state: "completed", friction_log: { source, sha256 } }));
+    const handover = () => JSON.parse(invoke("wave-plan", "--emit-handover", "--project", "alpha",
+      "--evidence-root", root, "--wave-record", record)).evidence.recap;
+    const unavailable = handover();
+    assert.deepEqual(unavailable.friction, { source, sha256, status: "unavailable", reason: "missing", receipt_retries: null });
+    await write(root, source, log);
+    const measured = handover();
+    assert.equal(measured.sha256, unavailable.sha256);
+    assert.deepEqual(measured.friction, { source, sha256, status: "measured", reason: null, receipt_retries: 0 });
+  });
+
+  test("wave-recap audits closed evidence, classifies feedback and independently gates writes", async (t) => {
+    const { root, vault, repo, invoke, put } = await waveFixture(t);
+    const records = path.join(root, "records");
+    await mkdir(records);
+    const recordFile = "verification.json";
+    const source = "friction.json";
+    const header = { schema_version: 1, project: "alpha", wave_id: "wave-amy" };
+    const events = ["receipt_retry", "receipt_retry", "cli_error", "schema_error", "shell_startup_race",
+      "headroom_near_miss", "overlap_collision", "goal_drift", "governance_observation",
+      "scope_drift", "invariant_drift", "ci_failure", "security_finding"];
+    const log = JSON.stringify({ ...header, complete: true, events });
+    const record = { ...header, date, state: "halted", friction_log: { source, sha256: digest(log) } };
+    await write(records, recordFile, JSON.stringify(record));
+    const options = ["--project", "alpha", "--evidence-root", records, "--wave-record", recordFile];
+    const recap = (...flags) => JSON.parse(invoke("wave-recap", ...options, ...flags));
+    assert.throws(() => invoke("wave-recap", "--project", "alpha", "--evidence-root", records, "--wave-record", "../verification.json"), /Invalid wave evidence path/);
+    assert.throws(() => invoke("wave-plan", "--write-recap"), /only supported by wave-recap/);
+    const missing = recap().friction;
+    assert.equal(missing.status, "unavailable");
+    assert.equal(missing.reason, "missing");
+    assert.equal(missing.receipt_retries, null);
+    assert.equal(missing.evidence.source, source);
+    await mkdir(path.join(records, source));
+    assert.equal(recap().friction.reason, "unreadable");
+    await rm(path.join(records, source), { recursive: true });
+    await write(records, source, log + " ");
+    assert.equal(recap().friction.reason, "digest_mismatch");
+    for (const [complete, observed, reason] of [[false, [], "incomplete_or_invalid"],
+      [true, ["unexpected_event"], "incomplete_or_invalid"], [true, [], null]]) {
+      const bytes = JSON.stringify({ ...header, complete, events: observed });
+      await write(records, source, bytes);
+      await write(records, recordFile, JSON.stringify({ ...record, state: "completed", friction_log: { source, sha256: digest(bytes) } }));
+      const friction = recap().friction;
+      if (reason) assert.equal(friction.reason, reason);
+      else {
+        assert.equal(friction.status, "measured");
+        assert.equal(friction.receipt_retries, 0);
+        assert.equal(friction.evidence.source, source);
+      }
+    }
+    await write(records, source, log);
+    await write(records, recordFile, JSON.stringify(record));
+    await put("safe-next");
+    const snapshot = await Promise.all([snapshotFiles(vault), snapshotFiles(repo), snapshotFiles(records)]);
+    const result = recap();
+    assert.equal(result.friction.receipt_retries, 2);
+    assert.equal(result.friction.counts.shell_startup_race, 1);
+    assert.equal(result.provisional_hints.length, 6);
+    const governance = result.candidates.filter(({ gate }) => gate === "human-required");
+    assert.equal(governance.length, 6);
+    assert.ok(governance.every(({ status }) => status === "observation"));
+    assert.ok(governance.every(({ change_id }) => !result.provisional_hints.some((hint) => hint.change_id === change_id)));
+    const handover = JSON.parse(invoke("wave-plan", "--emit-handover", ...options));
+    assert.deepEqual(handover.provisional_hints, result.provisional_hints);
+    assert.equal(handover.evidence.recap.friction.source, source);
+    assert.ok(!JSON.stringify(handover).includes(records));
+    assert.deepEqual(await Promise.all([snapshotFiles(vault), snapshotFiles(repo), snapshotFiles(records)]), snapshot);
+    const durable = "logs/wave-recaps/alpha/wave-amy.json";
+    assert.deepEqual(recap("--write-briefs"), result);
+    assert.equal(await exists(path.join(vault, durable)), false);
+    for (const candidate of result.candidates) {
+      const brief = note(await read(vault, `projects/alpha/briefs/later/${candidate.change_id}.md`));
+      assert.equal(brief.data.lane, "later");
+      assert.equal(brief.data.track, "loop-improvement");
+      assert.equal(brief.data.status, candidate.status);
+      assert.equal(brief.data.gate, candidate.gate);
+      assert.ok(brief.body.includes(digest(log)));
+    }
+    recap("--write-recap");
+    assert.deepEqual(JSON.parse(await read(vault, durable)), result);
+    assert.deepEqual(recap("--write-recap", "--write-briefs"), result);
+    await write(vault, durable, "retained different content");
+    assert.throws(() => recap("--write-recap"), /already exists with different content/);
+    assert.equal(await read(vault, durable), "retained different content");
+    assert.deepEqual(await snapshotFiles(repo), snapshot[1]);
+    assert.deepEqual(await snapshotFiles(records), snapshot[2]);
+  });
+
+  test("wiki hygiene allows generic Windows environment examples and flags concrete user paths", async (t) => {
+    const root = await scratch(t);
+    gitIn(root, "init", "-q");
+    const { initVault } = await loadWiki("scaffold");
+    const { checkVault } = await loadWiki("wiki-check");
+    initVault(root);
+    const generic = [
+      "%USERPROFILE%\\AppData\\Roaming\\tool",
+      "$env:USERPROFILE\\AppData\\Local\\tool",
+      "${env:USERPROFILE}/AppData/LocalLow/tool",
+      "$USERPROFILE/AppData/Local/tool",
+      "${USERPROFILE}/AppData/Roaming/tool",
+      "%APPDATA%\\tool",
+      "C:\\Users\\%USERNAME%\\AppData\\Roaming\\tool",
+    ];
+    await write(root, "README.md", [ "# Example", "", ...generic.map((example) => "`" + example + "`") ].join("\n"));
+    const rules = () => checkVault(root).filter(({ file }) => file === "README.md").map(({ rule }) => rule);
+    assert.ok(!rules().includes("appdata-path"));
+    await write(root, "README.md", "# Example\n\n" + generic[0] + " and C:\\Users\\example\\AppData\\Roaming\\private\n");
+    assert.ok(rules().includes("appdata-path"));
+    assert.ok(rules().includes("win-users-path"));
+  });
+
+  const loadTrain = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
+
+  async function trainFixture(t, settings = {}) {
+    const directory = await scratch(t);
+    const train = await loadTrain();
+    const grant = { schema_version: 1, grant_id: "train-one", project: "alpha", issued_at_ms: 1000,
+      expires_at_ms: 7_200_000, max_waves: 2, max_wall_hours: 1, pause_file: "pause-train-one",
+      auto_promote_loop_improvements: false, ...settings };
+    const proposal = (wave, adapter = "herdr") => {
+      const handoverSha256 = digest(`handover for wave ${wave}`);
+      const live = { grant_sha256: train.grantDigest(grant), revoked: false, phase_authority: true,
+        live_scope_verified: true, handover_sha256: handoverSha256, adapter, adapter_qualified: true,
+        goal_drift: false, scope_drift: false, invariant_drift: false, ci_failure: false, security_finding: false };
+      return { live, input: { directory, grant, handoverSha256, readLive: () => live, clock: () => 2000 } };
+    };
+    return { ...train, directory, grant, proposal };
+  }
+
+  test("Wave-Train stops for missing authority, pause, expiry and every governance stop", async (t) => {
+    const { claimWave, directory, grant, proposal } = await trainFixture(t);
+    const { input, live } = proposal(1);
+    assert.throws(() => claimWave({ ...input, grant: undefined }), /invalid Wave-Train grant/);
+    for (const invalid of [{ max_waves: 0 }, { max_wall_hours: Infinity }, { pause_file: "../pause" },
+      { auto_promote_loop_improvements: "false" }]) {
+      assert.throws(() => claimWave({ ...input, grant: { ...grant, ...invalid } }), /invalid Wave-Train grant/);
+    }
+    for (const clock of [() => 999, () => 3_601_000, () => grant.expires_at_ms]) {
+      assert.throws(() => claimWave({ ...input, clock }), /outside its time bounds/);
+    }
+    const pause = path.join(directory, grant.pause_file);
+    await writeFile(pause, "paused");
+    assert.throws(() => claimWave(input), /paused/);
+    await rm(pause);
+    await symlink(path.join(directory, "nowhere"), pause);
+    assert.throws(() => claimWave(input), /paused/);
+    await rm(pause);
+    for (const stop of [{ revoked: true }, { phase_authority: false }, { live_scope_verified: false },
+      { grant_sha256: digest("different grant") }, { handover_sha256: digest("bad handover") },
+      { adapter_qualified: false }, { adapter: "unknown" }, ...["goal_drift", "scope_drift", "invariant_drift",
+        "ci_failure", "security_finding"].map((key) => ({ [key]: true }))]) {
+      assert.throws(() => claimWave({ ...input, readLive: () => ({ ...live, ...stop }) }), /live authority or safety/);
+    }
+    assert.deepEqual(await readdir(directory), []);
+    let readCount = 0;
+    assert.throws(() => claimWave({ ...input, readLive: () => {
+      if (++readCount === 3) writeFileSync(pause, "paused");
+      return live;
+    } }), /paused/);
+    await rm(pause);
+    assert.throws(() => claimWave(input), /Unresolved wave claim/);
+  });
+
+  test("exclusive final-wave claim survives interleaved contenders and lost acknowledgement", async (t) => {
+    const { claimWave, settleWave, directory, grant, proposal } = await trainFixture(t, { max_waves: 1 });
+    const first = proposal(1);
+    const contender = proposal(1, "orca");
+    let reads = 0;
+    let winner;
+    // Both attempts reach the final wave with an empty inventory before either publishes.
+    assert.throws(() => claimWave({ ...first.input, readLive: () => {
+      if (++reads === 2) winner = claimWave(contender.input);
+      return first.live;
+    } }), { code: "EEXIST" });
+    assert.equal(winner.wave, 1);
+    assert.deepEqual(await readdir(directory), ["train-one-wave-1.claim.json"]);
+    assert.equal(JSON.parse(await read(directory, "train-one-wave-1.claim.json")).claim_id, winner.claim_id);
+    assert.throws(() => claimWave(proposal(2).input), /Unresolved wave claim/);
+    const settlement = { claim_id: winner.claim_id, outcome: "launched", evidence_sha256: digest("native readback"),
+      native_session_verified: true, fresh_session_verified: true, prior_session: "prior",
+      successor_session: "fresh", handover_sha256: winner.handover_sha256 };
+    assert.throws(() => settleWave({ directory, grant, wave: 1, settlement: { ...settlement, fresh_session_verified: false } }),
+      /lacks verified launch evidence/);
+    const settle = () => settleWave({ directory, grant, wave: 1, settlement });
+    settle();
+    settle();
+    assert.throws(() => claimWave(proposal(2).input), /exhausted/);
+  });
+
+  test("wave claim rejects orphaned settlements, gaps and a newly occupied slot", async (t) => {
+    const { claimWave, settleWave, directory, grant, proposal } = await trainFixture(t);
+    const claim = claimWave(proposal(1).input);
+    settleWave({ directory, grant, wave: 1, settlement: { claim_id: claim.claim_id,
+      outcome: "never_launched", evidence_sha256: digest("settlement"), no_pending_launch_verified: true } });
+    const slot = path.join(directory, "train-one-wave-1.claim.json");
+    const original = await readFile(slot);
+    await rm(slot);
+    assert.throws(() => claimWave(proposal(2).input), /settlement has no matching claim/);
+    assert.equal(await exists(slot), false);
+    await rm(path.join(directory, "train-one-wave-1.settled.json"));
+    const later = path.join(directory, "train-one-wave-2.claim.json");
+    await writeFile(later, original);
+    assert.throws(() => claimWave(proposal(1).input), /not contiguous/);
+    await rm(later);
+    const { input, live } = proposal(1);
+    let reads = 0;
+    assert.throws(() => claimWave({ ...input, readLive: () => {
+      if (++reads === 2) writeFileSync(path.join(directory, "train-one-wave-1.settled.json"), "{}");
+      return live;
+    } }), /settlement slot is already occupied/);
+    assert.equal(await exists(slot), false);
+  });
+
+  test("exact grant IDs isolate overlapping claim namespaces in one directory", async (t) => {
+    const { claimWave, settleWave, grantDigest, directory, grant, proposal } = await trainFixture(t, { grant_id: "train-wave" });
+    const east = { ...grant, grant_id: "train-wave-east", pause_file: "pause-train-wave-east" };
+    const overlapping = { ...grant, grant_id: "train-wave-wave-east", pause_file: "pause-train-wave-wave-east" };
+    const { input, live } = proposal(1);
+    const claimFor = (other) => claimWave({ ...input, grant: other, readLive: () => ({ ...live, grant_sha256: grantDigest(other) }) });
+    const eastClaim = claimFor(east);
+    assert.equal(claimFor(overlapping).wave, 1);
+    const westClaim = claimWave(input);
+    assert.equal(eastClaim.wave, 1);
+    assert.equal(westClaim.wave, 1);
+    assert.notEqual(westClaim.claim_id, eastClaim.claim_id);
+    settleWave({ directory, grant, wave: 1, settlement: { claim_id: westClaim.claim_id,
+      outcome: "never_launched", evidence_sha256: digest("west"), no_pending_launch_verified: true } });
+    assert.equal(claimWave(proposal(2).input).wave, 2);
+  });
+
+  test("identical settlement retry syncs the directory and propagates sync failures", async (t) => {
+    const { claimWave, settleWave, directory, grant, proposal } = await trainFixture(t);
+    const claim = claimWave(proposal(1).input);
+    const settlement = { claim_id: claim.claim_id, outcome: "never_launched",
+      evidence_sha256: digest("verified never launched"), no_pending_launch_verified: true };
+    const settle = () => settleWave({ directory, grant, wave: 1, settlement });
+    const originalSync = fs.fsyncSync;
+    let calls = 0;
+    fs.fsyncSync = (fd) => {
+      if (fstatSync(fd).isDirectory() && ++calls <= 2) throw Object.assign(new Error("interrupted directory sync"), { code: "EIO" });
+      return originalSync(fd);
+    };
+    syncBuiltinESMExports();
+    try {
+      assert.throws(settle, /interrupted directory sync/);
+      assert.equal(await exists(path.join(directory, "train-one-wave-1.settled.json")), true);
+      assert.throws(settle, /interrupted directory sync/);
+      settle();
+      assert.equal(calls, 3);
+    } finally {
+      fs.fsyncSync = originalSync;
+      syncBuiltinESMExports();
+    }
+  });
+
+  test("Wave-Train rotation binds fresh Herdr, Orca and Antigravity conversations and gates promotion", async (t) => {
+    const { claimWave, settleWave, promotionDisposition, directory, grant, proposal } = await trainFixture(t, { max_waves: 3 });
+    const guide = await readFile(new URL("release-train-supervisor/references/wave-train.md", skills), "utf8");
+    assert.match(guide, /0% carried conversation context/);
+    assert.match(guide, /\| Herdr \|.*fresh pane.*new-session/);
+    assert.match(guide, /\| Orca \|.*orca\.dev.*fresh terminal and native agent session/);
+    assert.match(guide, /\| Antigravity \|.*agy conversations list.*new-conversation/);
+    const operational = { status: "brief", gate: "full-delivery" };
+    assert.equal(promotionDisposition(grant, operational), "later");
+    const auto = { ...grant, auto_promote_loop_improvements: true };
+    assert.equal(promotionDisposition(auto, operational), "eligible-for-gated-promotion");
+    assert.equal(promotionDisposition(auto, { status: "observation", gate: "human-required" }), "human-required");
+    assert.match(guide, /full\s+charter, independent review, CI and security gates/);
+    const adapters = {
+      herdr: (prior, handover) => ({ prior, successor: "herdr-native-02", accepted: digest(handover) }),
+      orca: (prior, handover) => ({ prior, successor: "orca-native-17", accepted: digest(handover) }),
+      antigravity: (prior, handover) => ({ prior, successor: "agy-conversation-23", accepted: digest(handover) }),
+    };
+    let prior = "initial-supervisor";
+    for (const [index, [adapter, launch]] of Object.entries(adapters).entries()) {
+      const wave = index + 1;
+      const { input } = proposal(wave, adapter);
+      const claim = claimWave(input);
+      assert.equal(claim.adapter, adapter);
+      assert.equal(claim.handover_sha256, input.handoverSha256);
+      assert.throws(() => claimWave(proposal(wave + 1, adapter).input), /Unresolved wave claim/);
+      const ack = launch(prior, `handover for wave ${wave}`);
+      const settlement = { claim_id: claim.claim_id, outcome: "launched", evidence_sha256: digest(JSON.stringify(ack)),
+        native_session_verified: true, fresh_session_verified: true, prior_session: ack.prior,
+        successor_session: ack.successor, handover_sha256: ack.accepted };
+      const settle = (observation) => settleWave({ directory, grant, wave, settlement: observation });
+      assert.throws(() => settle({ ...settlement, successor_session: prior }), /lacks verified launch evidence/);
+      assert.throws(() => settle({ ...settlement, handover_sha256: digest("other bytes") }), /lacks verified launch evidence/);
+      assert.throws(() => claimWave(proposal(wave + 1, adapter).input), /Unresolved wave claim/);
+      settle(settlement);
+      prior = ack.successor;
+      assert.throws(() => claimWave(input), /handover already claimed/);
+    }
+    assert.throws(() => claimWave(proposal(4).input), /exhausted/);
+  });
+}

@@ -1,0 +1,200 @@
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readdirSync,
+  realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const digest = /^[a-f0-9]{64}$/;
+const identifier = /^[a-z][a-z0-9-]{0,99}$/;
+const adapters = new Set(["herdr", "orca", "antigravity"]);
+const blockers = ["goal_drift", "scope_drift", "invariant_drift", "ci_failure", "security_finding"];
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+const slotName = /^([a-z][a-z0-9-]{0,99})-wave-(.*)\.(claim|settled)\.json$/;
+
+function nodeInfo(file) {
+  try { return lstatSync(file); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  }
+}
+
+function validatedGrant(grant) {
+  if (!grant || grant.schema_version !== 1 || typeof grant.grant_id !== "string" ||
+      typeof grant.project !== "string" || !identifier.test(grant.grant_id) || !identifier.test(grant.project) ||
+      !Number.isSafeInteger(grant.issued_at_ms) || grant.issued_at_ms < 0 ||
+      !Number.isSafeInteger(grant.expires_at_ms) || grant.expires_at_ms <= grant.issued_at_ms ||
+      !Number.isSafeInteger(grant.max_waves) || grant.max_waves <= 0 ||
+      !Number.isFinite(grant.max_wall_hours) || grant.max_wall_hours <= 0 ||
+      !Number.isSafeInteger(grant.issued_at_ms + grant.max_wall_hours * 3_600_000) ||
+      typeof grant.pause_file !== "string" || !/^pause-[a-z0-9-]{1,100}$/.test(grant.pause_file) ||
+      typeof grant.auto_promote_loop_improvements !== "boolean") throw new Error("Missing or invalid Wave-Train grant");
+  return {
+    schema_version: grant.schema_version, grant_id: grant.grant_id, project: grant.project,
+    issued_at_ms: grant.issued_at_ms, expires_at_ms: grant.expires_at_ms, max_waves: grant.max_waves,
+    max_wall_hours: grant.max_wall_hours, pause_file: grant.pause_file,
+    auto_promote_loop_improvements: grant.auto_promote_loop_improvements,
+  };
+}
+
+function privateDirectory(directory) {
+  const stat = path.isAbsolute(directory ?? "") && lstatSync(directory);
+  if (!stat || !stat.isDirectory() || realpathSync(directory) !== directory ||
+      (typeof process.getuid === "function" && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+    throw new Error("Expected a canonical private Wave-Train directory");
+  }
+}
+
+function readRecordBytes(file) {
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.size > 4096) throw new Error("Invalid wave claim or settlement file");
+  return readFileSync(file);
+}
+
+function syncDirectory(directory) {
+  const dir = openSync(directory, "r");
+  try { fsyncSync(dir); }
+  finally { closeSync(dir); }
+}
+
+function publishOnce(directory, name, value) {
+  const temp = path.join(directory, `.${randomUUID()}.tmp`);
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, `${JSON.stringify(value)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    linkSync(temp, path.join(directory, name));
+  } finally {
+    unlinkSync(temp);
+  }
+}
+
+function verifyTimeAndPause(directory, grant, clock) {
+  const now = clock();
+  if (!Number.isSafeInteger(now) || now < grant.issued_at_ms ||
+      now >= Math.min(grant.expires_at_ms, grant.issued_at_ms + grant.max_wall_hours * 3_600_000)) {
+    throw new Error("Wave-Train grant is outside its time bounds");
+  }
+  if (nodeInfo(path.join(directory, grant.pause_file))) throw new Error("Wave-Train paused");
+}
+
+function verifySafety(directory, grant, grantSha, handoverSha256, clock, readLive) {
+  verifyTimeAndPause(directory, grant, clock);
+  const value = readLive();
+  if (value?.grant_sha256 !== grantSha || value.revoked !== false || value.phase_authority !== true ||
+      value.live_scope_verified !== true || value.handover_sha256 !== handoverSha256 ||
+      !adapters.has(value.adapter) || value.adapter_qualified !== true ||
+      blockers.some((key) => value[key] !== false)) throw new Error("Wave-Train live authority or safety checks failed");
+  verifyTimeAndPause(directory, grant, clock);
+  return value.adapter;
+}
+
+export function grantDigest(grant) {
+  return sha256(JSON.stringify(validatedGrant(grant)));
+}
+
+function verifiedClaim(file, grantSha, wave) {
+  const claim = JSON.parse(readRecordBytes(file));
+  if (claim?.schema_version !== 1 || claim.wave !== wave || claim.grant_sha256 !== grantSha ||
+      typeof claim.claim_id !== "string" || !/^[a-f0-9-]{36}$/.test(claim.claim_id) ||
+      !adapters.has(claim.adapter) || !digest.test(claim.handover_sha256 ?? "")) throw new Error("Wave claim binding differs");
+  return claim;
+}
+
+function verifiedSettlement(settlement, claim) {
+  const sessionId = (id) => typeof id === "string" && id.length <= 256 && id.trim() === id && id !== "" && !/\p{Cc}/u.test(id);
+  return settlement?.claim_id === claim.claim_id && digest.test(settlement.evidence_sha256 ?? "") &&
+    ((settlement.outcome === "launched" && settlement.native_session_verified === true &&
+      settlement.fresh_session_verified === true && sessionId(settlement.prior_session) &&
+      sessionId(settlement.successor_session) && settlement.prior_session !== settlement.successor_session &&
+      settlement.handover_sha256 === claim.handover_sha256) ||
+      (settlement.outcome === "never_launched" && settlement.no_pending_launch_verified === true));
+}
+
+function waveInventory(directory, grant) {
+  const claims = new Map();
+  const settlements = new Map();
+  for (const name of readdirSync(directory)) {
+    const match = slotName.exec(name);
+    if (match?.[1] !== grant.grant_id) continue;
+    const [, , number, kind] = match;
+    const wave = Number(number);
+    if (!/^[1-9]\d*$/.test(number) || !Number.isSafeInteger(wave) || wave > grant.max_waves) {
+      throw new Error("Wave claim or settlement slot is outside the grant");
+    }
+    (kind === "claim" ? claims : settlements).set(wave, path.join(directory, name));
+  }
+  for (const wave of settlements.keys()) {
+    if (!claims.has(wave)) throw new Error("Wave settlement has no matching claim");
+  }
+  for (let wave = 1; wave <= claims.size; wave += 1) {
+    if (!claims.has(wave)) throw new Error("Wave claim slots are not contiguous");
+  }
+  return { claims, settlements };
+}
+
+export function claimWave({ directory, grant, handoverSha256, readLive, clock = Date.now }) {
+  privateDirectory(directory);
+  const verified = validatedGrant(grant);
+  const grantSha = grantDigest(verified);
+  if (typeof handoverSha256 !== "string" || !digest.test(handoverSha256)) throw new Error("Invalid handover digest");
+  const adapter = verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive);
+  const prefix = `${verified.grant_id}-wave-`;
+  const { claims, settlements } = waveInventory(directory, verified);
+  for (const [wave, file] of claims) {
+    const claim = verifiedClaim(file, grantSha, wave);
+    const settlementFile = settlements.get(wave);
+    if (!settlementFile || !verifiedSettlement(JSON.parse(readRecordBytes(settlementFile)), claim)) {
+      throw new Error("Unresolved wave claim. Reconcile the original dispatch before continuing");
+    }
+    if (claim.handover_sha256 === handoverSha256) throw new Error("Wave handover already claimed");
+  }
+  if (claims.size === verified.max_waves) throw new Error("Wave-Train grant exhausted");
+  if (verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive) !== adapter) {
+    throw new Error("Wave-Train adapter changed during claim");
+  }
+  const wave = claims.size + 1;
+  const settlementFile = path.join(directory, `${prefix}${wave}.settled.json`);
+  const claim = { schema_version: 1, claim_id: randomUUID(), wave, grant_sha256: grantSha,
+    handover_sha256: handoverSha256, adapter };
+  if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
+  publishOnce(directory, `${prefix}${wave}.claim.json`, claim);
+  syncDirectory(directory);
+  // A pause, expiry or revocation at the claim boundary leaves an unresolved claim.
+  if (verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive) !== adapter) {
+    throw new Error("Wave-Train adapter changed after claim");
+  }
+  if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
+  return claim;
+}
+
+export function settleWave({ directory, grant, wave, settlement }) {
+  privateDirectory(directory);
+  const verified = validatedGrant(grant);
+  if (!Number.isSafeInteger(wave) || wave < 1 || wave > verified.max_waves) throw new Error("Invalid wave number");
+  const stem = `${verified.grant_id}-wave-${wave}`;
+  const claim = verifiedClaim(path.join(directory, `${stem}.claim.json`), grantDigest(verified), wave);
+  if (!verifiedSettlement(settlement, claim)) throw new Error("Wave settlement lacks verified launch evidence");
+  const { claim_id, outcome, evidence_sha256, native_session_verified, fresh_session_verified,
+    no_pending_launch_verified, prior_session, successor_session, handover_sha256 } = settlement;
+  const record = { claim_id, outcome, evidence_sha256, ...(outcome === "launched" ?
+    { native_session_verified, fresh_session_verified, prior_session, successor_session, handover_sha256 } :
+    { no_pending_launch_verified }) };
+  const name = `${stem}.settled.json`;
+  try {
+    publishOnce(directory, name, record);
+  } catch (error) {
+    if (error.code !== "EEXIST" || !readRecordBytes(path.join(directory, name))
+      .equals(Buffer.from(`${JSON.stringify(record)}\n`))) throw error;
+  }
+  syncDirectory(directory);
+}
+
+export function promotionDisposition(grant, candidate) {
+  const { auto_promote_loop_improvements: auto } = validatedGrant(grant);
+  if (candidate?.status !== "brief" || candidate.gate !== "full-delivery") return "human-required";
+  return auto ? "eligible-for-gated-promotion" : "later";
+}

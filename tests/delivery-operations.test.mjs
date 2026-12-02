@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { date, digest, exampleId, exists, gitIn, markdown, note, privateNote, read, run, scratch, setupProviderProbe, skills, snapshotFiles, wiki, write } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
+import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 
 const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
 function commitFixture(root) {
@@ -314,6 +315,8 @@ async function waveFixture(t) {
 const recommendedIds = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
 const blockersFor = (plan, changeId) => plan.excluded.find(({ brief }) => brief.changeId === changeId)?.blockers ?? [];
 
+testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersFor });
+
 test("wave-plan keeps a maximal safe wave alongside excluded overlap, with companions and limits", async (t) => {
   const { vault, invoke, put, plan } = await waveFixture(t);
   const a = await put("a", { priority: 8, scope_paths: "src/one, README.md" });
@@ -459,13 +462,13 @@ test("wave-plan explains incomplete metadata and overlap-only sequential fallbac
   assert.match(overlap.prompt, /src\/a.mjs.*overlaps/);
   const scope = "## Scope\n- `src/a.mjs`\n- `src/shared/*.mjs`\n";
   await put("b", { scope_paths: "src/shared/b.mjs" });
-  for (const paths of [null, "src/a.mjs"]) {
-    await put("a", { priority: 2, scope_paths: paths }, { body: scope });
-    const unresolved = plan("--emit-prompt");
-    assert.deepEqual(recommendedIds(unresolved), [a]);
-    assert.equal(unresolved.recommendation.mode, "sequential");
-    assert.match(unresolved.prompt, /unresolved scope token "src\/shared\/\*\.mjs"/);
-  }
+  await put("a", { priority: 2, scope_paths: null }, { body: scope });
+  const unresolved = plan("--emit-prompt");
+  assert.deepEqual(recommendedIds(unresolved), [a]);
+  assert.equal(unresolved.recommendation.mode, "sequential");
+  assert.match(unresolved.prompt, /unresolved scope token "src\/shared\/\*\.mjs"/);
+  await put("a", { priority: 2, scope_paths: "src/a.mjs" }, { body: scope });
+  assert.equal(plan().recommendation.mode, "parallel");
   await put("a", { priority: 2, scope_paths: "src/spec.md", scope_specs: "delivery-wiki" }, {
     body: "## Scope\n- `./src/spec.md`\n- `openspec/specs/delivery-wiki/spec.md#Purpose`\n",
   });
@@ -667,28 +670,6 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   assert.equal(await read(root, "_meta/local.md"), privateBefore);
   await writeFile(runtime, "// user change\n");
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
-});
-
-test("runtime upgrade recognizes the wave planner as an addition to the prior managed inventory", async (t) => {
-  const root = await scratch(t);
-  gitIn(root, "init", "-q");
-  const { initVault, upgradeVault } = await loadWiki("scaffold");
-  initVault(root);
-  const wave = "scripts/wiki-wave.mjs";
-  const manifestFile = "scripts/runtime-manifest.json";
-  const manifest = JSON.parse(await read(root, manifestFile));
-  delete manifest[wave];
-  await write(root, manifestFile, JSON.stringify(manifest));
-  await rm(path.join(root, wave));
-  const { changes } = upgradeVault(root, { dryRun: true });
-  assert.ok(changes.some(({ path, action }) => path === wave && action === "create"));
-  const originalManifest = await read(root, manifestFile);
-  assert.throws(() => upgradeVault(root, { confirm: true }), /Atomic conditional replacement unavailable/);
-  assert.equal(await read(root, manifestFile), originalManifest);
-  assert.equal(await exists(path.join(root, wave)), false);
-  await write(root, wave, "// Local addition\n", "wx");
-  assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path/);
-  assert.equal(await read(root, wave), "// Local addition\n");
 });
 
 test("initializer rechecks collisions and uses exclusive creation", async (t) => {

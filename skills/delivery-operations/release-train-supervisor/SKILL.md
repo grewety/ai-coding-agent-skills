@@ -1,7 +1,7 @@
 ---
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers with verified one-shot checks.
-version: 1.2.0
+version: 1.3.0
 ---
 
 # Supervise a release train
@@ -17,10 +17,14 @@ Use when the operator asks you to supervise a named project or change. The Super
 ## 2. Present a Zero-Prompt Wave Decision Card
 
 When the operator asks to plan the next wave, or when resuming with an empty
-`briefs/now/` lane, run `node scripts/wiki.mjs wave-plan --project <name> --json`
+`briefs/now/` lane in a wiki-backed vault, run `node scripts/wiki.mjs wave-plan --project <name> --json`
 from the verified vault. Apply any operator-supplied driver limit. Treat the
-result as observations. If the compatible CLI or required inputs are unavailable,
-offer inspection and resolve the missing evidence before proposing a launch.
+result as observations. In standalone manual supervision (no wiki runtime selected),
+verify the named target, dependencies, scope, and active Driver ownership directly
+from the designated Markdown handoff and live repository/terminal records before
+presenting the target for operator confirmation. If the compatible CLI, handoff
+evidence, or required live inputs are incomplete or unavailable, offer inspection
+and resolve the missing evidence before proposing a launch.
 
 - **1 — Recommended wave.** Show the recommended brief identities, any shared
   parallel companions and their project playbook, the separate wiki later
@@ -69,3 +73,19 @@ Keep the 180–360 second one-shot fallback and use early [Herdr](references/her
 One authorized writer updates the selected [brief checkpoint](templates/brief-checkpoint.md) and reads it back against authoritative evidence. Keep `status`, `stage`, `github_issue`, `prs`, `next_action`, `worktree_head` and `updated` on that brief. The static Dataview boards derive their state from brief files. Preserve unrelated briefs and keep paths, sessions and private evidence in approved private storage. Reconcile an interrupted update against the exact selected brief before another dispatch.
 
 Use the [Driver handover contract](references/handover.md) for private schema and CLI details. A valid handover or decision is an observation. Verify the separately held approval or grant before using it.
+
+## 7. Close a wave and verify continuation
+
+Follow the [bounded Wave-Train contract](references/wave-train.md) when the
+adopting project and operator have authorized automatic continuation. For an
+adopted Wave-Train, run the end-of-wave Friction Miner and retain its recap
+before any successor. For manual continuation, use the Decision Card, live
+checks and applicable phase grants. The standalone Markdown handoff supplies
+the evidence for a manual card when the wiki runtime is unavailable.
+
+For a Wave-Train, recheck live authority, the pause file and safety before
+claiming and before dispatch.
+Claim one wave durably, submit once through a qualified fresh Supervisor route,
+and reconcile any uncertain launch before another dispatch. Only eligible
+operational candidates can advance under the promotion flag and all delivery
+gates. Governance observations stay in Later for human review.

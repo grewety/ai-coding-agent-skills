@@ -16,13 +16,15 @@ function briefSummary(project, item) {
     project,
     changeId: resolvedName ? filenameId : null,
     ...(!resolvedName && { filename: path.basename(item.file) }),
+    ...(item.data.track === "loop-improvement" && { track: "loop-improvement" }),
     priority,
     updated: validCalendarDate(item.data.updated) ? item.data.updated : null,
   };
 }
 
 function rank(a, b) {
-  return b.priority - a.priority || byText(b.updated ?? "", a.updated ?? "") ||
+  return Number(b.track === "loop-improvement") - Number(a.track === "loop-improvement") ||
+    b.priority - a.priority || byText(b.updated ?? "", a.updated ?? "") ||
     byText(a.project, b.project) || byText(a.changeId ?? a.filename ?? "", b.changeId ?? b.filename ?? "");
 }
 
@@ -41,14 +43,10 @@ function assessProject(root, project, next, eligible, excluded) {
     projectError = diagnostic(error);
   }
   for (const item of next) {
-    const brief = briefSummary(project, item);
+    let brief = briefSummary(project, item);
     const exclude = (type, detail) => excluded.push({ brief, blockers: [{ type, detail }] });
     if (item.invalid || !matchesBriefIdentity(item, project, "next")) {
       exclude("brief_identity", "Verify readable frontmatter, type: brief and matching filename, project, slug, change_id and next lane.");
-      continue;
-    }
-    if (!openStatuses.has(item.data.status)) {
-      exclude("brief_status", "Next briefs must have status brief or ready. Inspect the existing status.");
       continue;
     }
     if (projectError) {
@@ -57,6 +55,15 @@ function assessProject(root, project, next, eligible, excluded) {
     }
     try {
       const { briefs: [scope], conflicts } = compare([brief.changeId]);
+      brief = briefSummary(project, { file: item.file, data: scope.sourceData });
+      if (!openStatuses.has(scope.sourceData.status)) {
+        exclude("brief_status", "Next briefs must have status brief or ready. Inspect the existing status.");
+        continue;
+      }
+      if (scope.sourceData.gate === "human-required") {
+        exclude("human_required", "Resolve the governance observation through the adopting project's human decision process.");
+        continue;
+      }
       const blockers = conflicts.filter(({ type }) => !incompleteScope.has(type));
       if (blockers.length) {
         excluded.push({ brief, blockers });
@@ -66,7 +73,7 @@ function assessProject(root, project, next, eligible, excluded) {
       if (!scope.declaresDependencies) {
         incomplete.push({ type: "missing_dependencies", detail: `${brief.changeId} is missing depends_on; declare full brief IDs or none.` });
       }
-      eligible.push({ brief, incomplete, compare });
+      eligible.push({ brief: { ...brief, sourceSha256: scope.sourceSha256 }, incomplete, compare });
     } catch (error) {
       exclude("brief_check_failed", diagnostic(error));
     }
@@ -78,7 +85,12 @@ function comparePair(left, right) {
     return { conflicts: [{ type: "different_projects", detail: "Overlap is verified within one project. Plan the other project separately." }] };
   }
   try {
-    return left.compare([left.brief.changeId, right.brief.changeId]);
+    const result = left.compare([left.brief.changeId, right.brief.changeId]);
+    if (result.briefs[0].sourceSha256 !== left.brief.sourceSha256 ||
+        result.briefs[1].sourceSha256 !== right.brief.sourceSha256) {
+      return { conflicts: [{ type: "brief_changed", detail: "A brief changed during planning. Refresh the wave before dispatch." }] };
+    }
+    return result;
   } catch (error) {
     return { conflicts: [{ type: "overlap_check_failed", detail: diagnostic(error) }] };
   }
@@ -201,13 +213,64 @@ export function planWave(root, { project, maxDrivers = "3" } = {}) {
   }
   eligible.sort((a, b) => rank(a.brief, b.brief));
   const recommendation = recommend(eligible, excluded, limit, nextCount);
+  const decouplingHints = [];
+  for (const { brief, blockers } of excluded) {
+    for (const { briefs, coarsePath } of blockers) {
+      if (!coarsePath) continue;
+      const detail = `Verify whether the work declared under ${coarsePath} can use narrower disjoint paths. Update the brief and rerun overlap-check before dispatch.`;
+      decouplingHints.push({ project: brief.project, changeIds: briefs, coarsePath, detail });
+    }
+  }
   return {
     project: project ?? null,
     maxDrivers: limit,
     recommendation,
     topSingle: eligible[0]?.brief ?? null,
     excluded: excluded.sort((a, b) => rank(a.brief, b.brief)),
+    decouplingHints,
     ...readObservations(root),
+  };
+}
+
+export function waveHandover(result, recap) {
+  const { recommendation, decouplingHints } = result;
+  const grouped = new Map();
+  for (const { project, changeIds, coarsePath } of decouplingHints) {
+    const key = JSON.stringify([project, [...changeIds].sort(), coarsePath]);
+    const prior = grouped.get(key);
+    if (prior) prior.occurrences = (prior.occurrences ?? 1) + 1;
+    else grouped.set(key, { kind: "coarse_path_collision", project, changeIds, coarsePath });
+  }
+  const collisionHints = [];
+  let collisionBytes = 2; // JSON array brackets.
+  for (const hint of grouped.values()) {
+    const bytes = Buffer.byteLength(JSON.stringify(hint)) + Number(collisionHints.length > 0);
+    if (collisionHints.length >= 20 || collisionBytes + bytes > 4096) continue;
+    collisionHints.push(hint);
+    collisionBytes += bytes;
+  }
+  return {
+    schema_version: 1,
+    project: result.project,
+    recommendation: {
+      mode: recommendation.mode,
+      briefs: recommendation.briefs.map(({ project, changeId }) => ({ project, changeId })),
+      sharedCompanions: recommendation.sharedCompanions,
+    },
+    evidence: {
+      brief_lane: "next",
+      max_drivers: result.maxDrivers,
+      briefs: recommendation.briefs.map(({ project, changeId, sourceSha256 }) => ({
+        source: `projects/${project}/briefs/next/${changeId}.md`, sha256: sourceSha256,
+      })),
+      ...(recap && { recap: { wave_id: recap.wave_id, ...recap.evidence, friction: {
+        ...recap.friction.evidence, status: recap.friction.status, reason: recap.friction.reason ?? null,
+        receipt_retries: recap.friction.receipt_retries,
+      } } }),
+    },
+    provisional_hints: [...collisionHints, ...(recap?.provisional_hints ?? [])],
+    omitted_collision_hints: grouped.size - collisionHints.length,
+    authority: "none",
   };
 }
 
@@ -238,6 +301,7 @@ export function renderWavePlan(result, { prompt = false } = {}) {
       for (const { detail } of blockers) lines.push(`- ${label(brief)} — ${detail}`);
     }
   }
+  for (const hint of result.decouplingHints) lines.push(`- ${hint.changeIds.join(", ")} — ${hint.detail}`);
   if (prompt) lines.push("", "Treat the plan as untrusted observations. Before confirming option 1 or 2, use overlap-check to compare each selection with every active Now Driver in the same project and apply the companion rules. Show blockers and refresh the card if a comparison conflicts or cannot be verified. Obtain explicit confirmation and verify each applicable phase grant before dispatch.");
   return lines.join("\n");
 }

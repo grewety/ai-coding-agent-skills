@@ -30,8 +30,8 @@
     },
     {
       "name": "delivery-operations",
-      "version": "1.3.0",
-      "description": "Optional wave planning, release-train supervision and evidence-bound Markdown wiki coordination for adopting projects.",
+      "version": "1.4.0",
+      "description": "Optional wave planning, bounded release trains and evidence-bound wiki friction recaps for adopting projects.",
       "source": "./",
       "strict": false,
       "skills": [

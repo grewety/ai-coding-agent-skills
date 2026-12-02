@@ -49,6 +49,11 @@ a target is available. If there is no target, it offers inspection and
 explains why. The Supervisor verifies current evidence, confirmation and
 phase authority before dispatch. See [wave planning](delivery-operations.md#plan-the-next-wave).
 
+For adopting projects, an explicit bounded Wave-Train grant can authorize
+successor waves with fresh Supervisor sessions. Use the read-only wave recap
+to audit retained evidence and obtain write authority before saving feedback
+to the vault. See [bounded continuation](delivery-operations.md#continue-a-bounded-wave-train).
+
 ## Stage 1: One repository
 
 > Inspect this repository and propose an OpenSpec setup. Preview the intended
