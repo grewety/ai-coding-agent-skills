@@ -56,7 +56,7 @@ async function prepareFixture(f) {
   return prep;
 }
 
-test("Direct-CLI preparation seals large postimages and keeps separate file and diff bounds", async (t) => {
+test("Direct-CLI preparation and offline replay seal large postimages within file and diff bounds", async (t) => {
   const f = await directFixture(t, "ok");
   const paths = ["docs/openspec-workflow.md", "tests/review-direct.test.mjs"];
   const limit = 128 * 1024;
@@ -73,6 +73,7 @@ test("Direct-CLI preparation seals large postimages and keeps separate file and 
   const postimages = bodies.map((body) => "new" + body.slice(3));
   for (const [index, name] of paths.entries()) await writeFile(inCheckout(name), postimages[index]);
 
+  const initialExpectation = { ...f.expect };
   async function prepareAtHead(exportPath, diffBytes = 64 * 1024) {
     const target = f.git("rev-parse", "HEAD").trim();
     const { diff } = changedEntries(f.workspace, plan, target, tree(f.workspace, plan), tree(f.workspace, target),
@@ -83,8 +84,10 @@ test("Direct-CLI preparation seals large postimages and keeps separate file and 
     Object.assign(request.worker.identity, { plan, candidate: target });
     Object.assign(request.snapshot, { base: plan, plan, target, diffSha256: hash(diff) });
     request.snapshot.gates[0].commit = target;
-    await writeFile(f.file("request.json"), jsonBytes(request));
-    await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, requestSha256: hash(jsonBytes(request)) }));
+    const requestBytes = jsonBytes(request);
+    f.expect.requestSha256 = hash(requestBytes);
+    await writeFile(f.file("request.json"), requestBytes);
+    await writeFile(f.file("expect.json"), jsonBytes({ ...initialExpectation, requestSha256: f.expect.requestSha256 }));
     return runFixture(f, "--prepare", ...f.flags.slice(0, -1), exportPath, ...f.hostFlags);
   }
 
@@ -95,6 +98,18 @@ test("Direct-CLI preparation seals large postimages and keeps separate file and 
   for (const [index, name] of paths.entries()) {
     assert.deepEqual(await readFile(path.join(exportPath, "files", "target", name)), Buffer.from(postimages[index]));
   }
+
+  Object.assign(f.expect, prepared);
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const admissionPath = f.file("admission.json");
+  const admission = JSON.parse(await readFile(admissionPath, "utf8"));
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256;
+  await writeFile(admissionPath, jsonBytes(admission));
+  const { verified } = await replayFixture(f, "complete");
+  assert.equal(verified.result.identity.candidate, f.git("rev-parse", "HEAD").trim());
+  assert.equal(verified.result.verdict, "no_findings");
+  assert.equal(verified.coverage, "whole-file");
+
   const oversizedDiff = await prepareAtHead(f.file("oversized-diff"), 64 * 1024 + 1);
   assert.match(oversizedDiff.error, /Invalid diff packet limit/);
 
