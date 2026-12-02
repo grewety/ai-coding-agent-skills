@@ -7,7 +7,7 @@ change: wave-train-skill-entrypoint-01m8trhcvsywfpsx5cv3hbr9x7
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver the explicit bounded Wave-Train entrypoint and compatible pause behavior, synchronized wiki guidance, documentation, package versions and focused tests; verify the delta scenarios and all Goal Contract gates.
+- [x] 1.1 Deliver the explicit bounded Wave-Train entrypoint and compatible pause behavior, synchronized wiki guidance, documentation, package versions and focused tests; verify the delta scenarios and all Goal Contract gates.
 
 ## Workflow follow-up
 
