@@ -56,6 +56,69 @@ async function prepareFixture(f) {
   return prep;
 }
 
+test("Direct-CLI preparation and offline replay seal large postimages within file and diff bounds", async (t) => {
+  const f = await directFixture(t, "ok");
+  const paths = ["docs/openspec-workflow.md", "tests/review-direct.test.mjs"];
+  const limit = 128 * 1024;
+  const bodies = [limit, 65_661].map((size) => ("old\n".repeat(Math.floor(size / 4)) + "x".repeat(size % 4)));
+  const inCheckout = (name) => path.join(f.workspace, name);
+  f.git("checkout", "--detach", f.request.snapshot.plan);
+  for (const [index, name] of paths.entries()) {
+    await mkdir(path.dirname(inCheckout(name)), { recursive: true });
+    await writeFile(inCheckout(name), bodies[index]);
+  }
+  f.git("add", "--", ...paths);
+  f.git("commit", "--amend", "--no-edit");
+  const plan = f.git("rev-parse", "HEAD").trim();
+  const postimages = bodies.map((body) => "new" + body.slice(3));
+  for (const [index, name] of paths.entries()) await writeFile(inCheckout(name), postimages[index]);
+
+  const initialExpectation = { ...f.expect };
+  async function prepareAtHead(exportPath, diffBytes = 64 * 1024) {
+    const target = f.git("rev-parse", "HEAD").trim();
+    const { diff } = changedEntries(f.workspace, plan, target, tree(f.workspace, plan), tree(f.workspace, target),
+      f.request.worker.identity.change);
+    const request = f.request;
+    request.limits.diffBytes = diffBytes;
+    request.worker.scope = paths;
+    Object.assign(request.worker.identity, { plan, candidate: target });
+    Object.assign(request.snapshot, { base: plan, plan, target, diffSha256: hash(diff) });
+    request.snapshot.gates[0].commit = target;
+    const requestBytes = jsonBytes(request);
+    f.expect.requestSha256 = hash(requestBytes);
+    await writeFile(f.file("request.json"), requestBytes);
+    await writeFile(f.file("expect.json"), jsonBytes({ ...initialExpectation, requestSha256: f.expect.requestSha256 }));
+    return runFixture(f, "--prepare", ...f.flags.slice(0, -1), exportPath, ...f.hostFlags);
+  }
+
+  f.git("commit", "-am", "Change large review inputs");
+  const exportPath = f.file("export");
+  const prepared = await prepareAtHead(exportPath);
+  assert.match(prepared.exportSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(prepared));
+  for (const [index, name] of paths.entries()) {
+    assert.deepEqual(await readFile(path.join(exportPath, "files", "target", name)), Buffer.from(postimages[index]));
+  }
+
+  Object.assign(f.expect, prepared);
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const admissionPath = f.file("admission.json");
+  const admission = JSON.parse(await readFile(admissionPath, "utf8"));
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256;
+  await writeFile(admissionPath, jsonBytes(admission));
+  const { verified } = await replayFixture(f, "complete");
+  assert.equal(verified.result.identity.candidate, f.git("rev-parse", "HEAD").trim());
+  assert.equal(verified.result.verdict, "no_findings");
+  assert.equal(verified.coverage, "whole-file");
+
+  const oversizedDiff = await prepareAtHead(f.file("oversized-diff"), 64 * 1024 + 1);
+  assert.match(oversizedDiff.error, /Invalid diff packet limit/);
+
+  await writeFile(inCheckout(paths[0]), postimages[0] + "\n");
+  f.git("commit", "-am", "Exceed the whole-file limit by one byte");
+  const oversizedFile = await prepareAtHead(f.file("oversized-file"));
+  assert.match(oversizedFile.error, /Whole-file export limit exceeded/);
+});
+
 // Bind expectations to the synthetic fixture's known executable and help.
 // The actual mode still performs full runtime and supervisor observation and
 // rejects this expectation if any installed bytes or capabilities differ.

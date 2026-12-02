@@ -7,7 +7,7 @@
 <!-- openspec-review-proof: receipt-only -->
 <!-- openspec-review-protocol: incremental-v1 -->
 <!-- openspec-intent-adr: staged-v1 -->
-<!-- openspec-mechanical-companions: {"packages":{"skills/software-development/openspec-delivery":["README.md","AGENTS.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/openspec-installation.md","docs/openspec-workflow.md","docs/openspec-operator-runbook.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"],"skills/autonomous-ai-agents/autonomous-implementation-review":["README.md","AGENTS.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/claude-reviewer.md","docs/openspec-installation.md","docs/openspec-workflow.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"]}} -->
+<!-- openspec-mechanical-companions: {"packages":{"skills/software-development/openspec-delivery":["README.md","AGENTS.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/openspec-installation.md","docs/openspec-workflow.md","docs/worker-runtime.md","docs/openspec-operator-runbook.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"],"skills/autonomous-ai-agents/autonomous-implementation-review":["README.md","AGENTS.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/claude-reviewer.md","docs/openspec-installation.md","docs/openspec-workflow.md","docs/worker-runtime.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"]}} -->
 
 ## Purpose
 

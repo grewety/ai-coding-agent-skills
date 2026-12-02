@@ -319,7 +319,7 @@ export function replayPacketSchedule(events, concurrency, packets, probePassed) 
 
 export { auditClaudeStream, auditPiStream } from "./review-direct-adapters.mjs";
 
-export function createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical, fileLimit }) {
+export function createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical }) {
 function inventory(value) {
   need(plain(value) && Object.keys(value).length <= 256 &&
     Object.entries(value).every(([name, sha256]) => relative(name) && digest(sha256)), "Invalid approved file inventory");
@@ -374,7 +374,7 @@ function validateReviewRequest(request) {
   inventory(request.attachments);
   fields(request.limits, ["diffBytes"], "packet limits");
   need(Number.isSafeInteger(request.limits.diffBytes) && request.limits.diffBytes >= 256 &&
-    request.limits.diffBytes <= fileLimit, "Invalid diff packet limit");
+    request.limits.diffBytes <= 64 * 1024, "Invalid diff packet limit");
   const s = request.snapshot;
   if (request.mode === "candidate") {
     fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix", "localFix", "citationPrior"]);

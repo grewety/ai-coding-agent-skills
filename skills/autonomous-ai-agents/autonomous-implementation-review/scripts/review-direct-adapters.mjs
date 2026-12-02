@@ -5,7 +5,7 @@ import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { directReviewSettings, validateDirectHost, piReviewer } from "./agent-role-adapters.mjs";
 import { reviewProofLevels } from "./low-touch-policy.mjs";
-import { absolute, hash, jsonBytes, need, separate, utf8, within, equal, fields, fileLimit, parseStrictJson, relative, text, uuid } from "./review-inputs.mjs";
+import { absolute, hash, jsonBytes, need, separate, utf8, within, equal, fields, replyLimit, parseStrictJson, relative, text, uuid } from "./review-inputs.mjs";
 
 const noMcp = '{"mcpServers":{}}';
 
@@ -334,7 +334,7 @@ export function auditClaudeStream(proc, runtime, assigned, probe, files) {
     (init.agents === undefined || (Array.isArray(init.agents) && init.agents.every(text))), "Unexpected native startup inventory");
   need(end.type === "result" && end.subtype === "success" && end.is_error === false &&
     empty(end.permission_denials) && typeof end.result === "string" && end.result.length > 0 &&
-    Buffer.byteLength(end.result) <= fileLimit &&
+    Buffer.byteLength(end.result) <= replyLimit &&
     Number.isSafeInteger(end.num_turns) && end.num_turns > 0 && end.num_turns <= (runtime.maxTurns ?? 128) &&
     (end.total_cost_usd === undefined || typeof end.total_cost_usd === "number" &&
       Number.isFinite(end.total_cost_usd) &&
@@ -655,7 +655,7 @@ export function auditPiStream(proc, runtime, assigned, probe, files, requirePara
   fields(settled, ["type", "aborted"], "Pi settlement");
   need(end.type === "agent_end" && end.willRetry === false && settled.type === "agent_settled" && settled.aborted === false &&
     !turn && equal(end.messages, history) && (!requireParallel || observedParallel) && covered.size === allowed.size &&
-    typeof finalText === "string" && finalText.length > 0 && Buffer.byteLength(finalText) <= fileLimit &&
+    typeof finalText === "string" && finalText.length > 0 && Buffer.byteLength(finalText) <= replyLimit &&
     (!probe || finalText === "REVIEW_PROBE_OK"), "Pi Read coverage or final stream result mismatch");
   return finalText;
 }

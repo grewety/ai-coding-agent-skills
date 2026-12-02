@@ -22,7 +22,8 @@ export const canonical = (value) => JSON.stringify(value, (_, v) => plain(v)
   ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
 export const jsonBytes = (v) => Buffer.from(canonical(v) + "\n");
 export const utf8 = (bytes) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-export const fileLimit = 64 * 1024;
+export const fileLimit = 128 * 1024;
+export const replyLimit = 64 * 1024;
 export const totalLimit = 8 * 1024 * 1024;
 export const maxPackets = 32;
 
@@ -532,7 +533,7 @@ export function changedEntries(workspace, base, target, oldTree, newTree, change
   return { diff, entries };
 }
 
-export const validateReviewRequest = createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical, fileLimit });
+export const validateReviewRequest = createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical });
 
 async function walk(root, prefix = "", sealed = false) {
   const directory = path.join(root, prefix);
