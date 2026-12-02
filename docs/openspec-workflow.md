@@ -22,7 +22,7 @@ Displaying them grants no Git or GitHub authority.
 ## Short operator commands
 
 For new and revised unfrozen plans, use
-[minimum-outcome task authoring](../skills/software-development/openspec-delivery/references/task-authoring.md).
+[minimum-outcome task authoring](../skills/software-development/openspec-delivery/references/delivery-policy.md#minimum-outcome-task-authoring).
 The fewest complete goal-oriented outcomes must still preserve scope, safety,
 verification and necessary dependency/authority/ownership boundaries. Each outcome
 includes its tests and documentation; no fixed task-count target applies. Carry
@@ -266,7 +266,7 @@ references. Under protected explicit closure, omit a closing keyword such as
 keyword on the default branch could close it before finish reads back the
 actual integrated gates, record-only merge and archive receipt. Finish verifies
 those records, explicitly closes the issue under the named grant, and reads the
-result back. [Protected finish](../skills/software-development/openspec-delivery/references/protected-finish.md).
+result back. [Protected finish](../skills/software-development/openspec-delivery/references/integration.md#protected-finish-checkpoints).
 
 Parallel changes are two of these pictures at once, in separate checkouts.
 They share neither an index nor a `tasks.md`. A parent issue may list both
@@ -440,7 +440,7 @@ slug, but first inspect visible matching requests to avoid duplicating work.
 Unique names do not eliminate overlapping-spec reconciliation or acquire a lock.
 
 This is project policy, not stock OpenSpec behavior. The root `AGENTS.md` directs
-the agent to the packaged [naming procedure](../skills/software-development/openspec-delivery/references/naming.md)
+the agent to the packaged [naming procedure](../skills/software-development/openspec-delivery/references/workspace.md#change-names-and-branches)
 before `openspec new change`. The helper generates/resolves names without writes;
 OpenSpec still owns proposal scaffolding. Config artifact instructions alone
 are not a pre-creation hook. Other projects must explicitly adopt the same rule
@@ -617,8 +617,10 @@ Before closing the change:
 
 1. `/openspec-sync-specs` updates the current `notes` capability spec only if the
    delta is not already there. Do not reapply a delta over a newer spec. Add the
-   project-owned `spec`/capability frontmatter to a newly created current spec;
-   keep deltas frontmatter-free and validate links from their final document base.
+   project-owned `spec`/capability frontmatter to a newly created current spec.
+   Use the packaged stamping command where the project adopts this metadata
+   schema. Keep deltas frontmatter-free and validate links from their final
+   document base. [Promoted spec identity](../skills/software-development/openspec-delivery/references/delivery-runtime.md#promoted-spec-identity).
    Run the target project's metadata check and `openspec validate --all --strict`.
    `npm run validate:openspec` is this distribution's check, not a script installed
    into field-notes by copying a skill.
@@ -870,10 +872,15 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.17.1 and `openspec-next` 0.9.0 in
-`openspec-development` 1.17.1, and core skill 0.32.1 in
-`autonomous-orchestration` 1.22.1. The `delivery-operations` bundle is 1.3.0,
+Current source versions are delivery 1.18.0 and `openspec-next` 0.9.0 in
+`openspec-development` 1.18.0, and core skill 0.33.0 in
+`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.3.0,
 Supervisor is 1.2.0, and wiki sync is 1.3.0.
+
+The delivery PR watcher can settle required checks or use `--settle-all` to
+wait for optional active checks at the same head. Review operators with held
+token-budget authority can use `--admit` to author and check the admission in
+one offline command. [PR watch](../skills/software-development/openspec-delivery/references/delivery-runtime.md#bounded-driver-observations), [Review admission](claude-reviewer.md#prepare-and-launch).
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
 sync, host execution, native client discovery, Desktop acceptance or scanner approval.

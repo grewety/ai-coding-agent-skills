@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, mkdirSync, readFileSync, renameSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, mkdirSync, readFileSync, renameSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { deliveryFeasibility, discoverMechanicalCompanions, pythonProbe, runPrePrHook, verifyMechanicalCompanions } from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
-import { verifyRecordOnlyClosure } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
+import { stampPromotedSpecs, verifyRecordOnlyClosure } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
 import { sha256 } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
+import { observePullRequest, watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { compareRebasedPatches } from '../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs';
 
 test('core scripts, current specs and package inventories retain declared headroom', () => {
@@ -23,9 +24,98 @@ test('core scripts, current specs and package inventories retain declared headro
   for (const file of files(path.join(root, 'openspec/specs')).filter((name) => name.endsWith('.md'))) {
     assert.ok(statSync(file).size <= 45000, file);
   }
-  for (const skill of [delivery, review]) assert.ok(files(path.join(root, skill)).length <= 50, skill);
-  assert.deepEqual(readFileSync(path.join(root, delivery, 'scripts/low-touch-policy.mjs')),
-    readFileSync(path.join(root, review, 'scripts/low-touch-policy.mjs')));
+  for (const [skill, limit] of [[delivery, 46], [review, 50]]) {
+    assert.ok(files(path.join(root, skill)).length <= limit, skill);
+    for (const file of files(path.join(root, skill, 'scripts'))) assert.ok(statSync(file).size <= 55_000, file);
+  }
+  assert.ok(statSync(path.join(root, delivery, 'scripts/change-guard.mjs')).size <= 50_000);
+  for (const file of ['low-touch-policy.mjs', 'planning-inventory.mjs']) {
+    assert.deepEqual(readFileSync(path.join(root, delivery, 'scripts', file)),
+      readFileSync(path.join(root, review, 'scripts', file)));
+  }
+});
+
+test('PR watch settles required checks by default and waits for optional Deep Review on request', async () => {
+  const head = 'a'.repeat(40);
+  const input = { repository: 'owner/repo', number: 42, head, timeoutMs: 2000, intervalMs: 1000, requiredChecks: ['verify'] };
+  let time = 0;
+  const threads = { totalUnresolved: 0, unresolvedThreads: [] };
+  const observe = async () => {
+    const optional = time ? 'success' : 'pending';
+    return { head, prState: 'OPEN', checks: ['success', optional], mergeStateStatus: 'BLOCKED', reviewThreads: threads,
+      namedChecks: [{ name: 'verify', state: 'success' }, { name: 'Aikido Security: Deep Review', state: optional }] };
+  };
+  const options = { observe, now: () => time, sleep: async (ms) => { time += ms; } };
+  assert.equal((await watchPullRequest(input, options)).observations, 1);
+  assert.equal(time, 0);
+  const result = await watchPullRequest({ ...input, settleAll: true }, options);
+  assert.equal(result.state, 'complete');
+  assert.equal(result.observations, 2);
+  assert.equal(result.mergeStateStatus, 'BLOCKED');
+  assert.deepEqual(result.unresolvedThreads, []);
+  assert.deepEqual(result.checks.map(({ state }) => state), ['success', 'success']);
+  time = 0;
+  const timedOut = await watchPullRequest({ ...input, settleAll: true, timeoutMs: 1000 }, options);
+  assert.equal(timedOut.state, 'timeout');
+  assert.equal(timedOut.checks[1].state, 'pending');
+});
+
+test('settle-all confirms every paginated run and rechecks the PR head', async () => {
+  const head = 'a'.repeat(40);
+  const replacement = 'b'.repeat(40);
+  const name = 'Aikido Security: Deep Review';
+  const rollup = [{ __typename: 'CheckRun', name, status: 'IN_PROGRESS' }];
+  const run = (checkHead, finalHead) => async (_command, args) => {
+    if (args[0] === 'pr') return { stdout: JSON.stringify(args.at(-1).includes('statusCheckRollup') ?
+      { headRefOid: head, state: 'OPEN', statusCheckRollup: rollup } :
+      { headRefOid: finalHead, state: 'OPEN', mergeStateStatus: 'CLEAN' }) };
+    if (args.includes('--paginate')) return { stdout: JSON.stringify({ total_count: 1, check_runs: [
+      { name, head_sha: checkHead, id: 1, status: 'completed', conclusion: 'success' },
+    ] }) };
+    return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
+      nodes: [], pageInfo: { hasNextPage: false },
+    } } } } }) };
+  };
+  const input = { repository: 'owner/repo', number: 42, timeoutMs: 5000, settleAll: true };
+  assert.equal((await observePullRequest(input, run(head, head))).namedChecks[0].state, 'success');
+  assert.equal((await observePullRequest(input, run(head, replacement))).head, replacement);
+  await assert.rejects(observePullRequest(input, run(replacement, head)), /stale check-run/);
+});
+
+test('promotion stamps only new current specs and preserves invalid headers for diagnosis', (t) => {
+  const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'promoted-spec-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  const change = 'promote-fixture';
+  const requirement = '### Requirement: Example\nThe system SHALL respond.\n\n#### Scenario: Example\n- **WHEN** called\n- **THEN** it responds\n';
+  const delta = `openspec/changes/${change}/specs/example/spec.md`;
+  const current = path.join(repo, 'openspec/specs/example/spec.md');
+  git('init', '-q');
+  mkdirSync(path.dirname(path.join(repo, delta)), { recursive: true });
+  writeFileSync(path.join(repo, delta), '## ADDED Requirements\n\n' + requirement);
+  git('add', '--', delta);
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'freeze delta');
+  const input = { repo, change, base: git('rev-parse', 'HEAD') };
+  const body = '# Example\n\n## Requirements\n\n' + requirement;
+  const invalid = '---\nartifact: invalid\n---\n' + body;
+  mkdirSync(path.dirname(current), { recursive: true });
+  writeFileSync(current, invalid);
+  assert.throws(() => stampPromotedSpecs(input), /metadata does not match/);
+  assert.equal(readFileSync(current, 'utf8'), invalid);
+  writeFileSync(current, body);
+  assert.deepEqual(stampPromotedSpecs(input).stamped, ['openspec/specs/example/spec.md']);
+  assert.equal(readFileSync(current, 'utf8'), '---\nmetadata_version: 1\nartifact: spec\ncapability: example\n---\n' + body);
+  if (process.platform !== 'win32') assert.equal(statSync(current).mode & 0o777, 0o600);
+  assert.deepEqual(stampPromotedSpecs(input).stamped, []);
+  git('add', '--', current);
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'promote example');
+  writeFileSync(current, body);
+  assert.throws(() => stampPromotedSpecs({ ...input, base: git('rev-parse', 'HEAD') }), /frontmatter/);
+  if (process.platform !== 'win32') {
+    renameSync(current, current + '.original');
+    symlinkSync(current + '.original', current);
+    assert.throws(() => stampPromotedSpecs({ ...input, base: git('rev-parse', 'HEAD') }), /canonical/);
+  }
 });
 
 test('rebase comparison binds both ranges and refuses altered successor content', (t) => {

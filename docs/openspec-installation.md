@@ -31,7 +31,7 @@ hardening completion blockers, and WSL or case simulations do not replace them.
 
 For explicit role setup and version policy, see [external AI roles and backend setup](configurable-backends.md).
 
-Delivery 1.17.1 (in `openspec-development` 1.17.1) also includes
+Delivery 1.18.0 (in `openspec-development` 1.18.0) also includes
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
@@ -39,7 +39,7 @@ Delivery 1.17.1 (in `openspec-development` 1.17.1) also includes
 evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.9.0
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
-`autonomous-orchestration` plugin is 1.22.1 (core skill 0.32.1). Installation, account sync and
+`autonomous-orchestration` plugin is 1.23.0 (core skill 0.33.0). Installation, account sync and
 host execution verification remain separate; package byte checks establish none
 of native client discovery, Desktop acceptance or scanner approval.
 
@@ -55,7 +55,7 @@ authority. Its packaged `scripts/run-implementer.mjs` launch, recovery and
 evidence interfaces retain the seven upstream skills, CLI pin and installation
 procedures.
 
-Keep delivery's `references/delivery-policy.md`, `references/task-authoring.md`
+Keep delivery's `references/delivery-policy.md`
 and `scripts/delivery-policy.mjs`, plus orchestration's `references/portable-core.md`
 and `scripts/orchestration-core.mjs`, plus its required `references/worker-handoff.md`,
 `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,

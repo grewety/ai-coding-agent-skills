@@ -27,10 +27,29 @@ reviewer, profile, or remote mutation. Positive decisions are advisory.
 same admission checks; it does not grant finish authority. `pr-watch` takes
 `repository` (`owner/name`), positive PR `number`, exact 40-character `head`,
 `timeoutMs` (at most 600000), and `intervalMs` (1000–60000). It reads the PR
-with `gh`, stops on changed head, failed check, closure, incomplete observations
-or timeout, and reports a structured result. Set `settleAll: true` in the request (or pass `--settle-all` on the CLI) and provide a nonempty, unique `requiredChecks` array of exact check names to wait until all named checks settle, including after a failure. Missing, ambiguous or unknown checks remain unverified; the result includes the observed named outcomes. A complete rollup is advisory: it
-is not a protected-check or finish-readiness decision and does not authorize a
-remote mutation. Unknown or empty check states fail closed.
+with `gh` and reports changed head, failure, closure, incomplete observations
+or timeout. Provide `requiredChecks` as a nonempty, unique array of exact
+check names to settle on required checks by default. Existing requests without
+that array keep their rollup-based behavior.
+
+Pass `--settle-all` on the CLI or set `settleAll: true` in the request to
+wait within the same deadline for all active checks, including optional Aikido
+Deep Review. This mode requires `requiredChecks` and emits compact JSON with
+`mergeStateStatus`, `checks` and `unresolvedThreads` for verified observations.
+It continues checking after a failure or an unresolved thread while another
+check is pending. A non-complete result exits nonzero. The result is a
+read-only observation and grants no remote authority.
+
+### Promoted spec identity
+
+After authorized native promotion and before metadata validation or a
+promotion commit, run `stamp-promoted-specs --input <request.json> --json`.
+The request contains the canonical absolute `repo`, full `change` name and
+exact pre-promotion `base` still at HEAD. The command derives affected
+capabilities from the committed deltas and adds identity to newly created
+current specs missing a header. Existing headers must match their paths.
+Run the regular promotion and repository metadata checks after stamping.
+Record-only archives continue to use already verified current specs.
 
 ## Exact revision gate bundles
 
@@ -326,9 +345,9 @@ For Task-Guided PR-fix readiness, the accepted result carries
 verification checks those exact ordered argv against the accepted ancestor,
 final head and the acceptance child where applicable. A wrapper digest identifies a capture.
 The frozen group decision supplies the gate authority that readiness seals
-for [protected finish and receipt replay](protected-finish.md).
+for [protected finish and receipt replay](integration.md#protected-finish-checkpoints).
 
-Adopting projects use [integrated low-touch delivery](low-touch.md) for
+Adopting projects use [integrated low-touch delivery](delivery-policy.md#integrated-low-touch-delivery) for
 exact native inventory closure, the final candidate harness and the
 task-completion child path. The verified integrated parent selects the
 prospective rules. The `run-harness` command is the explicit local adapter

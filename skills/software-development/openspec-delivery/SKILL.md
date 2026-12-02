@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.17.1
+version: 1.18.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -19,7 +19,7 @@ Preserve a reviewed committed candidate and truthful post-merge evidence for one
 OpenSpec change in a project that explicitly selects this workflow. This is a
 Driver procedure, not a scheduler, distributed lock, approval service or
 GitHub API client, and installing OpenSpec or this package never selects it.
-Read [integrated low-touch delivery](references/low-touch.md) for the
+Read [integrated low-touch delivery](references/delivery-policy.md#integrated-low-touch-delivery) for the
 prospective planning, result review, paid authority, local harness and finish
 contracts. Exact approval, bounded local execution and protected finish remain
 separate operator decisions.
@@ -125,7 +125,7 @@ Both paths require matching approval and separate bounded local execution author
 ## Parallel specification and documentation
 
 When project policy selects collision-resistant naming, follow
-[references/naming.md](references/naming.md) before upstream proposal scaffolding:
+[references/workspace.md#change-names-and-branches](references/workspace.md#change-names-and-branches) before upstream proposal scaffolding:
 the operator supplies a slug; the agent runs `scripts/change-name.mjs` to generate
 one `<slug>-<lowercase-ulid>` name. Use `change/<full-name>` for the authorized
 branch through specification, implementation and review. Resolve existing changes
@@ -135,7 +135,7 @@ not an upstream CLI hook, adapter modification, branch grant or second tracker.
 
 OpenSpec owns the proposal, delta specs, design and `tasks.md`. This skill does
 not author a second specification. For new or revised unfrozen plans, apply
-[references/task-authoring.md](references/task-authoring.md) to generation and
+[references/delivery-policy.md#minimum-outcome-task-authoring](references/delivery-policy.md#minimum-outcome-task-authoring) to generation and
 planning review: the fewest complete outcomes, not procedural checklists or a
 fixed task-count target. Never automatically rewrite an approved frozen plan.
 For explicitly adopting downstream Intent-Driven projects, use the
@@ -228,12 +228,12 @@ a ULID or remember a worktree path. Load [references/continuation.md](references
   and removal of clean dedicated worktrees. No direct target push, bypass,
   force-push, release, branch deletion or next change. Require exact candidate acceptance and current-spec
   promotion through `finish-readiness` first; do not implement missing groups under `finish`.
-  Use [protected finish checkpoints](references/protected-finish.md) to watch
+  Use [protected finish checkpoints](references/integration.md#protected-finish-checkpoints) to watch
   required checks within a deadline and resume the same exact PR after a
   contextual `continue`. Reconcile every proven registration after closure.
 - `sync-skills`: identify the immutable release source, client or profile and
   desired packages. Use the separately authorized operator-controlled update
-  route in [protected finish checkpoints](references/protected-finish.md).
+  route in [protected finish checkpoints](references/integration.md#protected-finish-checkpoints).
   The packaged helper only assesses the offer and retained verification.
 - `document`: load `references/ticket.md`, create/reuse one issue, read it back,
   bind its verified URL, then stop. No implementation, commits or PR. Reuse
@@ -258,7 +258,7 @@ Goal Contract digest. Corrections retain authority, restrictions and consumed
 budgets. Missing or uncertain evidence stops the selected route. The pinned
 dedicated Codex and read-only Claude pair passed sealed synthetic qualification
 on one Linux host. Verify the exact runtime and role records. Use the
-[integrated review authority](references/low-touch.md#host-configuration-and-finish-triggers)
+[integrated review authority](references/delivery-policy.md#host-configuration-and-finish-triggers)
 when selected at the verified parent. Apply the inherited single-run rules
 otherwise.
 

@@ -47,7 +47,7 @@ dependencies and evidence. Add an artifact role when needed, for example
 Do not use an active-directory path or a guessed archive path as the reference.
 The repository identity supplies context when referencing another project.
 
-Resolve a short slug using `naming.md` and ask on ambiguous matches. That helper
+Resolve a short slug using `workspace.md#change-names-and-branches` and ask on ambiguous matches. That helper
 searches active changes only; an archived reference requires inspecting the
 archive for the same exact name. Never interpret a missing active match as
 permission to create another change. Duplicate active/archive identities need

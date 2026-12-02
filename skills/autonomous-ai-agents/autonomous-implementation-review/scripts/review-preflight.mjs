@@ -2,7 +2,7 @@ import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
 import { chmod, lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
-import { hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
+import { digest, hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -662,4 +662,41 @@ export function createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha
   });
   planFiles(w, logicalTree, false, undefined, custom);
   };
+}
+
+const commands = {
+  "--prepare": ["request", "expect", "export"],
+  "--check": ["request", "expect", "export"],
+  "--admit": ["request", "expect", "export", "host-config", "template", "admission"],
+  "--mode": ["request", "expect", "export", "output", "host-config"],
+  "--verify": ["request", "expect", "export", "output"],
+  "--probe-check": ["host-config"],
+  "--probe": ["host-config", "expect", "admission", "output"],
+};
+
+export function reviewCli(argv) {
+  const [command, ...arguments_] = argv;
+  need(Object.hasOwn(commands, command), "Invalid CLI option");
+  const budgetOptions = ["budget-extension", "operator-key", "operator-key-sha256"];
+  const optional = {
+    "--prepare": ["host-config", "auto-detached-workspace"], "--check": ["host-config", "admission", ...budgetOptions],
+    "--admit": budgetOptions, "--mode": ["admission", ...budgetOptions], "--verify": [], "--probe-check": [], "--probe": [],
+  }[command];
+  const args = arguments_.slice();
+  const mode = command === "--mode" ? args.shift() : null;
+  need(command !== "--mode" || ["candidate", "approach"].includes(mode), "Invalid CLI mode");
+  const options = {};
+  while (args.length) {
+    const flag = args.shift();
+    const key = flag.startsWith("--") ? flag.slice(2) : "";
+    const value = args.shift();
+    need([...commands[command], ...optional].includes(key) && !Object.hasOwn(options, key) &&
+      (key.endsWith("-sha256") ? digest(value) : absolute(value)), "Invalid CLI option or path");
+    options[key] = value;
+  }
+  need(commands[command].every((key) => Object.hasOwn(options, key)), "Missing CLI option");
+  need(Boolean(options["operator-key"]) === Boolean(options["operator-key-sha256"]) &&
+    (!options["operator-key"] || options.admission) && (!options["budget-extension"] || options["operator-key"]),
+  "Review extensions require admission and an independently pinned operator key");
+  return { command, mode, options };
 }

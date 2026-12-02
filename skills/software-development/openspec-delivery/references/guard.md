@@ -41,7 +41,7 @@ Options are single-valued: a repeated flag such as two `--head` values is refuse
 instead of silently taking the last one.
 
 The full change name uses lowercase kebab-case, including the lowercase ULID
-suffix for new changes under the naming convention in `naming.md`. Existing
+suffix for new changes under the naming convention in `workspace.md#change-names-and-branches`. Existing
 unsuffixed names remain valid. The guard requires the exact name, not short-name
 resolution, and never generates an identity. Collaborative evidence also requires
 a canonical `https://github.com/<owner>/<repo>/issues/<positive-number>` URL.

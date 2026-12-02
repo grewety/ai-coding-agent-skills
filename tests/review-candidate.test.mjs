@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { scratch } from "./item55-review-concurrency.test.mjs?fixtures";
@@ -14,6 +14,96 @@ import { piReviewer } from "../skills/autonomous-ai-agents/autonomous-implementa
 import { admitReceipt, reviewPrompt, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { convergencePacket, startConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 import { autoDetachedWorkspace, deduplicateAttachments } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
+import { directFixture } from "./review-direct-fixture.mjs";
+
+test("offline --admit binds runtime limits and ledger, publishes privately and replays --check", async (t) => {
+  const fixture = await directFixture(t, "ok", { standalone: true });
+  const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+  const run = (command, ...args) => spawnSync(process.execPath, [cli, command, ...fixture.flags, ...fixture.hostFlags, ...args],
+    { env: fixture.env, encoding: "utf8", timeout: 30000 });
+  const { maxBudgetUsd, runTimeoutMs, ...newHost } = JSON.parse(await readFile(fixture.file("host.json")));
+  const config = { ...newHost, schemaVersion: 4 };
+  await writeFile(fixture.file("host.json"), jsonBytes(config));
+  const expect = { ...fixture.expect, configurationSha256: hash(jsonBytes(config)) };
+  await writeFile(fixture.file("expect.json"), jsonBytes(expect));
+  const prepared = run("--prepare");
+  assert.equal(prepared.status, 0, prepared.stderr);
+  Object.assign(expect, JSON.parse(prepared.stdout));
+  await writeFile(fixture.file("expect.json"), jsonBytes(expect));
+
+  const ledger = fixture.file("ledger");
+  const pin = await ledgerIdentity(ledger, []);
+  const budget = reviewBudget({ schemaVersion: 2, mode: "tokens", maxInvocationTokens: 1_000_000,
+    maxRunTokens: 2_000_000, maxChangeTokens: 3_000_000 });
+  const output = fixture.file("new");
+  await mkdir(output, { mode: 0o700 });
+  const file = path.join(output, "admission.json");
+  const template = fixture.file("template.json");
+  const runtimeSha256 = hash(jsonBytes(expect.runtime));
+  const limits = { maxInputTokens: 400_000, maxOutputTokens: 100, maxRequests: 2, overheadTokens: 100, tokensPerByte: 1 };
+  const value = { schemaVersion: 2, configurationSha256: expect.configurationSha256, ledger, phase: "execution", budget,
+    tokenQualification: { schemaVersion: 1, kind: "bounded-review-tokens", verified: true, reference: "limits",
+      enforcementReference: "test", configurationSha256: expect.configurationSha256, runtimes: [{ ...limits, runtimeSha256 }] } };
+  const scope = reviewSpendScope(fixture.request, expect, await buildExport(fixture.request), config, value, budget, pin);
+  value.explicitGrant = { kind: "contained-review-single-run", reference: "approved-run", verified: true, runs: 1, ...scope };
+  const attempt = async (runtimeLimits) => {
+    value.tokenQualification.runtimes = [runtimeLimits];
+    await writeFile(template, jsonBytes(value), { mode: 0o600 });
+    return run("--admit", "--template", template, "--admission", file);
+  };
+  for (const invalid of [{ ...limits, overheadTokens: 0 }, { ...limits, runtimeSha256: "f".repeat(64) }]) {
+    const result = await attempt(invalid);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /invocation token cap|differs from retained inputs/);
+    assert.deepEqual(await readdir(output), []);
+  }
+  const result = await attempt(limits);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).ledgerIdentity, pin);
+  const admission = await readFile(file);
+  assert.equal(JSON.parse(admission).tokenQualification.runtimes[0].runtimeSha256, runtimeSha256);
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const replay = run("--check", "--admission", file);
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.deepEqual(JSON.parse(replay.stdout), JSON.parse(result.stdout));
+  assert.equal((await attempt(limits)).status, 1);
+  assert.deepEqual(await readFile(file), admission);
+  assert.deepEqual(await readdir(ledger), []);
+});
+
+test("offline admission pins an exact integrated phase ledger and refuses a mismatched pin", async (t) => {
+  const root = await scratch(t);
+  const file = (name) => path.join(root, name);
+  const ledger = path.join(root, "review-ledger");
+  await mkdir(ledger, { mode: 0o700 });
+  const plan = "b".repeat(40);
+  const pin = await ledgerIdentity(ledger, []);
+  const expect = { schemaVersion: 2, configurationSha256: "a".repeat(64), requestSha256: "b".repeat(64),
+    exportSha256: "c".repeat(64), runtime: { client: "fixture" } };
+  const budget = reviewBudget({ schemaVersion: 2, mode: "tokens", maxInvocationTokens: 100, maxRunTokens: 200, maxChangeTokens: 300 });
+  const value = { schemaVersion: 2, configurationSha256: expect.configurationSha256, ledger, phase: "execution", budget,
+    tokenQualification: { schemaVersion: 1, kind: "bounded-review-tokens", verified: true, reference: "limits",
+      enforcementReference: "test", configurationSha256: expect.configurationSha256,
+      runtimes: [{ maxInputTokens: 50, maxOutputTokens: 10, maxRequests: 1, overheadTokens: 1, tokensPerByte: 1 }] },
+    phaseGrant: { kind: "contained-review-phase", verified: true, reference: "phase", change: "fixture-change",
+      phase: "execution", policyRevision: plan, requestSha256: expect.requestSha256, authorityReference: "execution" } };
+  const base = { template: file("template.json"), file: file("admission.json"), excluded: [], expect,
+    request: { mode: "candidate", policy: { parent: plan }, snapshot: { target: plan },
+      worker: { identity: { change: "fixture-change", attempt: "candidate-1", plan },
+        authority: { executionReference: "execution" } } },
+    policy: { mode: "auto-approved", phases: ["execution"], budget, maxReviews: 1 }, config: { schemaVersion: 4, packetConcurrency: 1 },
+    prepared: { manifest: { packets: [{}] } }, transport: "direct-cli" };
+  const checkEnvironment = (spend) => assert.equal(spend.ledgerIdentity, pin);
+  await writeFile(base.template, jsonBytes({ ...value, phaseGrant: { ...value.phaseGrant, ledgerIdentity: "f".repeat(64) } }), { mode: 0o600 });
+  await assert.rejects(writeReviewAdmission(base, checkEnvironment), /ledgerIdentity differs/);
+  await assert.rejects(readFile(base.file), { code: "ENOENT" });
+  await writeFile(base.template, jsonBytes(value));
+  await writeReviewAdmission(base, checkEnvironment);
+  assert.equal(JSON.parse(await readFile(base.file)).phaseGrant.ledgerIdentity, pin);
+  assert.deepEqual(await readdir(ledger), []);
+});
 
 test("deduplication requires identical reviewed postimage and retains protected evidence", () => {
   const request = { attachments: { "same": "x", "different": "y", "gate": "z" }, snapshot: { gates: [{ evidence: "gate" }] } };

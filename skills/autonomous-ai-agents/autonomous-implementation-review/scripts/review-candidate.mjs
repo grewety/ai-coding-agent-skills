@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { directRuntime, collectFallbackSession, createDirectInputLoader, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
+import { directRuntime, collectFallbackSession, createDirectInputLoader, createDirectPacket, createReviewCommands, reviewCli, createRuntimeSettingsValidator, pinnedFallbackRuntime, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import { lstat, mkdir, readdir } from "node:fs/promises";
@@ -7,12 +7,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
 import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
-import { absolute, buildExport, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
+import { buildExport, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
   prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { observeDirectRuntime, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
 import { autoDetachedWorkspace, checkPacketTurns, reviewClock, trustedJson } from "./review-preflight.mjs";
-import { tokenLaunchIdentity, checkProbeSpend, checkReviewSpend, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
+import { tokenLaunchIdentity, checkProbeSpend, checkReviewSpend, writeReviewAdmission, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
 import { auditVersion } from "./runtime-version.mjs";
@@ -393,42 +393,6 @@ export async function runReview({ request, expect, prepared, directory, excluded
     ...(reconstructed.observed.rejection ? { rejection: reconstructed.observed.rejection } : {}) };
 }
 
-const commands = {
-  "--prepare": ["request", "expect", "export"],
-  "--check": ["request", "expect", "export"],
-  "--mode": ["request", "expect", "export", "output", "host-config"],
-  "--verify": ["request", "expect", "export", "output"],
-  "--probe-check": ["host-config"],
-  "--probe": ["host-config", "expect", "admission", "output"],
-};
-
-function cli(argv) {
-  const [command, ...arguments_] = argv;
-  need(Object.hasOwn(commands, command), "Invalid CLI option");
-  const budgetOptions = ["budget-extension", "operator-key", "operator-key-sha256"];
-  const optional = {
-    "--prepare": ["host-config", "auto-detached-workspace"], "--check": ["host-config", "admission", ...budgetOptions],
-    "--mode": ["admission", ...budgetOptions], "--verify": [], "--probe-check": [], "--probe": [],
-  }[command];
-  const args = arguments_.slice();
-  const mode = command === "--mode" ? args.shift() : null;
-  need(command !== "--mode" || ["candidate", "approach"].includes(mode), "Invalid CLI mode");
-  const options = {};
-  while (args.length) {
-    const flag = args.shift();
-    const key = flag.startsWith("--") ? flag.slice(2) : "";
-    const value = args.shift();
-    need([...commands[command], ...optional].includes(key) && !Object.hasOwn(options, key) &&
-      (key.endsWith("-sha256") ? digest(value) : absolute(value)), "Invalid CLI option or path");
-    options[key] = value;
-  }
-  need(commands[command].every((key) => Object.hasOwn(options, key)), "Missing CLI option");
-  need(Boolean(options["operator-key"]) === Boolean(options["operator-key-sha256"]) &&
-    (!options["operator-key"] || options.admission) && (!options["budget-extension"] || options["operator-key"]),
-  "Review extensions require admission and an independently pinned operator key");
-  return { command, mode, options };
-}
-
 const settingsFromRuntime = createRuntimeSettingsValidator({ digest, directReviewSettings, reviewerProvider, reviewerHelp, reviewBackends });
 const directPacket = createDirectPacket({ verifyDirectPacket, receiptContext, ReceiptFramingError });
 
@@ -721,7 +685,7 @@ async function directCommand(command, mode, options) {
         candidate: request.snapshot.target, attachment, excluded: [...excluded, hostFile, directory, options.admission].filter(Boolean) });
     } else need(request.snapshot.harness === undefined && expect.harness === undefined, "Unexpected harness result without a host binding");
   };
-  const launchRoots = [...excluded, ...repositoryRoots, hostFile, directory, options.admission, options["operator-key"],
+  const launchRoots = [...excluded, ...repositoryRoots, hostFile, directory, options.admission, options.template, options["operator-key"],
     options["budget-extension"]].filter(Boolean);
   const observed = await observeDirectRuntime(config, launchRoots);
   const { python } = observed;
@@ -746,15 +710,22 @@ async function directCommand(command, mode, options) {
   if (citation) await citationReview(request, expect, prepared, [], [], verifyDirect);
   receiptContext(request, prepared);
   await checkPrior(request, expect, prepared);
-  const spend = options.admission ? await checkReviewSpend({ transport: "direct-cli", file: options.admission, policy, request,
+  const spendContext = { transport: "direct-cli", file: options.admission, policy, request,
     expect: { ...expect, ...runtimeReadback }, prepared, config, excluded: [...excluded, hostFile, observed.executable, python],
     extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
-      record: options["budget-extension"] } }) : null;
-  if (spend) {
+      record: options["budget-extension"] } };
+  const checkEnvironment = (spend) => {
     if (spend.policy.budget?.mode === "tokens") checkPacketInputs(request, prepared, config, spend.tokenLimits);
     reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
+  };
+  if (command === "--admit") {
+    need(expect.runtime, "Offline admission requires a retained runtime");
+    spendContext.excluded.push(...repositoryRoots);
+    await writeReviewAdmission({ ...spendContext, template: options.template }, checkEnvironment);
   }
-  if (command === "--check") return { exportSha256: expect.exportSha256, packets: prepared.manifest.packets.length,
+  const spend = options.admission ? await checkReviewSpend(spendContext) : null;
+  if (spend) checkEnvironment(spend);
+  if (command === "--check" || command === "--admit") return { exportSha256: expect.exportSha256, packets: prepared.manifest.packets.length,
     ...runtimeReadback, ...(spend ? { admission: spend.policy.mode, scope: spend.scope } : {}),
     ...(spend?.ledgerIdentity ? { ledgerIdentity: spend.ledgerIdentity } : {}) };
   need(expect.runtime && expect.statusSha256 === undefined && spend, "Missing runtime expectation or durable review reservation");
@@ -773,7 +744,7 @@ async function directCommand(command, mode, options) {
 const { checkPrior, directProbe } = createReviewCommands({ need, loadDirectInputs, loadInputs, packetConcurrency, equal, checkExport, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, hash, jsonBytes, separate, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, mkdir, randomUUID, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, path, sealDirectories });
 
 export async function reviewCommand(argv) {
-  const { command, mode, options } = cli(argv);
+  const { command, mode, options } = reviewCli(argv);
   if (["--probe-check", "--probe"].includes(command)) return directProbe(command, options);
   const schemaVersion = (await readJson(options.expect)).schemaVersion;
   need(schemaVersion === 2 || !options["auto-detached-workspace"], "Automatic detached workspace requires Direct-CLI review");
