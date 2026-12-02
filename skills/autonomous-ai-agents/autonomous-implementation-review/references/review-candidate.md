@@ -55,6 +55,10 @@ Add the returned `statusSha256` to the independent expectation before `--verify`
 
 Candidate preparation reports `deduplicatedAttachments` in the manifest when an attachment's bytes already appear in its reviewed file inventory. Gate, targeted-fix and citation evidence remain separately named. The request and manifest remain independently pinned, and replay rebuilds the inventory before accepting it.
 
+The whole-file export limit is 128 KiB per file and the aggregate export
+limit is 8 MiB. Diff packets, packet feasibility and native replies have
+their own bounds. Preparation and replay verify complete file bytes.
+
 Use a schema 4 host with `reviewer` settings (client, model, optional
 reasoning effort, timeout and concurrency) for a versioned budget.
 An earlier schema 3 host binds its supportable per-session `maxBudgetUsd`.

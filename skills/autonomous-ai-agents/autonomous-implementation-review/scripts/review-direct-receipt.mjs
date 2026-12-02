@@ -1,7 +1,7 @@
 import path from "node:path";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
 import { directAdapter, invocation } from "./review-direct-adapters.mjs";
-import { digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, scanExport, relative, text, utf8, uuid } from "./review-inputs.mjs";
+import { digest, equal, fields, replyLimit, hash, jsonBytes, need, parseStrictJson, scanExport, relative, text, utf8, uuid } from "./review-inputs.mjs";
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream } from "./review-preflight.mjs";
 
@@ -93,7 +93,7 @@ function jsonl(bytes) {
 }
 
 function safeReport(value, redactions = []) {
-  need(typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= fileLimit, "Invalid native review report length");
+  need(typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= replyLimit, "Invalid native review report length");
   const report = value.replaceAll("\r\n", "\n");
   scanExport("native.txt", Buffer.from(report));
   need(redactions.every((sensitive) => !sensitive || !report.includes(sensitive)) &&

@@ -1,6 +1,6 @@
 # Direct-CLI independent review
 
-Install core skill 0.35.0 from the optional `autonomous-orchestration` 1.25.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.36.0 from the optional `autonomous-orchestration` 1.26.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Direct-CLI summaries flag mixed-model runs and identify the model used for each
 packet. Claude whole-file coverage includes assigned zero-byte files when the
@@ -75,6 +75,11 @@ authority, also retain the returned `maxBudgetUsd`. For token or unlimited
 mode, retain the exact budget in the separate schema-2 admission. Token mode
 carries the three token caps, and unlimited mode carries its finite
 convergence limits. Keep the expectation separate from the attempt.
+
+Direct-CLI preparation and offline readback support whole files up to
+128 KiB (131,072 bytes) each. They verify the complete file bytes and hashes.
+The aggregate export limit is 8 MiB. Diff packets, packet feasibility and
+native replies have separate bounds.
 
 For Codex Auto-review, use absolute paths and the standalone packaged script.
 Choose one `--prepare` form, using `--auto-detached-workspace` when the CLI

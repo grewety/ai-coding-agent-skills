@@ -221,7 +221,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.21.0", "1.21.0", "0.35.0", "1.25.0"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.21.0", "1.21.0", "0.36.0", "1.26.0"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],
@@ -239,8 +239,23 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
       assert.deepEqual([...new Set(versions)], [version], `${file} pins ${label}`);
     }
   }
-  for (const file of ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md",
-    "docs/worker-runtime.md"]) {
+  const companionGuides = ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md",
+    "docs/openspec-workflow.md", "docs/worker-runtime.md"];
+  const reviewerGuidePath = "docs/claude-reviewer.md";
+  const contributorContract = await readFile(path.join(root, "AGENTS.md"), "utf8");
+  const declarations = [...contributorContract.matchAll(/^<!-- openspec-mechanical-companions: (.+) -->$/gm)];
+  assert.equal(declarations.length, 1, "expected one mechanical companion declaration");
+  const { packages: mechanicalCompanions } = JSON.parse(declarations[0][1]);
+  for (const [skill, guides] of [
+    ["skills/software-development/openspec-delivery", companionGuides],
+    ["skills/autonomous-ai-agents/autonomous-implementation-review", [...companionGuides, reviewerGuidePath]],
+  ]) {
+    assert.ok(Array.isArray(mechanicalCompanions[skill]), `missing mechanical companion list for ${skill}`);
+    for (const guide of guides) {
+      assert.ok(mechanicalCompanions[skill].includes(guide), `${skill} is missing the packaging-checked guide ${guide}`);
+    }
+  }
+  for (const file of companionGuides) {
     const guide = await readFile(path.join(root, file), "utf8");
     const reviewerLink = file === "README.md" ? "(docs/claude-reviewer.md)" : "(claude-reviewer.md)";
     assert.ok(guide.includes(reviewerLink), `${file} links to reviewer setup`);
@@ -251,8 +266,8 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.throws(() => assertGuidePins("stale bundle fixture", staleBundleFixture,
     companionPins.map(([label, pattern], index) => [label, pattern, fixtureVersions[index]])), /pins openspec-development/);
   assert.ok(packages.every(({ name }) => name !== "openspec"), "The upstream router is installed separately");
-  const reviewerGuide = await readFile(path.join(root, "docs/claude-reviewer.md"), "utf8");
-  assertGuidePins("docs/claude-reviewer.md", reviewerGuide, reviewPins);
+  const reviewerGuide = await readFile(path.join(root, reviewerGuidePath), "utf8");
+  assertGuidePins(reviewerGuidePath, reviewerGuide, reviewPins);
   const reviewerReference = await readFile(path.join(reviewPackage.directory, "references/review-candidate.md"), "utf8");
   const commandForms = (guide) => guide.split("\n")
     .filter((line) => /^(?:node "\$review_cli"|node review-candidate\.mjs) --/.test(line))
