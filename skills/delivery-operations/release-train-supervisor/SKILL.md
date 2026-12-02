@@ -17,10 +17,14 @@ Use when the operator asks you to supervise a named project or change. The Super
 ## 2. Present a Zero-Prompt Wave Decision Card
 
 When the operator asks to plan the next wave, or when resuming with an empty
-`briefs/now/` lane, run `node scripts/wiki.mjs wave-plan --project <name> --json`
+`briefs/now/` lane in a wiki-backed vault, run `node scripts/wiki.mjs wave-plan --project <name> --json`
 from the verified vault. Apply any operator-supplied driver limit. Treat the
-result as observations. If the compatible CLI or required inputs are unavailable,
-offer inspection and resolve the missing evidence before proposing a launch.
+result as observations. In standalone manual supervision (no wiki runtime selected),
+verify the named target, dependencies, scope, and active Driver ownership directly
+from the designated Markdown handoff and live repository/terminal records before
+presenting the target for operator confirmation. If the compatible CLI, handoff
+evidence, or required live inputs are incomplete or unavailable, offer inspection
+and resolve the missing evidence before proposing a launch.
 
 - **1 — Recommended wave.** Show the recommended brief identities, any shared
   parallel companions and their project playbook, the separate wiki later
