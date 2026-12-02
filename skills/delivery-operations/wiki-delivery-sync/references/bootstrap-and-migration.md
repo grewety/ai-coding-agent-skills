@@ -12,19 +12,26 @@ no writes. Confirm the vault and each target repository separately.
    preview `git init` as a vault write and obtain authorization before running
    it. Keep the vault and every repository at distinct roots.
 2. Preview the scaffold and its baseline. Confirm the shown vault changes
-   before running the second command. Stop for collisions and preserve the
+   and set `PREVIEW_ID` to the returned `previewId` before running the second
+   command. Stop for collisions and preserve the
    existing files during reconciliation.
 
    ```sh
    node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --dry-run
-   node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --confirm
+   node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --confirm --preview-id "$PREVIEW_ID"
    ```
 
    For an already extracted starter ZIP with a runtime manifest, follow the
    legacy baseline procedure below. Create or complete the ignored vault
    binding only as a separately previewed vault edit. If Git hook configuration
-   is pending, inspect existing hooks and preview the local
-   `git config core.hooksPath .githooks` write before asking for authorization.
+   is pending, inspect existing hooks and preview the first command before
+   asking for vault authorization. After confirmation, write and read back
+   `.githooks` in the same vault:
+
+   ```sh
+   git -C "$VAULT_ROOT" config --local core.hooksPath .githooks
+   git -C "$VAULT_ROOT" config --local --get core.hooksPath
+   ```
 3. For each project, read its contributor instructions and verify the checkout's
    origin and the chosen project key. Preview registration in the vault.
    Repeat the command with `--confirm` in place of `--dry-run` only after

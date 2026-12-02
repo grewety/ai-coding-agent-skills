@@ -125,13 +125,37 @@ function fileDigest(root, name) {
   return hash(readFileSync(file));
 }
 
-function baselineHistory(root, installed) {
+class MissingTrackedBaseline extends Error {}
+
+function verifyTrackedGenerations(root, files) {
+  const index = git(root, ["ls-files", "-z", "--cached", "--", baselineDir]);
+  const head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  const committed = head.status === 0 ?
+    git(root, ["ls-tree", "-r", "-z", "--name-only", head.stdout.trim(), "--", baselineDir]) : null;
+  if (index.status !== 0 || ![0, 1].includes(head.status) || (committed && committed.status !== 0)) {
+    throw new Error("Unable to verify tracked baseline history");
+  }
+  const available = new Set(files.map((file) => `${baselineDir}/${file}`));
+  const tracked = [index.stdout, committed?.stdout ?? ""].flatMap((output) => output.split("\0").filter(Boolean));
+  if (tracked.some((name) => !available.has(name))) {
+    throw new MissingTrackedBaseline("Missing tracked baseline generation. Reconcile _meta/baseline/ against Git before continuing.");
+  }
+}
+
+function historicalStarterPath(name) {
+  return name !== ownershipPath && !/(?:^|\/)local\.md$/.test(name) &&
+    (!name.startsWith("_meta/") || name === "_meta/voice.md") &&
+    (!name.startsWith("projects/") || name.startsWith("projects/wiki/")) &&
+    name.split("/").every((part) => !part.startsWith(".") || [".gitignore", ".githooks", ".gitkeep"].includes(part));
+}
+
+function baselineHistory(root) {
   const directory = safeTarget(root, baselineDir);
   const info = nodeInfo(directory);
-  if (!info) return { recorded: null, sources: {} };
-  if (!info.isDirectory()) throw new Error("Invalid baseline directory");
-  const files = readdirSync(directory);
+  if (info && !info.isDirectory()) throw new Error("Invalid baseline directory");
+  const files = info ? readdirSync(directory) : [];
   if (files.length > 1024) throw new Error("Baseline history exceeds its supported size");
+  verifyTrackedGenerations(root, files);
   const sources = {};
   let recorded = null;
   for (let index = 1; index <= files.length; index += 1) {
@@ -150,8 +174,7 @@ function baselineHistory(root, installed) {
         !event.includes(record.event) || !validDate(record.recorded_at) ||
         record.previous_sha256 !== (sources[`${baselineDir}/${index - 1}.json`] ?? null) ||
         baseline_revision !== record.baseline_revision ||
-        manifest.length !== installed.manifest.length ||
-        manifest.some((entry, i) => entry.path !== installed.manifest[i].path) ||
+        manifest.length === 0 || manifest.some(({ path }) => !historicalStarterPath(path)) ||
         !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
           !manifest.some(({ path }) => path === entry.path) || runtimeNames.includes(entry.path) ||
           !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i)) {
@@ -171,9 +194,10 @@ function baselineHistory(root, installed) {
 function inspectBaseline(root, installed) {
   let history;
   try {
-    history = baselineHistory(root, installed);
-  } catch {
-    history = { recorded: null, sources: {}, invalid: true };
+    history = baselineHistory(root);
+  } catch (error) {
+    history = { recorded: null, sources: {}, invalid: true,
+      conflict: error instanceof MissingTrackedBaseline ? error.message : "Invalid baseline evidence" };
   }
   const { recorded, invalid } = history;
   const before = new Map(recorded?.manifest.map(({ path, sha256 }) => [path, sha256]));
@@ -192,7 +216,7 @@ function inspectBaseline(root, installed) {
       current === known ? "baseline" : current === candidate ? "installed" :
       recorded.customizations.some(({ path }) => path === name) ? "preserved difference" : "differs from baseline";
     differences.push({ path: name, ownership: "unmanaged", packageChange, vaultState,
-      installedComparison: current === undefined ? "unverifiable" : current === null ? "missing" :
+      installedComparison: current === undefined ? "unverifiable" : !candidate ? "not in package" : current === null ? "missing" :
         current === candidate ? "matches" : "differs" });
   }
   return { ...history, observed, report: {
@@ -405,6 +429,7 @@ function execute(root, files, options, hooks) {
     for (const item of fileChanges) {
       hooks.beforeCreate?.(item.path);
       lock.assertHeld();
+      if (!started) options.verifyPreview?.();
       if (item.path === "_meta/local.md") privateSafe(root);
       started = true;
       createFile(root, rootIdentity, item.path, files[item.path], () => lock.assertHeld());
@@ -425,8 +450,7 @@ function execute(root, files, options, hooks) {
   return { dryRun: false, changes };
 }
 
-export function initVault(root, options = {}, hooks = {}) {
-  verifyRoot(root);
+function previewInit(root) {
   const current = git(root, ["config", "--local", "--get", "core.hooksPath"]);
   if (current.status !== 0 && current.status !== 1) throw new Error("Unable to inspect Git hooks configuration");
   if (current.status === 0 && current.stdout.trim() !== ".githooks") throw new Error("Existing Git hooks configuration requires reconciliation");
@@ -434,7 +458,7 @@ export function initVault(root, options = {}, hooks = {}) {
   if (tracked.status !== 0 || tracked.stdout) throw new Error("Private note must be untracked");
   const files = starterFiles();
   const installed = packageBaseline(files);
-  const history = baselineHistory(root, installed);
+  const history = baselineHistory(root);
   const ownership = fileDigest(root, ownershipPath);
   if (ownership && !history.recorded) throw new Error("Existing runtime requires a separate baseline-establishment preview");
   const ignore = safeTarget(root, ".gitignore");
@@ -456,11 +480,32 @@ export function initVault(root, options = {}, hooks = {}) {
   const update = history.recorded ? null : baselineWrite(installed, {}, "init",
     hash(files[".gitignore"]) === installed.manifest.find(({ path }) => path === ".gitignore").sha256 ?
       [] : [{ path: ".gitignore", status: "differs" }]);
+  const expectedSources = { ".gitignore": ignoreSha256, [ownershipPath]: ownership, ...history.sources };
+  const previewId = hash(JSON.stringify({
+    operation: "init", root, installed, expectedSources, changes: expectedChanges,
+    provenancePath: update?.path ?? null, hooksPath: current.stdout.trim(),
+  }));
+  const gitConfig = current.status === 0 ? "configured" : "pending: set core.hooksPath=.githooks after inspecting local Git configuration";
+  return { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig };
+}
+
+export function initVault(root, options = {}, hooks = {}) {
+  verifyRoot(root);
+  const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig } = previewInit(root);
+  if (options.previewId !== undefined && options.previewId !== previewId) throw new Error("Vault or package changed after init preview");
   const result = execute(root, files, {
-    ...options, expectedChanges, expectedSources: { ".gitignore": ignoreSha256, [ownershipPath]: ownership, ...history.sources },
+    ...options, expectedChanges, expectedSources,
     baselineWrite: update,
+    verifyPreview() {
+      try {
+        if (previewInit(root).previewId === previewId) return;
+      } catch {
+        // A newly conflicting snapshot invalidates the authorized preview.
+      }
+      throw new Error("Vault changed after preview or installed package changed");
+    },
     verifyBaselineWrite() {
-      if (baselineHistory(root, installed).recorded || inspect(root, files).length ||
+      if (baselineHistory(root).recorded || inspect(root, files).length ||
           packageBaseline(starterFiles()).baseline_revision !== installed.baseline_revision) {
         throw new Error("Scaffold changed after preview");
       }
@@ -468,12 +513,11 @@ export function initVault(root, options = {}, hooks = {}) {
       if (checkVault(root).length) throw new Error("Strict wiki validation failed; reconcile before recording the baseline");
     },
   }, hooks);
-  const gitConfig = current.status === 0 ? "configured" : "pending: set core.hooksPath=.githooks after inspecting local Git configuration";
-  if (options.dryRun) return { ...result, gitConfig, baseline: installed };
+  if (options.dryRun) return { ...result, gitConfig, previewId, baseline: installed };
   privateSafe(root);
   const findings = checkVault(root);
   if (findings.length) throw new Error(`Strict wiki validation reported ${findings.length} finding(s); reconcile before continuing`);
-  return { ...result, gitConfig, baseline: history.recorded ?? update.record };
+  return { ...result, gitConfig, previewId, baseline: history.recorded ?? update.record };
 }
 
 function runtimeOwnership(root) {
@@ -521,7 +565,7 @@ function lifecyclePreview(root, establish) {
       runtimeNames.includes(entry.path) ? "unverified runtime" : "unmanaged";
     if (entry.vaultState === "unverifiable") conflicts.push(`Unverifiable vault path: ${entry.path}`);
   }
-  if (baseline.invalid) conflicts.push("Invalid baseline evidence");
+  if (baseline.invalid) conflicts.push(baseline.conflict);
   if (establish && baseline.recorded) conflicts.push("A baseline is already recorded");
 
   const files = Object.fromEntries([...runtimeNames, ownershipPath].map((name) => [name, all[name]]));

@@ -705,14 +705,16 @@ test("initializer rechecks collisions and uses exclusive creation", async (t) =>
   assert.equal(await readFile(readme, "utf8"), "Edited at creation\n");
 });
 
-test("initializer leaves Git configuration pending", async (t) => {
+test("initializer leaves Git configuration pending and rejects drift", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");
-  const result = initVault(root, {}, {
+  const preview = initVault(root, { dryRun: true });
+  assert.match(preview.gitConfig, /pending/);
+  assert.throws(() => initVault(root, { previewId: preview.previewId }, {
     beforeLock: () => gitIn(root, "config", "--local", "core.hooksPath", "custom-hooks"),
-  });
-  assert.match(result.gitConfig, /pending/);
+  }), /changed after preview/);
+  assert.ok(!await exists(path.join(root, "README.md")));
   assert.equal(gitIn(root, "config", "--local", "core.hooksPath"), "custom-hooks");
 });
 

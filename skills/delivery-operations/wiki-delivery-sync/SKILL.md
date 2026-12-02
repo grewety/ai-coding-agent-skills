@@ -51,8 +51,8 @@ The package ships a portable vault CLI and starter templates. From a selected
 Git vault, set `WIKI_SKILL` to the installed package path and `VAULT_ROOT` to
 the selected vault, then preview
 `node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --dry-run`;
-inspect the output and use `--confirm` in place of `--dry-run` only with authority
-to write that vault. `project-add` also requires the project key, repository identity and
+inspect the output and use `--confirm --preview-id <id>` with the returned ID
+only with authority to write that vault. `project-add` also requires the project key, repository identity and
 canonical repository root; it inspects that repository without changing it. The default provider host is `github.com`; pass `--repository-host <host>` for another provider. For an existing hostless binding, explicitly re-register with the chosen host after verifying the remote; preview and confirm the private-note update.
 Use `--confirm` only after previewing the write. `init` records baseline
 provenance and leaves Git hook configuration pending when the local key is

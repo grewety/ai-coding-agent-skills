@@ -60,7 +60,11 @@ Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
 `;
 
 const subcommandHelp = {
-  init: `Usage: node scripts/wiki.mjs init --root <git-vault> [--dry-run] [--confirm]\nPreview initialization before writing. Existing conflicting files require reconciliation.`,
+  init: `Usage:
+  node scripts/wiki.mjs init --root <git-vault> --dry-run
+  node scripts/wiki.mjs init --root <git-vault> --confirm --preview-id <id>
+
+Preview initialization before writing. Existing conflicting files require reconciliation.`,
   "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
   upgrade: `Usage:
   node scripts/wiki.mjs upgrade --root <git-vault> --dry-run [--establish-baseline]
@@ -284,21 +288,27 @@ function main() {
 
   const root = path.resolve(values.root ?? vaultRoot());
   try {
-    const baselineOptions = ["preview-id", "establish-baseline", "confirm-establishment", "acknowledge-customizations"];
+    const baselineOptions = ["establish-baseline", "confirm-establishment", "acknowledge-customizations"];
     if (command !== "upgrade" && baselineOptions.some((name) => optionNames.includes(name))) {
       throw new Error("Baseline confirmation options require upgrade");
+    }
+    if (!["init", "upgrade"].includes(command) && optionNames.includes("preview-id")) {
+      throw new Error("--preview-id requires init or upgrade");
     }
     if (["init", "project-add", "upgrade"].includes(command)) {
       if (!values.root) throw new Error("An explicit --root is required");
       const options = { dryRun: values["dry-run"], confirm: values.confirm };
+      const previewId = values["preview-id"];
       const establish = values["establish-baseline"];
       if (command === "upgrade" && ((establish && values.confirm) ||
           (!establish && (values["confirm-establishment"] || values["acknowledge-customizations"])))) {
         throw new Error("Use separate confirmation for baseline establishment");
       }
-      if (command === "init" && !options.dryRun && !options.confirm) throw new Error("Preview init, then explicitly confirm the vault write");
-      const result = command === "init" ? initVault(root, options) : command === "upgrade" ? upgradeVault(root, {
-        ...options, establish, reportConflicts: true, previewId: values["preview-id"], confirmEstablishment: values["confirm-establishment"],
+      if (command === "init" && !options.dryRun && (!options.confirm || !previewId)) {
+        throw new Error("Preview init, then confirm the vault write with its --preview-id");
+      }
+      const result = command === "init" ? initVault(root, { ...options, previewId }) : command === "upgrade" ? upgradeVault(root, {
+        ...options, establish, reportConflicts: true, previewId, confirmEstablishment: values["confirm-establishment"],
         acknowledgeCustomizations: values["acknowledge-customizations"],
       }) :
         addProject(root, { ...options, project: values.project, repository: values.repository, repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"] });
@@ -724,7 +734,7 @@ export function doctor(root, options = {}) {
     checks.push({
       name: "hooks",
       status: "warn",
-      message: `core.hooksPath is ${hooksPath || "unset"} (run: git config core.hooksPath .githooks)`,
+      message: `core.hooksPath is ${hooksPath || "unset"}. Inspect and confirm a local config change in the selected vault.`,
     });
   }
   if (platform === "win32") {
