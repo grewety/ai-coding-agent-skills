@@ -30,7 +30,8 @@ export function canonicalBaseline(entries) {
     seen.add(name);
   }
   // UTF-8 byte order preserves Unicode code point order for well-formed strings.
-  const manifest = [...entries].sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+  const manifest = entries.map(({ path, sha256 }) => ({ path, sha256 }))
+    .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
   const baseline_revision = hash(manifest.map(({ path, sha256 }) => `${path}\0${sha256}\n`).join(""));
   return { manifest, baseline_revision };
 }
