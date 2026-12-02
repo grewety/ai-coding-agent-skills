@@ -182,6 +182,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const reviewFiles = [
     "references/review-candidate.md",
     "references/run-implementer.md",
+    "scripts/implementer-agy.mjs",
     "scripts/implementer-runtime.mjs",
     "scripts/implementer-sandbox.mjs",
     "scripts/worker-runtime-policy.mjs",
@@ -212,6 +213,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     assert.deepEqual(Buffer.from(reviewArchive[key]), canonical, key);
     assert.deepEqual(Buffer.from(orchestrationArchive[`skills/${key}`]), canonical, key);
   }
+  assert.ok(Object.keys(reviewArchive).filter((key) => !key.endsWith("/")).length <= 50);
   const deliveryVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-delivery").directory, "SKILL.md"), "utf8"))[1];
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;

@@ -127,6 +127,7 @@ test("well-known build publishes every skill and all advertised files", async ()
     ];
     const implementerFiles = [
       "references/run-implementer.md",
+      "scripts/implementer-agy.mjs",
       "scripts/implementer-bindings.mjs",
       "scripts/implementer-observations.mjs",
       "scripts/implementer-recovery.mjs",
@@ -147,6 +148,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       [...autonomous.files].sort(),
       "generated package must include exactly the declared files and worker support files",
     );
+    assert.ok(autonomous.files.length <= 50);
     assert.deepEqual(autonomous?.files, [
       ...reviewerFiles,
       ...implementerFiles,

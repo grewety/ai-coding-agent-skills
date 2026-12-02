@@ -4,14 +4,14 @@ See [external AI roles and backend setup](configurable-backends.md) for explicit
 
 For an adopting parent, use a schema 4 pair with independently pinned schema 2 role bindings and a separate Direct-CLI reviewer host. Use reviewer host schema 4 for token
 or unlimited budgeting and select `versionedReviewBudget: true` in setup.
-Use reviewer host schema 3 for frozen USD authority. Standalone Goal-First and exclusive execution keep the same qualified native Codex supervision. Use the original qualified runtime package to read earlier frozen assignments.
+Use reviewer host schema 3 for frozen USD authority. The default route retains qualified native Codex supervision. Standalone Goal-First and exclusive execution share the bounded supervisor. Use the original qualified runtime package to read earlier frozen assignments.
 
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.16.5 and next 0.9.0 packages from the
-   `openspec-development` 1.16.5 bundle and the separately selected
-   orchestration 0.31.2 package from `autonomous-orchestration` 1.21.3.
+   complete delivery 1.16.8 and next 0.9.0 packages from the
+   `openspec-development` 1.16.8 bundle and the separately selected
+   orchestration 0.31.5 package from `autonomous-orchestration` 1.21.6.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.
    Check the exact CLI and supporting file bytes outside the workspace before
@@ -21,8 +21,8 @@ Use reviewer host schema 3 for frozen USD authority. Standalone Goal-First and e
    [Hermes and Codex profile controls](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#profile-preparation).
 2. Use Node 22+, Git, Python 3, procfs and pidfds on Linux. Use one private
    host registry under the OS account's passwd home, shared by all known
-   clones and worktrees. The implementer keeps a dedicated persistent Codex
-   home and isolated HOME and XDG config. The operator pins package files,
+   clones and worktrees. Give the implementer dedicated private state
+   and isolated HOME and XDG config. The operator pins package files,
    executable, qualification, authority and evidence outside the mutable
    checkout. The separately bound Direct-CLI reviewer uses the installed client and its
    normal authentication.
@@ -53,13 +53,37 @@ reviewer's separate disposable-packet route. Run Codex directly under its native
 sandbox. Hand authentication or approval waits to the operator in the
 verified original native session.
 
+## Antigravity implementer
+
+Set `implementer: "agy"` on the single assignment and use an independently
+qualified `agy-bubblewrap-workspace-write` pair. An omitted selector uses
+Codex. This route needs a linked Linux worktree, unprivileged user namespaces,
+and a pinned Bubblewrap executable with user namespace, PID isolation and
+capability controls. Configure a dedicated native authentication home and XDG
+directory outside the mutable checkout. Keep ambient agent settings out of
+the dedicated profile and checkout. The controller does not read or copy
+credential contents. [Role and qualification fields](../skills/autonomous-ai-agents/autonomous-implementation-review/references/run-implementer.md#antigravity-implementer).
+
+Bubblewrap exposes the exact worktree at its original path and mounts the
+directories needed for edits. Native file permissions name the exact
+authorized paths. The Git marker and OpenSpec planning state are protected
+by mounts. Commands, URL and MCP tools are denied. The client itself uses
+its native provider connection. Run `--version`, `--help` and filesystem
+controls before sending product input. The original supervisor captures a
+fresh conversation and checks settlement before the runtime admits the
+exact-path output inventory. Execution is one turn. Re-certify any changed
+executable, host, profile or containment setting through an independently
+authorized live pilot. [Antigravity permissions](https://antigravity.google/docs/permissions/), [headless protocol](https://antigravity.google/docs/cli/headless/).
+
 ## Sandbox checks
 
 Run the route's native smoke checks before product edits. Require a benign
 read and denied write in read-only mode, a disposable workspace
 write/read/delete in workspace-write mode, denials for protected handoff, Git
 and task paths, and a synthetic credential control. Compare checkout status
-before and after and prove cleanup. Live qualification separately needs
+before and after and prove cleanup. Antigravity's workspace-write probe uses
+the actual launch mounts and a disposable control in each writable root.
+Live qualification separately needs
 positive and negative synthetic service connectivity and publisher denials.
 
 For a separate Docker evaluation, use container-native absolute mount and checkout paths
@@ -93,7 +117,7 @@ Use the pinned CLI with protected assignment and hash inputs.
 | Action | Effect |
 | --- | --- |
 | `--runtime-identity`, `--inspect` | Read the runtime inventory or positively identified original attempt. |
-| `--run` | Check authority and checkout admission, publish the claim and launch record together, then reserve the role slot and run the authorized foreground attempt. |
+| `--run` | Check authority and checkout admission, reserve the role slot, publish the claim and launch record together, and run the authorized foreground attempt. |
 | `--recover` | Read the same process or finish sealing its original settlement. The prompt is sent once. |
 | `--cancel` | Request the verified original supervisor to stop its process tree. |
 | `--release-slot`, `--release-claim` | Retire the exact owned record after verified settlement, fallout and applicable release authority. |

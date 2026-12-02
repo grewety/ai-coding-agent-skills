@@ -33,7 +33,7 @@ node run-implementer.mjs --release-claim INPUT INPUT_SHA256 RELEASE RELEASE_SHA2
   grant. It uses the same host claim, physical slot, native preflight, bounded
   supervisor and sealed handover as `--run`.
 - `--run` checks bounded local delegation authority and checkout admission,
-  then publishes the initial claim with its launch record, reserves the slot
+  reserves the slot, publishes the initial claim with its launch record,
   and runs native preflight before foreground launch. The selected
   provider route uses a separate single-run inference record. A batch
   admits up to four independent assignments, subject to every grant’s
@@ -67,6 +67,10 @@ minutes and the required captures `native.txt`, `lifecycle.jsonl`,
 `stdout.jsonl`, `stderr.log` and `launch.json`. The native write roots are the
 containing directories of the allowed files. Delivery enforces the exact file
 allowlist when admitting settled outputs.
+
+Each assignment may include `implementer`. It defaults to `"codex"` and
+must match the selected host pair. Use `"agy"` with exactly one assignment
+and its qualified schema 4 pair.
 
 Approval and execution grant both carry `schemaVersion: 1`, `kind`,
 `workspace`, `change`, normalized `repository`, exact `plan`, `planDigest`,
@@ -129,8 +133,8 @@ role, supervisor and release record details.
 # Exclusive worker runtime bindings and recovery
 
 [run-implementer.md](run-implementer.md) describes the local implementation
-assignment and authority. A verified adopting parent binds the qualified native
-Codex Implementer and independently selected Direct-CLI Reviewer. Older
+assignment and authority. A verified adopting parent binds the qualified
+Codex or Antigravity Implementer and independently selected Direct-CLI Reviewer. Older
 frozen assignments use the pinned original runtime and retained evidence.
 
 ## Pair and sandbox
@@ -146,7 +150,7 @@ client, model, provider, version, route, configuration and pinned file inventory
   `codexHome`. Its configuration enables dedicated auth, suppressed ambient
   discovery and named workspace-write.
 - The Reviewer uses route `direct-cli`, the effective selected client and
-  exact schema 3 configuration, minimum two inventory pins and a fresh
+  exact independently pinned configuration, minimum two inventory pins and a fresh
   `session` UUID. Keep reviewer and implementer evidence and grants independent.
   [Review launch and replay](review-candidate.md).
 
@@ -176,6 +180,38 @@ Other hosts, clients, versions and routes require independent qualification.
 Hermes `advanced-delegation` is unqualified for this runtime and ineligible
 for contained review.
 
+## Antigravity implementer
+
+Use the `agy-bubblewrap-workspace-write` route with `home` and `xdg` as
+distinct owner-private directories and `slot` equal to `home`. The
+independently pinned role configuration has `schemaVersion: 1`,
+`role: "implementer"`, `auth: "dedicated-native-home"`,
+`disableHostDiscovery: true`, `permissionMode: "strict-file-tools"`, and
+a `bubblewrap` executable locator. The `roles.json` binding names
+`client: "agy"`, `provider: "google"`, the model and effort, the pinned
+native executable and an exact checked version. The route uses stdin.
+
+The existing `explicit-route-qualification` record pins separate offline
+and live controls. For Antigravity the subject also carries
+`hostIdentitySha256`. Compute it from canonical JSON plus LF of
+`{ machineId, profileIds }`, where `machineId` is the Linux machine ID
+and `profileIds` is the ordered HOME and XDG device/inode inventory. Both
+reports must prove the shared controls plus `exactWorkspace`,
+`exactPathAllowlist`, `newNativeSession`, `fileToolsOnly`, and
+`serviceConnectivity`. Keep the bounded live grant and the positive and
+negative control evidence with the independent supervisor. A synthetic
+run exercises the route using fixture identities and pins.
+
+The linked worktree must have canonical paths that can be represented in
+native file permission rules. A parent directory must already exist for
+each allowed new file. The runtime protects the top-level OpenSpec
+directory and active changes. Worktree Git state stays outside the mount
+set. The worker starts one fresh conversation without resume, inherited
+profile variables or shell tools. The settled stream must match the
+requested worktree, model, strict policy and native conversation ID.
+Automatic progress continuation after a supervisor timeout remains a
+Codex route.
+
 ## Ownership and replay
 
 The fixed registry is `~/.exclusive-worker-runtime-v1` under the OS account’s
@@ -183,8 +219,12 @@ passwd home. Every worktree and clone on the qualified host must see
 the same private registry. SSH and HTTPS origin spellings normalize to
 one repository key, with the full change name as the other claim component.
 Physical slots separately fence canonical profile paths and device/inode
-identities. Initial admission publishes the claim and its launch record
-together. A failed check before publication leaves the claim available.
+identities. The shared admission lock serializes checkout identity checks.
+Claims record the checkout device and inode to fence aliases. An active
+older claim without that identity blocks new admission until reconciled
+through its original pinned runtime. Initial admission reserves the slot
+before publishing the claim and its launch record together. A busy slot
+leaves the claim available for retry.
 A published claim remains occupied until a verified explicit release.
 An incomplete published record or unknown owner blocks reuse. Preserve the registry
 and handover bytes for read-only diagnosis and any separately authorized

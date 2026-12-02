@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { applySetup, previewSetup, readWorksetOpener } from "../skills/software-development/openspec-delivery/scripts/agent-setup.mjs";
-import { hashBytes, inspectPinnedFile } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
+import { hashBytes, inspectPinnedFile, jsonBytes } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 import { readRoleBindings } from "../skills/software-development/openspec-delivery/scripts/agent-role-config.mjs";
 import { detectAgents, observeVersion } from "../skills/software-development/openspec-delivery/scripts/agent-discovery.mjs";
 import { detectAgents as detectOrchestrationAgents, observeVersion as observeOrchestrationVersion } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { nativeRoleBinding } from "../skills/software-development/openspec-delivery/scripts/agent-role-adapters.mjs";
 import { pilotDisposition, qualificationInventory } from "../skills/software-development/openspec-delivery/scripts/adapter-qualification.mjs";
-import { checkRoleIndependence, verifyEffectiveRole } from "../skills/software-development/openspec-delivery/scripts/role-config.mjs";
+import { checkRoleIndependence, roleConfig, verifyEffectiveRole } from "../skills/software-development/openspec-delivery/scripts/role-config.mjs";
 import { auditVersion, reportedVersion } from "../skills/software-development/openspec-delivery/scripts/runtime-version.mjs";
 
 function fixture(t) {
@@ -62,6 +62,54 @@ test("discovery redacts raw output and keeps present pilots unsupported", (t) =>
   assert.equal(pilot.runtimeVersion.observedVersion, "0.172.0");
   assert.match(pilot.reason, /bounded live proof/);
   assert.throws(() => inspectPinnedFile({ ...executable, sha256: "0".repeat(64) }, { executable: true }), /SHA-256/);
+});
+
+test("agy implementer setup pins exact settings and requires separately held, host-bound live controls", (t) => {
+  const f = fixture(t);
+  const write = (name, bytes, mode = 0o400) => {
+    const file = path.join(f.root, name);
+    writeFileSync(file, bytes, { mode });
+    return { path: file, sha256: hashBytes(bytes) };
+  };
+  const pin = (name, value) => write(name, jsonBytes(value));
+  const executable = write("agy", "#!/bin/sh\nprintf '1.5.21\\n'\n", 0o700);
+  const implementer = { client: "agy", provider: "google", model: "fixture-gemini", reasoningEffort: "medium", transport: "stdin",
+    executable, versionPolicy: "exact", exactVersion: "1.5.21", versionCheck: true };
+  const options = { workspace: f.workspace };
+  const input = { ...f.input, roles: { ...f.input.roles, implementer } };
+  const preview = previewSetup(input, options);
+  applySetup(input, preview.confirmationSha256, options);
+  const { path: file, sha256 } = preview.outputs[1];
+  assert.deepEqual(readRoleBindings({ path: file, sha256 }).roles.implementer, roleConfig(implementer));
+  assert.deepEqual(nativeRoleBinding(implementer, "implementer").args, ["--model", implementer.model, "--effort", "medium"]);
+  for (const change of [{ provider: "openai" }, { reasoningEffort: "none" }, { versionCheck: false }, { transport: "interactive" }]) {
+    assert.throws(() => nativeRoleBinding({ ...implementer, ...change }, "implementer"), /agy implementer|Selected transport/);
+  }
+  assert.equal(pilotDisposition("implementer", implementer).status, "unsupported");
+  assert.equal(pilotDisposition("implementer", { ...implementer, exactVersion: "1.0.0" }).status, "unsupported");
+  const context = { runtimeSha256: "1".repeat(64), configurationSha256: "2".repeat(64),
+    constraintsSha256: "3".repeat(64), hostIdentitySha256: "4".repeat(64) };
+  const subject = { ...context, roleBindingSha256: hashBytes(jsonBytes(roleConfig(implementer))) };
+  const { client, provider, model, reasoningEffort, transport } = implementer;
+  const effective = { client, provider, model, reasoningEffort, transport, version: implementer.exactVersion, executableSha256: executable.sha256 };
+  const shared = { schemaVersion: 1, subject, effective, supervisor: "fixture-independent-supervisor" };
+  const controls = Object.fromEntries(["effectiveSettings", "workspaceWrite", "isolatedHomeAndXdg", "ambientDiscoverySuppressed",
+    "exclusiveClaim", "protectedPathsDenied", "publicationDenied", "nonInteractive", "originalProcessTreeSettled", "sealedFileHandover",
+    "inventoryUnchanged", "exactWorkspace", "exactPathAllowlist", "newNativeSession", "fileToolsOnly", "serviceConnectivity"].map((item) => [item, true]));
+  const offline = pin("offline.json", { ...shared, kind: "offline", controls });
+  const liveEvidence = { ...shared, kind: "live", controls, runGrantReference: "fixture-grant", attempt: "fixture-attempt",
+    positiveControl: true, negativeControl: true };
+  const qualify = (name, evidence, extra = {}) => {
+    const live = pin(name + "-live.json", evidence);
+    const qualification = pin(name + "-qualification.json", { ...shared, kind: "explicit-route-qualification", role: "implementer",
+      route: "agy-bubblewrap-workspace-write", offline, live });
+    return pilotDisposition("implementer", implementer, { qualification, context, ...extra });
+  };
+  assert.equal(qualify("mock-live", liveEvidence).status, "qualified");
+  assert.match(qualify("synthetic", { ...liveEvidence, kind: "synthetic" }).reason, /stage/);
+  assert.match(qualify("bad-control", { ...liveEvidence, controls: { ...controls, newNativeSession: false } }).reason, /newNativeSession/);
+  assert.match(qualify("bad-supervisor", liveEvidence, { independentOf: [shared.supervisor] }).reason, /not independent/);
+  assert.match(qualify("different-host", liveEvidence, { context: { ...context, hostIdentitySha256: "5".repeat(64) } }).reason, /hostIdentitySha256/);
 });
 
 test("discovery reports untrusted executables without probing and filters the probe PATH", (t) => {

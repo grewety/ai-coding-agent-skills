@@ -131,7 +131,7 @@ export async function openRegistry(registry) {
   return registry;
 }
 
-export async function acquireClaim(registry, assignment, prepare = async () => {}) {
+export async function acquireClaim(registry, assignment, prepare = async () => {}, reserve) {
   const directory = claimPath(registry, assignment.repository, assignment.change);
   try {
     await lstat(directory);
@@ -144,8 +144,14 @@ export async function acquireClaim(registry, assignment, prepare = async () => {
   try {
     await writeState(staging, "owner.json", owner);
     const prepared = await prepare(staging, owner);
-    try { await rename(staging, directory); }
-    catch (error) {
+    const publish = () => rename(staging, directory);
+    try {
+      if (reserve) {
+        if (!await reserve(prepared, publish)) {
+          return { directory, occupied: false, prepared: { phase: "occupied", resource: "physical-role-slot" } };
+        }
+      } else await publish();
+    } catch (error) {
       if (["EEXIST", "ENOTEMPTY"].includes(error.code)) return { directory, occupied: true };
       throw error;
     }
@@ -154,7 +160,7 @@ export async function acquireClaim(registry, assignment, prepare = async () => {
   } finally { await rm(staging, { recursive: true, force: true }); }
 }
 
-export async function reserveSlot(registry, slot, binding) {
+export async function reserveSlot(registry, slot, binding, publish = async () => {}) {
   const directory = slotPath(registry, slot);
   return serializedOperation(registry, async () => {
     const active = (await readdir(registry)).filter((name) => /^slot-[a-f0-9]{64}$/.test(name));
@@ -169,7 +175,15 @@ export async function reserveSlot(registry, slot, binding) {
       if (error.code === "EEXIST") return null;
       throw error;
     }
-    await writeState(directory, "reservation.json", binding);
+    try {
+      await writeState(directory, "reservation.json", binding);
+      // The callback performs only the atomic claim or attempt rename.
+      await publish();
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      await syncDirectory(registry);
+      throw error;
+    }
     return directory;
   });
 }

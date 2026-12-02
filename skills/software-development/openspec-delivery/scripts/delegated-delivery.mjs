@@ -57,6 +57,7 @@ function verifyRuntimeInventory(selected, scripts) {
   const additions = [lowTouchRuntimeSources, configurableRuntimeSources, tieredRuntimeSources]
     .flatMap((group) => group.some((name) => existsSync(path.join(scripts, name))) ? group : []);
   const files = [...runtimeSources, ...additions];
+  if (existsSync(path.join(scripts, "implementer-agy.mjs"))) files.push("implementer-agy.mjs");
   if (direct) need(obsolete.every((name) => !existsSync(path.join(scripts, name))),
     "Mixed legacy and Direct-CLI runtime inventory");
   const names = direct ? [...files.filter((name) => !obsolete.includes(name)), ...directRuntimeSources] : files;
@@ -138,8 +139,8 @@ export async function readDelegation(input, { context, policy, identity, impleme
     reviewCommand: reviewer.reviewCommand, reviewVerifierSha256: inventory["review-candidate.mjs"] };
 
   if (owner) {
-    const expected = runtime.retainedIdentity(assignment, repository);
-    need(Object.entries(expected).every(([key, value]) => owner[key] === value) &&
+    const expected = runtime.retainedIdentity(assignment, repository, grant.checkoutIdentity);
+    need(Object.entries(expected).every(([key, value]) => same(owner[key], value)) &&
       !await state.readState(directory, "claim-release.json", true), "Exclusive claim belongs to another or closed assignment");
     const attempts = (await readdir(directory)).filter((name) => name.startsWith("attempt-"));
     need(attempts.length <= 128, "Retained runtime history exceeds the finite bound");
@@ -218,7 +219,10 @@ export async function readDelegation(input, { context, policy, identity, impleme
   const { result } = await handover.readHandoff({ expected, runtime: binding });
   const resultSha256 = sha256(await handover.readClosed(path.join(expected.directory, "result.json"), undefined, true));
   const captured = observations.captureObservation(view.state, grant.limits);
-  const native = observations.auditCodexCapture(view.state, captured, grant.limits);
+  const agy = roles.pair.implementer.client === "agy";
+  const native = agy ? observations.auditAgyCapture(view.state, captured, {
+    workspace: launch.workspace, model: roles.pair.implementer.model,
+  }) : observations.auditCodexCapture(view.state, captured, grant.limits);
   const captureHashes = new Map(result.evidence.map(({ path: file, sha256: hash }) => [path.basename(file), hash]));
   const nativeBytes = native.report === null ? Buffer.alloc(0) : Buffer.from(native.report + "\n");
   need(publication.resultSha256 === resultSha256 && publication.settlementSha256 === settlementSha256 &&
@@ -235,11 +239,8 @@ export async function readDelegation(input, { context, policy, identity, impleme
     timeoutProgress: launch.attemptPolicy && native.reason === "timeout" ?
       await state.readState(attemptDirectory, "timeout-progress.json", true) : null,
     progressSha256: publication.nativeSha256, launch, process: view.state.worker.process, release,
-    checkWorkingOutputs: () => readWorkingOutputs(observations, state, request, grant, attemptDirectory) };
-}
-
-async function readWorkingOutputs(observations, state, request, grant, attemptDirectory) {
-  return observations.verifyPostWorker(request, grant, await state.readState(attemptDirectory, "git-state.json"));
+    checkWorkingOutputs: async () => observations.verifyPostWorker(request, grant,
+      await state.readState(attemptDirectory, "git-state.json"), { verifyPhysicalRoot: agy }) };
 }
 
 export async function verifyWorkerScope(delegation, snapshot, implementation, reviewedParent) {

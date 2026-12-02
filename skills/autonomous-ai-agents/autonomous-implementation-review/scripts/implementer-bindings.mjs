@@ -1,5 +1,5 @@
 import { inspectPinnedFile, parseStrictJson } from "./agent-configuration.mjs";
-import { lstat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { absolute, digest, equal, fields, git, hash, jsonBytes, need, relative, separate, tree, utf8, uuid } from "./review-inputs.mjs";
 import { observeDirectRuntime } from "./review-runtime.mjs";
@@ -12,18 +12,19 @@ import { directReviewHost, reviewerProvider } from "./review-direct-adapters.mjs
 import { directReviewAdopted } from "./low-touch-policy.mjs";
 import { checkRoleIndependence } from "./role-config.mjs";
 import { maximumAttemptMs } from "./worker-runtime-policy.mjs";
+import { agyRoute, bindAgyContainment } from "./implementer-agy.mjs";
 
 const implementerRoute = "codex-native-named-workspace-write";
 const reviewerRoute = "claude-bubblewrap-read-only";
 const claudeVersion = "2.1.330";
 const codexVersion = "0.171.0";
-const slotPaths = (role) => role.client === "codex" ? [role.codexHome, role.home, role.xdg] : [role.configuration.path];
+export const implementerProfiles = (role) => role.client === "agy" ? [role.home, role.xdg] : [role.codexHome, role.home, role.xdg];
 const locator = (entry) => absolute(entry?.path) && digest(entry.sha256);
 const isDistinct = (values) => new Set(values).size === values.length;
 
 function validateRole(role, isImplementer, explicit) {
   fields(role, ["client", "model", "provider", "version", "route", "configuration", "qualification", "inventory", "slot",
-    ...(isImplementer ? ["executable", "home", "xdg", "codexHome"] : ["session"])], "role configuration");
+    ...(isImplementer ? ["executable", "home", "xdg", ...(role?.client === "agy" ? [] : ["codexHome"])] : ["session"])], "role configuration");
   need(typeof role.model === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/.test(role.model) && locator(role.configuration) &&
     locator(role.qualification) && absolute(role.slot), "Incomplete role configuration");
   need(Array.isArray(role.inventory) && role.inventory.length >= 2 && role.inventory.length <= 96 &&
@@ -32,7 +33,7 @@ function validateRole(role, isImplementer, explicit) {
       !/^(?:\.env|auth\.|credentials?\.|secrets?\.)/i.test(path.basename(name))), "Invalid or unsafe role package inventory");
   if (isImplementer) need((explicit || role.client === "codex" && role.provider === "openai" &&
     role.version === codexVersion && role.route === implementerRoute) && locator(role.executable) &&
-    [role.home, role.xdg, role.codexHome].every(absolute), "Unqualified candidate implementer route");
+    implementerProfiles(role).every(absolute), "Unqualified candidate implementer route");
   else need((explicit || role.client === "claude-code" && role.provider === "anthropic" && role.version === claudeVersion &&
     role.route === reviewerRoute) && uuid(role.session), "Unqualified candidate reviewer route");
 }
@@ -130,16 +131,17 @@ async function bindDirectPair({ entry, grant, host, runtimeSha256, roots, prospe
     host.goalFirstTimeoutMs > 0 && host.goalFirstTimeoutMs <= maximumAttemptMs, "Invalid finite Goal-First host deadline override");
   fields(pair, ["implementer", "reviewer"], "Direct-CLI role pair");
   const { implementer, reviewer } = pair;
-  need(implementer.client === "codex" && implementer.route === implementerRoute,
-    "Only qualified native Codex workspace-write can dispatch");
+  const selectedClient = entry.implementer ?? "codex";
+  need(implementer?.client === selectedClient && implementer.route === (selectedClient === "agy" ? agyRoute : implementerRoute),
+    "Implementer selector and pinned workspace-write route differ");
   validateRole(implementer, true, true);
   fields(reviewer, ["client", "model", "provider", "version", "route", "configuration", "inventory", "session"], "Direct-CLI role binding");
   need(directReviewClients.includes(reviewer.client) && reviewer.route === "direct-cli" && uuid(reviewer.session) &&
     locator(reviewer.configuration) && Array.isArray(reviewer.inventory) && reviewer.inventory.length >= 2 &&
     reviewer.inventory.length <= 96 && reviewer.inventory.every(locator) &&
     isDistinct(reviewer.inventory.map(({ path: name }) => name)), "Invalid independently bound Direct-CLI reviewer");
-  const profiles = slotPaths(implementer);
-  need(implementer.slot === implementer.codexHome && profiles.every((root, i) =>
+  const profiles = implementerProfiles(implementer);
+  need(implementer.slot === profiles[0] && profiles.every((root, i) =>
     profiles.slice(i + 1).every((other) => separate(root, other))), "Implementer homes or slot are aliased");
   const excluded = [...roots, ...profiles, entry.approval.path, entry.grant.path, entry.host.path];
   const pins = [roleBindings, implementer.configuration, implementer.executable, implementer.qualification,
@@ -150,7 +152,11 @@ async function bindDirectPair({ entry, grant, host, runtimeSha256, roots, prospe
   const profileIds = await Promise.all(profiles.map(privateDirectory));
   need(isDistinct(profileIds.map((id) => JSON.stringify(id))), "Physical role directories are aliased");
   const state = await trustedJson(implementer.configuration);
-  need(equal(state, { schemaVersion: 1, role: "implementer", auth: "dedicated-file", disableHostDiscovery: true,
+  const containment = selectedClient === "agy" ? await bindAgyContainment(state, excluded) : null;
+  const machineId = containment ? (await readFile("/etc/machine-id", "ascii")).trim() : null;
+  if (containment) need(/^[a-f0-9]{32}$/.test(machineId), "agy host machine identity is unavailable");
+  const hostIdentitySha256 = containment ? hash(jsonBytes({ machineId, profileIds })) : null;
+  if (!containment) need(equal(state, { schemaVersion: 1, role: "implementer", auth: "dedicated-file", disableHostDiscovery: true,
     permissionMode: "named-workspace-write" }), "Unsupported Codex auth, discovery or permission mode");
   const selected = readRoleBindings(roleBindings, excluded);
   need(selected.schemaVersion === 2 && equal(selected.reviewerHost, reviewer.configuration), "Reviewer configuration differs from role pin");
@@ -158,7 +164,7 @@ async function bindDirectPair({ entry, grant, host, runtimeSha256, roots, prospe
   const manifest = requireQualifiedPilot("implementer", selected.roles.implementer, {
     qualification: implementer.qualification, excluded, independentOf,
     context: { runtimeSha256, configurationSha256: implementer.configuration.sha256,
-      constraintsSha256: roleQualificationBinding(implementer) },
+      constraintsSha256: roleQualificationBinding(implementer), ...(containment ? { hostIdentitySha256 } : {}) },
   });
   need(["client", "model", "provider"].every((name) => implementer[name] === manifest.binding[name]) &&
     equal(manifest.binding.executable, implementer.executable) && implementer.version === manifest.runtimeVersion.observedVersion,
@@ -171,7 +177,8 @@ async function bindDirectPair({ entry, grant, host, runtimeSha256, roots, prospe
   await Promise.all([...implementer.inventory, ...reviewer.inventory].map((pin) => pinnedFile(pin)));
   const roleAudit = { implementer: { provider: manifest.binding.provider, args: manifest.args,
     reasoningEffort: manifest.binding.reasoningEffort, runtimeVersion: manifest.runtimeVersion,
-    qualificationSha256: manifest.qualificationSha256, roleBindingsSha256: roleBindings.sha256 }, reviewer: runtime };
+    qualificationSha256: manifest.qualificationSha256, roleBindingsSha256: roleBindings.sha256,
+    ...(containment ? { containment, hostIdentitySha256 } : {}) }, reviewer: runtime };
   const roleOptions = { source, restrictions: host.restrictions, roleAudit };
   const launchNonce = "preflight-" + request.identity.attempt;
   effectiveRole(implementer, "implementer", request, launchNonce, roleOptions);
@@ -188,6 +195,7 @@ export async function bindPair(entry, grant, runtimeSha256, registry, prospectiv
   const direct = adoptedReviewer(grant);
   need((host.schemaVersion === 4) === direct, "Paired host transport differs from the integrated policy");
   if (direct) return bindDirectPair({ entry, grant, host, runtimeSha256, roots, prospective });
+  need((entry.implementer ?? "codex") === "codex", "agy requires a separately qualified Direct-CLI paired host");
   fields(host, ["schemaVersion", "runtimeSha256", "pair", "override", "restrictions"],
     "retained native host binding", ["goalFirstTimeoutMs"]);
   need(host.schemaVersion === 1 && host.runtimeSha256 === runtimeSha256, "Use the original pinned package for this legacy worker binding");
@@ -209,7 +217,7 @@ export async function bindPair(entry, grant, runtimeSha256, registry, prospectiv
     pair = host.override.pair;
   } else need(grant.overrideSha256 === null, "Approved override missing");
   const { implementer, reviewer } = pair;
-  const profiles = [...slotPaths(implementer), reviewer.slot];
+  const profiles = [...implementerProfiles(implementer), reviewer.slot];
   need(profiles.every((name, i) => profiles.slice(i + 1).every((other) => separate(name, other))) &&
     implementer.slot === implementer.codexHome, "Role homes, configuration or physical slots are aliased");
   const roleInputs = [...profiles, reviewer.configuration.path, implementer.configuration.path, implementer.executable.path,

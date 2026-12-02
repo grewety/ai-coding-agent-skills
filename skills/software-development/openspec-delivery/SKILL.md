@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.16.5
+version: 1.16.8
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -267,7 +267,8 @@ otherwise.
    competing activation, an existing PR, an uncertain API outcome or a prior merge.
    Preserve work; do not start another executor or replay merged implementation.
 4. Automatically prepare/reuse a separate clone/worktree through
-   [references/workspace.md](references/workspace.md); do not require manual setup.
+   [references/workspace.md](references/workspace.md). When the assignment
+   selects `agy`, prepare/reuse a linked Git worktree. Bootstrap is automatic.
    `prepare` stops after bootstrap. Isolate mutable test resources per change.
    Independent changes may run concurrently; dependent execution waits for accepted
    integrated prerequisite evidence. One implementation writer per change initially.

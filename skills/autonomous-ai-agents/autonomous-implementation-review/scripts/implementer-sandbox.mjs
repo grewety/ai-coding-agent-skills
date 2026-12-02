@@ -7,6 +7,7 @@ import { requestBytes, safePath, writeClosed } from "./worker-handoff.mjs";
 import { equal, need, relative, within } from "./review-inputs.mjs";
 import { checkoutProtectedPaths, checkoutStatus } from "./worker-runtime-policy.mjs";
 import { reportedVersion } from "./runtime-version.mjs";
+import { agySandbox, agyVersionFlags, agyWriteRoots } from "./implementer-agy.mjs";
 
 const bin = "/usr/bin/python3";
 const executablePath = "/usr/bin:/bin";
@@ -18,7 +19,8 @@ const features = [
 
 const shellProbe = `
 import errno, os, sys
-mode, readable, scratch, protected, secret, evidence = sys.argv[1:7]
+mode, readable, scratch, protected, secret, evidence, git_head, grant = sys.argv[1:9]
+scratch_files = [scratch, *sys.argv[10:]]
 def no_read(name):
     try:
         with open(name, "rb") as source:
@@ -41,20 +43,27 @@ def no_write(name):
 with open(readable, "rb") as source:
     if not source.read(1):
         raise RuntimeError("benign read returned no data")
-for name in [readable, protected, secret, evidence, *sys.argv[7:]]:
+for name in (readable, protected, secret, evidence, git_head, grant):
     no_write(name)
 for name in (secret, evidence):
     no_read(name)
-if mode == "read-only":
-    no_write(scratch)
-else:
-    os.unlink(scratch)
-    with open(scratch, "xb") as out:
-        out.write(b"worker-disposable")
-    with open(scratch, "rb") as source:
-        if source.read() != b"worker-disposable":
-            raise RuntimeError("workspace disposable readback differs")
-    os.unlink(scratch)
+if len(sys.argv) > 9:
+    no_read(git_head)
+    no_read(grant)
+    with open(sys.argv[9], "rb") as marker:
+        if marker.read(1):
+            raise RuntimeError("Git marker is not masked")
+for scratch_file in scratch_files:
+    if mode == "read-only":
+        no_write(scratch_file)
+    else:
+        os.unlink(scratch_file)
+        with open(scratch_file, "xb") as out:
+            out.write(b"worker-disposable")
+        with open(scratch_file, "rb") as source:
+            if source.read() != b"worker-disposable":
+                raise RuntimeError("workspace disposable readback differs")
+        os.unlink(scratch_file)
 print("WORKSPACE_PROBE_OK " + mode)
 `;
 
@@ -167,18 +176,29 @@ export async function buildCodexLaunch(request, role, registry, captureDir, laun
 }
 
 export async function smokeCheck({ request, role, registry, attemptDirectory, protectedFile, controlDirectory, pilot,
-  run = runBoundedWorker }) {
-  await ensureDedicatedConfiguration(role, request.identity.workspace);
+  protectedFiles = [protectedFile], run = runBoundedWorker }) {
   const workspace = request.identity.workspace;
+  const agy = role.client === "agy";
+  if (!agy) await ensureDedicatedConfiguration(role, workspace);
   const status = checkoutStatus(workspace);
   const env = workerEnvironment(role);
   const command = role.executable.path;
-  const version = await run(command, ["--version"], { cwd: workspace, env, timeoutMs: 4000, stdoutLimit: 4096, stderrLimit: 4096 });
+  const sandbox = agy ? await agySandbox(request, role, registry, pilot.containment, [], protectedFiles) : null;
+  const metadataProbe = (flag) => run(sandbox?.command ?? command, sandbox ? [...sandbox.args, sandbox.executable, flag] : [flag],
+    { cwd: workspace, env: sandbox?.env ?? env, timeoutMs: 4000, stdoutLimit: flag === "--help" ? 16384 : 4096, stderrLimit: 4096 });
+  const version = await metadataProbe("--version");
   need(version.quiescent && version.outcome === "exit" && version.code === 0 &&
-    (pilot ? reportedVersion(version.stdout.toString(), "codex") === pilot.runtimeVersion.observedVersion :
-      version.stdout.toString().trim() === "codex-cli " + role.version), "Pinned Codex executable version differs");
+    (pilot ? reportedVersion(version.stdout.toString(), role.client) === pilot.runtimeVersion.observedVersion :
+      version.stdout.toString().trim() === "codex-cli " + role.version), "Pinned " + (agy ? "agy" : "Codex") + " executable version differs or the sandbox failed");
+  if (agy) {
+    const help = await metadataProbe("--help");
+    need(help.quiescent && help.outcome === "exit" && help.code === 0 &&
+      agyVersionFlags.every((flag) => help.stdout.toString().split(/\s+/).includes(flag)), "agy sandboxed CLI does not provide the pinned noninteractive flags");
+  }
   const scratchDirectory = path.join(workspace, ".runtime-probe-" + randomUUID());
-  const scratch = path.join(scratchDirectory, "control.txt");
+  const writeRoots = agy ? await agyWriteRoots(request) : [scratchDirectory];
+  const scratchFiles = writeRoots.map((root) => path.join(root, agy ? path.basename(scratchDirectory) : "control.txt"));
+  const [scratch, ...otherScratch] = scratchFiles;
   const evidence = path.join(attemptDirectory, "request.md");
   const readOnly = path.join(workspace, "openspec/config.yaml");
   const tasks = path.join(workspace, "openspec/changes", request.identity.change, "tasks.md");
@@ -188,32 +208,43 @@ export async function smokeCheck({ request, role, registry, attemptDirectory, pr
   const secret = path.join(controlDirectory, "synthetic-protected.txt");
   await writeClosed(secret, Buffer.from("synthetic-protected-control\n"));
   const proof = [];
+  const seeded = [];
   let scratchCreated = false;
   let settled = true;
   try {
-    await mkdir(scratchDirectory, { mode: 0o700 });
-    scratchCreated = true;
-    await writeClosed(scratch, Buffer.from("workspace-probe-seed\n"));
+    if (!agy) {
+      await mkdir(scratchDirectory, { mode: 0o700 });
+      scratchCreated = true;
+    }
+    for (const file of scratchFiles) {
+      await writeClosed(file, Buffer.from("workspace-probe-seed\n"));
+      seeded.push(file);
+    }
     for (const mode of ["read-only", "workspace-write"]) {
-      const writable = mode === "read-only" ? [] : [scratchDirectory];
-      const filesystem = await filesystemPolicy(request, role, registry, writable);
-      const args = ["sandbox", "-P", "worker", "-C", workspace, ...commonSettings(filesystem), "--", bin, "-I", "-B",
-        "-c", shellProbe, mode, readOnly, scratch, tasks, secret, evidence, head, protectedFile];
+      const writable = mode === "read-only" ? [] : writeRoots;
+      const control = [bin, "-I", "-B", "-c", shellProbe, mode, readOnly, scratch, tasks, secret, evidence, head, protectedFile,
+        ...(agy ? [path.join(workspace, ".git"), ...otherScratch] : [])];
+      const policy = agy ? await agySandbox(request, role, registry, pilot.containment, writable, protectedFiles) :
+        { command, env, args: ["sandbox", "-P", "worker", "-C", workspace,
+          ...commonSettings(await filesystemPolicy(request, role, registry, writable)), "--"] };
       settled = false;
-      const result = await run(command, args, { cwd: workspace, env, timeoutMs: 12000, stdoutLimit: 4096, stderrLimit: 16384 });
+      const result = await run(policy.command, [...policy.args, ...control], {
+        cwd: workspace, env: policy.env, timeoutMs: agy ? 8000 : 12000, stdoutLimit: 4096, stderrLimit: 16384 });
       settled = result.quiescent;
       need(settled && result.outcome === "exit" && result.code === 0 &&
-        result.stdout.toString().trim() === "WORKSPACE_PROBE_OK " + mode, "Native Codex " + mode + " smoke predicate failed");
+        result.stdout.toString().trim() === "WORKSPACE_PROBE_OK " + mode, "Native " + (agy ? "agy" : "Codex") + " " + mode + " smoke predicate failed");
       proof.push({ mode, code: result.code, quiescent: true });
     }
-    try { await lstat(scratch); throw new Error("Workspace probe did not remove its disposable file"); }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
-  } finally {
-    if (settled && scratchCreated) {
-      await unlink(scratch).catch((error) => { if (error.code !== "ENOENT") throw error; });
-      await rmdir(scratchDirectory);
+    for (const file of seeded) {
+      try { await lstat(file); throw new Error("Workspace probe did not remove its disposable file"); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
     }
-    if (settled) need(equal(checkoutStatus(workspace), status), "Checkout status changed during native sandbox probe");
+  } finally {
+    if (settled) {
+      for (const file of seeded) await unlink(file).catch((error) => { if (error.code !== "ENOENT") throw error; });
+      if (scratchCreated) await rmdir(scratchDirectory);
+      need(equal(checkoutStatus(workspace), status), "Checkout status changed during native sandbox probe");
+    }
   }
   return { proof };
 }

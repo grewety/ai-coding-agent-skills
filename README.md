@@ -75,7 +75,7 @@ is keyed to the native task, not a session or label. Unintegrated contract chang
 are inert for their own change through integration. Each freeze keeps its
 original policy and approval.
 
-The optional [exclusive worker runtime](docs/worker-runtime.md) uses the separate orchestration package. Verify independent native implementer qualification and the exact Direct-CLI reviewer binding.
+The optional [exclusive worker runtime](docs/worker-runtime.md) uses the separate orchestration package. Codex is the default implementer. The single-worker Antigravity (`agy`) route requires an explicit selection and independent offline and live qualification. Verify the exact Direct-CLI reviewer binding separately.
 
 The delivery Git helpers share an explicit [child environment contract](skills/software-development/openspec-delivery/references/workspace.md#git-environment):
 only allowlisted runtime/configuration values reach Git, with global/system selectors
@@ -807,9 +807,9 @@ versions when bundled content changes. Optional `intent-driven-testing` 1.0.0
 contains only `openspec-spec-as-source` and `test-driven-development`.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.16.5 and its affected
-`openspec-development` plugin 1.16.5; `openspec-next` is 0.9.0 and
-`autonomous-orchestration` is 1.21.3 (core skill 0.31.2). The `delivery-operations`
+Current source versions are delivery 1.16.8 and its affected
+`openspec-development` plugin 1.16.8; `openspec-next` is 0.9.0 and
+`autonomous-orchestration` is 1.21.6 (core skill 0.31.5). The `delivery-operations`
 bundle is 1.3.0, wiki sync is 1.3.0, and Supervisor is 1.2.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's

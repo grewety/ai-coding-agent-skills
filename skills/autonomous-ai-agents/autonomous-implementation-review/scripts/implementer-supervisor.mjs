@@ -30,10 +30,11 @@ export async function operationProcess(processIdentity) {
 
 export async function startSupervisor(directory, launch, binding, limits, deadlineMs) {
   const { timeoutMs, stdoutBytes: stdoutLimit, stderrBytes: stderrLimit, maxTurns } = limits;
-  need(launch.input.length <= 128 * 1024 && [stdoutLimit, stderrLimit].every((n) =>
+  need(launch.input.length <= (launch.protocol === "agy" ? 512 : 128) * 1024 && [stdoutLimit, stderrLimit].every((n) =>
     Number.isSafeInteger(n) && n > 0 && n <= captureLimit), "Supervisor capture bounds changed");
   const spec = { binding, argv: [launch.command, ...launch.args], cwd: launch.cwd, env: launch.env,
     input: launch.input.toString("base64"), timeoutMs, stdoutLimit, stderrLimit, maxTurns,
+    ...(launch.protocol ? { protocol: launch.protocol } : {}),
     ...(deadlineMs === undefined ? {} : { deadlineMs }) };
   await writeState(directory, "spawn.json", spec);
   const child = spawn("/usr/bin/python3", ["-I", "-B", supervisor, directory, hash(jsonBytes(spec))], {

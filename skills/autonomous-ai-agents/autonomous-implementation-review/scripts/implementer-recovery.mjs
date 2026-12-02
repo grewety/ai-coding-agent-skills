@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { effectiveRole } from "./implementer-bindings.mjs";
 import { privateDirectory, readState, slotPath, writeState } from "./implementer-state.mjs";
-import { auditCodexCapture, captureObservation, verifyPostWorker } from "./implementer-observations.mjs";
+import { auditAgyCapture, auditCodexCapture, captureObservation, verifyPostWorker } from "./implementer-observations.mjs";
 import { operationProcess, supervisorState } from "./implementer-supervisor.mjs";
 import { describeFile } from "./review-direct-receipt.mjs";
 import { digest, equal, hash, jsonBytes, need, parseStrictJson } from "./review-inputs.mjs";
@@ -76,7 +76,10 @@ export async function handoffFor(context, state) {
   const directory = request.evidenceRoots[0];
   await privateDirectory(directory);
   const captured = captureObservation(state, grant.limits);
-  const native = auditCodexCapture(state, captured, grant.limits);
+  const role = roles.pair.implementer;
+  const agy = role.client === "agy";
+  const native = agy ? auditAgyCapture(state, captured, { workspace: launch.workspace, model: role.model }) :
+    auditCodexCapture(state, captured, grant.limits);
   const { session } = state.session ?? {};
   // No native session, no portable handoff. Keep raw captures in the original settlement.
   if (!session || [request.authority.authorSession, request.authority.orchestrator, roles.pair.reviewer.session,
@@ -96,9 +99,9 @@ export async function handoffFor(context, state) {
     return { phase: result.status, reason: persisted.reason, result, settlementSha256, quiescent: true };
   }
   const git = await readState(attemptDirectory, "git-state.json");
-  const outputs = await verifyPostWorker(request, grant, git);
+  const outputs = await verifyPostWorker(request, grant, git, { verifyPhysicalRoot: agy });
   const { status, reason } = native;
-  if (launch.attemptPolicy === true && reason === "timeout" && state.delivered && (!state.wait || state.resumed)) {
+  if (!agy && launch.attemptPolicy === true && reason === "timeout" && state.delivered && (!state.wait || state.resumed)) {
     const before = await readState(attemptDirectory, "baseline-outputs.json");
     const after = await verifyPostWorker(request, grant, git, { includeModes: true });
     need(equal(outputs, outputHashes(after)), "Checkout changed while sealing timeout progress");

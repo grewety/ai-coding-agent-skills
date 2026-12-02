@@ -227,9 +227,9 @@ or local grant can also require it with `delegatedRuntime: true`. Include a
 `dispatch` for this route is advisory and returns
 `requiresExclusiveAdmission: true`. Run the pinned implementer under its
 separate bounded authority. The runtime checks admission and atomically
-publishes the initial claim with its launch record. Publication failures before
-that boundary leave the claim available. The runtime then reserves the slot and
-passes its native sandbox probe before providing input. A subsequent
+reserves the role slot before publishing the initial claim with its launch
+record. A busy slot leaves the claim available for retry. The runtime passes
+its native sandbox probe before providing input. A subsequent
 `boundary` reads the same registry attempt. Delivery verifies process-tree
 quiescence, sealed publication and matching workspace outputs. The
 orchestrator may then prepare the exact candidate within held authority.
