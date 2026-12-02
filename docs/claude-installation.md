@@ -224,11 +224,17 @@ or scanner approval.
 
 For an adopting integrated parent, select the installed Direct-CLI reviewer and bind exact phase authority, packet evidence and offline replay. Earlier parents use their original pinned verifier. [Reviewer setup](claude-reviewer.md)
 
-Validate the marketplace and both plugin exports with a disposable HOME and
-CLAUDE_CONFIG_DIR, without account credentials. Check exact inventories: four
-companion skills and one optional orchestration skill; no active agents, hooks
-or servers. Desktop acceptance and end-to-end workflow
-execution are not verified by package validation and require separate checks.
+Validate the marketplace and all four plugin exports with a disposable HOME
+and CLAUDE_CONFIG_DIR, without account credentials. Check the exact inventories.
+
+- `openspec-development` contains `openspec-delivery`, `openspec-next`,
+  `git-commit-message`, and `capability-wireframes`.
+- `autonomous-orchestration` contains `autonomous-implementation-review`.
+- `delivery-operations` contains `release-train-supervisor` and `wiki-delivery-sync`.
+- `intent-driven-testing` contains `openspec-spec-as-source` and `test-driven-development`.
+
+Verify that none includes active agents, hooks, or servers. Verify Desktop
+acceptance and end-to-end workflow execution through separate checks.
 
 Before release, repeat native validation with `claude plugin validate <path>` and
 install into an isolated scratch home, never a real agent profile. Run the

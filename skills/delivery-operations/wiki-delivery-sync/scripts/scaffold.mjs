@@ -63,7 +63,14 @@ export function starterFiles() {
     "runbooks/index.md": text("# Runbooks\n\n[Vault home](../index.md) · [Adapters](adapters/README.md)"),
     "runbooks/adapters/README.md": text("# Optional adapters\n\n[Runbooks](../index.md)"),
     "projects/wiki/PROJECT.md": text("---\ntype: project\n---\n# Wiki project\n\n[Train](TRAIN.md) · [Vault home](../../index.md)"),
-    "projects/wiki/TRAIN.md": text("# Wiki release train\n\n[Project](PROJECT.md)\n\nAct as Supervisor for projects/wiki per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.\n\n```dataview\nLIST FROM \"projects/wiki/briefs/now\"\n```\n\n```dataview\nLIST FROM \"projects/wiki/briefs/shipped\"\n```"),
+    "projects/wiki/TRAIN.md": text([
+      "# Wiki release train",
+      "[Project](PROJECT.md)",
+      resumeLine("wiki"),
+      "For a bounded train, explicitly request `/release-train-supervisor wave-train <project>` or `$release-train-supervisor wave-train <project>` for an eligible non-wiki project.",
+      "```dataview\nLIST FROM \"projects/wiki/briefs/now\"\n```",
+      "```dataview\nLIST FROM \"projects/wiki/briefs/shipped\"\n```",
+    ].join("\n\n")),
     "docs/getting-started.md": text("# Getting started\n\nThis vault coordinates projects; each repository keeps its own OpenSpec records. Machine-local bindings stay private. Start with the level of automation you need.\n\n```mermaid\nflowchart LR\n  R[Product repository] --> W[Delivery wiki]\n  W --> P[Private local bindings]\n```\n\n```mermaid\nflowchart LR\n  I[Intent] --> B[Brief] --> S[OpenSpec plan] --> D[Delivery]\n```\n\n## Stage 1: One repository\n\nAsk your agent: Inspect this repository and propose an OpenSpec setup. Preview changes and obtain confirmation before writing.\n\n## Stage 2: Delivery wiki\n\nAsk your agent: Inspect the selected vault and repository, preview each root separately, and ask for confirmation before registering the project. Preserve private bindings.\n\n## Stage 3: Optional review\n\nAsk your agent: Inspect available reviewer options and propose qualification. Do not run external review or change profiles without separate authority.\n\n[Vault index](../index.md)"),
     ".githooks/pre-commit": readFileSync(path.join(packageRoot, "assets/pre-commit")),
   };

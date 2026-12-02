@@ -62,6 +62,10 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   commitFixture(repo);
   const { initVault, addProject, readBindings } = await loadWiki("scaffold");
   initVault(vault);
+  const wikiTrain = await read(vault, "projects/wiki/TRAIN.md");
+  const { resumeLine } = await loadWiki("lib");
+  assert.ok(wikiTrain.split("\n").includes(resumeLine("wiki")));
+  assert.match(wikiTrain, /`\/release-train-supervisor wave-train <project>` or `\$release-train-supervisor wave-train <project>` for an eligible non-wiki project\./);
   const options = { project: "alpha", repository: "team/alpha", repositoryRoot: repo };
   assert.throws(() => addProject(vault, { ...options, confirm: true }), /identity/);
   gitIn(repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git");
