@@ -22,13 +22,13 @@ Confirm the operator-selected vault root, stable repository identity (such as pr
 | `_meta/local.md` | [Private vault settings](templates/vault-local.md), ignored and untracked |
 | `projects/<repo>/PROJECT.md` | [Project index](templates/project-index.md), stable repository identity and adopted workflow reference |
 | `projects/<repo>/TRAIN.md` | [Static release-lane and shipped views](templates/release-train.md) |
+| `projects/<repo>/briefs/{now,next,later,parked}/` | Active Change Briefs with one file per exact identity |
+| `projects/<repo>/briefs/shipped/YYYY-MM/` | Verified shipped briefs named by the same exact identity |
+| `decisions/index.md` and `runbooks/index.md` | [Durable decisions](templates/decisions.md) and runbook navigation |
 
 New project train guidance points to the explicit Supervisor `wave-train`
 entrypoint. Plain resume remains manual. Preserve existing train notes unless
 the operator authorizes an applicable wiki operation.
-| `projects/<repo>/briefs/{now,next,later,parked}/` | Active Change Briefs with one file per exact identity |
-| `projects/<repo>/briefs/shipped/YYYY-MM/` | Verified shipped briefs named by the same exact identity |
-| `decisions/index.md` and `runbooks/index.md` | [Durable decisions](templates/decisions.md) and runbook navigation |
 
 For a new vault, give each page a title and links to its intended targets. Link
 `index.md` to the project notes and each `PROJECT.md` to its train with return

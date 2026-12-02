@@ -86,10 +86,15 @@ for metadata and priority rules.
 
 ### Continue a bounded Wave-Train
 
-An adopting project can request a bounded train with
-`/release-train-supervisor wave-train [<project>]` or
-`$release-train-supervisor wave-train [<project>]`. Plain Supervisor resume stays
-manual. The explicit request defaults to three waves, six wall hours,
+An adopting project can request a bounded train with the form for its installation.
+
+| Installation | Invocation |
+| --- | --- |
+| Hermes or direct Claude Code install | `/release-train-supervisor wave-train [<project>]` |
+| Claude Code `delivery-operations` plugin | `/delivery-operations:release-train-supervisor wave-train [<project>]` |
+| Codex | `$release-train-supervisor wave-train [<project>]` |
+
+Plain Supervisor resume stays manual. The explicit request defaults to three waves, six wall hours,
 operational auto-promotion enabled and `wave-train.pause` in the verified
 private records directory. The [skill entrypoint](../skills/delivery-operations/release-train-supervisor/SKILL.md#choose-the-entrypoint)
 defines the accepted overrides. The Supervisor verifies the reciprocal project

@@ -294,6 +294,18 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     for (const args of rejected) assert.throws(() => parseWaveTrainRequest(["wave-train", ...args]), /Wave-Train|Invalid/);
   });
 
+  test("short Wave-Train CLI runs through a symlinked package directory", async (t) => {
+    const root = await scratch(t);
+    const installed = path.join(root, "release-train-supervisor");
+    await symlink(fileURLToPath(new URL("release-train-supervisor/", skills)), installed, "junction");
+    const cli = path.join(installed, "scripts", "wave-train.mjs");
+    const request = JSON.parse(run(process.execPath, [cli, "wave-train", "alpha", "max-waves=2"]));
+    assert.equal(request.project, "alpha");
+    assert.equal(request.max_waves, 2);
+    assert.throws(() => run(process.execPath, [cli, "wave-train", "auto-promote=flase"]),
+      (error) => error.status === 1 && error.stdout === "" && /Invalid auto-promote/.test(error.stderr));
+  });
+
   async function trainFixture(t, settings = {}) {
     const directory = await scratch(t);
     const train = await loadTrain();
@@ -309,6 +321,27 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     };
     return { ...train, directory, grant, proposal };
   }
+
+  test("Wave-Train claims stop at the exact decimal wall-time deadline", async (t) => {
+    const { parseWaveTrainRequest } = await loadTrain();
+    const request = parseWaveTrainRequest(["wave-train", "max-wall-hours=1.001"]);
+    const { claimWave, directory, grant, proposal } = await trainFixture(t, {
+      max_wall_hours: request.max_wall_hours, pause_file: request.pause_file,
+    });
+    const { input } = proposal(1);
+    const deadline = grant.issued_at_ms + 3_603_600;
+    assert.throws(() => claimWave({ ...input, clock: () => deadline }), /outside its time bounds/);
+    assert.deepEqual(await readdir(directory), []);
+    assert.equal(claimWave({ ...input, clock: () => deadline - 1 }).wave, 1);
+  });
+
+  test("legacy Wave-Train grants retain the wall deadline for a numeric fraction of an hour", async (t) => {
+    const { claimWave, grant, proposal } = await trainFixture(t, { max_wall_hours: 1 / 60 });
+    const { input } = proposal(1);
+    const deadline = grant.issued_at_ms + 60_000;
+    assert.throws(() => claimWave({ ...input, clock: () => deadline }), /outside its time bounds/);
+    assert.equal(claimWave({ ...input, clock: () => deadline - 1 }).wave, 1);
+  });
 
   test("Wave-Train stops for missing authority, pause, expiry and every governance stop", async (t) => {
     const { claimWave, directory, grant, proposal } = await trainFixture(t);

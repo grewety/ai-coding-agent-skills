@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readdirSync,
   realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const digest = /^[a-f0-9]{64}$/;
 const identifier = /^[a-z][a-z0-9-]{0,99}$/;
@@ -12,19 +12,25 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const slotName = /^([a-z][a-z0-9-]{0,99})-wave-(.*)\.(claim|settled)\.json$/;
 const millisecondsPerHour = 3_600_000;
 
-function parseWallHours(value) {
-  if (!/^\d+(?:\.\d+)?$/.test(value)) throw new Error("Invalid max-wall-hours");
+function decimalMilliseconds(value) {
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return null;
   const [whole, fraction = ""] = value.split(".");
   const digits = fraction.replace(/0+$/, "");
   // A finite decimal number of hours with whole-millisecond precision has at
   // most seven significant fractional places (for example 0.0000025 = 9 ms).
-  if (digits.length > 7) throw new Error("Invalid max-wall-hours");
+  if (digits.length > 7) return null;
   const fractionMs = Number(digits) * millisecondsPerHour / 10 ** digits.length;
   const durationMs = Number(whole) * millisecondsPerHour + fractionMs;
-  if (!Number.isInteger(fractionMs) || !Number.isSafeInteger(durationMs) || durationMs <= 0) {
-    throw new Error("Invalid max-wall-hours");
-  }
-  return Number(value);
+  return Number.isInteger(fractionMs) && Number.isSafeInteger(durationMs) && durationMs > 0 ? durationMs : null;
+}
+
+function wallDeadline(grant) {
+  const durationMs = decimalMilliseconds(String(grant.max_wall_hours));
+  if (durationMs !== null) return grant.issued_at_ms + durationMs;
+  // Legacy grants may express a whole-millisecond duration as a numeric
+  // fraction of an hour whose decimal representation has more than seven places.
+  if (grant.pause_file !== "wave-train.pause") return grant.issued_at_ms + grant.max_wall_hours * millisecondsPerHour;
+  return NaN;
 }
 
 export function parseWaveTrainRequest(args) {
@@ -49,9 +55,13 @@ export function parseWaveTrainRequest(args) {
         request.max_waves = waves;
         break;
       }
-      case "max-wall-hours":
-        request.max_wall_hours = parseWallHours(value);
+      case "max-wall-hours": {
+        const durationMs = decimalMilliseconds(value);
+        const hours = Number(value);
+        if (durationMs === null || decimalMilliseconds(String(hours)) !== durationMs) throw new Error("Invalid max-wall-hours");
+        request.max_wall_hours = hours;
         break;
+      }
       case "auto-promote":
         if (value !== "true" && value !== "false") throw new Error("Invalid auto-promote");
         request.auto_promote_loop_improvements = value === "true";
@@ -78,9 +88,9 @@ function validatedGrant(grant) {
       !Number.isSafeInteger(grant.expires_at_ms) || grant.expires_at_ms <= grant.issued_at_ms ||
       !Number.isSafeInteger(grant.max_waves) || grant.max_waves <= 0 ||
       !Number.isFinite(grant.max_wall_hours) || grant.max_wall_hours <= 0 ||
-      !Number.isSafeInteger(grant.issued_at_ms + grant.max_wall_hours * millisecondsPerHour) ||
       typeof grant.pause_file !== "string" ||
       (grant.pause_file !== "wave-train.pause" && !/^pause-[a-z0-9-]{1,100}$/.test(grant.pause_file)) ||
+      !Number.isSafeInteger(wallDeadline(grant)) ||
       typeof grant.auto_promote_loop_improvements !== "boolean") throw new Error("Missing or invalid Wave-Train grant");
   return {
     schema_version: grant.schema_version, grant_id: grant.grant_id, project: grant.project,
@@ -129,7 +139,7 @@ function publishOnce(directory, name, value) {
 function verifyTimeAndPause(directory, grant, clock) {
   const now = clock();
   if (!Number.isSafeInteger(now) || now < grant.issued_at_ms ||
-      now >= Math.min(grant.expires_at_ms, grant.issued_at_ms + grant.max_wall_hours * millisecondsPerHour)) {
+      now >= Math.min(grant.expires_at_ms, wallDeadline(grant))) {
     throw new Error("Wave-Train grant is outside its time bounds");
   }
   if (nodeInfo(path.join(directory, grant.pause_file))) throw new Error("Wave-Train paused");
@@ -253,7 +263,13 @@ export function promotionDisposition(grant, candidate) {
   return auto ? "eligible-for-gated-promotion" : "later";
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function canonicalEntry(file) {
+  const absolute = path.resolve(file);
+  try { return realpathSync(absolute); }
+  catch { return absolute; }
+}
+
+if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileURLToPath(import.meta.url))) {
   try {
     console.log(JSON.stringify(parseWaveTrainRequest(process.argv.slice(2))));
   } catch (error) {
