@@ -40,7 +40,7 @@ function inspectPolicy(input) {
   const { repo, change, plan, parent, target, selection, declaredContractPaths, deliveryBoundary,
     contractDesignations = [], phase = "execute", legacy, recovery, orchestrationAvailable, reviewAcceptance } = input;
   const draft = ["draft", "freeze"].includes(phase) && !plan;
-  const context = draft ? draftPolicyContext({ repo, change, parent, target, draftHead: input.draftHead }) :
+  const context = draft ? draftPolicyContext({ repo, change, parent, target, draftHead: input.draftHead, unattended: input.unattendedProposal }) :
     policyContext({ repo, change, plan, target }, { allowUnintegratedParent: phase === "execute" && Boolean(legacy || recovery) });
   const policy = resolveDeliveryPolicy({ phase, context, selection: { ...selection, goalFirst: context.goalFirstOptIn },
     contractPaths: contractChangePaths({ declared: [], changed: context.changedPaths, designations: contractDesignations }),

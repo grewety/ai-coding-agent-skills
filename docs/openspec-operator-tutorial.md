@@ -303,12 +303,14 @@ workspace steps. Check the installed schema with
 Read `openspec status --change <full-name> --json` and
 `openspec instructions apply --change <full-name> --json` to verify native
 artifact paths before freezing. The upstream flow adds a change-local ADR
-review manifest after specs and design and before tasks. Include that output
-and any safe custom artifacts such as `adr/0001-decisions.md` in the bounded
-draft inventory. Keep durable project-level ADRs under ordinary approved
-project scope. The schema does not expand pre-freeze writes to those paths.
-Record explicit scope and the required review for any such project-level edits.
+review manifest after specs and design and before tasks. In a project adopting
+staged ADR custody, put complete proposed decisions in that manifest and
+include it in the bounded draft inventory and charter review. Materialize
+numbered project-level ADRs after approval under scoped execution authority.
+For legacy Intent-Driven plans, include the manifest and any applicable safe
+custom artifacts in the bounded inventory according to the plan's pinned policy.
 The archive preserves the approved change-local files and their relative paths.
+[Staged ADR planning and finish](openspec-workflow.md#downstream-intent-driven-planning).
 
 The selected integrated parent still governs delivery mode, exact approval,
 task authority, scoped implementation, independent review and protected

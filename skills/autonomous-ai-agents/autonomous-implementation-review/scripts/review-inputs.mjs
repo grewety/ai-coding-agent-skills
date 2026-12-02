@@ -1,6 +1,6 @@
 import { privatePath } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
-import { customPlanningPath, planningBudget, planningLayout, validatePlanningInputs } from "./planning-inventory.mjs";
+import { customPlanningPath, intentAdrAdopted, planningBudget, planningLayout, validatePlanningInputs, verifyAdrInventory } from "./planning-inventory.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -625,6 +625,8 @@ export async function reviewPolicy(request) {
       "Integrated parent has not adopted the incremental review protocol");
   }
   const policy = readLowTouchPolicy(rootContract);
+  const intentAdr = intentAdrAdopted(rootContract);
+  need(!intentAdr || policy, "Intent-Driven ADR custody requires bounded custom planning inventory");
   const directReviewer = Boolean(policy && directReviewAdopted(rootContract));
   const proofLevel = readReviewProofLevel(rootContract, directReviewer);
   if (!policy) { need(!binding, "Integrated parent has not adopted low-touch policy"); return null; }
@@ -636,8 +638,9 @@ export async function reviewPolicy(request) {
     need(draft === parent || draftParents.length === 1 && draftParents[0] === parent,
       "Draft is not at the integrated parent or its frozen predecessor");
   }
-  return directReviewer ? { ...policy, directReviewer: true, ...(proofLevel ? { proofLevel } : {}),
-    ...(rootContract.split("\n").includes("<!-- openspec-proposal: propose-to-finish-ready -->") ? { fallbackAllowed: true } : {}) } : policy;
+  const selected = intentAdr ? { ...policy, intentAdr } : policy;
+  return directReviewer ? { ...selected, directReviewer: true, ...(proofLevel ? { proofLevel } : {}),
+    ...(rootContract.split("\n").includes("<!-- openspec-proposal: propose-to-finish-ready -->") ? { fallbackAllowed: true } : {}) } : selected;
 }
 
 function chargePlan(budget, file, size, directories) {
@@ -743,7 +746,8 @@ export async function buildExport(request) {
   const w = request.worker;
   const { workspace, change, inputs } = w.identity;
   await safePath(workspace);
-  const custom = !request.standalone && Boolean(await reviewPolicy(request));
+  const policy = request.standalone ? null : await reviewPolicy(request);
+  const custom = Boolean(policy);
   const layout = planningLayout(change, custom);
   if (!request.standalone) validatePlanningInputs(change, inputs, undefined, custom);
   if (custom) need(Object.keys(request.attachments).every((name) => exportable(name, change)),
@@ -771,6 +775,8 @@ export async function buildExport(request) {
     const oldTree = tree(workspace, s.base);
     const newTree = tree(workspace, s.target);
     const frozenTree = tree(workspace, s.plan);
+    if (policy?.intentAdr) verifyAdrInventory(layout, [...frozenTree.keys()],
+      (name) => utf8(blob(workspace, frozenTree.get(name), name)));
     const { diff, entries } = changedEntries(workspace, s.base, s.target, oldTree, newTree, custom ? change : undefined);
     const needed = [...Object.keys(inputs).map(name => frozenTree.get(name)),
       ...entries.flatMap(entry => entry.paths.map(name => (name.startsWith("base/") ? oldTree : newTree).get(name.slice(name.indexOf("/") + 1)))),
@@ -822,6 +828,7 @@ export async function buildExport(request) {
       common.push(remember("plan/" + name, await readApproved(workspace, name, inputs[name])));
       if (custom) modes[name] = (await lstat(path.join(workspace, name))).mode & 0o100 ? "100755" : "100644";
     }
+    if (policy?.intentAdr) verifyAdrInventory(layout, planning, (name) => utf8(files.get("plan/" + name)));
     if (custom) need(equal(modes, request.policy.planningModes), "Planning worktree file mode drift");
     const { charter, ledger, goal, binding, budget, cumulativeCycles } = request.snapshot.record;
     common.push(remember("review-context.json", jsonBytes({ charter, ledger, goal, binding, budget, cumulativeCycles,

@@ -31,7 +31,7 @@ hardening completion blockers, and WSL or case simulations do not replace them.
 
 For explicit role setup and version policy, see [external AI roles and backend setup](configurable-backends.md).
 
-Delivery 1.16.8 (in `openspec-development` 1.16.8) also includes
+Delivery 1.17.1 (in `openspec-development` 1.17.1) also includes
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
@@ -39,7 +39,7 @@ Delivery 1.16.8 (in `openspec-development` 1.16.8) also includes
 evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.9.0
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
-`autonomous-orchestration` plugin is 1.21.6 (core skill 0.31.5). Installation, account sync and
+`autonomous-orchestration` plugin is 1.22.1 (core skill 0.32.1). Installation, account sync and
 host execution verification remain separate; package byte checks establish none
 of native client discovery, Desktop acceptance or scanner approval.
 
@@ -532,3 +532,18 @@ existing tests only when separately in scope. This is an author/reviewer obligat
 not a claim of new automated enforcement. Preserve archived plans and evidence as
 historical records; do not rewrite them. Migration documentation grants no uninstall,
 real-profile modification, scanner bypass or account-installation authority.
+
+## Optional Intent-Driven schema
+
+Downstream projects can review and pin the external Intent-Driven schema
+version 1 for OpenSpec 2.1.1. Under a project setup grant, copy its complete
+schema directory into the adopting project's `openspec/schemas/` and run
+`openspec schema validate intent-driven`. Use the paired delivery and reviewer
+versions above for staged custody and packet verification.
+[Intent-Driven schema source](https://github.com/intent-driven-dev/openspec-schemas/tree/main/openspec/schemas/intent-driven).
+
+Select the schema in the adopting project or on the individual change. Stage
+ADR decisions in the native `adr.md`, following the integrated
+[delivery policy](openspec-workflow.md#downstream-intent-driven-planning).
+The portable ADR, Mermaid and counterexample guidance ships in the delivery
+package. The schema setup adds no required skills or model-checking runtime.

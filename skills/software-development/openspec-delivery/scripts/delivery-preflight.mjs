@@ -300,12 +300,13 @@ export async function runPrePrHook(input, capture) {
   return { ...result, authorityReference: authority.reference };
 }
 
-import { ancestor, commit, goalContractContentDigest, integratedPolicyContext, planning, planningWorktree as guardedPlanningWorktree } from "./change-guard.mjs";
+import { ancestor, commit, committedDocument, goalContractContentDigest, integratedPolicyContext, planning, planningWorktree as guardedPlanningWorktree } from "./change-guard.mjs";
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
 import { preflight } from "./delivery-status.mjs";
 import { proposalInput, charterObservation, proposalFreeze } from "./operator-planning.mjs";
 import { cardDisplay, narrowRestrictions, observed, privateRecords, readPlanningFeedback, recordCard, recordReply, same, sealBrief, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
 import { stableJson } from "./evidence-retention.mjs";
+import { checkUnattendedProposalRules, stagedDecisions, verifyAdrConfig } from "./adr-guard.mjs";
 
 export function createPlanningHelpers(inspectPolicy) {
 function operatorIdentity(input, { context, policy, planDigest }, workspace) {
@@ -323,8 +324,14 @@ function operatorIdentity(input, { context, policy, planDigest }, workspace) {
 async function assessProposal(input) {
   const parent = integratedPolicyContext(input.repo, input.parent, input.target);
   const proposal = proposalInput(input, parent);
+  const unattended = (draft) => {
+    if (!(parent.intentAdr && parent.proposeToFreeze && !draft.draftOnly)) return false;
+    checkUnattendedProposalRules(committedDocument(input.repo, parent.parent, "openspec/config.yaml"));
+    return true;
+  };
   need(["prepare", "assess", "correct"].includes(input.proposal.phase), "Unknown proposal phase");
   if (input.proposal.phase === "prepare") {
+    unattended(proposal);
     const workspace = workspacePreview("prepare", { ...input, base: parent.parent });
     const briefSeal = parent.proposeToFinishReady ? sealBrief({ records: input.briefRecords, repo: input.repo,
       workspace: workspace.workspace, change: input.change, policyRevision: parent.parent,
@@ -342,9 +349,10 @@ async function assessProposal(input) {
       inputs: previous.context.inputs };
   }
   need(workspace.head === (revision?.plan ?? parent.parent), "Draft HEAD differs from the integrated parent or recorded predecessor");
-  const request = { ...input, repo: workspace.workspace, plan: undefined, phase: "draft", draftHead: revision?.plan };
   const restrictions = revision ? narrowRestrictions(revision.restrictions, input.restrictions) : input.restrictions;
   const revisionProposal = { ...proposal, revision, draftOnly: proposal.draftOnly || restrictions?.noCommits === true };
+  const request = { ...input, repo: workspace.workspace, plan: undefined, phase: "draft", draftHead: revision?.plan,
+    unattendedProposal: unattended(revisionProposal) };
   const evaluation = inspectPolicy(request);
   const { context, policy } = evaluation;
   let companionAssertions;
@@ -465,9 +473,9 @@ export function checkedPreflight(input, policy, delegation) {
 
 
 import { createHash } from "node:crypto";
-import { planningBudget, planningLayout } from "./planning-inventory.mjs";
+import { capabilitySpec, planningBudget, planningLayout, planningLimits, safePlanningPath, verifyAdrInventory } from "./planning-inventory.mjs";
 
-export function createPlanningInventory({ repository, decode, runGit, ignoredOutputs }) {
+export function createPlanningInventory({ repository, decode, runGit, ignoredOutputs, entries }) {
 function requireThat(condition, message) { if (!condition) throw new Error(message); }
 function blobSize(repo, oid) {
   const size = runGit(repo, 128, ["cat-file", "-s", oid]).toString("utf8").trim();
@@ -532,7 +540,34 @@ function lstatOptional(file) {
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
-function planningWorktree(repo, change, custom = false) {
+function committedDocument(repo, ref, file) {
+  requireThat(safePlanningPath(file), "Invalid committed document path");
+  const entry = entries(repo, ref, [file]).get(file);
+  requireThat(entry?.type === "blob" && ["100644", "100755"].includes(entry.mode), `Missing or non-regular committed document: ${file}`);
+  const size = blobSize(repo, entry.oid);
+  requireThat(Number.isSafeInteger(size) && size >= 0 && size <= planningLimits.fileBytes, `Committed document too large: ${file}`);
+  return decode(planningBlob(repo, entry.oid, size, file), `Invalid UTF-8: ${file}`);
+}
+function customPlanningTree(repo, ref, layout, budget) {
+  const tree = entries(repo, ref, ["openspec/config.yaml", layout.directory], true);
+  function visit(prefix, entry) {
+    requireThat(entry?.type === "tree", `Planning directory is not regular: ${prefix}`);
+    budget.add(prefix, null);
+    for (const [basename, child] of entries(repo, entry.oid, [], true)) {
+      budget.visit();
+      requireThat(!basename.includes("/") && safePlanningPath(basename), "Unsafe Git planning tree entry");
+      const file = prefix + "/" + basename;
+      if (!layout.includes(file)) continue;
+      requireThat(!tree.has(file), "Duplicate Git planning path");
+      tree.set(file, child);
+      if (child.type === "tree" && !layout.required.includes(file)) visit(file, child);
+    }
+  }
+  visit(layout.directory, tree.get(layout.directory));
+  return tree;
+}
+
+function planningWorktree(repo, change, custom = false, adrParent, unattended = false) {
   repository(repo);
   const layout = planningLayout(change, custom);
   ignoredOutputs(repo, [], ["--", layout.required[0], layout.directory]);
@@ -599,6 +634,7 @@ function planningWorktree(repo, change, custom = false) {
   }
   const inputs = {};
   const modes = {};
+  const adrSources = new Map();
   let taskCount;
   let normalizedTasksSha256;
   for (const file of [...files.keys()].sort()) {
@@ -627,6 +663,11 @@ function planningWorktree(repo, change, custom = false) {
           normalizedTasksSha256 = sha256(tasks.normalized);
         }
       }
+      if ((adrParent && ([layout.required[0], layout.required[1], layout.design, layout.adr].includes(file) ||
+          capabilitySpec(layout.specs, file))) ||
+          unattended && file === layout.required[0]) {
+        adrSources.set(file, decode(bytes, `Invalid UTF-8: ${file}`));
+      }
       modes[file] = info.mode & 0o100 ? "100755" : "100644";
       inputs[file] = createHash("sha256").update(bytes).digest("hex");
     } finally { closeSync(descriptor); }
@@ -637,7 +678,15 @@ function planningWorktree(repo, change, custom = false) {
       after.mtimeMs === before.mtimeMs && after.ctimeMs === before.ctimeMs, `Planning input changed during inventory: ${relative}`);
   }
   for (const dir of dirs.keys()) recordDirectory(dir, lstatSync(dir));
-  return { ok: true, change, inputs, inventory: budget.totals(), taskCount, ...(custom ? { customPlanning: true, modes, normalizedTasksSha256 } : {}) };
+  const [config, selection] = layout.required;
+  if (adrParent) verifyAdrConfig(committedDocument(repo, adrParent, config), adrSources.get(config), adrSources.get(selection));
+  const intentDriven = adrParent && verifyAdrInventory(layout, Object.keys(inputs), (file) => adrSources.get(file));
+  if (unattended) checkUnattendedProposalRules(adrSources.get(layout.required[0]));
+  if (intentDriven) {
+    stagedDecisions(adrSources.get(layout.adr));
+    ignoredOutputs(repo, [], ["--", "adr"]);
+  }
+  return { ok: true, change, ...(intentDriven ? { intentDriven } : {}), inputs, inventory: budget.totals(), taskCount, ...(custom ? { customPlanning: true, modes, normalizedTasksSha256 } : {}) };
 }
-return { taskLines, planningWorktree, blobSize, planningBlob };
+return { committedDocument, customPlanningTree, taskLines, planningWorktree, blobSize, planningBlob };
 }

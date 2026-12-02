@@ -89,7 +89,8 @@ export async function charterObservation(input, context, proposal, workspace) {
   const correction = input.correction;
   const layout = planningLayout(context.change, Boolean(context.lowTouch));
   const paths = input.planningGrant.paths;
-  need(validatedDraft({ ...input, workspace: workspace.workspace }, context) && Array.isArray(paths) && paths.every((file) => layout.includes(file)) &&
+  need(validatedDraft({ ...input, workspace: workspace.workspace }, context) && Array.isArray(paths) &&
+    paths.every((file) => layout.includes(file) && (!context.intentDriven || file.startsWith(`${layout.directory}/`))) &&
     (correction?.launchFailures === 1 || accepted.record.ledger.some((finding) =>
       finding.id === correction?.finding?.id && finding.scope === "in-scope" && finding.status === "open" &&
       finding.severity !== "Low")), "Missing validated authorized draft paths or grounded open finding");
@@ -101,6 +102,7 @@ function nativeClosure(validation, context, workspace) {
   const { status, instructions } = validation ?? {};
   const root = path.join(workspace, planningLayout(context.change).directory);
   if (status?.changeName !== context.change || status.changeRoot !== root || status.isPlanningComplete !== true ||
+      context.intentAdr && (status.schemaName === "intent-driven") !== Boolean(context.intentDriven) ||
       instructions?.changeName !== context.change || instructions.changeDir !== root || instructions.state !== "ready" ||
       !Array.isArray(status.artifacts) || !status.artifacts.length || status.artifacts.length > 256 ||
       !status.artifactPaths || !instructions.contextFiles || !same(validation.modes, context.modes)) return false;

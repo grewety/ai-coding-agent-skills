@@ -807,9 +807,9 @@ versions when bundled content changes. Optional `intent-driven-testing` 1.0.0
 contains only `openspec-spec-as-source` and `test-driven-development`.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.16.8 and its affected
-`openspec-development` plugin 1.16.8; `openspec-next` is 0.9.0 and
-`autonomous-orchestration` is 1.21.6 (core skill 0.31.5). The `delivery-operations`
+Current source versions are delivery 1.17.1 and its affected
+`openspec-development` plugin 1.17.1; `openspec-next` is 0.9.0 and
+`autonomous-orchestration` is 1.22.1 (core skill 0.32.1). The `delivery-operations`
 bundle is 1.3.0, wiki sync is 1.3.0, and Supervisor is 1.2.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
@@ -819,6 +819,11 @@ orchestration. Source assertions are not executed packaging
 proof or a claim of updated public downloads, native client discovery, Desktop
 acceptance or scanner approval. No upstream prerequisite or installation route is
 added by this representation facility.
+
+Downstream projects can opt into staged Intent-Driven ADR custody with the
+paired delivery and reviewer packages. The delivery package includes ADR
+authoring, Mermaid C4, state projection and counterexample replay guidance.
+[Downstream Intent-Driven planning](docs/openspec-workflow.md#downstream-intent-driven-planning).
 
 For an adopting integrated parent, select the installed Direct-CLI reviewer and bind exact phase authority, packet evidence and offline replay. Earlier parents use their original pinned verifier. [Reviewer setup](docs/claude-reviewer.md)
 

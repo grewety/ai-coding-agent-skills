@@ -20,10 +20,83 @@ export function planningLayout(change, custom = false) {
   const directory = `openspec/changes/${change}`;
   const required = ["openspec/config.yaml", ...[".openspec.yaml", "proposal.md", "tasks.md"].map((file) => `${directory}/${file}`)];
   const specs = `${directory}/specs`;
-  return { directory, required, specs, design: `${directory}/design.md`,
+  return { directory, required, specs, design: `${directory}/design.md`, adr: `${directory}/adr.md`,
     includes: (file) => required.includes(file) || (custom
       ? file.startsWith(`${directory}/`) && customPlanningPath(file.slice(directory.length + 1))
       : file === `${directory}/design.md` || file.startsWith(`${specs}/`)) };
+}
+
+export function validCapabilityPath(capability) {
+  return capability.split("/").every((part) => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(part));
+}
+
+export function capabilitySpec(specs, file) {
+  const suffix = "/spec.md";
+  if (!file.startsWith(`${specs}/`) || !file.endsWith(suffix)) return null;
+  const capability = file.slice(specs.length + 1, -suffix.length);
+  return validCapabilityPath(capability) ? capability : null;
+}
+
+// The marker is prospective. Only an integrated parent with custom inventory
+// can select this convention, so old packets and their digests still replay.
+export function intentAdrAdopted(contract) {
+  const markers = [];
+  let fence;
+  for (const line of contract.split(/\r?\n/)) {
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = undefined;
+    } else if (mark && (mark[1][0] === "~" || !mark[2].includes("`"))) {
+      fence = mark[1];
+    } else if (line.startsWith("<!-- openspec-intent-adr:")) {
+      markers.push(line);
+    }
+  }
+  if (!markers.length) return false;
+  if (markers.length !== 1 || markers[0] !== "<!-- openspec-intent-adr: staged-v1 -->") {
+    throw new Error("Ambiguous or unsupported Intent-Driven ADR custody marker");
+  }
+  return true;
+}
+
+function literalSchema(source) {
+  // Recognize the portable block mapping used by OpenSpec. Reject ambiguous
+  // encodings under the opt-in rather than guess at YAML alias or merge rules.
+  const lines = source.replace(/^\uFEFF/, "").split(/\r?\n/).filter((line) => line.trim() && !line.trimStart().startsWith("#"));
+  if (lines[0] === "---") lines.shift();
+  if (lines.at(-1) === "...") lines.pop();
+  if (lines.length && (/^\s/.test(lines[0]) || lines.some((line) =>
+    !/^\s/.test(line) && !/^(?:[\w-]+|"[\w-]+"|'[\w-]+')[ \t]*:/.test(line)))) {
+    throw new Error("OpenSpec schema selection requires a literal YAML block mapping");
+  }
+  const values = lines.filter((line) => /^(?:schema|"schema"|'schema')[ \t]*:/.test(line));
+  if (!values.length) return undefined;
+  const match = values.length === 1 &&
+    /^(?:schema|"schema"|'schema')[ \t]*:[ \t]+(?:([a-z][a-z0-9-]*)|"([a-z][a-z0-9-]*)"|'([a-z][a-z0-9-]*)')(?:[ \t]+#.*)?[ \t]*$/.exec(values[0]);
+  if (!match) throw new Error("Expected one literal schema in OpenSpec YAML");
+  return match[1] ?? match[2] ?? match[3];
+}
+
+export function intentDriven(config, selection = "") {
+  const configured = literalSchema(config);
+  return (literalSchema(selection) ?? configured) === "intent-driven";
+}
+
+// The same predicate runs over committed blobs, draft hashes and review input.
+export function verifyAdrInventory(layout, files, read) {
+  if (!intentDriven(read(layout.required[0]), read(layout.required[1]))) return false;
+  requireAdrInventory(layout, files, read);
+  return true;
+}
+
+export function requireAdrInventory(layout, files, read) {
+  for (const file of [layout.design, layout.adr]) {
+    if (!files.includes(file)) throw new Error(`Missing intent-driven planning file: ${file}`);
+    if (!read(file).trim()) throw new Error(`Empty intent-driven planning file: ${file}`);
+  }
+  if (!files.some((file) => capabilitySpec(layout.specs, file) && read(file).trim())) {
+    throw new Error("Missing nonempty intent-driven delta spec at a valid capability path");
+  }
 }
 
 export function planningBudget(custom = false) {

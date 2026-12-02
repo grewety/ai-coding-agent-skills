@@ -2,22 +2,27 @@
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isAlias, isMap, parseDocument, visit } from "yaml";
+import { isAlias, isMap, isScalar, parseDocument, visit } from "yaml";
+import { intentAdrAdopted, validCapabilityPath } from "../skills/software-development/openspec-delivery/scripts/planning-inventory.mjs";
 
 const defaultRoot = fileURLToPath(new URL("../", import.meta.url));
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 const validName = (value) => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value) && value.length <= 200 && value !== "archive";
 
 const archivePrefix = "openspec/changes/archive/";
+const changeArtifacts = ["proposal.md", "design.md", "tasks.md"];
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const yamlHeader = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
 
 // Archive is a layout, not a change. Every entry must be archive/<date>-<change>/<artifact>;
 // native artifacts at its root and undated change directories fail closed.
-function artifactAt(relative) {
+function artifactAt(relative, adr = false) {
+  const nativeChangeArtifact = (tail) => changeArtifacts.includes(tail) || adr && tail === "adr.md";
   if (relative.startsWith(archivePrefix)) {
     const [entry, ...rest] = relative.slice(archivePrefix.length).split("/");
     const tail = rest.join("/");
     const dated = /^\d{4}-\d{2}-\d{2}-(.+)$/.exec(entry);
-    const looksNative = (value) => /(?:^|\/)(?:proposal|design|tasks)\.md$|(?:^|\/)spec\.md$/.test(value);
+    const looksNative = (value) => [...changeArtifacts, "spec.md"].includes(value.split("/").at(-1));
     if (!dated) {
       // A non-artifact file (for example an empty-archive placeholder) is not a native artifact.
       requireThat(!looksNative(entry), `${relative}: invalid archive layout (archive is not a change; native artifacts belong inside archive/<YYYY-MM-DD>-<change>/)`);
@@ -25,7 +30,7 @@ function artifactAt(relative) {
     }
     requireThat(rest.length > 0, `${relative}: invalid archive layout (archive entry must be a dated change directory)`);
     const change = dated[1];
-    if (["proposal.md", "design.md", "tasks.md"].includes(tail)) return { artifact: tail.slice(0, -3), change };
+    if (nativeChangeArtifact(tail)) return { artifact: tail.slice(0, -3), change };
     const spec = /^specs\/(.+)\/spec\.md$/.exec(tail);
     if (spec) return { artifact: "delta-spec", change, capability: spec[1] };
     return null;
@@ -35,15 +40,60 @@ function artifactAt(relative) {
   match = /^openspec\/changes\/([^/]+)\/(.+)$/.exec(relative);
   if (!match) return null;
   const [, change, tail] = match;
-  if (["proposal.md", "design.md", "tasks.md"].includes(tail)) return { artifact: tail.slice(0, -3), change };
+  if (nativeChangeArtifact(tail)) return { artifact: tail.slice(0, -3), change };
   const spec = /^specs\/(.+)\/spec\.md$/.exec(tail);
   return spec ? { artifact: "delta-spec", change, capability: spec[1] } : null;
+}
+
+function yamlMapping(source, relative) {
+  const doc = parseDocument(source);
+  requireThat(doc.errors.length === 0 && doc.warnings.length === 0, `${relative}: invalid YAML: ${[...doc.errors, ...doc.warnings].map((error) => error.message).join("; ")}`);
+  requireThat(isMap(doc.contents), `${relative}: expected a YAML mapping`);
+  return doc;
 }
 
 export async function validateMetadata({ root = defaultRoot, requireIssue = false } = {}) {
   const files = [];
   const locations = new Map();
   const claim = (identity, relative) => locations.set(identity, [...(locations.get(identity) ?? []), relative]);
+  async function optionalText(relative) {
+    const file = path.join(root, relative);
+    try {
+      requireThat((await lstat(file)).isFile(), `Not a regular file: ${relative}`);
+      return decoder.decode(await readFile(file));
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  async function schema(relative) {
+    const source = await optionalText(relative);
+    if (source === null) return undefined;
+    const node = yamlMapping(source, relative).get("schema", true);
+    if (node === undefined) return undefined;
+    requireThat(isScalar(node) && typeof node.value === "string", `${relative}: expected a literal OpenSpec schema`);
+    return node.value;
+  }
+  let adoption, defaultSchema;
+  async function nativeAdr(relative) {
+    const archived = relative.startsWith(archivePrefix);
+    if (archived) {
+      const frontmatter = yamlHeader.exec(await optionalText(relative) ?? "");
+      if (!frontmatter) return null;
+      const contents = parseDocument(frontmatter[1]).contents;
+      if (isMap(contents) && contents.items.some(({ key, value }) =>
+        isScalar(key) && key.value === "artifact" && isScalar(value) && value.value === "adr")) {
+        return artifactAt(relative, true);
+      }
+    }
+    if (adoption === undefined) adoption = intentAdrAdopted(await optionalText("AGENTS.md") ?? await optionalText("CLAUDE.md") ?? "");
+    if (!adoption) return null;
+    const selected = await schema(path.posix.join(path.posix.dirname(relative), ".openspec.yaml"));
+    if ((selected ?? (archived ? undefined : await (defaultSchema ??= schema("openspec/config.yaml")))) !== "intent-driven") {
+      return null;
+    }
+    return artifactAt(relative, true);
+  }
   async function walk(relative) {
     const absolute = path.join(root, relative);
     const stat = await lstat(absolute);
@@ -64,26 +114,27 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
       for (const name of (await readdir(absolute)).sort()) await walk(`${relative}/${name}`);
       return;
     }
-    const expected = artifactAt(relative);
+    let expected = artifactAt(relative);
+    if (!expected && relative.endsWith("/adr.md") && artifactAt(relative, true)?.artifact === "adr") {
+      expected = await nativeAdr(relative);
+    }
     if (!expected) return;
     requireThat(stat.isFile(), `Not a regular file: ${relative}`);
     let source;
-    try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile(absolute)); }
+    try { source = decoder.decode(await readFile(absolute)); }
     catch { throw new Error(`${relative}: expected valid UTF-8`); }
-    if (expected.capability) requireThat(expected.capability.split("/").every((part) => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(part)), `${relative}: invalid capability path`);
+    if (expected.capability) requireThat(validCapabilityPath(expected.capability), `${relative}: invalid capability path`);
     if (expected.artifact === "delta-spec") {
       requireThat(!/^\uFEFF?---(?:\r?\n|$)/.test(source), `${relative}: delta spec must not have frontmatter by repository policy`);
       requireThat(source.trim(), `${relative}: empty delta spec`);
       files.push(relative);
       return;
     }
-    const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(source);
+    const frontmatter = yamlHeader.exec(source);
     requireThat(frontmatter, `${relative}: missing YAML frontmatter`);
-    const doc = parseDocument(frontmatter[1]);
-    requireThat(doc.errors.length === 0 && doc.warnings.length === 0, `${relative}: invalid YAML: ${[...doc.errors, ...doc.warnings].map((error) => error.message).join("; ")}`);
-    requireThat(isMap(doc.contents), `${relative}: frontmatter must be a mapping`);
-    visit(doc, (_, node) => { requireThat(!isAlias(node), `${relative}: YAML aliases are not supported`); });
-    const data = doc.toJS();
+    const metadata = yamlMapping(frontmatter[1], relative);
+    visit(metadata, (_, node) => { requireThat(!isAlias(node), `${relative}: YAML aliases are not supported`); });
+    const data = metadata.toJS();
     const allowed = ["metadata_version", ...Object.keys(expected), ...(expected.artifact === "proposal" ? ["github_issue"] : [])];
     for (const key of Object.keys(data)) requireThat(allowed.includes(key), `${relative}: unexpected field ${key}`);
     requireThat(data?.metadata_version === 1, `${relative}: metadata_version must be 1`);

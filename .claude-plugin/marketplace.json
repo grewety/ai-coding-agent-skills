@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "openspec-development",
-      "version": "1.16.8",
+      "version": "1.17.1",
       "description": "Delivery, next-step execution, commits and wireframes for OpenSpec changes. Does not install OpenSpec or grant remote authority.",
       "source": "./",
       "strict": false,
@@ -20,7 +20,7 @@
     },
     {
       "name": "autonomous-orchestration",
-      "version": "1.21.6",
+      "version": "1.22.1",
       "description": "Optional implementation/review orchestration. Requires openspec-development and separately configured execution roles.",
       "source": "./",
       "strict": false,

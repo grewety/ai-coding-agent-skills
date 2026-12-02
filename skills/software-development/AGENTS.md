@@ -48,6 +48,12 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
 
 - Under the verified adopting parent, the planning inventory includes safe custom schema paths and preserves reserved exclusions. Delivery owns exact task-completion parent/child proof, separately sealed child gates, local harness invocation and protected standing trigger admission. Keep the inventory, low-touch policy and harness result contracts identical in both independently distributable packages.
 
+- For an integrated parent selecting staged ADR custody, `openspec-delivery/scripts/adr-guard.mjs`
+owns confinement of Intent-Driven planning, committed numbered ADR custody and
+one-to-one finish reconciliation. The shared inventory and reviewer export both
+bind the staged manifest. The portable design guidance lives in
+`openspec-delivery/references/delivery-policy.md`.
+
 ## Work Guidance
 
 Use `openspec-delivery` for an authorized change. Use `git-commit-message` when committing. Use `capability-wireframes` when a primary human-facing surface changes. Do not reimplement OpenSpec propose, apply or archive.

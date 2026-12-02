@@ -89,6 +89,55 @@ test("metadata checker validates every native artifact without writes", async (t
   for (const [relative, content] of Object.entries(files)) assert.equal(await readFile(path.join(repo, relative), "utf8"), content);
 });
 
+test("intent-driven ADR manifests carry exact identity across archive moves", async (t) => {
+  const { repo } = await fixture(t);
+  const active = path.join(repo, "openspec", "changes", change);
+  const file = path.join(active, "adr.md");
+  const source = header("adr") + "# ADR Review Manifest\n";
+  await writeFile(path.join(repo, "AGENTS.md"), "<!-- openspec-intent-adr: staged-v1 -->\n");
+  await writeFile(path.join(repo, "openspec", "config.yaml"), "schema: intent-driven\n");
+  const invalid = (pattern, ...args) => {
+    const result = invoke(repo, ...args);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, pattern);
+  };
+  await writeFile(file, "# ADR Review Manifest\n");
+  invalid(/missing YAML frontmatter/, "--require-issue");
+  await writeFile(file, source);
+  assert.ok(JSON.parse(invoke(repo, "--require-issue").stdout).files.includes(`openspec/changes/${change}/adr.md`));
+  await writeFile(file, source.replace(change, "different-change"));
+  invalid(/change must match/);
+  await writeFile(file, header("adr", "github_issue: null\n") + "# ADR Review Manifest\n");
+  invalid(/unexpected field github_issue/);
+  await writeFile(file, source);
+  const archived = path.join(path.dirname(active), "archive", "2026-03-10-" + change);
+  await mkdir(path.dirname(archived), { recursive: true });
+  await rename(active, archived);
+  await writeFile(path.join(repo, "openspec", "config.yaml"), "schema: spec-driven\n");
+  assert.deepEqual(await readFile(path.join(archived, "adr.md"), "utf8"), source);
+  assert.ok(JSON.parse(invoke(repo, "--require-issue").stdout).files.some((entry) => entry.includes("/archive/") && entry.endsWith("/adr.md")));
+  await writeFile(path.join(archived, "adr.md"), source.replace(change, "different-change"));
+  invalid(/change must match/);
+});
+
+test("legacy supplemental ADRs are outside the metadata inventory before and after archive", async (t) => {
+  const { repo } = await fixture(t);
+  const active = path.join(repo, "openspec", "changes", change);
+  const plain = "# Historical architecture note\n";
+  const file = path.join(active, "adr.md");
+  await writeFile(file, plain);
+  await writeFile(path.join(repo, "openspec", "config.yaml"), "schema: intent-driven\n");
+  assert.ok(JSON.parse(invoke(repo, "--require-issue").stdout).files.every((entry) => !entry.endsWith("/adr.md")));
+  await writeFile(path.join(repo, "AGENTS.md"), "<!-- openspec-intent-adr: staged-v1 -->\n");
+  await writeFile(path.join(active, ".openspec.yaml"), "schema: spec-driven\n");
+  assert.ok(JSON.parse(invoke(repo, "--require-issue").stdout).files.every((entry) => !entry.endsWith("/adr.md")));
+  const archived = path.join(path.dirname(active), "archive", "2026-03-10-" + change);
+  await mkdir(path.dirname(archived), { recursive: true });
+  await rename(active, archived);
+  assert.ok(JSON.parse(invoke(repo, "--require-issue").stdout).files.every((entry) => !entry.endsWith("/adr.md")));
+  assert.equal(await readFile(path.join(archived, "adr.md"), "utf8"), plain);
+});
+
 test("draft issue null is explicit and approval readiness requires a real URL shape", async (t) => {
   const { repo } = await fixture(t);
   await writeFile(path.join(repo, proposalPath), proposal.replace("https://github.com/example/project/issues/40", "null"));

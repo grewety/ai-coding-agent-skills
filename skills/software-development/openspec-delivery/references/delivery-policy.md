@@ -17,15 +17,20 @@ the host terminal. The following templates read only; they do not authorize Git
 writes, a reviewer launch, policy adoption or plan approval:
 
 ```text
-node <guard> planning-worktree --repo <absolute-root> --change <full-name>
-node <guard> planning --repo <absolute-root> --change <full-name> --head <full-plan-sha>
+node <guard> planning-worktree --repo <absolute-root> --change <full-name> --parent <full-integrated-parent-sha> --target <verified-integrated-target-sha>
+node <guard> planning --repo <absolute-root> --change <full-name> --head <full-plan-sha> --plan <full-plan-sha> --target <verified-integrated-target-sha>
 node <guard> policy-context --repo <absolute-root> --change <full-name> --plan <full-plan-sha> --target <verified-integrated-target-sha>
 ```
 
-`planning-worktree` enumerates actual draft files, including untracked specs;
-`planning` uses the committed tree. Both select exactly `planning()` inputs:
-repository `openspec/config.yaml`, change `.openspec.yaml`, proposal, tasks,
-design when present, and every file under `specs/`. Evidence files are excluded.
+`planning-worktree` reads the draft, including untracked specs, against the
+verified integrated parent. `planning` reads the committed tree. Both include
+the repository config, change metadata, proposal, tasks, design and specs under
+the selected inventory policy. The policy-bound forms above also include
+`adr.md` for adopted Intent-Driven changes. Without the parent or plan and target
+arguments, the inventory uses the legacy layout. Use the policy-bound committed
+`planning` invocation at the frozen SHA for the approval inventory, and
+`policy-context` to verify its integrated parent and planning modes.
+Evidence files are excluded.
 Both return raw-file SHA-256 `inputs`; only committed `planning` also returns the
 normalized path/mode-framed `planDigest`. Checkbox-only progress preserves that
 digest but changes raw task hashes. Never compare execution progress to draft raw
@@ -330,3 +335,123 @@ A root `openspec-low-touch` marker is interpreted only at the verified
 integrated parent. Follow [integrated low-touch delivery](low-touch.md) for
 its schema inventory, paid-review, harness, exact task-completion and
 protected event policies. Frozen legacy approvals keep their original hashes.
+## Intent-driven ADRs and design evidence
+
+The adopting project's integrated contributor contract selects staged ADR
+custody with `<!-- openspec-intent-adr: staged-v1 -->` and bounded low-touch
+inventory. The OpenSpec project default or change's literal `schema: intent-driven`
+then selects the native flow from proposal through specs and design to ADR and
+tasks. Apply the project's copy of the external schema under its setup authority.
+Use the native ADR artifact at `openspec/changes/<change>/adr.md` and reconcile
+upstream instructions about repository ADR writes with the integrated delivery
+policy. Read existing ADRs for design context. During planning, write inside the
+change directory and include the manifest in native validation, the planning
+inventory, the charter packet and the freeze. Required interactive proposal
+rules such as `Must use grill-me skill` require an attended draft. Finish that
+step with the operator before resuming the applicable validation and approval.
+Use the policy-bound [inventory commands](#read-only-inventory-and-integrated-parent)
+to verify the draft and the frozen approval inventory.
+
+Record a durable decision when it sets a long-lived boundary, dependency,
+interface or significant quality trade-off that affects later changes. Give
+one decision its own ADR. Pick a form that fits the reader's needs.
+
+- MADR-minimal records the context, chosen option and consequences. Include
+  the alternatives and trade-offs that explain the choice.
+- Nygard orders the context, decision and consequences after the status.
+  Include the relevant forces and favorable and unfavorable outcomes.
+- A Y-statement puts the situation and constraint first, then states the
+  option chosen, the alternative declined, the benefit and the trade-off.
+
+Apply three checks before recommending acceptance.
+
+1. Establish why the decision is durable and who or what it affects.
+2. Show that the decision follows from the forces and alternatives. Read
+   the in-force ADRs and explain any proposed departure.
+3. Make the consequences testable. Identify a verification signal or
+   counterexample and verify custody, including each supersession link.
+
+Keep the native review summary and in-force ADR list in the manifest. Stage
+each durable decision as a complete record in a fenced `adr` block.
+
+````markdown
+~~~adr
+# Use the existing catalog store
+
+Status: proposed
+Date: YYYY-MM-DD
+Supersedes: ADR-0003
+
+## Context
+
+Catalog reads must survive application restarts.
+
+## Decision
+
+Use the existing catalog store. A second store would require data reconciliation.
+
+## Consequences
+
+The reader shares the store's availability budget. Verify recovery after a restart.
+~~~
+````
+
+Omit the `Supersedes:` header for a new decision. Its comma-separated references
+use `ADR-NNNN` or exact `adr/NNNN-<slug>.md` paths. Keep Status, Date and
+Supersedes directly below the title and use a longer outer fence for a decision
+that contains a fenced example. When there are zero durable decisions, use
+the native manifest line `- None - no major durable architectural decisions were introduced.`
+in the new-decisions section.
+
+After freeze and approval, use the execution grant to add a lowercase
+`adr/NNNN-<slug>.md` for each approved decision. Allocate consecutive numbers
+from the highest number in the baseline. Copy the block content exactly except
+for an optional matching numeric title prefix, the acceptance status
+(`accepted` or `accepted, supersedes ADR-NNNN`) and the ISO date. Accepted
+records retain their bytes. Supersede one by adding a new record that names it.
+The in-force set consists of accepted records without an incoming supersession
+link. At finish, reconcile all frozen blocks and numbered outputs one-to-one
+against the approved base. An empty manifest requires an empty materialization set.
+
+### C4 views with Mermaid
+
+Choose the view based on the reader's question. A context view shows the
+people and external systems at the boundary. A container view shows running
+applications and data stores and their communications. A component view
+explains the responsibilities inside one container when that detail matters.
+Use a regular Mermaid flowchart with stable node IDs, labeled boxes,
+system boundaries as subgraphs and directed, verb-labeled dependencies.
+Keep each diagram at one level and add a sentence about its scope.
+
+```mermaid
+flowchart LR
+    reader["Catalog reader (person)"]
+    subgraph catalog["Catalog system"]
+        api["Catalog API (application)"]
+        data["Catalog store (data store)"]
+        api -->|Reads catalog records| data
+    end
+    reader -->|Requests catalog entries| api
+```
+
+ADR and C4 guidance adapts ideas from Intent-Driven Development Skills
+(copyright 2026, MIT). See the [upstream skills and license](https://github.com/intent-driven-dev/skills/blob/main/LICENSE)
+and [MADR](https://adr.github.io/madr/). Keep formatting choices in the
+adopting project's documentation or the active conversation. Installed skill
+files and preferences remain read-only during delivery.
+
+### State projection and counterexample replay
+
+Choose the reader and the question first. Project only the state they can
+observe or must act on, such as a reservation holder, its expiry and whether
+another request can proceed. Describe the starting state, triggering event,
+permitted transition, and observable result. Use a short trace table with
+columns for event, previous state, next state and invariant when ordering,
+concurrency, retries or recovery matter.
+
+For a counterexample, record the initial state, ordered inputs and the first
+step that violates the invariant. Reduce it to the shortest revealing trace.
+Replay that trace with a deterministic fixture at the normal program entry
+point, assert the reader-visible result, and check the successful path as
+well. Use the project's available test stack. The guidance requires no
+special verifier, Java, TLC or network-downloading runtime setup.

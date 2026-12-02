@@ -870,9 +870,9 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.16.8 and `openspec-next` 0.9.0 in
-`openspec-development` 1.16.8, and core skill 0.31.5 in
-`autonomous-orchestration` 1.21.6. The `delivery-operations` bundle is 1.3.0,
+Current source versions are delivery 1.17.1 and `openspec-next` 0.9.0 in
+`openspec-development` 1.17.1, and core skill 0.32.1 in
+`autonomous-orchestration` 1.22.1. The `delivery-operations` bundle is 1.3.0,
 Supervisor is 1.2.0, and wiki sync is 1.3.0.
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
@@ -945,3 +945,31 @@ strict OpenSpec and issue-required metadata checks on the exact child; finish
 readiness verifies both identities and the task-completion proof. Other changes
 require the full exact-child gates. See the delivery runtime reference for
 inputs and the separate authority boundary.
+
+## Downstream Intent-Driven planning
+
+This distribution uses `spec-driven`. A downstream project adopting the
+optional external Intent-Driven schema can select the delivery custody
+convention in its integrated contributor contract with
+`<!-- openspec-intent-adr: staged-v1 -->` and bounded low-touch inventory.
+For later plans, the native schema is selected with a literal
+`schema: intent-driven` in project config or change metadata. An explicit
+change selection takes precedence. Earlier plans keep their pinned behavior.
+
+Work through proposal, specs and design, the staged ADR review manifest
+`openspec/changes/<change>/adr.md`, and native tasks. Confine planning edits to
+the change directory. Bind the manifest bytes into the inventory, digest and
+approach packet. An unattended proposal stops when the proposal rules require
+interactive work, for example `Must use grill-me skill`. Complete that step
+with the operator in an attended planning session.
+
+After freeze and approval, use the scoped execution grant to materialize
+approved decisions under `adr/`. Retain the existing accepted files and
+validate the `Supersedes:` graph. Each new record must match one frozen
+decision with changes limited to numbering, slug, acceptance status and date.
+Finish reconciles every approved decision against exactly one accepted file.
+If parallel work changes the numbered ledger, reconcile the approved base and
+sequence through the applicable exact-revision workflow.
+
+See the [installation requirements](openspec-installation.md#optional-intent-driven-schema)
+and the [portable ADR and design guidance](../skills/software-development/openspec-delivery/references/delivery-policy.md#intent-driven-adrs-and-design-evidence).

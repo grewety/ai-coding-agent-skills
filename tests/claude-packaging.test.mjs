@@ -238,7 +238,8 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.ok(deliveryEntry, "individual delivery ZIP must be advertised");
   const deliveryArchive = unzipSync(await readFile(path.join(output, "downloads", deliveryEntry.file)));
   // Explicit pair checks must not depend on the generator's discovery inventory.
-  for (const file of ["references/evidence-retention.md", "scripts/evidence-retention.mjs", "scripts/delegated-delivery.mjs"]) {
+  for (const file of ["references/evidence-retention.md", "scripts/evidence-retention.mjs", "scripts/delegated-delivery.mjs",
+    "references/delivery-policy.md", "scripts/adr-guard.mjs"]) {
     const canonical = await readFile(path.join(root, "skills/software-development/openspec-delivery", file));
     for (const [archive, key] of [[deliveryArchive, `openspec-delivery/${file}`], [integrationArchive, `skills/openspec-delivery/${file}`]]) {
       assert.ok(Object.hasOwn(archive, key), `ZIP omits ${key}`);
