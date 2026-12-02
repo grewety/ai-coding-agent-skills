@@ -81,7 +81,10 @@ configured cap. A mismatch or exhausted ceiling stops.
 For a content-bound Goal-First card, use `contentApproval: true` when
 displaying and replaying it. A clean rebase requires matching covered bytes and
 integrated policy markers. Legacy approvals stay SHA-bound; exact-head gates,
-candidate review and finish still bind the new SHA. Direct non-journal
+candidate review and finish still bind the new SHA. If finish inherits a review
+through a verified rebase, report the reviewed SHA, the successor SHA and the
+lineage proof. If lineage fails verification, obtain ordinary independent
+review at the successor SHA. Direct non-journal
 delegated authority requires a separately matching runtime assignment.
 
 ## Prepare, approve and deliver
@@ -214,17 +217,28 @@ authority. From another host use the equivalent activation syntax above.
    stops the automatic path.
 4. Once protected merge is verified, run the declared integrated gates on
    the actual containing revision. Prepare the receipt and record-only
-   archive. Run full `npm test` on the exact archived tree using the packaged
+   archive. Route any non-archive changes through ordinary implementation
+   review and integration before preparing a record-only closure. Run full `npm test` on the exact archived tree using the packaged
    disposable gate procedure. A qualifying schema-2 record-only closure may
    instead use the verified complete archive-only tree comparison, byte-identical
    relocation, receipt lineage and exact closure gates when the integrated policy
    permits it. Otherwise obtain a fresh independent factual review bound to the
-   closure SHA and gates before publishing the closure PR. Use a factual
+   closure SHA after closure gates and before publishing the closure PR. Every
+   factual closure review, including an elective review, uses a distinct session,
+   packet and JSON. Check receipt facts, evidence lineage, gates and the complete
+   archive change. Use a factual
    issue link and explain that the issue will be closed explicitly after
    protected merge and archive readback. Automatic closure could precede that
    evidence. Verify the accepted receipt, close explicitly, and read back the
    issue state. A failure pauses for
    evidence, repair or revert within its own authority.
+
+For an explicitly authorized schema-3 operator-waived closure receipt, retain
+the exact-head review with findings and bind the waiver and inline
+`deferredItems` to the independently retained direct-edit authority. The
+waiver covers the named implementation findings. Keep exact candidate and
+integrated gates and obtain fresh factual review of the archive closure.
+Earlier archived receipts replay under their original interpretation.
 5. Reconcile all verified dedicated worktrees from this and earlier runs.
    Remove individually without force only when the fresh preview permits it.
    Recheck registration and path absence and retained refs after each removal.

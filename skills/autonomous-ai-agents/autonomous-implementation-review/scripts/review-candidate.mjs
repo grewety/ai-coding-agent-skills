@@ -12,7 +12,7 @@ import { buildExport, checkExport, checkSealedDirectory, digest, equal, fields, 
   git, prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, utf8, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { observeDirectRuntime, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
-import { autoDetachedWorkspace, checkPacketTurns, reviewClock, trustedJson } from "./review-preflight.mjs";
+import { autoDetachedWorkspace, checkPacketTurns, mixedReviewerExecution, reviewClock, trustedJson } from "./review-preflight.mjs";
 import { tokenLaunchIdentity, checkProbeSpend, checkReviewSpend, writeReviewAdmission, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
@@ -462,6 +462,7 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
   const native = Buffer.from(observations.flatMap((item) => item?.report ? [item.report.trimEnd()] : []).join("\n\n") +
     (observations.some((item) => item?.report) ? "\n" : ""));
   const runtime = directRuntime(expect, request.session, observations);
+  const reviewerExecution = mixedReviewerExecution(observations);
   const record = { schemaVersion: 2, transport: "direct-cli", requestSha256: expect.requestSha256,
     exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256, ...proof, launches, schedule, captures };
   const files = { "launch.json": jsonBytes(record),
@@ -508,7 +509,7 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
     deliveryAccepted: false,
     files: [...Object.entries(files), ["request.md", requestBytes], ["result.json", resultBytes]]
       .map(([name, bytes]) => describe(name, bytes)) });
-  return { phase, sessions, coverage, proof, runtime, handoff, approach, result, files, status, failure, bound, observations, citations };
+  return { phase, sessions, coverage, proof, runtime, reviewerExecution, handoff, approach, result, files, status, failure, bound, observations, citations };
 }
 
 async function verifyDirect(directory, request, expect, prepared, internal = false, retry = null, localParent = null, depth = 0) {
@@ -535,6 +536,7 @@ async function verifyDirect(directory, request, expect, prepared, internal = fal
   return { phase: replay.phase, transport: "direct-cli", coverage: replay.coverage, ...replay.proof, sessions: replay.sessions,
     ...(replay.failure?.rejection ? { rejection: replay.failure.rejection } : {}),
     result: replay.result, ...(replay.approach ? { approach: replay.approach } : {}), deliveryAccepted: false,
+    ...(replay.reviewerExecution ? { reviewerExecution: replay.reviewerExecution } : {}),
     ...(replay.citations?.pending.length ? { citationWarnings: replay.citations.pending.map(({ warning }) => warning) } : {}),
     ...(internal ? { replay } : {}) };
 }
@@ -600,6 +602,7 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
     const statusSha256 = hash(status);
     const verified = await verifyDirect(directory, request, { ...expect, statusSha256 }, prepared, false, retry, localParent);
     return { phase: verified.phase, transport: verified.transport, coverage: verified.coverage, ...replay.proof, statusSha256,
+      ...(verified.reviewerExecution ? { reviewerExecution: verified.reviewerExecution } : {}),
       ...(config.schemaVersion === 4 ? { openCitations: Boolean(replay.citations?.pending.length),
         citationResolved: Boolean(request.snapshot.citationPrior && replay.proof.proofComplete &&
           replay.citations?.pending.length === 0) } : {}),

@@ -262,6 +262,8 @@ export function sanitizeNative({ stdout, format, cwd, files, redactions = [], la
   }
   const observed = format === "text" ? { answer: utf8(stdout), nativeSession: null } :
     reviewAnswer(jsonl(stdout), format, { cwd, session: launch.session });
+  if (format === "agy-json" && launch.runtime.authenticationMode === "native-home")
+    need(uuid(observed.nativeSession), "Missing Antigravity conversation identifier");
   need(observed.nativeSession === null || /^[a-zA-Z0-9_.-]{1,128}$/.test(observed.nativeSession), "Invalid native session identifier");
   need(!observed.nativeSession || redactions.every((value) => !value || !observed.nativeSession.includes(value)),
     "Native session exposed a host path or environment value");
@@ -379,6 +381,8 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
       observed = { answer: events[0].report, nativeSession: null };
     } else {
       observed = reviewAnswer(events, format, { cwd: "/review", session: launch.session });
+      if (format === "agy-json" && runtime.authenticationMode === "native-home")
+        need(uuid(observed.nativeSession), "Missing retained Antigravity conversation identifier");
       need(/^[a-zA-Z0-9_.-]{1,128}$/.test(observed.nativeSession) &&
         boundModel(observed, runtime.model), "Retained native session or model differs");
     }

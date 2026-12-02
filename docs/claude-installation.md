@@ -190,8 +190,8 @@ disposable detached checkouts use the cache root. Installation and account sync
 leave these project locations to the operator.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-The source catalog's `openspec-development` 1.20.0 includes `openspec-delivery`
-1.20.0 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.21.0 includes `openspec-delivery`
+1.21.0 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -201,7 +201,7 @@ skill/plugin ZIP exports. The evidence command supports authorized exact-SHA gat
 capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
-`autonomous-orchestration` is 1.24.0 (core skill 0.34.0) and `openspec-next` is
+`autonomous-orchestration` is 1.25.0 (core skill 0.35.0) and `openspec-next` is
 0.10.0. The current source version of `delivery-operations` is 1.6.0, wiki sync is
 1.6.0, and Supervisor is 1.4.0. Check the public marketplace and downloads for published versions.
 After installing the wiki skill, use the [wiki bootstrap and upgrade
@@ -249,6 +249,15 @@ Before release, repeat native validation with `claude plugin validate <path>` an
 install into an isolated scratch home, never a real agent profile. Run the
 repository's separate Hermes release security gate. A native validator pass is
 not a directory listing, Anthropic policy review, or Hermes scanner verdict.
+
+```sh
+scratch=$(mktemp -d)
+for bundle in openspec-development autonomous-orchestration delivery-operations intent-driven-testing; do
+  unzip -q "dist/downloads/$bundle.plugin.zip" -d "$scratch/$bundle" || break
+  HOME="$scratch" CLAUDE_CONFIG_DIR="$scratch/config" claude plugin validate "$scratch/$bundle" || break
+done
+```
+
 After an authorized publication, fetch the download inventory and every ZIP,
 verify their checksums, and test both GUI upload and repository installation in
 Claude Desktop with the intended plan and organization policy. Record actual

@@ -464,13 +464,12 @@ dispatching. Use `/goal show` to inspect the drafted contract. Pause or clear it
 if it materially misstates the change.
 
 The operator decides when and where to send the goal. After submission,
-`autonomous-implementation-review` keeps that session as orchestrator and
-launches fresh implementer and read-only reviewer sessions through the selected
-qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`),
-publishing sealed attempt handoffs (`worker-handoff.mjs`) and exposing any
-native human-input wait on the same session (`exposeOperatorInteraction`,
-native CLI or fresh Herdr fallback pane). It never resets or runs a worker in
-the orchestrator session. A displayed goal grants no execution authority.
+the authorized Driver edits directly in the isolated checkout after checking
+the integrated-parent policy and its local grant. An explicitly assigned
+terminal sub-worker uses the qualified adapter and publishes a sealed attempt
+handoff. The independent reviewer uses a fresh read-only session. Git and
+native task progress stay with the Driver. A displayed goal grants no execution
+authority.
 
 #### Configure and verify qualified terminal adapters
 
@@ -816,9 +815,9 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.20.0 and its affected
-`openspec-development` plugin 1.20.0; `openspec-next` is 0.10.0 and
-`autonomous-orchestration` is 1.24.0 (core skill 0.34.0). The `delivery-operations`
+Current source versions are delivery 1.21.0 and its affected
+`openspec-development` plugin 1.21.0; `openspec-next` is 0.10.0 and
+`autonomous-orchestration` is 1.25.0 (core skill 0.35.0). The `delivery-operations`
 bundle is 1.6.0, wiki sync is 1.6.0, and Supervisor is 1.4.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's

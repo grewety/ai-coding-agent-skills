@@ -16,6 +16,7 @@ import { finishCreditDecision, finishCreditGrant, finishCreditJournal, paidFinis
   settleFinishCredit, zeroCostRetryTrigger } from "./finish-trigger-credits.mjs";
 import { need, observed, privateRecords, same, sealedObservation, text } from "./operator-records.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
+import { verifyWaivedFindings } from "./waived-receipt.mjs";
 
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -317,7 +318,7 @@ function readFinishRemote({ checkpoint, grant, identity, read }, ref, now, archi
 }
 
 async function verifyGovernedReview({ policy, identity, records, readback, handover, head, base, gate, host, verifyHandover,
-  finishReference, requiredAcceptance }) {
+  finishReference, requiredAcceptance, waived }) {
   need(verifyHandover && handover?.kind === "review-candidate" && handover.waivers === undefined &&
     digest(handover.requestFileSha256) && digest(handover.expectFileSha256) &&
     ["request", "expect", "output", "exportDirectory"].every((key) => retainedPath(records, { file: handover[key] })),
@@ -325,7 +326,7 @@ async function verifyGovernedReview({ policy, identity, records, readback, hando
   const replay = await verifyHandover(handover);
   const proof = replay.reviewProof;
   const { result: reviewed, request, reviewSnapshot: snapshot, reviewPolicyBinding: binding } = replay;
-  need(reviewProofMatches(policy, replay) && replay.phase === "complete" && proof?.zeroWaiver === true &&
+  need(reviewProofMatches(policy, replay) && replay.phase === "complete" && (waived ? proof?.zeroWaiver === false : proof?.zeroWaiver === true) &&
     same(proof, readback.reviewProof) && digest(proof.statusSha256) &&
     proof.reviewedHead === head && proof.reviewedPlan === identity.plan && proof.reviewedPlanDigest === policy.planDigest &&
     proof.session === readback.session && proof.reference === readback.reference &&
@@ -342,6 +343,10 @@ async function verifyGovernedReview({ policy, identity, records, readback, hando
     (finishReference !== undefined || identity.mode !== "goal-first" ||
       request.acceptance.includes(`goal-contract:${identity.planDigest}`)),
   "Finish review lacks matching proof, zero-waiver evidence or exact retained identity");
+  if (waived) {
+    verifyWaivedFindings(waived, proof, reviewed);
+    return { proof, findings: reviewed.findings };
+  }
   return proof;
 }
 
@@ -643,11 +648,12 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
     try { recordOnly = verifyRecordOnlyClosure({ repo, change, verified: integrated.head, head: closure.head,
       archive: closure.archive, receiptPath: closure.receiptPath, receiptSha256: closure.receiptSha256 }); } catch { /* Independent review remains required. */ }
   }
-  if (!recordOnly && (!closureReviewPass(remote.closureReview, identity, grant, { ...closure, gateObservedAt: closureGate.observedAt }, anchor.implementationReview) ||
+  const factual = !recordOnly || Boolean(remote.closureReview);
+  if (factual && (!closureReviewPass(remote.closureReview, identity, grant, { ...closure, gateObservedAt: closureGate.observedAt }, anchor.implementationReview) ||
       !(time(remote.closureReview.observedAt) <= now))) {
     return observe(result("review-closure", "EXACT_CLOSURE_REVIEW_PENDING", { head: closure.head }));
   }
-  if (policy.proofLevel && !recordOnly) {
+  if (policy.proofLevel && factual) {
     closureReviewProof = await verifyGovernedReview({ policy, identity, records, readback: remote.closureReview,
       handover: remote.closureReview.handover, head: closure.head, base: integrated.head, gate: closureGate,
       host: anchor.hostConfigurationSha256, finishReference: grant.reference, verifyHandover });
@@ -658,7 +664,7 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
     const harness = verifyReviewHostHarness(policy, { hostConfiguration: input.hostConfiguration, harness: closure.harness,
       candidate: closure.head, excluded: [repo, workspace], now });
     need(input.hostConfiguration.sha256 === anchor.hostConfigurationSha256, "Closure host binding differs");
-    if (!recordOnly && harness) need(remote.closureReview.harnessSha256 === harness.sha256 &&
+    if (factual && harness) need(remote.closureReview.harnessSha256 === harness.sha256 &&
       time(harness.observedAt) <= time(remote.closureReview.observedAt), "Closure review harness binding differs");
   }
   const closed = await verifyReadyPublication(publication(identity, grant, remote, "closure", closure.head, checkpoint, now, triggerPolicy, credits),

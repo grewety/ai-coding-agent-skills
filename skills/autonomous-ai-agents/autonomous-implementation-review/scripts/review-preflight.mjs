@@ -62,6 +62,13 @@ export function directRuntime(expect, session, observations) {
     configurationSource: expect.configurationSha256, configurationScope: "direct-cli", readOnly: true };
 }
 
+export function mixedReviewerExecution(observations) {
+  const packets = observations.flatMap(({ reviewer }, index) => reviewer ?
+    [{ packet: index + 1, session: reviewer.session, model: reviewer.runtime.model }] : []);
+  const models = [...new Set(packets.map(({ model }) => model))];
+  return models.length > 1 ? { mixedModels: true, models, packets } : undefined;
+}
+
 export function collectFallbackSession(launch, sessions, priorSessions, nativeSessions, request) {
   if (!launch.fallback) return;
   const session = launch.fallback.session;

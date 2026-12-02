@@ -562,4 +562,7 @@ test("mixed primary and fallback packet attribution replays each reviewer", { sk
   assert.equal(receipt.reviewers[0].session, launches[0].session);
   assert.equal(receipt.reviewers[1].session, launches[1].fallback.session);
   assert.equal(receipt.reviewers[1].runtime.model, "gemini-4-carbon-medium");
+  assert.deepEqual(verified.reviewerExecution, { mixedModels: true,
+    models: ["claude-opus-5-5-medium", "gemini-4-carbon-medium"],
+    packets: receipt.reviewers.map(({ session, runtime }, index) => ({ packet: index + 1, session, model: runtime.model })) });
 });

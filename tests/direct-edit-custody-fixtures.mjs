@@ -7,6 +7,46 @@ import { verifyReceiptEvidence } from "../skills/software-development/openspec-d
 import { directEditReadiness, sealDirectEdit } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 
 export function registerDirectEditTests({ test, fixture, git }) {
+test("schema-3 operator waiver closes only the exact independently reviewed findings", async (t) => {
+  const f = fixture(t, [], undefined, "receipt-only", false, false, false, true, false, true);
+  const { identity, repo, head, workspace, records, change, issue } = f;
+  const candidateGate = f.gate(head, "waived-candidate"), integratedGate = f.gate(head, "waived-integrated");
+  const review = f.makeReview(head, identity.plan, candidateGate.wrapperSha256, "waived-implementation");
+  const finding = { severity: "medium", path: "accepted.txt", line: 1, impact: "Fixture", trigger: "Fixture", remedy: "Follow-up" };
+  const replay = JSON.parse(readFileSync(review.handover.request));
+  replay.reviewProof.zeroWaiver = false;
+  Object.assign(replay.result, { verdict: "findings", nativeVerdict: "Verdict: Findings", findings: [finding] });
+  const replayRef = f.save("waived-review-replay", replay);
+  const handover = { ...review.handover, request: replayRef.file, expect: replayRef.file, output: replayRef.file,
+    exportDirectory: replayRef.file, requestFileSha256: replayRef.sha256, expectFileSha256: replayRef.sha256 };
+  const waived = { operatorWaiver: { reference: "operator-waiver", obligation: "implementation-review-findings" },
+    deferredItems: [{ source: review.reference, severity: finding.severity, path: finding.path, line: finding.line,
+      disposition: "deferred", rationale: "Approved follow-up", followUp: "issue-184" }] };
+  const authority = f.save("waived-authority", { schemaVersion: 1, kind: "direct-edit-authority", authorized: true,
+    reference: "operator", orchestrator: "orchestrator", identity, integrated: head, verified: head, pullRequest: f.url + "1",
+    hostConfigurationSha256: f.hostConfiguration.sha256, verifierSha256: review.handover.verifierSha256,
+    closureGates: [["npm", "test"]], waivedReceipt: waived });
+  const directEditCustody = f.save("waived-custody", { schemaVersion: 1, kind: "direct-edit-custody", records, identity, authority,
+    implementationGate: candidateGate.ref, integratedGate: integratedGate.ref, handover,
+    implementationReview: { session: review.session, reference: review.reference, reviewProof: replay.reviewProof },
+    mergeReadbacks: f.pr(1, head, "MERGED", head).assertion, hostConfigurationSha256: f.hostConfiguration.sha256 });
+  const request = { repo, change, head, base: identity.policyRevision, plan: identity.plan, target: identity.targetRevision,
+    mode: identity.mode, "expect-plan": identity.planDigest };
+  const verification = { issue, pullRequest: f.url + "1", integrated: head, verified: head, target: head,
+    policyTarget: identity.targetRevision, limit: 10, directEditCustody, waived };
+  const sealed = await sealDirectEdit({ kind: "receipt", request, records, workspace,
+    output: path.join(records, "operator-waived.json"), verification }, f.verifyHandover);
+  const receipt = JSON.parse(readFileSync(sealed.output));
+  assert.equal(receipt.schemaVersion, 3);
+  assert.equal(receipt.reviewProof.zeroWaiver, false);
+  assert.deepEqual(receipt.review.findings, [finding]);
+  const verify = (file) => verifyReceiptEvidence({ ...verification, repo, change, receipt: file,
+    verifyHandover: f.verifyHandover }, false);
+  assert.equal((await verify(sealed.output)).deterministicClosureEligible, false);
+  const wrong = f.save("waived-stale-source", { ...receipt, deferredItems: [{ ...waived.deferredItems[0], source: "wrong-review" }] });
+  await assert.rejects(verify(wrong.file), /independently retained authority/);
+});
+
 test("schema-2 direct closure verifies the archive tree without a paid closure review", async (t) => {
   const f = fixture(t, [], undefined, "receipt-only", false, false, false, true, false, true);
   const { identity, head, repo, workspace, records, change, issue } = f;

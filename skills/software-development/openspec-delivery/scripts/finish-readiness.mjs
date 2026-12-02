@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { git, gitEnvironment } from "./git-environment.mjs";
+import { verifyWaivedReceiptAuthority, waivedReceiptKind, waivedReceiptProvenance, verifyWaivedFindings } from "./waived-receipt.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requirementMark = /^### Requirement: (\S.*)$/;
@@ -54,7 +55,13 @@ export function verifyRecordOnlyClosure({ repo, change, verified, head, archive,
       const original = before.get(active + name.slice(archivePrefix.length));
       if (name === receiptPath && !original) {
         const entry = after.get(name);
-        need(entry?.mode === '100644' && sha256(git('cat-file', 'blob', entry.oid)) === receiptSha256, 'Receipt bytes differ');
+        need(entry?.mode === '100644', 'Receipt bytes differ');
+        const bytes = git('cat-file', 'blob', entry.oid);
+        need(sha256(bytes) === receiptSha256, 'Receipt bytes differ');
+        let receipt;
+        try { receipt = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { /* Older proof validates bytes only. */ }
+        need(receipt?.schemaVersion !== 3 && receipt?.recordKind !== waivedReceiptKind,
+          'An operator waiver requires fresh factual closure review');
       } else need(equalEntry(original, after.get(name)), 'Unexpected archive content');
     } else need(equalEntry(before.get(name), after.get(name)), 'Non-archive content changed');
   }
@@ -275,7 +282,9 @@ export async function finishPrFixReadiness(input, result, ref, verifyHandover, o
 // Compose existing exact-edge verifiers without allowing the direct-edit route
 // to substitute a worker checkpoint or weaken either review or gate proof.
 export async function directEditReview({ request, custody, identity, records, policy, gate, approvedGates,
-  pullRequest, integrated, verified, verifyHandover, gatePass, verifyReview, verifyIntegration }) {
+  pullRequest, integrated, verified, verifyHandover, gatePass, verifyReview, verifyIntegration, waived }) {
+  need(!waived || !custody.rebaseLineage && !custody.taskCompletion && !custody.prFixLineage,
+    'Operator waiver requires independent review at the exact implementation head');
   if (custody.rebaseLineage) {
     need(!custody.taskCompletion && !custody.prFixLineage, 'Rebase review conflicts with other lineage');
     const rebase = await verifyRebaseReview(request, custody.rebaseLineage, verifyHandover, { records,
@@ -316,7 +325,8 @@ export async function directEditReview({ request, custody, identity, records, po
   need(reviewedGate.passed, 'Direct-edit reviewed parent gates failed');
   const reviewProof = await verifyReview({ policy, identity, records, readback: custody.implementationReview,
     handover: custody.handover, head, base: request.plan, gate: reviewedGate,
-    host: custody.hostConfigurationSha256, verifyHandover });
+    host: custody.hostConfigurationSha256, verifyHandover, waived });
+  if (waived) return { reviewProof: reviewProof.proof, waivedFindings: reviewProof.findings };
   return { reviewProof, completion };
 }
 
@@ -411,6 +421,9 @@ export async function sealDirectEdit(input, verifyHandover) {
     'Invalid direct-edit seal request');
   const workspace = payload.identity?.workspace ?? input.workspace;
   const records = privateRecords(input.records, [request.repo, workspace]);
+  const waived = verification.waived && waivedReceiptProvenance({
+    schemaVersion: 3, recordKind: waivedReceiptKind, ...verification.waived,
+  });
   need(path.isAbsolute(output) && path.dirname(output) === records, 'Direct-edit seal output must be a direct child of private records');
   let value;
   if (kind === 'authority') {
@@ -432,9 +445,10 @@ export async function sealDirectEdit(input, verifyHandover) {
   } else if (kind === 'custody' || kind === 'closure') {
     const handover = payload.handover;
     const replay = await verifyHandover(handover), proof = replay.reviewProof;
-    need(replay.phase === 'complete' && replay.deliveryAccepted === false && proof?.zeroWaiver === true &&
-      replay.result?.findings?.length === 0 && replay.result?.coverageLimitations?.length === 0,
-    'Direct-edit seal needs an independent zero-waiver review');
+    need(replay.phase === 'complete' && replay.deliveryAccepted === false, 'Direct-edit seal needs a complete independent review');
+    if (kind === 'custody' && waived) verifyWaivedFindings(waived, proof, replay.result);
+    else need(proof?.zeroWaiver === true && replay.result?.findings?.length === 0 &&
+      replay.result?.coverageLimitations?.length === 0, 'Direct-edit seal needs an independent zero-waiver review');
     const review = { session: proof.session, reference: proof.reference, reviewProof: proof };
     if (kind === 'custody') {
       value = { schemaVersion: 1, kind: 'direct-edit-custody', records, identity: payload.identity,
@@ -461,11 +475,13 @@ export async function sealDirectEdit(input, verifyHandover) {
     const reviewGates = directGateRows(records, parentRef, parent), gates = directGateRows(records, custody.integratedGate, verification.verified);
     const completion = replay.completion && { reviewedParent: replay.completion.reviewedParent,
       acceptanceChild: replay.completion.acceptanceChild, taskIds: replay.completion.taskIds };
-    value = { schemaVersion: 2, change: request.change, issueUrl: verification.issue, mode: request.mode,
+    value = { schemaVersion: waived ? 3 : 2, ...(waived ? { recordKind: waivedReceiptKind, ...waived } : {}),
+      change: request.change, issueUrl: verification.issue, mode: request.mode,
       base: request.base, head: request.head, plan: request.plan, planDigest: request['expect-plan'],
       integrated: verification.integrated, verified: verification.verified, integrationReference: verification.pullRequest, gates,
       review: { schemaVersion: 1, change: request.change, issueUrl: verification.issue, head: parent, planDigest: replay.rebase?.originalPlanDigest ?? request['expect-plan'],
-        verdict: 'pass', findings: [], reviewer: replay.reviewProof.session, reference: replay.reviewProof.reference, gates: reviewGates },
+        verdict: waived ? 'findings' : 'pass', findings: replay.waivedFindings ?? [],
+        reviewer: replay.reviewProof.session, reference: replay.reviewProof.reference, gates: reviewGates },
       reviewProof: replay.reviewProof, directEditCustody: { schemaVersion: 1, kind: 'direct-edit',
         custodySha256: custodyRef.sha256, integratedGateSha256: replay.integratedGateSha256 },
       ...(completion ? { taskCompletion: completion } : {}), ...(replay.prFix ? { prFixLineage: replay.prFix.proof } : {}),
@@ -538,13 +554,16 @@ async function replayFinishReviewProvenance(request, { finishCheckpoint, finishR
       try { recordOnly = verifyRecordOnlyClosure({ repo: request.repo, change: identity.change, verified, head: closure.head,
         archive: closure.archive, receiptPath: closure.receiptPath, receiptSha256: closure.receiptSha256 }); } catch { /* Require independent review. */ }
     }
-    if (!recordOnly) {
+    if (!recordOnly || remote.closureReview) {
       need(closureReviewPass(remote.closureReview, identity, grant,
         { ...closure, gateObservedAt: closureGate.observedAt }, anchor.implementationReview) &&
         time(remote.closureReview.observedAt) <= time(remote.observedAt), "Archived closure review differs");
       closureReviewProof = await verifyGovernedReview({ policy, identity: replayIdentity, records, readback: remote.closureReview,
         handover: remote.closureReview.handover, head: closure.head, base: verified, gate: closureGate,
         host: anchor.hostConfigurationSha256, finishReference: grant.reference, verifyHandover });
+      need(closureReviewProof.session !== reviewProof.session && closureReviewProof.reference !== reviewProof.reference &&
+        closureReviewProof.statusSha256 !== reviewProof.statusSha256,
+      "Archived factual closure review must use independent implementation review evidence");
       need(!fix || closureReviewProof.session !== fix.deltaReview.session && closureReviewProof.reference !== fix.deltaReview.reference,
         "Archived closure review must use independent evidence from the PR-fix review");
     }
@@ -556,7 +575,7 @@ async function replayFinishReviewProvenance(request, { finishCheckpoint, finishR
 // A direct-edit disposition replays independently retained evidence. It does not
 // create or imply a protected-finish checkpoint or grant remote authority.
 async function replayDirectEditCustody(request, { directEditCustody, directClosure, verifyHandover,
-  issue, pullRequest, integrated, verified, archiveHead, receiptSha256 }) {
+  issue, pullRequest, integrated, verified, archiveHead, receiptSha256, waived }) {
   need(directEditCustody && digest(directEditCustody.sha256) && verifyHandover,
     "Missing independently pinned direct-edit custody");
   const custody = sealedObservation(directEditCustody);
@@ -579,6 +598,7 @@ async function replayDirectEditCustody(request, { directEditCustody, directClosu
     [identity.repo, identity.workspace, records].every((root) => separate(root, custody.handover.verifier)) &&
     Array.isArray(authority.closureGates) && authority.closureGates.some((argv) => same(argv, ["npm", "test"])),
   "Direct-edit authority or exact integration identity differs");
+  if (waived || authority.waivedReceipt) verifyWaivedReceiptAuthority(waived, authority.waivedReceipt);
   ancestor(request.repo, request.head, integrated); ancestor(request.repo, integrated, verified);
   const policy = policyContext({ repo: request.repo, change: request.change, plan: request.plan, target: request.target });
   need(policy.proofLevel && ["goal-first", "task-guided"].includes(request.mode), "Unsupported direct-edit policy or mode");
@@ -605,7 +625,7 @@ async function replayDirectEditCustody(request, { directEditCustody, directClosu
   }
   await merged(custody.mergeReadbacks, request.head, integrated, pullRequest);
   const reviewed = await directEditReview({ request, custody, identity, records, policy, gate, approvedGates, pullRequest,
-    integrated, verified, verifyHandover, gatePass, verifyReview: verifyGovernedReview, verifyIntegration: verifyPrFixIntegration });
+    integrated, verified, verifyHandover, gatePass, verifyReview: verifyGovernedReview, verifyIntegration: verifyPrFixIntegration, waived });
   const { reviewProof } = reviewed;
   need(reviewProof.session !== authority.orchestrator && digest(reviewProof.reference), "Direct-edit review is not independent");
   let closureReviewProof;
@@ -623,7 +643,7 @@ async function replayDirectEditCustody(request, { directEditCustody, directClosu
     const closureGate = gatePass(closure.gate, records, identity, closure.head, authority.closureGates);
     need(closureGate.passed, "Direct-edit closure gates failed");
     if (closure.schemaVersion === 2) {
-      need(policy.proposeToFinishReady && verifyRecordOnlyClosure({ repo: request.repo, change: identity.change,
+      need(!waived && policy.proposeToFinishReady && verifyRecordOnlyClosure({ repo: request.repo, change: identity.change,
         verified, head: closure.head, archive: closure.archive, receiptPath: closure.receiptPath, receiptSha256 }),
       "Direct-edit record-only closure is unverified");
     } else {
@@ -634,7 +654,10 @@ async function replayDirectEditCustody(request, { directEditCustody, directClosu
       closureReviewProof = await verifyGovernedReview({ policy, identity, records, readback: closure.review,
         handover: closure.handover, head: closure.head, base: verified, gate: closureGate,
         host: custody.hostConfigurationSha256, verifyHandover, requiredAcceptance: `factual-closure:${receiptSha256}` });
-      need(closureReviewProof.session !== reviewProof.session && closureReviewProof.reference !== reviewProof.reference,
+      need(closureReviewProof.session !== reviewProof.session && closureReviewProof.reference !== reviewProof.reference &&
+        closureReviewProof.statusSha256 !== reviewProof.statusSha256 &&
+        closure.handover.requestFileSha256 !== custody.handover.requestFileSha256 &&
+        closure.handover.exportDirectory !== custody.handover.exportDirectory,
         "Direct-edit closure review is not independent of implementation review");
     }
   }
