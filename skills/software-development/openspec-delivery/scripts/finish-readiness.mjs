@@ -1,6 +1,6 @@
-import { candidate, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion } from "./change-guard.mjs";
+import { candidate, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion, verifyCandidateAdrs } from "./change-guard.mjs";
 import { verifyPrFixLineage, verifyRebaseReview, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
-import { planningLayout } from "./planning-inventory.mjs";
+import { capabilitySpec, planningLayout, validCapabilityPath } from "./planning-inventory.mjs";
 import { readBounded, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { privateRecords, sealedObservation } from "./operator-records.mjs";
 import { linkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -10,7 +10,6 @@ import { execFileSync } from "node:child_process";
 import { gitEnvironment } from "./git-environment.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
-const capabilityName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const requirementMark = /^### Requirement: (\S.*)$/;
 const operationMark = /^## (ADDED|MODIFIED|REMOVED|RENAMED) Requirements$/;
 
@@ -138,7 +137,7 @@ function operations(source) {
 }
 
 export function checkPromotion({ capability, delta, current, previous }) {
-  need(capability.split("/").every((part) => capabilityName.test(part)), "Invalid capability path");
+  need(validCapabilityPath(capability), "Invalid capability path");
   const actual = currentSpec(current, capability);
   const changes = operations(delta);
   const renamedTo = new Map(changes.filter(({ action }) => action === "RENAMED").map((entry) => [entry.to, entry.name]));
@@ -176,11 +175,16 @@ export function finishReadiness(input, result, completion, requireCheckout = tru
   }
   catch (error) { return report("CANDIDATE_UNVERIFIED", error.message); }
   if (!snapshot.tasksComplete) return report("NATIVE_OUTCOME_PENDING", null);
+  if (snapshot.intentAdr) {
+    try { verifyCandidateAdrs({ ...snapshot, repo, change }, true); }
+    catch (error) { return report("ADR_MATERIALIZATION_UNVERIFIED", error.message); }
+  }
   const layout = planningLayout(change);
   const { inputs } = planning(repo, head, change, snapshot.customPlanning);
   const promoted = [];
   for (const file of Object.keys(inputs).filter((name) => name.startsWith(`${layout.specs}/`) && name.endsWith("/spec.md"))) {
-    const capability = file.slice(layout.specs.length + 1, -"/spec.md".length);
+    const capability = capabilitySpec(layout.specs, file);
+    if (!capability) return report("CURRENT_SPEC_PROMOTION_UNVERIFIED", { path: file, reason: "Invalid capability path" }, promoted);
     const currentFile = `openspec/specs/${capability}/spec.md`;
     try {
       const delta = committedDocument(repo, head, file);

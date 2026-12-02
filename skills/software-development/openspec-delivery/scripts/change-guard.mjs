@@ -7,11 +7,13 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { gitEnvironment, inspectAttributeFree, inspectImmutableStore, inspectSimpleRoot } from "./git-environment.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
-import { planningBudget, planningLayout, planningLimits, safePlanningPath } from "./planning-inventory.mjs";
+import { planningBudget, planningLayout, planningLimits, safePlanningPath, intentAdrAdopted } from "./planning-inventory.mjs";
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { createPrFixRange } from "./pr-fix-lineage.mjs";
 import { createPlanningInventory, verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 import { goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
+
+import { confineAdrDraft, createAdrGuard } from "./adr-guard.mjs";
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -19,8 +21,9 @@ const decode = (bytes, message) => {
   try { return decoder.decode(bytes); } catch { throw new Error(message); }
 };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
-const { taskLines, planningWorktree, blobSize, planningBlob } = createPlanningInventory({ repository, decode, runGit, ignoredOutputs });
-export { planningWorktree };
+const { committedDocument, customPlanningTree, taskLines, planningWorktree, blobSize, planningBlob } = createPlanningInventory({ repository, decode, runGit, ignoredOutputs, entries });
+const { verifyPlan, verifyHead, checkCandidateParent, verifyCandidate: verifyCandidateAdrs, verifyIntegrated } = createAdrGuard({ entries, committedDocument });
+export { committedDocument, planningWorktree, verifyCandidateAdrs, verifyIntegrated as verifyIntegratedAdrs };
 
 const childEnv = () => gitEnvironment(process.env);
 const MAX_EVIDENCE_BYTES = 1024 * 1024;
@@ -155,25 +158,6 @@ function entries(repo, ref, paths, shallow = false) {
   }
   return tree;
 }
-function customPlanningTree(repo, ref, layout, budget) {
-  const tree = entries(repo, ref, ["openspec/config.yaml", layout.directory], true);
-  function visit(prefix, entry) {
-    requireThat(entry?.type === "tree", `Planning directory is not regular: ${prefix}`);
-    budget.add(prefix, null);
-    for (const [basename, child] of entries(repo, entry.oid, [], true)) {
-      budget.visit();
-      requireThat(!basename.includes("/") && safePlanningPath(basename), "Unsafe Git planning tree entry");
-      const file = prefix + "/" + basename;
-      if (!layout.includes(file)) continue;
-      requireThat(!tree.has(file), "Duplicate Git planning path");
-      tree.set(file, child);
-      if (child.type === "tree" && !layout.required.includes(file)) visit(file, child);
-    }
-  }
-  visit(layout.directory, tree.get(layout.directory));
-  return tree;
-}
-
 function root(change) {
   return `${planningLayout(change).directory}/`;
 }
@@ -310,7 +294,7 @@ export function goalContractContentDigest(repo, ref, change, policyRevision, tar
   const proposal = `${layout.directory}/proposal.md`;
   const task = `${layout.directory}/tasks.md`;
   // Preserve legacy content identity until the packet-cap policy is adopted.
-  const paths = Object.keys(snapshot.inputs).filter((file) => policy.lowTouch?.maxPackets !== undefined ||
+  const paths = Object.keys(snapshot.inputs).filter((file) => policy.intentAdr || policy.lowTouch?.maxPackets !== undefined ||
     file === proposal || file === task || file.startsWith(`${layout.specs}/`)).sort();
   requireThat(paths.includes(proposal) && paths.includes(task) && paths.some((file) => file.startsWith(`${layout.specs}/`)),
     "Incomplete Goal Contract content inventory");
@@ -325,14 +309,6 @@ export function goalContractContentDigest(repo, ref, change, policyRevision, tar
     policy: { goalFirstOptIn: policy.goalFirstOptIn, delegatedRuntime: policy.delegatedRuntime,
       proposeToFreeze: policy.proposeToFreeze, lowTouch: policy.lowTouch ?? null,
       directReviewer: policy.directReviewer ?? false, proofLevel: policy.proofLevel ?? null, markers: policy.contractMarkers } }));
-}
-export function committedDocument(repo, ref, file) {
-  requireThat(safePlanningPath(file), "Invalid committed document path");
-  const entry = entries(repo, ref, [file]).get(file);
-  requireThat(entry?.type === "blob" && ["100644", "100755"].includes(entry.mode), `Missing or non-regular committed document: ${file}`);
-  const size = blobSize(repo, entry.oid);
-  requireThat(Number.isSafeInteger(size) && size >= 0 && size <= planningLimits.fileBytes, `Committed document too large: ${file}`);
-  return decode(planningBlob(repo, entry.oid, size, file), `Invalid UTF-8: ${file}`);
 }
 export function changedFiles(repo, before, after) {
   return git(repo, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", before, after).split("\0").filter(Boolean).sort();
@@ -374,7 +350,8 @@ export function candidate(o, requireCheckout = true) {
   ancestor(o.repo, base, head);
   ancestor(o.repo, plan, head);
   if (requireCheckout) clean(o.repo, head);
-  const parents = o.target ? commitParents(o.repo, plan) : [];
+  const parents = commitParents(o.repo, plan);
+  checkCandidateParent({ ...o, base, plan }, parents);
   const context = mode === "goal-first" || o.target && parents.length === 1
     ? policyContext({ repo: o.repo, change: o.change, plan, target: o.target }) : null;
   const custom = Boolean(context?.lowTouch);
@@ -386,6 +363,7 @@ export function candidate(o, requireCheckout = true) {
   }
   const approved = planning(o.repo, plan, o.change, custom);
   const current = planning(o.repo, head, o.change, custom);
+  if (context?.intentDriven) verifyCandidateAdrs({ ...o, base, plan, head });
   let planDigest = current.digest;
   let gates;
   if (mode === "goal-first") {
@@ -413,7 +391,7 @@ export function candidate(o, requireCheckout = true) {
     requireThat(attested.passed, "Failed exact-SHA disposable gate evidence");
   }
   if (requireCheckout) clean(o.repo, head);
-  return { base, head, plan, planDigest, tree, tasksComplete: current.complete, ...(custom ? { customPlanning: true } : {}) };
+  return { base, head, plan, planDigest, tree, ...(context?.intentDriven ? { intentAdr: true } : {}), tasksComplete: current.complete, ...(custom ? { customPlanning: true } : {}) };
 }
 export function proveTaskCompletion(input, reviewedParent, acceptedTaskIds) {
   const { repo, head, change } = input;
@@ -665,6 +643,7 @@ async function receipt(o, requireCheckout = true) {
     (prPrefix === null ? text(o.integrationReference) : typeof record.value.integrationReference === "string" &&
       record.value.integrationReference.startsWith(prPrefix) && /^[1-9][0-9]*$/.test(record.value.integrationReference.slice(prPrefix.length))),
   "Missing canonical integration PR reference");
+  if (snapshot.intentAdr) verifyIntegrated({ ...snapshot, repo: o.repo, change: o.change }, [integrated, verified]);
   for (const ref of [integrated, verified]) {
     const current = planning(o.repo, ref, o.change, snapshot.customPlanning);
     const digest = mode === "goal-first" ? goalSnapshot(o.repo, ref, o.change, snapshot.base, current).digest : current.digest;
@@ -736,9 +715,11 @@ export function integratedPolicyContext(repo, parent, target, allowUnintegratedP
   const proposeToFinishReady = integrated && proposals.length === 1 && proposals[0][1] === "propose-to-finish-ready";
   const proposeToFreeze = integrated && proposals.length === 1 && ["propose-to-freeze", "propose-to-finish-ready"].includes(proposals[0][1]);
   const lowTouch = integrated ? readLowTouchPolicy(rootContractSource) : null;
+  const intentAdr = integrated && intentAdrAdopted(rootContractSource);
+  requireThat(!intentAdr || lowTouch, "Intent-Driven ADR custody requires bounded custom planning inventory");
   const directReviewer = Boolean(lowTouch && directReviewAdopted(rootContractSource));
   const proofLevel = integrated ? readReviewProofLevel(rootContractSource, directReviewer) : undefined;
-  return { ok: integrated, parent, target, contractInputs, contractMarkers, ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
+  return { ok: integrated, parent, target, contractInputs, contractMarkers, ...(intentAdr ? { intentAdr } : {}), ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
     ...(directReviewer ? { directReviewer } : {}), goalFirstOptIn: integrated && goalFirstOptIn, delegatedRuntime, proposeToFreeze,
     ...(proposeToFinishReady ? { proposeToFinishReady: true } : {}) };
 }
@@ -754,8 +735,10 @@ export function policyContext(o, { allowUnintegratedParent = false } = {}) {
   requireThat(parents.length === 1, "Plan must have one integrated parent");
   const context = integratedPolicyContext(o.repo, parents[0], o.target, allowUnintegratedParent);
   const result = planning(o.repo, plan, o.change, Boolean(context.lowTouch));
-  return { ...context, change: o.change, plan, planDigest: result.digest, inputs: result.inputs, ...(context.lowTouch ? { modes: result.modes } : {}),
-    inventory: result.inventory, changedPaths: changedFiles(o.repo, context.parent, plan) };
+  const changedPaths = changedFiles(o.repo, context.parent, plan);
+  const intentDriven = context.intentAdr && verifyPlan(o.repo, context.parent, plan, o.change, changedPaths, result.inputs);
+  return { ...context, ...(intentDriven ? { intentDriven } : {}), change: o.change, plan, planDigest: result.digest, inputs: result.inputs, ...(context.lowTouch ? { modes: result.modes } : {}),
+    inventory: result.inventory, changedPaths };
 }
 export function draftPolicyContext(o) {
   const context = integratedPolicyContext(o.repo, o.parent, o.target);
@@ -763,11 +746,12 @@ export function draftPolicyContext(o) {
   requireThat(git(o.repo, "rev-parse", "HEAD").trim() === draftHead, "Draft checkout is not at the declared integrated parent or predecessor");
   if (o.draftHead) requireThat(policyContext({ ...o, plan: draftHead }).parent === context.parent,
     "Superseded plan does not share the integrated draft parent");
-  const draft = planningWorktree(o.repo, o.change, Boolean(context.lowTouch));
+  const draft = planningWorktree(o.repo, o.change, Boolean(context.lowTouch), context.intentAdr && context.parent, o.unattended);
   const changes = git(o.repo, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", context.parent, "--");
   const untracked = git(o.repo, "ls-files", "--others", "--exclude-standard", "-z");
   const staged = git(o.repo, "diff", "--cached", "--name-only", "-z", "--no-renames", context.parent, "--");
   const changedPaths = [...new Set([changes, untracked, staged].flatMap((list) => list.split("\0").filter(Boolean)))].sort();
+  if (draft.intentDriven) confineAdrDraft(o.change, changedPaths, draft.inputs);
   return { ...context, ...draft, plan: null, planDigest: null, changedPaths };
 }
 
@@ -792,8 +776,8 @@ async function main() {
   repository(o.repo);
   if (command === "planning-worktree") {
     requireThat(Boolean(o.parent) === Boolean(o.target), "Provide both draft parent and integrated target");
-    const custom = o.parent && integratedPolicyContext(o.repo, o.parent, o.target).lowTouch;
-    return writeFileSync(1, `${JSON.stringify(planningWorktree(o.repo, o.change, Boolean(custom)))}\n`);
+    const policy = o.parent && integratedPolicyContext(o.repo, o.parent, o.target);
+    return writeFileSync(1, `${JSON.stringify(planningWorktree(o.repo, o.change, Boolean(policy?.lowTouch), policy?.intentAdr && policy.parent))}\n`);
   }
   if (command === "policy-context") return writeFileSync(1, `${JSON.stringify(policyContext(o))}\n`);
   if (command === "planning") {
@@ -802,6 +786,7 @@ async function main() {
     const context = o.plan && policyContext(o);
     if (context) ancestor(o.repo, context.plan, head);
     const result = planning(o.repo, head, o.change, Boolean(context?.lowTouch));
+    if (context?.intentDriven) verifyHead(o, head, result.inputs);
     return writeFileSync(1, `${JSON.stringify({ ok: true, head, change: o.change, planDigest: result.digest, inputs: result.inputs, inventory: result.inventory })}\n`);
   }
   if (command === "candidate") return writeFileSync(1, `${JSON.stringify({ ok: true, ...candidate(o) })}\n`);

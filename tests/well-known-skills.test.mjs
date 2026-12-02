@@ -183,6 +183,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "references/task-authoring.md",
       "references/ticket.md",
       "references/workspace.md",
+      "scripts/adr-guard.mjs",
       "scripts/change-guard.mjs",
       "scripts/change-name.mjs",
       "scripts/change-workspace.mjs",

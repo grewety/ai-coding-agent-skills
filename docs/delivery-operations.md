@@ -32,6 +32,11 @@ delivery evidence.
 
 ## Run the Supervisor
 
+For adopting downstream Intent-Driven projects, relay an interactive proposal
+rule stop to the operator. During later phase readback, use the frozen
+manifest and the matched numbered output from ordinary delivery evidence.
+[Intent-Driven planning and finish](openspec-workflow.md#downstream-intent-driven-planning).
+
 1. Start with the [Supervisor playbook](../skills/delivery-operations/release-train-supervisor/SKILL.md).
    Read the active brief, static hot board, voice guidance and private settings. Check
    the adopting policy and actual worktree, Driver, phase, request and grant.

@@ -184,8 +184,8 @@ Bump the affected plugin version in the catalog whenever its selected skills or
 support files change; skill versions alone do not update the enclosing plugin.
 See [external AI roles and backend setup](configurable-backends.md) for host setup and qualification status after installation.
 
-The source catalog's `openspec-development` 1.16.8 includes `openspec-delivery`
-1.16.8 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.17.1 includes `openspec-delivery`
+1.17.1 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -195,7 +195,7 @@ skill/plugin ZIP exports. The evidence command supports authorized exact-SHA gat
 capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
-`autonomous-orchestration` is 1.21.6 (core skill 0.31.5) and `openspec-next` is
+`autonomous-orchestration` is 1.22.1 (core skill 0.32.1) and `openspec-next` is
 0.9.0. The current source version of `delivery-operations` is 1.3.0, wiki sync is
 1.3.0, and Supervisor is 1.2.0. Check the public marketplace and downloads for published versions.
 Preserve delivery's policy/task-authoring references and `delivery-policy.mjs`,
@@ -206,6 +206,11 @@ generated skill/plugin packages. The terminal-adapters reference includes profil
 worker supervision helpers and `scripts/review-preflight.mjs` in the
 separate orchestration package. The handoff pair is required portable support,
 not disposable worker scratch or evidence of adapter qualification.
+
+The paired delivery and reviewer packages support optional downstream
+Intent-Driven ADR custody. Install the external schema separately in the
+adopting project when it selects that schema.
+[Intent-Driven installation](openspec-installation.md#optional-intent-driven-schema).
 The [policy protocol](../skills/software-development/openspec-delivery/references/delivery-policy.md)
 adds no automatic plugin dependency: selected approach-review/continuous-goal
 policies need the separately installed orchestration package. Its client-neutral

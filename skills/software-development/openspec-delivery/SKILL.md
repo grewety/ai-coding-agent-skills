@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.16.8
+version: 1.17.1
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -138,6 +138,10 @@ not author a second specification. For new or revised unfrozen plans, apply
 [references/task-authoring.md](references/task-authoring.md) to generation and
 planning review: the fewest complete outcomes, not procedural checklists or a
 fixed task-count target. Never automatically rewrite an approved frozen plan.
+For explicitly adopting downstream Intent-Driven projects, use the
+[staged ADR and design guidance](references/delivery-policy.md#intent-driven-adrs-and-design-evidence)
+for the native ADR artifact, approved numbered materialization, Mermaid C4
+views, state projections and counterexample replay.
 Independent changes may be specified and
 implemented concurrently in separate checkouts, one Driver each. A
 dependent change may be specified against an explicit prerequisite; its
