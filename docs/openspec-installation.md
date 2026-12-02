@@ -139,11 +139,12 @@ set -eu
 export OPENSPEC_TELEMETRY=0 DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
 OPENSPEC_REF=f1cd852f4edce22b8df9548a4df889172ca8ff25
 OPENSPEC_SOURCE="$PWD/openspec-v2.2.0-review"
-OPENSPEC_SKILLS='openspec-explore openspec-propose openspec-update-change openspec-apply-change openspec-sync-specs openspec-archive-change openspec-verify-change'
+OPENSPEC_WORKFLOW_SKILLS='openspec-explore openspec-propose openspec-update-change openspec-apply-change openspec-sync-specs openspec-archive-change openspec-verify-change'
+OPENSPEC_NATIVE_SKILLS="$OPENSPEC_WORKFLOW_SKILLS"
 git clone --depth 1 --branch v2.2.0 https://github.com/Fission-AI/OpenSpec.git "$OPENSPEC_SOURCE"
 test "$(git -C "$OPENSPEC_SOURCE" rev-parse HEAD)" = "$OPENSPEC_REF"
 git -C "$OPENSPEC_SOURCE" status --short
-for skill in $OPENSPEC_SKILLS; do
+for skill in $OPENSPEC_WORKFLOW_SKILLS; do
   git -C "$OPENSPEC_SOURCE" ls-tree -r --name-only HEAD -- "skills/$skill"
 done
 ```
@@ -155,8 +156,8 @@ packages if that changes; a bare Markdown URL cannot enumerate arbitrary support
 files. Do not trim files or metadata to evade a scanner or upload restriction.
 For optional native copies or ZIPs of the router, first inspect the complete
 `skills/openspec` package, including its three `references/` files, then add
-`openspec` to `OPENSPEC_SKILLS`. Keep the Hermes URL recipe below restricted to
-the seven single-file workflows.
+`openspec` to `OPENSPEC_NATIVE_SKILLS`. Keep `OPENSPEC_WORKFLOW_SKILLS` at the
+seven single-file workflows for the Hermes URL recipe.
 
 Optional discovery through the third-party skills CLI (not installation):
 
@@ -181,25 +182,36 @@ fixtures for the two scopes. Installation alone grants no authority to
 initialize a target repository or modify a live profile.
 
 ```sh
-OPENSPEC_SCRATCH=$(mktemp -d /tmp/openspec-init.XXXXXXXX)
-mkdir "$OPENSPEC_SCRATCH/home" "$OPENSPEC_SCRATCH/profile" \
-  "$OPENSPEC_SCRATCH/config" "$OPENSPEC_SCRATCH/project"
-(
+probe_openspec_init() (
+  set -eu
+  scope="$1"
+  OPENSPEC_SCRATCH=$(mktemp -d /tmp/openspec-init.XXXXXXXX)
+  mkdir "$OPENSPEC_SCRATCH/home" "$OPENSPEC_SCRATCH/profile" \
+    "$OPENSPEC_SCRATCH/config" "$OPENSPEC_SCRATCH/project"
   export HOME="$OPENSPEC_SCRATCH/home" USERPROFILE="$OPENSPEC_SCRATCH/profile"
   export XDG_CONFIG_HOME="$OPENSPEC_SCRATCH/config"
   export OPENSPEC_TELEMETRY=0 DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
-  cd "$OPENSPEC_SCRATCH/project" || exit 1
-  openspec config set profile custom &&
-    openspec config set workflows '["explore","propose","update","apply","sync","archive","verify"]' &&
-    openspec config get workflows &&
-    openspec init --tools claude --profile custom --no-animation
+  cd "$OPENSPEC_SCRATCH/project"
+  workflows='["explore","propose","update","apply","sync","archive","verify"]'
+  openspec config set profile custom
+  openspec config set workflows "$workflows"
+  observed=$(openspec config get workflows)
+  node -e 'require("node:assert/strict").deepEqual(JSON.parse(process.argv[1]), JSON.parse(process.argv[2]))' "$observed" "$workflows"
+  openspec init --tools claude --profile custom --scope "$scope" --no-animation
+  case "$scope" in global) target="$HOME" ;; project) target="$PWD" ;; *) exit 1 ;; esac
+  for skill in $OPENSPEC_WORKFLOW_SKILLS openspec; do
+    shared="$target/.agents/skills/$skill"
+    link="$target/.claude/skills/$skill"
+    test -L "$link"
+    test "$(cd "$link" && pwd -P)" = "$(cd "$shared" && pwd -P)"
+    diff -r "$OPENSPEC_SOURCE/skills/$skill" "$shared"
+  done
 )
+probe_openspec_init global && probe_openspec_init project
 ```
 
-For the project fixture, repeat the configuration and readback, then run
-`openspec init --tools claude --profile custom --scope project --no-animation`.
-Verify the configured IDs exactly. An unknown ID can be saved and ignored by
-generation, so successful exit alone is insufficient. The `update` ID selects
+The function verifies the configured IDs exactly. An unknown ID can be saved
+and ignored by generation, so successful exit alone is insufficient. The `update` ID selects
 the planning skill `openspec-update-change`.
 
 Global scope writes the seven workflows and router under `$HOME/.agents/skills` with links
@@ -258,8 +270,9 @@ to the missing subset; use the full selection only for an empty upstream invento
 
 ```sh
 # Fresh upstream inventory only; otherwise replace with the missing subset.
-MISSING_SKILLS="$OPENSPEC_SKILLS"
+MISSING_SKILLS="$OPENSPEC_WORKFLOW_SKILLS"
 for skill in $MISSING_SKILLS; do
+  case " $OPENSPEC_WORKFLOW_SKILLS " in *" $skill "*) ;; *) exit 1 ;; esac
   source_url="https://raw.githubusercontent.com/Fission-AI/OpenSpec/$OPENSPEC_REF/skills/$skill/SKILL.md"
   hermes -p "$PROFILE" skills inspect "$source_url" || exit 1
   hermes -p "$PROFILE" skills install "$source_url" --category software-development || exit 1
@@ -339,7 +352,7 @@ install_openspec_skills() (
   done
   test -z "$(git -C "$OPENSPEC_SOURCE" status --porcelain)"
   test "$(git -C "$OPENSPEC_SOURCE" rev-parse HEAD)" = "$OPENSPEC_REF"
-  for skill in $OPENSPEC_SKILLS; do
+  for skill in $OPENSPEC_NATIVE_SKILLS; do
     test -f "$OPENSPEC_SOURCE/skills/$skill/SKILL.md"
     test ! -L "$OPENSPEC_SOURCE" && test ! -L "$OPENSPEC_SOURCE/skills"
     test -z "$(find "$OPENSPEC_SOURCE/skills/$skill" -type l -print)"
@@ -349,7 +362,7 @@ install_openspec_skills() (
     fi
   done
   mkdir -p "$destination"
-  for skill in $OPENSPEC_SKILLS; do
+  for skill in $OPENSPEC_NATIVE_SKILLS; do
     cp -R "$OPENSPEC_SOURCE/skills/$skill" "$destination/$skill"
   done
 )
@@ -415,7 +428,7 @@ this packaging step, choose a new output directory outside the source checkout:
 
 ```sh
 # Local ZIP preparation only; does not upload or install anything.
-export OPENSPEC_SOURCE OPENSPEC_SKILLS
+export OPENSPEC_SOURCE OPENSPEC_NATIVE_SKILLS
 OPENSPEC_ZIPS="$PWD/openspec-v2.2.0-zips"
 export OPENSPEC_ZIPS
 python3 - <<'PY'
@@ -425,7 +438,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 source = Path(os.environ['OPENSPEC_SOURCE']) / 'skills'
 out = Path(os.environ['OPENSPEC_ZIPS'])
 packages = []
-for name in os.environ['OPENSPEC_SKILLS'].split():
+for name in os.environ['OPENSPEC_NATIVE_SKILLS'].split():
     package = source / name
     files = sorted(package.rglob('*'))
     if package.is_symlink() or not (package / 'SKILL.md').is_file():

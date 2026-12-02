@@ -19,6 +19,9 @@ The package SHALL act only for adopted OpenSpec scope, never infer authority fro
 - THEN do not authorize executor, Git publication, integration or task execution
 - AND authorized proposal scaffolding first prepares an isolated workspace; plan-only commits follow selected policy
 - AND check separate authority for implementation and publication
+#### Scenario: Router chaining
+- WHEN the upstream router chains OpenSpec workflows
+- THEN naming, planning review, approval and separate finish authority remain mandatory
 
 ### Requirement: Immutable review identity
 Approval SHALL bind committed Task-Guided planning or an immutable Goal-First contract. Review SHALL bind the exact candidate. Where applicable, finish SHALL verify scoped task-completion or post-review PR-fix lineage.

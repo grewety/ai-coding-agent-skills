@@ -22,11 +22,13 @@ Displaying them grants no Git or GitHub authority.
 ## Short operator commands
 
 The upstream `/openspec` router (`$openspec` in Codex) is optional. Apply the
-project's ULID naming and `propose-to-finish-ready` rules before routing a
-proposal, including charter review and exact frozen approval. Use the explicit
-`openspec-next` command for approved local execution and `openspec-delivery finish`
-for separately authorized protected publication. Each step in a chained request
-retains its own authority boundary. [Router setup and updates](openspec-installation.md#what-native-initialization-does).
+project's ULID naming and isolated workspace preparation before proposal
+scaffolding. Under `propose-to-finish-ready`, draft and validate the plan, then
+complete charter review before freeze. Obtain exact frozen approval and a
+separate bounded local grant before execution with `openspec-next`. Use
+`openspec-delivery finish` for separately authorized protected publication. Each
+step in a chained request retains its own authority boundary.
+[Router setup and updates](openspec-installation.md#what-native-initialization-does).
 
 For new and revised unfrozen plans, use
 [minimum-outcome task authoring](../skills/software-development/openspec-delivery/references/delivery-policy.md#minimum-outcome-task-authoring).

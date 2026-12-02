@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { lifecycle } from "./openspec-cli-lifecycle.mjs";
@@ -173,7 +172,9 @@ async function main() {
   const args = process.argv.slice(2);
   assert.ok(!args.length || (args.length === 1 && args[0] === "--offline-controls"),
     "Usage: node openspec-cli-compatibility.mjs [--offline-controls]");
-  const runRoot = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "openspec-compatibility-"));
+  const tmp = await fs.realpath("/tmp");
+  assert.equal(tmp, "/tmp", "Linux compatibility probes require canonical /tmp");
+  const runRoot = await fs.mkdtemp(path.join(tmp, "openspec-compatibility-"));
   const log = path.join(runRoot, "gate.jsonl");
   let gate = "preflight";
   const emit = (record) => fs.appendFile(log, JSON.stringify({ gate, ...record }) + "\n");
@@ -426,18 +427,17 @@ async function main() {
           "empty custom profile installed a skill");
       }
     });
-    for (const profile of ["core", "custom"]) {
-      await step(`${profile} router reference repair and sibling preservation`, async () => {
-        const context = await fixture(`update-${profile}`);
+    async function probeRepair(profile, operation) {
+      await step(`${profile} ${operation} router reference repair and sibling preservation`, async () => {
+        const context = await fixture(`${operation}-${profile}`);
         await run(context, "/usr/bin/git", ["init", "--quiet"]);
         await cli(context, ["config", "set", "profile", profile]);
         if (profile === "custom") await cli(context, ["config", "set", "workflows", JSON.stringify(workflows)]);
         const expected = profile === "core" ? coreSkills : workflowSkills;
         const init = ["init", "--tools", "claude", "--profile", profile, "--no-animation"];
-        await cli(context, init);
-        await cli(context, [...init, "--scope", "project"]);
-
-        const locations = [[context.cwd, "project"], [context.env.HOME, "global"]];
+        const initialize = (scope) => cli(context, [...init, "--scope", scope]);
+        const locations = [[context.env.HOME, "global"], [context.cwd, "project"]];
+        for (const [, scope] of locations) await initialize(scope);
         const before = {};
         const siblings = async (target) => Object.fromEntries(Object.entries(await inventory(target))
           .filter(([file]) => /^\.(agents|claude)\/skills\//.test(file) &&
@@ -453,14 +453,20 @@ async function main() {
           await fs.rename(path.join(references, "answers.md"), path.join(context.base, `${scope}-answers.md`));
           await fs.appendFile(path.join(references, "where-things-stand.md"), "\nDamaged reference.\n");
         }
-        await cli(context, ["update"]);
+        if (operation === "update") await cli(context, ["update"]);
+        const after = {};
         for (const [target, scope] of locations) {
-          assert.deepEqual(await siblings(target), before[scope], `${scope} sibling packages and links changed`);
+          if (operation === "init") await initialize(scope);
+          after[scope] = await siblings(target);
+          assert.deepEqual(after[scope], before[scope], `${scope} sibling packages and links changed`);
           await fs.rename(path.join(target, ".agents/skills/fixture-sibling"), path.join(context.base, `${scope}-sibling`));
           await inspectSkills(runRoot, target, null, scope, expected);
         }
-        await putJson(path.join(context.base, "repair.json"), before);
+        await putJson(path.join(context.base, "repair.json"), { before, after });
       });
+    }
+    for (const profile of ["core", "custom"]) {
+      for (const operation of ["init", "update"]) await probeRepair(profile, operation);
     }
     await lifecycle({
       step, fixture, cli, inventory, root, putJson,
