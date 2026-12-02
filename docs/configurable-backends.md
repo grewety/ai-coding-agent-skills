@@ -2,6 +2,11 @@
 
 Use either complete companion package's `scripts/detect-agents.mjs` to inspect installed clients and OpenSpec. Detection is read-only and reports absent clients and unknown capabilities. The operator chooses effective role settings and owns all grants and credentials.
 
+The current prerequisite is OpenSpec 2.2.0 on Node 22.20.0+. The compatibility
+probe uses isolated `HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` because an
+`openspec update` from a project may also refresh `~/.agents/skills`.
+[OpenSpec prerequisites](openspec-installation.md).
+
 ## Native Apple Silicon observation
 
 Qualification of release `4214628870d08fcb91f390d82e6ec9dd3a1a6a8a` on one arm64 macOS 26.7.3 runner used an isolated Node 22.22.1 and OpenSpec 2.1.1 toolchain. Local installation into disposable Claude Code and Codex directories copied all seven complete packages with matching bytes; this establishes filesystem discovery, not client runtime loading. Native OpenSpec and metadata validation, the distribution build, Git environment and workspace fixtures, and a disposable worktree setup and status probe passed.

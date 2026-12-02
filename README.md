@@ -27,9 +27,13 @@ The process is [OpenSpec plus these companion skills](docs/openspec-workflow.md)
 OpenSpec propose, apply, sync and archive own the change package and current behavior specs. This repository does not vendor those actions.
 
 Before using the workflow, follow [Install the upstream OpenSpec prerequisites](docs/openspec-installation.md):
-CLI **2.1.1** (the npm package requires Node **22.20.0+**), Git, and **seven required upstream workflow skills**,
+CLI **2.2.0** (the npm package requires Node **22.20.0+**), Git, and **seven required upstream workflow skills**,
 including advisory verification. The guide separates Hermes profile enablement,
 Claude account uploads versus Code execution, and Codex user-global setup.
+The optional upstream `/openspec` router (`$openspec` in Codex) selects workflows.
+Governed naming, charter review, frozen approval and separate finish authority
+apply to every routed step. `openspec update` may refresh `~/.agents/skills`
+even from a project directory.
 The five packages below complement those prerequisites. The separate [delivery operations](docs/delivery-operations.md) packages are optional and add no workflow prerequisites.
 
 | Skill | What it adds |
@@ -807,8 +811,8 @@ versions when bundled content changes. Optional `intent-driven-testing` 1.0.0
 contains only `openspec-spec-as-source` and `test-driven-development`.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.18.0 and its affected
-`openspec-development` plugin 1.18.0; `openspec-next` is 0.9.0 and
+Current source versions are delivery 1.19.0 and its affected
+`openspec-development` plugin 1.19.0; `openspec-next` is 0.10.0 and
 `autonomous-orchestration` is 1.23.0 (core skill 0.33.0). The `delivery-operations`
 bundle is 1.4.0, wiki sync is 1.4.0, and Supervisor is 1.3.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support

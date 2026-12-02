@@ -60,6 +60,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const next = index.skills.find(({ name }) => name === "openspec-next");
     assert.deepEqual([...next.files].sort(), ["SKILL.md", "references/routing.md", "scripts/next.mjs"]);
+    assert.ok(index.skills.every(({ name }) => name !== "openspec"), "The upstream router stays outside the companion catalog");
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");

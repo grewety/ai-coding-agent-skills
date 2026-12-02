@@ -216,18 +216,41 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   }
   assert.ok(Object.keys(reviewArchive).filter((key) => !key.endsWith("/")).length <= 50);
   const deliveryVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-delivery").directory, "SKILL.md"), "utf8"))[1];
+  const nextVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-next").directory, "SKILL.md"), "utf8"))[1];
+  const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
+  const companionPins = [
+    ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
+    ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],
+    ["openspec-development", "openspec-development(?:\\s+plugin)?", developmentVersion],
+  ];
+  const reviewPins = [
+    ["autonomous-implementation-review", "(?:core skill|orchestration)", reviewerVersion],
+    ["autonomous-orchestration", "autonomous-orchestration(?:\\s+plugin)?(?:\\s+is)?", orchestrationVersion],
+  ];
+  function assertGuidePins(file, guide, pins) {
+    const text = guide.replaceAll("`", "");
+    for (const [label, pattern, version] of pins) {
+      const matcher = new RegExp(`(?<![\\w-])${pattern}\\s+(\\d+\\.\\d+\\.\\d+)(?![\\w-]|\\.\\d)`, "gi");
+      const versions = [...text.matchAll(matcher)].map(([, observed]) => observed);
+      assert.deepEqual([...new Set(versions)], [version], `${file} pins ${label}`);
+    }
+  }
   for (const file of ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md",
     "docs/worker-runtime.md"]) {
     const guide = await readFile(path.join(root, file), "utf8");
     const reviewerLink = file === "README.md" ? "(docs/claude-reviewer.md)" : "(claude-reviewer.md)";
     assert.ok(guide.includes(reviewerLink), `${file} links to reviewer setup`);
-    assert.ok(guide.includes(deliveryVersion), `${file} lists delivery and workflow bundle versions`);
-    assert.ok(guide.includes(reviewerVersion) && guide.includes(orchestrationVersion), `${file} lists paired orchestration versions`);
+    assertGuidePins(file, guide, [...companionPins, ...reviewPins]);
   }
+  const staleBundleFixture = "Install delivery 1.2.3 and next 2.3.4 from the `openspec-development` 1.2.2 bundle.";
+  const fixtureVersions = ["1.2.3", "2.3.4", "1.2.3"];
+  assert.throws(() => assertGuidePins("stale bundle fixture", staleBundleFixture,
+    companionPins.map(([label, pattern], index) => [label, pattern, fixtureVersions[index]])), /pins openspec-development/);
+  assert.ok(packages.every(({ name }) => name !== "openspec"), "The upstream router is installed separately");
   const reviewerGuide = await readFile(path.join(root, "docs/claude-reviewer.md"), "utf8");
-  assert.ok(reviewerGuide.includes(reviewerVersion) && reviewerGuide.includes(orchestrationVersion), "reviewer guide lists paired versions");
+  assertGuidePins("docs/claude-reviewer.md", reviewerGuide, reviewPins);
   const reviewerReference = await readFile(path.join(reviewPackage.directory, "references/review-candidate.md"), "utf8");
   const commandForms = (guide) => guide.split("\n")
     .filter((line) => /^(?:node "\$review_cli"|node review-candidate\.mjs) --/.test(line))

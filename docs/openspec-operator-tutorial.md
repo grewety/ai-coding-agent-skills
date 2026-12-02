@@ -55,6 +55,11 @@ commit.
 
 ### Steer with three or four short turns
 
+Use the explicit commands below for governed runs. The optional upstream
+`/openspec` router (`$openspec` in Codex) can select workflows. A chained request
+still follows the same naming, charter review, frozen approval and finish
+checkpoints. [OpenSpec router prerequisites](openspec-installation.md#required-upstream-inventory).
+
 1. **Propose.** Send `/openspec-propose pin-note` with the outcome and its
    boundaries, or point to a readable Change Brief. The orchestrator reads the
    project's standing policy from the verified integrated baseline, checks
@@ -216,7 +221,7 @@ unresolved until the operator can verify it on the intended host.
 
 ### Role 1 · Interactive workset opener
 
-OpenSpec **2.1.1** reads `openers.codex.args` from its user-global
+OpenSpec **2.2.0** reads `openers.codex.args` from its user-global
 `config.json` under `$XDG_CONFIG_HOME/openspec/` or the platform default.
 An override replaces the built-in argument list. Generate the complete
 entry with the [external AI roles and backend setup](configurable-backends.md).
@@ -237,13 +242,13 @@ native argument suffix preserves workspace-write.
 }
 ```
 
-The 2.1.1 `attach-dirs` workset opener is disabled by default, including Codex
+The 2.2.0 `attach-dirs` workset opener is disabled by default, including Codex
 and Claude. If the operator explicitly enables that upstream feature for this
 launch, the switch is `OPENSPEC_ENABLE_CLI_AGENT_OPENERS=1`. Read back the
 primary member and writable roots. The opener starts in one primary cwd and
 does not register a dedicated delivery worktree. A qualified standalone Codex
 launcher with an exact `-C` and retained records is also available through the
-runbook. [OpenSpec 2.1.1 opener source](https://github.com/Fission-AI/OpenSpec/blob/v2.1.1/src/core/openers.ts).
+runbook. [OpenSpec 2.2.0 opener source](https://github.com/Fission-AI/OpenSpec/blob/v2.2.0/src/core/openers.ts).
 
 ### Role 2 · Scoped implementer
 
@@ -289,7 +294,7 @@ after offline export preflight and exact run admission.
 ## Optional Intent-Driven planning
 
 Choose the reviewed external Intent-Driven schema **version 1** with OpenSpec
-2.1.1. Pin the schema source to the operator-reviewed commit and copy its
+2.2.0. Pin the schema source to the operator-reviewed commit and copy its
 complete `intent-driven` directory to `openspec/schemas/` only under a
 separate project setup grant. Install optional authoring or executable
 acceptance skills through their own reviewed setup. In a project that has

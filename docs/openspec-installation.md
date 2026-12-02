@@ -3,7 +3,7 @@
 This is the prerequisite guide for the [OpenSpec SDLC](openspec-workflow.md), not
 an installer or permission to execute a change. Complete four separate steps:
 
-1. Make OpenSpec CLI **2.1.1** available through its npm package on Node
+1. Make OpenSpec CLI **2.2.0** available through its npm package on Node
    **22.20.0+**, with Git, in the actual execution host. A Desktop account upload
    does not install local executables.
 2. Install and enable the seven upstream workflows below in the intended host.
@@ -31,12 +31,12 @@ hardening completion blockers, and WSL or case simulations do not replace them.
 
 For explicit role setup and version policy, see [external AI roles and backend setup](configurable-backends.md).
 
-Delivery 1.18.0 (in `openspec-development` 1.18.0) also includes
+Delivery 1.19.0 (in `openspec-development` 1.19.0) also includes
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
 `scripts/pr-fix-lineage.mjs`. Keep the complete
-evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.9.0
+evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.10.0
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
 `autonomous-orchestration` plugin is 1.23.0 (core skill 0.33.0). Installation, account sync and
@@ -96,6 +96,14 @@ outcome or eligible ordered task group, Driver-owned Git/task writes, and separa
 remain the local policy. Other upstream workflows, including bulk archive and
 OpenSpec's own release/docs-maintainer skills, are not selected by these recipes.
 
+OpenSpec 2.2.0 adds the optional `openspec` router (`/openspec`, or `$openspec`
+in Codex). It selects upstream workflows and can chain them. The seven
+required workflows above still have direct invocations. Governed requests use
+the adopting project's ULID naming procedure and `propose-to-finish-ready`
+policy, including charter review and exact frozen approval. Route approved
+execution through `openspec-next` and protected publication through a separately
+authorized `openspec-delivery finish`. The router grants no additional authority.
+
 ## CLI and release alignment
 
 Check `node --version`, `git --version`, and `openspec --version` in the environment
@@ -104,18 +112,22 @@ version mismatch; do not silently upgrade the project's pin. After reviewing and
 authorizing installation into your chosen npm prefix, the pinned npm route is:
 
 ```sh
-npm install --global --ignore-scripts @fission-ai/openspec@2.1.1
+npm install --global --ignore-scripts @fission-ai/openspec@2.2.0
 openspec --version
 ```
 
-The expected CLI version is `2.1.1`. A skill's own `metadata.version` is separate.
-The release is [pinned to commit `0c737dc1b543249b38b0f4716816fcf493d894dd`](https://github.com/Fission-AI/OpenSpec/tree/0c737dc1b543249b38b0f4716816fcf493d894dd/skills).
+The expected CLI version is `2.2.0`. A skill's own `metadata.version` is separate.
+The upstream Windows install script retries a locked `openspec.exe` for up to
+five seconds. The npm example above skips install scripts, and the Linux
+compatibility probe does not qualify native Windows installation.
+[Upstream 2.2.0 release notes](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.2.0).
+The release is [pinned to commit `f1cd852f4edce22b8df9548a4df889172ca8ff25`](https://github.com/Fission-AI/OpenSpec/tree/f1cd852f4edce22b8df9548a4df889172ca8ff25/skills).
 The compatibility probe installs the exact npm tarball from
-[the npm registry](https://registry.npmjs.org/@fission-ai/openspec/-/openspec-2.1.1.tgz)
+[the npm registry](https://registry.npmjs.org/@fission-ai/openspec/-/openspec-2.2.0.tgz)
 after checking this SHA-512 integrity value:
 
 ```text
-sha512-GQv1xU4uLrTVJ6MfOKNIxo/BgEk+e8C/XBmjTfzd/W3LNh4v2UMAsfTdn8mjHdjDA/KjfGstwUhZedQW4hdcZQ==
+sha512-tSLMp9NhjF8zqNI53lZcaeVOFxE25pmMA7WZDsHZbK1Rds4R6nXeCm3mSxvBN1DdiDbKPBHuEkoJrBzF3PVacA==
 ```
 
 In a fresh review
@@ -125,13 +137,14 @@ directory outside this distribution and outside an agent's installed skills:
 # Release source and explicit workflow selection; reuse in the sections below.
 set -eu
 export OPENSPEC_TELEMETRY=0 DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
-OPENSPEC_REF=0c737dc1b543249b38b0f4716816fcf493d894dd
-OPENSPEC_SOURCE="$PWD/openspec-v2.1.1-review"
-OPENSPEC_SKILLS='openspec-explore openspec-propose openspec-update-change openspec-apply-change openspec-sync-specs openspec-archive-change openspec-verify-change'
-git clone --depth 1 --branch v2.1.1 https://github.com/Fission-AI/OpenSpec.git "$OPENSPEC_SOURCE"
+OPENSPEC_REF=f1cd852f4edce22b8df9548a4df889172ca8ff25
+OPENSPEC_SOURCE="$PWD/openspec-v2.2.0-review"
+OPENSPEC_WORKFLOW_SKILLS='openspec-explore openspec-propose openspec-update-change openspec-apply-change openspec-sync-specs openspec-archive-change openspec-verify-change'
+OPENSPEC_NATIVE_SKILLS="$OPENSPEC_WORKFLOW_SKILLS"
+git clone --depth 1 --branch v2.2.0 https://github.com/Fission-AI/OpenSpec.git "$OPENSPEC_SOURCE"
 test "$(git -C "$OPENSPEC_SOURCE" rev-parse HEAD)" = "$OPENSPEC_REF"
 git -C "$OPENSPEC_SOURCE" status --short
-for skill in $OPENSPEC_SKILLS; do
+for skill in $OPENSPEC_WORKFLOW_SKILLS; do
   git -C "$OPENSPEC_SOURCE" ls-tree -r --name-only HEAD -- "skills/$skill"
 done
 ```
@@ -141,6 +154,10 @@ not only a preview of `SKILL.md`. At this revision each selected package contain
 exactly one `SKILL.md`, with no support files or symlinks. Preserve complete
 packages if that changes; a bare Markdown URL cannot enumerate arbitrary support
 files. Do not trim files or metadata to evade a scanner or upload restriction.
+For optional native copies or ZIPs of the router, first inspect the complete
+`skills/openspec` package, including its three `references/` files, then add
+`openspec` to `OPENSPEC_NATIVE_SKILLS`. Keep `OPENSPEC_WORKFLOW_SKILLS` at the
+seven single-file workflows for the Hermes URL recipe.
 
 Optional discovery through the third-party skills CLI (not installation):
 
@@ -152,35 +169,60 @@ The explicit `skills/` source avoids discovering upstream-maintainer packages
 elsewhere in the checkout. Still select only the seven names above, never
 `--all` or `--skill '*'`. `skills-sh/fission-ai/openspec/<name>` in Hermes and
 `npx skills add Fission-AI/OpenSpec` resolve moving upstream content, not our
-2.1.1 release pin. Directory discovery is neither release compatibility evidence
+2.2.0 release pin. Directory discovery is neither release compatibility evidence
 nor Hermes scanner approval. Optional discovery telemetry is disabled above.
 
 ### What native initialization does
 
 The probe qualified Linux CLI generation for Claude using a custom profile.
-Run this recipe in a disposable working directory with a fresh scratch HOME
-and XDG config. These commands write OpenSpec configuration and generated
-files; project scope also initializes project scaffolding. Use separate fresh
-fixtures for the two scopes. Installation alone grants no authority to
+Run this recipe in a disposable working directory with fresh, distinct scratch
+`HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` directories. These commands write OpenSpec configuration and generated
+files. Use separate fresh fixtures for the two scopes. Switching an existing
+project to global scope can remove its generated project skill copies.
+Installation alone grants no authority to
 initialize a target repository or modify a live profile.
 
 ```sh
-openspec config set profile custom
-openspec config set workflows '["explore","propose","update","apply","sync","archive","verify"]'
-openspec config get workflows
-openspec init --tools claude --profile custom --no-animation
+probe_openspec_init() (
+  set -eu
+  scope="$1"
+  OPENSPEC_SCRATCH=$(mktemp -d /tmp/openspec-init.XXXXXXXX)
+  mkdir "$OPENSPEC_SCRATCH/home" "$OPENSPEC_SCRATCH/profile" \
+    "$OPENSPEC_SCRATCH/config" "$OPENSPEC_SCRATCH/project"
+  export HOME="$OPENSPEC_SCRATCH/home" USERPROFILE="$OPENSPEC_SCRATCH/profile"
+  export XDG_CONFIG_HOME="$OPENSPEC_SCRATCH/config"
+  export OPENSPEC_TELEMETRY=0 DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
+  cd "$OPENSPEC_SCRATCH/project"
+  workflows='["explore","propose","update","apply","sync","archive","verify"]'
+  openspec config set profile custom
+  openspec config set workflows "$workflows"
+  observed=$(openspec config get workflows)
+  node -e 'require("node:assert/strict").deepEqual(JSON.parse(process.argv[1]), JSON.parse(process.argv[2]))' "$observed" "$workflows"
+  openspec init --tools claude --profile custom --scope "$scope" --no-animation
+  case "$scope" in global) target="$HOME" ;; project) target="$PWD" ;; *) exit 1 ;; esac
+  for skill in $OPENSPEC_WORKFLOW_SKILLS openspec; do
+    shared="$target/.agents/skills/$skill"
+    link="$target/.claude/skills/$skill"
+    test -L "$link"
+    test "$(cd "$link" && pwd -P)" = "$(cd "$shared" && pwd -P)"
+    diff -r "$OPENSPEC_SOURCE/skills/$skill" "$shared"
+  done
+)
+set -e
+probe_openspec_init global
+probe_openspec_init project
 ```
 
-For the project fixture, repeat the configuration and readback, then run
-`openspec init --tools claude --profile custom --scope project --no-animation`.
-Verify the configured IDs exactly. An unknown ID can be saved and ignored by
-generation, so successful exit alone is insufficient. The `update` ID selects
+The function verifies the configured IDs exactly. An unknown ID can be saved
+and ignored by generation, so successful exit alone is insufficient. The `update` ID selects
 the planning skill `openspec-update-change`.
 
-Global scope writes the seven packages under `$HOME/.agents/skills` with links
+Global scope writes the seven workflows and router under `$HOME/.agents/skills` with links
 from `$HOME/.claude/skills`. Project scope uses the corresponding directories
 under the project root and writes a tool marker in `.agents/skills`. Verify
-the seven names, package bytes and exact link targets. In Claude Code the
+all eight names, package bytes (including router references) and exact link targets.
+Core emits six workflows and the router. A fresh custom profile with an empty
+workflow selection emits no skills. In Claude Code the
 direct skill spelling is `/openspec-propose`, for example. See the
 [workflow invocation table](openspec-workflow.md#lifecycle-picture) for the
 other names. This generation probe covers neither client loading nor execution.
@@ -191,8 +233,8 @@ for existing copies, links, and customizations. Back up and resolve collisions
 outside discovery paths first. Init can replace the selected skill paths.
 For existing projects that only need reviewed skill copies, use the copy
 route below. The
-[pinned CLI reference](https://github.com/Fission-AI/OpenSpec/blob/0c737dc1b543249b38b0f4716816fcf493d894dd/docs/cli.md)
-and [init source](https://github.com/Fission-AI/OpenSpec/blob/0c737dc1b543249b38b0f4716816fcf493d894dd/src/core/init.ts)
+[pinned CLI reference](https://github.com/Fission-AI/OpenSpec/blob/f1cd852f4edce22b8df9548a4df889172ca8ff25/docs/cli.md)
+and [init source](https://github.com/Fission-AI/OpenSpec/blob/f1cd852f4edce22b8df9548a4df889172ca8ff25/src/core/init.ts)
 describe native generation.
 
 ## Hermes: selected profile, scanning and enablement
@@ -231,8 +273,9 @@ to the missing subset; use the full selection only for an empty upstream invento
 
 ```sh
 # Fresh upstream inventory only; otherwise replace with the missing subset.
-MISSING_SKILLS="$OPENSPEC_SKILLS"
+MISSING_SKILLS="$OPENSPEC_WORKFLOW_SKILLS"
 for skill in $MISSING_SKILLS; do
+  case " $OPENSPEC_WORKFLOW_SKILLS " in *" $skill "*) ;; *) exit 1 ;; esac
   source_url="https://raw.githubusercontent.com/Fission-AI/OpenSpec/$OPENSPEC_REF/skills/$skill/SKILL.md"
   hermes -p "$PROFILE" skills inspect "$source_url" || exit 1
   hermes -p "$PROFILE" skills install "$source_url" --category software-development || exit 1
@@ -312,7 +355,7 @@ install_openspec_skills() (
   done
   test -z "$(git -C "$OPENSPEC_SOURCE" status --porcelain)"
   test "$(git -C "$OPENSPEC_SOURCE" rev-parse HEAD)" = "$OPENSPEC_REF"
-  for skill in $OPENSPEC_SKILLS; do
+  for skill in $OPENSPEC_NATIVE_SKILLS; do
     test -f "$OPENSPEC_SOURCE/skills/$skill/SKILL.md"
     test ! -L "$OPENSPEC_SOURCE" && test ! -L "$OPENSPEC_SOURCE/skills"
     test -z "$(find "$OPENSPEC_SOURCE/skills/$skill" -type l -print)"
@@ -322,7 +365,7 @@ install_openspec_skills() (
     fi
   done
   mkdir -p "$destination"
-  for skill in $OPENSPEC_SKILLS; do
+  for skill in $OPENSPEC_NATIVE_SKILLS; do
     cp -R "$OPENSPEC_SOURCE/skills/$skill" "$destination/$skill"
   done
 )
@@ -343,7 +386,7 @@ skills use `/openspec-propose`; do not use that write workflow as an installatio
 smoke test. Ask instead: “Read the installed OpenSpec skill instructions and
 report their paths and prerequisites. Do not create, edit, apply or archive.”
 
-The host needs local OpenSpec 2.1.1 through its npm package on Node 22.20.0+,
+The host needs local OpenSpec 2.2.0 through its npm package on Node 22.20.0+,
 Git, project tools and repository permissions. A local directory copy is not a
 Claude account upload and does not
 sync back to the account. Avoid a second account/plugin/directory copy of the
@@ -388,8 +431,8 @@ this packaging step, choose a new output directory outside the source checkout:
 
 ```sh
 # Local ZIP preparation only; does not upload or install anything.
-export OPENSPEC_SOURCE OPENSPEC_SKILLS
-OPENSPEC_ZIPS="$PWD/openspec-v2.1.1-zips"
+export OPENSPEC_SOURCE OPENSPEC_NATIVE_SKILLS
+OPENSPEC_ZIPS="$PWD/openspec-v2.2.0-zips"
 export OPENSPEC_ZIPS
 python3 - <<'PY'
 import os
@@ -398,7 +441,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 source = Path(os.environ['OPENSPEC_SOURCE']) / 'skills'
 out = Path(os.environ['OPENSPEC_ZIPS'])
 packages = []
-for name in os.environ['OPENSPEC_SKILLS'].split():
+for name in os.environ['OPENSPEC_NATIVE_SKILLS'].split():
     package = source / name
     files = sorted(package.rglob('*'))
     if package.is_symlink() or not (package / 'SKILL.md').is_file():
@@ -426,10 +469,11 @@ source inventory before packaging and compare ZIP bytes as above.
 1. In the intended Claude account, enable **Settings → Capabilities → Code
    execution and file creation** (also called **Create and edit files**).
 2. Subject to organization policy, open **Customize → Skills → + → Create skill
-   → Upload a skill**. Upload each of the seven individual ZIPs.
-3. Enable each accepted skill, start a new conversation/task and inspect the
-   actual skill list and loading. Missing controls require the account/organization
-   owner, not a bypass.
+   → Upload a skill**. Upload the seven required workflow ZIPs and, if you
+   selected the optional router, upload `openspec.zip` too.
+3. Enable each selected skill. Start a new conversation or task, then verify
+   each selected skill appears as enabled and loads. Contact the account or
+   organization owner if the controls are unavailable.
 
 **Upload compatibility is unverified.** Anthropic's custom-skill documentation
 states a 200-character description limit; all seven reviewed upstream descriptions
@@ -463,10 +507,11 @@ readback. Keep upstream copies commit-pinned and preserve their provenance.
 
 Record CLI/client versions, upstream commit, source/installed inventories and
 byte comparisons. Verify all seven enabled names in the real host, then actual
-read-only loading. No proposal/apply/sync/archive action is a safe installation
+read-only loading. If you installed the optional router, also verify its complete
+package and resolved loading path. No proposal/apply/sync/archive action is a safe installation
 smoke test. Package tests do not prove model obedience, permissions or execution.
-For isolated probes, put HOME, HERMES_HOME, XDG_CONFIG_HOME, CLAUDE_CONFIG_DIR and
-CODEX_HOME under disposable scratch roots, use a credential-free environment and
+For isolated probes, put `HOME`, `USERPROFILE`, `XDG_CONFIG_HOME`, `HERMES_HOME`,
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` under disposable scratch roots. Use a credential-free environment and
 scratch cwd, and disable optional telemetry. Never inherit real account tokens
 or redirect a probe to real profiles to make it pass. If the installed launcher
 cannot start with an isolated home, report that separately from package results;
@@ -478,7 +523,7 @@ Updates belong to the route that installed the copy:
   `hermes -p "$PROFILE" skills check <skill-name>`, then explicitly authorize
   `hermes -p "$PROFILE" skills update <skill-name>` after review. A commit-qualified
   URL stays on that commit; update does not choose a newer release. Moving
-  skills.sh sources can advance independently of CLI 2.1.1. Preserve edits and
+  skills.sh sources can advance independently of CLI 2.2.0. Preserve edits and
   registrations before an operator-reviewed source migration; never force it.
 - **Native copies above:** there is no updater registration. Review a new matching
   source revision, back up existing packages outside discovery paths, resolve
@@ -489,6 +534,12 @@ Updates belong to the route that installed the copy:
   Do not assume `skills update` preserves a release pin or manages manual copies.
   See the [skills CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
 - **Generated skills:** Review the new release and its generation in scratch.
+  In 2.2.0, `openspec update` repairs missing or edited router references and
+  may update global `~/.agents/skills` even from a project directory. Review
+  `openspec update --dry-run --json` and obtain authority for any affected
+  profile before a real update. The Linux `npm run test:openspec` gate enforces
+  isolated `HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` and checks reference
+  repair and sibling byte preservation in core and configured custom profiles.
   Preflight both shared packages and client links at the selected scope, including
   duplicate manual, project or synced copies. Back up complete packages and
   links outside discovery before separately authorized replacement or removal.
@@ -536,7 +587,7 @@ real-profile modification, scanner bypass or account-installation authority.
 ## Optional Intent-Driven schema
 
 Downstream projects can review and pin the external Intent-Driven schema
-version 1 for OpenSpec 2.1.1. Under a project setup grant, copy its complete
+version 1 for OpenSpec 2.2.0. Under a project setup grant, copy its complete
 schema directory into the adopting project's `openspec/schemas/` and run
 `openspec schema validate intent-driven`. Use the paired delivery and reviewer
 versions above for staged custody and packet verification.
