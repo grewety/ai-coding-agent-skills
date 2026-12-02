@@ -337,11 +337,8 @@ start a fresh session:
 codex --approve-for-me -C "$change_worktree" --add-dir "$change_records"
 ```
 
-When the checkpoint authorizes verification, resolve the cache with the same
-project and root selectors used for the retained records. Use the existing
-owner-private cache directory as the additional writable root. Keep standalone
-config outside the checkout, records, cache and every root passed with
-`--add-dir`.
+With verification authority, use the retained selectors to add the existing
+owner-private cache. Keep standalone config outside all writable roots.
 
 ```sh
 layout=$(node "$delivery_cli" records-paths --repo "$change_worktree" --project "$project" --change "$change") &&
@@ -895,12 +892,8 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-New verification records use the project state root under `changes/<change>`.
-Stage detached verification checkouts and dependencies under the project cache
-root. Keep standalone host configuration under the project config root. Finish
-quarantines eligible owned scratch after the sealed archive and writer readback.
-Use the protected target's retained archive and Git activity to determine
-seven-day expiry. Existing explicit paths remain usable for pinned runs.
+New runs separate standalone config, per-change state and cache. Finish
+quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
 Current source versions are delivery 1.20.0 and `openspec-next` 0.10.0 in
