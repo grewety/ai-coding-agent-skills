@@ -1,12 +1,35 @@
 ---
 name: release-train-supervisor
-description: Supervise OpenSpec Drivers with verified one-shot checks.
-version: 1.3.0
+description: Supervise OpenSpec Drivers and bounded Wave-Trains.
+argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
+version: 1.4.0
 ---
 
 # Supervise a release train
 
 Use when the operator asks you to supervise a named project or change. The Supervisor coordinates and observes. The Driver owns the selected delivery phase and its native records. Follow the adopting project's contributor instructions and verified OpenSpec policy; get phase-specific authority from its actual source. A vault note, pane label, timer, or Driver request grants no authority.
+
+## Choose the entrypoint
+
+Plain `/release-train-supervisor` or `$release-train-supervisor` resumes manual
+supervision at step 1. Resume monitoring an existing Driver or present one
+manual Decision Card. An empty lane, a saved handover or an earlier train grant
+does not switch a plain invocation to automatic continuation.
+
+Use `/release-train-supervisor wave-train [<project>]` or
+`$release-train-supervisor wave-train [<project>]` to request a bounded train.
+After the optional project key, accept only `max-waves=<n>`,
+`max-wall-hours=<h>` and `auto-promote=true|false`, in any order. Run
+`node scripts/wave-train.mjs wave-train` from this skill package, appending the
+operator's supplied arguments as literal tokens. Use a positive safe integer
+for waves and positive decimal hours representable in whole milliseconds.
+The parser returns requested bounds only. Reject the entire request on invalid, conflicting, duplicate or
+unknown arguments, including mixtures of short and long-form options. Stop
+before dispatch. Keep separately authorized long-form grants on their existing
+route and preserve their original bounds and pause paths.
+
+For a valid short request, follow [short-entry startup](references/wave-train.md#short-entry-startup)
+before preparing a grant or claiming a wave.
 
 ## 1. Reconcile startup
 
@@ -76,8 +99,8 @@ Use the [Driver handover contract](references/handover.md) for private schema an
 
 ## 7. Close a wave and verify continuation
 
-Follow the [bounded Wave-Train contract](references/wave-train.md) when the
-adopting project and operator have authorized automatic continuation. For an
+Follow the [bounded Wave-Train contract](references/wave-train.md) from an
+explicit train entrypoint or separately authorized train continuation. For an
 adopted Wave-Train, run the end-of-wave Friction Miner and retain its recap
 before any successor. For manual continuation, use the Decision Card, live
 checks and applicable phase grants. The standalone Markdown handoff supplies

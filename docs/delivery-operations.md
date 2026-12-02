@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.4.0, wiki sync
-  is 1.4.0, and Supervisor is 1.3.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.5.0, wiki sync
+  is 1.5.0, and Supervisor is 1.4.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -86,7 +86,22 @@ for metadata and priority rules.
 
 ### Continue a bounded Wave-Train
 
-An adopting project can use a separate revocable grant for automatic successor
+An adopting project can request a bounded train with the form for its installation.
+
+| Installation | Invocation |
+| --- | --- |
+| Hermes or direct Claude Code install | `/release-train-supervisor wave-train [<project>]` |
+| Claude Code `delivery-operations` plugin | `/delivery-operations:release-train-supervisor wave-train [<project>]` |
+| Codex | `$release-train-supervisor wave-train [<project>]` |
+
+Plain Supervisor resume stays manual. The explicit request defaults to three waves, six wall hours,
+operational auto-promotion enabled and `wave-train.pause` in the verified
+private records directory. The [skill entrypoint](../skills/delivery-operations/release-train-supervisor/SKILL.md#choose-the-entrypoint)
+defines the accepted overrides. The Supervisor verifies the reciprocal project
+binding even when the project is named. Missing or ambiguous context leads to
+a manual Decision Card.
+
+An adopting project uses a separate revocable grant for automatic successor
 waves. The grant binds `max_waves`, `max_wall_hours`, expiry, a pause file and
 `auto_promote_loop_improvements`. At wave close the Supervisor runs
 `wave-recap` on retained verification and friction evidence. The audit is
@@ -115,6 +130,8 @@ and [wave evidence format](../skills/delivery-operations/wiki-delivery-sync/refe
    and [repository](../skills/delivery-operations/wiki-delivery-sync/templates/repository-agents.md)
    contributor templates to their respective `AGENTS.md` files. Use the
    adopting vault's stable `TRAIN.md` resume line when its checker requires one.
+   New project guidance points to the explicit train entrypoint. Installing
+   the skill update leaves existing vault notes in place.
 2. Select Now, Next, Later or Parked and find or create the Change Brief. New brief
    minting uses Node 22+ and the adopting project's trusted `openspec-delivery`
    naming helper. Proposal and issue steps require the relevant policy and grant.

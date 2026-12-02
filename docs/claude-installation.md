@@ -196,8 +196,8 @@ capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
 `autonomous-orchestration` is 1.23.0 (core skill 0.33.0) and `openspec-next` is
-0.10.0. The current source version of `delivery-operations` is 1.4.0, wiki sync is
-1.4.0, and Supervisor is 1.3.0. Check the public marketplace and downloads for published versions.
+0.10.0. The current source version of `delivery-operations` is 1.5.0, wiki sync is
+1.5.0, and Supervisor is 1.4.0. Check the public marketplace and downloads for published versions.
 Preserve delivery's policy/task-authoring references and `delivery-policy.mjs`,
 and orchestration's `references/portable-core.md`, `scripts/orchestration-core.mjs`,
 `references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
@@ -224,11 +224,17 @@ or scanner approval.
 
 For an adopting integrated parent, select the installed Direct-CLI reviewer and bind exact phase authority, packet evidence and offline replay. Earlier parents use their original pinned verifier. [Reviewer setup](claude-reviewer.md)
 
-Validate the marketplace and both plugin exports with a disposable HOME and
-CLAUDE_CONFIG_DIR, without account credentials. Check exact inventories: four
-companion skills and one optional orchestration skill; no active agents, hooks
-or servers. Desktop acceptance and end-to-end workflow
-execution are not verified by package validation and require separate checks.
+Validate the marketplace and all four plugin exports with a disposable HOME
+and CLAUDE_CONFIG_DIR, without account credentials. Check the exact inventories.
+
+- `openspec-development` contains `openspec-delivery`, `openspec-next`,
+  `git-commit-message`, and `capability-wireframes`.
+- `autonomous-orchestration` contains `autonomous-implementation-review`.
+- `delivery-operations` contains `release-train-supervisor` and `wiki-delivery-sync`.
+- `intent-driven-testing` contains `openspec-spec-as-source` and `test-driven-development`.
+
+Verify that none includes active agents, hooks, or servers. Verify Desktop
+acceptance and end-to-end workflow execution through separate checks.
 
 Before release, repeat native validation with `claude plugin validate <path>` and
 install into an isolated scratch home, never a real agent profile. Run the

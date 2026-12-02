@@ -62,10 +62,21 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   commitFixture(repo);
   const { initVault, addProject, readBindings } = await loadWiki("scaffold");
   initVault(vault);
+  const wikiTrain = await read(vault, "projects/wiki/TRAIN.md");
+  const { resumeLine } = await loadWiki("lib");
+  assert.ok(wikiTrain.split("\n").includes(resumeLine("wiki")));
+  assert.match(wikiTrain, /`\/release-train-supervisor wave-train <project>` or `\$release-train-supervisor wave-train <project>` for an eligible non-wiki project\./);
   const options = { project: "alpha", repository: "team/alpha", repositoryRoot: repo };
   assert.throws(() => addProject(vault, { ...options, confirm: true }), /identity/);
   gitIn(repo, "remote", "set-url", "origin", "git@github.com:team/alpha.git");
   await registerProject(root, vault, () => addProject(vault, { ...options, confirm: true }));
+  const train = await read(vault, "projects/alpha/TRAIN.md");
+  const templateGuidance = (await wiki("templates/release-train.md")).split("\n")
+    .find((line) => line.startsWith("For a bounded train,"));
+  assert.ok(templateGuidance);
+  assert.ok(train.includes(templateGuidance.replaceAll("sample-widget", "alpha")));
+  assert.match(train, /`\/release-train-supervisor wave-train alpha` or `\$release-train-supervisor wave-train alpha`/);
+  assert.match(train, /Plain Supervisor resume stays manual\. This guidance grants no authority\./);
   const binding = `---\nprojects:\n  - repository: team/alpha\n    project_key: alpha\n    project_path: projects/alpha\n    repository_root: ${JSON.stringify(repo)}\n---\n\n# Private bindings\n`;
   assert.equal(readBindings(binding)[0].repository_root, repo);
   for (const host of ["null", "Null", "NULL", "~"]) {
@@ -76,6 +87,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   await write(vault, "_meta/local.md", annotated);
   assert.deepEqual(addProject(vault, { ...options, confirm: true }).changes, []);
   assert.equal(await read(vault, "_meta/local.md"), annotated);
+  assert.equal(await read(vault, "projects/alpha/TRAIN.md"), train);
   const beta = path.join(root, "beta$$$&");
   await mkdir(beta); run("git", ["init", "-q", beta]);
   commitFixture(beta);

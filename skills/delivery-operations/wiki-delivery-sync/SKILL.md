@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.4.0
+version: 1.5.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -25,6 +25,10 @@ Confirm the operator-selected vault root, stable repository identity (such as pr
 | `projects/<repo>/briefs/{now,next,later,parked}/` | Active Change Briefs with one file per exact identity |
 | `projects/<repo>/briefs/shipped/YYYY-MM/` | Verified shipped briefs named by the same exact identity |
 | `decisions/index.md` and `runbooks/index.md` | [Durable decisions](templates/decisions.md) and runbook navigation |
+
+New project train guidance points to the explicit Supervisor `wave-train`
+entrypoint. Plain resume remains manual. Preserve existing train notes unless
+the operator authorizes an applicable wiki operation.
 
 For a new vault, give each page a title and links to its intended targets. Link
 `index.md` to the project notes and each `PROJECT.md` to its train with return
