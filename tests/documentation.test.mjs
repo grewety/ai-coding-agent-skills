@@ -621,7 +621,7 @@ test("legacy establishment requires an acknowledged and separately confirmed sna
   assert.throws(() => upgradeVault(root, accepted, {
     beforeCreate: () => appendFileSync(readme, "Edited after locking\n"),
   }), /changed after preview/);
-  assert.ok(!await exists(path.join(root, recordPath)));
+  assert.ok(!await exists(baselineDir));
   await write(root, "README.md", custom);
   const runtime = await read(root, "scripts/lib.mjs");
   await write(root, "scripts/lib.mjs", "// Local runtime drift\n");
@@ -639,6 +639,7 @@ test("legacy establishment requires an acknowledged and separately confirmed sna
   const fresh = upgradeVault(root, { dryRun: true, establish });
   assert.notEqual(fresh.previewId, preview.previewId);
   assert.deepEqual(fresh.customizations, [{ path: "README.md", status: "differs" }]);
+  assert.ok(!await exists(baselineDir));
   const result = upgradeVault(root, { ...accepted, previewId: fresh.previewId });
   assert.equal(result.recorded.event, "established");
   assert.deepEqual(result.recorded.customizations, fresh.customizations);

@@ -348,6 +348,7 @@ function stageBinding(root, bytes, beforeWrite) {
 // Publish only new generations, leaving every existing record untouched.
 function publishBaseline(root, rootIdentity, name, bytes, beforePublish) {
   assertDirectory(root, rootIdentity);
+  beforePublish();
   const meta = safeTarget(root, "_meta");
   try { mkdirSync(meta); } catch (error) { if (error.code !== "EEXIST") throw error; }
   const metaIdentity = nodeInfo(meta);
