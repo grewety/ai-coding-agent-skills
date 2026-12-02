@@ -333,14 +333,17 @@ async function foreground(context, emit) {
   const completion = context.supervisor.wait.then((ok) => { finished = true; return ok; });
   const { attemptDirectory, launch, entry, grant } = context;
   let lastPhase;
+  let lastSession;
   let lastUpdate = 0;
   // A foreground failure never starts another process. The original supervisor owns its deadline.
   const until = Math.min(launch.deadline, Date.now() + (launch.timeoutMs ?? grant.limits.timeoutMs)) + 4000;
   while (!finished && Date.now() <= until) {
     const view = await currentAttempt(attemptDirectory, launch);
-    if (view.phase !== lastPhase || Date.now() - lastUpdate >= 15000) {
-      milestone(emit, entry.request, view.phase, { session: view.state.session?.session ?? null });
+    const session = view.state.session?.session ?? null;
+    if (view.phase !== lastPhase || session !== lastSession || Date.now() - lastUpdate >= 15000) {
+      milestone(emit, entry.request, view.phase, { session });
       lastPhase = view.phase;
+      lastSession = session;
       lastUpdate = Date.now();
     }
     await Promise.race([completion, delay(100)]);
