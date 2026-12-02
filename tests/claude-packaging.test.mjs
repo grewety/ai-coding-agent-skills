@@ -231,7 +231,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const commandForms = (guide) => guide.split("\n")
     .filter((line) => /^(?:node "\$review_cli"|node review-candidate\.mjs) --/.test(line))
     .map((line) => line.split(" ").slice(2).join(" "));
-  assert.equal(commandForms(reviewerReference).length, 6);
+  assert.equal(commandForms(reviewerReference).length, 7);
   assert.deepEqual(commandForms(reviewerGuide), commandForms(reviewerReference));
   const integrationArchive = unzipSync(await readFile(path.join(output, "downloads", catalog.plugins[0].file)));
   const deliveryEntry = catalog.skills.find(({ name }) => name === "openspec-delivery");
@@ -250,7 +250,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.ok(integrationArchive["skills/openspec-delivery/scripts/git-environment.mjs"], "OpenSpec ZIP must ship the shared Git environment constructor");
   assert.ok(integrationArchive["skills/openspec-delivery/references/workspace.md"], "OpenSpec ZIP must ship the environment contract");
   assert.ok(integrationArchive["skills/openspec-delivery/scripts/change-name.mjs"], "OpenSpec ZIP must ship its naming helper");
-  assert.ok(integrationArchive["skills/openspec-delivery/references/naming.md"], "OpenSpec ZIP must ship its naming procedure");
+  assert.match(Buffer.from(integrationArchive["skills/openspec-delivery/references/workspace.md"]).toString(), /## Change names and branches/, "OpenSpec ZIP must ship its naming procedure");
   assert.deepEqual(
     Buffer.from(integrationArchive["skills/git-commit-message/SKILL.md"]),
     await readFile(path.join(root, "skills/software-development/git-commit-message/SKILL.md")),

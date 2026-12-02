@@ -807,9 +807,9 @@ versions when bundled content changes. Optional `intent-driven-testing` 1.0.0
 contains only `openspec-spec-as-source` and `test-driven-development`.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.17.1 and its affected
-`openspec-development` plugin 1.17.1; `openspec-next` is 0.9.0 and
-`autonomous-orchestration` is 1.22.1 (core skill 0.32.1). The `delivery-operations`
+Current source versions are delivery 1.18.0 and its affected
+`openspec-development` plugin 1.18.0; `openspec-next` is 0.9.0 and
+`autonomous-orchestration` is 1.23.0 (core skill 0.33.0). The `delivery-operations`
 bundle is 1.3.0, wiki sync is 1.3.0, and Supervisor is 1.2.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
@@ -819,6 +819,10 @@ orchestration. Source assertions are not executed packaging
 proof or a claim of updated public downloads, native client discovery, Desktop
 acceptance or scanner approval. No upstream prerequisite or installation route is
 added by this representation facility.
+
+Delivery includes bounded all-check PR observation and promoted spec identity
+stamping. The review CLI can author and verify a token admission offline from
+retained grants and qualifications. [Delivery workflow](docs/openspec-workflow.md), [Review admission](docs/claude-reviewer.md#prepare-and-launch).
 
 Downstream projects can opt into staged Intent-Driven ADR custody with the
 paired delivery and reviewer packages. The delivery package includes ADR
@@ -832,8 +836,7 @@ Preserve orchestration's complete `references/portable-core.md`,
 `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
 `scripts/terminal-adapters.mjs` in well-known output, skill/plugin ZIPs and native
 copies. The terminal-adapters reference includes profile preparation. The artifact publisher/reader is part of the portable core, not optional
-adapter scratch or a qualification result. Keep delivery's `references/delivery-policy.md`,
-`references/task-authoring.md` and `scripts/delivery-policy.mjs` as well.
+adapter scratch or a qualification result. Keep delivery's `references/delivery-policy.md` and `scripts/delivery-policy.mjs` as well.
 
 The optional `npm run test:local-update` probe requires the installed `hermes`
 CLI and internet access. It installs all local packages into a disposable scratch

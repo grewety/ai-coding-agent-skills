@@ -1,13 +1,13 @@
-import { candidate, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion, verifyCandidateAdrs } from "./change-guard.mjs";
+import { candidate, commit, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion, repository, verifyCandidateAdrs } from "./change-guard.mjs";
 import { verifyPrFixLineage, verifyRebaseReview, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { capabilitySpec, planningLayout, validCapabilityPath } from "./planning-inventory.mjs";
-import { readBounded, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
+import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { privateRecords, sealedObservation } from "./operator-records.mjs";
-import { linkSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { gitEnvironment } from "./git-environment.mjs";
+import { git, gitEnvironment } from "./git-environment.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requirementMark = /^### Requirement: (\S.*)$/;
@@ -83,7 +83,7 @@ function headings(source) {
     .join("\n").replace(/^\n+|\n+$/g, "").trimEnd() }));
 }
 
-function currentSpec(source, capability) {
+function specIdentity(source, capability) {
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
   need(match, "Missing current-spec identity frontmatter");
   const entries = new Map();
@@ -95,8 +95,12 @@ function currentSpec(source, capability) {
   }
   need(entries.size === 3 && entries.get("metadata_version") === "1" && entries.get("artifact") === "spec" &&
     entries.get("capability") === capability, "Current-spec identity metadata does not match the capability");
+  return match[0].length;
+}
+
+function currentSpec(source, capability) {
   const requirements = new Map();
-  for (const section of headings(source.slice(match[0].length))) {
+  for (const section of headings(source.slice(specIdentity(source, capability)))) {
     const req = requirementMark.exec(section.heading);
     if (!req) continue;
     need(section.body && !requirements.has(req[1]), `Empty or duplicate current requirement: ${req[1]}`);
@@ -104,6 +108,54 @@ function currentSpec(source, capability) {
   }
   // A valid capability may have its last requirement removed.
   return requirements;
+}
+
+// Run after native promotion, while the pre-promotion HEAD still identifies
+// the authoritative delta inventory and which current specs already existed.
+export function stampPromotedSpecs({ repo, change, base }) {
+  repository(scopedPath(repo));
+  const { specs } = planningLayout(change);
+  const verifyHead = () => need(git(repo, "rev-parse", "HEAD").trim() === base, "Promotion base differs from HEAD");
+  commit(repo, base);
+  verifyHead();
+  const tracked = (root) => git(repo, "ls-tree", "-r", "--name-only", "-z", "--full-tree", base, "--", root)
+    .split("\0").filter(Boolean);
+  const existing = new Set(tracked("openspec/specs"));
+  const deltas = tracked(specs).filter((file) => file.endsWith("/spec.md"));
+  need(deltas.length > 0, "No committed delta specs to promote");
+  const staged = [];
+  const limit = 45_000;
+  for (const delta of deltas) {
+    const capability = capabilitySpec(specs, delta);
+    need(capability, "Invalid promoted capability path");
+    const relative = `openspec/specs/${capability}/spec.md`;
+    const file = scopedPath(path.join(repo, relative));
+    need(lstatSync(file).nlink === 1, "Promoted spec is not an exclusive regular file");
+    const bytes = readBounded(file, limit);
+    const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (existing.has(relative) || /^(?:\s*\uFEFF)?\s*---/.test(source)) {
+      specIdentity(source, capability);
+      continue;
+    }
+    need(/^# \S/.test(source), "Expected a promoted spec with a Markdown title");
+    const header = Buffer.from(`---\nmetadata_version: 1\nartifact: spec\ncapability: ${capability}\n---\n`);
+    const content = Buffer.concat([header, bytes]);
+    need(content.length <= limit, "Promoted spec exceeds its byte limit");
+    checkPromotion({ capability, delta: committedDocument(repo, base, delta), current: header.toString() + source });
+    staged.push({ file, relative, bytes, content });
+  }
+  for (const { file, bytes, content } of staged) {
+    const temporary = path.join(path.dirname(file), `.spec-${randomUUID()}.tmp`);
+    writeFileSync(temporary, content, { flag: "wx", mode: 0o600 });
+    try {
+      verifyHead();
+      need(lstatSync(file).nlink === 1 && readBounded(file, limit).equals(bytes), "Promoted spec changed during stamping");
+      renameSync(temporary, file);
+    } finally {
+      try { unlinkSync(temporary); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
+  }
+  return { stamped: staged.map(({ relative }) => relative) };
 }
 
 function operations(source) {

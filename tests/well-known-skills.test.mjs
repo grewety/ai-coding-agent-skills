@@ -175,12 +175,8 @@ test("well-known build publishes every skill and all advertised files", async ()
       "references/external-verification.md",
       "references/guard.md",
       "references/integration.md",
-      "references/low-touch.md",
-      "references/naming.md",
       "references/operator-workflow.md",
-      "references/protected-finish.md",
       "references/continuation.md",
-      "references/task-authoring.md",
       "references/ticket.md",
       "references/workspace.md",
       "scripts/adr-guard.mjs",
@@ -216,7 +212,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       assert.deepEqual(await readFile(path.join(endpoint, "openspec-delivery", file)),
         await readFile(path.join(endpoint, "autonomous-implementation-review", file)));
     }
-    for (const file of ["references/evidence-retention.md", "scripts/evidence-retention.mjs", "references/delivery-policy.md", "references/task-authoring.md", "scripts/delivery-policy.mjs"]) {
+    for (const file of ["references/evidence-retention.md", "scripts/evidence-retention.mjs", "references/delivery-policy.md", "scripts/delivery-policy.mjs"]) {
       assert.ok(integration.files.includes(file), `delivery inventory omits ${file}`);
       assert.ok((await stat(path.join(endpoint, "openspec-delivery", file))).isFile());
       assert.deepEqual(await readFile(path.join(endpoint, "openspec-delivery", file)), await readFile(path.join(root, "skills/software-development/openspec-delivery", file)));

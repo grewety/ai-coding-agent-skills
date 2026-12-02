@@ -27,7 +27,7 @@ commands read observations, except that an opted-in proposal `prepare` seals its
 brief in private records. These examples supply no authority by themselves.
 
 For `propose-to-finish-ready`, follow the brief seal and `brief-continue`
-boundary in [integrated low-touch delivery](low-touch.md#planning-and-approved-identity).
+boundary in [integrated low-touch delivery](delivery-policy.md#planning-and-approved-identity).
 The continuation emits local authority only after the reviewed plan-only freeze;
 it does not itself dispatch work or authorize protected finish.
 
@@ -84,7 +84,7 @@ Use the original single-run authority procedure under inherited policy.
    requires a separate single-run grant. Verified eligible automatic framing or
    transport recovery and unchanged Cycle-1 resets consume the separate bounded
    recovery allowance; other retries need distinct authority.
-   [Integrated review authority](low-touch.md#host-configuration-and-finish-triggers).
+   [Integrated review authority](delivery-policy.md#host-configuration-and-finish-triggers).
 4. Call `proposal` with `phase: "assess"`. Only `freeze-ready` permits
    proceeding to the authorized plan-only commit. Preview the exact inspected
    planning paths and bytes, commit only those inputs, re-read the committed

@@ -30,106 +30,182 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const runFile = promisify(execFile);
 const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 
+const watchStates = new Set(["pending", "success", "failure", "skipped"]);
+
+function selectChecks(named, head, requiredChecks, all) {
+  if (!Array.isArray(named) || !named.length || named.some((check) => !check || !text(check.name))) return null;
+  const grouped = Map.groupBy(named, (check) => check.name);
+  if (requiredChecks.some((name) => !grouped.has(name))) return null;
+  const selected = requiredChecks.flatMap((name) => grouped.get(name));
+  const checked = all ? named : selected;
+  if (checked.some((check) => !watchStates.has(check.state) || (check.head !== undefined && check.head !== head))) return null;
+  for (const matches of all ? grouped.values() : Map.groupBy(selected, (check) => check.name).values()) {
+    if (matches.length < 2) continue;
+    const identities = matches.map((check) => check.detailsUrl || check.runId);
+    if (matches.some((check) => check.head !== head) || !identities.every(text) ||
+      new Set(identities).size !== matches.length) return null;
+  }
+  return selected;
+}
+
 // This observes an already existing PR. It never starts checks or changes remote state.
 export async function watchPullRequest(input, { observe = observePullRequest, now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   const { repository, number, head, timeoutMs, intervalMs, settleAll = false, requiredChecks } = input;
-  need(typeof settleAll === "boolean" && (!settleAll || Array.isArray(requiredChecks) && requiredChecks.length > 0 &&
-    requiredChecks.every((name) => typeof name === "string" && name.trim()) && new Set(requiredChecks).size === requiredChecks.length),
-  "Invalid settle-all required checks");
-  need(typeof repository === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
-    Number.isSafeInteger(number) && number > 0 && watchSha(head), 'Invalid PR identity');
+  need(typeof settleAll === "boolean" && (requiredChecks === undefined ? !settleAll :
+    Array.isArray(requiredChecks) && requiredChecks.length > 0 && requiredChecks.every(text) &&
+    new Set(requiredChecks).size === requiredChecks.length), "Invalid required checks");
+  need(typeof repository === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
+    Number.isSafeInteger(number) && number > 0 && watchSha(head), "Invalid PR identity");
   need(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600000 &&
-    Number.isSafeInteger(intervalMs) && intervalMs >= 1000 && intervalMs <= 60000, 'Invalid finite watch bounds');
+    Number.isSafeInteger(intervalMs) && intervalMs >= 1000 && intervalMs <= 60000, "Invalid finite watch bounds");
   const deadline = now() + timeoutMs;
   let observations = 0;
-  let lastChecks;
+  let last;
+  const report = (state, details) => ({ schemaVersion: 1, state, repository, number, head, observations, ...details });
+  const wait = async () => {
+    const delay = Math.min(intervalMs, deadline - now());
+    if (delay > 0) await sleep(delay);
+  };
   for (;;) {
     const remaining = deadline - now();
-    if (remaining <= 0) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations, ...(settleAll && lastChecks ? { checks: lastChecks } : {}) };
+    if (remaining <= 0) return report("timeout", last);
     let result;
-    try { result = await observe({ repository, number, timeoutMs: Math.min(remaining, 30000) }); }
-    catch (error) { return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: String(error.message) }; }
+    try {
+      result = await observe({ repository, number, timeoutMs: Math.min(remaining, 30000), ...(settleAll && { settleAll }) });
+    } catch (error) {
+      return now() >= deadline ? report("timeout", last) : report("unverified", { detail: String(error.message) });
+    }
     observations++;
-    if (now() >= deadline) return { schemaVersion: 1, state: 'timeout', repository, number, head, observations,
-      ...(settleAll && lastChecks ? { checks: lastChecks } : {}) };
-    if (!result || !watchSha(result.head) || !Array.isArray(result.checks))
-      return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
-    if (result.head !== head) return { schemaVersion: 1, state: 'changed-head', repository, number, head, observedHead: result.head, observations };
-    if (!['OPEN', 'CLOSED', 'MERGED'].includes(result.prState)) return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
-    if (result.prState !== 'OPEN') return { schemaVersion: 1, state: 'closed', repository, number, head, observations, prState: result.prState };
+    if (now() >= deadline) return report("timeout", last);
+    if (!result || !watchSha(result.head) || !Array.isArray(result.checks)) return report("unverified");
+    if (result.head !== head) return report("changed-head", { observedHead: result.head });
+    if (!["OPEN", "CLOSED", "MERGED"].includes(result.prState)) return report("unverified");
+    if (result.prState !== "OPEN") return report("closed", { prState: result.prState });
+    if (settleAll && result.checksChanged === true) {
+      last = undefined;
+      await wait();
+      continue;
+    }
+
     const threads = result.reviewThreads;
     if (settleAll && (!threads || !Number.isSafeInteger(threads.totalUnresolved) ||
         !Array.isArray(threads.unresolvedThreads) || threads.totalUnresolved !== threads.unresolvedThreads.length))
-      return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: 'Review threads unavailable' };
-    if (threads?.totalUnresolved > 0)
-      return { schemaVersion: 1, state: 'unresolved-threads', repository, number, head, observations, reviewThreads: threads };
+      return report("unverified", { detail: "Review threads unavailable" });
+    if (!settleAll && threads?.totalUnresolved > 0) return report("unresolved-threads", { reviewThreads: threads });
+    const required = requiredChecks ? selectChecks(result.namedChecks, head, requiredChecks, settleAll) : null;
+    if (requiredChecks && !required) return report("unverified", { detail: "Check missing or ambiguous" });
+    const states = required ? required.map((check) => check.state) : result.checks;
     if (settleAll) {
-      const named = result.namedChecks;
-      if (!Array.isArray(named) || requiredChecks.some((name) => {
-        const matches = named.filter((check) => check.name === name);
-        if (matches.length === 0) return true;
-        if (matches.length === 1) return false;
-        const identities = matches.map((check) => check.detailsUrl || check.runId);
-        return matches.some((check) => check.head !== head) ||
-          identities.some((identity) => typeof identity !== 'string' || !identity.trim()) ||
-          new Set(identities).size !== identities.length;
-      }))
-        return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, detail: 'Required check missing or ambiguous' };
-      lastChecks = requiredChecks.flatMap((name) => named.filter((check) => check.name === name));
-      if (lastChecks.some((check) => !['pending', 'success', 'failure', 'skipped'].includes(check.state)))
-        return { schemaVersion: 1, state: 'unverified', repository, number, head, observations, checks: lastChecks };
-      if (lastChecks.every((check) => check.state !== 'pending'))
-        return { schemaVersion: 1, state: lastChecks.some((check) => ['failure', 'skipped'].includes(check.state)) ? 'failure' : 'complete', repository, number, head, observations, checks: lastChecks, reviewThreads: threads };
-      const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
-      if (delay) await sleep(delay);
-      continue;
+      if (result.namedChecks.length !== result.checks.length) return report("unverified");
+      last = { mergeStateStatus: result.mergeStateStatus ?? null, checks: result.namedChecks,
+        unresolvedThreads: threads.unresolvedThreads, reviewThreads: threads };
+      if (last.checks.every((check) => check.state !== "pending")) {
+        if (threads.totalUnresolved) return report("unresolved-threads", last);
+        return report(states.some((state) => state === "failure" || state === "skipped") ||
+          last.checks.some((check) => check.state === "failure") ? "failure" : "complete", last);
+      }
+    } else {
+      if (!states.length || states.some((state) => !watchStates.has(state))) return report("unverified");
+      if (states.includes("failure") || required && states.includes("skipped")) return report("failure");
+      if (states.every((state) => state === "success")) return report("complete", threads && { reviewThreads: threads });
     }
-    if (!result.checks.length || result.checks.some((check) => !['pending', 'success', 'failure', 'skipped'].includes(check)))
-      return { schemaVersion: 1, state: 'unverified', repository, number, head, observations };
-    if (result.checks.includes('failure')) return { schemaVersion: 1, state: 'failure', repository, number, head, observations };
-    if (result.checks.every((check) => check === 'success')) return { schemaVersion: 1, state: 'complete', repository, number, head, observations, ...(threads ? { reviewThreads: threads } : {}) };
-    const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
-    if (delay) await sleep(delay);
+    await wait();
   }
 }
 
-export async function observePullRequest({ repository, number, timeoutMs }, run = runFile) {
-  const { stdout } = await run('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefOid,state,statusCheckRollup'],
-    { timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true });
+async function readCheckRuns(repository, head, run) {
+  need(watchSha(head), 'Missing check head');
+  const response = await run('gh', ['api', '--paginate', '--jq', '{total_count, check_runs} | @json',
+    `repos/${repository}/commits/${head}/check-runs?per_page=100`],
+  { maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+  const pages = response.stdout.trim().split('\n').map((line) => JSON.parse(line));
+  need(pages.length > 0 && pages.every((page) => Array.isArray(page.check_runs) &&
+    Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
+  const runs = pages.flatMap((page) => page.check_runs);
+  need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
+  return runs;
+}
+
+function rollupSnapshot(items) {
+  need(Array.isArray(items) && items.every((item) => item?.__typename === 'CheckRun' ||
+    item?.__typename === 'StatusContext'), 'Missing or invalid check rollup');
+  return items.map((item) => JSON.stringify(item.__typename === 'CheckRun'
+    ? ['CheckRun', item.name, item.detailsUrl || null, item.status, item.conclusion || null]
+    : ['StatusContext', item.context, item.targetUrl || null, item.state])).sort();
+}
+
+function runSnapshot(runs) {
+  return runs.map((run) => JSON.stringify([run.id, run.head_sha, run.name, run.details_url || null,
+    run.status, run.conclusion, run.started_at, run.completed_at])).sort();
+}
+
+export async function observePullRequest({ repository, number, timeoutMs, settleAll = false }, run = runFile) {
+  const deadline = Date.now() + timeoutMs;
+  const boundedRun = (command, args, options) => {
+    const timeout = deadline - Date.now();
+    need(timeout > 0, 'PR observation deadline expired');
+    return run(command, args, { ...options, timeout });
+  };
+  const fields = 'headRefOid,state,statusCheckRollup' + (settleAll ? ',mergeStateStatus' : '');
+  const pr = ['pr', 'view', String(number), '--repo', repository, '--json'];
+  const viewOptions = { maxBuffer: 1024 * 1024, windowsHide: true };
+  const { stdout } = await boundedRun('gh', [...pr, fields], viewOptions);
   const value = JSON.parse(stdout);
   need(Array.isArray(value.statusCheckRollup), 'Missing check rollup');
-  const checks = value.statusCheckRollup.map((item) => {
+  const checkState = (item) => {
     if (item.__typename === 'StatusContext') return ({ SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure', PENDING: 'pending', EXPECTED: 'pending' })[item.state];
     if (item.__typename !== 'CheckRun') return undefined;
     if (item.status !== 'COMPLETED') return ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(item.status) ? 'pending' : undefined;
     return ({ SUCCESS: 'success', SKIPPED: 'skipped', NEUTRAL: 'skipped', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
-  });
+  };
+  const checks = value.statusCheckRollup.map(checkState);
   const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index],
     ...(item.detailsUrl ? { detailsUrl: item.detailsUrl } : {}) }));
   const duplicates = namedChecks.filter((item) => namedChecks.filter((other) => other.name === item.name).length > 1);
-  if (value.statusCheckRollup.some((item) => item.__typename === 'CheckRun')) {
-    need(watchSha(value.headRefOid), 'Missing check head');
-    const response = await run('gh', ['api', '--paginate', '--jq', '{total_count, check_runs} | @json',
-      `repos/${repository}/commits/${value.headRefOid}/check-runs?per_page=100`],
-    { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-    const pages = response.stdout.trim().split('\n').map((line) => JSON.parse(line));
-    need(Array.isArray(pages) && pages.length > 0 && pages.every((page) => Array.isArray(page.check_runs) &&
-      Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
-    const runs = pages.flatMap((page) => page.check_runs);
-    need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
-    need(runs.length === value.statusCheckRollup.filter((item) => item.__typename === 'CheckRun').length,
-      'Incomplete check-run rollup');
-    for (const check of duplicates) {
-      const matches = runs.filter((run) => run.name === check.name && check.detailsUrl && run.details_url === check.detailsUrl);
+  const isCheckRun = (item) => item.__typename === 'CheckRun';
+  const verifiedRollup = value.statusCheckRollup.slice();
+  const checkRunCount = verifiedRollup.filter(isCheckRun).length;
+  const runs = settleAll || checkRunCount ? await readCheckRuns(repository, value.headRefOid, boundedRun) : [];
+  if (settleAll || checkRunCount) {
+    need(runs.length === checkRunCount, 'Incomplete check-run rollup');
+    const identified = new Set();
+    for (const check of settleAll ? namedChecks.filter((_check, i) => value.statusCheckRollup[i].__typename === 'CheckRun') : duplicates) {
+      const matches = runs.filter((run) => run.name === check.name &&
+        (check.detailsUrl ? run.details_url === check.detailsUrl : settleAll));
       need(matches.length === 1 && matches[0].head_sha === value.headRefOid &&
-        Number.isSafeInteger(matches[0].id) && matches[0].id > 0, 'Ambiguous or stale check-run readback');
+        Number.isSafeInteger(matches[0].id) && matches[0].id > 0 && !identified.has(matches[0].id),
+      'Ambiguous or stale check-run readback');
+      if (settleAll) {
+        const index = namedChecks.indexOf(check);
+        const run = matches[0];
+        verifiedRollup[index] = { ...verifiedRollup[index],
+          status: run.status?.toUpperCase(), conclusion: run.conclusion?.toUpperCase() };
+        checks[index] = check.state = checkState(verifiedRollup[index]);
+      }
+      identified.add(matches[0].id);
       check.head = matches[0].head_sha;
       check.runId = String(matches[0].id);
     }
   }
-  const reviewThreads = await readReviewThreads(repository, number, timeoutMs, run);
-  return { head: value.headRefOid, prState: value.state, checks, namedChecks, reviewThreads };
+  const reviewThreads = await readReviewThreads(repository, number, timeoutMs, boundedRun);
+  if (settleAll) {
+    const confirmed = JSON.parse((await boundedRun('gh', [...pr, fields], viewOptions)).stdout);
+    if (confirmed.headRefOid !== value.headRefOid || confirmed.state !== 'OPEN') {
+      return { head: confirmed.headRefOid, prState: confirmed.state, checks };
+    }
+    need(typeof confirmed.mergeStateStatus === 'string' && confirmed.mergeStateStatus.length > 0,
+      'Missing merge state observation');
+    // The rollup can lag the REST inventory, and a rerun can reuse a details
+    // URL. Require the final rollup to agree on states and recheck REST run IDs.
+    if (stableJson(rollupSnapshot(confirmed.statusCheckRollup)) !== stableJson(rollupSnapshot(verifiedRollup)) ||
+        stableJson(runSnapshot(await readCheckRuns(repository, value.headRefOid, boundedRun))) !== stableJson(runSnapshot(runs))) {
+      return { head: value.headRefOid, prState: value.state, checks, checksChanged: true };
+    }
+    value.mergeStateStatus = confirmed.mergeStateStatus;
+  }
+  return { head: value.headRefOid, prState: value.state, checks, namedChecks, reviewThreads,
+    ...(settleAll && { mergeStateStatus: value.mergeStateStatus }) };
 }
 
 async function readReviewThreads(repository, number, timeoutMs, run) {

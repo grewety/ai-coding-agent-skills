@@ -1,10 +1,10 @@
 import { privatePath } from "./agent-configuration.mjs";
 // Trusted host ledger. A successfully claimed entry is never released or reused.
 import path from "node:path";
-import { createPublicKey, verify } from "node:crypto";
+import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
-import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
+import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
 import { reviewAuthority, reviewBudget, reviewPacketCount, reviewTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
 import { trustedJson } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
@@ -622,8 +622,12 @@ function qualifiedTokenLimits(admission, expect, budget) {
   });
 }
 
-export async function checkReviewSpend({ file, policy, request, expect, prepared, config, excluded, extensionFiles, transport }) {
+export async function checkReviewSpend({ file, excluded, ...context }) {
   const { value: admission } = await trustedJson(file, excluded);
+  return verifyReviewSpend(admission, { ...context, file, excluded });
+}
+
+async function verifyReviewSpend(admission, { file, policy, request, expect, prepared, config, excluded, extensionFiles, transport }) {
   const standalone = request.standalone === true;
   fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", ...(standalone ? [] : ["phaseGrant"])],
     "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "concurrencyQualification", "budget", "tokenQualification"]);
@@ -669,9 +673,10 @@ export async function checkReviewSpend({ file, policy, request, expect, prepared
   if (!standalone) {
   fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference",
     ...(identityPin ? ["ledgerIdentity"] : [])], "review phase grant");
+  need(!identityPin || grant.ledgerIdentity === identityPin, "Review phase grant ledgerIdentity differs from retained inputs");
   need(grant.kind === "contained-review-phase" && grant.verified === true && text(grant.reference) &&
     grant.change === scope.change && grant.phase === scope.phase && grant.policyRevision === request.policy.parent &&
-    grant.requestSha256 === scope.requestSha256 && (!identityPin || grant.ledgerIdentity === identityPin) &&
+    grant.requestSha256 === scope.requestSha256 &&
     grant.authorityReference === (request.mode === "approach" ? request.snapshot.authority.reference :
       admission.phase === "execution" ? request.worker.authority.executionReference : request.policy.finishReference) &&
     text(grant.authorityReference) && grant.reference !== grant.authorityReference,
@@ -717,4 +722,42 @@ export async function checkReviewSpend({ file, policy, request, expect, prepared
     retryGrant: admission.retryGrant, recovery: admission.recovery,
     correctionCleared: request.mode === "approach" && request.snapshot?.correction === null,
     extension, tokenLimits, identityPin, briefLedger, ledgerIdentity: identity ?? identityPin };
+}
+
+export async function writeReviewAdmission({ template, ...context }, checkEnvironment) {
+  const { file, excluded, expect } = context;
+  need(expect.runtime && digest(expect.exportSha256) && expect.statusSha256 === undefined &&
+    path.basename(file) === "admission.json" && excluded.every((root) => separate(file, root)) &&
+    separate(file, template), "Admission requires a prepared expectation and a separate admission.json path");
+  const { value } = await trustedJson(template, excluded, true);
+  need(value?.schemaVersion === 2 && value.budget?.schemaVersion === 2 && value.budget.mode === "tokens",
+    "Offline admission requires a schema-2 token budget");
+  const admission = { ...value };
+  const bind = (record, key, pin) => {
+    need(record && (!Object.hasOwn(record, key) || record[key] === pin), `Admission ${key} differs from retained inputs`);
+    return { ...record, [key]: pin };
+  };
+  const runtimes = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
+  need(Array.isArray(value.tokenQualification?.runtimes) && value.tokenQualification.runtimes.length === runtimes.length,
+    "Admission token limits do not cover the pinned runtimes");
+  const runtimeSha256 = (runtime) => hash(jsonBytes(runtime));
+  admission.tokenQualification = { ...value.tokenQualification,
+    runtimes: runtimes.map((runtime, index) => bind(value.tokenQualification.runtimes[index], "runtimeSha256", runtimeSha256(runtime))) };
+  for (const field of ["nativeQualification", "concurrencyQualification"]) {
+    if (value[field] !== undefined) admission[field] = bind(value[field], "runtimeSha256", runtimeSha256(expect.runtime));
+  }
+  const ledgerExcluded = [...excluded, file, template];
+  const spend = await verifyReviewSpend(admission, { ...context, excluded: ledgerExcluded });
+  await checkEnvironment(spend);
+
+  const parent = await protectedParent(file);
+  const temporary = path.join(parent, `.admission-${randomUUID()}.tmp`);
+  await writeClosed(temporary, jsonBytes(admission));
+  try {
+    need(await ledgerIdentity(spend.root, ledgerExcluded) === spend.identityPin, "Review admission ledger identity changed before publication");
+    await link(temporary, file);
+  } finally {
+    await unlink(temporary);
+  }
+  await syncDirectory(parent);
 }

@@ -16,8 +16,8 @@ const inputs = () => Object.fromEntries(["openspec/config.yaml", ...[".openspec.
 
 test("minimum outcome authoring carries generated instructions and reviews fragmentation and over-merging", async () => {
   const skill = await read("skills/software-development/openspec-delivery/SKILL.md");
-  assert.match(skill, /references\/task-authoring\.md/);
-  const guidance = await read("skills/software-development/openspec-delivery/references/task-authoring.md");
+  assert.match(skill, /references\/delivery-policy\.md#minimum-outcome-task-authoring/);
+  const guidance = await read("skills/software-development/openspec-delivery/references/delivery-policy.md");
   const config = parse(await read("openspec/config.yaml"));
   const generatedInstructions = config.rules.tasks.join("\n");
   for (const source of [generatedInstructions, guidance]) {
@@ -30,7 +30,7 @@ test("minimum outcome authoring carries generated instructions and reviews fragm
   assert.equal((coherent.match(/^- \[ \]/gm) ?? []).length, 1);
   assert.equal((split.match(/^- \[ \]/gm) ?? []).length, 2);
   assert.match(split, /Reason:.*authority/);
-  for (const file of ["docs/openspec-workflow.md", "skills/software-development/AGENTS.md"]) assert.match(await read(file), /task-authoring\.md/);
+  for (const file of ["docs/openspec-workflow.md", "skills/software-development/AGENTS.md"]) assert.match(await read(file), /delivery-policy\.md#minimum-outcome-task-authoring/);
 });
 
 test("portable protocol is connected to delivery and next without retiring unqualified replacement routes", async () => {

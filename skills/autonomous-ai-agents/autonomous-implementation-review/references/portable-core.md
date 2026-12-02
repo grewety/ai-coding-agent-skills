@@ -12,7 +12,7 @@ report truth or live external state. The orchestrator must read back retained
 observations before supplying them. A passing check is not permission to act.
 
 Delivery owns policy selection, freeze stops and continuation. Read delivery's
-`references/delivery-policy.md` and `references/task-authoring.md`. Installing
+`references/delivery-policy.md`, including its task-authoring section. Installing
 this optional package neither adopts those policies nor adds a sixth package.
 Legacy host recipes remain separate until replacement readiness is proved; their
 presence does not qualify a terminal adapter or permit fallback to a legacy route.
@@ -292,3 +292,28 @@ For each fresh review enumerate and hash every planning input and packet evidenc
 For a blocker, `convergenceDecision` checks the retained record, exact grant observation (`reference`, `write`, `validate`, `review`), positive preflight, launch-failure count, drift/repetition/contradiction observations, validation status, grounded finding and authorized paths. The caller must independently verify each observation and the fixed route; the helper cannot authenticate them. A single failed or timed-out launch may retry once on the same binding, with no correction charge; a second failure stops. Only an authorized routine remedy may proceed: apply it in authorized planning paths, retain before and after hashes and consumed count, run strict OpenSpec and metadata validation, then create a fresh complete packet and review. A failed validation, unexplained drift, repeated or contradictory finding, non-routine decision, exhausted narrower or record budget, or missing authority stops. Never reset counts on resume, substitute a route, or request an operator relay for an already-granted routine correction. Retain a stop decision card with the reason, two to four options and a recommendation.
 
 `freeze-ready` never freezes or approves a plan, authorizes execution, or grants remote writes. Freeze requires separate commit authority; exact-plan approval binds the frozen SHA and digest. Existing candidate review and publication gates remain unchanged.
+
+## Offline token admission
+
+After `--prepare`, retain its `runtime`, `proofLevel` and `exportSha256` in
+the independent expectation. Also retain `fallbackRuntime` when returned.
+Use the reviewed host configuration and a private template containing the
+existing admission fields: schema version 2,
+the host configuration pin, phase, ledger directory, schema-2 token budget,
+applicable grants and independent token runtime limits. Each runtime limit
+requires positive `overheadTokens`. Supply any native or concurrency
+qualification required by the host. For OpenSpec, copy the ledger identity
+retained at authorization into `phaseGrant.ledgerIdentity`. The template can
+omit runtime hashes in the qualifications. Supplied pins must match the retained
+inputs.
+
+```text
+node "$review_cli" --admit --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --template TEMPLATE --admission ADMISSION
+```
+
+Use absolute paths and an unused `admission.json` in a trusted directory.
+The command derives runtime pins, verifies the retained ledger identity and
+validates the admission against the prepared export. It publishes the file
+exclusively with mode 0600 and returns the ordinary
+offline check result. The command creates no grant, reserves no ledger
+budget and launches no reviewer.

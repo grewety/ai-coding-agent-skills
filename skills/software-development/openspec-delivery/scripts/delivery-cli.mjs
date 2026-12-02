@@ -12,7 +12,7 @@ import { deliveryStatus, preflight } from "./delivery-status.mjs";
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
-import { finishPrFixReadiness, finishReadiness } from "./finish-readiness.mjs";
+import { finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
 import { readDelegation, verifyPairedReview, verifyWorkerScope } from "./delegated-delivery.mjs";
 import { proposalInput, charterObservation, proposalFreeze, verifyBriefContinuation } from "./operator-planning.mjs";
@@ -543,6 +543,7 @@ export async function deliveryCommand(command, input, options) {
   if (command === "finish-preflight") return deliveryCommand("finish-readiness", input, options);
   switch (command) {
     case "pr-watch": return watchPullRequest(input);
+    case "stamp-promoted-specs": return stampPromotedSpecs(input);
     case "direct-edit-custody": return replayDirectEditCustody(input.request, { ...input.evidence, verifyHandover });
     case "finish":
     case "reserve-finish-trigger":
@@ -761,9 +762,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     need(!values["settle-all"] || command === "pr-watch", "--settle-all is only valid for pr-watch");
     const input = readJson(values.input[0]);
     need(!values["settle-all"] || input.settleAll !== false, "Conflicting settle-all selection");
-    const result = await deliveryCommand(command, values["settle-all"] ? { ...input, settleAll: true } : input);
+    if (values["settle-all"]) input.settleAll = true;
+    const result = await deliveryCommand(command, input);
     writeFileSync(1, `${JSON.stringify(result)}\n`);
-    if (result.ok === false) process.exitCode = 1;
+    if (result.ok === false || command === "pr-watch" &&
+        (result.state === "timeout" || input.settleAll && result.state !== "complete")) process.exitCode = 1;
   } catch (error) {
     writeFileSync(1, `${JSON.stringify({ schemaVersion: 1, ok: false, error: error.message })}\n`);
     process.exitCode = 1;

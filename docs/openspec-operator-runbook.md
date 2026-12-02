@@ -178,7 +178,7 @@ authority. From another host use the equivalent activation syntax above.
    evidence. Start from the primary checkout and retained records if the
    original checkout has already been removed.
 
-The packaged [protected finish reference](../skills/software-development/openspec-delivery/references/protected-finish.md)
+The packaged [protected finish reference](../skills/software-development/openspec-delivery/references/integration.md#protected-finish-checkpoints)
 defines the evidence passed to the read-only helpers.
 
 ## Optional profile sync

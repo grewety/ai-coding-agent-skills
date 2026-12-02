@@ -162,3 +162,98 @@ export function inspectSimpleRoot(repo, env) {
     return store;
   } catch { return null; }
 }
+
+const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const decode = (bytes, message) => {
+  try { return decoder.decode(bytes); } catch { throw new Error(message); }
+};
+export const childEnv = () => gitEnvironment(process.env);
+
+// Git subprocesses disable replacement objects, fsmonitor and hooks.
+export const immutableReads = new Map();
+let immutableBytes = 0;
+export function rememberImmutable(key, bytes) {
+  if (!key || bytes.length > 8 * 1024 * 1024) return;
+  if (immutableReads.has(key)) immutableBytes -= immutableReads.get(key).length;
+  immutableReads.delete(key); immutableReads.set(key, Buffer.from(bytes)); immutableBytes += bytes.length;
+  while (immutableReads.size > 4096 || immutableBytes > 32 * 1024 * 1024) {
+    const oldest = immutableReads.keys().next().value; immutableBytes -= immutableReads.get(oldest).length; immutableReads.delete(oldest);
+  }
+}
+export const fullOid = value => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value ?? "");
+function immutableArgs(args) {
+  if (args[0] === "cat-file" && ["-s", "blob"].includes(args[1]) && args.length === 3) return fullOid(args[2]);
+  if (args[0] === "rev-parse" && args.length === 3 && args[1] === "--verify") return /^(?:[a-f0-9]{40}|[a-f0-9]{64})\^\{commit\}$/.test(args[2]);
+  if (args[0] === "rev-parse" && args.length === 2) return /^(?:[a-f0-9]{40}|[a-f0-9]{64})\^\{tree\}$/.test(args[1]);
+  if (args[0] === "ls-tree") { const index = args.indexOf("--full-tree"); return index > 0 && fullOid(args[index + 1]); }
+  if (args[0] === "merge-base" && args[1] === "--is-ancestor" && args.length === 4) return fullOid(args[2]) && fullOid(args[3]);
+  if (args[0] === "diff-tree" && args.slice(1, 6).join(" ") === "--no-commit-id --no-renames --name-only -r -z" && args.length === 8) return fullOid(args[6]) && fullOid(args[7]);
+  if (args[0] === "rev-list") {
+    const revision = args.at(-1);
+    return (args.length === 5 && args.slice(1, 4).join(" ") === "--parents -n 1" && fullOid(revision)) ||
+      ([2, 4].includes(args.length) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})\.\.(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision) &&
+        (args.length === 2 || args[1] === "--reverse" && args[2] === "--max-count=17"));
+  }
+  return false;
+}
+export function runGit(repo, maxBuffer, args) {
+  const env = childEnv();
+  const store = immutableArgs(args) && inspectImmutableStore(repo, env);
+  const key = store && `${store.key}\0${JSON.stringify(args)}`;
+  if (key && immutableReads.has(key)) {
+    const bytes = immutableReads.get(key);
+    immutableReads.delete(key); immutableReads.set(key, bytes);
+    if (bytes.length > maxBuffer) { const error = new Error("Git output exceeds its bound"); error.code = "ENOBUFS"; throw error; }
+    return Buffer.from(bytes);
+  }
+  const result = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, ...args], { env, stdio: ["ignore", "pipe", "pipe"], maxBuffer });
+  if (key && inspectImmutableStore(repo, env)?.key === store.key) rememberImmutable(key, result);
+  return result;
+}
+export function prefetchBlobs(repo, oids, sizes, byteLimit) {
+  const env = childEnv();
+  const store = inspectImmutableStore(repo, env);
+  if (!store) return;
+  const pending = [...new Set(oids)].filter(oid => fullOid(oid) && !immutableReads.has(`${store.key}\0${JSON.stringify(["cat-file", "blob", oid])}`));
+  if (pending.length < 2) return;
+  const limit = pending.reduce((sum, oid) => sum + sizes.get(oid) + 128, 0);
+  requireThat(Number.isSafeInteger(limit) && limit <= byteLimit + pending.length * 128, "Planning batch limit exceeded");
+  const output = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "cat-file", "--batch"],
+    { env, input: Buffer.from(pending.join("\n") + "\n"), maxBuffer: limit, stdio: ["pipe", "pipe", "pipe"] });
+  if (inspectImmutableStore(repo, env)?.key !== store.key) return;
+  let position = 0;
+  for (const oid of pending) {
+    const end = output.indexOf(10, position);
+    requireThat(end >= 0, "Malformed Git batch header");
+    const expected = sizes.get(oid);
+    requireThat(output.toString("ascii", position, end) === `${oid} blob ${expected}`, "Git batch object identity differs");
+    position = end + 1;
+    requireThat(position + expected < output.length && output[position + expected] === 10, "Incomplete Git batch object");
+    const slice = output.subarray(position, position + expected);
+    requireThat(createHash(oid.length === 40 ? "sha1" : "sha256").update(`blob ${expected}\0`).update(slice).digest("hex") === oid, "Git batch object content differs");
+    rememberImmutable(`${store.key}\0${JSON.stringify(["cat-file", "blob", oid])}`, slice);
+    position += expected + 1;
+  }
+  requireThat(position === output.length, "Unexpected Git batch output");
+}
+export function prefetchSizes(repo, entries, fileLimit) {
+  const env = childEnv();
+  const store = inspectImmutableStore(repo, env);
+  if (!store) return;
+  const oids = [...new Set(entries.filter(entry => entry.type === "blob" && fullOid(entry.oid)).map(entry => entry.oid))]
+    .filter(oid => !immutableReads.has(`${store.key}\0${JSON.stringify(["cat-file", "-s", oid])}`));
+  if (oids.length < 2 || oids.length > fileLimit) return;
+  const bytes = execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "cat-file", "--batch-check"],
+    { env, input: Buffer.from(oids.join("\n") + "\n"), maxBuffer: oids.length * 128, stdio: ["pipe", "pipe", "pipe"] });
+  if (inspectImmutableStore(repo, env)?.key !== store.key) return;
+  const lines = decode(bytes, "Git output is not valid UTF-8").trimEnd().split("\n");
+  requireThat(lines.length === oids.length, "Malformed Git batch inventory");
+  for (const [index, oid] of oids.entries()) {
+    const match = /^([a-f0-9]+) blob (\d+)$/.exec(lines[index]);
+    requireThat(match && match[1] === oid && Number.isSafeInteger(Number(match[2])), "Invalid Git batch object");
+    rememberImmutable(`${store.key}\0${JSON.stringify(["cat-file", "-s", oid])}`, Buffer.from(`${match[2]}\n`));
+  }
+}
+const gitBytes = (repo, ...args) => runGit(repo, 64 * 1024 * 1024, args);
+export const git = (repo, ...args) => decode(gitBytes(repo, ...args), "Git output is not valid UTF-8");
