@@ -112,7 +112,7 @@ Companion installation: [Claude Desktop (no terminal)](#install-with-claude-desk
 | [capability-wireframes](skills/software-development/capability-wireframes/SKILL.md) | Stable HTML/PNG visual handoff for a human-facing surface. |
 | [autonomous-implementation-review](skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md) | Bounded implementation and independent review loop. |
 | [release-train-supervisor](skills/delivery-operations/release-train-supervisor/SKILL.md) | Manual Supervisor resume, explicit bounded `wave-train` entrypoint, and verified Driver dispatch and handovers. |
-| [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Portable vault runtime, Dataview lanes, stable Change Brief identity and verified release history. |
+| [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Portable vault runtime, baseline-aware bootstrap and migration, Dataview lanes and verified release history. |
 | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Opt-in executable Gherkin extraction and delta-aware composition. |
 | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Opt-in vertical test-driven development and model counterexample replay. |
 
@@ -814,7 +814,7 @@ See the [Claude release checks](docs/claude-installation.md#maintainer-verificat
 Current source versions are delivery 1.19.0 and its affected
 `openspec-development` plugin 1.19.0; `openspec-next` is 0.10.0 and
 `autonomous-orchestration` is 1.23.0 (core skill 0.33.0). The `delivery-operations`
-bundle is 1.5.0, wiki sync is 1.5.0, and Supervisor is 1.4.0. Complete well-known output,
+bundle is 1.6.0, wiki sync is 1.6.0, and Supervisor is 1.4.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Include `scripts/delegated-delivery.mjs`

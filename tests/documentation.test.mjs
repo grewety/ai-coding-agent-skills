@@ -202,6 +202,18 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     assert.match(guide, check);
   }
   assert.doesNotMatch(guide, /\b(?:STATE|SHIPPED|corrections)\.md\b/);
+  for (const title of ["Bootstrap a New Delivery Wiki", "Upgrade an Existing Delivery Wiki"]) {
+    const prompt = guide.split(`## ${title}\n\n`)[1]?.split("\n\n")[0];
+    assert.match(prompt, /Displaying this prompt grants no write authority/);
+    assert.match(prompt, /preview/i);
+    assert.match(prompt, /vault authorization|obtain vault\n> authorization/);
+    assert.match(prompt, /separate authorization|obtain authorization for each affected repository/);
+  }
+  const runbook = await readFile(new URL("skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md", root), "utf8");
+  assert.match(wikiSkill, /\]\(references\/bootstrap-and-migration\.md\)/);
+  for (const command of ["init --root", "project-add --root", "--confirm-establishment", "--acknowledge-customizations", "doctor --root", "wiki-check.mjs"]) {
+    assert.ok(runbook.includes(command), command);
+  }
   const claude = await readFile(new URL("docs/claude-installation.md", root), "utf8");
   for (const zip of ["delivery-operations.plugin.zip", "release-train-supervisor.zip", "wiki-delivery-sync.zip"]) {
     assert.ok(claude.includes(zip), zip);

@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.5.0, wiki sync
-  is 1.5.0, and Supervisor is 1.4.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.6.0, wiki sync
+  is 1.6.0, and Supervisor is 1.4.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -119,6 +119,28 @@ Herdr, Orca or Antigravity conversation. Revalidate live state after rotation.
 See the [Wave-Train contract](../skills/delivery-operations/release-train-supervisor/references/wave-train.md)
 and [wave evidence format](../skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md).
 
+## Bootstrap a New Delivery Wiki
+
+> Use the wiki-delivery-sync bootstrap and migration runbook for my selected
+> vault and projects. Displaying this prompt grants no write authority. Inspect
+> the roots, preview the vault bootstrap and each project registration, and
+> obtain vault authorization before writing. Preview reciprocal onboarding in
+> each target repository and obtain separate authorization for that repository.
+> Preserve private bindings and report offline checks and pending online checks.
+
+## Upgrade an Existing Delivery Wiki
+
+> Use the wiki-delivery-sync bootstrap and migration runbook with the installed
+> package. Displaying this prompt grants no write authority. Inspect baseline
+> and runtime drift offline, preview every vault write and obtain vault
+> authorization before applying. Preserve customized notes, briefs, decisions
+> and private bindings. Preview legacy baseline establishment separately and
+> ask for specific confirmation. Preview any target-repository edits separately
+> and obtain authorization for each affected repository.
+
+Use the packaged [bootstrap and migration runbook](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md)
+for commands and readback.
+
 ## Run wiki intake and closeout
 
 1. Follow the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md)
@@ -143,8 +165,10 @@ and [wave evidence format](../skills/delivery-operations/wiki-delivery-sync/refe
    conflicting identity as reconciliation stops. Scaffold creates new files
    exclusively using Node.js on Linux, macOS and Windows. Confirmed registration
    stages private binding changes outside the Git worktree for a manual merge.
-   `init` and `upgrade` stop
-   before writing if a checked file would need replacement. `reconcile --online`
+   `init` and `upgrade` stop before writing if a checked file would need
+   replacement. When a known baseline needs updating, reconcile the verified
+   runtime and ownership manifest together, then preview and confirm the new
+   provenance record. `reconcile --online`
    uses the verified repository host for GitHub.com and GitHub Enterprise Cloud
    hosts under `ghe.com`. It leaves remote verification pending for other hosts.
 3. After verified delivery, follow the [closeout procedure](../skills/delivery-operations/wiki-delivery-sync/references/closeout.md).
