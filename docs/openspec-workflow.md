@@ -883,9 +883,17 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.19.0 and `openspec-next` 0.10.0 in
-`openspec-development` 1.19.0, and core skill 0.33.0 in
-`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.6.0,
+New verification records use the project state root under `changes/<change>`.
+Stage detached verification checkouts and dependencies under the project cache
+root. Keep standalone host configuration under the project config root. Finish
+quarantines eligible owned scratch after the sealed archive and writer readback.
+Use the protected target's retained archive and Git activity to determine
+seven-day expiry. Existing explicit paths remain usable for pinned runs.
+[Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
+
+Current source versions are delivery 1.20.0 and `openspec-next` 0.10.0 in
+`openspec-development` 1.20.0, and core skill 0.34.0 in
+`autonomous-orchestration` 1.24.0. The `delivery-operations` bundle is 1.6.0,
 Supervisor is 1.4.0, and wiki sync is 1.6.0.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
 use the installed package for offline baseline previews and require separate

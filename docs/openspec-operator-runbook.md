@@ -4,6 +4,60 @@ See [external AI roles and backend setup](configurable-backends.md) for explicit
 Confirm setup's exact external bytes separately from any profile update.
 Match qualification to the current runtime bytes before admitting a pilot.
 
+## Records and scratch retention
+
+Run `node "$delivery_cli" records-paths --repo REPO --project PROJECT --change CHANGE`
+to inspect paths before creating records or preparing a review. Use the same
+project and root selections for capture, review, finish and prune. The command
+reads paths and Git registrations without creating any directories.
+
+| Purpose | Linux and macOS | Windows |
+| --- | --- | --- |
+| Config and `host.json` | `~/.config/openspec-delivery/PROJECT` | `%APPDATA%\openspec-delivery\PROJECT` |
+| State and `changes/CHANGE` | `~/.local/state/openspec-delivery/PROJECT` | `%LOCALAPPDATA%\openspec-delivery\PROJECT\state` |
+| Cache with `worktrees` and `trash` | `~/.cache/openspec-delivery/PROJECT` | `%LOCALAPPDATA%\openspec-delivery\PROJECT\cache` |
+
+Absent Windows selectors fall back independently to
+`%USERPROFILE%\AppData\Roaming` and `%USERPROFILE%\AppData\Local`.
+`--config-root`, `--records-root` and `--cache-root` select full project roots.
+Each takes precedence over its corresponding `OPENSPEC_DELIVERY_CONFIG_ROOT`,
+`OPENSPEC_DELIVERY_RECORDS_ROOT` or `OPENSPEC_DELIVERY_CACHE_ROOT`, then the
+namespaced `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `XDG_CACHE_HOME`, then the
+platform default. `--host-config` takes precedence over
+`OPENSPEC_DELIVERY_HOST_CONFIG` and the standalone default. Select an existing
+host in a legacy `host-configs` directory with `--host-config`. That selection
+retains the original hash pin and reports its legacy location.
+
+Use owner-private directories and files on Linux and macOS (`0700` and
+`0600`). On Windows, private-path checks use ACLs. Default and environment
+paths must be in the user's profile locations. Public or UNC paths require
+explicit pins and still need custody checks. Set `git config core.longpaths true`
+in the repository before creating verification worktrees on Windows.
+
+`node "$gate_capture" --input INPUT` captures the exact commit and its
+repo-relative gates. With no pinned `checkout`, it creates a private detached
+snapshot and scratch home under cache. With no pinned `output`, it seals
+`gate-run.json` in the per-change state directory. Record any dependency setup
+in `bootstrap` and declare only known generated paths in `generated`. Keep
+the evidence and its reported hash when passing a candidate to review.
+
+Protected finish checks archive, receipt and writer settlement before moving
+owned scratch to `trash/obsolete-CHANGE-*`. It preserves untracked and ignored
+files before removing a registered verification checkout. A gate snapshot
+with missing or failed evidence remains available for diagnosis. Finish
+reports cleanup as pending when scratch custody is uncertain.
+
+```text
+node "$delivery_cli" prune --repo REPO --project PROJECT --target refs/remotes/origin/main --dry-run
+```
+
+Omit `--dry-run` to remove eligible entries. `--ttl-days` defaults to seven.
+Use a protected tracking ref that already contains the integrated archive.
+Prune checks the first-parent archive receipt and its Git ancestry, age and
+branch/worktree activity. It retains active or unverified changes, legacy
+locations, unsafe paths and standalone config. The command makes no remote
+requests.
+
 The [workflow](openspec-workflow.md) defines repository authority. Read the
 integrated parent of the selected plan to determine the applicable policy.
 The root `openspec-proposal: propose-to-finish-ready` marker applies prospectively

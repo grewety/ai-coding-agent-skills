@@ -2,8 +2,6 @@
 import { deliveryFeasibility, createPlanningHelpers, nativeGroups, checkedPreflight } from "./delivery-preflight.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { writeFileSync } from "node:fs";
-import { parseArgs } from "node:util";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
 import { contractChangePaths, resolveDeliveryPolicy, workerContinuationDecision } from "./delivery-policy.mjs";
@@ -23,6 +21,7 @@ import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, replayDirectEditCustody, verifyReviewHostHarness } from "./protected-finish.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
+import { pruneRecords, repositoryRecords, runDeliveryCli } from "./records-maintenance.mjs";
 
 export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
 export { verifyChildGatePolicy } from "./evidence-retention.mjs";
@@ -537,6 +536,8 @@ function decorateStatus(base, input, evaluation, extras = {}) {
 }
 
 export async function deliveryCommand(command, input, options) {
+  if (command === "records-paths") return repositoryRecords(input);
+  if (command === "prune") return pruneRecords(input);
   if (command === "finish-readiness" && input.directEdit) return (await import("./finish-readiness.mjs")).directEditReadiness(input.directEdit, verifyHandover);
   if (command === "gate-capture") return captureGateBundle(input);
   if (command === "verify-checkbox-inheritance") return verifyCheckboxInheritance(input);
@@ -556,7 +557,7 @@ export async function deliveryCommand(command, input, options) {
         if (["finish", "reserve-finish-trigger"].includes(command) && input.plan && !input.remediation) {
           ({ readiness } = await evaluateFinishReadiness(input, options));
         }
-        closeout = await protectedFinish({ ...input, resume: command === "continue" ? "continue" : null },
+        closeout = await protectedFinish({ ...input, resume: command === "continue" ? "continue" : null, inspectScratch: command === "sync-skills" },
           readiness, Date.now(), verifyHandover,
           { "reserve-finish-trigger": "reserve", "settle-finish-trigger": "settle" }[command]);
         if (command === "sync-skills") {
@@ -755,20 +756,5 @@ export async function deliveryCommand(command, input, options) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    const [command, ...args] = process.argv.slice(2);
-    const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" }, "settle-all": { type: "boolean" } } });
-    need(values.input?.length === 1, "Expected one --input JSON file");
-    need(!values["settle-all"] || command === "pr-watch", "--settle-all is only valid for pr-watch");
-    const input = readJson(values.input[0]);
-    need(!values["settle-all"] || input.settleAll !== false, "Conflicting settle-all selection");
-    if (values["settle-all"]) input.settleAll = true;
-    const result = await deliveryCommand(command, input);
-    writeFileSync(1, `${JSON.stringify(result)}\n`);
-    if (result.ok === false || command === "pr-watch" &&
-        (result.state === "timeout" || input.settleAll && result.state !== "complete")) process.exitCode = 1;
-  } catch (error) {
-    writeFileSync(1, `${JSON.stringify({ schemaVersion: 1, ok: false, error: error.message })}\n`);
-    process.exitCode = 1;
-  }
+  await runDeliveryCli(deliveryCommand, process.argv.slice(2));
 }

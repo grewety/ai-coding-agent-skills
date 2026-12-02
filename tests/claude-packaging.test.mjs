@@ -221,6 +221,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.20.0", "1.20.0", "0.34.0", "1.24.0"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],
@@ -264,13 +265,14 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const deliveryArchive = unzipSync(await readFile(path.join(output, "downloads", deliveryEntry.file)));
   // Explicit pair checks must not depend on the generator's discovery inventory.
   for (const file of ["references/evidence-retention.md", "scripts/evidence-retention.mjs", "scripts/delegated-delivery.mjs",
-    "references/delivery-policy.md", "scripts/adr-guard.mjs"]) {
+    "references/delivery-policy.md", "scripts/adr-guard.mjs", "scripts/gate-capture.mjs", "scripts/records-maintenance.mjs"]) {
     const canonical = await readFile(path.join(root, "skills/software-development/openspec-delivery", file));
     for (const [archive, key] of [[deliveryArchive, `openspec-delivery/${file}`], [integrationArchive, `skills/openspec-delivery/${file}`]]) {
       assert.ok(Object.hasOwn(archive, key), `ZIP omits ${key}`);
       assert.deepEqual(Buffer.from(archive[key]), canonical, key);
     }
   }
+  assert.ok(Object.keys(deliveryArchive).filter((key) => !key.endsWith("/")).length <= 50);
   assert.ok(integrationArchive["skills/openspec-delivery/scripts/change-guard.mjs"], "OpenSpec ZIP must ship its guard");
   assert.ok(integrationArchive["skills/openspec-delivery/scripts/git-environment.mjs"], "OpenSpec ZIP must ship the shared Git environment constructor");
   assert.ok(integrationArchive["skills/openspec-delivery/references/workspace.md"], "OpenSpec ZIP must ship the environment contract");

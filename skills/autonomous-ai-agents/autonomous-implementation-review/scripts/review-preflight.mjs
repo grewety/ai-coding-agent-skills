@@ -1,5 +1,5 @@
-import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
-import { chmod, lstat, mkdir, rename, writeFile } from "node:fs/promises";
+import { privatePath, recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine, trustedHostPath } from "./agent-configuration.mjs";
+import { chmod, lstat, mkdir, writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { digest, hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
@@ -80,12 +80,15 @@ export function verifyReviewContainmentPolicy(request, policy, command) {
 
 // The destination is part of the independently pinned request; this helper
 // never rewrites that request or reuses an unidentified directory.
-export async function autoDetachedWorkspace(request, source) {
+export async function autoDetachedWorkspace(request, source, layout) {
   const workspace = request.worker.identity.workspace, change = request.worker.identity.change;
   const target = request.snapshot.target, parent = path.dirname(workspace);
   need(request.mode === "candidate" && absolute(source) && absolute(workspace) && /^[a-f0-9]{40}$/.test(target) &&
     separate(source, workspace) && request.worker.evidenceRoots.every((p) => separate(p, workspace)), "Invalid automatic workspace identity");
-  await verifiedGitRoot(source); await safePath(parent);
+  const managed = layout && parent === layout.worktrees && path.basename(workspace) === change + "-candidate";
+  await verifiedGitRoot(source);
+  if (managed) recordsPath(parent, { create: true, privateDirectory: true });
+  await safePath(parent);
   const parentInfo = await lstat(parent);
   need(parentInfo.isDirectory() && ownerPrivate(parent, parentInfo) && (process.platform === "win32" || (parentInfo.mode & 0o777) === 0o700) &&
     reviewRepositoryRoots(source).every((root) => separate(root, workspace)), "Automatic workspace parent or separation is unsafe");
@@ -112,20 +115,25 @@ export async function autoDetachedWorkspace(request, source) {
       rows.length === Object.keys(saved.attachments).length, "Superseded workspace contains unowned changes");
     for (const [name, expected] of Object.entries(saved.attachments))
       need(hash(await readClosed(path.join(workspace, name), fileLimit)) === expected, "Superseded attachment changed");
-    const trash = path.join(parent, "openspec-trash");
+    const trash = managed ? await scratchQuarantine(layout.trash, change) : path.join(parent, "openspec-trash");
     try { await mkdir(trash, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
     await safePath(trash); const trashInfo = await lstat(trash);
     need(trashInfo.isDirectory() && ownerPrivate(trash, trashInfo) && (process.platform === "win32" || (trashInfo.mode & 0o777) === 0o700) &&
       trashInfo.dev === existing.dev, "Quarantine is unsafe or on a different filesystem");
     const name = `obsolete-${change}-${new Date().toISOString().replace(/[-:.]/g, "")}-${randomUUID()}`;
-    await rename(workspace, path.join(trash, name));
-    await rename(marker, path.join(trash, name + ".json"));
+    await renameRecordsFile(workspace, path.join(trash, managed ? "review-workspace" : name));
+    await renameRecordsFile(marker, path.join(trash, managed ? "review-workspace.json" : name + ".json"));
   } else {
     try { await lstat(marker); throw new Error("Orphaned automatic workspace marker"); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
   }
+  requireLongPaths(() => {
+    try { return utf8(git(source, "config", "--type=bool", "--get", "core.longpaths")).trim(); }
+    catch { return null; }
+  });
   git(source, "clone", "--no-local", "--no-checkout", "--", source, workspace);
   if (process.platform !== "win32") await chmod(workspace, 0o700);
+  else git(workspace, "config", "core.longpaths", "true");
   git(workspace, "checkout", "--detach", target);
   await verifiedGitRoot(workspace);
   need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
@@ -667,8 +675,8 @@ export function createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha
 const commands = {
   "--prepare": ["request", "expect", "export"],
   "--check": ["request", "expect", "export"],
-  "--admit": ["request", "expect", "export", "host-config", "template", "admission"],
-  "--mode": ["request", "expect", "export", "output", "host-config"],
+  "--admit": ["request", "expect", "export", "template", "admission"],
+  "--mode": ["request", "expect", "export", "output"],
   "--verify": ["request", "expect", "export", "output"],
   "--probe-check": ["host-config"],
   "--probe": ["host-config", "expect", "admission", "output"],
@@ -678,9 +686,11 @@ export function reviewCli(argv) {
   const [command, ...arguments_] = argv;
   need(Object.hasOwn(commands, command), "Invalid CLI option");
   const budgetOptions = ["budget-extension", "operator-key", "operator-key-sha256"];
+  const layoutOptions = ["host-config", "config-root", "records-root", "cache-root", "project"];
   const optional = {
-    "--prepare": ["host-config", "auto-detached-workspace"], "--check": ["host-config", "admission", ...budgetOptions],
-    "--admit": budgetOptions, "--mode": ["admission", ...budgetOptions], "--verify": [], "--probe-check": [], "--probe": [],
+    "--prepare": [...layoutOptions, "auto-detached-workspace"], "--check": [...layoutOptions, "admission", ...budgetOptions],
+    "--admit": [...layoutOptions, ...budgetOptions], "--mode": [...layoutOptions, "admission", ...budgetOptions],
+    "--verify": [], "--probe-check": [], "--probe": [],
   }[command];
   const args = arguments_.slice();
   const mode = command === "--mode" ? args.shift() : null;
@@ -691,7 +701,7 @@ export function reviewCli(argv) {
     const key = flag.startsWith("--") ? flag.slice(2) : "";
     const value = args.shift();
     need([...commands[command], ...optional].includes(key) && !Object.hasOwn(options, key) &&
-      (key.endsWith("-sha256") ? digest(value) : absolute(value)), "Invalid CLI option or path");
+      (key === "project" ? text(value) : key.endsWith("-sha256") ? digest(value) : absolute(value)), "Invalid CLI option or path");
     options[key] = value;
   }
   need(commands[command].every((key) => Object.hasOwn(options, key)), "Missing CLI option");

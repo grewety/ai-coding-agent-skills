@@ -5,6 +5,7 @@ import { existsSync, lstatSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { gitEnvironment } from "./git-environment.mjs";
+import { requireLongPaths } from "./agent-configuration.mjs";
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 function git(repo, ...args) {
@@ -84,7 +85,7 @@ function inspectSource(repo) {
   topology(repo);
 }
 
-export function retirementInventory({ repo, repository, change, target, ownership, writers, keepWorktree }) {
+export function retirementInventory({ repo, repository, change, target, ownership, writers, keepWorktree, scratchRoot }) {
   inspectSource(repo);
   commit(repo, target);
   requireThat(Array.isArray(ownership) && new Set(ownership.map(({ workspace }) => workspace)).size === ownership.length,
@@ -133,10 +134,13 @@ export function retirementInventory({ repo, repository, change, target, ownershi
       inspectSource(workspace);
       requireThat(common(workspace) === common(repo) && git(workspace, "rev-parse", "HEAD") === head &&
         git(workspace, "rev-parse", "--symbolic-full-name", "HEAD") === (ref ?? "HEAD"), "Live checkout identity differs");
-      requireThat(!dirty(repo) && !dirty(workspace) && !git(workspace, "ls-files", "--others", "--ignored", "--exclude-standard", "-z") &&
+      const cached = !attached && scratchRoot && path.dirname(workspace) === scratchRoot;
+      requireThat(!dirty(repo) && (cached ? !git(workspace, "status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=none") :
+        !dirty(workspace) && !git(workspace, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")) &&
         !git(workspace, "ls-files", "--stage").split("\n").some((line) => line.startsWith("160000 ")),
       "Tracked, untracked, ignored or submodule content requires preservation");
-      report("eligible", null, { ref, head, argv: ["git", "-C", repo, "worktree", "remove", "--", workspace] });
+      report("eligible", null, { ref, head, ...(cached ? { quarantine: true } : {}),
+        argv: ["git", "-C", repo, "worktree", "remove", "--", workspace] });
     } catch (error) { report("blocked", error.message); }
   }
   return result;
@@ -238,6 +242,10 @@ export function workspacePreview(command, o) {
   const workspace = canonical(o.workspace ?? path.join(path.dirname(o.repo), `${path.basename(o.repo)}--${o.change}`));
   requireThat(!lstatSync(workspace, { throwIfNoEntry: false }), "Workspace destination already exists");
   for (const entry of entries) requireThat(!overlaps(entry.worktree, workspace) && !overlaps(workspace, entry.worktree), "Workspace overlaps or is inside an existing checkout");
+  requireLongPaths(() => {
+    try { return git(o.repo, "config", "--type=bool", "--get", "core.longpaths"); }
+    catch { return null; }
+  });
   return { action: "create", workspace, branch, base: o.base, argv: ["git", "-C", o.repo, "worktree", "add", "-b", branch, "--", workspace, o.base] };
 }
 const isMain = () => {

@@ -6,6 +6,7 @@ import { readBounded, scopedPath, separate, sha256, stableJson } from "./evidenc
 import { ancestor, goalContractContentDigest, goalSnapshot, integratedPolicyContext, policyContext } from "./change-guard.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { reviewAuthority, reviewBudget, usdMicros } from "./low-touch-policy.mjs";
+import { privatePath } from "./agent-configuration.mjs";
 
 export const need = (condition, message) => { if (!condition) throw new Error(message); };
 export const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -63,7 +64,7 @@ export function sealedObservation({ file, sha256: expected }) {
 export function privateRecords(directory, roots) {
   const dir = scopedPath(directory);
   const info = lstatSync(dir);
-  need(info.isDirectory() && (process.getuid === undefined || info.uid === process.getuid() && (info.mode & 0o077) === 0) &&
+  need(info.isDirectory() && privatePath(dir, info) &&
     roots.every((root) => separate(root, dir)), "Operator records must be owner-private and outside the source and change checkouts");
   return dir;
 }

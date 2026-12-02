@@ -7,7 +7,7 @@ import { retainedExternalReservation } from "./external-verification.mjs";
 import { need, observed } from "./operator-records.mjs";
 import { checkHarnessExecutable, checkHarnessResult, validateHarnessBinding, verifyHarnessSeal } from "./harness-result.mjs";
 import { requireQualifiedPilot } from "./adapter-qualification.mjs";
-import { parseStrictJson } from "./agent-configuration.mjs";
+import { parseStrictJson, trustedHostPath } from "./agent-configuration.mjs";
 import { validateDirectHost } from "./agent-role-adapters.mjs";
 
 const limit = 64 * 1024;
@@ -15,8 +15,8 @@ function hostFile(ref, excluded) {
   need(ref && typeof ref.file === "string" && excluded.every((root) => separate(root, ref.file)), "Host file overlaps candidate");
   const filename = scopedPath(ref.file);
   const st = lstatSync(filename);
-  need(st.isFile() && st.nlink === 1 && (st.mode & 0o022) === 0 &&
-    (process.getuid === undefined || [process.getuid(), 0].includes(st.uid)), "Host file is untrusted");
+  need(st.isFile() && st.nlink === 1 && (process.platform === "win32" ? trustedHostPath(filename) === filename :
+    (st.mode & 0o022) === 0 && [process.getuid(), 0].includes(st.uid)), "Host file is untrusted");
   const bytes = readBounded(filename, limit);
   need(sha256(bytes) === ref.sha256, "Host file SHA-256 mismatch");
   return bytes;

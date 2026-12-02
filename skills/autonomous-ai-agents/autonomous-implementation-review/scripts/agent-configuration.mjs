@@ -1,11 +1,157 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, renameSync } from "node:fs";
+import { rename, writeFile } from "node:fs/promises";
+import os from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { absolute, need, validatePin } from "./role-config.mjs";
 
 export const hashBytes = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const jsonBytes = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
+
+export function recordsComponent(value) {
+  need(typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,199}$/i.test(value) && !value.endsWith(".") &&
+    !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(value), "Unsafe project or change identifier");
+  return value;
+}
+
+function beneath(paths, root, candidate) {
+  const rel = paths.relative(root, candidate);
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + paths.sep) && !paths.isAbsolute(rel));
+}
+
+export function resolveRecordsLayout({ project, change, repo, configRoot, recordsRoot, cacheRoot, hostConfig,
+  platform = process.platform, env = process.env, home = os.homedir(), legacyRoots = [],
+  exists = (file) => Boolean(lstatSync(file, { throwIfNoEntry: false })), warn = (message) => process.emitWarning(message) } = {}) {
+  recordsComponent(project);
+  if (change !== undefined) recordsComponent(change);
+  const windows = platform === "win32", paths = windows ? path.win32 : path.posix;
+  const value = (file) => {
+    need(typeof file === "string" && paths.isAbsolute(file) && !/[\x00-\x1f\x7f]/.test(file) &&
+      (!windows || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(file)) &&
+      (!windows || !/^[\\/]{2}[?.][\\/]/.test(file)), "Expected an absolute records path");
+    const normalized = paths.resolve(file);
+    need(!windows || !normalized.slice(paths.parse(normalized).root.length).split(paths.sep)
+      .some((part) => /[<>:"|?*]|[ .]$/.test(part)), "Unsafe Windows records path");
+    return normalized;
+  };
+  const localDrive = (file) => typeof file === "string" && /^[a-z]:[\\/]/i.test(file);
+  const profile = env.USERPROFILE || home;
+  const selectDefault = (candidate, fallback) => candidate || fallback;
+  const roaming = selectDefault(env.APPDATA, paths.join(profile, "AppData", "Roaming"));
+  const local = selectDefault(env.LOCALAPPDATA, paths.join(profile, "AppData", "Local"));
+  const profiles = windows ? [profile, roaming, local].filter(localDrive).map(value) : [];
+  const drives = [...new Set(profiles.map((item) => paths.parse(item).root))];
+  const publicRoots = (windows ? [env.PUBLIC, env.ProgramData, env.SystemRoot, ...drives.flatMap((drive) =>
+    ["Users\\Public", "ProgramData", "Windows", "Program Files", "Program Files (x86)"].map((item) => paths.join(drive, item)))] : [])
+    .filter(localDrive).map(value);
+  const guarded = (file, explicit) => {
+    const root = value(file);
+    need(!windows || explicit || (localDrive(root) && profiles.some((p) => p !== paths.parse(p).root &&
+      publicRoots.every((item) => !beneath(paths, p, item)) && beneath(paths, p, root)) &&
+      publicRoots.every((p) => !beneath(paths, p, root) && !beneath(paths, root, p))), "Unpinned Windows path is outside the private profile");
+    return root;
+  };
+  const namespaced = (base, suffix) => paths.join(value(base), "openspec-delivery", project, ...(suffix ? [suffix] : []));
+  const root = (explicit, override, xdg, fallback) => guarded(
+    explicit ?? override ?? (xdg ? namespaced(xdg) : fallback()), explicit !== undefined);
+  const config = root(configRoot, env.OPENSPEC_DELIVERY_CONFIG_ROOT, env.XDG_CONFIG_HOME,
+    () => namespaced(windows ? roaming : paths.join(home, ".config")));
+  const state = root(recordsRoot, env.OPENSPEC_DELIVERY_RECORDS_ROOT, env.XDG_STATE_HOME,
+    () => windows ? namespaced(local, "state") : namespaced(paths.join(home, ".local", "state")));
+  const cache = root(cacheRoot, env.OPENSPEC_DELIVERY_CACHE_ROOT, env.XDG_CACHE_HOME,
+    () => windows ? namespaced(local, "cache") : namespaced(paths.join(home, ".cache")));
+  const apart = (a, b) => !beneath(paths, a, b) && !beneath(paths, b, a);
+  need(apart(config, state) && apart(config, cache) && apart(state, cache), "Config, records and cache must be separate");
+  if (repo) need([config, state, cache].every((item) => apart(value(repo), item)), "Records layout overlaps the working tree");
+  const configuredHost = hostConfig ?? env.OPENSPEC_DELIVERY_HOST_CONFIG;
+  const defaultHost = paths.join(config, "host.json");
+  const legacy = [...new Set([state, paths.join(home, "verification-records", project), ...legacyRoots.map(value)])]
+    .map((dir) => paths.join(dir, "host-configs"));
+  const host = configuredHost === undefined ? defaultHost : guarded(configuredHost, hostConfig !== undefined);
+  if (repo) need(apart(value(repo), host), "Host configuration overlaps the working tree");
+  if (hostConfig === undefined) {
+    need(apart(state, host) && apart(cache, host), "Host configuration in ephemeral records or cache requires --host-config");
+    if (configuredHost === undefined && !exists(defaultHost)) {
+      for (const dir of legacy.filter(exists)) warn(`Legacy host configurations found at ${dir}; select the existing file with --host-config.`);
+    }
+  } else if (!apart(state, host) || !apart(cache, host) || paths.basename(paths.dirname(host)).toLowerCase() === "host-configs") {
+    warn(`Using pinned legacy host configuration at ${host}; it will be retained in place.`);
+  }
+  return { config, state, cache, hostConfig: host, changes: paths.join(state, "changes"),
+    records: change === undefined ? undefined : paths.join(state, "changes", change),
+    worktrees: paths.join(cache, "worktrees"), trash: paths.join(cache, "trash") };
+}
+
+// Inspect every component before using a root. Missing components can be
+// created one at a time without accepting a preexisting symbolic link.
+export function recordsPath(file, { create = false, privateDirectory = false } = {}) {
+  need(typeof file === "string" && path.isAbsolute(file) && file === path.normalize(file), "Expected a normalized records directory");
+  const root = path.parse(file).root;
+  const systemUid = process.platform === "win32" ? null : lstatSync(root).uid;
+  let current = root;
+  for (const name of path.relative(root, file).split(path.sep).filter(Boolean)) {
+    current = path.join(current, name);
+    let info = lstatSync(current, { throwIfNoEntry: false });
+    if (!info && create) {
+      try { mkdirSync(current, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
+      info = lstatSync(current);
+    }
+    if (!info) return null;
+    need(info.isDirectory() && !info.isSymbolicLink() && path.relative(realpathSync(current), current) === "",
+      "Records path contains an alias or non-directory");
+    if (privateDirectory && process.platform !== "win32") {
+      need((info.uid === systemUid || info.uid === process.getuid()) &&
+        ((info.mode & 0o022) === 0 || info.uid === systemUid && (info.mode & 0o1000)), "Records ancestor is writable by other users");
+    }
+  }
+  const stat = lstatSync(file);
+  if (privateDirectory) need(privatePath(file, stat) &&
+    (process.platform === "win32" || (stat.mode & 0o7777) === 0o700), "Records directory must be private");
+  return stat;
+}
+
+function retryRename(error, platform, attempt) {
+  return platform === "win32" && attempt < 3 && ["EPERM", "EBUSY", "EACCES"].includes(error.code);
+}
+
+export async function renameRecordsFile(from, to, { platform = process.platform, move = rename, wait = delay } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await move(from, to); }
+    catch (error) {
+      if (!retryRename(error, platform, attempt)) throw error;
+      await wait(25 * 2 ** attempt);
+    }
+  }
+}
+
+export function renameRecordsFileSync(from, to, verify = () => {}) {
+  for (let attempt = 0; ; attempt++) {
+    verify();
+    try { return renameSync(from, to); }
+    catch (error) {
+      if (!retryRename(error, process.platform, attempt)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * 2 ** attempt);
+    }
+  }
+}
+
+export function requireLongPaths(readConfig, platform = process.platform) {
+  if (platform === "win32") need(readConfig() === "true", "Set git config core.longpaths=true before creating a worktree");
+}
+
+export async function scratchQuarantine(trash, change, now = Date.now()) {
+  recordsComponent(change);
+  recordsPath(trash, { create: true, privateDirectory: true });
+  const parent = path.join(trash, `obsolete-${change}-${now}-${randomUUID()}`);
+  mkdirSync(parent, { mode: 0o700 });
+  const { dev, ino } = recordsPath(parent, { privateDirectory: true });
+  await writeFile(path.join(parent, "quarantine.json"), jsonBytes({
+    schemaVersion: 1, change, at: new Date(now).toISOString(), device: String(dev), inode: String(ino),
+  }), { flag: "wx", mode: 0o600 });
+  return parent;
+}
 
 export function disjoint(a, b) {
   const outside = (root, file) => {

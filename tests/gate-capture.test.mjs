@@ -150,7 +150,8 @@ test('bound bundles pass candidate admission and checkbox-child finish proof', a
   const f = fixture(t);
   const gates = [spec('process.exit(0)')];
   const planDigest = policyContext({ repo: f.repo, change: 'sample', plan: f.plan, target: f.base }).planDigest;
-  const identity = { repo: f.repo, change: 'sample', base: f.base, target: f.base, plan: f.plan, planDigest, mode: 'task-guided' };
+  const identity = { repo: f.repo, change: 'sample', base: f.base, target: f.base, plan: f.plan, planDigest,
+    mode: 'task-guided', cacheRoot: path.join(f.root, 'cache') };
   const parent = await captureGateBundle({ ...identity, head: f.parent, gates, output: path.join(f.root, 'bound-parent.json') });
   const parentBundle = read(parent.output);
   assert.equal(verifyGateRun(parentBundle, { implementation: f.repo, change: 'sample', plan: f.plan, planDigest, mode: 'task-guided', head: f.parent, tree: parentBundle.tree, gates: gates.map(g => g.argv) }).passed, true);

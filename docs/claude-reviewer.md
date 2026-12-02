@@ -1,6 +1,6 @@
 # Direct-CLI independent review
 
-Install core skill 0.33.0 from the optional `autonomous-orchestration` 1.23.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.34.0 from the optional `autonomous-orchestration` 1.24.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Under an adopting integrated parent, the independent reviewer runs the selected installed CLI in a fresh session for each assigned packet. Prepare, capability checks and replay remain offline. Linux supervises a kernel subreaper. On macOS the launcher starts an unprivileged session with a hard process creation limit of zero before executing the client. The host probe must observe both `fork` and `posix_spawn` refused. The supervisor reaps the original child and verifies both capture pipes reach EOF before reporting settlement. Clients that require child processes to start or complete a turn fail on this route. [Darwin kernel process creation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c).
 
@@ -90,7 +90,20 @@ node "$review_cli" --mode approach --request REQUEST --expect EXPECT --export EX
 node "$review_cli" --verify --request REQUEST --expect EXPECT --export EXPORT --output OUTPUT
 ```
 
-The optional second preparation form creates the request's pinned reviewer workspace from `SOURCE` at the exact candidate SHA, verifies the clean detached clone, and copies only hash-matched attachment inputs. The workspace parent must be owner-private and outside all source worktrees. A previously created, unchanged automatic workspace is moved to a same-filesystem private `openspec-trash` quarantine; unknown or modified workspaces stop preparation. This local operation grants no paid review or remote authority.
+The optional second preparation form creates the request's pinned reviewer
+workspace from `SOURCE` at the exact candidate SHA, verifies the detached clone,
+and copies hash-matched attachments. For new requests, pin
+`<cache>/worktrees/<change>-candidate` and use the same project and root
+selectors for preparation and finish. The helper moves a verified superseded
+clone to the same-filesystem `<cache>/trash` quarantine. It preserves the
+guarded `openspec-trash` location for explicitly pinned older checkout paths.
+Unknown or modified workspaces stop preparation. Preparation is local and
+provides no paid review or remote authority.
+
+With the expected host SHA-256 already pinned, pass `--project PROJECT` to
+resolve the default standalone `host.json`. An explicit `--host-config`
+continues to select the original pinned file, including legacy files under
+`host-configs`. See [records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention).
 
 For a token-budget review, `--admit` can replace the standalone `--check`
 step. It consumes a private schema-2 template with the retained grants,

@@ -811,9 +811,14 @@ versions when bundled content changes. Optional `intent-driven-testing` 1.0.0
 contains only `openspec-spec-as-source` and `test-driven-development`.
 See the [Claude release checks](docs/claude-installation.md#maintainer-verification).
 
-Current source versions are delivery 1.19.0 and its affected
-`openspec-development` plugin 1.19.0; `openspec-next` is 0.10.0 and
-`autonomous-orchestration` is 1.23.0 (core skill 0.33.0). The `delivery-operations`
+New delivery runs keep standalone host configuration, per-change verification
+state and detached scratch in separate OS-specific roots. A dry-run prune shows
+which shipped records and quarantined scratch have aged past seven days.
+[Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
+
+Current source versions are delivery 1.20.0 and its affected
+`openspec-development` plugin 1.20.0; `openspec-next` is 0.10.0 and
+`autonomous-orchestration` is 1.24.0 (core skill 0.34.0). The `delivery-operations`
 bundle is 1.6.0, wiki sync is 1.6.0, and Supervisor is 1.4.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
