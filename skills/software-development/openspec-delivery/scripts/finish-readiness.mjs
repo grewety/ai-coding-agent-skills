@@ -134,7 +134,6 @@ export function stampPromotedSpecs({ repo, change, base }) {
     const bytes = readBounded(file, limit);
     const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     if (existing.has(relative) || /^(?:\s*\uFEFF)?\s*---/.test(source)) {
-      need(/^---\r?\n[\s\S]*?\r?\n---\r?\n/.test(source), "Invalid current-spec identity frontmatter");
       specIdentity(source, capability);
       continue;
     }

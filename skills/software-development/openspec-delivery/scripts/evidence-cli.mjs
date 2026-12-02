@@ -63,6 +63,10 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
   let observations = 0;
   let last;
   const report = (state, details) => ({ schemaVersion: 1, state, repository, number, head, observations, ...details });
+  const wait = async () => {
+    const delay = Math.min(intervalMs, deadline - now());
+    if (delay > 0) await sleep(delay);
+  };
   for (;;) {
     const remaining = deadline - now();
     if (remaining <= 0) return report("timeout", last);
@@ -78,6 +82,11 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
     if (result.head !== head) return report("changed-head", { observedHead: result.head });
     if (!["OPEN", "CLOSED", "MERGED"].includes(result.prState)) return report("unverified");
     if (result.prState !== "OPEN") return report("closed", { prState: result.prState });
+    if (settleAll && result.checksChanged === true) {
+      last = undefined;
+      await wait();
+      continue;
+    }
 
     const threads = result.reviewThreads;
     if (settleAll && (!threads || !Number.isSafeInteger(threads.totalUnresolved) ||
@@ -100,9 +109,34 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
       if (states.includes("failure") || required && states.includes("skipped")) return report("failure");
       if (states.every((state) => state === "success")) return report("complete", threads && { reviewThreads: threads });
     }
-    const delay = Math.min(intervalMs, Math.max(0, deadline - now()));
-    if (delay) await sleep(delay);
+    await wait();
   }
+}
+
+async function readCheckRuns(repository, head, run) {
+  need(watchSha(head), 'Missing check head');
+  const response = await run('gh', ['api', '--paginate', '--jq', '{total_count, check_runs} | @json',
+    `repos/${repository}/commits/${head}/check-runs?per_page=100`],
+  { maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+  const pages = response.stdout.trim().split('\n').map((line) => JSON.parse(line));
+  need(pages.length > 0 && pages.every((page) => Array.isArray(page.check_runs) &&
+    Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
+  const runs = pages.flatMap((page) => page.check_runs);
+  need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
+  return runs;
+}
+
+function rollupSnapshot(items) {
+  need(Array.isArray(items) && items.every((item) => item?.__typename === 'CheckRun' ||
+    item?.__typename === 'StatusContext'), 'Missing or invalid check rollup');
+  return items.map((item) => JSON.stringify(item.__typename === 'CheckRun'
+    ? ['CheckRun', item.name, item.detailsUrl || null, item.status, item.conclusion || null]
+    : ['StatusContext', item.context, item.targetUrl || null, item.state])).sort();
+}
+
+function runSnapshot(runs) {
+  return runs.map((run) => JSON.stringify([run.id, run.head_sha, run.name, run.details_url || null,
+    run.status, run.conclusion, run.started_at, run.completed_at])).sort();
 }
 
 export async function observePullRequest({ repository, number, timeoutMs, settleAll = false }, run = runFile) {
@@ -128,18 +162,12 @@ export async function observePullRequest({ repository, number, timeoutMs, settle
   const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index],
     ...(item.detailsUrl ? { detailsUrl: item.detailsUrl } : {}) }));
   const duplicates = namedChecks.filter((item) => namedChecks.filter((other) => other.name === item.name).length > 1);
-  if (value.statusCheckRollup.some((item) => item.__typename === 'CheckRun')) {
-    need(watchSha(value.headRefOid), 'Missing check head');
-    const response = await boundedRun('gh', ['api', '--paginate', '--jq', '{total_count, check_runs} | @json',
-      `repos/${repository}/commits/${value.headRefOid}/check-runs?per_page=100`],
-    { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-    const pages = response.stdout.trim().split('\n').map((line) => JSON.parse(line));
-    need(Array.isArray(pages) && pages.length > 0 && pages.every((page) => Array.isArray(page.check_runs) &&
-      Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
-    const runs = pages.flatMap((page) => page.check_runs);
-    need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
-    need(runs.length === value.statusCheckRollup.filter((item) => item.__typename === 'CheckRun').length,
-      'Incomplete check-run rollup');
+  const isCheckRun = (item) => item.__typename === 'CheckRun';
+  const verifiedRollup = value.statusCheckRollup.slice();
+  const checkRunCount = verifiedRollup.filter(isCheckRun).length;
+  const runs = settleAll || checkRunCount ? await readCheckRuns(repository, value.headRefOid, boundedRun) : [];
+  if (settleAll || checkRunCount) {
+    need(runs.length === checkRunCount, 'Incomplete check-run rollup');
     const identified = new Set();
     for (const check of settleAll ? namedChecks.filter((_check, i) => value.statusCheckRollup[i].__typename === 'CheckRun') : duplicates) {
       const matches = runs.filter((run) => run.name === check.name &&
@@ -150,8 +178,9 @@ export async function observePullRequest({ repository, number, timeoutMs, settle
       if (settleAll) {
         const index = namedChecks.indexOf(check);
         const run = matches[0];
-        checks[index] = check.state = checkState({ __typename: 'CheckRun',
-          status: run.status?.toUpperCase(), conclusion: run.conclusion?.toUpperCase() });
+        verifiedRollup[index] = { ...verifiedRollup[index],
+          status: run.status?.toUpperCase(), conclusion: run.conclusion?.toUpperCase() };
+        checks[index] = check.state = checkState(verifiedRollup[index]);
       }
       identified.add(matches[0].id);
       check.head = matches[0].head_sha;
@@ -160,12 +189,18 @@ export async function observePullRequest({ repository, number, timeoutMs, settle
   }
   const reviewThreads = await readReviewThreads(repository, number, timeoutMs, boundedRun);
   if (settleAll) {
-    const confirmed = JSON.parse((await boundedRun('gh', [...pr, 'headRefOid,state,mergeStateStatus'], viewOptions)).stdout);
+    const confirmed = JSON.parse((await boundedRun('gh', [...pr, fields], viewOptions)).stdout);
     if (confirmed.headRefOid !== value.headRefOid || confirmed.state !== 'OPEN') {
       return { head: confirmed.headRefOid, prState: confirmed.state, checks };
     }
     need(typeof confirmed.mergeStateStatus === 'string' && confirmed.mergeStateStatus.length > 0,
       'Missing merge state observation');
+    // The rollup can lag the REST inventory, and a rerun can reuse a details
+    // URL. Require the final rollup to agree on states and recheck REST run IDs.
+    if (stableJson(rollupSnapshot(confirmed.statusCheckRollup)) !== stableJson(rollupSnapshot(verifiedRollup)) ||
+        stableJson(runSnapshot(await readCheckRuns(repository, value.headRefOid, boundedRun))) !== stableJson(runSnapshot(runs))) {
+      return { head: value.headRefOid, prState: value.state, checks, checksChanged: true };
+    }
     value.mergeStateStatus = confirmed.mergeStateStatus;
   }
   return { head: value.headRefOid, prState: value.state, checks, namedChecks, reviewThreads,

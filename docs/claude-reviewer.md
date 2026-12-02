@@ -71,7 +71,14 @@ mode, retain the exact budget in the separate schema-2 admission. Token mode
 carries the three token caps, and unlimited mode carries its finite
 convergence limits. Keep the expectation separate from the attempt.
 
-For Codex Auto-review, run these commands with absolute paths and the standalone packaged script. The first two operations prepare and validate the export. The third sends only assigned packet inputs for paid inference after verifying the exact phase grant and claiming the complete reservation. The final command replays the sealed result offline. Add the returned `statusSha256` to the independently retained expectation before replay.
+For Codex Auto-review, use absolute paths and the standalone packaged script.
+Choose one `--prepare` form, using `--auto-detached-workspace` when the CLI
+should create the verification clone. Then run `--admit` for a new token
+admission or `--check` for an existing admission. The applicable `--mode`
+command is the paid launch. It verifies the exact phase grant, claims the
+complete reservation and sends only the assigned packet inputs for inference.
+Retain the returned `statusSha256` in the independent expectation, then finish
+with `--verify` to replay the sealed result offline.
 
 ```text
 node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST
@@ -87,7 +94,8 @@ The optional second preparation form creates the request's pinned reviewer works
 
 For a token-budget review, `--admit` can replace the standalone `--check`
 step. It consumes a private schema-2 template with the retained grants,
-budget and runtime qualifications. It derives the runtime and ledger pins,
+budget and runtime qualifications. It derives runtime pins and checks the ledger
+against the identity retained at authorization,
 creates `ADMISSION` as a new mode-0600 `admission.json`, and runs the same
 offline check. Supply independently verified token limits with positive
 `overheadTokens`. [Admission template fields](../skills/autonomous-ai-agents/autonomous-implementation-review/references/portable-core.md#offline-token-admission).

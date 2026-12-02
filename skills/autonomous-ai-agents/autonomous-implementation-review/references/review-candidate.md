@@ -38,8 +38,8 @@ node "$review_cli" --verify --request REQUEST --expect EXPECT --export EXPORT --
 The optional second preparation form creates the request's pinned reviewer workspace from `SOURCE` at the exact candidate SHA, verifies the clean detached clone, and copies only hash-matched attachment inputs. The workspace parent must be owner-private and outside all source worktrees. A previously created, unchanged automatic workspace is moved to a same-filesystem private `openspec-trash` quarantine; unknown or modified workspaces stop preparation. This local operation grants no paid review or remote authority.
 
 Token-budget reviews may use `--admit` in place of `--check`. The offline
-command derives runtime and ledger pins from retained inputs and publishes a
-private admission after validation. [Template fields](portable-core.md#offline-token-admission).
+command derives runtime pins, verifies the ledger identity retained at
+authorization and publishes a private admission after validation. [Template fields](portable-core.md#offline-token-admission).
 
 Use a schema 2 expectation with `requestSha256`, `configurationSha256`,
 `exportSha256` (null before preparation), and `model`. Retain the returned

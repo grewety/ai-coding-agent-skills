@@ -673,9 +673,10 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   if (!standalone) {
   fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference",
     ...(identityPin ? ["ledgerIdentity"] : [])], "review phase grant");
+  need(!identityPin || grant.ledgerIdentity === identityPin, "Review phase grant ledgerIdentity differs from retained inputs");
   need(grant.kind === "contained-review-phase" && grant.verified === true && text(grant.reference) &&
     grant.change === scope.change && grant.phase === scope.phase && grant.policyRevision === request.policy.parent &&
-    grant.requestSha256 === scope.requestSha256 && (!identityPin || grant.ledgerIdentity === identityPin) &&
+    grant.requestSha256 === scope.requestSha256 &&
     grant.authorityReference === (request.mode === "approach" ? request.snapshot.authority.reference :
       admission.phase === "execution" ? request.worker.authority.executionReference : request.policy.finishReference) &&
     text(grant.authorityReference) && grant.reference !== grant.authorityReference,
@@ -746,14 +747,14 @@ export async function writeReviewAdmission({ template, ...context }, checkEnviro
     if (value[field] !== undefined) admission[field] = bind(value[field], "runtimeSha256", runtimeSha256(expect.runtime));
   }
   const ledgerExcluded = [...excluded, file, template];
-  const pin = await ledgerIdentity(value.ledger, ledgerExcluded);
-  if (value.phaseGrant !== undefined) admission.phaseGrant = bind(value.phaseGrant, "ledgerIdentity", pin);
-  checkEnvironment(await verifyReviewSpend(admission, { ...context, excluded: ledgerExcluded }));
+  const spend = await verifyReviewSpend(admission, { ...context, excluded: ledgerExcluded });
+  await checkEnvironment(spend);
 
   const parent = await protectedParent(file);
   const temporary = path.join(parent, `.admission-${randomUUID()}.tmp`);
   await writeClosed(temporary, jsonBytes(admission));
   try {
+    need(await ledgerIdentity(spend.root, ledgerExcluded) === spend.identityPin, "Review admission ledger identity changed before publication");
     await link(temporary, file);
   } finally {
     await unlink(temporary);

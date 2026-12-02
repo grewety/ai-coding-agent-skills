@@ -71,9 +71,16 @@ test("offline --admit binds runtime limits and ledger, publishes privately and r
   assert.equal((await attempt(limits)).status, 1);
   assert.deepEqual(await readFile(file), admission);
   assert.deepEqual(await readdir(ledger), []);
+  await rename(file, fixture.file("retained-admission.json"));
+  await rename(ledger, fixture.file("retained-ledger"));
+  await mkdir(ledger, { mode: 0o700 });
+  const replaced = await attempt(limits);
+  assert.equal(replaced.status, 1, replaced.stdout);
+  assert.match(replaced.stderr, /exact single-run review/);
+  assert.deepEqual(await readdir(output), []);
 });
 
-test("offline admission pins an exact integrated phase ledger and refuses a mismatched pin", async (t) => {
+test("offline admission verifies the retained phase ledger and awaits environment checks", async (t) => {
   const root = await scratch(t);
   const file = (name) => path.join(root, name);
   const ledger = path.join(root, "review-ledger");
@@ -88,7 +95,8 @@ test("offline admission pins an exact integrated phase ledger and refuses a mism
       enforcementReference: "test", configurationSha256: expect.configurationSha256,
       runtimes: [{ maxInputTokens: 50, maxOutputTokens: 10, maxRequests: 1, overheadTokens: 1, tokensPerByte: 1 }] },
     phaseGrant: { kind: "contained-review-phase", verified: true, reference: "phase", change: "fixture-change",
-      phase: "execution", policyRevision: plan, requestSha256: expect.requestSha256, authorityReference: "execution" } };
+      phase: "execution", policyRevision: plan, requestSha256: expect.requestSha256, authorityReference: "execution",
+      ledgerIdentity: pin } };
   const base = { template: file("template.json"), file: file("admission.json"), excluded: [], expect,
     request: { mode: "candidate", policy: { parent: plan }, snapshot: { target: plan },
       worker: { identity: { change: "fixture-change", attempt: "candidate-1", plan },
@@ -100,9 +108,24 @@ test("offline admission pins an exact integrated phase ledger and refuses a mism
   await assert.rejects(writeReviewAdmission(base, checkEnvironment), /ledgerIdentity differs/);
   await assert.rejects(readFile(base.file), { code: "ENOENT" });
   await writeFile(base.template, jsonBytes(value));
+  const rejectLater = async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    throw new Error("Delayed environment check failed");
+  };
+  await assert.rejects(writeReviewAdmission(base, rejectLater), /Delayed environment check failed/);
+  assert.deepEqual((await readdir(root)).sort(), ["review-ledger", "template.json"]);
   await writeReviewAdmission(base, checkEnvironment);
   assert.equal(JSON.parse(await readFile(base.file)).phaseGrant.ledgerIdentity, pin);
   assert.deepEqual(await readdir(ledger), []);
+  await rename(base.file, file("retained-admission.json"));
+  await rename(ledger, file("retained-ledger"));
+  await mkdir(ledger, { mode: 0o700 });
+  await assert.rejects(writeReviewAdmission(base, checkEnvironment), /ledgerIdentity differs/);
+  const unpinned = { ...value.phaseGrant };
+  delete unpinned.ledgerIdentity;
+  await writeFile(base.template, jsonBytes({ ...value, phaseGrant: unpinned }));
+  await assert.rejects(writeReviewAdmission(base, checkEnvironment), /review phase grant/);
+  await assert.rejects(readFile(base.file), { code: "ENOENT" });
 });
 
 test("deduplication requires identical reviewed postimage and retains protected evidence", () => {

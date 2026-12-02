@@ -295,22 +295,25 @@ For a blocker, `convergenceDecision` checks the retained record, exact grant obs
 
 ## Offline token admission
 
-After `--prepare`, retain its `runtime`, `proofLevel` and `exportSha256`
-in the independent expectation. Use the reviewed host configuration and a
-private template containing the existing admission fields: schema version 2,
+After `--prepare`, retain its `runtime`, `proofLevel` and `exportSha256` in
+the independent expectation. Also retain `fallbackRuntime` when returned.
+Use the reviewed host configuration and a private template containing the
+existing admission fields: schema version 2,
 the host configuration pin, phase, ledger directory, schema-2 token budget,
 applicable grants and independent token runtime limits. Each runtime limit
 requires positive `overheadTokens`. Supply any native or concurrency
-qualification required by the host. The template can omit the runtime hashes
-in the qualifications and the ledger identity in the phase grant. Supplied
-pins must match the retained inputs.
+qualification required by the host. For OpenSpec, copy the ledger identity
+retained at authorization into `phaseGrant.ledgerIdentity`. The template can
+omit runtime hashes in the qualifications. Supplied pins must match the retained
+inputs.
 
 ```text
 node "$review_cli" --admit --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --template TEMPLATE --admission ADMISSION
 ```
 
 Use absolute paths and an unused `admission.json` in a trusted directory.
-The command derives the pins, validates the admission against the prepared
-export, publishes it exclusively with mode 0600, and returns the ordinary
+The command derives runtime pins, verifies the retained ledger identity and
+validates the admission against the prepared export. It publishes the file
+exclusively with mode 0600 and returns the ordinary
 offline check result. The command creates no grant, reserves no ledger
 budget and launches no reviewer.

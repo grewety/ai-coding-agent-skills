@@ -65,21 +65,94 @@ test('settle-all confirms every paginated run and rechecks the PR head', async (
   const replacement = 'b'.repeat(40);
   const name = 'Aikido Security: Deep Review';
   const rollup = [{ __typename: 'CheckRun', name, status: 'IN_PROGRESS' }];
-  const run = (checkHead, finalHead) => async (_command, args) => {
-    if (args[0] === 'pr') return { stdout: JSON.stringify(args.at(-1).includes('statusCheckRollup') ?
-      { headRefOid: head, state: 'OPEN', statusCheckRollup: rollup } :
-      { headRefOid: finalHead, state: 'OPEN', mergeStateStatus: 'CLEAN' }) };
-    if (args.includes('--paginate')) return { stdout: JSON.stringify({ total_count: 1, check_runs: [
-      { name, head_sha: checkHead, id: 1, status: 'completed', conclusion: 'success' },
-    ] }) };
-    return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
-      nodes: [], pageInfo: { hasNextPage: false },
-    } } } } }) };
+  const run = (checkHead, finalHead) => {
+    let prReads = 0;
+    return async (_command, args) => {
+      if (args[0] === 'pr') {
+        assert.match(args.at(-1), /statusCheckRollup/);
+        const final = prReads++ > 0;
+        return { stdout: JSON.stringify({ headRefOid: final ? finalHead : head, state: 'OPEN', mergeStateStatus: 'CLEAN',
+          statusCheckRollup: final ? [{ ...rollup[0], status: 'COMPLETED', conclusion: 'SUCCESS' }] : rollup }) };
+      }
+      if (args.includes('--paginate')) return { stdout: JSON.stringify({ total_count: 1, check_runs: [
+        { name, head_sha: checkHead, id: 1, status: 'completed', conclusion: 'success' },
+      ] }) };
+      return emptyReviewThreads();
+    };
   };
   const input = { repository: 'owner/repo', number: 42, timeoutMs: 5000, settleAll: true };
   assert.equal((await observePullRequest(input, run(head, head))).namedChecks[0].state, 'success');
   assert.equal((await observePullRequest(input, run(head, replacement))).head, replacement);
   await assert.rejects(observePullRequest(input, run(replacement, head)), /stale check-run/);
+});
+
+function emptyReviewThreads() {
+  return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
+    nodes: [], pageInfo: { hasNextPage: false },
+  } } } } }) };
+}
+
+test('settle-all rejects a legacy-only rollup with a hidden pending check run', async () => {
+  const head = 'a'.repeat(40);
+  const input = { repository: 'owner/repo', number: 42, head, timeoutMs: 2000, intervalMs: 1000,
+    requiredChecks: ['verify'], settleAll: true };
+  let queriedInventory = false;
+  const run = async (_command, args) => {
+    if (args[0] === 'pr') return { stdout: JSON.stringify({ headRefOid: head, state: 'OPEN', mergeStateStatus: 'BLOCKED',
+      statusCheckRollup: [{ __typename: 'StatusContext', context: 'verify', state: 'SUCCESS' }] }) };
+    assert.ok(args.includes('--paginate'));
+    queriedInventory = true;
+    return { stdout: JSON.stringify({ total_count: 1, check_runs: [
+      { name: 'Aikido Security: Deep Review', head_sha: head, id: 2, status: 'in_progress', conclusion: null },
+    ] }) };
+  };
+  const result = await watchPullRequest(input, { observe: (query) => observePullRequest(query, run) });
+  assert.ok(queriedInventory);
+  assert.equal(result.state, 'unverified');
+  assert.match(result.detail, /Incomplete check-run rollup/);
+});
+
+test('settle-all repeats the bounded observation for a new or restarted check', async () => {
+  const head = 'a'.repeat(40);
+  const input = { repository: 'owner/repo', number: 42, head, timeoutMs: 4000, intervalMs: 1000,
+    requiredChecks: ['verify'], settleAll: true };
+  const makeRun = (name, id, pending = false) => ({ name, id, head_sha: head, details_url: 'https://example.test/' + name,
+    status: pending ? 'in_progress' : 'completed', conclusion: pending ? null : 'success' });
+  const verify = makeRun('verify', 1);
+  const checkName = 'Aikido Security: Deep Review';
+  const old = makeRun(checkName, 2);
+  const restarted = makeRun(checkName, 3, true);
+  const complete = makeRun(checkName, 3);
+  const rollup = (runs) => runs.map((run) => ({ __typename: 'CheckRun', name: run.name, detailsUrl: run.details_url,
+    status: run.status.toUpperCase(), conclusion: run.conclusion?.toUpperCase() }));
+  for (const [initial, confirmation] of [
+    [[verify], [verify, restarted]],
+    [[verify, old], [verify, restarted]],
+    // Same visible rollup on both reads, but a replacement run ID in REST.
+    [[verify, old], [verify, complete]],
+  ]) {
+    let time = 0;
+    let prReads = 0;
+    let inventories = 0;
+    const run = async (_command, args) => {
+      const active = time === 0 ? initial : time === 1000 ? [verify, restarted] : [verify, complete];
+      if (args[0] === 'pr') {
+        assert.match(args.at(-1), /statusCheckRollup/);
+        const runs = prReads++ === 1 ? confirmation : active;
+        return { stdout: JSON.stringify({ headRefOid: head, state: 'OPEN', mergeStateStatus: 'BLOCKED', statusCheckRollup: rollup(runs) }) };
+      }
+      if (args.includes('--paginate')) {
+        const runs = inventories++ === 1 && time === 0 ? confirmation : active;
+        return { stdout: JSON.stringify({ total_count: runs.length, check_runs: runs }) };
+      }
+      return emptyReviewThreads();
+    };
+    const result = await watchPullRequest(input, { observe: (query) => observePullRequest(query, run), now: () => time,
+      sleep: async (ms) => { time += ms; } });
+    assert.equal(result.state, 'complete');
+    assert.equal(result.observations, 3);
+    assert.equal(result.checks.find(({ name }) => name === checkName).runId, '3');
+  }
 });
 
 test('promotion stamps only new current specs and preserves invalid headers for diagnosis', (t) => {
@@ -107,6 +180,10 @@ test('promotion stamps only new current specs and preserves invalid headers for 
   assert.equal(readFileSync(current, 'utf8'), '---\nmetadata_version: 1\nartifact: spec\ncapability: example\n---\n' + body);
   if (process.platform !== 'win32') assert.equal(statSync(current).mode & 0o777, 0o600);
   assert.deepEqual(stampPromotedSpecs(input).stamped, []);
+  const withBom = Buffer.concat([Buffer.from('\uFEFF'), readFileSync(current)]);
+  writeFileSync(current, withBom);
+  assert.deepEqual(stampPromotedSpecs(input).stamped, []);
+  assert.deepEqual(readFileSync(current), withBom);
   git('add', '--', current);
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'promote example');
   writeFileSync(current, body);

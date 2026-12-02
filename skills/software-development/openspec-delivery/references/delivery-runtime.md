@@ -36,6 +36,9 @@ Pass `--settle-all` on the CLI or set `settleAll: true` in the request to
 wait within the same deadline for all active checks, including optional Aikido
 Deep Review. This mode requires `requiredChecks` and emits compact JSON with
 `mergeStateStatus`, `checks` and `unresolvedThreads` for verified observations.
+It verifies the paginated check-run inventory even when the rollup contains
+only legacy statuses, and repeats the observation if final confirmation shows
+the inventory or states changed on the same head.
 It continues checking after a failure or an unresolved thread while another
 check is pending. A non-complete result exits nonzero. The result is a
 read-only observation and grants no remote authority.
