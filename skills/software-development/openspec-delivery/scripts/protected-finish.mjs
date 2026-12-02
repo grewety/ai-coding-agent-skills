@@ -2,7 +2,7 @@ import { createFinishReplay, verifyRecordOnlyClosure } from "./finish-readiness.
 import path from "node:path";
 import { lstatSync } from "node:fs";
 import { ancestor, candidate as candidateSnapshot, committedDocument, exactTree, goalSnapshot, policyContext, proveTaskCompletion, verifyArchive } from "./change-guard.mjs";
-import { retirementInventory } from "./change-workspace.mjs";
+import { finishScratch } from "./records-maintenance.mjs";
 import { evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, sha256, verifyGateRun, verifyRepresentation, scopedPath, separate, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { verifyLocalHarness } from "./local-harness.mjs";
@@ -687,9 +687,10 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
   }
   let worktrees;
   try {
-    worktrees = retirementInventory({ repo, repository, change, target: closed.merged.mergeCommit,
+    worktrees = await finishScratch({ repo, source: workspace, repository, change, target: closed.merged.mergeCommit,
       ownership: remote.worktrees.entries, writers: remote.worktrees.writers,
-      keepWorktree: checkpoint.keepWorktree });
+      keepWorktree: checkpoint.keepWorktree, recordsLayout: input.recordsLayout,
+      apply: !input.inspectScratch, now });
   } catch (error) {
     return observe(stop("WORKTREE_OWNERSHIP_UNVERIFIED", { ...settled, detail: error.message }));
   }

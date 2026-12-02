@@ -198,3 +198,27 @@ When a candidate modifies delivery or reviewer tooling, run its scripts from a s
 For independently authorized direct-edit closeout, `node "$evidence_cli" direct-edit-seal --input INPUT` packages a `kind` of `authority`, `custody`, `receipt`, or `closure` into a fresh direct child of owner-private `records`. Every input supplies `request` (the exact repository, change, base, head, plan, target, mode and `expect-plan`), `workspace`, `records` and `output`. For `authority`, supply the independently authenticated `{file, sha256}` `authoritySource`; this command does not grant its authority. For `custody`, supply `payload` with the retained identity, authority, exact implementation and integrated gate references, review handover, merge readbacks and host hash, plus optional `taskCompletion`, `prFixLineage` and `ancestorGate`; `verification` supplies the issue, PR URL, integrated and verified SHAs. For `receipt`, supply those verification fields together with the custody reference, target, policy target, limit and any PR-fix reference. The command derives receipt gate rows and review identity from retained captures and verifies them before publication. For `closure`, supply the exact closure identity, gate, factual review handover, merge readbacks and receipt hash in `payload`, and the custody reference, archive head and receipt hash in `verification`. Closure replay checks the factual-review acceptance against that hash.
 
 The sealer writes a private staged record, replays the applicable proof, and links a successful result to the fresh output without overwriting existing evidence. Failed staged records remain for inspection. A verified seal establishes the supplied evidence relationships; it neither authenticates the operator nor authorizes publication, integration, issue closure or profile changes. `evidence-cli.mjs direct-edit-readiness` or `delivery-cli.mjs finish-readiness` with the same request nested under `directEdit` separately checks local parent-review and exact child-gate evidence before the separately authorized finish phase. Supply the independently pinned `hostConfigurationSha256`; the reviewer binds the normalized planning digest, while its acceptance also binds the Goal Contract digest.
+
+## Records and scratch retention
+
+`delivery-cli.mjs records-paths --repo REPO --project PROJECT --change CHANGE`
+reports standalone config, per-change verification state and cache paths. Use
+`--config-root`, `--records-root`, `--cache-root` and `--host-config` for
+explicit pins. The corresponding `OPENSPEC_DELIVERY_*` environment overrides
+precede XDG and OS defaults. The default `host.json` lives in config. Explicit
+legacy host pins remain readable with a warning.
+
+`gate-capture.mjs --input INPUT` takes the disposable gate-run request. Omit
+`checkout` to build a standalone detached snapshot in cache, and omit
+`output` to seal a uniquely named record in `changes/CHANGE/gates` under state. Cache uses
+`worktrees` for snapshots and `trash/obsolete-CHANGE-*` for quarantined
+scratch, including failed snapshots with sealed records. Use exact retained
+roots for subsequent finish. Finish checks archive, receipt, issue and writer
+settlement before retiring eligible cache
+workspaces. The same-filesystem move preserves untracked contents.
+
+`delivery-cli.mjs prune --repo REPO --target refs/remotes/origin/main --dry-run`
+reports protected and expired entries. Use `--ttl-days` to override the
+seven-day default. An eligible entry needs an inactive Git identity and the
+integrated archive receipt in the selected tracking ref. Prune leaves legacy
+locations and standalone config in place.

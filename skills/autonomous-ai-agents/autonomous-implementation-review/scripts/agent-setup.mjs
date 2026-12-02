@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFi
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { disjoint, hashBytes, inspectPinnedFile, jsonBytes, privatePath, trustedHostPath } from "./agent-configuration.mjs";
+import { disjoint, hashBytes, inspectPinnedFile, jsonBytes, privatePath, resolveRecordsLayout, trustedHostPath } from "./agent-configuration.mjs";
 import { observeVersion } from "./agent-discovery.mjs";
 import { directReviewSettings, nativeRoleBinding, validateDirectHost } from "./agent-role-adapters.mjs";
 import { readRoleBindings, validateRoleBindings } from "./agent-role-config.mjs";
@@ -115,9 +115,10 @@ function outputState(file, bytes) {
 }
 
 function previewDirectSetup(input, workspace) {
-  fields(input, ["schemaVersion", "directory", "reviewer"],
-    ["maxBudgetUsd", "versionedReviewBudget", "interPacketDelayMs", "runTimeoutMs", "localHarness", "roles", "worksetRoots"], "Direct-CLI setup");
-  const { directory, maxBudgetUsd = 2.50, versionedReviewBudget, interPacketDelayMs, runTimeoutMs, localHarness } = input;
+  fields(input, ["schemaVersion", "reviewer"],
+    ["directory", "project", "maxBudgetUsd", "versionedReviewBudget", "interPacketDelayMs", "runTimeoutMs", "localHarness", "roles", "worksetRoots"], "Direct-CLI setup");
+  const { maxBudgetUsd = 2.50, versionedReviewBudget, interPacketDelayMs, runTimeoutMs, localHarness } = input;
+  const directory = input.directory ?? resolveRecordsLayout({ project: input.project, repo: realpathSync(workspace) }).config;
   const identity = directoryState(directory, workspace);
   const reviewer = directReviewSettings(input.reviewer);
   need(versionedReviewBudget === undefined || versionedReviewBudget === true && !Object.hasOwn(input, "maxBudgetUsd"),

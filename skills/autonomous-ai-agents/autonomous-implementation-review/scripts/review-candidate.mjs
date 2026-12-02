@@ -2,13 +2,14 @@
 import { directRuntime, collectFallbackSession, createDirectInputLoader, createDirectPacket, createReviewCommands, reviewCli, createRuntimeSettingsValidator, pinnedFallbackRuntime, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
+import { privatePath, recordsPath, resolveRecordsLayout } from "./agent-configuration.mjs";
 import { lstat, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
 import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
 import { buildExport, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
-  prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
+  git, prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, utf8, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { observeDirectRuntime, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
 import { autoDetachedWorkspace, checkPacketTurns, reviewClock, trustedJson } from "./review-preflight.mjs";
@@ -611,12 +612,19 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
 
 async function directCommand(command, mode, options) {
   const { request, expect } = await loadDirectInputs(options.request, options.expect);
-  const autoWorkspace = command === "--prepare" && options["auto-detached-workspace"] ?
-    await autoDetachedWorkspace(request, options["auto-detached-workspace"]) : null;
   need(!request.packetRetry || command !== "--prepare", "Packet retry reuses the original sealed export");
   need(mode === null || request.mode === mode, "CLI mode differs from Direct-CLI request");
   const exportDirectory = options.export;
-  const workspace = request.worker.identity.workspace;
+  const { workspace, change } = request.worker.identity;
+  const source = options["auto-detached-workspace"];
+  const needsLayout = command !== "--verify" && (!options["host-config"] || options.project ||
+    source && path.basename(workspace) === change + "-candidate");
+  const project = needsLayout ? options.project ?? (source ?
+    path.basename(utf8(git(source, "worktree", "list", "--porcelain", "-z")).split("\0")[0].slice(9)) : null) : null;
+  need(!needsLayout || project, "Select --project when using the default review host configuration");
+  const layout = needsLayout ? resolveRecordsLayout({ project, change, repo: source, hostConfig: options["host-config"],
+    configRoot: options["config-root"], recordsRoot: options["records-root"], cacheRoot: options["cache-root"] }) : null;
+  const autoWorkspace = command === "--prepare" && source ? await autoDetachedWorkspace(request, source, layout) : null;
   const policy = request.standalone
     ? { directReviewer: true, proofLevel: "whole-file-read" }
     : await reviewPolicy(request);
@@ -654,8 +662,15 @@ async function directCommand(command, mode, options) {
     "New approach reviews require compact receipt schema 2");
   const repositoryRoots = reviewRepositoryRoots(workspace);
   need(repositoryRoots.every((root) => separate(exportDirectory, root)), "Export overlaps a Git worktree or common directory");
-  const hostFile = options["host-config"];
-  need(hostFile, "Direct-CLI preflight requires a pinned external host.json");
+  const hostFile = options["host-config"] ?? layout.hostConfig;
+  if (!options["host-config"]) {
+    need(recordsPath(path.dirname(hostFile), { privateDirectory: true }), "Missing private host configuration directory");
+    const info = await lstat(hostFile);
+    need(privatePath(hostFile, info) && (process.platform === "win32" || (info.mode & 0o7777) === 0o600),
+      "Default host configuration must be private");
+  } else if (!layout && path.basename(path.dirname(hostFile)).toLowerCase() === "host-configs") {
+    process.emitWarning(`Using pinned legacy host configuration at ${hostFile}; it will be retained in place.`);
+  }
   const host = await trustedJson(hostFile, excluded);
   need(host.configurationSha256 === expect.configurationSha256, "Direct-CLI host configuration pin differs");
   const hostConfig = directReviewHost(host.value);

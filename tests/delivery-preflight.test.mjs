@@ -24,7 +24,7 @@ test('core scripts, current specs and package inventories retain declared headro
   for (const file of files(path.join(root, 'openspec/specs')).filter((name) => name.endsWith('.md'))) {
     assert.ok(statSync(file).size <= 45000, file);
   }
-  for (const [skill, limit] of [[delivery, 46], [review, 50]]) {
+  for (const [skill, limit] of [[delivery, 48], [review, 50]]) {
     assert.ok(files(path.join(root, skill)).length <= limit, skill);
     for (const file of files(path.join(root, skill, 'scripts'))) assert.ok(statSync(file).size <= 55_000, file);
   }

@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.19.0
+version: 1.20.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -39,6 +39,10 @@ for approach review and authority.
 The installed client and effective settings must match the independently retained host pin.
 Use the local capture, seal and offline readback interfaces for byte-preserving
 gate, readback and review evidence. [Evidence retention](references/evidence-retention.md).
+Use `scripts/delivery-cli.mjs records-paths` to select standalone config,
+per-change state and cache paths. `scripts/gate-capture.mjs` can create the
+detached gate snapshot in cache and seal its evidence in state. See
+[records and scratch retention](references/evidence-retention.md#records-and-scratch-retention).
 
 ## When to Use
 

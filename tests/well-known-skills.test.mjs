@@ -200,6 +200,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/external-verification.mjs",
       "scripts/finish-readiness.mjs",
       "scripts/finish-trigger-credits.mjs",
+      "scripts/gate-capture.mjs",
       "scripts/git-environment.mjs",
       "scripts/harness-result.mjs",
       "scripts/local-harness.mjs",
@@ -210,6 +211,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/planning-inventory.mjs",
       "scripts/pr-fix-lineage.mjs",
       "scripts/protected-finish.mjs",
+      "scripts/records-maintenance.mjs",
       "SKILL.md",
     ].sort((left, right) => left.localeCompare(right)));
     assert.ok(integration.files.length <= 50, "delivery package exceeds the Hermes file threshold");

@@ -3,7 +3,8 @@ import { verifyPrFixLineage, verifyRebaseReview, verifyRemediationEvidence } fro
 import { capabilitySpec, planningLayout, validCapabilityPath } from "./planning-inventory.mjs";
 import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { privateRecords, sealedObservation } from "./operator-records.mjs";
-import { linkSync, lstatSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
+import { renameRecordsFileSync } from "./agent-configuration.mjs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -148,9 +149,10 @@ export function stampPromotedSpecs({ repo, change, base }) {
     const temporary = path.join(path.dirname(file), `.spec-${randomUUID()}.tmp`);
     writeFileSync(temporary, content, { flag: "wx", mode: 0o600 });
     try {
-      verifyHead();
-      need(lstatSync(file).nlink === 1 && readBounded(file, limit).equals(bytes), "Promoted spec changed during stamping");
-      renameSync(temporary, file);
+      renameRecordsFileSync(temporary, file, () => {
+        verifyHead();
+        need(lstatSync(file).nlink === 1 && readBounded(file, limit).equals(bytes), "Promoted spec changed during stamping");
+      });
     } finally {
       try { unlinkSync(temporary); } catch (error) { if (error.code !== "ENOENT") throw error; }
     }

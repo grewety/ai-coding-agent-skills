@@ -337,6 +337,15 @@ start a fresh session:
 codex --approve-for-me -C "$change_worktree" --add-dir "$change_records"
 ```
 
+With verification authority, use the retained selectors to add the existing
+owner-private cache. Keep standalone config outside all writable roots.
+
+```sh
+layout=$(node "$delivery_cli" records-paths --repo "$change_worktree" --project "$project" --change "$change") &&
+  change_cache=$(printf '%s\n' "$layout" | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).cache') &&
+  codex --approve-for-me -C "$change_worktree" --add-dir "$change_records" --add-dir "$change_cache"
+```
+
 The [operator runbook](openspec-operator-runbook.md) covers the exact short
 inputs, bounded protected waits, partial cleanup, and optional profile sync.
 
@@ -883,9 +892,13 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
-Current source versions are delivery 1.19.0 and `openspec-next` 0.10.0 in
-`openspec-development` 1.19.0, and core skill 0.33.0 in
-`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.6.0,
+New runs separate standalone config, per-change state and cache. Finish
+quarantines settled scratch. Prune uses verified shipment, age and Git activity.
+[Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
+
+Current source versions are delivery 1.20.0 and `openspec-next` 0.10.0 in
+`openspec-development` 1.20.0, and core skill 0.34.0 in
+`autonomous-orchestration` 1.24.0. The `delivery-operations` bundle is 1.6.0,
 Supervisor is 1.4.0, and wiki sync is 1.6.0.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
 use the installed package for offline baseline previews and require separate

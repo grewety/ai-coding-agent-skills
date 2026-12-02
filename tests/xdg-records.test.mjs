@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+  rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import * as delivery from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
+import * as review from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
+import { finishScratch, pruneRecords, repositoryRecords } from "../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs";
+import { captureGateBundle, captureGates } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
+import { sha256, stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
+
+const day = 86_400_000;
+const win = (value) => value.replaceAll("/", "\\");
+const fixture = { project: "demo", change: "sample", exists: () => false, home: "/home/alice", env: {} };
+
+test("delivery and review resolve identical Linux, macOS and independent Windows fallbacks", () => {
+  for (const { resolveRecordsLayout } of [delivery, review]) {
+    for (const platform of ["linux", "darwin"]) {
+      const { hostConfig, records, worktrees, trash } = resolveRecordsLayout({ ...fixture, platform });
+      assert.deepEqual([hostConfig, records, worktrees, trash], [
+        "/home/alice/.config/openspec-delivery/demo/host.json", "/home/alice/.local/state/openspec-delivery/demo/changes/sample",
+        "/home/alice/.cache/openspec-delivery/demo/worktrees", "/home/alice/.cache/openspec-delivery/demo/trash",
+      ]);
+    }
+    const profile = win("C:/Users/Alice"), env = { USERPROFILE: profile };
+    const local = win("C:/Users/Alice/AppData/Local");
+    const windows = { ...fixture, platform: "win32", home: profile };
+    for (const APPDATA of [undefined, win("D:/Alice/Roaming")]) {
+      let prior;
+      for (const LOCALAPPDATA of [undefined, local, win("D:/Alice/Local")]) {
+        const layout = resolveRecordsLayout({ ...windows, env: { ...env, APPDATA, LOCALAPPDATA } });
+        const root = LOCALAPPDATA ?? local;
+        const roaming = APPDATA ?? win("C:/Users/Alice/AppData/Roaming");
+        assert.equal(layout.config, roaming + win("/openspec-delivery/demo"));
+        assert.equal(layout.records, root + win("/openspec-delivery/demo/state/changes/sample"));
+        assert.equal(layout.worktrees, root + win("/openspec-delivery/demo/cache/worktrees"));
+        assert.equal(layout.trash, root + win("/openspec-delivery/demo/cache/trash"));
+        if (LOCALAPPDATA === local) assert.deepEqual(layout, prior);
+        prior = layout;
+      }
+    }
+  }
+});
+
+test("explicit path pins win and legacy host discovery only advises explicit selection", () => {
+  for (const { resolveRecordsLayout } of [delivery, review]) {
+    const env = {
+      XDG_CONFIG_HOME: "/xdg/config", XDG_STATE_HOME: "/xdg/state", XDG_CACHE_HOME: "/xdg/cache",
+      OPENSPEC_DELIVERY_CONFIG_ROOT: "/env/config", OPENSPEC_DELIVERY_RECORDS_ROOT: "/env/state",
+      OPENSPEC_DELIVERY_CACHE_ROOT: "/env/cache", OPENSPEC_DELIVERY_HOST_CONFIG: "/env/host.json",
+    };
+    const warnings = [];
+    const selected = resolveRecordsLayout({ ...fixture, platform: "linux", env, configRoot: "/pin/config",
+      recordsRoot: "/pin/state", cacheRoot: "/pin/cache", hostConfig: "/pin/state/host-configs/custom.json",
+      warn: (message) => warnings.push(message) });
+    assert.deepEqual([selected.config, selected.records, selected.worktrees, selected.hostConfig],
+      ["/pin/config", "/pin/state/changes/sample", "/pin/cache/worktrees", "/pin/state/host-configs/custom.json"]);
+    assert.match(warnings[0], /pinned legacy/);
+    const defaults = resolveRecordsLayout({ ...fixture, platform: "linux", env, exists: () => true });
+    assert.deepEqual([defaults.config, defaults.records, defaults.trash, defaults.hostConfig],
+      ["/env/config", "/env/state/changes/sample", "/env/cache/trash", "/env/host.json"]);
+    const { hostConfig, records, worktrees } = resolveRecordsLayout({ ...fixture, platform: "linux",
+      env: { XDG_CONFIG_HOME: env.XDG_CONFIG_HOME, XDG_STATE_HOME: env.XDG_STATE_HOME, XDG_CACHE_HOME: env.XDG_CACHE_HOME },
+      exists: (file) => file.endsWith("host-configs"), warn: (message) => warnings.push(message) });
+    assert.deepEqual([hostConfig, records, worktrees], ["/xdg/config/openspec-delivery/demo/host.json",
+      "/xdg/state/openspec-delivery/demo/changes/sample", "/xdg/cache/openspec-delivery/demo/worktrees"]);
+    assert.ok(warnings.some((message) => message.includes("/home/alice/verification-records/demo/host-configs")));
+    assert.throws(() => resolveRecordsLayout({ ...fixture, env: { ...env, OPENSPEC_DELIVERY_HOST_CONFIG: "/env/state/host.json" } }),
+      /requires --host-config/);
+    assert.throws(() => resolveRecordsLayout({ ...fixture, repo: "/env", env }), /overlaps the working tree/);
+    assert.throws(() => resolveRecordsLayout({ ...fixture, change: ".." }), /Unsafe project or change/);
+  }
+});
+
+test("Windows rejects unpinned public, UNC and out-of-profile choices; long paths require Git opt-in", () => {
+  for (const { resolveRecordsLayout, requireLongPaths } of [delivery, review]) {
+    const home = win("C:/Users/Alice"), env = { USERPROFILE: home };
+    const input = { ...fixture, platform: "win32", home };
+    for (const root of [win("C:/Users/Public/shared"), win("//files.example/shared"), win("D:/unrelated")]) {
+      assert.throws(() => resolveRecordsLayout({ ...input, env: { ...env, XDG_STATE_HOME: root } }), /private profile/);
+      assert.equal(resolveRecordsLayout({ ...input, env, recordsRoot: root }).state, path.win32.resolve(root));
+    }
+    assert.throws(() => resolveRecordsLayout({ ...input, env: { ...env, APPDATA: win("C:/Users/Public") } }), /private profile/);
+    assert.throws(() => requireLongPaths(() => "false", "win32"), /core.longpaths=true/);
+    assert.doesNotThrow(() => requireLongPaths(() => "true", "win32"));
+    assert.doesNotThrow(() => requireLongPaths(() => assert.fail("POSIX Git check"), "darwin"));
+  }
+});
+
+test("atomic rename retries only the three Windows transient errors within a finite bound", async () => {
+  for (const { renameRecordsFile } of [delivery, review]) {
+    const waits = [];
+    let attempts = 0;
+    await renameRecordsFile("file.tmp", "file", {
+      platform: "win32", wait: (ms) => waits.push(ms), move: () => {
+        const code = ["EPERM", "EBUSY", "EACCES"][attempts++];
+        if (code) throw Object.assign(new Error(code), { code });
+      },
+    });
+    assert.equal(attempts, 4);
+    assert.deepEqual(waits, [25, 50, 100]);
+    for (const [platform, code, limit] of [["win32", "EBUSY", 4], ["win32", "EXDEV", 1], ["darwin", "EPERM", 1]]) {
+      attempts = 0;
+      await assert.rejects(renameRecordsFile("file.tmp", "file", {
+        platform, wait: () => {}, move: () => { attempts++; throw Object.assign(new Error(code), { code }); },
+      }), { code });
+      assert.equal(attempts, limit);
+    }
+  }
+});
+
+function repository(t) {
+  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "xdg-records-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, "repo");
+  mkdirSync(repo, { mode: 0o700 });
+  const gitAt = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = (...args) => gitAt(repo, ...args);
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  git("config", "core.longpaths", "true");
+  writeFileSync(path.join(repo, ".gitignore"), "node_modules/\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  const options = { repo, target: "refs/remotes/origin/main", configRoot: path.join(root, "config"),
+    recordsRoot: path.join(root, "state"), cacheRoot: path.join(root, "cache") };
+  const layout = repositoryRecords(options);
+  return { root, repo, git, gitAt, base, options, layout };
+}
+
+test("dry run and prune protect active, unshipped, recent, unsafe and legacy entries", { skip: process.platform === "win32" }, async (t) => {
+  const f = repository(t);
+  const old = Date.now(), now = old + 10 * day;
+  for (const change of ["finished", "branch-active", "workspace-active", "alias", "legacy", "unknown", "bad-receipt"]) {
+    const records = path.join(f.layout.changes, change);
+    delivery.recordsPath(records, { create: true, privateDirectory: true });
+    writeFileSync(path.join(records, "gates.json"), "sealed\n", { mode: 0o600 });
+    if (change === "unknown") continue;
+    const archive = path.join(f.repo, "openspec", "changes", "archive", "2026-01-01-" + change);
+    mkdirSync(path.join(archive, "evidence"), { recursive: true });
+    writeFileSync(path.join(archive, "tasks.md"), "- [x] 1.1 Complete\n");
+    writeFileSync(path.join(archive, "evidence", "receipt.json"),
+      JSON.stringify({ schemaVersion: 1, change, integrated: change === "bad-receipt" ? "0".repeat(40) : f.base }));
+  }
+  f.git("add", "."); f.git("commit", "-qm", "archive"); f.git("update-ref", f.options.target, "HEAD");
+  f.git("branch", "change/branch-active");
+  const checkout = path.join(f.root, "workspace-active");
+  f.git("worktree", "add", "--detach", checkout, f.base);
+  delivery.recordsPath(f.layout.config, { create: true, privateDirectory: true });
+  const host = path.join(f.layout.config, "host.json");
+  writeFileSync(host, "durable\n", { mode: 0o600 });
+  symlinkSync(host, path.join(f.layout.changes, "alias", "linked"));
+  mkdirSync(path.join(f.layout.changes, "legacy", "host-configs"), { mode: 0o700 });
+  const obsolete = await delivery.scratchQuarantine(f.layout.trash, "finished", old);
+  const recent = await delivery.scratchQuarantine(f.layout.trash, "finished", now - day);
+  const unknown = await delivery.scratchQuarantine(f.layout.trash, "unknown", old);
+  const impostor = await delivery.scratchQuarantine(f.layout.trash, "finished", old);
+  writeFileSync(path.join(impostor, "quarantine.json"), "{}\n");
+  const dry = pruneRecords({ ...f.options, dryRun: true }, now);
+  assert.equal(dry.ttlDays, 7);
+  assert.deepEqual(dry.entries.filter((entry) => entry.state === "eligible").map((entry) => entry.path),
+    [obsolete, path.join(f.layout.changes, "finished")]);
+  assert.ok(existsSync(obsolete));
+  const result = pruneRecords(f.options, now);
+  assert.deepEqual(result.entries.filter((entry) => entry.state === "removed").map((entry) => entry.path),
+    dry.entries.filter((entry) => entry.state === "eligible").map((entry) => entry.path));
+  assert.equal(existsSync(obsolete), false);
+  assert.ok([recent, unknown, impostor, ...["branch-active", "workspace-active", "legacy", "alias", "unknown", "bad-receipt"]
+    .map((change) => path.join(f.layout.changes, change))].every(existsSync));
+  assert.equal(readFileSync(host, "utf8"), "durable\n");
+  assert.throws(() => pruneRecords({ ...f.options, ttlDays: -1 }, now), /Invalid TTL/);
+});
+
+test("managed gate captures retain unique evidence on corrections and quarantine settled failures", { skip: process.platform === "win32" }, async (t) => {
+  const f = repository(t);
+  const planDir = path.join(f.repo, "openspec", "changes", "sample");
+  mkdirSync(path.join(planDir, "specs", "sample"), { recursive: true });
+  writeFileSync(path.join(f.repo, "openspec", "config.yaml"), "schema: spec-driven\n");
+  writeFileSync(path.join(planDir, ".openspec.yaml"), "schema: spec-driven\n");
+  writeFileSync(path.join(planDir, "proposal.md"), "# Proposal\n");
+  writeFileSync(path.join(planDir, "tasks.md"), "# Tasks\n\n- [ ] 1.1 Complete\n");
+  writeFileSync(path.join(planDir, "specs", "sample", "spec.md"), "## ADDED Requirements\n");
+  f.git("add", ".");
+  f.git("commit", "-qm", "freeze plan");
+  const plan = f.git("rev-parse", "HEAD");
+  const gates = [{ argv: ["git", "--version"], timeoutMs: 5000 }];
+  const { target, ...roots } = f.options;
+  const bundle = { ...roots, change: "sample", gates };
+  const run = { ...bundle, implementation: f.repo, base: f.base, plan };
+  const first = await captureGates({ ...run, head: plan });
+  writeFileSync(path.join(f.repo, "correction.txt"), "fix\n");
+  f.git("add", ".");
+  f.git("commit", "-qm", "correct candidate");
+  const head = f.git("rev-parse", "HEAD");
+  const second = await captureGates({ ...run, head });
+  const bundled = await captureGateBundle({ ...bundle, head });
+  const retry = await captureGateBundle({ ...bundle, head });
+  const failSetup = (_repo, _head, root) => {
+    writeFileSync(path.join(root, "partial-checkout.txt"), "setup stopped\n");
+    throw new Error("Snapshot setup stopped");
+  };
+  const failedBundle = await captureGateBundle({ ...bundle, head }, { prepareSnapshot: failSetup });
+  const failedRun = await captureGates({ ...run, head }, { prepareSnapshot: failSetup });
+  const failedCommand = await captureGates({ ...run, head,
+    gates: [{ argv: ["git", "unknown-fixture-command"], timeoutMs: 5000 }] });
+  const results = [first, second, bundled, retry, failedBundle, failedRun, failedCommand];
+  assert.deepEqual(results.map(({ ok }) => ok), [true, true, true, true, false, false, false]);
+  assert.equal(new Set(results.map(({ output }) => output)).size, results.length);
+  for (const result of results) {
+    assert.equal(path.dirname(result.output), path.join(f.layout.changes, "sample", "gates"));
+    assert.match(path.basename(result.output), new RegExp(result.head));
+    assert.equal(lstatSync(result.output).mode & 0o777, 0o600);
+    const bytes = readFileSync(result.output);
+    const { wrapperSha256, ...payload } = JSON.parse(bytes);
+    assert.equal(sha256(bytes), result.fileSha256);
+    assert.equal(sha256(stableJson(payload)), wrapperSha256);
+  }
+  assert.equal(JSON.parse(readFileSync(failedBundle.output)).kind, "rejected-gate-bundle");
+  assert.equal(JSON.parse(readFileSync(failedRun.output)).reason, "Snapshot setup stopped");
+  assert.ok(JSON.parse(readFileSync(failedCommand.output)).commands[0].exitStatus > 0);
+  assert.deepEqual(readdirSync(f.layout.worktrees), []);
+  const retired = readdirSync(f.layout.trash);
+  assert.equal(retired.length, results.length);
+  assert.ok(retired.every((name) => name.startsWith("obsolete-sample-")));
+  assert.equal(retired.filter((name) => existsSync(path.join(f.layout.trash, name, "gate-scratch", "partial-checkout.txt"))).length, 2);
+  const finished = await finishScratch({ repo: f.repo, source: f.repo, repository: "fixture", change: "sample", target: head,
+    ownership: [], writers: { verified: true, reference: "settled", idle: [] }, recordsLayout: roots, apply: true });
+  assert.ok(finished.every(({ state }) => !["blocked", "eligible"].includes(state)));
+});
+
+test("protected scratch retirement waits for settled writers, deregisters the worktree and preserves untracked files",
+  { skip: process.platform === "win32" }, async (t) => {
+    const f = repository(t);
+    delivery.recordsPath(f.layout.worktrees, { create: true, privateDirectory: true });
+    const workspace = path.join(f.layout.worktrees, "sample-gate");
+    const previousUmask = process.umask(0o022);
+    try { f.git("worktree", "add", "--detach", workspace, f.base); }
+    finally { process.umask(previousUmask); }
+    assert.equal(lstatSync(workspace).mode & 0o777, 0o755);
+    writeFileSync(path.join(workspace, "kept.txt"), "preserve\n");
+    mkdirSync(path.join(workspace, "node_modules"));
+    writeFileSync(path.join(workspace, "node_modules", "dep.js"), "dependency\n");
+    const evidence = path.join(f.layout.changes, "sample");
+    delivery.recordsPath(evidence, { create: true, privateDirectory: true });
+    writeFileSync(path.join(evidence, "result.json"), "sealed\n", { mode: 0o600 });
+    const input = { repo: f.repo, source: f.repo, change: "sample", repository: "fixture", target: f.base, apply: true,
+      recordsLayout: f.options, ownership: [{ workspace, verified: true, reference: "worktree-readback", repository: "fixture",
+        change: "sample", commonDirectory: path.join(f.repo, ".git"), role: "verification", ref: null, head: f.base }] };
+    const stopped = await finishScratch(input);
+    assert.equal(stopped.find((row) => row.workspace === workspace).state, "blocked");
+    assert.ok(existsSync(workspace));
+    const rows = await finishScratch({ ...input, writers: { verified: true, reference: "writer-readback", idle: [workspace] } });
+    const removed = rows.find((row) => row.workspace === workspace);
+    assert.equal(removed.state, "removed");
+    assert.equal(existsSync(workspace), false);
+    assert.ok(!f.git("worktree", "list", "--porcelain").includes(workspace));
+    assert.equal(readFileSync(path.join(removed.quarantine, "contents", "kept.txt"), "utf8"), "preserve\n");
+    assert.equal(readFileSync(path.join(removed.quarantine, "contents", "node_modules", "dep.js"), "utf8"), "dependency\n");
+    assert.equal(readFileSync(path.join(evidence, "result.json"), "utf8"), "sealed\n");
+  });

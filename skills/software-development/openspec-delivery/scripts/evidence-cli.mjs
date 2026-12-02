@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn, execFile, execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -11,6 +12,8 @@ import os from "node:os";
 import { candidate, checkoutObservation, standaloneCheckoutObservation, proveTaskCompletion } from "./change-guard.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
+import { recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
+import { repositoryRecords } from "./records-maintenance.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
@@ -248,7 +251,13 @@ function snapshot(repo, head, root, index) {
   const dir = path.join(root, `gate-${index}`);
   const home = path.join(root, `home-${index}`);
   mkdirSync(home, { mode: 0o700 });
+  requireLongPaths(() => {
+    try { return git(repo, "config", "--type=bool", "--get", "core.longpaths"); }
+    catch { return null; }
+  });
   git(root, 'clone', '--quiet', '--no-hardlinks', '--', repo, dir);
+  if (process.platform !== "win32") chmodSync(dir, 0o700);
+  else git(dir, "config", "core.longpaths", "true");
   git(dir, 'checkout', '--quiet', '--detach', head);
   standaloneCheckoutObservation(dir, head);
   const initial = checkoutObservation(dir, head, { detached: true });
@@ -256,13 +265,15 @@ function snapshot(repo, head, root, index) {
 }
 
 export async function captureGateBundle(request, { prepareSnapshot = snapshot } = {}) {
-  const { repo, head, gates, output, generated = [], execution = 'parallel' } = request;
-  scopedPath(repo); scopedPath(output, true);
-  need(separate(repo, output) && sha(head) && ['parallel', 'sequential'].includes(execution) &&
+  const { repo, head, gates, generated = [], execution = 'parallel' } = request;
+  const layout = request.change && repositoryRecords(request);
+  scopedPath(repo);
+  need(sha(head) && ['parallel', 'sequential'].includes(execution) &&
     Array.isArray(gates) && gates.length > 0 && gates.length <= maxCommands &&
     gates.every(g => Array.isArray(g.argv) && g.argv.length && g.argv.every(a => typeof a === 'string' && !a.includes('\0')) &&
       Number.isSafeInteger(g.timeoutMs) && g.timeoutMs > 0 && g.timeoutMs <= 3600000), 'Invalid gate capture request');
   portableGateCommands(gates);
+  const output = gateOutput(request, layout, "gate-bundle", repo);
   const tree = git(repo, 'rev-parse', `${head}^{tree}`);
   let identity = null;
   if (request.plan !== undefined) {
@@ -271,30 +282,34 @@ export async function captureGateBundle(request, { prepareSnapshot = snapshot } 
     identity = { implementation: repo, change: request.change, plan: request.plan, planDigest: checked.planDigest, mode: request.mode ?? 'task-guided' };
   }
   need(git(repo, 'rev-parse', `${head}^{commit}`) === head, 'Revision must be an exact commit SHA');
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'delivery-gates-')));
+  const root = layout ? gateScratch(layout, request.change) : realpathSync(mkdtempSync(path.join(os.tmpdir(), 'delivery-gates-')));
   let mode = execution;
   let snapshots = [];
   try {
     if (mode === 'parallel') {
       try { snapshots = gates.map((_, i) => prepareSnapshot(repo, head, root, i)); }
-      catch {
-        // Discard every prepared tree before attempting the complete sequential route.
+      catch (error) {
+        if (layout) {
+          const failure = seal({ schemaVersion: 1, kind: "rejected-gate-bundle", head, tree, identity,
+            execution: mode, gates, reason: error.message });
+          return await retainGate(output, failure, false, layout, request.change, root);
+        }
+        // Discard every prepared legacy tree before attempting the complete sequential route.
         rmSync(root, { recursive: true, force: true });
         mkdirSync(root, { mode: 0o700 });
         mode = 'sequential'; snapshots = [];
       }
     }
     const run = async (spec, i) => {
-      let snap;
+      let snap, record;
       try {
         snap = snapshots[i] ?? snapshot(repo, head, root, i);
         need(snap.initial.tree === tree, 'Snapshot tree mismatch');
-        const env = { ...process.env, HOME: snap.home, TMPDIR: snap.home, TMP: snap.home, TEMP: snap.home,
-          XDG_CACHE_HOME: path.join(snap.home, 'cache'), XDG_CONFIG_HOME: path.join(snap.home, 'config') };
-        const record = await captureCommand({ ...spec, cwd: snap.dir, revision: head, scope: 'gate', environmentScope: 'isolated-snapshot', env });
+        const env = gateEnvironment(snap.home);
+        record = await captureCommand({ ...spec, cwd: snap.dir, revision: head, scope: 'gate', environmentScope: 'isolated-snapshot', env });
         const final = checkoutObservation(snap.dir, head, { detached: true, generated });
         return { checkout: snap.dir, initial: snap.initial, final, record };
-      } catch (error) { return { checkout: snap?.dir ?? null, initial: snap?.initial ?? null, final: null, record: null, error: error.message }; }
+      } catch (error) { return { checkout: snap?.dir ?? null, initial: snap?.initial ?? null, final: null, record: record ?? null, error: error.message }; }
     };
     const results = mode === 'parallel' ? await Promise.all(gates.map(run)) : [];
     if (mode === 'sequential') for (let i = 0; i < gates.length; i++) results.push(await run(gates[i], i));
@@ -307,10 +322,49 @@ export async function captureGateBundle(request, { prepareSnapshot = snapshot } 
       ...(request.securityBaselineDisposition ? { securityBaselineDisposition: request.securityBaselineDisposition } : {}) });
     let passed = false;
     try { passed = verifyGateBundle(bundle, { head, tree, gates }).passed; } catch { /* Retain incomplete results as failure. */ }
-    const bytes = Buffer.from(`${JSON.stringify(bundle)}\n`);
-    writeFileSync(output, bytes, { flag: 'wx', mode: 0o600 });
-    return { ok: passed, head, execution: mode, output, fileSha256: sha256(bytes), wrapperSha256: bundle.wrapperSha256 };
-  } finally { rmSync(root, { recursive: true, force: true }); }
+    return await retainGate(output, bundle, passed, layout, request.change, root);
+  } finally { if (!layout) rmSync(root, { recursive: true, force: true }); }
+}
+
+function gateEnvironment(home) {
+  return { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: home, TMP: home, TEMP: home,
+    XDG_CACHE_HOME: path.join(home, "cache"), XDG_CONFIG_HOME: path.join(home, "config"), XDG_STATE_HOME: path.join(home, "state") };
+}
+
+function gateOutput({ output: pinned, head }, layout, prefix, repo) {
+  const output = pinned ?? (layout && path.join(layout.records, "gates", `${prefix}-${head}-${randomUUID()}.json`));
+  if (layout) {
+    need([layout.config, layout.hostConfig, layout.cache].every((item) => separate(item, output)),
+      "Gate evidence overlaps configuration or scratch");
+    if (!pinned) {
+      recordsPath(layout.records, { create: true, privateDirectory: true });
+      recordsPath(path.dirname(output), { create: true, privateDirectory: true });
+    }
+  }
+  need(separate(scopedPath(output, true), scopedPath(repo)) && !existsSync(output),
+    "Gate evidence needs a fresh destination outside its implementation");
+  return output;
+}
+
+async function retainGate(output, record, passed, layout, change, root) {
+  const saved = retain(output, record);
+  if (root && layout) await quarantineGate(layout, change, root);
+  return { ok: passed, ...saved, head: record.head, wrapperSha256: record.wrapperSha256,
+    ...(record.execution ? { execution: record.execution } : {}),
+    ...(record.reason ? { error: record.reason } : {}) };
+}
+
+function gateScratch(layout, change) {
+  recordsPath(layout.worktrees, { create: true, privateDirectory: true });
+  const root = mkdtempSync(path.join(layout.worktrees, `${change}-gates-`));
+  recordsPath(root, { privateDirectory: true });
+  return root;
+}
+
+async function quarantineGate(layout, change, root) {
+  const quarantine = await scratchQuarantine(layout.trash, change);
+  need(lstatSync(quarantine).dev === lstatSync(root).dev, "Gate quarantine is on another filesystem");
+  await renameRecordsFile(root, path.join(quarantine, "gate-scratch"));
 }
 
 // Proof remains governed by the existing candidate/plan and native task guard.
@@ -462,43 +516,45 @@ export async function captureCommand({ argv, cwd, revision, scope, environmentSc
     stdout: stream("command-stdout", result.stdout), stderr: stream("command-stderr", result.stderr) };
 }
 
-export async function captureGates(request) {
-  const { candidate, checkoutObservation } = await import("./change-guard.mjs");
-  const { checkout, implementation, head, base, plan, change, mode, target, planDigest, generated = [], bootstrap = [], gates, output } = request;
-  requireThat(!existsSync(output), "Evidence output already exists");
-  requireThat(separate(scopedPath(checkout), scopedPath(implementation)) &&
-    separate(scopedPath(output, true), checkout) && separate(output, implementation), "Gate and evidence paths must be isolated from the implementation");
+export async function captureGates(request, { prepareSnapshot = snapshot } = {}) {
+  const { implementation, head, base, plan, change, mode, target, planDigest, generated = [], bootstrap = [], gates } = request;
+  const layout = request.checkout ? null : repositoryRecords({ ...request, repo: implementation });
   requireThat(Array.isArray(generated) && generated.every(safePlanningPath) && new Set(generated).size === generated.length &&
     Array.isArray(bootstrap) && Array.isArray(gates) && gates.length > 0 &&
     bootstrap.length + gates.length <= maxCommands, "Invalid gate run request");
   [...bootstrap, ...gates].forEach(commandSpec);
   portableGateCommands([...bootstrap, ...gates]);
-  const snapshot = candidate({ repo: implementation, base, head, plan, change, mode, target, "expect-plan": planDigest });
-  const initial = checkoutObservation(checkout, head, { detached: true });
-  requireThat(initial.tree === snapshot.tree, "Gate checkout tree does not match the candidate");
+  const candidateSnapshot = candidate({ repo: implementation, base, head, plan, change, mode, target, "expect-plan": planDigest });
+  const output = gateOutput(request, layout, "gate-run", implementation);
+  const root = layout ? gateScratch(layout, change) : null;
   const commands = [];
-  let final = initial;
-  for (const [index, spec] of [...bootstrap, ...gates].entries()) {
-    const record = await captureCommand({ argv: spec.argv, timeoutMs: spec.timeoutMs, cwd: checkout, revision: head, environmentScope: "disposable-checkout",
-      scope: index < bootstrap.length ? "bootstrap" : "gate" });
-    commands.push(record);
-    try { final = checkoutObservation(checkout, head, { detached: true, generated }); }
-    catch (error) {
-      // Keep the failed observations and captured bytes, even when a command contaminated the checkout.
-      const saved = retain(output, { schemaVersion: 1, kind: "rejected-gate-run", head, initial, commands, reason: error.message });
-      return { ok: false, ...saved, error: error.message };
+  const identity = { schemaVersion: 1, implementation, head, change, plan,
+    planDigest: candidateSnapshot.planDigest, mode: mode ?? "task-guided", tree: candidateSnapshot.tree, generated };
+  let checkout = request.checkout, initial, final, run, passed;
+  try {
+    const scratch = root ? prepareSnapshot(implementation, head, root, 0) : null;
+    checkout = scratch?.dir ?? checkout;
+    requireThat(separate(scopedPath(checkout), implementation) && separate(output, checkout), "Gate checkout is not isolated");
+    initial = scratch?.initial ?? checkoutObservation(checkout, head, { detached: true });
+    requireThat(initial.tree === candidateSnapshot.tree, "Gate checkout tree does not match the candidate");
+    for (const [index, spec] of [...bootstrap, ...gates].entries()) {
+      const record = await captureCommand({ argv: spec.argv, timeoutMs: spec.timeoutMs, cwd: checkout, revision: head, environmentScope: "disposable-checkout",
+        scope: index < bootstrap.length ? "bootstrap" : "gate", ...(scratch ? { env: gateEnvironment(scratch.home) } : {}) });
+      commands.push(record);
+      final = checkoutObservation(checkout, head, { detached: true, generated });
+      if (!record.complete || record.exitStatus !== 0) break;
     }
-    if (!record.complete || record.exitStatus !== 0) break;
+    need(commands.length > bootstrap.length, "Bootstrap failed before any gate ran");
+    run = seal({ ...identity, kind: "disposable-gate-run", checkout, initial, final, bootstrapCount: bootstrap.length, commands });
+    passed = verifyGateRun(run, { head, implementation, change, plan, planDigest: candidateSnapshot.planDigest,
+      mode: identity.mode, tree: candidateSnapshot.tree }).passed;
+  } catch (error) {
+    if (!root && !initial) throw error;
+    run = seal({ ...identity, kind: "rejected-gate-run", checkout: checkout ?? null,
+      initial: initial ?? null, final: final ?? null, commands, reason: error.message });
+    passed = false;
   }
-  const payload = { schemaVersion: 1, kind: "disposable-gate-run", implementation, checkout, head,
-    change, plan, planDigest: snapshot.planDigest, mode: mode ?? "task-guided", tree: snapshot.tree, generated, initial, final, bootstrapCount: Math.min(bootstrap.length, commands.length), commands };
-  if (commands.length <= bootstrap.length) return { ok: false, ...retain(output,
-    { ...payload, kind: "rejected-gate-run", reason: "Bootstrap failed before any gate ran" }) };
-  const run = { ...payload, wrapperSha256: sha256(stableJson(payload)) };
-  const saved = retain(output, run);
-  const verified = verifyGateRun(run, { head, implementation, change, plan, planDigest: snapshot.planDigest,
-    mode: mode ?? "task-guided", tree: snapshot.tree });
-  return { ok: verified.passed, ...saved, wrapperSha256: run.wrapperSha256, head };
+  return retainGate(output, run, passed, layout, change, root);
 }
 
 export async function evidenceCommand(command, input) {
