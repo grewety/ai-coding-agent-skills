@@ -1,0 +1,101 @@
+# Bounded Wave-Train operation
+
+The adopting project selects this optional workflow and designates a private,
+durable, canonical records directory outside the checkouts. The operator issues
+one revocable Wave-Train grant for the named project. Preserve the verified grant
+and its identity across sessions. A new or amended grant requires operator
+authority. The manual Decision Card remains available when no train is granted.
+
+## Grant and stop conditions
+
+The version 1 grant binds `grant_id`, `project`, `issued_at_ms`, `expires_at_ms`,
+`max_waves`, `max_wall_hours`, `pause_file` and
+`auto_promote_loop_improvements`. The two timestamps are UTC epoch milliseconds.
+Use a positive integer wave limit and positive finite hours with millisecond
+precision. Apply the earlier of explicit expiry and issue time plus the wall-time
+cap. Count the initial wave and every later claim, even when reconciliation
+proves that a claimed launch never occurred. Keep the pause file under the
+private directory with a name of the form `pause-<id>`. Its presence, including
+an unexpected file type, pauses continuation. Check operator revocation
+independently. Removing a pause file still requires fresh readback of authority.
+
+At wave exit run the Friction Miner with `wave-recap` over the retained closed
+wave verification record and linked friction log. Keep the recap in approved
+records, or use explicit wiki write authority for the recap and Later briefs.
+Record the reason and halt on an absent, invalid, revoked, expired, exhausted or
+paused grant, goal/scope/invariant drift, CI failure, or a security finding.
+Halt on missing or contradictory evidence required for safe continuation.
+An unavailable friction log is evidence of missing measurement. Required live
+safety checks still need their own evidence.
+
+- **Hard governance.** Retain `status: observation` and `gate: human-required`
+  in Later. Refer any proposed governance change to the operator. A prospective
+  observation may accompany safe continuation when no governance stop has fired.
+- **Operational friction.** Put the advisory hint in `provisional_hints[]` and
+  retain its evidence-linked candidate in Later. With
+  `auto_promote_loop_improvements: false`, leave it there for manual promotion.
+  With the flag true, promote only an independently verified eligible operational
+  candidate within the applicable authority. Establish concrete scope and
+  dependencies before making it selectable. Every promoted change receives full
+  charter, independent review, CI and security gates. Hints never authorize
+  promotion, dispatch, or changes to gates.
+
+## Claim one wave before dispatch
+
+1. Reconcile live Git, changes, exact grants, previous claims and Driver ownership.
+   Verify the latest recap, scope, overlap with active work, goals and invariants,
+   CI and security results, remaining budget, separate phase grants and the
+   selected adapter's qualification. Prepare a compact private, versioned
+   handover binding the grant, consumed waves, expiry, previous wave, planned
+   brief identities, exact evidence, and provisional hints. Hash its exact bytes.
+2. Obtain an exclusive, durable claim for the next wave before any dispatch.
+   All contenders for the same grant use the same private directory, including
+   across Supervisor rotation. The packaged `scripts/wave-train.mjs` exposes
+   `claimWave({ directory, grant, handoverSha256, readLive })`. Use a filesystem
+   with atomic same-directory hard links and durable file and directory sync.
+   A competing claim, uncertain write, corrupt inventory or unresolved claim
+   stops the caller. Keep the claim ID as the adapter operation's correlation
+   identity. Only the caller that returned successfully from the new claim may
+   submit the exact launch once. Never dispatch from a recovered claim.
+3. Immediately before submission recheck the pause file, revocation, time, phase
+   authority, handover and live safety. The helper calls `readLive` before and
+   around publication. Supply fresh, independently checked observations each
+   time, with `grant_sha256` from `grantDigest(grant)`, `revoked: false`,
+   `phase_authority: true`, `live_scope_verified: true`, the exact
+   `handover_sha256`, selected `adapter` and `adapter_qualified: true`.
+   Set each of `goal_drift`, `scope_drift`, `invariant_drift`, `ci_failure` and
+   `security_finding` false only with verified clearance. Live scope verification
+   includes the recommendation, dependencies, other Drivers, and the previous
+   wave's settlement and recap for successors. The helper trusts the adopter's
+   verification of these observations. It performs local claim custody.
+4. Record the outcome with `settleWave({ directory, grant, wave, settlement })`.
+   Supply the exact `claim_id`, an `evidence_sha256` pin, and outcome
+   `launched` with `native_session_verified: true` and
+   `fresh_session_verified: true`, or outcome `never_launched` with
+   `no_pending_launch_verified: true`. Independently verify the referenced
+   evidence before settlement. On a lost acknowledgement or crash, inspect the
+   original adapter operation, native session, exact handover delivery and live
+   repository records. Until positive evidence proves the outcome, the original
+   claim remains unresolved and no successor may dispatch. A missing reply,
+   timeout, idle pane or missing list entry alone gives no such proof.
+
+## Rotate with fresh context
+
+Start each successor at 0% carried conversation context. Supply only the
+versioned, verified handover through the qualified private transport. Keep the
+prior transcript in its existing custody. The new Supervisor independently
+reconciles live Git, active work, the grant and claim ledger, and referenced
+evidence before acting. Record fresh native conversation identity, binding to the
+claim and exact handover acceptance. If any verification is unavailable, record
+the stop and hold the existing claim.
+
+| Route | Qualification and rotation |
+| --- | --- |
+| Herdr | Use the [Herdr route](herdr.md) to create a fresh pane with the native client's new-session form. Read back pane, process, cwd and a fresh native conversation before relying on its acceptance. Qualify request delivery and monitoring on that host. |
+| Orca | Explicitly select the [Orca route](orca.md) for Orca from `orca.dev`. Pin the intended worktree and start a fresh terminal and native agent session with the installed guides. Verify worktree, terminal, native session and exact delivery independently. A deterministic fixture cannot qualify a live Orca route. |
+| Antigravity | Read the installed `agy conversations` API surface, using `agy conversations list` for conversation inventory where supported. Start the selected project's native client in new-conversation mode, with no continue or resume selector. Read back the new conversation ID and verify the exact handover in that conversation with separately qualified transport and monitoring. Listing conversations alone does not establish launch or delivery. |
+
+Qualify the pinned adapter and client before launch, including a fresh-session
+identity check, exact handover readback and lost-ack reconciliation. Rotate only
+when the selected route passes. Keep terminal and conversation identities
+separate, and reevaluate the same grant after rotation.

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
+  linkSync,
   mkdirSync,
   lstatSync,
   openSync,
@@ -22,7 +23,7 @@ export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 export const yearMonthPattern = /^\d{4}-\d{2}$/;
 export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
-export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "doctor"];
+export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "wave-recap", "doctor"];
 
 export function validCalendarDate(value) {
   if (typeof value !== "string" || !datePattern.test(value)) return false;
@@ -130,6 +131,11 @@ export function atomicWrite(file, content, options) {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(12).toString("hex")}.tmp`);
   writeFileSync(tmp, content.endsWith("\n") ? content : `${content}\n`, { flag: "wx" });
+  if (options?.createOnly) {
+    try { linkSync(tmp, file); }
+    finally { unlinkSync(tmp); }
+    return;
+  }
   renameWithRetry(tmp, file, options);
 }
 

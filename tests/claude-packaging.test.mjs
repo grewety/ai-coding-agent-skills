@@ -28,13 +28,14 @@ const expectedBundles = {
 const sharedSkills = [];
 const operationsFiles = {
   "release-train-supervisor": [
-    "SKILL.md", "references/handover.md", "references/herdr.md", "references/orca.md",
-    "scripts/handover-write.mjs", "scripts/orca-driver-adapter.mjs", "templates/brief-checkpoint.md",
+    "SKILL.md", "references/handover.md", "references/herdr.md", "references/orca.md", "references/wave-train.md",
+    "scripts/handover-write.mjs", "scripts/orca-driver-adapter.mjs", "scripts/wave-train.mjs", "templates/brief-checkpoint.md",
     "templates/decision-card.md", "templates/hot.md",
   ],
   "wiki-delivery-sync": [
-    "SKILL.md", "assets/pre-commit", "references/closeout.md", "references/runtime-provenance.md",
-    "scripts/lib.mjs", "scripts/scaffold.mjs", "scripts/wiki-check.mjs", "scripts/wiki-overlap.mjs", "scripts/wiki-wave.mjs", "scripts/wiki.mjs", "templates/change-brief.md", "templates/decisions.md",
+    "SKILL.md", "assets/pre-commit", "references/closeout.md", "references/runtime-provenance.md", "references/wave-friction.md",
+    "scripts/lib.mjs", "scripts/scaffold.mjs", "scripts/wiki-check.mjs", "scripts/wiki-overlap.mjs",
+    "scripts/wiki-wave-recap.mjs", "scripts/wiki-wave.mjs", "scripts/wiki.mjs", "templates/change-brief.md", "templates/decisions.md",
     "templates/hot.md", "templates/log.md", "templates/project-index.md", "templates/release-train.md",
     "templates/repository-agents.md", "templates/repository-local.md",
     "templates/vault-agents.md", "templates/vault-local.md",
@@ -45,7 +46,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.3.0");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.4.0");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));

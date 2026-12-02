@@ -35,6 +35,7 @@ const hygieneRules = [
   { rule: "ipv4", re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g },
   { rule: "secret", re: /(?:sk-|ghp_|github_pat_|AKIA|xox[baprs]-|AIza)[A-Za-z0-9_-]{8,}/g },
 ];
+const genericWindowsHome = /(?:^|[\s"'\x60(=])(?:%USERPROFILE%|\$env:USERPROFILE|\$\{(?:env:)?USERPROFILE\}|\$USERPROFILE|%HOMEDRIVE%%HOMEPATH%|[a-z]:[\\/]Users[\\/](?:%USERNAME%|\$env:USERNAME|\$\{env:USERNAME\}))$/i;
 
 const textExtensions = new Set([
   ".md", ".mjs", ".js", ".yml", ".yaml", ".json", ".txt", ".sh", ".gitignore",
@@ -378,8 +379,9 @@ function scanHygiene(file, text, findings) {
   const lines = text.split("\n");
   lines.forEach((line, index) => {
     for (const { rule, re } of hygieneRules) {
-      re.lastIndex = 0;
-      if (re.test(line)) findings.push(fail(file, index + 1, rule, `Public-repo hygiene violation (${rule})`));
+      const violation = [...line.matchAll(re)].some((match) =>
+        rule !== "appdata-path" || !genericWindowsHome.test(line.slice(0, match.index)));
+      if (violation) findings.push(fail(file, index + 1, rule, `Public-repo hygiene violation (${rule})`));
     }
   });
 }

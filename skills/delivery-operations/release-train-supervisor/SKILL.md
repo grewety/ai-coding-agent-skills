@@ -1,7 +1,7 @@
 ---
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers with verified one-shot checks.
-version: 1.2.0
+version: 1.3.0
 ---
 
 # Supervise a release train
@@ -69,3 +69,14 @@ Keep the 180–360 second one-shot fallback and use early [Herdr](references/her
 One authorized writer updates the selected [brief checkpoint](templates/brief-checkpoint.md) and reads it back against authoritative evidence. Keep `status`, `stage`, `github_issue`, `prs`, `next_action`, `worktree_head` and `updated` on that brief. The static Dataview boards derive their state from brief files. Preserve unrelated briefs and keep paths, sessions and private evidence in approved private storage. Reconcile an interrupted update against the exact selected brief before another dispatch.
 
 Use the [Driver handover contract](references/handover.md) for private schema and CLI details. A valid handover or decision is an observation. Verify the separately held approval or grant before using it.
+
+## 7. Close a wave and verify continuation
+
+Run the end-of-wave Friction Miner and retain its recap before any successor.
+Follow the [bounded Wave-Train contract](references/wave-train.md) when the
+adopting project and operator have authorized automatic continuation. Recheck
+live authority, the pause file and safety before claiming and before dispatch.
+Claim one wave durably, submit once through a qualified fresh Supervisor route,
+and reconcile any uncertain launch before another dispatch. Only eligible
+operational candidates can advance under the promotion flag and all delivery
+gates. Governance observations stay in Later for human review.

@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { briefIdClaims, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, validCalendarDate, validChangeId } from "./lib.mjs";
+import { briefIdClaims, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
 import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
@@ -129,8 +129,8 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
   for (const changeId of ids) {
     const file = locateActiveBrief(root, project, changeId);
     if (activeClaims && !lstatSync(file).isFile()) throw new Error("Expected a regular next brief file.");
-    const text = readText(file);
-    const { data, body } = parseFrontmatter(text);
+    const bytes = readFileSync(file);
+    const { data, body } = parseFrontmatter(bytes.toString("utf8"));
     if (activeClaims) {
       if (!matchesBriefIdentity({ file, data }, project, "next") || path.basename(path.dirname(file)) !== "next" ||
         activeClaims.get(changeId) !== 1 || shippedClaims.has(changeId)) {
@@ -155,7 +155,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
       readonlyScope: extracted.readonlyScope,
       specs: extracted.specs,
       dependencies: extracted.dependencies.filter(({ target }) => target !== null),
-      ...(activeClaims && { declaresDependencies: Boolean(data.depends_on) }),
+      ...(activeClaims && { declaresDependencies: Boolean(data.depends_on), sourceSha256: sha256Hex(bytes) }),
     });
 
     if (extracted.paths.length === 0 && extracted.specs.length === 0 && !extracted.readonlyScope) {
@@ -230,11 +230,14 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
             continue;
           }
           if (pathsOverlap(pathA, pathB)) {
+            const coarsePath = pathA !== pathB ? (pathA.length < pathB.length ? pathA : pathB) :
+              (pathA === "." || repoContext.directories?.has(pathA) ? pathA : null);
             conflicts.push({
               type: "path_overlap",
               briefs: [left.changeId, right.changeId],
               leftPath: pathA,
               rightPath: pathB,
+              ...(coarsePath && { coarsePath }),
               detail: `${left.changeId} (${pathA}) overlaps ${right.changeId} (${pathB})`,
             });
           } else if (skillA && skillA === extractSkillPackage(pathB) && !sharedSkills.has(skillA)) {
@@ -327,10 +330,12 @@ function loadProjectRepoContext(root, project) {
   const filesByBasename = new Map();
   const skillDirs = new Map();
   const topDirs = new Set();
+  const directories = new Set();
 
   for (const rel of files) {
     const top = rel.split("/")[0];
     if (top && rel.includes("/")) topDirs.add(top);
+    for (let dir = path.posix.dirname(rel); dir !== "."; dir = path.posix.dirname(dir)) directories.add(dir);
     const base = path.posix.basename(rel);
     if (!filesByBasename.has(base)) filesByBasename.set(base, []);
     filesByBasename.get(base).push(rel);
@@ -346,6 +351,7 @@ function loadProjectRepoContext(root, project) {
     filesByBasename,
     skillDirs,
     topDirs,
+    directories,
     worktrees: discoverWorktrees(repoRoot),
     common: gitAbsolutePath(repoRoot, "--git-common-dir"),
   };
@@ -368,15 +374,17 @@ function extractBriefScope(changeId, data, body, repoContext, wave) {
   for (const p of openspec.paths) pathSet.add(p);
   for (const s of openspec.specs) specSet.add(s);
 
-  const readonlyScope = /^none$/i.test(String(data.scope_paths ?? "").trim()) && pathSet.size === 0 && specSet.size === 0;
-  if (data.scope_paths && !/^none$/i.test(String(data.scope_paths).trim())) {
-    for (const raw of String(data.scope_paths).split(",")) {
+  const explicitPaths = data.scope_paths?.trim();
+  const declaresReadonly = /^none$/i.test(explicitPaths ?? "");
+  const readonlyScope = declaresReadonly && pathSet.size === 0 && specSet.size === 0;
+  if (explicitPaths && !declaresReadonly) {
+    for (const raw of explicitPaths.split(",")) {
       const norm = normalizeScopePath(raw);
       if (!norm || /^none$/i.test(raw.trim())) throw new Error("Invalid explicit brief scope path");
       pathSet.add(norm);
     }
   }
-  if (wave || (!data.scope_paths && openspec.paths.length === 0)) {
+  if (!explicitPaths && (wave || openspec.paths.length === 0)) {
     const declaredPaths = [...pathSet];
     for (const span of extractBacktickSpans(scopeSection)) {
       const resolved = resolveScopeToken(span, repoContext);

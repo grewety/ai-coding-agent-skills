@@ -32,7 +32,8 @@ import {
 } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { overlapCheck, renderOverlapCheck } from "./wiki-overlap.mjs";
-import { planWave, renderWavePlan } from "./wiki-wave.mjs";
+import { planWave, renderWavePlan, waveHandover } from "./wiki-wave.mjs";
+import { auditWave, writeWaveRecap } from "./wiki-wave-recap.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { addProject, initVault, privateSafe, readBindings, upgradeVault, verifyBoundRepository } from "./scaffold.mjs";
 
@@ -52,6 +53,7 @@ Commands:
   reconcile   Compare briefs/now/ against local Git; use --online for GitHub
   overlap-check  Verify 2+ candidate briefs have disjoint scopes, specs, and satisfied dependencies
   wave-plan   Recommend a read-only Driver wave and list wiki observations
+  wave-recap  Audit retained wave verification and friction evidence
   doctor      Run local preflight; use --online to check GitHub authentication
 
 Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
@@ -151,11 +153,18 @@ Example:
   node scripts/wiki.mjs overlap-check --project ai-coding-agent-skills brief-a-01... brief-b-01...`,
 
   "wave-plan": `Usage:
-  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--json] [--emit-prompt] [--root <dir>]
+  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
 
 Plan from open next briefs. The default driver limit is 3. Use --emit-prompt
 for an advisory Decision Card, or combine it with --json to include the card
-in the JSON result. Planning performs no writes or launches.`,
+in the JSON result. Use --emit-handover for compact advisory JSON. Provide
+--project, --evidence-root and --wave-record to include audited friction hints.
+Planning performs no writes or launches.`,
+
+  "wave-recap": `Usage:
+  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--write-recap] [--write-briefs] [--root <dir>]
+
+Emit a JSON audit. The write flags separately persist the recap and later briefs.`,
 
   doctor: `Usage:
   node scripts/wiki.mjs doctor [--root <dir>]
@@ -197,6 +206,11 @@ function main() {
         "max-chars": { type: "string" },
         "max-drivers": { type: "string" },
         "emit-prompt": { type: "boolean", default: false },
+        "emit-handover": { type: "boolean" },
+        "evidence-root": { type: "string" },
+        "wave-record": { type: "string" },
+        "write-recap": { type: "boolean" },
+        "write-briefs": { type: "boolean" },
         changes: { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -210,9 +224,22 @@ function main() {
 
   const { positionals, values, tokens } = parsed;
   const command = positionals[0];
-  const waveOption = tokens.find(({ kind, name }) => kind === "option" && (name === "max-drivers" || name === "emit-prompt"));
+  const optionNames = tokens.filter(({ kind }) => kind === "option").map(({ name }) => name);
+  const waveOption = optionNames.find((name) => ["max-drivers", "emit-prompt", "emit-handover"].includes(name));
   if (waveOption && command !== "wave-plan") {
-    console.error(`--${waveOption.name} is only supported by wave-plan.`);
+    console.error(`--${waveOption} is only supported by wave-plan.`);
+    process.exitCode = 1;
+    return;
+  }
+  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs"].includes(name));
+  if (writeOption && command !== "wave-recap") {
+    console.error(`--${writeOption} is only supported by wave-recap.`);
+    process.exitCode = 1;
+    return;
+  }
+  const evidenceOption = optionNames.find((name) => ["evidence-root", "wave-record"].includes(name));
+  if (evidenceOption && command !== "wave-recap" && !(command === "wave-plan" && values["emit-handover"])) {
+    console.error(`--${evidenceOption} requires wave-recap or wave-plan --emit-handover.`);
     process.exitCode = 1;
     return;
   }
@@ -302,17 +329,37 @@ function main() {
     }
     if (command === "wave-plan") {
       if (positionals.length !== 1) throw new Error("wave-plan takes no positional arguments. Use --help for usage.");
-      const supported = new Set(["project", "root", "max-drivers", "json", "emit-prompt"]);
-      if (tokens.some(({ kind, name }) => kind === "option" && !supported.has(name))) {
+      const supported = new Set(["project", "root", "max-drivers", "json", "emit-prompt", "emit-handover", "wave-record", "evidence-root"]);
+      if (optionNames.some((name) => !supported.has(name))) {
         throw new Error("Unsupported wave-plan option. Use --help for usage.");
       }
       const result = planWave(root, { project: values.project, maxDrivers: values["max-drivers"] });
+      if (values["emit-handover"]) {
+        if (values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");
+        const recap = evidenceOption && auditWave(root, {
+          project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
+        });
+        console.log(JSON.stringify(waveHandover(result, recap)));
+        return;
+      }
       const card = renderWavePlan(result, { prompt: values["emit-prompt"] });
       if (values.json) {
         console.log(JSON.stringify(values["emit-prompt"] ? { ...result, prompt: card } : result, null, 2));
       } else {
         console.log(card);
       }
+      return;
+    }
+    if (command === "wave-recap") {
+      const supported = new Set(["project", "root", "json", "wave-record", "evidence-root", "write-recap", "write-briefs"]);
+      if (positionals.length !== 1 || optionNames.some((name) => !supported.has(name))) {
+        throw new Error("Unsupported wave-recap argument. Use --help for usage.");
+      }
+      const recap = auditWave(root, {
+        project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
+      });
+      writeWaveRecap(root, recap, { writeRecap: values["write-recap"], writeBriefs: values["write-briefs"] });
+      console.log(JSON.stringify(recap, null, 2));
       return;
     }
     if (command === "overlap-check") {

@@ -874,8 +874,8 @@ proof carries the exact reviewed revision through finish and archive replay. See
 
 Current source versions are delivery 1.18.0 and `openspec-next` 0.9.0 in
 `openspec-development` 1.18.0, and core skill 0.33.0 in
-`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.3.0,
-Supervisor is 1.2.0, and wiki sync is 1.3.0.
+`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.4.0,
+Supervisor is 1.3.0, and wiki sync is 1.4.0.
 
 The delivery PR watcher can settle required checks or use `--settle-all` to
 wait for optional active checks at the same head. Review operators with held

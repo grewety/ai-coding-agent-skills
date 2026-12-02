@@ -8,7 +8,7 @@ change: continuous-wave-train-and-self-improvement-miner-01m8tb5x98ak8bzm1y4j6aq
 
 ## 1. Goal-First outcome
 
-- [ ] 1.1 Deliver the bounded train, fresh-session rotation, priority planning, friction recap and safe provisional feedback in the approved scope, with both false-positive fixes, synchronized specs/docs/packaging, and verification of all scenarios and gates below.
+- [x] 1.1 Deliver the bounded train, fresh-session rotation, priority planning, friction recap and safe provisional feedback in the approved scope, with both false-positive fixes, synchronized specs/docs/packaging, and verification of all scenarios and gates below.
 
 ## Goal Contract
 

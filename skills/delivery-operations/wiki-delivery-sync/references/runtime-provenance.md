@@ -12,3 +12,7 @@ addition and the ownership manifest as a replacement. If the runtime cannot
 replace existing files, it leaves the manifest and script inventory intact.
 Reconcile the reviewed runtime and manifest together, including any unowned
 file at the planner path.
+
+The inventory also includes `scripts/wiki-wave-recap.mjs`. An upgrade from
+either prior inventory previews missing planner and recap modules as additions.
+Resolve any unowned file at either path before upgrading.

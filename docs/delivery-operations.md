@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.3.0, wiki sync
-  is 1.3.0, and Supervisor is 1.2.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.4.0, wiki sync
+  is 1.4.0, and Supervisor is 1.3.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -73,7 +73,9 @@ reports sequential mode, the card includes its reason and blockers. With an
 empty or all-blocked Next lane, only inspection is available.
 
 The planner checks prerequisites and compares scope using the project's
-overlap and companion rules. Ready wiki Later observations appear in their own
+overlap and companion rules. It ranks eligible loop improvements before regular
+briefs when selecting a safe wave, and reports coarse-path decoupling options.
+Ready wiki Later observations appear in their own
 track for possible promotion. After selecting a Driver target, the Supervisor
 revalidates the live state and checks each selected brief against every active
 Now Driver in the same project using the overlap and companion rules. Conflicts
@@ -81,6 +83,26 @@ or unverifiable scope require a refreshed card. The Supervisor asks for explicit
 confirmation and verifies each applicable phase grant before dispatch.
 See the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md#plan-a-driver-wave)
 for metadata and priority rules.
+
+### Continue a bounded Wave-Train
+
+An adopting project can use a separate revocable grant for automatic successor
+waves. The grant binds `max_waves`, `max_wall_hours`, expiry, a pause file and
+`auto_promote_loop_improvements`. At wave close the Supervisor runs
+`wave-recap` on retained verification and friction evidence. The audit is
+read-only by default. Separate write flags record the recap and Later briefs.
+It distinguishes unavailable retry evidence from a measured zero. Governance
+observations require human review. Verified operational candidates can be
+promoted when the flag and all delivery gates permit it.
+
+Before launching, the Supervisor checks live scope and ownership, grant and
+phase authority, pause, budgets, CI, security and adapter qualification, then
+acquires one durable exclusive wave claim. Reconcile any uncertain launch to
+settlement before claiming another wave. Use `wave-plan --emit-handover` for
+advisory JSON and bind a private verified handover to the fresh Supervisor's
+Herdr, Orca or Antigravity conversation. Revalidate live state after rotation.
+See the [Wave-Train contract](../skills/delivery-operations/release-train-supervisor/references/wave-train.md)
+and [wave evidence format](../skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md).
 
 ## Run wiki intake and closeout
 
