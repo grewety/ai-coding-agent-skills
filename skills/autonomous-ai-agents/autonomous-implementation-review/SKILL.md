@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.34.0
+version: 0.35.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -87,15 +87,15 @@ Reuse evidence. Stop discovery once authority, ownership and gates resolve.
 ## Procedure
 
 1. Reconcile the isolated checkout through `openspec-delivery`. Keep one writer.
-2. The Driver edits directly when no sub-worker is selected. For exclusive
-   runtime, run pinned `scripts/run-implementer.mjs` with the sealed assignment,
-   exact grant and bounded inference authority. For terminal execution,
+2. Before direct edits, the Driver checks integrated-parent authorization and
+   the matching local grant. With no sub-worker, the Driver writes source.
+   For exclusive runtime, run pinned `scripts/run-implementer.mjs` with the
+   sealed assignment, grant and inference bounds. For terminal execution,
    prepare the Hermes profile where applicable, bind `resolveRoleConfiguration`,
    use `preparePromptTransport` and launch through `superviseWorkerLaunch`
-   and `createAttempt` with scope, gates and budget. Require tests and a report.
+   and `createAttempt` with scope, gates and budget. Require test evidence.
 3. For exclusive runtime, verify original sealed settlement and exact-path
-   output before gates. Follow the runtime contract for recovery and eligible
-   Goal-First timeouts. For terminal execution, use `readHandoff` and
+   output before gates. Use the runtime recovery contract. For terminal execution, use `readHandoff` and
    `exposeOperatorInteraction` for the same waiting session, with Herdr fallback
    and one `--resume-from` on `inconclusive`. Apply turn-cap recovery below.
    Stop on other incomplete outcomes and keep fixes within retained authority.

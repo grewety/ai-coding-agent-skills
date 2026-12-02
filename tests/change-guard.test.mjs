@@ -1,10 +1,42 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { planningWorktree } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
+import { historicalWaivedReceipt, waivedReceiptProvenance, verifyWaivedReceiptAuthority,
+  verifyWaivedFindings } from "../skills/software-development/openspec-delivery/scripts/waived-receipt.mjs";
+
+test("the historical #132 waiver stays byte-bound to its original schema", async () => {
+  const file = new URL("../openspec/changes/archive/2026-12-01-direct-driver-autopilot-zero-cost-closure-and-headroom-01m8pnzyp4eag523gd89mnyt4n/evidence/receipt.json", import.meta.url);
+  const bytes = await readFile(file);
+  const receipt = JSON.parse(bytes);
+  assert.equal(receipt.custodyProof.operatorWaiver, "N1+O1");
+  assert.equal(historicalWaivedReceipt(receipt, sha256(bytes)), true);
+  assert.equal(historicalWaivedReceipt(receipt, sha256(Buffer.concat([bytes, Buffer.from(" ")]))), false);
+  assert.throws(() => waivedReceiptProvenance(receipt), /schema/);
+});
+
+test("waived receipts bind inline deferred items and exact sealed findings", () => {
+  const item = { source: "sealed-review", severity: "medium", path: "docs/runbook.md",
+    line: 12, disposition: "deferred", rationale: "Approved follow-up", followUp: "issue-184" };
+  const receipt = { schemaVersion: 3, recordKind: "operator-waived-closure-receipt",
+    operatorWaiver: { reference: "operator-decision", obligation: "implementation-review-findings" }, deferredItems: [item] };
+  const waiver = waivedReceiptProvenance(receipt);
+  verifyWaivedReceiptAuthority(waiver, structuredClone(waiver));
+  assert.throws(() => verifyWaivedReceiptAuthority(waiver, { ...waiver, deferredItems: [] }), /authority/);
+  for (const deferredItems of [[], [item, item], [{ ...item, followUp: "" }]]) {
+    assert.throws(() => waivedReceiptProvenance({ ...receipt, deferredItems }), /deferred-item/);
+  }
+  const proof = { reference: item.source, zeroWaiver: false };
+  const findings = [{ path: item.path, severity: item.severity, line: item.line }];
+  const result = { status: "completed", verdict: "findings", coverageLimitations: [], findings };
+  verifyWaivedFindings(waiver, proof, result);
+  assert.throws(() => verifyWaivedFindings(waiver, { ...proof, reference: "another-review" }, result), /exact reviewed findings/);
+  assert.throws(() => verifyWaivedFindings(waiver, proof, { ...result, coverageLimitations: ["missing packet"] }), /exact reviewed findings/);
+});
 
 test("planning checkout rejects ignored files only in the selected planning paths", async (t) => {
   const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "guard-planning-scope-")));

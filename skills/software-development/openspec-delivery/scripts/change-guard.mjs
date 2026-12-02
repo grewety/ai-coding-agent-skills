@@ -466,7 +466,15 @@ function receiptPath(value, change) {
   return value;
 }
 async function receipt(o, requireCheckout = true) {
-  const record = evidence(o.receipt, [1, 2]);
+  const record = evidence(o.receipt, [1, 2, 3]);
+  const { historicalWaivedReceipt, replayHistoricalWaivedReceipt, waivedReceiptKind, waivedReceiptProvenance } = await import("./waived-receipt.mjs");
+  if (historicalWaivedReceipt(record.value, record.sha256)) {
+    const archived = replayHistoricalWaivedReceipt(record, o);
+    if (requireCheckout) clean(o.repo, archived.target, false);
+    return archived;
+  }
+  const waived = record.value.schemaVersion === 3 || record.value.recordKind === waivedReceiptKind
+    ? waivedReceiptProvenance(record.value) : undefined;
   identity(record.value, o);
   const mode = record.value.mode ?? "task-guided";
   const lineage = record.value.prFixLineage;
@@ -480,7 +488,8 @@ async function receipt(o, requireCheckout = true) {
   requireThat(snapshot.tasksComplete, "Incomplete implementation tasks cannot complete a change");
   const completion = record.value.taskCompletion;
   const direct = record.value.directEditCustody;
-  requireThat(record.value.schemaVersion !== 2 || direct && record.value.bootstrapDisposition === undefined, "Receipt schema 2 requires direct-edit custody");
+  requireThat(record.value.schemaVersion === 1 || direct && record.value.bootstrapDisposition === undefined, "Receipt schema requires direct-edit custody");
+  requireThat(!waived || direct && !completion && !lineage, "Waived receipt requires exact-head custody");
   requireThat(!(direct && (o.finishCheckpoint || o.finishRemote)) &&
     Boolean(direct) === Boolean(o.directEditCustody) && (!o.directClosure || direct), "Direct-edit custody conflicts or is missing");
   requireThat((direct || !(completion && lineage)) && Boolean(lineage) === Boolean(o.prFixLineage), "Receipt PR-fix custody is missing or conflicts with task completion");
@@ -502,7 +511,7 @@ async function receipt(o, requireCheckout = true) {
         Object.keys(direct).sort().join(",") === "custodySha256,integratedGateSha256,kind,schemaVersion" &&
         direct.custodySha256 === o.directEditCustody.sha256, "Invalid direct-edit receipt disposition");
       const { replayDirectEditCustody } = await import("./protected-finish.mjs");
-      replay = await replayDirectEditCustody(replayRequest, { ...o, pullRequest, integrated, verified,
+      replay = await replayDirectEditCustody(replayRequest, { ...o, pullRequest, integrated, verified, waived,
         archiveHead: archivePattern(o.change).test(o["receipt-path"] ?? "") ? target : null, receiptSha256: record.sha256 });
       requireThat(direct.integratedGateSha256 === replay.integratedGateSha256, "Direct-edit integrated gate hash differs");
     } else {
@@ -536,7 +545,13 @@ async function receipt(o, requireCheckout = true) {
       "Receipt task completion differs from Git proof");
   }
   const reviewedHead = replay?.rebase?.reviewedHead ?? completion?.reviewedParent ?? fix?.reviewedAncestor ?? snapshot.head;
-  review(record.value.review, { ...snapshot, head: reviewedHead, planDigest: replay?.rebase?.originalPlanDigest ?? snapshot.planDigest }, { ...o, directGates: Boolean(direct) });
+  let reviewRecord = record.value.review;
+  if (waived) {
+    requireThat(replay?.waivedFindings && reviewRecord?.verdict === "findings" &&
+      stableJson(reviewRecord.findings) === stableJson(replay.waivedFindings), "Waived receipt differs from sealed findings");
+    reviewRecord = { ...reviewRecord, verdict: "pass", findings: [] };
+  }
+  review(reviewRecord, { ...snapshot, head: reviewedHead, planDigest: replay?.rebase?.originalPlanDigest ?? snapshot.planDigest }, { ...o, directGates: Boolean(direct) });
   let reviewProof;
   let closureReviewProof;
   if (replay) {
@@ -586,6 +601,7 @@ async function receipt(o, requireCheckout = true) {
   // and review checks still require an attached implementation branch.
   if (requireCheckout) clean(o.repo, target, false);
   return { ...snapshot, integrated, verified, target, receiptSha256: record.sha256, ...(reviewProof ? { reviewProof } : {}),
+    ...(waived ? { ...waived, deterministicClosureEligible: false } : {}),
     ...(closureReviewProof ? { closureReviewProof } : {}), ...(completion ? { taskCompletion: completion } : {}), ...(fix ? { prFixLineage: fix } : {}) };
 }
 export { receipt as verifyReceiptEvidence };

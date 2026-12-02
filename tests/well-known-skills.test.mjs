@@ -45,6 +45,11 @@ test("well-known build publishes every skill and all advertised files", async ()
     for (const skill of index.skills) {
       assert.ok(skill.description, `${skill.name} has no public description`);
       assert.ok(skill.files.includes("SKILL.md"), `${skill.name} omits SKILL.md`);
+      if (skill.name === "openspec-delivery") {
+        assert.ok(skill.files.includes("scripts/waived-receipt.mjs"));
+        assert.ok(skill.files.length <= 50);
+      }
+      if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 50);
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
@@ -212,6 +217,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/pr-fix-lineage.mjs",
       "scripts/protected-finish.mjs",
       "scripts/records-maintenance.mjs",
+      "scripts/waived-receipt.mjs",
       "SKILL.md",
     ].sort((left, right) => left.localeCompare(right)));
     assert.ok(integration.files.length <= 50, "delivery package exceeds the Hermes file threshold");

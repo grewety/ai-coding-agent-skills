@@ -24,17 +24,18 @@ The package SHALL act only for adopted OpenSpec scope, never infer authority fro
 - THEN naming, planning review, approval and separate finish authority remain mandatory
 
 ### Requirement: Immutable review identity
-Approval SHALL bind committed Task-Guided planning or an immutable Goal-First contract. Review SHALL bind the exact candidate. Where applicable, finish SHALL verify scoped task-completion or post-review PR-fix lineage.
+Approval SHALL bind committed Task-Guided planning or an immutable Goal-First contract. Review SHALL bind the exact candidate.
 #### Scenario: Changed task definition
-- WHEN a task or gate changes after Task-Guided plan approval
-- THEN the previous plan digest is rejected
-- AND only task-checkbox progress changes preserve that digest
+- WHEN a task or gate changes after Task-Guided approval
+- THEN the previous digest is rejected
+- AND only checkbox progress preserves it
 #### Scenario: Changed candidate
-- WHEN the candidate SHA changes after review
-- THEN the previous review fails the new SHA's candidate gate
-- AND finish retains that review and SHA only with independent proof of Native task completion admission, Verified post-review PR-fix lineage, or Reviewed candidate rebase, as applicable. Bind successor gates and finish authority to the new SHA.
+- WHEN the reviewed SHA changes
+- THEN the old review fails the new candidate gate
+- AND finish may reuse it only with verified task-child, PR-fix or reviewed rebase lineage, plus new-head gates and authority
+- AND readiness names the reviewed SHA, successor SHA and proof used
 #### Scenario: Changed Goal Contract
-- WHEN an approved goal outcome, scope, hard invariant, non-goal, acceptance gate or local authority boundary changes
+- WHEN the approved outcome, scope, invariant, non-goal, gate or local authority changes
 - THEN the previous approval cannot admit execution
 
 ### Requirement: Truthful integrated evidence
@@ -87,10 +88,15 @@ The full name SHALL identify paths, issues, PRs and evidence. Generate `<slug>-<
 - THEN stop for reconciliation regardless of name
 
 ### Requirement: Independent reviewer before merge
-A PR SHALL require independent review with dispositioned findings for the exact candidate SHA before merge or branch deletion. Finish admission using a prior reviewed SHA SHALL verify the Native task completion admission or Verified post-review PR-fix lineage requirements, as applicable.
+A PR SHALL require independent exact-candidate review and dispositioned findings before merge or branch deletion. Finish may reuse a prior review with independently verified task-child, PR-fix or reviewed rebase lineage.
 #### Scenario: Implementer reviews itself
-- WHEN the only available reviewer is the session that implemented the candidate
+- WHEN the only available reviewer is the implementing session
 - THEN merge and branch deletion stop
+#### Scenario: Reviewed candidate rebase
+- WHEN readiness evaluates a rebased head
+- THEN reuse requires verified lineage, successor gates and authority
+- AND readiness identifies both SHAs and the proof used
+- AND failed proof requires ordinary exact-head review
 
 ### Requirement: Queryable identity metadata
 Proposals, designs, tasks and current specs SHALL use versioned YAML frontmatter. Delta specs use path-derived identity without frontmatter, enforced locally independently of upstream validation. Metadata SHALL describe identity and navigation, not progress, approval or PR state, and remain in the plan digest.
@@ -473,13 +479,13 @@ The system SHALL separate Operator, Supervisor, Driver and independent Reviewer,
 - **THEN** its original policy and authority remain in force.
 
 ### Requirement: Bounded mechanical companions
-The system SHALL allow only declared mechanical version, inventory and doc companions for scoped skill packages and reject unrelated drift.
+The system SHALL admit only declared mechanical edits tied to scoped packages.
 #### Scenario: Required companion
-- **WHEN** a scoped skill change needs an allowlisted version or inventory update
-- **THEN** preflight identifies affected assertions and accepts only verified mechanical edits.
+- WHEN a scoped skill needs an allowlisted version or inventory update
+- THEN preflight identifies the exact assertion and verifies the old and new values against package metadata
 #### Scenario: Unauthorized drift
-- **WHEN** an edit is unrelated or substantive outside scope
-- **THEN** delivery stops for renewed authority.
+- WHEN an edit is unrelated or substantive outside scope
+- THEN delivery stops for renewed authority
 
 ### Requirement: Prospective review budget defaults
 Adopting policy SHALL declare a token or unlimited budget and finite packet/round guard (default 2 rounds), honoring tighter limits while earlier policy retains its ceilings.

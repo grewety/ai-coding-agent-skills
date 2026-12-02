@@ -40,7 +40,7 @@ setup request can use `project` to resolve that directory automatically. Create
 the private directory first and retain the established preview and confirmation
 steps. See [records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention).
 
-Delivery 1.20.0 (in `openspec-development` 1.20.0) also includes
+Delivery 1.21.0 (in `openspec-development` 1.21.0) also includes
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
@@ -48,7 +48,7 @@ Delivery 1.20.0 (in `openspec-development` 1.20.0) also includes
 evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.10.0
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
-`autonomous-orchestration` plugin is 1.24.0 (core skill 0.34.0). Installation, account sync and
+`autonomous-orchestration` plugin is 1.25.0 (core skill 0.35.0). Installation, account sync and
 host execution verification remain separate; package byte checks establish none
 of native client discovery, Desktop acceptance or scanner approval.
 

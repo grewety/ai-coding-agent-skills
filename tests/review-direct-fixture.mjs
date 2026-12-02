@@ -285,7 +285,7 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 if (process.argv.includes("--help")) {
-  fs.writeSync(1, ({ agy: "--settings --input-format --output-format --disable-slash-commands --effort\\n",
+  fs.writeSync(1, ({ agy: "--settings --input-format --output-format --disable-slash-commands --continue --conversation --effort\\n",
      codex: "--sandbox --json --ephemeral --ignore-user-config --ignore-rules\\n",
      grok: "--single --prompt-file --session-id --tools --allow --no-subagents --disable-web-search\\n",
      pi: "--mode --no-session --session-id --no-tools --no-mcp\\n" }[client]) ??
@@ -380,13 +380,14 @@ if (client === "agy") {
   if (config.toolPermission !== "strict" || config.permissions.allow.length !== 0) process.exit(30);
   if (authMode === "native-home") {
     if (process.env.HOME !== ${JSON.stringify(file("approved-login"))} || Object.hasOwn(process.env, "GEMINI_API_KEY") ||
-        Object.hasOwn(config, "modelProvider")) process.exit(30);
+        Object.hasOwn(config, "modelProvider") || !process.argv.includes("--continue=false") ||
+        !process.argv.includes("--conversation=")) process.exit(30);
   } else if (process.env.HOME !== path.join(path.dirname(cwd), "home") || !process.env.GEMINI_API_KEY || config.modelProvider !== "gemini") process.exit(30);
   if ((["fallback-rate", "fallback-auth", "fallback-mixed", "fallback-conflict", "fallback-local-rate", "fallback-origin-down", "fallback-model", "fallback-wrong-model"].includes(behavior) || behavior === "fallback-second" && prompt.includes("Packet: 2 of")) && model === "claude-opus-5-5-medium") {
     fs.writeSync(2, ["fallback-rate", "fallback-second"].includes(behavior) ? "upstream 429 rate limited\\n" : behavior === "fallback-local-rate" ? "Invalid rate limit configuration\\n" : behavior === "fallback-origin-down" ? "upstream 523 overloaded\\n" : behavior === "fallback-model" ? "upstream model claude-opus-5-5-medium unavailable\\n" : behavior === "fallback-wrong-model" ? "upstream model unrelated unavailable\\n" : behavior === "fallback-conflict" ? "429 model unavailable\\n" : behavior === "fallback-mixed" ? "403: model unavailable for this account\\n" : "401 authentication failed\\n");
     process.exit(23);
   }
-  const conversation_id = require("node:crypto").randomUUID();
+  const conversation_id = behavior === "invalid-conversation" ? "unproven-session" : require("node:crypto").randomUUID();
   const emit = (event) => fs.writeSync(1, JSON.stringify(event) + "\\n");
   emit({ event: "init", conversation_id, init: { cwd, model, permission_mode: "strict", tools: ["run_command"] } });
   emit({ event: "step_update", step_update: { conversation_id, step_type: "agent_response", state: "DONE", text_delta: frame } });
@@ -493,11 +494,11 @@ if client == 'agy':
     settings = json.loads(pathlib.Path(arg('--settings')).read_text())
     if settings['toolPermission'] != 'strict' or settings['permissions']['allow']: sys.exit(30)
     if c['authMode'] == 'native-home':
-        if os.environ['HOME'] != c['approvedLogin'] or 'GEMINI_API_KEY' in os.environ or 'modelProvider' in settings: sys.exit(30)
+        if os.environ['HOME'] != c['approvedLogin'] or 'GEMINI_API_KEY' in os.environ or 'modelProvider' in settings or '--continue=false' not in sys.argv or '--conversation=' not in sys.argv: sys.exit(30)
     elif os.environ['HOME'] != os.path.join(os.path.dirname(cwd), 'home') or not os.environ.get('GEMINI_API_KEY') or settings.get('modelProvider') != 'gemini': sys.exit(30)
     if (behavior in ('fallback-rate', 'fallback-auth', 'fallback-mixed', 'fallback-conflict', 'fallback-local-rate', 'fallback-origin-down', 'fallback-model', 'fallback-wrong-model') or behavior == 'fallback-second' and 'Packet: 2 of' in prompt) and model == 'claude-opus-5-5-medium':
         sys.stderr.write('upstream 429 rate limited\\n' if behavior in ('fallback-rate', 'fallback-second') else 'Invalid rate limit configuration\\n' if behavior == 'fallback-local-rate' else 'upstream 523 overloaded\\n' if behavior == 'fallback-origin-down' else 'upstream model claude-opus-5-5-medium unavailable\\n' if behavior == 'fallback-model' else 'upstream model unrelated unavailable\\n' if behavior == 'fallback-wrong-model' else '429 model unavailable\\n' if behavior == 'fallback-conflict' else '403: model unavailable for this account\\n' if behavior == 'fallback-mixed' else '401 authentication failed\\n'); sys.exit(23)
-    conversation = str(uuid.uuid4())
+    conversation = 'unproven-session' if behavior == 'invalid-conversation' else str(uuid.uuid4())
     emit(dict(event='init', conversation_id=conversation, init=dict(cwd=cwd, model=model, permission_mode='strict', tools=['run_command'])))
     emit(dict(event='step_update', step_update=dict(conversation_id=conversation, step_type='agent_response', state='DONE', text_delta=frame)))
     emit(dict(event='result', result=dict(conversation_id=conversation, status='SUCCESS', num_turns=1, response=frame)))
@@ -546,7 +547,7 @@ event(dict(type='result', subtype='success', is_error=False, permission_denials=
       const claudeHelp = "--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools --effort" +
         (behavior === "missing-dollar-cap" ? "" : " --max-budget-usd") +
         (["hidden-turns", "ignored-turns", "unrelated-parser-error", "missing-dollar-cap"].includes(behavior) ? "" : " --max-turns");
-      const help = { claude: claudeHelp, agy: "--settings --input-format --output-format --disable-slash-commands --effort",
+      const help = { claude: claudeHelp, agy: "--settings --input-format --output-format --disable-slash-commands --continue --conversation --effort",
         codex: "--sandbox --json --ephemeral --ignore-user-config --ignore-rules",
         grok: "--single --prompt-file --session-id --tools --allow --no-subagents --disable-web-search",
         pi: "--mode --no-session --session-id --no-tools --no-mcp" }[client];

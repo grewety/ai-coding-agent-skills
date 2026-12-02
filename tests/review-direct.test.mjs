@@ -652,6 +652,13 @@ test("agy receipt-only supports offline probe eligibility", { skip: process.plat
   assert.equal(result.runtime.authenticationMode, "native-home");
   assert.equal(result.costControl, "external-bound-required");
 });
+test("agy native-home rejects a missing native conversation identity", { skip: process.platform === "win32" }, async t => {
+  const f = await directFixture(t, "invalid-conversation", { client: "agy", proofLevel: "receipt-only", authMode: "native-home" });
+  const prep = await prepareFixture(f);
+  await qualifyFixture(f, prep);
+  const { verified } = await replayFixture(f, "invalid-native-output");
+  assert.equal(verified.proofComplete, false);
+});
 test("agy fallback host pin admits only the explicit Opus to Carbon tuple", () => {
   const host = { schemaVersion: 3, reviewer: { client: "agy", model: "claude-opus-5-5-medium" },
     maxBudgetUsd: 2, proofLevel: "receipt-only", authentication: { mode: "native-home", home: path.resolve("/tmp/approved-review-home") },

@@ -113,22 +113,25 @@ export function discoverMechanicalCompanions({ repo, parent, scope }) {
   return { packages, assertions };
 }
 export function verifyMechanicalCompanions({ repo, parent, plan, head, scope, paths }) {
-  const declaration = companionDeclaration(repo, parent, scope);
+  const { packages: declaration, assertions } = discoverMechanicalCompanions({ repo, parent, scope });
   const owners = new Map();
   for (const { skill, paths: files } of declaration) for (const file of files) {
     const list = owners.get(file) ?? []; list.push(skill); owners.set(file, list);
   }
-  let catalog;
-  try { catalog = JSON.parse(companionFile(repo, parent, '.claude-plugin/marketplace.json')); } catch { /* Projects may not publish a catalog. */ }
+  const catalogAt = (revision) => {
+    let source;
+    try { source = companionFile(repo, revision, '.claude-plugin/marketplace.json'); } catch { return []; }
+    const { plugins } = JSON.parse(source);
+    need(Array.isArray(plugins), 'Invalid companion catalog');
+    return plugins;
+  };
+  const oldPlugins = catalogAt(plan), newPlugins = catalogAt(head);
   for (const file of paths) {
     need(owners.has(file), `Goal Contract scope drift: ${file}`);
     const before = companionFile(repo, plan, file), after = companionFile(repo, head, file);
     const skills = owners.get(file);
-    const aliases = [...skills.map((skill) => skill.split('/').at(-1)),
-      ...(Array.isArray(catalog?.plugins) ? catalog.plugins.filter((plugin) => Array.isArray(plugin.skills) &&
-        skills.some((skill) => plugin.skills.includes('./' + skill))).map((plugin) => plugin.name) : [])];
-    need(aliases.every((name) => typeof name === 'string' && name) && aliases.some((name) => before.includes(name) || after.includes(name)),
-      `Companion is unrelated to scoped skill: ${file}`);
+    const fileHash = sha256(Buffer.from(before));
+    const exactAssertions = assertions.filter((entry) => entry.path === file && entry.sha256 === fileHash);
     if (file === '.claude-plugin/marketplace.json') {
       const old = JSON.parse(before), next = JSON.parse(after);
       need(Array.isArray(old.plugins) && Array.isArray(next.plugins) && old.plugins.length === next.plugins.length, 'Invalid companion catalog');
@@ -142,7 +145,6 @@ export function verifyMechanicalCompanions({ repo, parent, plan, head, scope, pa
         }
       }
       need(changes > 0 && stableJson(old) === stableJson(next), 'Non-mechanical companion catalog edit');
-      continue;
     }
     const diff = companionGit(repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--unified=0', plan, head, '--', `:(literal)${file}`).toString('utf8');
     const removed = [], added = [];
@@ -165,32 +167,38 @@ export function verifyMechanicalCompanions({ repo, parent, plan, head, scope, pa
         output.replace(/(\.length\s*,\s*)\d+/, '$1<COUNT>');
       return output;
     };
-    const oldLines = before.split(/\r?\n/), nextLines = after.split(/\r?\n/);
-    const versions = new Set(), counts = new Set();
+    const versions = new Map(), counts = new Map();
     for (const skill of skills) {
-      const metadata = companionFile(repo, head, `${skill}/SKILL.md`);
-      const match = /^version:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/m.exec(metadata);
-      need(match, `Missing scoped skill version: ${skill}`); versions.add(match[1]);
-      counts.add(String(companionGit(repo, 'ls-tree', '-r', '-z', '--name-only', head, '--', `:(literal)${skill}`).toString('utf8').split('\0').filter(Boolean).length));
+      const version = (revision) => {
+        const metadata = companionFile(repo, revision, skill + '/SKILL.md');
+        const match = /^version:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/m.exec(metadata);
+        need(match, 'Missing scoped skill version: ' + skill);
+        return match[1];
+      };
+      const count = (revision) => String(companionGit(repo, 'ls-tree', '-r', '-z', '--name-only', revision, '--',
+        ':(literal)' + skill).toString('utf8').split('\0').filter(Boolean).length);
+      versions.set(skill, [[version(plan), version(head)], ...oldPlugins.flatMap((plugin) => {
+        const next = newPlugins.find(({ name }) => name === plugin.name);
+        return plugin.skills?.includes('./' + skill) && next?.skills?.includes('./' + skill)
+          ? [[plugin.version, next.version]] : [];
+      })]);
+      counts.set(skill, [count(plan), count(head)]);
     }
-    if (catalog) {
-      const current = JSON.parse(companionFile(repo, head, '.claude-plugin/marketplace.json'));
-      for (const plugin of current.plugins ?? []) if (Array.isArray(plugin.skills) &&
-        skills.some((skill) => plugin.skills.includes('./' + skill))) versions.add(plugin.version);
-    }
-    const boundValues = (prior, next) => {
-      const a = [...prior.matchAll(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g)].map((m) => m[0]);
-      const b = [...next.matchAll(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g)].map((m) => m[0]);
-      if (a.length !== b.length || b.some((value, i) => value !== a[i] && !versions.has(value))) return false;
-      const count = (line) => [...line.matchAll(/\b(\d+)(?=\s+(?:files|packages|skills|bundles)\b)|\.length\s*,\s*(\d+)/gi)].map((m) => m[1] ?? m[2]);
-      const x = count(prior), y = count(next);
-      return x.length === y.length && y.every((value, i) => value === x[i] || counts.has(value));
+    const matches = (line, pattern) => [...line.matchAll(pattern)].map((match) => match[1] ?? match[2] ?? match[0]);
+    const substitutions = (beforeValues, afterValues, allowed) => beforeValues.length === afterValues.length &&
+      beforeValues.every((value, i) => value === afterValues[i] ||
+        allowed.some(([oldValue, newValue]) => oldValue === value && newValue === afterValues[i]));
+    const versionPattern = /\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g;
+    const countPattern = /\b(\d+)(?=\s+(?:files|packages|skills|bundles)\b)|\.length\s*,\s*(\d+)/gi;
+    const validLine = ({ line, number, hunk }, index) => {
+      const next = added[index];
+      if (hunk !== next.hunk || number !== next.number || line === next.line || normalize(line) !== normalize(next.line)) return false;
+      const skillsAtLine = exactAssertions.filter((entry) => entry.line === number && entry.text === line).map(({ skill }) => skill);
+      return skillsAtLine.length > 0 &&
+        substitutions(matches(line, versionPattern), matches(next.line, versionPattern), skillsAtLine.flatMap((skill) => versions.get(skill))) &&
+        substitutions(matches(line, countPattern), matches(next.line, countPattern), skillsAtLine.map((skill) => counts.get(skill)));
     };
-    const related = (lines, number) => aliases.some((name) => lines.slice(Math.max(0, number - 9), number + 7)
-      .some((line) => line.includes(name)));
-    need(removed.every(({ line, number, hunk }, index) => hunk === added[index].hunk && number === added[index].number && line !== added[index].line && normalize(line) === normalize(added[index].line) && boundValues(line, added[index].line) &&
-      related(oldLines, number) && related(nextLines, added[index].number)),
-      `Non-mechanical companion edit: ${file}`);
+    need(removed.every(validLine), 'Non-mechanical companion edit: ' + file);
   }
   return true;
 }

@@ -200,6 +200,12 @@ separate named publication/closure authority; these policies never grant it.
 
 ## Worker handoff, corrections and iteration caps
 
+For direct continuation, the Driver verifies the integrated-parent policy and
+matching local grant before writing source. Under an exclusive worker handoff,
+the selected worker alone writes the assigned source paths during its active
+assignment. After verified settlement, the Driver admits the allowed output
+and remains the sole Git and native task writer.
+
 For a selected terminal route, require orchestration's `readHandoff` and
 `references/worker-handoff.md` before using worker output as evidence. Completion
 with findings is valid execution, not acceptance. Missing/invalid handoff leaves

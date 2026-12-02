@@ -362,6 +362,23 @@ const end = { type: "result", subtype: "success", session_id: session, is_error:
 const proc = (events) => ({ code: 0, signal: null, outcome: "exit", quiescent: true,
   stdout: Buffer.from(events.map(JSON.stringify).join("\n") + "\n") });
 
+test("Claude proves an assigned empty regular file with an exact zero-line Read", () => {
+  const filePath = "/review/target/empty.txt";
+  const use = { type: "tool_use", id: "empty-read", name: "Read", input: { file_path: filePath } };
+  const file = { filePath, content: "", startLine: 1, numLines: 0, totalLines: 0 };
+  const reply = { type: "user", session_id: session, parent_tool_use_id: null,
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: use.id, content: "" }] },
+    tool_use_result: { type: "text", file } };
+  const output = assistant([{ type: "text", text: answer }]);
+  const audit = (response, bytes, assigned = ["target/empty.txt"]) => auditClaudeStream(
+    proc([init, assistant([use]), response, output, end]), { ...runtime, direct: true, proofLevel: "whole-file-read" },
+    assigned, false, new Map([["target/empty.txt", Buffer.from(bytes)]]));
+  assert.equal(audit(reply, ""), answer);
+  assert.throws(() => audit(reply, "nonempty"), /Read/);
+  assert.throws(() => audit(reply, "", []), /Read/);
+  assert.throws(() => audit({ ...reply, tool_use_result: { type: "text", file: { ...file, totalLines: 1 } } }, ""), /Read/);
+});
+
 test("probe requires matching native runtime, empty tool activity and terminal result", () => {
   assert.equal(auditClaudeStream(proc([init, assistant([{ type: "text", text: answer }]), end]), runtime, [], true), answer);
   assert.equal(auditClaudeStream(proc([init, assistant([{ type: "text", text: answer }]),

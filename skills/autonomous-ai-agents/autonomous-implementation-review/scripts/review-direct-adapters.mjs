@@ -89,6 +89,7 @@ export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authe
           KILO_PURE: "1", KILO_TELEMETRY_LEVEL: "off" } };
     case "agy":
       return { args: ["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
+        ...(authentication?.mode === "native-home" ? ["--continue=false", "--conversation="] : []),
         "--model", model, ...effort("--effort", reasoningEffort)], format: "agy-json", transport: "agy",
       config: { ".gemini/antigravity-cli/settings.json": authentication?.mode === "native-home" ?
         Object.fromEntries(Object.entries(agySettings).filter(([key]) => key !== "modelProvider")) : agySettings } };
@@ -112,7 +113,7 @@ export function reviewerHelp(settings, version, proofLevel) {
     pi: [["--offline", "--no-extensions", "--no-mcp"], ["--mode", "--no-session", "--session-id", "--no-tools", "--no-mcp"]],
     opencode: [["run"], ["--standalone", "--model", "--format", "--file"]],
     kilo: [["run"], ["--model", "--format", "--file"]],
-    agy: [[], ["--settings", "--input-format", "--output-format", "--disable-slash-commands"]],
+    agy: [[], ["--settings", "--input-format", "--output-format", "--disable-slash-commands", "--continue", "--conversation"]],
   };
   const [args, flags] = probes[client];
   if (client === "grok" && proofLevel === "receipt-only") flags.push("--prompt-file");
@@ -406,14 +407,16 @@ export function auditClaudeStream(proc, runtime, assigned, probe, files) {
       fields(metadata, ["type", "file"], "native Read metadata");
       const { file } = metadata;
       fields(file, ["filePath", "content", "startLine", "numLines"], "native Read file metadata", ["totalLines"]);
+      const bytes = pathname && files?.get(pathname.slice("/review/".length));
+      const emptyFile = bytes?.length === 0 || bytes === undefined && pathname?.endsWith(".patch");
       need(block.type === "tool_result" && pathname && [false, undefined].includes(block.is_error) &&
-        typeof block.content === "string" && (block.content.length > 0 || pathname.endsWith(".patch")) &&
+        typeof block.content === "string" &&
         metadata.type === "text" && file.filePath === pathname && typeof file.content === "string" &&
         file.startLine === 1 && nonnegativeInteger(file.numLines) &&
-        (file.numLines > 0 || (file.content === "" && pathname.endsWith(".patch"))) &&
+        (emptyFile ? file.numLines === 0 && file.content === "" && block.content === "" :
+          file.numLines > 0 && block.content.length > 0) &&
         (file.totalLines === undefined || file.numLines === file.totalLines), "Failed or partial Read result");
       if (runtime.explicit || runtime.direct) {
-        const bytes = files?.get(pathname.slice("/review/".length));
         need(Buffer.isBuffer(bytes), "Missing exact exported bytes for the native Read");
         const exported = utf8(bytes);
         const content = normalizedFile(exported);

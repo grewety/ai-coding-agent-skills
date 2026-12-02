@@ -24,7 +24,7 @@ test('core scripts, current specs and package inventories retain declared headro
   for (const file of files(path.join(root, 'openspec/specs')).filter((name) => name.endsWith('.md'))) {
     assert.ok(statSync(file).size <= 45000, file);
   }
-  for (const [skill, limit] of [[delivery, 48], [review, 50]]) {
+  for (const [skill, limit] of [[delivery, 49], [review, 50]]) {
     assert.ok(files(path.join(root, skill)).length <= limit, skill);
     for (const file of files(path.join(root, skill, 'scripts'))) assert.ok(statSync(file).size <= 55_000, file);
   }
@@ -318,6 +318,15 @@ test('declared companions discover exact assertions and admit only scoped mechan
   const proof = { repo, parent, plan: parent, head, scope: [skill], paths: [file] };
   assert.equal(verifyMechanicalCompanions(proof), true);
   assert.throws(() => verifyMechanicalCompanions({ ...proof, scope: ['skills/software-development/other'] }), /scope drift/);
+  const near = 'const skill = "example-skill";\n\n\n\n\nconst version = "1.2.3";\n';
+  writeFileSync(path.join(repo, file), near);
+  git('add', '.'); git('commit', '-qm', 'non-assertion version baseline');
+  const outsideAssertion = git('rev-parse', 'HEAD');
+  writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.4.0\n---\n');
+  writeFileSync(path.join(repo, file), near.replace('1.2.3', '1.4.0'));
+  git('add', '.'); git('commit', '-qm', 'unrelated version substitution');
+  assert.throws(() => verifyMechanicalCompanions({ ...proof, parent: outsideAssertion, plan: outsideAssertion,
+    head: git('rev-parse', 'HEAD') }), /Non-mechanical/);
   writeFileSync(path.join(repo, file), 'const skill = "example-skill";\nconst version = "2.0.0";\nassert.equal(security.mode, 1); // skills\nrunUnrelatedCode();\n');
   git('add', '.'); git('commit', '-qm', 'substantive');
   assert.throws(() => verifyMechanicalCompanions({ ...proof, head: git('rev-parse', 'HEAD') }), /Non-mechanical/);
@@ -487,6 +496,11 @@ test('record-only proof binds the complete trees, relocation and new receipt', (
   const proof = { repo, change, verified, head, archive, receiptPath, receiptSha256: sha256(bytes) };
   assert.equal(verifyRecordOnlyClosure(proof), true);
   assert.throws(() => verifyRecordOnlyClosure({ ...proof, receiptSha256: '0'.repeat(64) }), /Receipt bytes/);
+  const waived = Buffer.from('{"schemaVersion":3,"recordKind":"operator-waived-closure-receipt"}\n');
+  writeFileSync(path.join(repo, receiptPath), waived);
+  git('add', '.'); git('commit', '-qm', 'waived receipt');
+  assert.throws(() => verifyRecordOnlyClosure({ ...proof, head: git('rev-parse', 'HEAD'), receiptSha256: sha256(waived) }), /fresh factual closure review/);
+  writeFileSync(path.join(repo, receiptPath), bytes);
   writeFileSync(path.join(repo, 'product.txt'), 'hidden change\n');
   git('add', '.'); git('commit', '-qm', 'unrelated');
   assert.throws(() => verifyRecordOnlyClosure({ ...proof, head: git('rev-parse', 'HEAD') }), /Non-archive/);
