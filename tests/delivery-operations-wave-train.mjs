@@ -275,6 +275,8 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     assert.deepEqual(parseWaveTrainRequest(["wave-train", "beta", "auto-promote=false", "max-waves=2", "max-wall-hours=1.5"]),
       { ...defaults, project: "beta", max_waves: 2, max_wall_hours: 1.5, auto_promote_loop_improvements: false });
     assert.deepEqual(parseWaveTrainRequest(["wave-train", "max-waves=1", "auto-promote=true"]), { ...defaults, max_waves: 1 });
+    assert.equal(parseWaveTrainRequest(["wave-train", "max-wall-hours=1.001"]).max_wall_hours, 1.001);
+    assert.equal(parseWaveTrainRequest(["wave-train", "max-wall-hours=0.000002500"]).max_wall_hours, 0.0000025);
     assert.throws(() => parseWaveTrainRequest([]), /explicit wave-train/);
     const cli = fileURLToPath(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
     assert.deepEqual(JSON.parse(run(process.execPath, [cli, "wave-train"])), defaults);
@@ -284,7 +286,8 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const rejected = [
       ["auto-promote=flase"], ["auto-promote=TRUE"], ["auto-promote=false=true"], ["auto-promote=true\n"],
       ["max-waves=0"], ["max-waves=1.5"], ["max-waves=9007199254740992"], ["max-wall-hours=Infinity"],
-      ["max-wall-hours=0.000000001"], ["max-wall-hours=-1"], ["max-wall-hours="], ["pause-file=elsewhere"],
+      ["max-wall-hours=0.000000001"], ["max-wall-hours=1.0000000000000001"], ["max-wall-hours=0.0000001"],
+      ["max-wall-hours=-1"], ["max-wall-hours="], ["pause-file=elsewhere"],
       ["max-waves=2", "max-waves=2"], ["auto-promote=false", "auto-promote=true"],
       ["max-waves=2", "--max-waves=3"], ["alpha", "beta"], ["max-waves=2", "alpha"],
     ];

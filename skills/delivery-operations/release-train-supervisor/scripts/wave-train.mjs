@@ -12,6 +12,21 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const slotName = /^([a-z][a-z0-9-]{0,99})-wave-(.*)\.(claim|settled)\.json$/;
 const millisecondsPerHour = 3_600_000;
 
+function parseWallHours(value) {
+  if (!/^\d+(?:\.\d+)?$/.test(value)) throw new Error("Invalid max-wall-hours");
+  const [whole, fraction = ""] = value.split(".");
+  const digits = fraction.replace(/0+$/, "");
+  // A finite decimal number of hours with whole-millisecond precision has at
+  // most seven significant fractional places (for example 0.0000025 = 9 ms).
+  if (digits.length > 7) throw new Error("Invalid max-wall-hours");
+  const fractionMs = Number(digits) * millisecondsPerHour / 10 ** digits.length;
+  const durationMs = Number(whole) * millisecondsPerHour + fractionMs;
+  if (!Number.isInteger(fractionMs) || !Number.isSafeInteger(durationMs) || durationMs <= 0) {
+    throw new Error("Invalid max-wall-hours");
+  }
+  return Number(value);
+}
+
 export function parseWaveTrainRequest(args) {
   if (args[0] !== "wave-train") throw new Error("Expected the explicit wave-train subcommand");
   const request = { project: null, max_waves: 3, max_wall_hours: 6, pause_file: "wave-train.pause",
@@ -34,14 +49,9 @@ export function parseWaveTrainRequest(args) {
         request.max_waves = waves;
         break;
       }
-      case "max-wall-hours": {
-        const hours = Number(value);
-        if (!/^\d+(?:\.\d+)?$/.test(value) || hours <= 0 || !Number.isSafeInteger(hours * millisecondsPerHour)) {
-          throw new Error("Invalid max-wall-hours");
-        }
-        request.max_wall_hours = hours;
+      case "max-wall-hours":
+        request.max_wall_hours = parseWallHours(value);
         break;
-      }
       case "auto-promote":
         if (value !== "true" && value !== "false") throw new Error("Invalid auto-promote");
         request.auto_promote_loop_improvements = value === "true";
