@@ -243,12 +243,11 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     const reviewerLink = file === "README.md" ? "(docs/claude-reviewer.md)" : "(claude-reviewer.md)";
     assert.ok(guide.includes(reviewerLink), `${file} links to reviewer setup`);
     assertGuidePins(file, guide, [...companionPins, ...reviewPins]);
-    if (file === "docs/worker-runtime.md") {
-      const staleBundle = developmentVersion === "0.0.0" ? "0.0.1" : "0.0.0";
-      const mismatched = guide.replace(`\`openspec-development\` ${developmentVersion}`, `\`openspec-development\` ${staleBundle}`);
-      assert.throws(() => assertGuidePins(file, mismatched, companionPins), /pins openspec-development/);
-    }
   }
+  const staleBundleFixture = "Install delivery 1.2.3 and next 2.3.4 from the `openspec-development` 1.2.2 bundle.";
+  const fixtureVersions = ["1.2.3", "2.3.4", "1.2.3"];
+  assert.throws(() => assertGuidePins("stale bundle fixture", staleBundleFixture,
+    companionPins.map(([label, pattern], index) => [label, pattern, fixtureVersions[index]])), /pins openspec-development/);
   assert.ok(packages.every(({ name }) => name !== "openspec"), "The upstream router is installed separately");
   const reviewerGuide = await readFile(path.join(root, "docs/claude-reviewer.md"), "utf8");
   assertGuidePins("docs/claude-reviewer.md", reviewerGuide, reviewPins);

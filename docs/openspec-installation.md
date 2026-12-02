@@ -177,8 +177,9 @@ nor Hermes scanner approval. Optional discovery telemetry is disabled above.
 The probe qualified Linux CLI generation for Claude using a custom profile.
 Run this recipe in a disposable working directory with fresh, distinct scratch
 `HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` directories. These commands write OpenSpec configuration and generated
-files; project scope also initializes project scaffolding. Use separate fresh
-fixtures for the two scopes. Installation alone grants no authority to
+files. Use separate fresh fixtures for the two scopes. Switching an existing
+project to global scope can remove its generated project skill copies.
+Installation alone grants no authority to
 initialize a target repository or modify a live profile.
 
 ```sh
@@ -207,7 +208,9 @@ probe_openspec_init() (
     diff -r "$OPENSPEC_SOURCE/skills/$skill" "$shared"
   done
 )
-probe_openspec_init global && probe_openspec_init project
+set -e
+probe_openspec_init global
+probe_openspec_init project
 ```
 
 The function verifies the configured IDs exactly. An unknown ID can be saved
@@ -466,10 +469,11 @@ source inventory before packaging and compare ZIP bytes as above.
 1. In the intended Claude account, enable **Settings → Capabilities → Code
    execution and file creation** (also called **Create and edit files**).
 2. Subject to organization policy, open **Customize → Skills → + → Create skill
-   → Upload a skill**. Upload each of the seven individual ZIPs.
-3. Enable each accepted skill, start a new conversation/task and inspect the
-   actual skill list and loading. Missing controls require the account/organization
-   owner, not a bypass.
+   → Upload a skill**. Upload the seven required workflow ZIPs and, if you
+   selected the optional router, upload `openspec.zip` too.
+3. Enable each selected skill. Start a new conversation or task, then verify
+   each selected skill appears as enabled and loads. Contact the account or
+   organization owner if the controls are unavailable.
 
 **Upload compatibility is unverified.** Anthropic's custom-skill documentation
 states a 200-character description limit; all seven reviewed upstream descriptions

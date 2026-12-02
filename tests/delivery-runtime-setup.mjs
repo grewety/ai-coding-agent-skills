@@ -26,8 +26,8 @@ const env = { PATH: `${path.dirname(process.execPath)}${path.delimiter}${process
   GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
 export const boundary = { reversibleLocal: true, orderedDependencies: false, stagedAuthority: false, prescribedMethod: false };
 
-export function exec(executable, args) {
-  const result = spawnSync(executable, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+export function exec(executable, args, childEnv = env) {
+  const result = spawnSync(executable, args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(result.error, undefined);
   return result;
 }
@@ -45,10 +45,20 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
     await restore(root);
     await rm(root, { recursive: true, force: true });
   });
+  const profiles = { HOME: path.join(root, "home"), USERPROFILE: path.join(root, "profile"),
+    XDG_CONFIG_HOME: path.join(root, "config") };
+  const profilePaths = Object.values(profiles);
+  await Promise.all(profilePaths.map((directory) => mkdir(directory)));
+  const fixtureEnv = { ...env, ...profiles };
+  const fixtureExec = (executable, args) => exec(executable, args, fixtureEnv);
+  const profileProbe = fixtureExec(process.execPath, ["-p",
+    "JSON.stringify([process.env.HOME, process.env.USERPROFILE, process.env.XDG_CONFIG_HOME])"]);
+  assert.equal(profileProbe.status, 0, profileProbe.stderr);
+  assert.deepEqual(JSON.parse(profileProbe.stdout), profilePaths);
   const repo = path.join(root, "source");
   const workspace = path.join(root, defaultWorkspace ? `source--${change}` : "implementation");
   const git = (cwd, ...args) => {
-    const result = exec("git", ["--no-optional-locks", "-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);
+    const result = fixtureExec("git", ["--no-optional-locks", "-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
@@ -118,22 +128,26 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
   const run = async (command, input, cli = delivery, nodeArgs = []) => {
     if (cli === delivery && nodeArgs.length === 0 || path.basename(cli) === "evidence-cli.mjs" && nodeArgs.length === 0) {
       let value;
-      const previousPath = process.env.PATH;
-      process.env.PATH = env.PATH;
+      const overrides = { PATH: fixtureEnv.PATH, ...profiles };
+      const previous = Object.entries(overrides).map(([name]) => [name, process.env[name]]);
+      Object.assign(process.env, overrides);
       try {
         const copy = JSON.parse(JSON.stringify(input));
         value = await (cli === delivery ? deliveryCommand(command, copy) : evidenceCommand(command, copy));
       } catch (error) {
         value = { schemaVersion: 1, ok: false, error: error.message };
       } finally {
-        process.env.PATH = previousPath;
+        for (const [name, value] of previous) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
       }
       const stdout = `${JSON.stringify(value)}\n`;
       return { status: value.ok === false ? 1 : 0, stdout, value: JSON.parse(stdout) };
     }
     const file = path.join(root, `input-${++index}.json`);
     await writeFile(file, JSON.stringify(input));
-    const result = exec(process.execPath, [...nodeArgs, cli, command, "--input", file, ...(cli === delivery ? ["--json"] : [])]);
+    const result = fixtureExec(process.execPath, [...nodeArgs, cli, command, "--input", file, ...(cli === delivery ? ["--json"] : [])]);
     assert.ok(result.stdout, result.stderr);
     return { status: result.status, stdout: result.stdout, value: JSON.parse(result.stdout) };
   };

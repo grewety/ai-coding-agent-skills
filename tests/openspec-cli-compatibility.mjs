@@ -427,38 +427,43 @@ async function main() {
           "empty custom profile installed a skill");
       }
     });
-    async function probeRepair(profile, operation) {
+    async function probeRepair(profile, initScope = null) {
+      const operation = initScope ? `${initScope} init` : "update";
       await step(`${profile} ${operation} router reference repair and sibling preservation`, async () => {
-        const context = await fixture(`${operation}-${profile}`);
+        const context = await fixture(`${profile}-${operation.replaceAll(" ", "-")}`);
         await run(context, "/usr/bin/git", ["init", "--quiet"]);
         await cli(context, ["config", "set", "profile", profile]);
         if (profile === "custom") await cli(context, ["config", "set", "workflows", JSON.stringify(workflows)]);
         const expected = profile === "core" ? coreSkills : workflowSkills;
         const init = ["init", "--tools", "claude", "--profile", profile, "--no-animation"];
-        const initialize = (scope) => cli(context, [...init, "--scope", scope]);
+        // Global init from a project-scoped checkout also migrates that checkout
+        // to global skills. Use a separate cwd to probe repair without migration.
+        const globalContext = { ...context, cwd: path.join(context.base, "global-project") };
+        await fs.mkdir(globalContext.cwd);
+        const initialize = (scope) => cli(scope === "global" ? globalContext : context, [...init, "--scope", scope]);
         const locations = [[context.env.HOME, "global"], [context.cwd, "project"]];
         for (const [, scope] of locations) await initialize(scope);
         const before = {};
-        const siblings = async (target) => Object.fromEntries(Object.entries(await inventory(target))
-          .filter(([file]) => /^\.(agents|claude)\/skills\//.test(file) &&
-            !/^\.(agents|claude)\/skills\/openspec(?:\/|$)/.test(file)));
+        const skillTree = async (target) => Object.fromEntries(Object.entries(await inventory(target))
+          .filter(([file]) => /^\.(agents|claude)\/skills\//.test(file)));
         for (const [target, scope] of locations) {
           const shared = path.join(target, ".agents/skills");
           await inspectSkills(runRoot, target, null, scope, expected);
           const sibling = path.join(shared, "fixture-sibling");
           await fs.mkdir(sibling);
           await fs.writeFile(path.join(sibling, "SKILL.md"), "---\nname: fixture-sibling\n---\nPreserve these bytes.\n");
-          before[scope] = await siblings(target);
+          before[scope] = await skillTree(target);
+          if (initScope && scope !== initScope) continue;
           const references = path.join(shared, "openspec/references");
           await fs.rename(path.join(references, "answers.md"), path.join(context.base, `${scope}-answers.md`));
           await fs.appendFile(path.join(references, "where-things-stand.md"), "\nDamaged reference.\n");
         }
-        if (operation === "update") await cli(context, ["update"]);
+        if (initScope) await initialize(initScope);
+        else await cli(context, ["update"]);
         const after = {};
         for (const [target, scope] of locations) {
-          if (operation === "init") await initialize(scope);
-          after[scope] = await siblings(target);
-          assert.deepEqual(after[scope], before[scope], `${scope} sibling packages and links changed`);
+          after[scope] = await skillTree(target);
+          assert.deepEqual(after[scope], before[scope], `${scope} skill tree differs from its intact snapshot`);
           await fs.rename(path.join(target, ".agents/skills/fixture-sibling"), path.join(context.base, `${scope}-sibling`));
           await inspectSkills(runRoot, target, null, scope, expected);
         }
@@ -466,7 +471,8 @@ async function main() {
       });
     }
     for (const profile of ["core", "custom"]) {
-      for (const operation of ["init", "update"]) await probeRepair(profile, operation);
+      for (const scope of ["global", "project"]) await probeRepair(profile, scope);
+      await probeRepair(profile);
     }
     await lifecycle({
       step, fixture, cli, inventory, root, putJson,
