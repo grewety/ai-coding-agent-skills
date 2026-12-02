@@ -43,9 +43,29 @@ function readRegular(file) {
   }
 }
 
+function validEvidencePath(source) {
+  return typeof source === "string" && source.length <= 240 && evidencePath.test(source);
+}
+
 function readEvidence(root, source) {
-  if (typeof source !== "string" || source.length > 240 || !evidencePath.test(source)) throw new Error("Invalid wave evidence path");
+  if (!validEvidencePath(source)) throw new Error("Invalid wave evidence path");
   return readRegular(safeVaultPath(root, source));
+}
+
+function readVerificationRecord(root, source) {
+  if (!validEvidencePath(source)) throw new Error("Invalid wave evidence path");
+  let bytes;
+  try {
+    bytes = readEvidence(root, source);
+  } catch (error) {
+    const category = error.code === "ENOENT" ? "missing" : "unreadable";
+    throw new Error(`Wave verification record ${source}: ${category}`);
+  }
+  try {
+    return { bytes, record: JSON.parse(bytes) };
+  } catch {
+    throw new Error(`Wave verification record ${source}: malformed JSON`);
+  }
 }
 
 function auditFriction(root, record) {
@@ -90,14 +110,12 @@ function candidate(record, kind, count, evidence, isGovernance) {
 export function auditWave(root, { project, evidenceRoot, waveRecord }) {
   requireProject(root, project, "wave-recap");
   if (!path.isAbsolute(evidenceRoot ?? "")) throw new Error("An absolute --evidence-root is required");
-  const bytes = readEvidence(evidenceRoot, waveRecord);
-  const record = JSON.parse(bytes);
+  const { bytes, record } = readVerificationRecord(evidenceRoot, waveRecord);
   if (record?.schema_version !== 1 || record.project !== project ||
       typeof record.wave_id !== "string" || record.wave_id.length > 100 || !slugPattern.test(record.wave_id) ||
       !validCalendarDate(record.date) || record.date < "1970-01-01" || !["completed", "halted"].includes(record.state) ||
-      typeof record.friction_log?.source !== "string" || record.friction_log.source.length > 240 ||
-      !evidencePath.test(record.friction_log.source) || typeof record.friction_log.sha256 !== "string" ||
-      !digestPattern.test(record.friction_log.sha256)) throw new Error("Invalid closed wave verification record");
+      !validEvidencePath(record.friction_log?.source) || typeof record.friction_log.sha256 !== "string" ||
+      !digestPattern.test(record.friction_log.sha256)) throw new Error(`Wave verification record ${waveRecord}: invalid closed record`);
   const evidence = { source: waveRecord, sha256: sha256Hex(bytes) };
   const friction = auditFriction(evidenceRoot, record);
   const candidates = Object.entries(friction.counts ?? {}).filter(([, count]) => count > 0)

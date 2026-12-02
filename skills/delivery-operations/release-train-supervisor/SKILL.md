@@ -72,10 +72,15 @@ Use the [Driver handover contract](references/handover.md) for private schema an
 
 ## 7. Close a wave and verify continuation
 
-Run the end-of-wave Friction Miner and retain its recap before any successor.
 Follow the [bounded Wave-Train contract](references/wave-train.md) when the
-adopting project and operator have authorized automatic continuation. Recheck
-live authority, the pause file and safety before claiming and before dispatch.
+adopting project and operator have authorized automatic continuation. For an
+adopted Wave-Train, run the end-of-wave Friction Miner and retain its recap
+before any successor. For manual continuation, use the Decision Card, live
+checks and applicable phase grants. The standalone Markdown handoff supplies
+the evidence for a manual card when the wiki runtime is unavailable.
+
+For a Wave-Train, recheck live authority, the pause file and safety before
+claiming and before dispatch.
 Claim one wave durably, submit once through a qualified fresh Supervisor route,
 and reconcile any uncertain launch before another dispatch. Only eligible
 operational candidates can advance under the promotion flag and all delivery

@@ -43,18 +43,10 @@ function assessProject(root, project, next, eligible, excluded) {
     projectError = diagnostic(error);
   }
   for (const item of next) {
-    const brief = briefSummary(project, item);
+    let brief = briefSummary(project, item);
     const exclude = (type, detail) => excluded.push({ brief, blockers: [{ type, detail }] });
     if (item.invalid || !matchesBriefIdentity(item, project, "next")) {
       exclude("brief_identity", "Verify readable frontmatter, type: brief and matching filename, project, slug, change_id and next lane.");
-      continue;
-    }
-    if (!openStatuses.has(item.data.status)) {
-      exclude("brief_status", "Next briefs must have status brief or ready. Inspect the existing status.");
-      continue;
-    }
-    if (item.data.gate === "human-required") {
-      exclude("human_required", "Resolve the governance observation through the adopting project's human decision process.");
       continue;
     }
     if (projectError) {
@@ -63,6 +55,15 @@ function assessProject(root, project, next, eligible, excluded) {
     }
     try {
       const { briefs: [scope], conflicts } = compare([brief.changeId]);
+      brief = briefSummary(project, { file: item.file, data: scope.sourceData });
+      if (!openStatuses.has(scope.sourceData.status)) {
+        exclude("brief_status", "Next briefs must have status brief or ready. Inspect the existing status.");
+        continue;
+      }
+      if (scope.sourceData.gate === "human-required") {
+        exclude("human_required", "Resolve the governance observation through the adopting project's human decision process.");
+        continue;
+      }
       const blockers = conflicts.filter(({ type }) => !incompleteScope.has(type));
       if (blockers.length) {
         excluded.push({ brief, blockers });
@@ -233,6 +234,21 @@ export function planWave(root, { project, maxDrivers = "3" } = {}) {
 
 export function waveHandover(result, recap) {
   const { recommendation, decouplingHints } = result;
+  const grouped = new Map();
+  for (const { project, changeIds, coarsePath } of decouplingHints) {
+    const key = JSON.stringify([project, [...changeIds].sort(), coarsePath]);
+    const prior = grouped.get(key);
+    if (prior) prior.occurrences = (prior.occurrences ?? 1) + 1;
+    else grouped.set(key, { kind: "coarse_path_collision", project, changeIds, coarsePath });
+  }
+  const collisionHints = [];
+  let collisionBytes = 2; // JSON array brackets.
+  for (const hint of grouped.values()) {
+    const bytes = Buffer.byteLength(JSON.stringify(hint)) + Number(collisionHints.length > 0);
+    if (collisionHints.length >= 20 || collisionBytes + bytes > 4096) continue;
+    collisionHints.push(hint);
+    collisionBytes += bytes;
+  }
   return {
     schema_version: 1,
     project: result.project,
@@ -247,14 +263,13 @@ export function waveHandover(result, recap) {
       briefs: recommendation.briefs.map(({ project, changeId, sourceSha256 }) => ({
         source: `projects/${project}/briefs/next/${changeId}.md`, sha256: sourceSha256,
       })),
-      ...(recap && { recap: { wave_id: recap.wave_id, ...recap.evidence, friction: recap.friction.evidence } }),
+      ...(recap && { recap: { wave_id: recap.wave_id, ...recap.evidence, friction: {
+        ...recap.friction.evidence, status: recap.friction.status, reason: recap.friction.reason ?? null,
+        receipt_retries: recap.friction.receipt_retries,
+      } } }),
     },
-    provisional_hints: [
-      ...decouplingHints.map(({ project, changeIds, coarsePath }) => ({
-        kind: "coarse_path_collision", project, changeIds, coarsePath,
-      })),
-      ...(recap?.provisional_hints ?? []),
-    ],
+    provisional_hints: [...collisionHints, ...(recap?.provisional_hints ?? [])],
+    omitted_collision_hints: grouped.size - collisionHints.length,
     authority: "none",
   };
 }

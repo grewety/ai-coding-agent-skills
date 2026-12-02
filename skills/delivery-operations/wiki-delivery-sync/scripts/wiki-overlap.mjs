@@ -155,7 +155,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
       readonlyScope: extracted.readonlyScope,
       specs: extracted.specs,
       dependencies: extracted.dependencies.filter(({ target }) => target !== null),
-      ...(activeClaims && { declaresDependencies: Boolean(data.depends_on), sourceSha256: sha256Hex(bytes) }),
+      ...(activeClaims && { declaresDependencies: Boolean(data.depends_on), sourceSha256: sha256Hex(bytes), sourceData: data }),
     });
 
     if (extracted.paths.length === 0 && extracted.specs.length === 0 && !extracted.readonlyScope) {

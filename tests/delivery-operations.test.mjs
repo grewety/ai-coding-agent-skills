@@ -672,38 +672,6 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
 });
 
-test("runtime upgrade recognizes both previous wave inventories and rejects unowned modules", async (t) => {
-  const root = await scratch(t);
-  gitIn(root, "init", "-q");
-  const { initVault, upgradeVault } = await loadWiki("scaffold");
-  initVault(root);
-  const wave = "scripts/wiki-wave.mjs";
-  const recap = "scripts/wiki-wave-recap.mjs";
-  const manifestFile = "scripts/runtime-manifest.json";
-  const manifest = JSON.parse(await read(root, manifestFile));
-  const recapBytes = await read(root, recap);
-  delete manifest[recap];
-  await write(root, manifestFile, JSON.stringify(manifest));
-  await rm(path.join(root, recap));
-  assert.ok(upgradeVault(root, { dryRun: true }).changes.some(({ path, action }) => path === recap && action === "create"));
-  await write(root, recap, recapBytes, "wx");
-  assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path.*wiki-wave-recap/);
-  await rm(path.join(root, recap));
-  delete manifest[wave];
-  await write(root, manifestFile, JSON.stringify(manifest));
-  await rm(path.join(root, wave));
-  const { changes } = upgradeVault(root, { dryRun: true });
-  assert.ok(changes.some(({ path, action }) => path === wave && action === "create"));
-  assert.ok(changes.some(({ path, action }) => path === recap && action === "create"));
-  const originalManifest = await read(root, manifestFile);
-  assert.throws(() => upgradeVault(root, { confirm: true }), /Atomic conditional replacement unavailable/);
-  assert.equal(await read(root, manifestFile), originalManifest);
-  assert.equal(await exists(path.join(root, wave)), false);
-  await write(root, wave, "// Local addition\n", "wx");
-  assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path/);
-  assert.equal(await read(root, wave), "// Local addition\n");
-});
-
 test("initializer rechecks collisions and uses exclusive creation", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");

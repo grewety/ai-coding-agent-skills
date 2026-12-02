@@ -59,4 +59,9 @@ approved for the vault and keep absolute paths and raw logs private.
 
 Pass the same evidence options to `wave-plan --project example --emit-handover`
 to include a compact audited hint summary with the selected brief identities.
+The handover preserves the friction status, reason and receipt retry count
+alongside the expected source and digest. It groups collisions by project,
+brief pair and coarse path, with at most 20 collision entries and 4 KiB of
+serialized collision entries per handover. `omitted_collision_hints` counts
+distinct groups left out. The full planner output includes all collisions.
 The handover, operational hints and decoupling suggestions are advisory data.

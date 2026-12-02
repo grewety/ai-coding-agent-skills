@@ -71,7 +71,9 @@ safety checks still need their own evidence.
 4. Record the outcome with `settleWave({ directory, grant, wave, settlement })`.
    Supply the exact `claim_id`, an `evidence_sha256` pin, and outcome
    `launched` with `native_session_verified: true` and
-   `fresh_session_verified: true`, or outcome `never_launched` with
+   `fresh_session_verified: true`, distinct `prior_session` and
+   `successor_session` identities, and the acknowledged claim-bound
+   `handover_sha256`, or outcome `never_launched` with
    `no_pending_launch_verified: true`. Independently verify the referenced
    evidence before settlement. On a lost acknowledgement or crash, inspect the
    original adapter operation, native session, exact handover delivery and live
