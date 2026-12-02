@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.5.0
+version: 1.6.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -9,6 +9,11 @@ version: 1.5.0
 Use plain Markdown links and one authorized writer for affected vault records. The adopting project's instructions and OpenSpec records govern scope, tasks, evidence and authority. A wiki lane, a pointer, or installation grants no authority to edit either root, run delivery or write to GitHub.
 
 ## 1. Scaffold and read back the vault
+
+Follow the [bootstrap and migration runbook](references/bootstrap-and-migration.md)
+to preview initialization, register multiple projects, or upgrade an existing
+vault. Obtain separate confirmation for each affected root. Use the complete
+installed package to identify the candidate baseline.
 
 Confirm the operator-selected vault root, stable repository identity (such as provider owner/repository), project key and write scope. Inspect existing files and links first. Refuse conflicting mappings, case aliases, symlinks at owned paths, unexpected file types, and edits outside the designated roots. Create missing files with exclusive creation. Preserve existing instructions, ignore rules and unrelated notes; preview conflicts before changing a file. Use these templates as synthetic examples.
 
@@ -46,13 +51,15 @@ The package ships a portable vault CLI and starter templates. From a selected
 Git vault, set `WIKI_SKILL` to the installed package path and `VAULT_ROOT` to
 the selected vault, then preview
 `node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --dry-run`;
-inspect the output and run without `--dry-run` only with authority to write that
-vault. `project-add` also requires the project key, repository identity and
+inspect the output and use `--confirm --preview-id <id>` with the returned ID
+only with authority to write that vault. `project-add` also requires the project key, repository identity and
 canonical repository root; it inspects that repository without changing it. The default provider host is `github.com`; pass `--repository-host <host>` for another provider. For an existing hostless binding, explicitly re-register with the chosen host after verifying the remote; preview and confirm the private-note update.
-Use `--confirm` only after previewing changes to existing vault files. `init`
-leaves Git hook configuration pending when the local key is absent. `upgrade`
-checks runtime ownership and previews differences. Existing files require a
-manual merge. When a confirmed `project-add` needs a private binding change, it
+Use `--confirm` only after previewing the write. `init` records baseline
+provenance and leaves Git hook configuration pending when the local key is
+absent. `upgrade --dry-run` checks runtime ownership and reports baseline
+drift offline. Reconcile replacements manually and obtain a fresh preview
+before recording the verified upgrade. Legacy establishment has its own
+preview and confirmation. When a confirmed `project-add` needs a private binding change, it
 writes a proposal in a private temporary directory outside the Git worktree
 and stops. Merge the proposal into the latest private note, remove the temporary
 directory, and rerun `project-add`. Host
@@ -73,7 +80,7 @@ operator decisions. [Runtime provenance](references/runtime-provenance.md).
 | --- | --- |
 | `init` | Preview or initialize the selected Git vault and its managed runtime. |
 | `project-add` | Preview or register a project, keeping local bindings ignored and untracked. |
-| `upgrade` | Check ownership and preview changes to the managed runtime. |
+| `upgrade` | Preview runtime and baseline drift, then record a verified upgrade or separately establish a legacy baseline. |
 | `brief-new` | Mint once, create one brief in the selected lane, and read back its identity. |
 | `brief-move` | Move the same basename and update lane metadata under the same writer. |
 | `brief-ship` | Stamp verified shipping evidence and move the brief into the matching month. |
@@ -84,7 +91,7 @@ operator decisions. [Runtime provenance](references/runtime-provenance.md).
 | `overlap-check` | Compare selected active briefs using scope, prerequisite and project companion rules. |
 | `wave-plan` | Recommend a read-only Driver wave from open next briefs and report wiki later observations separately. |
 | `wave-recap` | Audit retained wave records and friction logs; explicit write flags persist the recap or Later briefs. |
-| `doctor` | Check local runtime, private pointers, host adapters and vault hygiene; `--online` separately checks GitHub authentication. |
+| `doctor` | Check baseline drift, local runtime, private pointers, adapters and vault hygiene. `--online` separately checks GitHub authentication. |
 
 ### Plan a Driver wave
 

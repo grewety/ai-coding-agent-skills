@@ -885,8 +885,11 @@ proof carries the exact reviewed revision through finish and archive replay. See
 
 Current source versions are delivery 1.19.0 and `openspec-next` 0.10.0 in
 `openspec-development` 1.19.0, and core skill 0.33.0 in
-`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.5.0,
-Supervisor is 1.4.0, and wiki sync is 1.5.0.
+`autonomous-orchestration` 1.23.0. The `delivery-operations` bundle is 1.6.0,
+Supervisor is 1.4.0, and wiki sync is 1.6.0.
+The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
+use the installed package for offline baseline previews and require separate
+authorization for vault and target-repository writes.
 
 The delivery PR watcher can settle required checks or use `--settle-all` to
 wait for optional active checks at the same head. Review operators with held

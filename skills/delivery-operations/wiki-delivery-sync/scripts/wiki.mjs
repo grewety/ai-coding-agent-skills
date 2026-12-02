@@ -35,7 +35,7 @@ import { overlapCheck, renderOverlapCheck } from "./wiki-overlap.mjs";
 import { planWave, renderWavePlan, waveHandover } from "./wiki-wave.mjs";
 import { auditWave, writeWaveRecap } from "./wiki-wave-recap.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
-import { addProject, initVault, privateSafe, readBindings, upgradeVault, verifyBoundRepository } from "./scaffold.mjs";
+import { addProject, initVault, inspectVaultBaseline, privateSafe, readBindings, upgradeVault, verifyBoundRepository } from "./scaffold.mjs";
 
 const help = `Usage:
   node scripts/wiki.mjs <command> [options]
@@ -43,7 +43,7 @@ const help = `Usage:
 Commands:
   init        Preview or initialize a selected Git vault
   project-add Preview or register a project without modifying its repository
-  upgrade     Preview or refresh an unmodified managed runtime
+  upgrade     Preview runtime and baseline changes, or record verified provenance
   brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
   brief-move  Move an active brief between lanes (supports --dry-run, --expected-sha)
   brief-ship  Stamp and archive a brief into briefs/shipped/YYYY-MM/ (supports --dry-run, --expected-sha)
@@ -60,9 +60,19 @@ Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
 `;
 
 const subcommandHelp = {
-  init: `Usage: node scripts/wiki.mjs init --root <git-vault> [--dry-run] [--confirm]\nPreview initialization before writing. Existing conflicting files require reconciliation.`,
+  init: `Usage:
+  node scripts/wiki.mjs init --root <git-vault> --dry-run
+  node scripts/wiki.mjs init --root <git-vault> --confirm --preview-id <id>
+
+Preview initialization before writing. Existing conflicting files require reconciliation.`,
   "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
-  upgrade: `Usage: node scripts/wiki.mjs upgrade --root <git-vault> [--dry-run] [--confirm]\nPreview replacement of owned, unmodified runtime files.`,
+  upgrade: `Usage:
+  node scripts/wiki.mjs upgrade --root <git-vault> --dry-run [--establish-baseline]
+  node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --confirm
+  node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --establish-baseline --confirm-establishment [--acknowledge-customizations]
+
+Preview offline. Reconcile replacements manually, then preview again.
+Establishing a legacy baseline requires its own preview and confirmation.`,
   "brief-new": `Usage:
   node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <lane> [--root <dir>]
 
@@ -167,10 +177,11 @@ Planning performs no writes or launches.`,
 Emit a JSON audit. The write flags separately persist the recap and later briefs.`,
 
   doctor: `Usage:
-  node scripts/wiki.mjs doctor [--root <dir>]
+  node scripts/wiki.mjs doctor [--root <dir>] [--json] [--online]
 
 Description:
-  Run a read-only preflight checking Node version, core.hooksPath, _meta/local.md git paths, gh auth status, adapter files, and wiki-check.
+  Run a read-only preflight checking runtime ownership, baseline drift, Node version, core.hooksPath, private bindings, adapter files, and wiki-check.
+  --json includes the full baseline manifests. --online separately checks gh auth status.
 
 Example:
   node scripts/wiki.mjs doctor`,
@@ -202,6 +213,10 @@ function main() {
         prs: { type: "string" },
         date: { type: "string" },
         "dry-run": { type: "boolean", default: false },
+        "preview-id": { type: "string" },
+        "establish-baseline": { type: "boolean" },
+        "confirm-establishment": { type: "boolean" },
+        "acknowledge-customizations": { type: "boolean" },
         "expected-sha": { type: "string" },
         "max-chars": { type: "string" },
         "max-drivers": { type: "string" },
@@ -273,16 +288,36 @@ function main() {
 
   const root = path.resolve(values.root ?? vaultRoot());
   try {
+    const baselineOptions = ["establish-baseline", "confirm-establishment", "acknowledge-customizations"];
+    if (command !== "upgrade" && baselineOptions.some((name) => optionNames.includes(name))) {
+      throw new Error("Baseline confirmation options require upgrade");
+    }
+    if (!["init", "upgrade"].includes(command) && optionNames.includes("preview-id")) {
+      throw new Error("--preview-id requires init or upgrade");
+    }
     if (["init", "project-add", "upgrade"].includes(command)) {
       if (!values.root) throw new Error("An explicit --root is required");
       const options = { dryRun: values["dry-run"], confirm: values.confirm };
-      const result = command === "init" ? initVault(root, options) : command === "upgrade" ? upgradeVault(root, options) :
+      const previewId = values["preview-id"];
+      const establish = values["establish-baseline"];
+      if (command === "upgrade" && ((establish && values.confirm) ||
+          (!establish && (values["confirm-establishment"] || values["acknowledge-customizations"])))) {
+        throw new Error("Use separate confirmation for baseline establishment");
+      }
+      if (command === "init" && !options.dryRun && (!options.confirm || !previewId)) {
+        throw new Error("Preview init, then confirm the vault write with its --preview-id");
+      }
+      const result = command === "init" ? initVault(root, { ...options, previewId }) : command === "upgrade" ? upgradeVault(root, {
+        ...options, establish, reportConflicts: true, previewId, confirmEstablishment: values["confirm-establishment"],
+        acknowledgeCustomizations: values["acknowledge-customizations"],
+      }) :
         addProject(root, { ...options, project: values.project, repository: values.repository, repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"] });
       if (command === "project-add" && !values["dry-run"]) {
         result.doctor = doctor(root);
         result.reconcile = reconcile(root);
       }
       console.log(JSON.stringify(result, null, 2));
+      if (result.conflicts?.length) process.exitCode = 1;
       return;
     }
     if (command === "brief-new") {
@@ -378,8 +413,15 @@ function main() {
     }
     if (command === "doctor") {
       const result = doctor(root, { online: values.online });
-      for (const check of result.checks) {
-        console.log(`[${check.status.toUpperCase()}] ${check.name}: ${check.message}`);
+      if (values.json) console.log(JSON.stringify(result, null, 2));
+      else {
+        for (const check of result.checks) {
+          console.log(`[${check.status.toUpperCase()}] ${check.name}: ${check.message}`);
+        }
+        for (const entry of result.baseline.differences) {
+          if (entry.packageChange === "unchanged" && entry.vaultState === "baseline") continue;
+          console.log(`  ${entry.path} (${entry.ownership}): package ${entry.packageChange}, vault ${entry.vaultState}, installed comparison ${entry.installedComparison}`);
+        }
       }
       if (!result.ok) process.exitCode = 1;
       return;
@@ -666,6 +708,13 @@ export function readShippedBriefs(root, project) {
 export function doctor(root, options = {}) {
   const platform = options.platform ?? process.platform;
   const checks = [];
+  const baseline = inspectVaultBaseline(root);
+  const describe = (record) => record ? `${record.skill_version} ${record.baseline_revision}` : "unknown";
+  checks.push({
+    name: "baseline",
+    status: baseline.conflicts.length ? "fail" : baseline.status === "recorded" ? "ok" : "warn",
+    message: `Recorded ${describe(baseline.recorded)}; installed ${describe(baseline.installed)}. ${[...baseline.conflicts, baseline.guidance].join(" ")}`,
+  });
 
   // 1. Node version
   const nodeVersion = process.versions.node;
@@ -685,7 +734,7 @@ export function doctor(root, options = {}) {
     checks.push({
       name: "hooks",
       status: "warn",
-      message: `core.hooksPath is ${hooksPath || "unset"} (run: git config core.hooksPath .githooks)`,
+      message: `core.hooksPath is ${hooksPath || "unset"}. Inspect and confirm a local config change in the selected vault.`,
     });
   }
   if (platform === "win32") {
@@ -810,7 +859,7 @@ export function doctor(root, options = {}) {
 
   return {
     ok: checks.every((check) => check.status !== "fail"),
-    checks,
+    checks, baseline,
   };
 }
 

@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -8,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { execFixtureSync } from "./test-shards.mjs";
+import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
@@ -202,6 +205,19 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     assert.match(guide, check);
   }
   assert.doesNotMatch(guide, /\b(?:STATE|SHIPPED|corrections)\.md\b/);
+  for (const title of ["Bootstrap a New Delivery Wiki", "Upgrade an Existing Delivery Wiki"]) {
+    const prompt = guide.split(`## ${title}\n\n`)[1]?.split("\n\n")[0];
+    assert.match(prompt, /Displaying this prompt grants no write authority/);
+    assert.match(prompt, /preview/i);
+    assert.match(prompt, /vault authorization|obtain vault\n> authorization/);
+    assert.match(prompt, /separate authorization|obtain authorization for each affected repository/);
+  }
+  const runbook = await readFile(new URL("skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md", root), "utf8");
+  assert.match(wikiSkill, /\]\(references\/bootstrap-and-migration\.md\)/);
+  for (const command of ["init --root", "project-add --root", "--confirm-establishment", "--acknowledge-customizations", "doctor --root", "wiki-check.mjs"]) {
+    assert.ok(runbook.includes(command), command);
+  }
+  assert.match(runbook, /git -C "\$VAULT_ROOT" config --local core\.hooksPath \.githooks\n +git -C "\$VAULT_ROOT" config --local --get core\.hooksPath/);
   const claude = await readFile(new URL("docs/claude-installation.md", root), "utf8");
   for (const zip of ["delivery-operations.plugin.zip", "release-train-supervisor.zip", "wiki-delivery-sync.zip"]) {
     assert.ok(claude.includes(zip), zip);
@@ -504,6 +520,314 @@ const run = (program, args, options = {}) =>
 const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
 const privateNote = "_meta/local.md";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+
+function initializeVault(initVault, root) {
+  const { previewId } = initVault(root, { dryRun: true });
+  return initVault(root, { confirm: true, previewId });
+}
+
+test("baseline canonicalization uses exact UTF-8 bytes and code point order", async () => {
+  const { canonicalBaseline } = await loadWiki("scaffold");
+  const a = { path: "a.txt", sha256: digest(Buffer.from("alpha\n")) };
+  const z = { path: "z.txt", sha256: digest(Buffer.from("zeta\n")) };
+  const expected = {
+    manifest: [a, z],
+    baseline_revision: "8cb41043e24a3c74a0ed7e06e2fdb6af954132fcf5a7770bf7205227f8faa3d5",
+  };
+  assert.deepEqual(canonicalBaseline([z, a]), expected);
+  assert.deepEqual(canonicalBaseline([a, z]), expected);
+  assert.deepEqual(canonicalBaseline([{ ...z, path: "\u{10000}" }, { ...z, path: "\uE000" }])
+    .manifest.map((entry) => entry.path), ["\uE000", "\u{10000}"]);
+  for (const unsafe of ["/tmp/a", "C:/a", "../a", "foo\\bar", "a\0b", "a\nb", "\uD800"]) {
+    assert.throws(() => canonicalBaseline([{ ...a, path: unsafe }]), /Invalid/);
+  }
+  assert.throws(() => canonicalBaseline([a, a]), /duplicate/);
+});
+
+test("CLI initializes portable provenance and doctor reports offline drift", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const cli = (...args) => spawnSync(process.execPath, [wikiCli, ...args, "--root", root], { encoding: "utf8" });
+  const recordPath = "_meta/baseline/1.json";
+  const preview = cli("init", "--dry-run");
+  assert.equal(preview.status, 0, preview.stderr);
+  const previewed = JSON.parse(preview.stdout);
+  assert.match(previewed.previewId, /^[a-f0-9]{64}$/);
+  assert.ok(previewed.changes.some((entry) => entry.path === recordPath));
+  assert.ok(!await exists(path.join(root, recordPath)));
+  assert.equal(cli("init").status, 1);
+  const unconfirmed = cli("init", "--preview-id", previewed.previewId);
+  assert.equal(unconfirmed.status, 1);
+  assert.match(unconfirmed.stderr, /confirm/);
+  assert.ok(!await exists(path.join(root, "README.md")));
+  assert.ok(!await exists(path.join(root, recordPath)));
+  assert.equal(cli("init", "--confirm").status, 1);
+  gitIn(root, "config", "--local", "core.hooksPath", ".githooks");
+  const stale = cli("init", "--confirm", "--preview-id", previewed.previewId);
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /changed after init preview/);
+  assert.ok(!await exists(path.join(root, "README.md")));
+  const { previewId } = JSON.parse(cli("init", "--dry-run").stdout);
+  assert.notEqual(previewId, previewed.previewId);
+  const init = cli("init", "--confirm", "--preview-id", previewId);
+  assert.equal(init.status, 0, init.stderr);
+  const raw = await read(root, recordPath);
+  const record = JSON.parse(raw);
+  assert.equal(record.event, "init");
+  const skill = await readFile(new URL("wiki-delivery-sync/SKILL.md", skills), "utf8");
+  assert.equal(record.skill_version, skill.match(/^version: (.+)$/m)[1]);
+  assert.equal(new Date(record.recorded_at).toISOString(), record.recorded_at);
+  const starterInventory = [
+    ".gitignore", "README.md", "index.md", "hot.md", "log.md", "GLOSSARY.md", "AGENTS.md", "_meta/voice.md",
+    "decisions/index.md", "runbooks/index.md", "runbooks/adapters/README.md", "projects/wiki/PROJECT.md",
+    "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
+    ...["now", "next", "later", "parked", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
+    ...["lib", "wiki", "wiki-check", "wiki-overlap", "wiki-wave", "wiki-wave-recap", "scaffold"].map((script) => `scripts/${script}.mjs`),
+  ].sort();
+  assert.equal(record.schemaVersion, 1);
+  assert.deepEqual(record.manifest.map((entry) => entry.path), starterInventory);
+  for (const entry of record.manifest) {
+    assert.equal(entry.sha256, digest(await readFile(path.join(root, entry.path))), entry.path);
+  }
+  for (const secret of [root, "private-value", "_meta/local.md", "runtime-manifest.json"]) {
+    assert.ok(!raw.includes(secret));
+  }
+  await write(root, "_meta/voice.md", "# Local voice\n\nprivate-value\n");
+  const report = cli("doctor", "--json");
+  assert.equal(report.status, 0, report.stderr);
+  const { baseline } = JSON.parse(report.stdout);
+  assert.deepEqual(baseline.recorded, record);
+  assert.equal(baseline.installed.baseline_revision, record.baseline_revision);
+  const voice = baseline.differences.find((entry) => entry.path === "_meta/voice.md");
+  assert.equal(voice.ownership, "unmanaged");
+  assert.equal(voice.vaultState, "differs from baseline");
+  assert.equal(await read(root, recordPath), raw);
+  assert.ok(!report.stdout.includes("private-value"));
+});
+
+test("init checks baseline trackability before preview and under the write lock", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault } = await loadWiki("scaffold");
+  const exclude = path.join(root, ".git/info/exclude");
+  const ignoreBaseline = () => appendFileSync(exclude, "\n/_meta/baseline/\n");
+  const excludeBefore = await readFile(exclude);
+  const preview = initVault(root, { dryRun: true });
+  assert.throws(() => initVault(root, { previewId: preview.previewId }), /confirm/);
+  ignoreBaseline();
+  assert.throws(() => initVault(root, { dryRun: true }), /trackable/);
+  await writeFile(exclude, excludeBefore);
+  assert.throws(() => initVault(root, { confirm: true, previewId: preview.previewId }, {
+    beforeCreate: ignoreBaseline,
+  }), /trackable/);
+  for (const name of [".gitignore", "README.md", "_meta/baseline"]) {
+    assert.ok(!await exists(path.join(root, name)), name);
+  }
+  assert.equal(await read(root, ".git/wiki-scaffold-generation-1"), "released\n");
+  await writeFile(exclude, excludeBefore);
+  initializeVault(initVault, root);
+});
+
+test("legacy establishment requires an acknowledged and separately confirmed snapshot", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault, upgradeVault, inspectVaultBaseline } = await loadWiki("scaffold");
+  initializeVault(initVault, root);
+  const baselineDir = path.join(root, "_meta/baseline");
+  const recordPath = "_meta/baseline/1.json";
+  await rm(baselineDir, { recursive: true });
+  const ownershipPath = "scripts/runtime-manifest.json";
+  const ownership = await read(root, ownershipPath);
+  const custom = "# A customized README\n";
+  await write(root, "README.md", custom);
+  await rm(path.join(root, "_meta/voice.md"));
+  const ordinary = upgradeVault(root, { dryRun: true });
+  assert.equal(ordinary.baseline.status, "legacy");
+  assert.match(ordinary.baseline.guidance, /Historical baseline is unknown/);
+  assert.ok(!await exists(baselineDir));
+  upgradeVault(root, { confirm: true, previewId: ordinary.previewId });
+  assert.ok(!await exists(baselineDir));
+  assert.throws(() => initVault(root, { confirm: true }), /separate baseline-establishment/);
+
+  const establish = true;
+  const preview = upgradeVault(root, { dryRun: true, establish });
+  assert.notEqual(preview.previewId, ordinary.previewId);
+  const differences = (readme) => [
+    { path: "README.md", status: "differs", sha256: digest(readme) },
+    { path: "_meta/voice.md", status: "missing" },
+  ];
+  assert.deepEqual(preview.customizations, differences(custom));
+  assert.ok(!await exists(baselineDir));
+  const options = { establish, previewId: preview.previewId };
+  assert.throws(() => upgradeVault(root, { ...options, confirm: true }), /Confirm/);
+  assert.throws(() => upgradeVault(root, { ...options, confirmEstablishment: true }), /Acknowledge/);
+  assert.ok(!await exists(path.join(root, recordPath)));
+
+  const accepted = { ...options, confirmEstablishment: true, acknowledgeCustomizations: true };
+  const readme = path.join(root, "README.md");
+  assert.throws(() => upgradeVault(root, accepted, {
+    beforeCreate: () => appendFileSync(readme, "Edited after locking\n"),
+  }), /changed after preview/);
+  assert.ok(!await exists(baselineDir));
+  await write(root, "README.md", custom);
+  const runtime = await read(root, "scripts/lib.mjs");
+  await write(root, "scripts/lib.mjs", "// Local runtime drift\n");
+  const blocked = upgradeVault(root, { dryRun: true, establish });
+  assert.equal(blocked.previewId, null);
+  assert.match(blocked.conflicts.join(" "), /Locally modified runtime/);
+  assert.throws(() => upgradeVault(root, accepted), /Locally modified runtime/);
+  assert.ok(!await exists(path.join(root, recordPath)));
+  assert.equal(await read(root, ownershipPath), ownership);
+
+  await write(root, "scripts/lib.mjs", runtime);
+  const reconciledReadme = custom + "\nRetain this note too.\n";
+  await write(root, "README.md", reconciledReadme);
+  assert.throws(() => upgradeVault(root, accepted), /changed after preview/);
+  const fresh = upgradeVault(root, { dryRun: true, establish });
+  assert.notEqual(fresh.previewId, preview.previewId);
+  assert.deepEqual(fresh.customizations, differences(reconciledReadme));
+  assert.ok(!await exists(baselineDir));
+  const result = upgradeVault(root, { ...accepted, previewId: fresh.previewId });
+  assert.equal(result.recorded.event, "established");
+  assert.deepEqual(result.recorded.customizations, fresh.customizations);
+  assert.deepEqual(JSON.parse(await read(root, recordPath)), result.recorded);
+  assert.equal(await read(root, "README.md"), reconciledReadme);
+  assert.equal(await read(root, ownershipPath), ownership);
+  const states = () => Object.fromEntries(inspectVaultBaseline(root).differences.map((entry) => [entry.path, entry.vaultState]));
+  assert.equal(states()["README.md"], "preserved difference");
+  await write(root, "_meta/voice.md", "# Created after establishment\n");
+  await write(root, "README.md", custom);
+  const current = states();
+  assert.equal(current["README.md"], "differs from baseline");
+  assert.equal(current["_meta/voice.md"], "differs from baseline");
+});
+
+test("provenance rejects baseline bytes that conflict with Git or unmerged stages", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault, upgradeVault } = await loadWiki("scaffold");
+  initializeVault(initVault, root);
+  const recordPath = "_meta/baseline/1.json";
+  const original = await read(root, recordPath);
+  gitIn(root, "add", "--", recordPath);
+  gitIn(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Save baseline");
+  const changed = { ...JSON.parse(original), recorded_at: "2026-01-01T00:00:00.000Z" };
+  await write(root, recordPath, JSON.stringify(changed, null, 2) + "\n");
+  const expectConflict = (message) => {
+    const preview = upgradeVault(root, { dryRun: true });
+    assert.equal(preview.baseline.status, "invalid");
+    assert.equal(preview.previewId, null);
+    assert.match(preview.conflicts.join(" "), message);
+  };
+  expectConflict(/differs from Git/);
+  gitIn(root, "add", "--", recordPath);
+  expectConflict(/differs from Git/); // The index now matches the worktree, while HEAD differs.
+  await write(root, recordPath, original);
+  const oid = gitIn(root, "rev-parse", `HEAD:${recordPath}`);
+  const stages = spawnSync("git", ["-C", root, "update-index", "--index-info"], {
+    encoding: "utf8", input: `0 ${"0".repeat(oid.length)}\t${recordPath}\n100644 ${oid} 2\t${recordPath}\n`,
+  });
+  assert.equal(stages.status, 0, stages.stderr);
+  expectConflict(/unmerged Git baseline generation/);
+  gitIn(root, "add", "--", recordPath);
+  assert.equal(upgradeVault(root, { dryRun: true }).baseline.status, "recorded");
+});
+
+test("missing index or committed baseline records cannot be established again", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault, upgradeVault } = await loadWiki("scaffold");
+  initializeVault(initVault, root);
+  const recordPath = "_meta/baseline/1.json";
+  const baselineDir = path.dirname(path.join(root, recordPath));
+  const record = await read(root, recordPath);
+  gitIn(root, "add", "--", recordPath);
+  const establish = { dryRun: true, establish: true };
+  await rm(baselineDir, { recursive: true });
+  const staged = upgradeVault(root, establish);
+  assert.equal(staged.baseline.status, "invalid");
+  assert.equal(staged.previewId, null);
+  assert.match(staged.conflicts.join(" "), /Missing tracked baseline generation/);
+
+  await mkdir(baselineDir);
+  await write(root, recordPath, record);
+  gitIn(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Save baseline");
+  gitIn(root, "rm", "--", recordPath);
+  assert.ok(!await exists(baselineDir));
+  const committed = upgradeVault(root, establish);
+  assert.equal(committed.baseline.status, "invalid");
+  assert.equal(committed.previewId, null);
+  assert.match(committed.conflicts.join(" "), /Missing tracked baseline generation/);
+  assert.throws(() => upgradeVault(root, { ...establish, dryRun: false, confirmEstablishment: true }),
+    /Missing tracked baseline generation/);
+  assert.throws(() => initVault(root), /Missing tracked baseline generation/);
+  assert.ok(!await exists(baselineDir));
+});
+
+test("upgrade records a new generation only after runtime reconciliation and fresh confirmation", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { initVault, upgradeVault, canonicalBaseline } = await loadWiki("scaffold");
+  initializeVault(initVault, root);
+  const firstPath = "_meta/baseline/1.json";
+  const secondPath = "_meta/baseline/2.json";
+  const original = JSON.parse(await read(root, firstPath));
+  const oldRuntime = "// Previous runtime\n";
+  const runtimePath = "scripts/lib.mjs";
+  const ownershipPath = "scripts/runtime-manifest.json";
+  const addedStarter = "_meta/voice.md";
+  const removedStarter = "docs/retired.md";
+  const retired = "# Retired starter, still useful locally\n";
+  const installedRuntime = await read(root, runtimePath);
+  const installedOwnership = await read(root, ownershipPath);
+  const previous = {
+    ...original, skill_version: "1.5.0",
+    ...canonicalBaseline([...original.manifest.filter((entry) => entry.path !== addedStarter)
+      .map((entry) => entry.path === runtimePath ? { ...entry, sha256: digest(oldRuntime) } : entry),
+    { path: removedStarter, sha256: digest(retired) }]),
+  };
+  const first = JSON.stringify(previous, null, 2) + "\n";
+  await write(root, firstPath, first);
+  await write(root, removedStarter, retired);
+  await write(root, runtimePath, oldRuntime);
+  await write(root, ownershipPath, JSON.stringify({ ...JSON.parse(installedOwnership), [runtimePath]: digest(oldRuntime) }));
+  const oldPreview = upgradeVault(root, { dryRun: true });
+  assert.equal(oldPreview.baselineAction, "after runtime reconciliation");
+  assert.equal(oldPreview.baseline.differences.find((entry) => entry.path === runtimePath).packageChange, "changed");
+  assert.equal(oldPreview.baseline.differences.find((entry) => entry.path === addedStarter).packageChange, "added");
+  assert.equal(oldPreview.baseline.differences.find((entry) => entry.path === removedStarter).packageChange, "removed");
+  assert.throws(() => upgradeVault(root, { confirm: true, previewId: oldPreview.previewId }), /replacement unavailable/);
+  assert.equal(await read(root, firstPath), first);
+  assert.equal(await read(root, removedStarter), retired);
+  assert.ok(!await exists(path.join(root, secondPath)));
+
+  await write(root, runtimePath, installedRuntime);
+  await write(root, ownershipPath, installedOwnership);
+  assert.throws(() => upgradeVault(root, { confirm: true, previewId: oldPreview.previewId }), /changed after preview/);
+  const fresh = upgradeVault(root, { dryRun: true });
+  assert.equal(fresh.recordPath, secondPath);
+  const result = upgradeVault(root, { confirm: true, previewId: fresh.previewId });
+  assert.equal(result.recorded.event, "upgrade");
+  assert.equal(result.recorded.previous_sha256, digest(first));
+  assert.equal(result.recorded.baseline_revision, original.baseline_revision);
+  assert.equal(await read(root, firstPath), first);
+  assert.deepEqual(upgradeVault(root, { dryRun: true }).baseline.recorded, result.recorded);
+
+  const second = await read(root, secondPath);
+  const extraField = JSON.parse(second);
+  extraField.manifest[0].private_value = "synthetic-secret";
+  await write(root, secondPath, JSON.stringify(extraField, null, 2) + "\n");
+  const malformed = upgradeVault(root, { dryRun: true });
+  assert.equal(malformed.baseline.status, "invalid");
+  assert.ok(!JSON.stringify(malformed).includes("synthetic-secret"));
+  await write(root, secondPath, second.replace(result.recorded.baseline_revision, "f".repeat(64)));
+  const invalid = upgradeVault(root, { dryRun: true });
+  assert.equal(invalid.baseline.status, "invalid");
+  assert.equal(invalid.previewId, null);
+  assert.throws(() => upgradeVault(root, { confirm: true, previewId: fresh.previewId }), /Invalid baseline evidence/);
+});
 
 function shellBlocks(file) {
   return [...file.matchAll(/^\s*\x60{3}sh\n([\s\S]*?)^\s*\x60{3}$/gm)]

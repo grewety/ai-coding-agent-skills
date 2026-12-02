@@ -14,7 +14,9 @@ an installer or permission to execute a change. Complete four separate steps:
    publishes `release-train-supervisor` and `wiki-delivery-sync` in a separate
    opt-in bundle. OpenSpec does not require either operations skill. The optional
    `wave-train` entrypoint requires a verified wiki association and an adopting
-   project's bounded grant.
+   project's bounded grant. For new or existing vaults, use the [wiki bootstrap
+   and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki).
+   Installing the packages grants no vault or repository write authority.
 4. Explicitly adopt the SDLC in the target project's contributor instructions.
    Installing skills neither adopts it nor transfers records or grants Git/GitHub
    authority. This repository already has its OpenSpec project configuration.

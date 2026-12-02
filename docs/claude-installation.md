@@ -196,8 +196,11 @@ capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
 `autonomous-orchestration` is 1.23.0 (core skill 0.33.0) and `openspec-next` is
-0.10.0. The current source version of `delivery-operations` is 1.5.0, wiki sync is
-1.5.0, and Supervisor is 1.4.0. Check the public marketplace and downloads for published versions.
+0.10.0. The current source version of `delivery-operations` is 1.6.0, wiki sync is
+1.6.0, and Supervisor is 1.4.0. Check the public marketplace and downloads for published versions.
+After installing the wiki skill, use the [wiki bootstrap and upgrade
+prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki) to preview
+vault changes with the installed runtime.
 Preserve delivery's policy/task-authoring references and `delivery-policy.mjs`,
 and orchestration's `references/portable-core.md`, `scripts/orchestration-core.mjs`,
 `references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
