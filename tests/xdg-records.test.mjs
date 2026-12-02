@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +8,8 @@ import { test } from "node:test";
 import * as delivery from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 import * as review from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import { finishScratch, pruneRecords, repositoryRecords } from "../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs";
-import { captureGateBundle } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
+import { captureGateBundle, captureGates } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
+import { sha256, stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 
 const day = 86_400_000;
 const win = (value) => value.replaceAll("/", "\\");
@@ -174,17 +175,61 @@ test("dry run and prune protect active, unshipped, recent, unsafe and legacy ent
   assert.throws(() => pruneRecords({ ...f.options, ttlDays: -1 }, now), /Invalid TTL/);
 });
 
-test("managed gate snapshots keep sealed evidence in state and move owned scratch to cache trash", { skip: process.platform === "win32" }, async (t) => {
+test("managed gate captures retain unique evidence on corrections and quarantine settled failures", { skip: process.platform === "win32" }, async (t) => {
   const f = repository(t);
-  const result = await captureGateBundle({ ...f.options, change: "sample", head: f.base,
-    gates: [{ argv: ["git", "--version"], timeoutMs: 5000 }] });
-  assert.equal(result.ok, true);
-  assert.equal(result.output, path.join(f.layout.changes, "sample", "gate-bundle.json"));
-  assert.equal(lstatSync(result.output).mode & 0o777, 0o600);
+  const planDir = path.join(f.repo, "openspec", "changes", "sample");
+  mkdirSync(path.join(planDir, "specs", "sample"), { recursive: true });
+  writeFileSync(path.join(f.repo, "openspec", "config.yaml"), "schema: spec-driven\n");
+  writeFileSync(path.join(planDir, ".openspec.yaml"), "schema: spec-driven\n");
+  writeFileSync(path.join(planDir, "proposal.md"), "# Proposal\n");
+  writeFileSync(path.join(planDir, "tasks.md"), "# Tasks\n\n- [ ] 1.1 Complete\n");
+  writeFileSync(path.join(planDir, "specs", "sample", "spec.md"), "## ADDED Requirements\n");
+  f.git("add", ".");
+  f.git("commit", "-qm", "freeze plan");
+  const plan = f.git("rev-parse", "HEAD");
+  const gates = [{ argv: ["git", "--version"], timeoutMs: 5000 }];
+  const { target, ...roots } = f.options;
+  const bundle = { ...roots, change: "sample", gates };
+  const run = { ...bundle, implementation: f.repo, base: f.base, plan };
+  const first = await captureGates({ ...run, head: plan });
+  writeFileSync(path.join(f.repo, "correction.txt"), "fix\n");
+  f.git("add", ".");
+  f.git("commit", "-qm", "correct candidate");
+  const head = f.git("rev-parse", "HEAD");
+  const second = await captureGates({ ...run, head });
+  const bundled = await captureGateBundle({ ...bundle, head });
+  const retry = await captureGateBundle({ ...bundle, head });
+  const failSetup = (_repo, _head, root) => {
+    writeFileSync(path.join(root, "partial-checkout.txt"), "setup stopped\n");
+    throw new Error("Snapshot setup stopped");
+  };
+  const failedBundle = await captureGateBundle({ ...bundle, head }, { prepareSnapshot: failSetup });
+  const failedRun = await captureGates({ ...run, head }, { prepareSnapshot: failSetup });
+  const failedCommand = await captureGates({ ...run, head,
+    gates: [{ argv: ["git", "unknown-fixture-command"], timeoutMs: 5000 }] });
+  const results = [first, second, bundled, retry, failedBundle, failedRun, failedCommand];
+  assert.deepEqual(results.map(({ ok }) => ok), [true, true, true, true, false, false, false]);
+  assert.equal(new Set(results.map(({ output }) => output)).size, results.length);
+  for (const result of results) {
+    assert.equal(path.dirname(result.output), path.join(f.layout.changes, "sample", "gates"));
+    assert.match(path.basename(result.output), new RegExp(result.head));
+    assert.equal(lstatSync(result.output).mode & 0o777, 0o600);
+    const bytes = readFileSync(result.output);
+    const { wrapperSha256, ...payload } = JSON.parse(bytes);
+    assert.equal(sha256(bytes), result.fileSha256);
+    assert.equal(sha256(stableJson(payload)), wrapperSha256);
+  }
+  assert.equal(JSON.parse(readFileSync(failedBundle.output)).kind, "rejected-gate-bundle");
+  assert.equal(JSON.parse(readFileSync(failedRun.output)).reason, "Snapshot setup stopped");
+  assert.ok(JSON.parse(readFileSync(failedCommand.output)).commands[0].exitStatus > 0);
   assert.deepEqual(readdirSync(f.layout.worktrees), []);
-  const [name] = readdirSync(f.layout.trash);
-  assert.match(name, /^obsolete-sample-/);
-  assert.ok(existsSync(path.join(f.layout.trash, name, "gate-scratch", "gate-0", ".git")));
+  const retired = readdirSync(f.layout.trash);
+  assert.equal(retired.length, results.length);
+  assert.ok(retired.every((name) => name.startsWith("obsolete-sample-")));
+  assert.equal(retired.filter((name) => existsSync(path.join(f.layout.trash, name, "gate-scratch", "partial-checkout.txt"))).length, 2);
+  const finished = await finishScratch({ repo: f.repo, source: f.repo, repository: "fixture", change: "sample", target: head,
+    ownership: [], writers: { verified: true, reference: "settled", idle: [] }, recordsLayout: roots, apply: true });
+  assert.ok(finished.every(({ state }) => !["blocked", "eligible"].includes(state)));
 });
 
 test("protected scratch retirement waits for settled writers, deregisters the worktree and preserves untracked files",
@@ -192,8 +237,10 @@ test("protected scratch retirement waits for settled writers, deregisters the wo
     const f = repository(t);
     delivery.recordsPath(f.layout.worktrees, { create: true, privateDirectory: true });
     const workspace = path.join(f.layout.worktrees, "sample-gate");
-    f.git("worktree", "add", "--detach", workspace, f.base);
-    chmodSync(workspace, 0o700);
+    const previousUmask = process.umask(0o022);
+    try { f.git("worktree", "add", "--detach", workspace, f.base); }
+    finally { process.umask(previousUmask); }
+    assert.equal(lstatSync(workspace).mode & 0o777, 0o755);
     writeFileSync(path.join(workspace, "kept.txt"), "preserve\n");
     mkdirSync(path.join(workspace, "node_modules"));
     writeFileSync(path.join(workspace, "node_modules", "dep.js"), "dependency\n");

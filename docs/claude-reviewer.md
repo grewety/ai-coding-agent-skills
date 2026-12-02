@@ -92,8 +92,10 @@ node "$review_cli" --verify --request REQUEST --expect EXPECT --export EXPORT --
 
 The optional second preparation form creates the request's pinned reviewer
 workspace from `SOURCE` at the exact candidate SHA, verifies the detached clone,
-and copies hash-matched attachments. For new requests, pin
-`<cache>/worktrees/<change>-candidate` and use the same project and root
+and copies hash-matched attachments. Every workspace must have an owner-private
+parent and be outside all source worktrees and shared Git metadata. This applies
+to both explicitly pinned cache roots and legacy workspace paths. For new
+requests, pin `<cache>/worktrees/<change>-candidate` and use the same project and root
 selectors for preparation and finish. The helper moves a verified superseded
 clone to the same-filesystem `<cache>/trash` quarantine. It preserves the
 guarded `openspec-trash` location for explicitly pinned older checkout paths.

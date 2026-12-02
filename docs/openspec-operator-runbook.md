@@ -36,16 +36,17 @@ in the repository before creating verification worktrees on Windows.
 
 `node "$gate_capture" --input INPUT` captures the exact commit and its
 repo-relative gates. With no pinned `checkout`, it creates a private detached
-snapshot and scratch home under cache. With no pinned `output`, it seals
-`gate-run.json` in the per-change state directory. Record any dependency setup
-in `bootstrap` and declare only known generated paths in `generated`. Keep
+snapshot and scratch home under cache. With no pinned `output`, it seals a
+uniquely named record under the change's `gates/` directory. Record any
+dependency setup in `bootstrap` and declare only known generated paths in `generated`. Keep
 the evidence and its reported hash when passing a candidate to review.
 
 Protected finish checks archive, receipt and writer settlement before moving
 owned scratch to `trash/obsolete-CHANGE-*`. It preserves untracked and ignored
-files before removing a registered verification checkout. A gate snapshot
-with missing or failed evidence remains available for diagnosis. Finish
-reports cleanup as pending when scratch custody is uncertain.
+files before removing a registered verification checkout. Gate capture
+quarantines scratch once it seals the result or failure, keeping both available
+for diagnosis. Finish reports cleanup as pending when evidence or custody
+is uncertain.
 
 ```text
 node "$delivery_cli" prune --repo REPO --project PROJECT --target refs/remotes/origin/main --dry-run

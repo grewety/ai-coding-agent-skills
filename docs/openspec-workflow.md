@@ -337,6 +337,18 @@ start a fresh session:
 codex --approve-for-me -C "$change_worktree" --add-dir "$change_records"
 ```
 
+When the checkpoint authorizes verification, resolve the cache with the same
+project and root selectors used for the retained records. Use the existing
+owner-private cache directory as the additional writable root. Keep standalone
+config outside the checkout, records, cache and every root passed with
+`--add-dir`.
+
+```sh
+layout=$(node "$delivery_cli" records-paths --repo "$change_worktree" --project "$project" --change "$change") &&
+  change_cache=$(printf '%s\n' "$layout" | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).cache') &&
+  codex --approve-for-me -C "$change_worktree" --add-dir "$change_records" --add-dir "$change_cache"
+```
+
 The [operator runbook](openspec-operator-runbook.md) covers the exact short
 inputs, bounded protected waits, partial cleanup, and optional profile sync.
 

@@ -214,8 +214,12 @@ async function quarantineDetachedClone({ repo, source, change, target, writers, 
 
 async function quarantineWorktree(repo, item, layout, change, now) {
   const { workspace, head } = item;
-  const stat = recordsPath(workspace, { privateDirectory: true });
-  need(stat && git(workspace, "rev-parse", "HEAD") === head && git(workspace, "branch", "--show-current") === "",
+  need(path.dirname(workspace) === layout.worktrees && recordsPath(layout.worktrees, { privateDirectory: true }),
+    "Cached worktree parent must be private");
+  const stat = recordsPath(workspace);
+  const owned = stat && (process.platform === "win32" ? privatePath(workspace, stat) :
+    stat.uid === process.getuid() && (stat.mode & 0o022) === 0);
+  need(owned && git(workspace, "rev-parse", "HEAD") === head && git(workspace, "branch", "--show-current") === "",
     "Cached worktree identity changed");
   const quarantine = await scratchQuarantine(layout.trash, change, now);
   const contents = path.join(quarantine, "contents");

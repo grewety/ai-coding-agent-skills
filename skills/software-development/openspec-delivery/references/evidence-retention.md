@@ -210,10 +210,11 @@ legacy host pins remain readable with a warning.
 
 `gate-capture.mjs --input INPUT` takes the disposable gate-run request. Omit
 `checkout` to build a standalone detached snapshot in cache, and omit
-`output` to seal `gate-run.json` in `changes/CHANGE` under state. Cache uses
+`output` to seal a uniquely named record in `changes/CHANGE/gates` under state. Cache uses
 `worktrees` for snapshots and `trash/obsolete-CHANGE-*` for quarantined
-scratch. Use exact retained roots for subsequent finish. Finish checks
-archive, receipt, issue and writer settlement before retiring eligible cache
+scratch, including failed snapshots with sealed records. Use exact retained
+roots for subsequent finish. Finish checks archive, receipt, issue and writer
+settlement before retiring eligible cache
 workspaces. The same-filesystem move preserves untracked contents.
 
 `delivery-cli.mjs prune --repo REPO --target refs/remotes/origin/main --dry-run`
