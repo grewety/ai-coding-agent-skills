@@ -4,13 +4,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readClosed, createAttempt, requestBytes, safePath } from "./worker-handoff.mjs";
 import { digest, equal, hash, jsonBytes, need, separate, sha } from "./review-inputs.mjs";
-import { bindPair } from "./implementer-bindings.mjs";
+import { bindPair, implementerProfiles } from "./implementer-bindings.mjs";
 import { acquireClaim, claimPath, defaultRegistry, exclusiveOperation, identifier, newDirectory, openRegistry,
   privateDirectory, readState, repositoryIdentity, reserveSlot, retireReservation, serializedOperation, slotPath,
   syncDirectory, trustedJson, writeState } from "./implementer-state.mjs";
 import { verifyPostWorker } from "./implementer-observations.mjs";
 import { currentAttempt, handoffFor, supervisorBinding, verifyTimeoutContinuation } from "./implementer-recovery.mjs";
 import { buildCodexLaunch, smokeCheck } from "./implementer-sandbox.mjs";
+import { agyWriteRoots, buildAgyLaunch } from "./implementer-agy.mjs";
 import { cancelSupervisor, operationProcess, startSupervisor } from "./implementer-supervisor.mjs";
 import { attemptWindow, checkCheckout, checkoutProtectedPaths, gitState, loadAuthority, maximumBatch, validateInvocation } from "./worker-runtime-policy.mjs";
 
@@ -19,7 +20,7 @@ const packageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/
 const runtimeSources = [
   "adapter-qualification.mjs", "agent-configuration.mjs", "agent-discovery.mjs", "agent-role-adapters.mjs",
   "agent-role-config.mjs", "agent-setup.mjs", "role-config.mjs", "runtime-version.mjs", "setup.mjs",
-  "bounded-worker.mjs", "bounded-worker.py", "implementer-bindings.mjs",
+  "bounded-worker.mjs", "bounded-worker.py", "implementer-agy.mjs", "implementer-bindings.mjs",
   "implementer-observations.mjs", "implementer-recovery.mjs", "implementer-runtime.mjs", "implementer-sandbox.mjs",
   "implementer-state.mjs", "implementer-supervisor.mjs", "implementer-supervisor.py", "orchestration-core.mjs",
   "review-candidate.mjs", "review-inputs.mjs",
@@ -71,6 +72,7 @@ async function noConcurrentScope(registry, claimDirectory, repository, request) 
     const directory = path.join(registry, name);
     if (directory === claimDirectory) continue;
     const owner = await readState(directory, "owner.json");
+    need(owner.workspace !== request.identity.workspace, "Another retained assignment owns this exact worktree");
     if (owner.repository !== repository) continue;
     for (const launch of await readHistory(directory)) {
       need(launch.mutablePaths.every((existing) => request.mutablePaths.every((next) => separate(existing, next))),
@@ -141,19 +143,20 @@ export async function predecessorCheck(entry, grant, roles, registry, claimDirec
 async function dimensions(context) {
   const { entry, roles, registry, grant } = context;
   const workspace = entry.request.identity.workspace;
-  const { codexHome, home, xdg } = roles.pair.implementer;
-  const roots = [workspace, registry, entry.request.evidenceRoots[0], codexHome, home, xdg, ...(roles.pair.reviewer.slot ? [roles.pair.reviewer.slot] : []),
+  const roots = [workspace, registry, entry.request.evidenceRoots[0], ...implementerProfiles(roles.pair.implementer),
+    ...(roles.pair.reviewer.slot ? [roles.pair.reviewer.slot] : []),
     ...await checkoutProtectedPaths(workspace)];
   const locations = [entry.approval.path, entry.grant.path, entry.host.path, grant.inference.path,
     ...[grant.continuation?.path, ...grant.accepted.map(({ receipt }) => receipt?.path)].filter(Boolean), ...[roles.pair.implementer, roles.pair.reviewer]
     .flatMap((role) => [role.configuration.path, ...(role.qualification ? [role.qualification.path] : []), ...role.inventory.map((pin) => pin.path)])];
-  for (const loc of locations) need(roots.every((root) => separate(root, loc)), "Trusted runtime/authority locator overlaps protected state");
+  for (const loc of [...locations, roles.roleAudit?.implementer.containment?.path].filter(Boolean)) need(
+    roots.every((root) => separate(root, loc)), "Trusted runtime/authority locator overlaps protected state");
+  return locations;
 }
 
 function physicalReservation(claimId, attempt, roles) {
-  const { codexHome, home, xdg } = roles.pair.implementer;
   return { claimId, attempt, role: "implementer", slot: roles.physicalSlot,
-    profiles: [codexHome, home, xdg].map((name, i) => ({ path: name, id: roles.profileIds[i] })) };
+    profiles: implementerProfiles(roles.pair.implementer).map((name, i) => ({ path: name, id: roles.profileIds[i] })) };
 }
 
 const delay = (time) => new Promise((resolve) => setTimeout(resolve, time));
@@ -188,10 +191,13 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
   const roles = await bindPair(entry, grant, runtimeSha256, registry, prospective);
   if (standalone) need(roles.roleAudit, "Standalone Implementer requires a qualified explicit pair");
   const context = { entry, grant, roles, registry, repository, claimDirectory, runtimeSha256 };
-  await dimensions(context);
+  const protectedFiles = await dimensions(context);
+  const role = roles.pair.implementer;
+  const pilot = roles.roleAudit?.implementer;
+  const agy = role.client === "agy";
+  if (agy) await agyWriteRoots(request);
   const evidence = request.evidenceRoots[0];
-  const { home, xdg, codexHome } = roles.pair.implementer;
-  const excludedRoots = [workspace, registry, home, xdg, codexHome, ...(roles.pair.reviewer.slot ? [roles.pair.reviewer.slot] : [])];
+  const excludedRoots = [workspace, registry, ...implementerProfiles(role), ...(roles.pair.reviewer.slot ? [roles.pair.reviewer.slot] : [])];
   need(excludedRoots.every((root) => separate(root, evidence)), "Attempt overlaps repository/profile/worker scratch");
   await safePath(evidence, true);
   try {
@@ -265,8 +271,8 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
   const smokeDeadline = launch.deadline - (prospective ? 0 : grant.limits.timeoutMs);
   const { smokeBudgetMs } = attemptWindow(request, grant, roles, [], owner.createdAt, expiry);
   need(Date.now() + smokeBudgetMs <= smokeDeadline, "Finite preflight budget cannot admit native sandbox checks");
-  const smoke = await runProbe({ request, role: roles.pair.implementer, registry, attemptDirectory: evidence,
-    protectedFile: entry.grant.path, controlDirectory: attemptDirectory, pilot: roles.roleAudit?.implementer });
+  const smoke = await runProbe({ request, role, registry, attemptDirectory: evidence, protectedFiles,
+    protectedFile: entry.grant.path, controlDirectory: attemptDirectory, pilot });
   await writeState(attemptDirectory, "smoke.json", smoke);
   await checkCheckout(request, grant, { allowRetainedProgress: Boolean(launch.timeoutContinuation) });
   const refreshed = await loadAuthority(entry, repository);
@@ -280,7 +286,8 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
     await writeState(attemptDirectory, "baseline-outputs.json", baseline);
   }
   await writeState(attemptDirectory, "git-state.json", protectedGit);
-  const native = await buildCodexLaunch(request, roles.pair.implementer, registry, attemptDirectory, launch.nonce, roles.roleAudit?.implementer);
+  const native = agy ? await buildAgyLaunch(request, role, registry, pilot, protectedFiles) :
+    await buildCodexLaunch(request, role, registry, attemptDirectory, launch.nonce, pilot);
   need(await runtimeIdentity() === runtimeSha256, "Packaged runtime changed before prompt delivery");
   const remaining = launch.deadline - Date.now();
   const timeoutMs = prospective ? Math.min(launch.timeoutMs, remaining) : grant.limits.timeoutMs;
@@ -304,7 +311,17 @@ async function finish(context) {
   if (view.phase !== "settled") return summarize(view);
   const currentRoles = await bindPair(entry, grant, runtimeSha256, registry, launch.attemptPolicy === true, runtimeIdentity);
   need(equal(currentRoles, roles), "Role settings, package inventory or profile drifted during the attempt");
-  return exclusiveOperation(context.claimDirectory, async () => handoffFor(context, view.state));
+  return exclusiveOperation(context.claimDirectory, async () => {
+    if (roles.pair.implementer.client === "agy" && view.state.session) {
+      for (const prior of (await readHistory(context.claimDirectory)).slice(0, launch.sequence)) {
+        const directory = path.join(context.claimDirectory, "attempt-" + prior.attempt);
+        const previous = await currentAttempt(directory, prior);
+        need(previous.phase === "settled" && previous.state.session?.session !== view.state.session.session,
+          "agy native conversation is reused or prior settlement is uncertain");
+      }
+    }
+    return handoffFor(context, view.state);
+  });
 }
 
 async function foreground(context, emit) {
@@ -340,6 +357,7 @@ export async function runImplementers(entries, {
   need(!standalone || entries.length === 1, "Standalone Implementer requires one exact assignment");
   const identifiers = entries.map((entry) => entry?.request?.identity?.attempt);
   need(identifiers.every(identifier) && new Set(identifiers).size === identifiers.length, "Batch attempt mapping is ambiguous");
+  need(entries.length === 1 || entries.every((entry) => entry.implementer !== "agy"), "agy requires a single-worker invocation");
   const runtimeSha256 = await runtimeIdentity();
   await openRegistry(registry);
   return Promise.all(entries.map(async (entry) => {

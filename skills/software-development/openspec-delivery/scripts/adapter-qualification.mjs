@@ -16,7 +16,7 @@ const limits = {
     hermes: "Explicit profile effective effort, native OS workspace-write containment and sealed non-interactive handover are unverified",
     opencode: "Effective reasoning effort and native OS workspace-write isolation are unverified",
     pi: "Native OS workspace-write isolation and protected-path denials are unverified",
-    agy: "Non-interactive effective role settings and native OS workspace-write isolation are unverified",
+    agy: "No exact-route offline and bounded live proof of agy workspace, tool policy and isolated session",
     "grok-build": "Effective reasoning effort and native OS workspace-write isolation are unverified",
   },
 
@@ -26,11 +26,15 @@ const unsupported = (role, client, reason, runtimeVersion) => ({
   status: "unsupported", role, client, reason, ...(runtimeVersion ? { runtimeVersion } : {}),
 });
 
-const contracts = {
-  implementer: { client: "codex", route: "codex-native-named-workspace-write", controls: [
-    "effectiveSettings", "workspaceWrite", "isolatedHomeAndXdg", "ambientDiscoverySuppressed",
-    "exclusiveClaim", "protectedPathsDenied", "publicationDenied", "nonInteractive",
-    "originalProcessTreeSettled", "sealedFileHandover", "inventoryUnchanged",
+const implementerControls = [
+  "effectiveSettings", "workspaceWrite", "isolatedHomeAndXdg", "ambientDiscoverySuppressed",
+  "exclusiveClaim", "protectedPathsDenied", "publicationDenied", "nonInteractive",
+  "originalProcessTreeSettled", "sealedFileHandover", "inventoryUnchanged",
+];
+const implementerContracts = {
+  codex: { route: "codex-native-named-workspace-write", controls: implementerControls },
+  agy: { route: "agy-bubblewrap-workspace-write", controls: [
+    ...implementerControls, "exactWorkspace", "exactPathAllowlist", "newNativeSession", "fileToolsOnly", "serviceConnectivity",
   ] },
 };
 
@@ -40,7 +44,8 @@ function matches(actual, expected, label) {
 }
 
 function qualificationSubject(binding, actual, context) {
-  fields(context, ["runtimeSha256", "configurationSha256", "constraintsSha256"], [], "trusted implementer qualification context");
+  fields(context, ["runtimeSha256", "configurationSha256", "constraintsSha256",
+    ...(binding.client === "agy" ? ["hostIdentitySha256"] : [])], [], "trusted implementer qualification context");
   need(Object.values(context).every((value) => typeof value === "string" && sha256Pattern.test(value)),
     "Missing independent runtime, configuration or constraints pin");
   const subject = { ...context, roleBindingSha256: hashBytes(jsonBytes(binding)) };
@@ -68,7 +73,7 @@ function readControl(pin, { kind, subject, effective, supervisor, contract, excl
 }
 
 function readQualification(role, binding, actual, { qualification, context, excluded, independentOf = [] }) {
-  const contract = contracts[role];
+  const contract = implementerContracts[binding.client];
   const { subject, effective } = qualificationSubject(binding, actual, context);
   const record = parseStrictJson(inspectPinnedFile(qualification, { read: true, excluded }));
   fields(record, ["schemaVersion", "kind", "role", "route", "subject", "effective", "supervisor", "offline", "live"], [],
@@ -120,8 +125,8 @@ export function pilotDisposition(role, input, options = {}) {
     inspectPinnedFile(binding.executable, { executable: true, excluded: options.excluded });
     runtimeVersion = auditVersion(binding, actual, clients[client].floor);
     const mapped = nativeRoleBinding(binding, role);
-    const contract = contracts[role];
-    if (mapped.blocker || contract?.client !== client || !options.qualification) {
+    const contract = role === "implementer" ? implementerContracts[client] : undefined;
+    if (mapped.blocker || !contract || !options.qualification) {
       return unsupported(role, client, mapped.blocker ?? limits[role][client], runtimeVersion);
     }
     const record = readQualification(role, binding, actual, options);
@@ -129,7 +134,7 @@ export function pilotDisposition(role, input, options = {}) {
       binding: verifyEffectiveRole(binding, record.effective), args: mapped.args, qualificationSha256: options.qualification.sha256 };
   } catch (error) {
     const reason = error.code === "ENOENT" ? (runtimeVersion ? "Qualification or control evidence file is absent" :
-      "Configured executable is absent") : (error.code ?? error.message);
+      "Configured executable is absent") : (error.message ?? error.code);
     return unsupported(role, client, reason, runtimeVersion);
   }
 }

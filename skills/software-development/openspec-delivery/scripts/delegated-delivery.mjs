@@ -57,6 +57,7 @@ function verifyRuntimeInventory(selected, scripts) {
   const additions = [lowTouchRuntimeSources, configurableRuntimeSources, tieredRuntimeSources]
     .flatMap((group) => group.some((name) => existsSync(path.join(scripts, name))) ? group : []);
   const files = [...runtimeSources, ...additions];
+  if (existsSync(path.join(scripts, "implementer-agy.mjs"))) files.push("implementer-agy.mjs");
   if (direct) need(obsolete.every((name) => !existsSync(path.join(scripts, name))),
     "Mixed legacy and Direct-CLI runtime inventory");
   const names = direct ? [...files.filter((name) => !obsolete.includes(name)), ...directRuntimeSources] : files;

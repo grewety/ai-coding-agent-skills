@@ -25,6 +25,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 
 
 - The external role setup and pilot disposition contract lives in `docs/configurable-backends.md`. Setup writes only confirmed external files. Preserve original approved legacy pins and require separate live qualification for explicit pilots.
+- Orchestration owns exclusive implementer containment and settlement. Codex remains the default. An explicit `agy` assignment requires the exact linked worktree, host-bound live qualification, one worker and a fresh conversation. The Driver owns Git and task writes.
 
 - Read applicable parent and child AGENTS.md files before editing. Update owning contracts and child indexes after changing durable responsibilities or workflows.
 - `skills/<category>/<name>/SKILL.md` is canonical. Generated `.well-known/skills/` packages contain only SKILL.md and explicitly supported package directories, never repository-control documents, credentials, or profile state.

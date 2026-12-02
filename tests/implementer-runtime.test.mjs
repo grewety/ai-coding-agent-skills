@@ -10,6 +10,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { copyGitTemplate } from "./git-fixture-template.mjs";
+import { bindAgyFixture } from "./agy-implementer-fixture.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { roleQualificationBinding } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-bindings.mjs";
 import { checkoutStatus, privateCheckoutIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
@@ -115,6 +116,7 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "worker-runtime-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const dir = (...pieces) => path.join(root, ...pieces);
+  const agy = label === "agy";
   const workspace = dir(label);
   const registry = dir("registry");
   const trusted = dir("trusted");
@@ -127,8 +129,9 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
-  const explicit = ["explicit", "explicit-172", "stale"].includes(label);
-  const plan = await copyGitTemplate(JSON.stringify(["implementer", mode, prospective, explicit]), workspace, async (template) => {
+  const explicit = agy || ["explicit", "explicit-172", "stale"].includes(label);
+  const sourceCheckout = agy ? dir("checkout") : workspace;
+  const plan = await copyGitTemplate(JSON.stringify(["implementer", mode, prospective, explicit]), sourceCheckout, async (template) => {
     for (const [name, value] of Object.entries({ ...source, "allowed.txt": "Allowed source\n", "outside.txt": "Read-only control\n" })) {
       await mkdir(path.dirname(path.join(template, name)), { recursive: true });
       await writeFile(path.join(template, name), value);
@@ -145,6 +148,10 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
     git(template, "commit", "-qm", "fixture baseline");
     return git(template, "rev-parse", "HEAD");
   });
+  if (agy) {
+    git(sourceCheckout, "branch", "-m", "fixture-source");
+    git(sourceCheckout, "worktree", "add", "-qb", "change/runtime", workspace);
+  }
   const normalizedPlanDigest = hash(Object.entries(source).sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) =>
     JSON.stringify([name, "100644", Buffer.byteLength(value)]) + "\0" + value + "\0").join(""));
   const planDigest = mode === "task-guided" ? normalizedPlanDigest : hash(jsonBytes({
@@ -231,7 +238,7 @@ async function fixture(t, label = "first", mode = "task-guided", prospective = f
     });
     return { request, approval, grant: execution, host: hostPin };
   }
-  return { dir, registry, workspace, evidence, pair, hostValue, host, locator, pin, git, plan, planDigest, assignment, expiresAt };
+  return { dir, registry, workspace, evidence, pair, hostValue, host, locator, pin, git, plan, planDigest, assignment, expiresAt, agy };
 }
 
 const implementerControls = ["effectiveSettings", "workspaceWrite", "isolatedHomeAndXdg", "ambientDiscoverySuppressed",
@@ -240,6 +247,7 @@ const implementerControls = ["effectiveSettings", "workspaceWrite", "isolatedHom
 async function explicitHost(t, f, fault, client = "claude", checkedVersion = false) {
   const pair = structuredClone(f.pair);
   const runtimeSha256 = f.hostValue.runtimeSha256;
+  const agy = f.agy === true;
   const claude = client === "claude";
   const version = claude ? "2.1.331 (Claude Code)" : client + " 2.1.0";
   const flags = claude ? "--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools --effort" :
@@ -262,11 +270,14 @@ esac
       else process.env.OPENROUTER_API_KEY = oldKey;
     });
   }
-  const implementer = { client: "codex", provider: "openai", model: pair.implementer.model, reasoningEffort: "high",
+  const codex = { client: "codex", provider: "openai", model: pair.implementer.model, reasoningEffort: "high",
     executable: pair.implementer.executable, versionPolicy: "exact", exactVersion: fault === "version" ? "0.171.0" : checkedVersion ? pair.implementer.version : "0.999.0", versionCheck: checkedVersion };
+  const hostSubject = agy ? await bindAgyFixture(f, pair) : {};
+  const implementer = agy ? { client: "agy", provider: "google", model: pair.implementer.model, reasoningEffort: "medium",
+    executable: pair.implementer.executable, versionPolicy: "exact", exactVersion: pair.implementer.version, versionCheck: true } : codex;
   const directory = f.dir("role-setup");
   await mkdir(directory, { mode: 0o700 });
-  const setup = { schemaVersion: 2, directory, roles: { orchestrator: implementer, implementer, helper: null },
+  const setup = { schemaVersion: 2, directory, roles: { orchestrator: codex, implementer, helper: null },
     reviewer: { client, model: claude ? pair.reviewer.model : "openrouter/vendor/fixture-model",
       reasoningEffort: "medium", timeoutMs: 2000 }, maxBudgetUsd: 1 };
   const options = { workspace: f.workspace };
@@ -280,13 +291,14 @@ esac
   const worker = pair.implementer;
   const subject = { runtimeSha256: fault === "runtime" ? "f".repeat(64) : runtimeSha256,
     configurationSha256: fault === "config" ? "e".repeat(64) : worker.configuration.sha256,
-    constraintsSha256: roleQualificationBinding(worker), roleBindingSha256: hashBytes(roleBytes(roleConfig(implementer))) };
+    constraintsSha256: roleQualificationBinding(worker), roleBindingSha256: hashBytes(roleBytes(roleConfig(implementer))), ...hostSubject };
   const effective = { client: worker.client, provider: worker.provider, model: worker.model, version: worker.version,
     reasoningEffort: fault === "effort" ? "low" : implementer.reasoningEffort,
     executableSha256: fault === "executable" ? "c".repeat(64) : implementer.executable.sha256 };
   const supervisor = "implementer-synthetic-qualification";
   const shared = { schemaVersion: 1, supervisor, subject, effective };
-  const controls = Object.fromEntries(implementerControls.map((id) => [id, true]));
+  const controls = Object.fromEntries([...implementerControls, ...(agy ?
+    ["exactWorkspace", "exactPathAllowlist", "newNativeSession", "fileToolsOnly", "serviceConnectivity"] : [])].map((id) => [id, true]));
   const offline = await f.locator("implementer-offline.json", { ...shared, kind: "offline", controls });
   if (fault === "control") controls.protectedPathsDenied = false;
   const live = await f.locator("implementer-live.json", { ...shared, kind: "live", controls, runGrantReference: "synthetic-reference",
@@ -295,13 +307,28 @@ esac
     ...shared, kind: "explicit-route-qualification", role: "implementer", route: worker.route, offline, live,
   });
   return f.locator("explicit-assignment-host.json", { ...f.hostValue, schemaVersion: 4, pair, roleBindings: roles,
-    restrictions: { ...f.hostValue.restrictions, allowedClients: ["codex", client],
+    restrictions: { ...f.hostValue.restrictions, allowedClients: [worker.client, client],
       allowedModels: [worker.model, pair.reviewer.model], allowedProviders: [worker.provider, pair.reviewer.provider] } });
 }
 
 const run = (f, entries, extra = {}) => runImplementers(entries, { registry: f.registry, runProbe: probe, ...extra });
 const attemptDirectory = (f, attempt) => path.join(claimPath(f.registry, repository, change), "attempt-" + attempt);
 const resultPath = (f, name) => path.join(f.evidence, name, "result.json");
+
+test("the explicit agy fixture reaches one settled handover through the shared runtime", linuxOnly, async (t) => {
+  const f = await fixture(t, "agy");
+  const hostPin = await explicitHost(t, f);
+  const omitted = await f.assignment("selector-omitted", "valid", { hostPin });
+  const [mismatch] = await run(f, [omitted], { runProbe: () => assert.fail("Unselected agy reached preflight") });
+  assert.equal(mismatch.phase, "blocked");
+  assert.match(mismatch.reason, /selector and pinned workspace-write route differ/);
+  const entry = { ...await f.assignment("one-agy", "valid", { hostPin }), implementer: "agy" };
+  const [handover] = await run(f, [entry]);
+  assert.equal(handover.phase, "completed", handover.reason);
+  assert.equal(handover.quiescent, true);
+  assert.equal(handover.result.runtime.client, "agy");
+  assert.deepEqual(Object.keys(handover.result.outputs), ["allowed.txt"]);
+});
 
 test("foreground implementer refuses darwin and win32 before creating worker state", async (t) => {
   const f = await fixture(t, "unsupported-platform");

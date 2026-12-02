@@ -22,7 +22,9 @@ function locator(value) {
 }
 
 export function validateInvocation(entry) {
-  fields(entry, ["request", "approval", "grant", "host"], "runtime invocation");
+  fields(entry, ["request", "approval", "grant", "host"], "runtime invocation", ["implementer"]);
+  need(!Object.hasOwn(entry, "implementer") || ["codex", "agy"].includes(entry.implementer),
+    "Unsupported implementer selector");
   const r = entry.request;
   validateRequest(r);
   need(r.identity.role === "implementer" && identifier(r.identity.attempt) &&

@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { captureLimit } from "./bounded-worker.mjs";
-import { checkoutIdentity, checkoutStatus, gitState } from "./worker-runtime-policy.mjs";
+import { checkoutIdentity, checkoutStatus, gitState, privateCheckoutIdentity } from "./worker-runtime-policy.mjs";
 import { absolute, equal, hash, need, parseStrictJson, plain, relative, utf8 } from "./review-inputs.mjs";
 import { readClosed } from "./worker-handoff.mjs";
 
@@ -119,8 +119,52 @@ export function auditCodexCapture(state, captured, limits) {
   return reduce("completed", null, report, turns);
 }
 
-export async function verifyPostWorker(request, grant, expectedGitState, { includeModes = false } = {}) {
+const agyFileTools = new Set(["view_file", "view_file_outline", "view_code_item", "list_dir", "grep_search", "find_by_name",
+  "write_to_file", "replace_file_content", "multi_replace_file_content"]);
+
+export function auditAgyCapture(state, captured, { workspace, model }) {
+  const reduce = (status, reason, report = null, turns = 0) => ({ status, reason, report, turns });
+  if (captured.outcome !== "exit") return reduce("stopped", captured.outcome);
+  if (!state.delivered || !state.session) return reduce("failed", "missing-delivery-or-session");
+  try {
+    need(captured.stdout.at(-1) === 10, "Partial agy stream");
+    const lines = utf8(captured.stdout).slice(0, -1).split("\n");
+    need(lines.length >= 3 && lines.length <= 50000, "Invalid agy native event count");
+    const events = lines.map((line) => parseStrictJson(Buffer.from(line)));
+    const [first] = events;
+    const session = state.session.session;
+    need(first.event === "init" && first.conversation_id === session && first.init?.cwd === workspace &&
+      first.init.model === model && first.init.permission_mode === "strict", "agy native session, workspace, model or permission mismatch");
+    const last = events.at(-1);
+    need(last.event === "result" && last.result?.conversation_id === session && last.result.status === "SUCCESS" &&
+      last.result.num_turns === 1 && typeof last.result.response === "string" && last.result.response.trim() &&
+      !last.result.error && captured.completion.code === 0 && captured.completion.signal === null,
+    "No authentic one-turn agy completion");
+    let response = "";
+    for (const event of events.slice(1, -1)) {
+      const step = event.step_update;
+      need(event.event === "step_update" && step?.conversation_id === session && ["ACTIVE", "DONE"].includes(step.state) &&
+        !Object.hasOwn(step, "subagent_info"), "Unexpected agy event or session");
+      if (step.step_type === "tool") {
+        need(agyFileTools.has(step.tool_name) && (!step.tool_info || step.tool_info.name === step.tool_name && !step.tool_info.error),
+          "Unexpected or denied agy tool");
+      } else {
+        need(["user_input", "agent_response", "checkpoint"].includes(step.step_type) &&
+          !Object.hasOwn(step, "tool_name") && !Object.hasOwn(step, "tool_info"), "Unexpected agy step");
+        if (step.step_type === "agent_response" && Object.hasOwn(step, "text_delta")) {
+          need(typeof step.text_delta === "string", "Invalid agy response delta");
+          response += step.text_delta;
+        }
+      }
+    }
+    need(response === last.result.response, "agy response differs from the original stream");
+    return reduce("completed", null, response, 1);
+  } catch (error) { return reduce("failed", error.message); }
+}
+
+export async function verifyPostWorker(request, grant, expectedGitState, { includeModes = false, verifyPhysicalRoot = false } = {}) {
   const workspace = request.identity.workspace;
+  if (verifyPhysicalRoot) need(equal(await privateCheckoutIdentity(workspace), grant.checkoutIdentity), "agy workspace identity changed");
   need(equal(checkoutIdentity(workspace), { head: grant.head, branch: grant.branch }), "Worker changed Git HEAD or branch");
   need(equal(await gitState(workspace), expectedGitState), "Worker changed protected Git metadata");
   const status = checkoutStatus(workspace);

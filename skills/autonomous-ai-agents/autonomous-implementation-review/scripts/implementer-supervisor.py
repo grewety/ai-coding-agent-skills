@@ -49,6 +49,9 @@ class Attempt:
         self.spec = json.loads(raw)
         self.binding = self.spec.pop("binding")
         self.limit = self.spec.pop("maxTurns")
+        self.protocol = self.spec.pop("protocol", "codex")
+        if self.protocol not in ("codex", "agy"):
+            raise ValueError("unknown implementer stream protocol")
         deadline_ms = self.spec.pop("deadlineMs", None)
         if deadline_ms is not None:
             remaining = (deadline_ms - time.time_ns() // 1_000_000) / 1000
@@ -101,8 +104,10 @@ class Attempt:
                 continue
             if not isinstance(event, dict):
                 continue
-            if event.get("type") == "thread.started" and not self.session:
-                session = event.get("thread_id")
+            agy = self.protocol == "agy"
+            starts = event.get("event") == "init" if agy else event.get("type") == "thread.started"
+            if starts and not self.session:
+                session = event.get("conversation_id" if agy else "thread_id")
                 if isinstance(session, str):
                     try:
                         if str(uuid.UUID(session)) == session:
@@ -110,6 +115,12 @@ class Attempt:
                             self.save("session.json", {"session": session, "supervisor": self.identity})
                     except ValueError:
                         pass
+            if agy:
+                if event.get("event") == "result":
+                    self.turns += 1
+                    if self.turns > 1:
+                        return "supervisor-turn-limit"
+                continue
             if event.get("type") == "turn.started":
                 self.turns += 1
                 if self.turns > self.limit:

@@ -28,6 +28,11 @@ export function nativeRoleBinding(input, role) {
   const selectedTransport = { orchestrator: "interactive", implementer: "stdin", reviewer: "unix-socket", helper: "stdin" }[role];
   need(selectedTransport && (transport === undefined || transport === selectedTransport),
     "Selected transport is unsupported for " + role);
+  if (client === "agy" && role === "implementer") {
+    need(provider === "google" && reviewEfforts.agy.includes(reasoningEffort), "Unsupported agy implementer provider or reasoning effort");
+    need(binding.versionPolicy === "exact" && binding.versionCheck === true, "agy implementer requires an exact checked version");
+    return { args: ["--model", model, "--effort", reasoningEffort] };
+  }
   if (role === "reviewer" && client === "grok-build") return { args: [], blocker: grokReviewerBlocker };
   if (role === "reviewer" && client === piReviewer.client) {
     requirePiReviewer(binding);

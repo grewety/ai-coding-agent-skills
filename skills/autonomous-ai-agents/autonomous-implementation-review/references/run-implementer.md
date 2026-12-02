@@ -68,6 +68,10 @@ minutes and the required captures `native.txt`, `lifecycle.jsonl`,
 containing directories of the allowed files. Delivery enforces the exact file
 allowlist when admitting settled outputs.
 
+Each assignment may include `implementer`. It defaults to `"codex"` and
+must match the selected host pair. Use `"agy"` with exactly one assignment
+and its qualified schema 4 pair.
+
 Approval and execution grant both carry `schemaVersion: 1`, `kind`,
 `workspace`, `change`, normalized `repository`, exact `plan`, `planDigest`,
 `orchestrator`, `authorSession`, `mode` (`task-guided` or `goal-first`),
@@ -129,8 +133,8 @@ role, supervisor and release record details.
 # Exclusive worker runtime bindings and recovery
 
 [run-implementer.md](run-implementer.md) describes the local implementation
-assignment and authority. A verified adopting parent binds the qualified native
-Codex Implementer and independently selected Direct-CLI Reviewer. Older
+assignment and authority. A verified adopting parent binds the qualified
+Codex or Antigravity Implementer and independently selected Direct-CLI Reviewer. Older
 frozen assignments use the pinned original runtime and retained evidence.
 
 ## Pair and sandbox
@@ -146,7 +150,7 @@ client, model, provider, version, route, configuration and pinned file inventory
   `codexHome`. Its configuration enables dedicated auth, suppressed ambient
   discovery and named workspace-write.
 - The Reviewer uses route `direct-cli`, the effective selected client and
-  exact schema 3 configuration, minimum two inventory pins and a fresh
+  exact independently pinned configuration, minimum two inventory pins and a fresh
   `session` UUID. Keep reviewer and implementer evidence and grants independent.
   [Review launch and replay](review-candidate.md).
 
@@ -175,6 +179,38 @@ block launch. Keep the tested security controls at the operator boundary.
 Other hosts, clients, versions and routes require independent qualification.
 Hermes `advanced-delegation` is unqualified for this runtime and ineligible
 for contained review.
+
+## Antigravity implementer
+
+Use the `agy-bubblewrap-workspace-write` route with `home` and `xdg` as
+distinct owner-private directories and `slot` equal to `home`. The
+independently pinned role configuration has `schemaVersion: 1`,
+`role: "implementer"`, `auth: "dedicated-native-home"`,
+`disableHostDiscovery: true`, `permissionMode: "strict-file-tools"`, and
+a `bubblewrap` executable locator. The `roles.json` binding names
+`client: "agy"`, `provider: "google"`, the model and effort, the pinned
+native executable and an exact checked version. The route uses stdin.
+
+The existing `explicit-route-qualification` record pins separate offline
+and live controls. For Antigravity the subject also carries
+`hostIdentitySha256`. Compute it from canonical JSON plus LF of
+`{ machineId, profileIds }`, where `machineId` is the Linux machine ID
+and `profileIds` is the ordered HOME and XDG device/inode inventory. Both
+reports must prove the shared controls plus `exactWorkspace`,
+`exactPathAllowlist`, `newNativeSession`, `fileToolsOnly`, and
+`serviceConnectivity`. Keep the bounded live grant and the positive and
+negative control evidence with the independent supervisor. A synthetic
+run exercises the route using fixture identities and pins.
+
+The linked worktree must have canonical paths that can be represented in
+native file permission rules. A parent directory must already exist for
+each allowed new file. The runtime protects the top-level OpenSpec
+directory and active changes. Worktree Git state stays outside the mount
+set. The worker starts one fresh conversation without resume, inherited
+profile variables or shell tools. The settled stream must match the
+requested worktree, model, strict policy and native conversation ID.
+Automatic progress continuation after a supervisor timeout remains a
+Codex route.
 
 ## Ownership and replay
 

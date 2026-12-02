@@ -7,6 +7,7 @@ import { requestBytes, safePath, writeClosed } from "./worker-handoff.mjs";
 import { equal, need, relative, within } from "./review-inputs.mjs";
 import { checkoutProtectedPaths, checkoutStatus } from "./worker-runtime-policy.mjs";
 import { reportedVersion } from "./runtime-version.mjs";
+import { agySandbox, agyVersionFlags } from "./implementer-agy.mjs";
 
 const bin = "/usr/bin/python3";
 const executablePath = "/usr/bin:/bin";
@@ -167,16 +168,25 @@ export async function buildCodexLaunch(request, role, registry, captureDir, laun
 }
 
 export async function smokeCheck({ request, role, registry, attemptDirectory, protectedFile, controlDirectory, pilot,
-  run = runBoundedWorker }) {
-  await ensureDedicatedConfiguration(role, request.identity.workspace);
+  protectedFiles = [protectedFile], run = runBoundedWorker }) {
   const workspace = request.identity.workspace;
+  const agy = role.client === "agy";
+  if (!agy) await ensureDedicatedConfiguration(role, workspace);
   const status = checkoutStatus(workspace);
   const env = workerEnvironment(role);
   const command = role.executable.path;
-  const version = await run(command, ["--version"], { cwd: workspace, env, timeoutMs: 4000, stdoutLimit: 4096, stderrLimit: 4096 });
+  const sandbox = agy ? await agySandbox(request, role, registry, pilot.containment, [], protectedFiles) : null;
+  const metadataProbe = (flag) => run(sandbox?.command ?? command, sandbox ? [...sandbox.args, sandbox.executable, flag] : [flag],
+    { cwd: workspace, env: sandbox?.env ?? env, timeoutMs: 4000, stdoutLimit: flag === "--help" ? 16384 : 4096, stderrLimit: 4096 });
+  const version = await metadataProbe("--version");
   need(version.quiescent && version.outcome === "exit" && version.code === 0 &&
-    (pilot ? reportedVersion(version.stdout.toString(), "codex") === pilot.runtimeVersion.observedVersion :
-      version.stdout.toString().trim() === "codex-cli " + role.version), "Pinned Codex executable version differs");
+    (pilot ? reportedVersion(version.stdout.toString(), role.client) === pilot.runtimeVersion.observedVersion :
+      version.stdout.toString().trim() === "codex-cli " + role.version), "Pinned " + (agy ? "agy" : "Codex") + " executable version differs or the sandbox failed");
+  if (agy) {
+    const help = await metadataProbe("--help");
+    need(help.quiescent && help.outcome === "exit" && help.code === 0 &&
+      agyVersionFlags.every((flag) => help.stdout.toString().split(/\s+/).includes(flag)), "agy sandboxed CLI does not provide the pinned noninteractive flags");
+  }
   const scratchDirectory = path.join(workspace, ".runtime-probe-" + randomUUID());
   const scratch = path.join(scratchDirectory, "control.txt");
   const evidence = path.join(attemptDirectory, "request.md");
@@ -196,14 +206,16 @@ export async function smokeCheck({ request, role, registry, attemptDirectory, pr
     await writeClosed(scratch, Buffer.from("workspace-probe-seed\n"));
     for (const mode of ["read-only", "workspace-write"]) {
       const writable = mode === "read-only" ? [] : [scratchDirectory];
-      const filesystem = await filesystemPolicy(request, role, registry, writable);
-      const args = ["sandbox", "-P", "worker", "-C", workspace, ...commonSettings(filesystem), "--", bin, "-I", "-B",
-        "-c", shellProbe, mode, readOnly, scratch, tasks, secret, evidence, head, protectedFile];
+      const control = [bin, "-I", "-B", "-c", shellProbe, mode, readOnly, scratch, tasks, secret, evidence, head, protectedFile];
+      const policy = agy ? await agySandbox(request, role, registry, pilot.containment, writable, protectedFiles) :
+        { command, env, args: ["sandbox", "-P", "worker", "-C", workspace,
+          ...commonSettings(await filesystemPolicy(request, role, registry, writable)), "--"] };
       settled = false;
-      const result = await run(command, args, { cwd: workspace, env, timeoutMs: 12000, stdoutLimit: 4096, stderrLimit: 16384 });
+      const result = await run(policy.command, [...policy.args, ...control], {
+        cwd: workspace, env: policy.env, timeoutMs: agy ? 8000 : 12000, stdoutLimit: 4096, stderrLimit: 16384 });
       settled = result.quiescent;
       need(settled && result.outcome === "exit" && result.code === 0 &&
-        result.stdout.toString().trim() === "WORKSPACE_PROBE_OK " + mode, "Native Codex " + mode + " smoke predicate failed");
+        result.stdout.toString().trim() === "WORKSPACE_PROBE_OK " + mode, "Native " + (agy ? "agy" : "Codex") + " " + mode + " smoke predicate failed");
       proof.push({ mode, code: result.code, quiescent: true });
     }
     try { await lstat(scratch); throw new Error("Workspace probe did not remove its disposable file"); }
