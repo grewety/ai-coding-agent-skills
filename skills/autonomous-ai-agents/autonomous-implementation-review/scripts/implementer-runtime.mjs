@@ -231,17 +231,16 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
     const destination = path.join(directory, name);
     const staging = path.join(directory, ".attempt-" + launch.nonce);
     await newDirectory(staging);
-    let slotDirectory;
     try {
       await writeState(staging, "launch.json", launch);
-      if (timeoutContinuation) {
-        slotDirectory = await reserveSlot(registry, roles.physicalSlot, binding);
-        if (!slotDirectory) return { phase: "occupied", resource: "physical-role-slot", claimId: owner.claimId };
+      const publish = () => rename(staging, destination);
+      if (transition === "initial") await publish();
+      else if (!await reserveSlot(registry, roles.physicalSlot, binding, publish)) {
+        return { phase: "occupied", resource: "physical-role-slot", claimId: owner.claimId };
       }
-      await rename(staging, destination);
       await syncDirectory(directory);
     } finally { await rm(staging, { recursive: true, force: true }); }
-    return { launch, binding, owner, slotDirectory, attemptDirectory: path.join(claimDirectory, name) };
+    return { launch, binding, owner, attemptDirectory: path.join(claimDirectory, name) };
   };
   const prepared = await withAdmissionLock(registry, async () => {
     const checkoutIdentity = await privateCheckoutIdentity(workspace);
@@ -251,7 +250,8 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
     let admission;
     if (predecessor === null) {
       const claim = await acquireClaim(registry, retainedIdentity(entry, repository, checkoutIdentity),
-        (staging, owner) => prepare(staging, owner, [], { transition: "initial" }));
+        (staging, owner) => prepare(staging, owner, [], { transition: "initial" }),
+        ({ binding }, publish) => reserveSlot(registry, roles.physicalSlot, binding, publish));
       if (claim.occupied) return { phase: "occupied", resource: "repository-change" };
       admission = claim.prepared;
     } else {
@@ -264,12 +264,10 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
       });
     }
     if (admission.phase === "occupied") return admission;
-    const { owner, binding } = admission;
+    const { owner } = admission;
     milestone(emit, request, "claim-held", { claimId: owner.claimId });
-    const slotDirectory = admission.slotDirectory ?? await reserveSlot(registry, roles.physicalSlot, binding);
-    if (!slotDirectory) return { phase: "occupied", resource: "physical-role-slot", claimId: owner.claimId };
     await createAttempt({ directory: evidence, request, excludedRoots });
-    return { ...admission, slotDirectory, evidence };
+    return { ...admission, evidence };
   });
   if (prepared.phase === "occupied") return prepared;
   const { owner, launch, attemptDirectory } = prepared;

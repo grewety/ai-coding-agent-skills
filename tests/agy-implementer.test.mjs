@@ -124,6 +124,9 @@ test("agy refuses ambiguous root, path aliases, ambient settings and protected s
 
 test("agy preflight needs version, native flags and both settled containment controls", linux, async (t) => {
   const f = await fixture(t);
+  f.request.mutablePaths.push("root-future.txt");
+  const product = await buildAgyLaunch(f.request, f.role, f.registry, f.pilot, [f.protectedFile]);
+  const productMounts = product.args.slice(0, product.args.indexOf("--"));
   const help = "--input-format text|stream-json\n--output-format text|json|stream-json\n--settings file-or-json\n" +
     "--disable-slash-commands\n--model model\n--effort low|medium|high|xhigh|max\n";
   const calls = [];
@@ -134,7 +137,24 @@ test("agy preflight needs version, native flags and both settled containment con
     const flag = args.at(-1);
     const mode = args.find((argument) => ["read-only", "workspace-write"].includes(argument));
     calls.push(tool.endsWith("/agy") ? flag : mode);
-    if (mode === "workspace-write") await unlink(args[args.indexOf(mode) + 2]);
+    if (mode) {
+      const marker = path.join(f.workspace, ".git");
+      const modeIndex = args.indexOf(mode);
+      const scratch = [args[modeIndex + 2], ...args.slice(modeIndex + 9)];
+      assert.deepEqual(scratch.map((file) => path.dirname(file)), [f.workspace, path.join(f.workspace, "src")]);
+      assert.equal(args[modeIndex + 8], marker);
+      assert.equal(args[modeIndex + 3], path.join(f.workspace, "openspec", "changes", f.request.identity.change, "tasks.md"));
+      if (mode === "workspace-write") {
+        assert.deepEqual(args.slice(0, args.indexOf("--")), productMounts);
+        const area = args.indexOf("--bind", args.indexOf(f.workspace));
+        assert.deepEqual(args.slice(area, area + 3), ["--bind", f.workspace, f.workspace]);
+        const mask = args.indexOf("/dev/null") - 1;
+        assert.ok(mask > area);
+        assert.deepEqual(args.slice(mask, mask + 6), ["--ro-bind", "/dev/null", marker,
+          "--ro-bind", path.join(f.workspace, "openspec"), path.join(f.workspace, "openspec")]);
+        await Promise.all(scratch.map((file) => unlink(file)));
+      }
+    }
     return { quiescent: true, outcome: "exit", code: 0, stdout: Buffer.from(mode ? "WORKSPACE_PROBE_OK " + mode :
       flag === "--version" ? f.role.version : help) };
   };

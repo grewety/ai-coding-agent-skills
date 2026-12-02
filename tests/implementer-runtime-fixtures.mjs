@@ -37,9 +37,9 @@ assert "VIRTUAL_ENV" not in os.environ and "PYTHONHOME" not in os.environ and "O
 fence = chr(96) * 3
 assignment = json.loads(sys.stdin.read().split(fence + "json\n", 1)[1].split("\n" + fence, 1)[0])
 behavior = assignment["outcome"]
-if any(arg.startswith("model_reasoning_effort=") for arg in sys.argv):
-    assert 'model_reasoning_effort="high"' in sys.argv
-    assert sys.argv.count('model_provider="openai"') == 1
+config_args = [value for flag, value in zip(sys.argv, sys.argv[1:]) if flag == "-c"]
+for expected in EXPECTED_CODEX_OVERRIDES:
+    assert config_args.count(expected) == 1, "missing or duplicated Codex override: " + expected
 def emit(event_type, **fields):
     print(json.dumps({"type": event_type, **fields}), flush=True)
 if behavior == "echo":
@@ -90,7 +90,8 @@ emit("item.completed", item={"type": "agent_message", "text": "Synthetic native 
 emit("turn.completed", usage={"input_tokens": 1, "output_tokens": 6})
 `;
 
-export async function fixture(t, label = "first", mode = "task-guided", prospective = false, codexVersion = "0.171.0") {
+export async function fixture(t, label = "first", mode = "task-guided", prospective = false, codexVersion = "0.171.0",
+  { implementerProfiles, repository: assignmentRepository = repository } = {}) {
   const source = { ...taskGuidedSource };
   const contract = { schemaVersion: 1, outcome: "valid", scope: ["allowed.txt"],
     invariants: ["Fixture isolation"], nonGoals: ["Publication"], adaptableAssumptions: [],
@@ -112,8 +113,10 @@ export async function fixture(t, label = "first", mode = "task-guided", prospect
   const registry = dir("registry");
   const trusted = dir("trusted");
   const evidence = dir("evidence");
-  const [home, xdg, codexHome, reviewSlot] = ["worker-home", "worker-xdg", "worker-codex", "review-slot"].map((name) => dir(name));
-  await Promise.all([trusted, evidence, home, xdg, codexHome, reviewSlot].map((name) => mkdir(name, { mode: 0o700 })));
+  const { home, xdg, codexHome } = implementerProfiles ?? { home: dir("worker-home"), xdg: dir("worker-xdg"), codexHome: dir("worker-codex") };
+  const reviewSlot = dir("review-slot");
+  await Promise.all([trusted, evidence, reviewSlot, ...(implementerProfiles ? [] : [home, xdg, codexHome])]
+    .map((name) => mkdir(name, { mode: 0o700 })));
   const git = (cwd, ...args) => {
     const result = spawnSync("/usr/bin/git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
       { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -143,6 +146,7 @@ export async function fixture(t, label = "first", mode = "task-guided", prospect
     git(sourceCheckout, "branch", "-m", "fixture-source");
     git(sourceCheckout, "worktree", "add", "-qb", "change/runtime", workspace);
   }
+  if (assignmentRepository !== repository) git(workspace, "remote", "set-url", "origin", "https://" + assignmentRepository + ".git");
   const normalizedPlanDigest = hash(Object.entries(source).sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) =>
     JSON.stringify([name, "100644", Buffer.byteLength(value)]) + "\0" + value + "\0").join(""));
   const planDigest = mode === "task-guided" ? normalizedPlanDigest : hash(jsonBytes({
@@ -164,7 +168,9 @@ export async function fixture(t, label = "first", mode = "task-guided", prospect
   };
   const runtimeSha256 = await runtimeIdentity();
   // These pins and qualification records are fixtures only. They cannot qualify the candidate.
-  const executable = await pin("worker", shim.replace("codex-cli 0.171.0", "codex-cli " + codexVersion), 0o700);
+  const expectedOverrides = explicit && !agy ? ['model_reasoning_effort="high"', 'model_provider="openai"'] : [];
+  const executable = await pin("worker", shim.replace("codex-cli 0.171.0", "codex-cli " + codexVersion)
+    .replace("EXPECTED_CODEX_OVERRIDES", JSON.stringify(expectedOverrides)), 0o700);
   const reviewExecutable = await pin("review-bin", "synthetic reviewer pin", 0o700);
   const implementerInventory = [await pin("worker-skill.md", "synthetic worker skill"), await pin("worker-helper.mjs", "synthetic worker helper")];
   const reviewerInventory = [await pin("review-skill.md", "synthetic review skill"), await pin("review-helper.mjs", "synthetic reviewer helper")];
@@ -196,7 +202,7 @@ export async function fixture(t, label = "first", mode = "task-guided", prospect
     restrictions: { allowedClients: ["codex", "claude-code"], allowedModels: ["fixture-codex", "claude-fixture"],
       allowedProviders: ["openai", "anthropic"], requireDistinctModels: true } };
   const host = await locator("host.json", hostValue);
-  const base = { schemaVersion: 1, workspace, change, repository, plan, planDigest, orchestrator: "fixture-owner",
+  const base = { schemaVersion: 1, workspace, change, repository: assignmentRepository, plan, planDigest, orchestrator: "fixture-owner",
     authorSession: "fixture-author", mode, policyRevision: plan, branch: "refs/heads/change/runtime" };
   const approval = await locator("approval.json", { ...base, kind: mode === "goal-first" ? "exact-goal-approval" : "exact-plan-approval",
     approved: true, approvedAt: issuedAt });

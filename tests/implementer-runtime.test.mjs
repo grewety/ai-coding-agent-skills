@@ -134,6 +134,30 @@ test("sealed completion, immutable recovery and explicit slot/claim retirement",
   await assert.rejects(lstat(claimPath(f.registry, repository, change)), { code: "ENOENT" });
 });
 
+test("a busy physical slot leaves a second assignment retryable after release", linuxOnly, async (t) => {
+  const f = await fixture(t);
+  const first = await f.assignment("owns-slot");
+  const [settled] = await run(f, [first]);
+  assert.equal(settled.phase, "completed", settled.reason);
+  const otherRepository = "github.com/fixture/other-slot";
+  const other = await fixture(t, "other-slot", undefined, undefined, undefined,
+    { repository: otherRepository, implementerProfiles: f.pair.implementer });
+  const second = await other.assignment("waits-for-slot");
+  const [busy] = await run(f, [second], { runProbe: () => assert.fail("Busy slot reached preflight") });
+  assert.deepEqual({ phase: busy.phase, resource: busy.resource }, { phase: "occupied", resource: "physical-role-slot" });
+  await assert.rejects(lstat(claimPath(f.registry, otherRepository, change)), { code: "ENOENT" });
+  await assert.rejects(lstat(second.request.evidenceRoots[0]), { code: "ENOENT" });
+
+  const launch = await readState(attemptDirectory(f, "owns-slot"), "launch.json");
+  const release = await f.locator("release-busy-slot.json", { schemaVersion: 1, kind: "exclusive-runtime-release",
+    action: "release-slot", claimId: launch.claimId, change, attempt: "owns-slot", settlementSha256: settled.settlementSha256,
+    orchestrator: first.request.authority.orchestrator, quiescent: true, falloutVerified: true });
+  const released = await observeImplementer(first, { registry: f.registry, action: "release-slot", release });
+  assert.equal(released.phase, "slot-released", released.reason);
+  const [retry] = await run(f, [second]);
+  assert.equal(retry.phase, "completed", retry.reason);
+});
+
 test("process observation treats Linux ESRCH as absence only for the verified procfs stat read", linuxOnly, async (t) => {
   const procStat = "/proc/2/stat";
   const bootId = "/proc/sys/kernel/random/boot_id";

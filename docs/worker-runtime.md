@@ -9,9 +9,9 @@ Use reviewer host schema 3 for frozen USD authority. The default route retains q
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.16.7 and next 0.9.0 packages from the
-   `openspec-development` 1.16.7 bundle and the separately selected
-   orchestration 0.31.4 package from `autonomous-orchestration` 1.21.5.
+   complete delivery 1.16.8 and next 0.9.0 packages from the
+   `openspec-development` 1.16.8 bundle and the separately selected
+   orchestration 0.31.5 package from `autonomous-orchestration` 1.21.6.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.
    Check the exact CLI and supporting file bytes outside the workspace before
@@ -81,7 +81,9 @@ Run the route's native smoke checks before product edits. Require a benign
 read and denied write in read-only mode, a disposable workspace
 write/read/delete in workspace-write mode, denials for protected handoff, Git
 and task paths, and a synthetic credential control. Compare checkout status
-before and after and prove cleanup. Live qualification separately needs
+before and after and prove cleanup. Antigravity's workspace-write probe uses
+the actual launch mounts and a disposable control in each writable root.
+Live qualification separately needs
 positive and negative synthetic service connectivity and publisher denials.
 
 For a separate Docker evaluation, use container-native absolute mount and checkout paths
@@ -115,7 +117,7 @@ Use the pinned CLI with protected assignment and hash inputs.
 | Action | Effect |
 | --- | --- |
 | `--runtime-identity`, `--inspect` | Read the runtime inventory or positively identified original attempt. |
-| `--run` | Check authority and checkout admission, publish the claim and launch record together, then reserve the role slot and run the authorized foreground attempt. |
+| `--run` | Check authority and checkout admission, reserve the role slot, publish the claim and launch record together, and run the authorized foreground attempt. |
 | `--recover` | Read the same process or finish sealing its original settlement. The prompt is sent once. |
 | `--cancel` | Request the verified original supervisor to stop its process tree. |
 | `--release-slot`, `--release-claim` | Retire the exact owned record after verified settlement, fallout and applicable release authority. |

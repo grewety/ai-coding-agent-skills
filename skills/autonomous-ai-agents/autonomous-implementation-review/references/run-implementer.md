@@ -33,7 +33,7 @@ node run-implementer.mjs --release-claim INPUT INPUT_SHA256 RELEASE RELEASE_SHA2
   grant. It uses the same host claim, physical slot, native preflight, bounded
   supervisor and sealed handover as `--run`.
 - `--run` checks bounded local delegation authority and checkout admission,
-  then publishes the initial claim with its launch record, reserves the slot
+  reserves the slot, publishes the initial claim with its launch record,
   and runs native preflight before foreground launch. The selected
   provider route uses a separate single-run inference record. A batch
   admits up to four independent assignments, subject to every grant’s
@@ -222,8 +222,9 @@ Physical slots separately fence canonical profile paths and device/inode
 identities. The shared admission lock serializes checkout identity checks.
 Claims record the checkout device and inode to fence aliases. An active
 older claim without that identity blocks new admission until reconciled
-through its original pinned runtime. Initial admission publishes the claim and its launch record
-together. A failed check before publication leaves the claim available.
+through its original pinned runtime. Initial admission reserves the slot
+before publishing the claim and its launch record together. A busy slot
+leaves the claim available for retry.
 A published claim remains occupied until a verified explicit release.
 An incomplete published record or unknown owner blocks reuse. Preserve the registry
 and handover bytes for read-only diagnosis and any separately authorized
