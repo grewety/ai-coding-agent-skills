@@ -11,9 +11,10 @@ import { acquireClaim, claimPath, defaultRegistry, exclusiveOperation, identifie
 import { verifyPostWorker } from "./implementer-observations.mjs";
 import { currentAttempt, handoffFor, supervisorBinding, verifyTimeoutContinuation } from "./implementer-recovery.mjs";
 import { buildCodexLaunch, smokeCheck } from "./implementer-sandbox.mjs";
-import { agyWriteRoots, buildAgyLaunch } from "./implementer-agy.mjs";
+import { buildAgyLaunch } from "./implementer-agy.mjs";
 import { cancelSupervisor, operationProcess, startSupervisor } from "./implementer-supervisor.mjs";
-import { attemptWindow, checkCheckout, checkoutProtectedPaths, gitState, loadAuthority, maximumBatch, validateInvocation } from "./worker-runtime-policy.mjs";
+import { attemptWindow, checkCheckout, checkoutProtectedPaths, gitState, loadAuthority, maximumBatch,
+  privateCheckoutIdentity, validateInvocation } from "./worker-runtime-policy.mjs";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/, "");
 // Keep this inventory in sync with the delivery verifier and its transitive inventory test.
@@ -38,16 +39,16 @@ export async function runtimeIdentity() {
   return hash(jsonBytes(Object.fromEntries(sources)));
 }
 
-export function retainedIdentity(entry, repository) {
+export function retainedIdentity(entry, repository, checkoutIdentity) {
   const { change, workspace, plan, planDigest } = entry.request.identity;
   return { repository, change, workspace, plan, planDigest, orchestrator: entry.request.authority.orchestrator,
-    authorSession: entry.request.authority.authorSession, approvalSha256: entry.approval.sha256 };
+    authorSession: entry.request.authority.authorSession, approvalSha256: entry.approval.sha256, checkoutIdentity };
 }
 
-async function claimOwnerFor(directory, entry, repository) {
+async function claimOwnerFor(directory, entry, repository, checkoutIdentity) {
   const owner = await readState(directory, "owner.json");
-  const expected = retainedIdentity(entry, repository);
-  need(Object.entries(expected).every(([field, value]) => owner[field] === value), "Claim belongs to another assignment");
+  const expected = retainedIdentity(entry, repository, checkoutIdentity);
+  need(Object.entries(expected).every(([field, value]) => equal(owner[field], value)), "Claim belongs to another assignment or checkout");
   return owner;
 }
 
@@ -65,14 +66,20 @@ async function readHistory(directory) {
   return history;
 }
 
-async function noConcurrentScope(registry, claimDirectory, repository, request) {
+async function checkConcurrentScope(registry, claimDirectory, repository, request, checkoutIdentity) {
   const activeNames = (await readdir(registry)).filter((name) => /^claim-[a-f0-9]{64}$/.test(name));
   need(activeNames.length <= 512, "Host claim inventory exceeds the finite bound");
   for (const name of activeNames) {
     const directory = path.join(registry, name);
     if (directory === claimDirectory) continue;
     const owner = await readState(directory, "owner.json");
-    need(owner.workspace !== request.identity.workspace, "Another retained assignment owns this exact worktree");
+    const previous = owner.checkoutIdentity;
+    need([previous?.device, previous?.inode].every((part) => typeof part === "string" && /^\d+$/.test(part)),
+      "An active worktree claim has no verified physical checkout identity");
+    if (owner.workspace === request.identity.workspace ||
+      previous.device === checkoutIdentity.device && previous.inode === checkoutIdentity.inode) {
+      return { phase: "occupied", resource: "physical-worktree", claimId: owner.claimId };
+    }
     if (owner.repository !== repository) continue;
     for (const launch of await readHistory(directory)) {
       need(launch.mutablePaths.every((existing) => request.mutablePaths.every((next) => separate(existing, next))),
@@ -162,12 +169,8 @@ function physicalReservation(claimId, attempt, roles) {
 const delay = (time) => new Promise((resolve) => setTimeout(resolve, time));
 const milestone = (emit, request, phase, detail = {}) => emit({ attempt: request.identity.attempt, change: request.identity.change, phase, ...detail });
 
-function repositoryLock(registry, repository) {
-  return path.join(registry, "repo-" + hash(repository));
-}
-
-async function withRepositoryLock(registry, repository, callback) {
-  const dir = repositoryLock(registry, repository);
+async function withAdmissionLock(registry, callback) {
+  const dir = path.join(registry, "worktree-admission");
   try { await newDirectory(dir); }
   catch (error) { if (error.code !== "EEXIST") throw error; }
   await privateDirectory(dir);
@@ -195,7 +198,6 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
   const role = roles.pair.implementer;
   const pilot = roles.roleAudit?.implementer;
   const agy = role.client === "agy";
-  if (agy) await agyWriteRoots(request);
   const evidence = request.evidenceRoots[0];
   const excludedRoots = [workspace, registry, ...implementerProfiles(role), ...(roles.pair.reviewer.slot ? [roles.pair.reviewer.slot] : [])];
   need(excludedRoots.every((root) => separate(root, evidence)), "Attempt overlaps repository/profile/worker scratch");
@@ -206,11 +208,12 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
   } catch (error) { if (error.code !== "ENOENT") throw error; }
   const expiry = Math.min(roles.expiresAt, inference.expiresAt);
   attemptWindow(request, grant, roles, [], Date.now(), expiry);
-  // Check the checkout under the repository lock before publishing a launch.
+  // Check the checkout and actual mount layout before publishing a launch.
   const prepare = async (directory, owner, history, { transition, timeoutContinuation }) => {
     const refreshed = await loadAuthority(entry, repository);
     need(equal(refreshed.grant, grant) && equal(refreshed.inference, inference), "Execution authority changed at claim admission");
     await checkCheckout(request, grant, { allowRetainedProgress: Boolean(timeoutContinuation) });
+    if (agy) await buildAgyLaunch(request, role, registry, pilot, protectedFiles);
     const now = Date.now();
     const { deadline, timeoutMs } = attemptWindow(request, grant, roles, history, owner.createdAt, expiry, now);
     const binding = physicalReservation(owner.claimId, attempt, roles);
@@ -240,16 +243,19 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
     } finally { await rm(staging, { recursive: true, force: true }); }
     return { launch, binding, owner, slotDirectory, attemptDirectory: path.join(claimDirectory, name) };
   };
-  const prepared = await withRepositoryLock(registry, repository, async () => {
-    await noConcurrentScope(registry, claimDirectory, repository, request);
+  const prepared = await withAdmissionLock(registry, async () => {
+    const checkoutIdentity = await privateCheckoutIdentity(workspace);
+    need(equal(checkoutIdentity, grant.checkoutIdentity), "Granted physical worktree identity differs");
+    const occupied = await checkConcurrentScope(registry, claimDirectory, repository, request, checkoutIdentity);
+    if (occupied) return occupied;
     let admission;
     if (predecessor === null) {
-      const claim = await acquireClaim(registry, retainedIdentity(entry, repository),
+      const claim = await acquireClaim(registry, retainedIdentity(entry, repository, checkoutIdentity),
         (staging, owner) => prepare(staging, owner, [], { transition: "initial" }));
       if (claim.occupied) return { phase: "occupied", resource: "repository-change" };
       admission = claim.prepared;
     } else {
-      const owner = await claimOwnerFor(claimDirectory, entry, repository);
+      const owner = await claimOwnerFor(claimDirectory, entry, repository, checkoutIdentity);
       admission = await exclusiveOperation(claimDirectory, async () => {
         need(await readState(claimDirectory, "claim-release.json", true) === null, "Original assignment has closed");
         const history = await readHistory(claimDirectory);
@@ -379,14 +385,16 @@ async function retainedContext(entry, registry) {
   await privateDirectory(registry);
   const repository = repositoryIdentity(workspace);
   const claimDirectory = claimPath(registry, repository, change);
-  const owner = await claimOwnerFor(claimDirectory, entry, repository);
+  const { grant, prospective } = await loadAuthority(entry, repository);
+  const checkoutIdentity = await privateCheckoutIdentity(workspace);
+  need(equal(checkoutIdentity, grant.checkoutIdentity), "Original physical worktree identity differs");
+  const owner = await claimOwnerFor(claimDirectory, entry, repository, checkoutIdentity);
   const attemptDirectory = path.join(claimDirectory, "attempt-" + attempt);
   const launch = await readState(attemptDirectory, "launch.json");
   const runtimeSha256 = await runtimeIdentity();
   need(launch.repository === repository && launch.claimId === owner.claimId && launch.attempt === attempt &&
     launch.requestSha256 === hash(requestBytes(entry.request)) && launch.invocationSha256 === hash(jsonBytes(entry)) &&
     launch.runtimeSha256 === runtimeSha256, "Original retained attempt, runtime or request differs");
-  const { grant, prospective } = await loadAuthority(entry, repository);
   const roles = await bindPair(entry, grant, runtimeSha256, registry, prospective);
   need(equal(roles.pair, launch.pair) && equal(roles.roleAudit, launch.roleAudit) && equal(roles.physicalSlot, launch.slot) &&
     equal(physicalReservation(launch.claimId, attempt, roles), launch.reservation), "Original pinned role or physical slot differs");
@@ -438,8 +446,11 @@ export async function observeImplementer(entry, { registry = defaultRegistry(), 
       return { phase: action === "release-slot" ? "slot-released" : "claim-release-recorded", quiescent: true };
     }).then(async (result) => {
       if (action !== "release-claim") return result;
-      await withRepositoryLock(registry, context.repository, async () => {
-        need((await claimOwnerFor(claimDirectory, entry, context.repository)).claimId === launch.claimId, "Claim owner changed during closure");
+      await withAdmissionLock(registry, async () => {
+        const checkoutIdentity = await privateCheckoutIdentity(entry.request.identity.workspace);
+        need(equal(checkoutIdentity, context.grant.checkoutIdentity) &&
+          (await claimOwnerFor(claimDirectory, entry, context.repository, checkoutIdentity)).claimId === launch.claimId,
+        "Claim owner changed during closure");
         await rename(claimDirectory, claimDirectory + "-retired-" + launch.claimId);
         await syncDirectory(registry);
       });

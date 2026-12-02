@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { link, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { agyVersionFlags, bindAgyContainment, buildAgyLaunch } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-agy.mjs";
+import { fileURLToPath } from "node:url";
+import { change, explicitHost, fixture as runtimeFixture, repository } from "./implementer-runtime-fixtures.mjs";
+import { bindAgyContainment, buildAgyLaunch } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-agy.mjs";
 import { runImplementers } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { auditAgyCapture, captureObservation, verifyPostWorker } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-observations.mjs";
 import { currentAttempt, supervisorBinding } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-recovery.mjs";
 import { smokeCheck } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-sandbox.mjs";
 import { startSupervisor, supervisorState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
-import { writeState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
+import { claimPath, readState, writeState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { gitState, privateCheckoutIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import { readDelegation } from "../skills/software-development/openspec-delivery/scripts/delegated-delivery.mjs";
 
 const linux = { skip: process.platform !== "linux" };
 const session = "3a394c18-93b0-4c3e-93cc-be13abf00688";
@@ -121,6 +124,8 @@ test("agy refuses ambiguous root, path aliases, ambient settings and protected s
 
 test("agy preflight needs version, native flags and both settled containment controls", linux, async (t) => {
   const f = await fixture(t);
+  const help = "--input-format text|stream-json\n--output-format text|json|stream-json\n--settings file-or-json\n" +
+    "--disable-slash-commands\n--model model\n--effort low|medium|high|xhigh|max\n";
   const calls = [];
   const run = async (command, args, options) => {
     assert.equal(command, f.pilot.containment.path);
@@ -131,14 +136,17 @@ test("agy preflight needs version, native flags and both settled containment con
     calls.push(tool.endsWith("/agy") ? flag : mode);
     if (mode === "workspace-write") await unlink(args[args.indexOf(mode) + 2]);
     return { quiescent: true, outcome: "exit", code: 0, stdout: Buffer.from(mode ? "WORKSPACE_PROBE_OK " + mode :
-      flag === "--version" ? f.role.version : agyVersionFlags.join(" ")) };
+      flag === "--version" ? f.role.version : help) };
   };
   assert.deepEqual((await smokeCheck({ ...f, run })).proof.map(({ mode }) => mode), ["read-only", "workspace-write"]);
   assert.deepEqual(calls, ["--version", "--help", "read-only", "workspace-write"]);
-  await assert.rejects(smokeCheck({ ...f, run: async (...args) => {
-    const result = await run(...args);
-    return args[1].at(-1) === "--help" ? { ...result, stdout: Buffer.from("--version") } : result;
-  } }), /does not provide/);
+  for (const omitted of help.trim().split("\n").map((line) => line.split(" ")[0])) {
+    await assert.rejects(smokeCheck({ ...f, run: async (...args) => {
+      const result = await run(...args);
+      if (args[1].at(-1) !== "--help") return result;
+      return { ...result, stdout: Buffer.from(help.split("\n").filter((line) => line.split(" ")[0] !== omitted).join("\n")) };
+    } }), /does not provide/, omitted);
+  }
 });
 
 test("agy native handover requires one exact workspace, session and allowed tool stream", () => {
@@ -203,4 +211,81 @@ test("single-worker agy selection rejects batch admission before registry or dis
   const entry = (attempt, implementer) => ({ implementer, request: { identity: { attempt } } });
   await assert.rejects(runImplementers([entry("one", "agy"), entry("two", "codex")], { registry: f.p("uncreated") }),
     /single-worker invocation/);
+});
+
+const runAssignment = async (fixture, entry, options = {}) => (await runImplementers([entry], { registry: fixture.registry,
+  runProbe: async () => ({ proof: [] }), ...options }))[0];
+
+test("delivery admits a completed agy handover from the pinned original worker", linux, async (t) => {
+  const f = await runtimeFixture(t, "agy");
+  const hostPin = await explicitHost(t, f);
+  const omitted = await f.assignment("selector-omitted", "valid", { hostPin });
+  const blocked = await runAssignment(f, omitted, { runProbe: () => assert.fail("Unselected agy reached preflight") });
+  assert.match(blocked.reason, /selector and pinned workspace-write route differ/);
+  const entry = { ...await f.assignment("one-agy", "valid", { hostPin }), implementer: "agy" };
+  const handover = await runAssignment(f, entry);
+  assert.equal(handover.phase, "completed", handover.reason);
+  const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/run-implementer.mjs", import.meta.url));
+  const admitted = await readDelegation({ repo: f.workspace, deliveryPhase: "boundary",
+    approval: { reference: entry.approval.path }, grant: { reference: entry.grant.path },
+    delegation: { verifier, verifierSha256: hash(await readFile(verifier)),
+      runtimeSha256: f.hostValue.runtimeSha256,
+      assignment: await f.locator("delegation.json", { schemaVersion: 1, assignments: [entry] }) } },
+  { context: { inputs: entry.request.identity.inputs }, policy: { mode: "task-guided", policyRevision: f.plan },
+    identity: entry.request.identity, implementation: { branch: "change/runtime" } }, f.registry);
+  assert.equal(admitted.phase, "settled");
+  assert.equal(admitted.result.runtime.client, "agy");
+  assert.deepEqual(admitted.result.outputs, { "allowed.txt": hash("Allowed source\nsynthetic scoped output\n") });
+  assert.deepEqual(await admitted.checkWorkingOutputs(), admitted.result.outputs);
+});
+
+test("agy rejects a regular clone before publishing either reservation", linux, async (t) => {
+  const f = await runtimeFixture(t, "agy-regular");
+  const hostPin = await explicitHost(t, f);
+  const entry = { ...await f.assignment("regular-clone", "valid", { hostPin }), implementer: "agy" };
+  const outcome = await runAssignment(f, entry, { runProbe: () => assert.fail("Regular clone reached preflight") });
+  assert.equal(outcome.phase, "blocked");
+  assert.match(outcome.reason, /agy requires a linked Git worktree/);
+  assert.deepEqual((await readdir(f.registry)).filter((name) => /^(claim|slot)-/.test(name)), []);
+});
+
+test("an active agy worker excludes a second independent single-entry invocation", linux, async (t) => {
+  const f = await runtimeFixture(t, "agy");
+  const hostPin = await explicitHost(t, f);
+  const first = { ...await f.assignment("hold-first", "hold-agy-fixture", { hostPin, grant: { limits: { timeoutMs: 12000 } } }), implementer: "agy" };
+  const second = { ...await f.assignment("overlap-second", "valid", { hostPin }), implementer: "agy" };
+  const running = Promise.withResolvers();
+  const pending = runAssignment(f, first, { emit: (event) => {
+    if (event.phase === "running" && event.session) running.resolve();
+  } });
+  try {
+    await Promise.race([running.promise, pending.then((result) => assert.fail("First worker exited before overlap: " + JSON.stringify(result)))]);
+    const owner = await readState(claimPath(f.registry, repository, change), "owner.json");
+    assert.deepEqual(owner.checkoutIdentity, await privateCheckoutIdentity(f.workspace));
+    const result = await runAssignment(f, second, { runProbe: () => assert.fail("Overlapping invocation reached preflight") });
+    assert.equal(result.phase, "occupied");
+    assert.equal(result.resource, "repository-change");
+  } finally {
+    await writeFile(f.dir("trusted", "release-agy"), "");
+  }
+  const result = await pending;
+  assert.equal(result.phase, "completed", result.reason);
+});
+
+test("admission compares physical worktrees even when retained paths and repository keys differ", linux, async (t) => {
+  const f = await runtimeFixture(t, "agy");
+  const hostPin = await explicitHost(t, f);
+  const entry = { ...await f.assignment("alias-request", "valid", { hostPin }), implementer: "agy" };
+  const otherRepository = "github.com/example/other";
+  const active = claimPath(f.registry, otherRepository, "retained-claim");
+  await mkdir(active, { mode: 0o700, recursive: true });
+  const owner = { repository: otherRepository, workspace: f.dir("different-canonical-path"), claimId: "retained-fixture" };
+  const check = () => runAssignment(f, entry, { runProbe: () => assert.fail("Conflicting claim reached preflight") });
+  await writeState(active, "owner.json", owner);
+  assert.match((await check()).reason, /no verified physical checkout identity/);
+  await unlink(path.join(active, "owner.json"));
+  await writeState(active, "owner.json", { ...owner, checkoutIdentity: await privateCheckoutIdentity(f.workspace) });
+  const result = await check();
+  assert.equal(result.phase, "occupied");
+  assert.equal(result.resource, "physical-worktree");
 });

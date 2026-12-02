@@ -219,7 +219,10 @@ passwd home. Every worktree and clone on the qualified host must see
 the same private registry. SSH and HTTPS origin spellings normalize to
 one repository key, with the full change name as the other claim component.
 Physical slots separately fence canonical profile paths and device/inode
-identities. Initial admission publishes the claim and its launch record
+identities. The shared admission lock serializes checkout identity checks.
+Claims record the checkout device and inode to fence aliases. An active
+older claim without that identity blocks new admission until reconciled
+through its original pinned runtime. Initial admission publishes the claim and its launch record
 together. A failed check before publication leaves the claim available.
 A published claim remains occupied until a verified explicit release.
 An incomplete published record or unknown owner blocks reuse. Preserve the registry
