@@ -95,7 +95,8 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   const cli = (...args) => isWindows ?
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
-  assert.match((await cli("--version")).stdout, /^1\.7\.1\s*$/);
+  assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
+  assert.match((await cli("--version")).stdout, /^1\.7\.2\s*$/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*doctor.*reconcile.*view/);
   const reference = await referenceVault(path.join(scratch, "canonical"), env);
   await cli("init", "npm-vault", "--yes");
