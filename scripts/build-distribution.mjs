@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
+import { parse } from "yaml";
 import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
 
 const scriptRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -106,11 +107,36 @@ async function canonicalize(target) {
   }
 }
 
-function assertOutsideSource(source, destination) {
+function assertOutsideSource(source, destination, label = "canonical skill source") {
   if (source === destination || source.startsWith(`${destination}${path.sep}`) ||
       destination.startsWith(`${source}${path.sep}`)) {
-    throw new Error("Output directory must not overlap canonical skill source");
+    throw new Error(`Output directory must not overlap ${label}`);
   }
+}
+
+export async function buildWikiInstallers(root) {
+  const installers = new Map();
+  const installerRoot = path.join(root, "scripts/installers");
+  if (!(await info(installerRoot))) return installers;
+  await rejectSymlink(installerRoot);
+  const stageFile = path.join(installerRoot, "stage.mjs");
+  await rejectSymlink(stageFile);
+  const stage = await readFile(stageFile, "utf8");
+  for (const file of ["install.sh", "install.ps1"]) {
+    const source = path.join(installerRoot, file);
+    await rejectSymlink(source);
+    const template = await readFile(source, "utf8");
+    const marker = "__DELIVERY_WIKI_STAGE__";
+    if (template.split(marker).length !== 2) throw new Error(`Expected one embedded stage in ${file}`);
+    const escapedStage = stage.replaceAll("'", file.endsWith(".sh") ? "'\\''" : "''");
+    installers.set(file, Buffer.from(template.replace(marker, () => escapedStage)));
+  }
+  return installers;
+}
+
+export async function canonicalSkillVersion(directory) {
+  const skill = await readFile(path.join(directory, "SKILL.md"), "utf8");
+  return parse(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(skill)[1]).version;
 }
 
 export async function buildDistribution({ root = scriptRoot, output }) {
@@ -125,6 +151,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   // into the canonical source subtree would pass the lexical comparison.
   const destination = await canonicalize(requested);
   assertOutsideSource(path.join(canonicalRoot, "skills"), destination);
+  assertOutsideSource(await canonicalize(path.join(canonicalRoot, "scripts/installers")), destination, "installer source");
   // The owned catalog directory is source too: a link there would redirect metadata
   // reads. Resolve through canonicalRoot so aliases above the project root stay allowed.
   await rejectSymlink(path.join(canonicalRoot, ".claude-plugin"));
@@ -171,29 +198,13 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   });
   const scaffold = path.join(canonicalRoot, "skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs");
   const starters = [];
-  const installers = new Map();
+  const installers = await buildWikiInstallers(canonicalRoot);
   if (await info(scaffold)) {
     await rejectSymlink(scaffold);
     const { starterFiles } = await import(pathToFileURL(scaffold).href);
     const files = starterFiles();
     files[".githooks/pre-commit"] = [files[".githooks/pre-commit"], { os: 3, attrs: 0o100755 << 16 }];
     starters.push(archive("delivery-wiki-starter", "delivery-wiki-starter.zip", files));
-    const installerRoot = path.join(canonicalRoot, "scripts/installers");
-    if (await info(installerRoot)) {
-      await rejectSymlink(installerRoot);
-      const stageFile = path.join(installerRoot, "stage.mjs");
-      await rejectSymlink(stageFile);
-      const stage = await readFile(stageFile, "utf8");
-      for (const file of ["install.sh", "install.ps1"]) {
-        const source = path.join(installerRoot, file);
-        await rejectSymlink(source);
-        const template = await readFile(source, "utf8");
-        const marker = "__DELIVERY_WIKI_STAGE__";
-        if (template.split(marker).length !== 2) throw new Error(`Expected one embedded stage in ${file}`);
-        const escapedStage = stage.replaceAll("'", file.endsWith(".sh") ? "'\\''" : "''");
-        installers.set(file, Buffer.from(template.replace(marker, () => escapedStage)));
-      }
-    }
   }
   const catalog = { plugins, skills, starters };
   const result = await buildWellKnownSkills({ root: canonicalRoot, output: destination });

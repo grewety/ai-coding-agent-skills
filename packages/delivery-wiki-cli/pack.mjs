@@ -1,32 +1,27 @@
-import { copyFile, lstat, mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { discoverSkillPackages } from "../../scripts/build-well-known-skills.mjs";
+import { canonicalSkillVersion } from "../../scripts/build-distribution.mjs";
 
-const packageRoot = fileURLToPath(new URL(".", import.meta.url));
-const canonical = fileURLToPath(new URL("../../skills/delivery-operations/wiki-delivery-sync/", import.meta.url));
-const dist = path.join(packageRoot, "dist");
-const output = path.join(dist, "wiki-delivery-sync");
-const manifest = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
-const metadata = await readFile(path.join(canonical, "SKILL.md"), "utf8");
-if (/^version: ([0-9.]+)$/m.exec(metadata)?.[1] !== manifest.version) throw new Error("Wiki skill and npm versions differ");
-
-async function copy(relative) {
-  const source = path.join(canonical, relative);
-  const target = path.join(output, relative);
-  const info = await lstat(source);
-  if (info.isFile()) {
-    await copyFile(source, target);
-  } else if (info.isDirectory()) {
-    await mkdir(target);
-    for (const name of (await readdir(source)).sort()) {
-      if (!/^[a-z0-9][a-z0-9_.-]*$/i.test(name)) throw new Error(`Invalid package file: ${name}`);
-      await copy(path.join(relative, name));
-    }
-  } else throw new Error(`Expected a regular canonical package file: ${relative}`);
+export async function preparePackage(root) {
+  const packageRoot = path.join(root, "packages/delivery-wiki-cli");
+  const dist = path.join(packageRoot, "dist");
+  const manifest = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
+  const skill = (await discoverSkillPackages({ root })).find(({ name }) => name === "wiki-delivery-sync");
+  if (!skill || skill.relativePath.split(path.sep).join("/") !== "delivery-operations/wiki-delivery-sync" ||
+      await canonicalSkillVersion(skill.directory) !== manifest.version) throw new Error("Missing canonical wiki skill or mismatched npm version");
+  await mkdir(dist, { recursive: true });
+  if (!(await lstat(dist)).isDirectory()) throw new Error("Package dist must be a regular directory");
+  const output = path.join(dist, skill.name);
+  await rm(output, { recursive: true, force: true });
+  for (const file of skill.files) {
+    const target = path.join(output, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await copyFile(path.join(skill.directory, file), target);
+  }
 }
 
-await mkdir(dist, { recursive: true });
-if (!(await lstat(dist)).isDirectory()) throw new Error("Package dist must be a regular directory");
-await rm(output, { recursive: true, force: true });
-await mkdir(output);
-for (const name of ["SKILL.md", "assets", "references", "scripts", "templates"]) await copy(name);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await preparePackage(fileURLToPath(new URL("../..", import.meta.url)));
+}

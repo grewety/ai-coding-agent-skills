@@ -57,6 +57,13 @@ a private binding proposal, follow the merge and retry steps below. Bootstrap
 output describes local setup. GitHub Release and npm availability require
 separate publication verification.
 
+The installer displays the Git hook configuration and the full checkout and
+repository identity for first-project registration. Use `--no-hooks` or
+`-NoHooks` to preserve an incompatible inherited hook setting or shared Git
+configuration. Bootstrap can write worktree-specific hooks when Git already
+has worktree configuration enabled. Choose a temporary directory outside
+the selected vault for asset extraction and scaffold previews.
+
 ## Bootstrap a new vault
 
 1. Inspect the selected directory and existing Git configuration. If needed,

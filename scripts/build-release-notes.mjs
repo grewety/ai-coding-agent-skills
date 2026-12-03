@@ -2,9 +2,11 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { unzipSync } from "fflate";
 import { discoverSkillPackages } from "./build-well-known-skills.mjs";
+import { buildWikiInstallers, canonicalSkillVersion } from "./build-distribution.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const project = "https://github.com/grewety/ai-coding-agent-skills";
@@ -12,6 +14,44 @@ const headings = ["Features", "Fixes", "Documentation", "Operations and governan
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const byName = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const code = "\x60";
+
+async function verifyBuiltSources(root, output, packages, marketplace) {
+  const contents = new Map();
+  for (const { name, directory, files } of packages) {
+    contents.set(name, Object.fromEntries(await Promise.all(files.map(async (file) =>
+      [file, await readFile(path.join(directory, file))]))));
+  }
+  async function archive(file, expected, generated = []) {
+    const actual = unzipSync(await readFile(path.join(output, "downloads", file)));
+    if (Object.keys(actual).length !== Object.keys(expected).length + generated.length ||
+        generated.some((name) => !actual[name]) || Object.entries(expected).some(([name, bytes]) =>
+          !actual[name] || !Buffer.from(actual[name]).equals(bytes))) {
+      throw new Error(`Built asset differs from canonical source: ${file}`);
+    }
+  }
+  const under = (prefix, files) => Object.entries(files).map(([name, bytes]) => [`${prefix}/${name}`, bytes]);
+  for (const { name } of packages) await archive(`${name}.zip`, Object.fromEntries(under(name, contents.get(name))));
+  const license = await readFile(path.join(root, "LICENSE"));
+  for (const plugin of marketplace.plugins) {
+    const selected = plugin.skills.flatMap((directory) => {
+      const pkg = packages.find(({ relativePath }) => `./skills/${relativePath.split(path.sep).join("/")}` === directory);
+      if (!pkg) throw new Error(`Unknown canonical plugin skill: ${directory}`);
+      return under(`skills/${pkg.name}`, contents.get(pkg.name));
+    });
+    const manifest = { name: plugin.name, version: plugin.version, description: plugin.description, author: marketplace.owner, license: "MIT" };
+    await archive(`${plugin.name}.plugin.zip`, { ...Object.fromEntries(selected), LICENSE: license,
+      ".claude-plugin/plugin.json": Buffer.from(JSON.stringify(manifest, null, 2) + "\n") }, ["README.md"]);
+  }
+  const wiki = packages.find(({ name }) => name === "wiki-delivery-sync");
+  if (!wiki) throw new Error("Missing canonical wiki scaffold");
+  const { starterFiles } = await import(pathToFileURL(path.join(wiki.directory, "scripts/scaffold.mjs")).href);
+  await archive("delivery-wiki-starter.zip", starterFiles());
+  const installers = await buildWikiInstallers(root);
+  if (installers.size !== 2) throw new Error("Missing canonical installers");
+  for (const [file, bytes] of installers) {
+    if (!(await readFile(path.join(output, file))).equals(bytes)) throw new Error(`Built asset differs from canonical source: ${file}`);
+  }
+}
 
 export async function buildReleaseNotes({ root, output, tag }) {
   if (!/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(tag ?? "")) throw new Error("Expected an exact vX.Y.Z tag");
@@ -27,6 +67,8 @@ export async function buildReleaseNotes({ root, output, tag }) {
     if (changes.split("\n").filter((line) => line === `### ${heading}`).length !== 1) throw new Error(`Missing or duplicate changelog category: ${heading}`);
   }
   const packages = await discoverSkillPackages({ root });
+  const skillVersions = new Map(await Promise.all(packages.map(async ({ name, directory }) =>
+    [name, await canonicalSkillVersion(directory)])));
   const marketplace = await readJson(path.join(root, ".claude-plugin/marketplace.json"));
   const catalog = await readJson(path.join(output, "downloads/index.json"));
   const starters = ["delivery-wiki-starter.zip"];
@@ -52,6 +94,7 @@ export async function buildReleaseNotes({ root, output, tag }) {
   }
   const sums = sortedAssets.map(({ file, sha256 }) => `${sha256}  ${file}\n`).join("");
   if (await readFile(path.join(output, "SHA256SUMS.txt"), "utf8") !== sums) throw new Error("SHA256SUMS.txt differs from verified release assets");
+  await verifyBuiltSources(root, output, packages, marketplace);
   const source = `${project}/releases/download/${tag}`;
   const lines = [
     `# ${tag}`, "", "## Highlights and changes", "", changes, "", "## Quick start", "",
@@ -64,7 +107,7 @@ export async function buildReleaseNotes({ root, output, tag }) {
     "## Skill and Claude bundle inventory", "", "| Bundle | Version | Skills |", "| --- | --- | ---: |",
     ...[...marketplace.plugins].sort((a, b) => byName(a.name, b.name)).map(({ name, version, skills }) => `| ${name} | ${version} | ${skills.length} |`),
     "", "| Skill | Version | Package files |", "| --- | --- | ---: |",
-    ...[...packages].sort((a, b) => byName(a.name, b.name)).map(({ name, version, files }) => `| ${name} | ${version} | ${files.length} |`),
+    ...[...packages].sort((a, b) => byName(a.name, b.name)).map(({ name, files }) => `| ${name} | ${skillVersions.get(name)} | ${files.length} |`),
     "", "## Upgrade and verification", "",
     "The wiki requires Node 22+ and Git. The repository OpenSpec workflow requires OpenSpec 2.2.0 on Node 22.20.0+.",
     "For an existing vault, use the candidate skill's `wiki.mjs upgrade --root <vault> --dry-run` and follow the packaged bootstrap and migration runbook before applying any changes.",

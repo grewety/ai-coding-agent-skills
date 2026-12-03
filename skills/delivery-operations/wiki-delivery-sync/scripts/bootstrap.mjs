@@ -50,10 +50,21 @@ function unchanged(first, current) {
   return first.gitRoot === current.gitRoot && first.info?.dev === current.info?.dev && first.info?.ino === current.info?.ino;
 }
 
-function hooks(root, configure = false) {
-  const result = git(["-C", root, "config", "--local", "--get-all", "core.hooksPath"], [0, 1]);
-  if (result.status === 0 && result.stdout.trimEnd() !== ".githooks") throw new Error("Existing Git hooks configuration requires reconciliation");
-  if (result.status === 1 && configure) git(["-C", root, "config", "--local", "--add", "core.hooksPath", ".githooks"]);
+function hookPlan(root) {
+  const config = (...args) => git(["-C", root, "config", ...args], [0, 1]);
+  const effective = config("--show-origin", "--get", "core.hooksPath");
+  const originAndValue = effective.status === 0 ? effective.stdout.trimEnd() : null;
+  if (originAndValue !== null && originAndValue.split("\t").at(-1) !== ".githooks") {
+    throw new Error(`Incompatible effective core.hooksPath (${originAndValue}); use --no-hooks to preserve it`);
+  }
+  const extension = config("--local", "--bool", "--get", "extensions.worktreeConfig");
+  const worktreeConfig = extension.status === 0 && extension.stdout.trim() === "true";
+  const dirs = git(["-C", root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"]).stdout.trimEnd().split(/\r?\n/);
+  const worktrees = git(["-C", root, "worktree", "list", "--porcelain", "-z"]).stdout.split("\0");
+  if (!worktreeConfig && (dirs[0] !== dirs[1] || worktrees.filter((entry) => entry.startsWith("worktree ")).length > 1)) {
+    throw new Error("Git configuration is shared with another worktree; use --no-hooks or separately authorize worktree configuration");
+  }
+  return { scope: worktreeConfig ? "--worktree" : "--local", originAndValue };
 }
 
 function projectOptions(values) {
@@ -69,13 +80,23 @@ function projectOptions(values) {
   return { project, repository, repositoryRoot, repositoryHost };
 }
 
-function previewScratch(project, skipHooks, initialProject) {
-  const scratch = mkdtempSync(path.join(realpathSync(tmpdir()), "delivery-wiki-preview-"));
+function scratchPrefix(root) {
+  const temp = realpathSync(tmpdir());
+  const relative = path.relative(root, temp);
+  if (!relative || !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep)) {
+    throw new Error("Temporary root overlaps the selected vault");
+  }
+  const prefix = "delivery-wiki-preview-";
+  return path.join(temp, path.basename(root).toLowerCase().startsWith(prefix) ? "wiki-preview-" : prefix);
+}
+
+function previewScratch(project, initialProject, prefix) {
+  const scratch = mkdtempSync(prefix);
   try {
     git(["init", "--quiet", "--template=", scratch]);
-    const preview = initVault(scratch, { dryRun: true, skipHooks, initialProject });
+    const preview = initVault(scratch, { dryRun: true, skipHooks: true, initialProject });
     if (!project) return { preview };
-    initVault(scratch, { confirm: true, previewId: preview.previewId, skipHooks, initialProject });
+    initVault(scratch, { confirm: true, previewId: preview.previewId, skipHooks: true, initialProject });
     return { preview, projectPreview: addProject(scratch, { ...project, dryRun: true }) };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -109,31 +130,51 @@ export async function bootstrap(args) {
     const project = projectOptions(values);
     if (project?.repositoryRoot === root) throw new Error("Vault and repository roots must differ");
     const before = targetState(root);
+    const prefix = scratchPrefix(root);
     const initialProject = before.gitRoot ? undefined : project ?? undefined;
-    if (!skipHooks && before.gitRoot) hooks(root);
+    const inheritedHook = !skipHooks && !before.gitRoot ?
+      git(["-C", path.dirname(root), "config", "--show-scope", "--show-origin", "--get-all", "core.hooksPath"], [0, 1]).stdout
+        .trimEnd().split(/\r?\n/).filter((line) => /^(?:global|system|command)\t/.test(line)).at(-1)?.replace(/^\w+\t/, "") : null;
+    if (inheritedHook && inheritedHook.split("\t").at(-1) !== ".githooks") {
+      throw new Error(`Incompatible effective core.hooksPath (${inheritedHook}); use --no-hooks to preserve it`);
+    }
+    const hookPreview = skipHooks ? null : before.gitRoot ? hookPlan(root) :
+      { scope: "--local", originAndValue: inheritedHook ?? null };
     const staged = before.gitRoot ? {
-      preview: initVault(root, { dryRun: true, skipHooks }),
+      preview: initVault(root, { dryRun: true, skipHooks: true }),
       ...(project ? { projectPreview: nodeInfo(path.join(root, "_meta/local.md")) ?
-        addProject(root, { ...project, dryRun: true }) : previewScratch(project, skipHooks).projectPreview } : {}),
-    } : previewScratch(project, skipHooks, initialProject);
-    console.log(JSON.stringify({ root, gitInit: !before.gitRoot, configureHooks: !skipHooks, ...staged }, null, 2));
+        addProject(root, { ...project, dryRun: true }) : previewScratch(project, undefined, prefix).projectPreview } : {}),
+    } : previewScratch(project, initialProject, prefix);
+    console.log(JSON.stringify({ root, gitInit: !before.gitRoot, hooks: hookPreview,
+      ...(project ? { firstProject: { key: project.project, repository: `${project.repositoryHost ?? "github.com"}/${project.repository}`,
+        checkout: project.repositoryRoot } } : {}), ...staged }, null, 2));
     if (dryRun) return;
     if (!yes) {
       if (!prompt) throw new Error("Confirmation requires a terminal or explicit --yes");
       if (!/^y(?:es)?$/i.test((await prompt.question("Apply the preview to the selected vault? [y/N] ")).trim())) return;
     }
     if (!unchanged(before, targetState(root))) throw new Error("Vault changed after preview; preview again");
+    if (JSON.stringify(projectOptions(values)) !== JSON.stringify(project)) throw new Error("Project binding changed; preview again");
+    if (before.gitRoot && hookPreview && JSON.stringify(hookPlan(root)) !== JSON.stringify(hookPreview)) {
+      throw new Error("Git hooks configuration changed; preview again");
+    }
     if (!before.gitRoot) {
       if (!before.info) mkdirSync(root);
       git(["init", "--quiet", "--template=", root]);
     }
-    const confirmed = before.gitRoot ? staged.preview : initVault(root, { dryRun: true, skipHooks, initialProject });
+    const confirmed = before.gitRoot ? staged.preview : initVault(root, { dryRun: true, skipHooks: true, initialProject });
     if (JSON.stringify(confirmed.changes) !== JSON.stringify(staged.preview.changes) ||
         confirmed.baseline.baseline_revision !== staged.preview.baseline.baseline_revision) {
       throw new Error("Initialization plan changed; preview again");
     }
-    initVault(root, { confirm: true, previewId: confirmed.previewId, skipHooks, initialProject });
-    if (!skipHooks) hooks(root, true);
+    if (hookPreview && JSON.stringify(hookPlan(root)) !== JSON.stringify(hookPreview)) {
+      throw new Error("Git hooks configuration changed; preview again");
+    }
+    initVault(root, { confirm: true, previewId: confirmed.previewId, skipHooks: true, initialProject });
+    if (hookPreview) {
+      if (JSON.stringify(hookPlan(root)) !== JSON.stringify(hookPreview)) throw new Error("Git hooks configuration changed; preview again");
+      if (hookPreview.originAndValue === null) git(["-C", root, "config", hookPreview.scope, "--add", "core.hooksPath", ".githooks"]);
+    }
     console.log(`Vault initialized at ${root}`);
     if (project) {
       const current = addProject(root, { ...project, dryRun: true });

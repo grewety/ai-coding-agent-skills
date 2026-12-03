@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, open, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, open, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs, TextDecoder } from "node:util";
 import { inflateRawSync } from "node:zlib";
 
@@ -119,9 +120,34 @@ async function main(args) {
   if (args.some((arg) => arg === "--help" || arg === "-h")) return console.log(usage);
   const git = spawnSync("git", ["--version"], { stdio: "ignore" });
   if (git.status !== 0) throw new Error("Install Git, add it to PATH and retry");
-  const { values, tokens } = parseArgs({ args, tokens: true, strict: false, allowPositionals: true, options: {
-    version: { type: "string" }, "base-url": { type: "string" },
+  const textFlags = ["version", "base-url", "dir", "root", "project", "repository", "repo", "repository-root",
+    "repo-root", "repository-host", "repo-host"];
+  const { values, tokens, positionals } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
+    ...Object.fromEntries(textFlags.map((name) => [name, { type: "string" }])),
+    yes: { type: "boolean", short: "y" }, "dry-run": { type: "boolean" }, "no-hooks": { type: "boolean" },
   } });
+  if (positionals.length + Number(values.dir !== undefined) + Number(values.root !== undefined) > 1) {
+    throw new Error("Supply one target vault directory");
+  }
+  let dir = values.dir ?? values.root ?? positionals[0] ?? process.env.DELIVERY_WIKI_DIR;
+  if (!dir && process.stdin.isTTY && !values.yes && process.env.DELIVERY_WIKI_YES !== "1") {
+    const prompt = createInterface({ input: process.stdin, output: process.stderr });
+    try { dir = (await prompt.question("New delivery wiki directory: ")).trim(); }
+    finally { prompt.close(); }
+  }
+  if (!dir) throw new Error("Set --dir or DELIVERY_WIKI_DIR to select a vault");
+  const root = path.resolve(dir);
+  const parent = path.dirname(root);
+  const rootInfo = await lstat(root).catch((error) => { if (error.code !== "ENOENT") throw error; });
+  if (parent === root || await realpath(parent) !== parent || rootInfo && (!rootInfo.isDirectory() || await realpath(root) !== root)) {
+    throw new Error("Select a canonical vault directory with an existing parent");
+  }
+  const temp = await realpath(tmpdir());
+  const relative = path.relative(root, temp);
+  if (!relative || !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep)) {
+    throw new Error("Temporary root overlaps the selected vault");
+  }
+  const prefix = "delivery-wiki-assets-";
   const sourceArgs = new Set();
   for (const token of tokens.filter(({ name }) => name === "version" || name === "base-url")) {
     sourceArgs.add(token.index);
@@ -137,7 +163,7 @@ async function main(args) {
   const zip = await download(new URL(`${base}/${!version && !override ? "downloads/" : ""}${starter}`));
   verify(zip, sums);
   const entries = zipEntries(zip);
-  const scratch = await mkdtemp(path.join(tmpdir(), "delivery-wiki-assets-"));
+  const scratch = await mkdtemp(path.join(temp, path.basename(root).toLowerCase().startsWith(prefix) ? "wiki-assets-" : prefix));
   try {
     for (const { name, size, method, bytes } of entries) {
       const contents = method === 8 ? inflateRawSync(bytes, { maxOutputLength: Math.max(size, 1) }) : bytes;
@@ -147,7 +173,8 @@ async function main(args) {
       await writeFile(destination, contents, { flag: "wx", mode: 0o600 });
     }
     const result = spawnSync(process.execPath, [path.join(scratch, "scripts/bootstrap.mjs"),
-      ...args.filter((_, index) => !sourceArgs.has(index))], { stdio: "inherit" });
+      ...args.filter((_, index) => !sourceArgs.has(index))],
+    { stdio: "inherit", env: { ...process.env, DELIVERY_WIKI_DIR: root } });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
   } finally { await rm(scratch, { recursive: true, force: true }); }

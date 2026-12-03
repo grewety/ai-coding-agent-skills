@@ -176,8 +176,10 @@ after separately authorized publication.
    Reuse the same full name through lane moves, native proposal, issue readback
    and shipping. Store live state in the brief frontmatter and keep the
    Dataview boards static. The wiki playbook ships the vault CLI and
-   `wiki-check --strict`; the [getting-started guide](getting-started.md)
-   explains the starter ZIP and preview commands. Treat uncertain writes and
+   `wiki-check --strict`. Use the [bootstrap runbook](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md)
+   for preview commands, the [README quick start](../README.md#start-a-delivery-wiki)
+   for installer choices, and the [getting-started guide](getting-started.md)
+   for staged onboarding. Treat uncertain writes and
    conflicting identity as reconciliation stops. Scaffold creates new files
    exclusively using Node.js on Linux, macOS and Windows. Confirmed registration
    stages private binding changes outside the Git worktree for a manual merge.

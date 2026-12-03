@@ -9,8 +9,13 @@ import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
-const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs", "bootstrap.mjs"];
-const runtimeNames = [...scriptNames.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
+const scriptsV16 = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
+const scriptNames = [...scriptsV16, "bootstrap.mjs"];
+const bootstrapPath = "scripts/bootstrap.mjs";
+const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
+const runtimeNames = [...runtimeV16, bootstrapPath];
+const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
+const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
 const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
@@ -193,7 +198,8 @@ function baselineHistory(root) {
         baseline_revision !== record.baseline_revision ||
         manifest.length === 0 || manifest.some(({ path }) => !historicalStarterPath(path)) ||
         !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
-          !manifest.some(({ path }) => path === entry.path) || runtimeNames.includes(entry.path) ||
+          !manifest.some(({ path }) => path === entry.path) ||
+          (record.skill_version === "1.6.0" ? runtimeV16 : runtimeNames).includes(entry.path) ||
           !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
           (entry.sha256 !== undefined && (entry.status !== "differs" ||
             typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
@@ -556,7 +562,7 @@ export function initVault(root, options = {}, hooks = {}) {
   return { ...result, gitConfig, previewId, baseline: history.recorded ?? update.record };
 }
 
-function runtimeOwnership(root) {
+function runtimeOwnership(root, recorded) {
   const manifestFile = safeTarget(root, ownershipPath);
   const stat = nodeInfo(manifestFile);
   if (!stat?.isFile() || stat.size > 16384n) throw new Error("Missing or invalid runtime ownership manifest");
@@ -567,14 +573,19 @@ function runtimeOwnership(root) {
       manifestBytes.toString("utf8").replace(/[ \r\n\t]/g, "") !== JSON.stringify(previous)) {
     throw new Error("Ambiguous runtime ownership");
   }
-  const waveScript = "scripts/wiki-wave.mjs";
-  const recapScript = "scripts/wiki-wave-recap.mjs";
   const owned = Object.keys(previous ?? {}).sort();
-  const current = runtimeNames.slice().sort();
-  const legacy = current.filter((name) => name !== recapScript);
-  const preWave = legacy.filter((name) => name !== waveScript);
-  const owns = (inventory) => owned.length === inventory.length && owned.every((name, index) => name === inventory[index]);
-  if (!owns(preWave) && !owns(legacy) && !owns(current)) {
+  const owns = (inventory) => {
+    const sorted = [...inventory].sort();
+    return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
+  };
+  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimeNames];
+  // A reconciled 1.7.0 vault can retain its verified bootstrap while restoring
+  // a pre-wave or pre-recap runtime. Historical manifests never claim it.
+  if (recorded?.skill_version === skillVersion &&
+      recorded.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
+    inventories.push([...runtimePreWave, bootstrapPath], [...runtimePreRecap, bootstrapPath]);
+  }
+  if (!inventories.some(owns)) {
     throw new Error("Ambiguous runtime ownership");
   }
   for (const name of runtimeNames.filter((name) => !owned.includes(name))) {
@@ -592,7 +603,7 @@ function lifecyclePreview(root, establish) {
   const conflicts = [];
   let runtime;
   try {
-    runtime = runtimeOwnership(root);
+    runtime = runtimeOwnership(root, baseline.recorded);
   } catch (error) {
     conflicts.push(error instanceof SyntaxError || error.code ? "Runtime ownership is unverifiable" : error.message);
   }

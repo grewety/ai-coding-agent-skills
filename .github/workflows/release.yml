@@ -16,6 +16,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      verified_commit: ${{ steps.verified.outputs.commit }}
     steps:
       - name: Require an exact release tag
         shell: bash
@@ -43,6 +45,13 @@ jobs:
           (cd release-assets && sha256sum --check SHA256SUMS.txt)
           npm pack ./packages/delivery-wiki-cli --offline --pack-destination npm-assets
           (cd npm-assets && sha256sum ./*.tgz > SHA256SUMS.txt)
+      - name: Record verified checkout commit
+        id: verified
+        shell: bash
+        run: |
+          commit=$(git rev-parse --verify 'HEAD^{commit}')
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-assets
@@ -64,6 +73,19 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-assets
+      - &verify_remote_tag
+        name: Require the verified tag target
+        shell: bash
+        env:
+          VERIFIED_COMMIT: ${{ needs.verify.outputs.verified_commit }}
+        run: |
+          ref="refs/tags/$GITHUB_REF_NAME"
+          rows=$(git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "$ref" "$ref^{}")
+          target=$(printf '%s\n' "$rows" | awk -v ref="$ref" '$2 == ref { direct = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled ? peeled : direct) }')
+          if [[ ! "$VERIFIED_COMMIT" =~ ^[0-9a-f]{40}$ || "$target" != "$VERIFIED_COMMIT" ]]; then
+            echo 'Remote release tag does not resolve to the verified checkout commit.'
+            exit 1
+          fi
       - name: Publish the verified release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,6 +111,7 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
+      - *verify_remote_tag
       - shell: bash
         run: |
           sha256sum --check SHA256SUMS.txt
@@ -110,13 +133,14 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
+      - *verify_remote_tag
       - shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [[ -z "$NODE_AUTH_TOKEN" ]]; then
-            echo 'NPM_TOKEN is not configured. Skipping npm publication.'
-            exit 0
+            echo 'Token publishing is selected, but NPM_TOKEN is missing. Configure the package-scoped secret or change DELIVERY_WIKI_NPM_MODE.'
+            exit 1
           fi
           sha256sum --check SHA256SUMS.txt
           npm publish "./grewety-delivery-wiki-${GITHUB_REF_NAME#v}.tgz" --access public
