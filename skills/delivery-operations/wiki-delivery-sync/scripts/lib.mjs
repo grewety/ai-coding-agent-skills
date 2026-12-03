@@ -211,7 +211,7 @@ export function withLock(root, fn) {
 }
 
 export function git(cwd, args, { allowFailure = false, maxBuffer = 1024 * 1024 } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer });
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer, stdio: ["ignore", "pipe", "pipe"] });
   if (result.error) throw result.error;
   if (result.status !== 0 && !allowFailure) {
     throw new Error((result.stderr || result.stdout || `git ${args.join(" ")} failed`).trim());

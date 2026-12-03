@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { unzipSync, zipSync } from "fflate";
+import { buildDistribution } from "../scripts/build-distribution.mjs";
+import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+test("release notes are deterministic, complete and bind the actual assets", async (t) => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-fixture-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const output = path.join(scratch, "dist");
+  const config = { root, output, tag: "v1.7.0" };
+  const { catalog } = await buildDistribution({ root, output });
+  const first = await buildReleaseNotes(config);
+  assert.equal(first, await buildReleaseNotes(config));
+  assert.match(first, /\| wiki-delivery-sync \| 1\.7\.0 \| 24 \|/);
+  for (const expectation of ["### Features", "### Fixes", "### Documentation", "### Operations and governance",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.7.0/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.7.0"', "@grewety/delivery-wiki@1.7.0 init",
+    "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
+    assert.ok(first.includes(expectation), expectation);
+  }
+  const rows = [...first.matchAll(/^\| \[([^\]]+)\]\([^\n]+\) \| `([a-f0-9]{64})` \|$/gm)];
+  const checksumMap = new Map(rows.map(([, file, sha256]) => [file, sha256]));
+  const files = [...catalog.skills, ...catalog.plugins, ...catalog.starters].map(({ file }) => [file, `downloads/${file}`]);
+  files.push(["install.sh", "install.sh"], ["install.ps1", "install.ps1"]);
+  assert.equal(rows.length, files.length);
+  assert.equal(checksumMap.size, files.length);
+  for (const [file, relative] of files) {
+    const bytes = await readFile(path.join(output, relative));
+    assert.equal(checksumMap.get(file), createHash("sha256").update(bytes).digest("hex"), file);
+  }
+  assert.equal((await readFile(path.join(output, "SHA256SUMS.txt"), "utf8")).split("\n").filter(Boolean).length,
+    catalog.skills.length + catalog.plugins.length + catalog.starters.length + 2);
+  await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v01.7.0" }), /exact vX.Y.Z tag/);
+  await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v1.7.1" }), /does not match/);
+  const changedSource = path.join(scratch, "changed-source");
+  await mkdir(changedSource);
+  for (const relative of ["skills", ".claude-plugin", "packages", "scripts/installers", "LICENSE", "CHANGELOG.md"]) {
+    await cp(path.join(root, relative), path.join(changedSource, relative), { recursive: true,
+      filter: (source) => path.basename(source) !== "dist" });
+  }
+  const skill = path.join(changedSource, "skills/delivery-operations/release-train-supervisor/SKILL.md");
+  await writeFile(skill, (await readFile(skill, "utf8")).replace(/^version: .+$/m, "version: 9.9.9"));
+  await assert.rejects(() => buildReleaseNotes({ ...config, root: changedSource }), /canonical source: release-train-supervisor\.zip/);
+  await appendFile(path.join(output, "install.sh"), "# changed\n");
+  await assert.rejects(() => buildReleaseNotes(config), /asset digest differs: install.sh/);
+});
+
+test("distribution refuses direct and aliased installer-source overlap without changing templates", {
+  skip: process.platform === "win32",
+}, async (t) => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "wiki-installer-overlap-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const source = path.join(scratch, "source");
+  const installers = path.join(source, "scripts/installers");
+  const alias = path.join(scratch, "alias");
+  await mkdir(installers, { recursive: true });
+  await cp(path.join(root, "scripts/installers"), installers, { recursive: true });
+  await symlink(installers, alias, "dir");
+  const names = ["install.sh", "install.ps1", "stage.mjs"];
+  const snapshot = () => Promise.all(names.map((name) => readFile(path.join(installers, name))));
+  const before = await snapshot();
+  for (const output of [installers, path.join(alias, "nested")]) {
+    await assert.rejects(() => buildDistribution({ root: source, output }), /overlap installer source/);
+    assert.deepEqual(await snapshot(), before);
+  }
+});
+
+test("release notes reject cross-category entries and plugin README drift with matching checksums", async (t) => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-catalog-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const output = path.join(scratch, "dist");
+  const config = { root, output, tag: "v1.7.0" };
+  const { catalog } = await buildDistribution({ root, output });
+  const catalogPath = path.join(output, "downloads", "index.json");
+  const swapped = structuredClone(catalog);
+  [swapped.skills[0], swapped.plugins[0]] = [swapped.plugins[0], swapped.skills[0]];
+  await writeFile(catalogPath, JSON.stringify(swapped));
+  await assert.rejects(() => buildReleaseNotes(config), /Download catalog skills differs/);
+  const renamed = structuredClone(catalog);
+  renamed.starters[0].name = "renamed-starter";
+  await writeFile(catalogPath, JSON.stringify(renamed));
+  await assert.rejects(() => buildReleaseNotes(config), /Download catalog starters differs/);
+
+  const plugin = catalog.plugins[0];
+  const pluginFile = path.join(output, "downloads", plugin.file);
+  const files = unzipSync(await readFile(pluginFile));
+  files["README.md"] = Buffer.from("Different wrapper guidance\n");
+  const archive = zipSync(files);
+  const sum = createHash("sha256").update(archive).digest("hex");
+  await writeFile(pluginFile, archive);
+  const sumsPath = path.join(output, "SHA256SUMS.txt");
+  const checksumsPath = path.join(output, "checksums.json");
+  const checksums = JSON.parse(await readFile(checksumsPath, "utf8"));
+  checksums.assets.find(({ file }) => file === plugin.file).sha256 = sum;
+  await writeFile(sumsPath, (await readFile(sumsPath, "utf8")).replace(`${plugin.sha256}  ${plugin.file}`, `${sum}  ${plugin.file}`));
+  await writeFile(checksumsPath, JSON.stringify(checksums));
+  plugin.sha256 = sum;
+  await writeFile(catalogPath, JSON.stringify(catalog));
+  await assert.rejects(() => buildReleaseNotes(config), /Built asset differs from canonical source: .*\.plugin\.zip/);
+});

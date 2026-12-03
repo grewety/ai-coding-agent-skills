@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,5 +39,82 @@ test("Pages artifact includes the hidden endpoint and Claude downloads", async (
   assert.match(inventory, /downloads\/openspec-delivery\.zip/);
   assert.match(inventory, /downloads\/index\.html/);
   assert.match(inventory, /(?:^|\/)downloads\/index\.json$/m);
+  for (const asset of ["install.sh", "install.ps1", "SHA256SUMS.txt", "checksums.json"]) {
+    assert.ok(inventory.split("\n").includes(`./${asset}`), asset);
+  }
   assert.doesNotMatch(inventory, /(?:^|\/)AGENTS\.md$/m);
+});
+
+test("the release workflow preserves least privilege across verification and publication jobs", async () => {
+  const load = async (name) => parse(await readFile(path.join(root, ".github/workflows", name), "utf8"));
+  const [ci, pages, release] = await Promise.all(["ci.yml", "publish-skills.yml", "release.yml"].map(load));
+  assert.deepEqual(release.on, { push: { tags: ["v*.*.*"] } });
+  assert.match(release.jobs.verify.steps[0].run, /GITHUB_REF_TYPE.*GITHUB_REF_NAME/);
+  for (const workflow of [ci, pages, release]) assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.equal(ci.jobs.verify.permissions, undefined);
+  assert.equal(pages.jobs.build.permissions, undefined);
+  assert.deepEqual(pages.jobs.deploy.permissions, { pages: "write", "id-token": "write" });
+  const { verify, "github-release": github, "npm-oidc": oidc, "npm-token": token } = release.jobs;
+  assert.deepEqual(Object.keys(release.jobs).sort(), ["github-release", "npm-oidc", "npm-token", "verify"]);
+  assert.equal(verify.permissions, undefined);
+  assert.deepEqual(github.permissions, { contents: "write" });
+  assert.deepEqual(oidc.permissions, { contents: "read", "id-token": "write" });
+  assert.deepEqual(token.permissions, { contents: "read" });
+  for (const job of [github, oidc, token]) assert.equal(job.needs, "verify");
+  assert.equal(oidc.if, "vars.DELIVERY_WIKI_NPM_MODE == 'oidc'");
+  assert.equal(token.if, "vars.DELIVERY_WIKI_NPM_MODE == 'token'");
+  assert.doesNotMatch(JSON.stringify(oidc), /NPM_TOKEN|NODE_AUTH_TOKEN/);
+  assert.match(JSON.stringify(token), /secrets\.NPM_TOKEN/);
+  assert.match(token.steps.at(-1).run, /NPM_TOKEN is missing/);
+  for (const job of [github, oidc, token]) {
+    assert.equal(job.steps.at(-2).name, "Require the verified tag target");
+    assert.equal(job.steps.at(-2).run, github.steps.at(-2).run);
+  }
+  assert.ok(verify.steps.some(({ run }) => run === "npm test"));
+  assert.ok(verify.steps.some(({ run }) => run === "npm run build"));
+  for (const workflow of [ci, pages, release]) {
+    for (const { steps } of Object.values(workflow.jobs)) {
+      for (const step of steps.filter(({ uses }) => uses?.startsWith("actions/checkout@"))) {
+        assert.equal(step.with["persist-credentials"], false);
+      }
+    }
+  }
+});
+
+test("the publishing tag guards reject wrong ref types, malformed tags and moved annotated tags", async () => {
+  const { jobs } = parse(await readFile(path.join(root, ".github/workflows/release.yml"), "utf8"));
+  const { run: check } = jobs.verify.steps[0];
+  const execute = async (command, env) => {
+    try { await execFileAsync("bash", ["-e", "-o", "pipefail", "-c", command], { env: { ...process.env, ...env } }); return 0; }
+    catch (error) { if (typeof error.code === "number") return error.code; throw error; }
+  };
+  assert.equal(await execute(check, { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" }), 0);
+  assert.equal(await execute(check, { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.preview" }), 1);
+  assert.equal(await execute(check, { GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "v1.2.3" }), 1);
+  const commit = "a".repeat(40);
+  const tagObject = "b".repeat(40);
+  const moved = "c".repeat(40);
+  const remoteCheck = jobs["github-release"].steps.at(-2).run;
+  const mockRemote = 'git() { printf "%s\\n" "$MOCK_TAGS"; }\n' + remoteCheck;
+  const env = { GITHUB_REF_NAME: "v1.2.3", VERIFIED_COMMIT: commit };
+  assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${commit}\trefs/tags/v1.2.3` }), 0);
+  assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${tagObject}\trefs/tags/v1.2.3\n${commit}\trefs/tags/v1.2.3^{}` }), 0);
+  assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${commit}\trefs/tags/v1.2.3\n${moved}\trefs/tags/v1.2.3^{}` }), 1);
+});
+
+test("the explicit token publishing step reports a missing secret without invoking npm", async (t) => {
+  const { jobs } = parse(await readFile(path.join(root, ".github/workflows/release.yml"), "utf8"));
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "wiki-token-fixture-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const { stdout } = await execFileAsync("sh", ["-c", "command -v bash"]);
+  const marker = path.join(scratch, "npm-called");
+  await writeFile(path.join(scratch, "npm"), '#!/bin/sh\nprintf "called\\n" >> "$NPM_CALLS"\n', { mode: 0o700 });
+  await assert.rejects(() => execFileAsync(stdout.trim(), ["-e", "-o", "pipefail", "-c", jobs["npm-token"].steps.at(-1).run], {
+    cwd: scratch, env: { PATH: scratch, NODE_AUTH_TOKEN: "", NPM_CALLS: marker },
+  }), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stdout, /Token publishing is selected, but NPM_TOKEN is missing/);
+    return true;
+  });
+  await assert.rejects(() => lstat(marker), { code: "ENOENT" });
 });

@@ -8,6 +8,7 @@ Verify skill packages and publish the tested static distribution site to GitHub 
 
 - `workflows/ci.yml` owns credential-free pull-request and branch verification.
 - `workflows/publish-skills.yml` owns tested builds and Pages deployment on main or manual dispatch.
+- `workflows/release.yml` owns numeric version-tag release verification, GitHub Release publication and optional npm publishing.
 
 ## Local Contracts
 
@@ -16,7 +17,8 @@ Verify skill packages and publish the tested static distribution site to GitHub 
 - The approximately 8–12 second target is unproved on the Item 5.5 worker host. A sharded run reported 560 individual native cases in 38.0 seconds with one compactness failure, subsequently addressed in the skill. Under comparable load one full-coverage fixture alone took 25.78 seconds. Keep the full assertion inventory and the serial path. Compare exact baseline and candidate timings on the same runner before crediting the target.
 - Pin each third-party action to a verified full 40-character lowercase hexadecimal commit SHA. Keep its corresponding major-version comment on the `uses` field and verify each new SHA against the upstream action before updating it.
 - Set `persist-credentials: false` explicitly on each `actions/checkout` step.
-- Workflow-level permissions are `contents: read`. Only the Pages deploy job receives `pages: write` and `id-token: write`.
+- Workflow-level permissions are `contents: read`. In CI and Pages, only the Pages deploy job receives `pages: write` and `id-token: write`.
+- For version tags, only the GitHub Release writer receives `contents: write`. Only the optional OIDC npm job receives `id-token: write`. The mutually exclusive token npm job uses `contents: read`. An unconfigured fork skips both npm jobs.
 - Deploy only dist/ via the Pages artifact; include `.well-known/` dot-directory explicitly and retain `downloads/` ZIPs, HTML, and checksum inventory. The source marketplace is versioned in Git, not deployed as a Pages registry.
 - Pull requests do not deploy. Serialize Pages deployments; retain the previous successful deployment if build checks fail.
 

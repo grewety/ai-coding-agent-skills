@@ -16,43 +16,7 @@ flowchart LR
   I[Intent] --> B[Brief] --> S[OpenSpec plan] --> D[Delivery]
 ```
 
-Node 22+ and Git are required. The optional GitHub CLI and reviewer are not
-needed to initialize a local vault. On Windows, inspect `core.longpaths` with
-`doctor` and configure it under your own Git policy if necessary.
-
-Download the [starter vault](https://grewety.github.io/ai-coding-agent-skills/downloads/delivery-wiki-starter.zip)
-or use the complete `wiki-delivery-sync` package. Initialize a Git repository in
-the selected vault, set `WIKI_SKILL` to the installed package path and
-`VAULT_ROOT` to that vault, then preview the command below. Running it without
-`--dry-run` writes the selected vault on Linux, macOS or Windows. Inspect local Git settings
-before configuring `core.hooksPath`.
-
-```sh
-node "$WIKI_SKILL/scripts/wiki.mjs" init --root "$VAULT_ROOT" --dry-run
-```
-
-For `project-add`, specify `--project`, `--repository` (`owner/name`) and
-`--repository-root`. The command inspects the target checkout but does not
-write it. The provider host defaults to `github.com`; select another with
-`--repository-host`. To update an existing hostless binding, verify its origin
-and preview and confirm a re-registration with the selected host. If the private
-note must change, merge the proposal from the private temporary directory
-into the latest private note, remove the temporary directory, and rerun
-`project-add`. Use `upgrade --dry-run` to inspect
-managed file changes before reconciling them manually.
-See the [operations guide](delivery-operations.md) for workflow boundaries.
-
-With the compatible vault runtime installed, preview the next Driver wave
-using `node scripts/wiki.mjs wave-plan --project <name> --emit-prompt`. The
-card offers the recommended wave, the top single brief and inspection when
-a target is available. If there is no target, it offers inspection and
-explains why. The Supervisor verifies current evidence, confirmation and
-phase authority before dispatch. See [wave planning](delivery-operations.md#plan-the-next-wave).
-
-For adopting projects, an explicit bounded Wave-Train grant can authorize
-successor waves with fresh Supervisor sessions. Use the read-only wave recap
-to audit retained evidence and obtain write authority before saving feedback
-to the vault. See [bounded continuation](delivery-operations.md#continue-a-bounded-wave-train).
+To create a vault, choose a [wiki quick start](../README.md#start-a-delivery-wiki). For project registration, upgrade and local checks, use the [portable bootstrap runbook](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md). The [operations guide](delivery-operations.md) covers wave coordination and authority.
 
 ## Stage 1: One repository
 

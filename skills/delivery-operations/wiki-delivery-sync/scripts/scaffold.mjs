@@ -9,12 +9,17 @@ import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
-const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
-const runtimeNames = [...scriptNames.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
+const scriptsV16 = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
+const scriptNames = [...scriptsV16, "bootstrap.mjs"];
+const bootstrapPath = "scripts/bootstrap.mjs";
+const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
+const runtimeNames = [...runtimeV16, bootstrapPath];
+const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
+const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
 const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.6.0";
+const skillVersion = "1.7.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hexHash = /^[a-f0-9]{64}$/;
 const portablePath = (name) => typeof name === "string" &&
@@ -53,7 +58,7 @@ function safeTarget(root, name) {
 }
 
 function git(root, args, encoding = "utf8") {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding });
+  const result = spawnSync("git", ["-C", root, ...args], { encoding, stdio: ["ignore", "pipe", "pipe"] });
   if (result.error) throw result.error;
   return result;
 }
@@ -193,7 +198,8 @@ function baselineHistory(root) {
         baseline_revision !== record.baseline_revision ||
         manifest.length === 0 || manifest.some(({ path }) => !historicalStarterPath(path)) ||
         !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
-          !manifest.some(({ path }) => path === entry.path) || runtimeNames.includes(entry.path) ||
+          !manifest.some(({ path }) => path === entry.path) ||
+          (record.skill_version === "1.6.0" ? runtimeV16 : runtimeNames).includes(entry.path) ||
           !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
           (entry.sha256 !== undefined && (entry.status !== "differs" ||
             typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
@@ -476,10 +482,10 @@ function execute(root, files, options, hooks) {
   return { dryRun: false, changes };
 }
 
-function previewInit(root) {
+function previewInit(root, { skipHooks = false, initialProject } = {}) {
   const current = git(root, ["config", "--local", "--get", "core.hooksPath"]);
   if (current.status !== 0 && current.status !== 1) throw new Error("Unable to inspect Git hooks configuration");
-  if (current.status === 0 && current.stdout.trim() !== ".githooks") throw new Error("Existing Git hooks configuration requires reconciliation");
+  if (!skipHooks && current.status === 0 && current.stdout.trim() !== ".githooks") throw new Error("Existing Git hooks configuration requires reconciliation");
   const tracked = git(root, ["ls-files", "--stage", "--", "_meta/local.md"]);
   if (tracked.status !== 0 || tracked.stdout) throw new Error("Private note must be untracked");
   const files = starterFiles();
@@ -498,7 +504,22 @@ function previewInit(root) {
     const missing = required.filter((line) => !old.split(/\r?\n/).includes(line));
     files[".gitignore"] = text(old + (old && !old.endsWith("\n") ? "\n" : "") + missing.join("\n"));
   }
-  if (!nodeInfo(safeTarget(root, "_meta/local.md"))) files["_meta/local.md"] = text("---\nprojects: []\n---\n\n# Private bindings");
+  let projectPreview;
+  if (!nodeInfo(safeTarget(root, "_meta/local.md"))) {
+    const bindings = [];
+    if (initialProject) {
+      const binding = verifiedProjectBinding(root, initialProject);
+      const projectFiles = registrationFiles(binding.project_key, binding.repository);
+      const overlaps = Object.keys(projectFiles).find((name) => Object.hasOwn(files, name));
+      if (overlaps) throw new Error(`First project overlaps the starter project: ${overlaps}`);
+      const changes = inspect(root, projectFiles);
+      rejectProjectCollisions(changes);
+      projectPreview = { dryRun: true, changes, targetRepository: "preview only; no repository files changed" };
+      Object.assign(files, projectFiles);
+      bindings.push(binding);
+    }
+    files["_meta/local.md"] = text(`---\nprojects: ${JSON.stringify(bindings)}\n---\n\n# Private bindings`);
+  } else if (initialProject) throw new Error("Existing private bindings require a separate project registration");
   // Initialization never replaces unrelated pre-existing content; an incomplete .gitignore requires manual merge.
   const expectedChanges = inspect(root, files);
   const collisions = expectedChanges.filter((item) => item.action === "replace");
@@ -511,14 +532,16 @@ function previewInit(root) {
   const previewId = hash(JSON.stringify({
     operation: "init", root, installed, expectedSources, changes: expectedChanges,
     provenancePath: update?.path ?? null, hooksPath: current.stdout.trim(),
+    ...(initialProject ? { privateBindingSha256: hash(files["_meta/local.md"]), projectPreview } : {}),
   }));
-  const gitConfig = current.status === 0 ? "configured" : "pending: set core.hooksPath=.githooks after inspecting local Git configuration";
-  return { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig };
+  const gitConfig = skipHooks ? "preserved" : current.status === 0 ? "configured" :
+    "pending: set core.hooksPath=.githooks after inspecting local Git configuration";
+  return { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig, projectPreview };
 }
 
 export function initVault(root, options = {}, hooks = {}) {
   verifyRoot(root);
-  const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig } = previewInit(root);
+  const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig, projectPreview } = previewInit(root, options);
   if (!options.dryRun && (expectedChanges.length || update) && (options.confirm !== true || !options.previewId)) {
     throw new Error("Preview init, then confirm the vault write with its preview ID");
   }
@@ -528,7 +551,7 @@ export function initVault(root, options = {}, hooks = {}) {
     baselineWrite: update,
     verifyPreview() {
       try {
-        if (previewInit(root).previewId === previewId) return;
+        if (previewInit(root, options).previewId === previewId) return;
       } catch (error) {
         if (error instanceof BaselineConflict) throw error;
         // A newly conflicting snapshot invalidates the authorized preview.
@@ -544,14 +567,14 @@ export function initVault(root, options = {}, hooks = {}) {
       if (checkVault(root).length) throw new Error("Strict wiki validation failed; reconcile before recording the baseline");
     },
   }, hooks);
-  if (options.dryRun) return { ...result, gitConfig, previewId, baseline: installed };
+  if (options.dryRun) return { ...result, gitConfig, previewId, baseline: installed, ...(projectPreview ? { projectPreview } : {}) };
   privateSafe(root);
   const findings = checkVault(root);
   if (findings.length) throw new Error(`Strict wiki validation reported ${findings.length} finding(s); reconcile before continuing`);
   return { ...result, gitConfig, previewId, baseline: history.recorded ?? update.record };
 }
 
-function runtimeOwnership(root) {
+function runtimeOwnership(root, recorded) {
   const manifestFile = safeTarget(root, ownershipPath);
   const stat = nodeInfo(manifestFile);
   if (!stat?.isFile() || stat.size > 16384n) throw new Error("Missing or invalid runtime ownership manifest");
@@ -562,14 +585,19 @@ function runtimeOwnership(root) {
       manifestBytes.toString("utf8").replace(/[ \r\n\t]/g, "") !== JSON.stringify(previous)) {
     throw new Error("Ambiguous runtime ownership");
   }
-  const waveScript = "scripts/wiki-wave.mjs";
-  const recapScript = "scripts/wiki-wave-recap.mjs";
   const owned = Object.keys(previous ?? {}).sort();
-  const current = runtimeNames.slice().sort();
-  const legacy = current.filter((name) => name !== recapScript);
-  const preWave = legacy.filter((name) => name !== waveScript);
-  const owns = (inventory) => owned.length === inventory.length && owned.every((name, index) => name === inventory[index]);
-  if (!owns(preWave) && !owns(legacy) && !owns(current)) {
+  const owns = (inventory) => {
+    const sorted = [...inventory].sort();
+    return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
+  };
+  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimeNames];
+  // A reconciled 1.7.0 vault can retain its verified bootstrap while restoring
+  // a pre-wave or pre-recap runtime. Historical manifests never claim it.
+  if (recorded?.skill_version === skillVersion &&
+      recorded.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
+    inventories.push([...runtimePreWave, bootstrapPath], [...runtimePreRecap, bootstrapPath]);
+  }
+  if (!inventories.some(owns)) {
     throw new Error("Ambiguous runtime ownership");
   }
   for (const name of runtimeNames.filter((name) => !owned.includes(name))) {
@@ -587,7 +615,7 @@ function lifecyclePreview(root, establish) {
   const conflicts = [];
   let runtime;
   try {
-    runtime = runtimeOwnership(root);
+    runtime = runtimeOwnership(root, baseline.recorded);
   } catch (error) {
     conflicts.push(error instanceof SyntaxError || error.code ? "Runtime ownership is unverifiable" : error.message);
   }
@@ -729,28 +757,18 @@ export function verifyBoundRepository(root, repository, host = "github.com") {
   return top.status === 0 && path.resolve(top.stdout.trim()) === root && remote.status === 0 && remoteIdentity(remote.stdout, host) === repository;
 }
 
-export function addProject(root, { project, repository, repositoryRoot, repositoryHost, ...options }, hooks = {}) {
-  verifyRoot(root);
+function verifiedProjectBinding(root, { project, repository, repositoryRoot, repositoryHost }) {
   validateProject(project, repository, repositoryRoot);
   const selectedHost = repositoryHost === undefined ? "github.com" : repositoryHost;
   if (!validHost(selectedHost)) throw new Error("Invalid repository host");
   if (!verifyBoundRepository(repositoryRoot, repository, selectedHost)) throw new Error("Repository identity could not be verified");
   if (root === repositoryRoot) throw new Error("Vault and repository roots must differ");
-  privateSafe(root);
-  const local = safeTarget(root, "_meta/local.md");
-  if (!nodeInfo(local)?.isFile()) throw new Error("Missing private bindings");
-  const localContents = readFileSync(local, "utf8");
-  const bindings = readBindings(localContents);
-  const existing = bindings.find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
-  const binding = { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot, ...(repositoryHost ? { repository_host: selectedHost } : {}) };
-  if (existing && Object.keys(binding).filter((key) => key !== "repository_host").some((key) => existing[key] !== binding[key])) throw new Error("Conflicting project binding");
-  if (bindings.some((entry) => entry.repository.toLowerCase() === repository.toLowerCase() && (entry.repository_host ?? "github.com") === selectedHost && entry.project_key !== project)) throw new Error("Repository is already bound to another project");
-  if (existing && existing.repository_host && existing.repository_host !== selectedHost) throw new Error("Conflicting repository host");
-  const migrateHost = Boolean(existing && repositoryHost && !existing.repository_host);
-  if (migrateHost) existing.repository_host = selectedHost;
-  if (!existing) bindings.push(binding);
+  return { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot,
+    ...(repositoryHost ? { repository_host: selectedHost } : {}) };
+}
+
+function registrationFiles(project, repository) {
   const base = `projects/${project}`;
-  const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
   const files = {
     [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
     [`${base}/TRAIN.md`]: text([
@@ -761,9 +779,37 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
       `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/now"\n\`\`\``,
       `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/shipped"\n\`\`\``,
     ].join("\n\n")),
-    "_meta/local.md": existing && !migrateHost ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
   };
   for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
+  return files;
+}
+
+function rejectProjectCollisions(changes) {
+  const collisions = changes.filter((entry) => entry.action === "replace" && entry.path !== "_meta/local.md");
+  if (collisions.length) throw new Error(`Existing project files require reconciliation: ${collisions.map((entry) => entry.path).join(", ")}`);
+}
+
+export function addProject(root, { project, repository, repositoryRoot, repositoryHost, ...options }, hooks = {}) {
+  verifyRoot(root);
+  const binding = verifiedProjectBinding(root, { project, repository, repositoryRoot, repositoryHost });
+  const selectedHost = repositoryHost ?? "github.com";
+  privateSafe(root);
+  const local = safeTarget(root, "_meta/local.md");
+  if (!nodeInfo(local)?.isFile()) throw new Error("Missing private bindings");
+  const localContents = readFileSync(local, "utf8");
+  const bindings = readBindings(localContents);
+  const existing = bindings.find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
+  if (existing && Object.keys(binding).filter((key) => key !== "repository_host").some((key) => existing[key] !== binding[key])) throw new Error("Conflicting project binding");
+  if (bindings.some((entry) => entry.repository.toLowerCase() === repository.toLowerCase() && (entry.repository_host ?? "github.com") === selectedHost && entry.project_key !== project)) throw new Error("Repository is already bound to another project");
+  if (existing && existing.repository_host && existing.repository_host !== selectedHost) throw new Error("Conflicting repository host");
+  const migrateHost = Boolean(existing && repositoryHost && !existing.repository_host);
+  if (migrateHost) existing.repository_host = selectedHost;
+  if (!existing) bindings.push(binding);
+  const base = `projects/${project}`;
+  const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
+  const files = registrationFiles(project, repository);
+  files["_meta/local.md"] = existing && !migrateHost ? Buffer.from(localContents) :
+    Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`));
   if (existing) {
     for (const name of ["PROJECT.md", "TRAIN.md"]) {
       const relative = `${base}/${name}`;
@@ -782,7 +828,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
     }
   }
   const expectedChanges = inspect(root, files);
-  if (expectedChanges.some((entry) => entry.action === "replace" && entry.path !== "_meta/local.md")) throw new Error("Existing project files require reconciliation");
+  rejectProjectCollisions(expectedChanges);
   const result = execute(root, files, {
     ...options, expectedChanges, expectedSources,
     proposeBinding: true,

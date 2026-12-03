@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFile, cp, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { test } from "node:test";
+import { zipSync } from "fflate";
+import { buildDistribution } from "../scripts/build-distribution.mjs";
+import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
+import { preparePackage } from "../packages/delivery-wiki-cli/pack.mjs";
+import { canonicalBaseline, starterFiles } from "../skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const run = promisify(execFile);
+const zip = "delivery-wiki-starter.zip";
+const skillPath = "skills/delivery-operations/wiki-delivery-sync";
+const canonical = path.join(root, skillPath, "scripts/wiki.mjs");
+const isWindows = process.platform === "win32";
+const shell = !isWindows && spawnSync("sh", ["-c", ":"], { stdio: "ignore" }).status === 0;
+const ps = ["pwsh", ...(isWindows ? ["powershell.exe"] : [])].find((command) =>
+  spawnSync(command, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { stdio: "ignore" }).status === 0);
+
+async function fixture(t) {
+  const scratch = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-installer-fixture-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const dist = path.join(scratch, "dist");
+  await buildDistribution({ root, output: dist });
+  const mirror = path.join(scratch, "mirror");
+  await mkdir(mirror);
+  for (const [source, target] of [[path.join(dist, "downloads", zip), zip], [path.join(dist, "SHA256SUMS.txt"), "SHA256SUMS.txt"]]) {
+    await copyFile(source, path.join(mirror, target));
+  }
+  const fixedClock = path.join(scratch, "clock.mjs");
+  await writeFile(fixedClock, 'const RealDate = Date; globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : ["2026-01-02T03:04:05.000Z"])); } };\n');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    !/^(?:GIT_|DELIVERY_WIKI_|NODE_OPTIONS$|NODE_TEST_CONTEXT$)/i.test(name)));
+  Object.assign(env, { NODE_OPTIONS: `--import=${pathToFileURL(fixedClock).href}`, GIT_CONFIG_NOSYSTEM: "1",
+    PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter),
+    GIT_CONFIG_GLOBAL: path.join(scratch, "no-global-git-config"), npm_config_cache: path.join(scratch, "cache"),
+    npm_config_userconfig: path.join(scratch, "no-user-npm-config"), npm_config_update_notifier: "false" });
+  const base = pathToFileURL(mirror).href;
+  const install = (target, ...args) => run("sh", [path.join(dist, "install.sh"), "--base-url", base, "--dir", target, ...args], { env, cwd: scratch });
+  const installPS = (target, ...args) => run(ps,
+    ["-NoProfile", "-NonInteractive", "-File", path.join(dist, "install.ps1"), "-BaseUrl", base, "-Dir", target, ...args], { env, cwd: scratch });
+  return { scratch, dist, mirror, install, installPS, env };
+}
+
+async function inventory(root, dir = root) {
+  const result = {};
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.name === ".git") continue;
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) Object.assign(result, await inventory(root, file));
+    else result[path.relative(root, file)] = await readFile(file);
+  }
+  return result;
+}
+
+const absent = (target) => assert.rejects(() => lstat(target), { code: "ENOENT" });
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const git = (env, ...args) => run("git", args, { env });
+const npm = (args, options) => isWindows ? run("cmd.exe", ["/d", "/c", "npm", ...args], options) : run("npm", args, options);
+
+async function referenceVault(target, env) {
+  await git(env, "init", "--quiet", "--template=", target);
+  const { stdout } = await run(process.execPath, [canonical, "init", "--root", target, "--dry-run"], { env });
+  const { previewId } = JSON.parse(stdout);
+  await run(process.execPath, [canonical, "init", "--root", target, "--confirm", "--preview-id", previewId], { env });
+  await git(env, "-C", target, "config", "--local", "core.hooksPath", ".githooks");
+  return inventory(target);
+}
+
+async function assertVault(target, env, reference) {
+  const actual = await inventory(target);
+  assert.deepEqual(actual, reference);
+  assert.ok(actual[path.join("_meta", "baseline", "1.json")]);
+  assert.equal((await git(env, "-C", target, "config", "--local", "--get", "core.hooksPath")).stdout.trim(), ".githooks");
+}
+
+test("the installed npm shim matches the canonical wiki scaffold and its baseline", async (t) => {
+  const { scratch, env, install } = await fixture(t);
+  const pack = await npm(["pack", "./packages/delivery-wiki-cli", "--offline", "--pack-destination", scratch], { env, cwd: root });
+  const tarball = pack.stdout.trim().split("\n").at(-1);
+  const consumer = path.join(scratch, "consumer");
+  await mkdir(consumer);
+  await npm(["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", path.join(scratch, tarball)], { env, cwd: consumer });
+  const bin = path.join(consumer, "node_modules", ".bin");
+  const shim = isWindows ? "delivery-wiki.cmd" : path.join(bin, "delivery-wiki");
+  const cli = (...args) => isWindows ?
+    run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
+    run(shim, args, { env, cwd: consumer });
+  assert.match((await cli("--version")).stdout, /^1\.7\.0\s*$/);
+  assert.match((await cli("--help")).stdout, /project-add.*upgrade.*doctor.*reconcile.*view/);
+  const reference = await referenceVault(path.join(scratch, "canonical"), env);
+  await cli("init", "npm-vault", "--yes");
+  await assertVault(path.join(consumer, "npm-vault"), env, reference);
+  if (shell) {
+    const shellTarget = path.join(scratch, "shell vault");
+    await install(shellTarget, "--yes");
+    await assertVault(shellTarget, env, reference);
+  }
+  for (const command of ["doctor", "reconcile", "view"]) await cli(command, "--root", "npm-vault");
+  const source = (await discoverSkillPackages({ root })).find(({ name }) => name === "wiki-delivery-sync");
+  const packed = await inventory(path.join(consumer, "node_modules/@grewety/delivery-wiki/dist/wiki-delivery-sync"));
+  assert.deepEqual(Object.keys(packed).sort(), source.files.map((file) => file.split("/").join(path.sep)).sort());
+  for (const file of source.files) assert.deepEqual(packed[file.split("/").join(path.sep)], await readFile(path.join(source.directory, file)));
+});
+
+test("shell installer refuses missing, duplicated, mismatched and unsafe ZIP inputs with no target writes", { skip: !shell }, async (t) => {
+  const { scratch, mirror, install } = await fixture(t);
+  const target = path.join(scratch, "vault");
+  const checksum = path.join(mirror, "SHA256SUMS.txt");
+  const manifest = await readFile(checksum, "utf8");
+  const entry = manifest.split("\n").find((line) => line.endsWith(`  ${zip}`));
+  for (const bad of ["", manifest + entry + "\n", `${"0".repeat(64)}  ${zip}\n`]) {
+    await writeFile(checksum, bad);
+    await assert.rejects(() => install(target, "--yes"), /SHA-256/);
+    await absent(target);
+  }
+  const unsafe = zipSync({ "../escaped": Buffer.from("unexpected") });
+  await writeFile(path.join(mirror, zip), unsafe);
+  await writeFile(checksum, `${createHash("sha256").update(unsafe).digest("hex")}  ${zip}\n`);
+  await assert.rejects(() => install(target, "--yes"), /Unsafe or duplicate starter ZIP path/);
+  await absent(target);
+  await absent(path.join(scratch, "escaped"));
+});
+
+test("shell installer previews without target writes and preserves unsafe roots, collisions and opted-out hooks", { skip: !shell }, async (t) => {
+  const { scratch, env, install } = await fixture(t);
+  const target = path.join(scratch, "vault");
+  const preview = await install(target, "--dry-run", "--no-hooks");
+  assert.match(preview.stdout, /"dryRun": true/);
+  await absent(target);
+  await assert.rejects(() => install(target), /Confirmation requires a terminal/);
+  await absent(target);
+  await assert.rejects(() => install(target, "--project", "app", "--yes"), /checkout root together/);
+  await absent(target);
+  await mkdir(target);
+  await run("git", ["init", "--quiet", target], { env });
+  const readme = path.join(target, "README.md");
+  await writeFile(readme, "user-owned\n");
+  await assert.rejects(() => install(target, "--yes"), /Existing files require reconciliation/);
+  assert.equal(await readFile(readme, "utf8"), "user-owned\n");
+  const alias = path.join(scratch, "alias");
+  await symlink(target, alias, "dir");
+  await assert.rejects(() => install(alias, "--yes"), /canonical vault directory/);
+  const existing = path.join(scratch, "hooks");
+  await run("git", ["init", "--quiet", existing], { env });
+  await run("git", ["-C", existing, "config", "--local", "core.hooksPath", "custom"], { env });
+  await install(existing, "--yes", "--no-hooks");
+  assert.equal((await run("git", ["-C", existing, "config", "--local", "--get", "core.hooksPath"], { env })).stdout.trim(), "custom");
+});
+
+test("PowerShell installer parses, previews and verifies the same starter", { skip: !ps }, async (t) => {
+  const { scratch, mirror, installPS, env } = await fixture(t);
+  const target = path.join(scratch, "PowerShell vault");
+  await installPS(target, "-DryRun");
+  await absent(target);
+  await installPS(target, "-Yes");
+  await assertVault(target, env, await referenceVault(path.join(scratch, "canonical"), env));
+  await writeFile(path.join(mirror, "SHA256SUMS.txt"), `${"0".repeat(64)}  ${zip}\n`);
+  const denied = path.join(scratch, "denied");
+  await assert.rejects(() => installPS(denied, "-Yes"), /SHA-256/);
+  await absent(denied);
+});
+
+test("first-project bootstrap registers locally without writes to the selected checkout", { skip: !shell }, async (t) => {
+  const { scratch, env, install } = await fixture(t);
+  const checkout = path.join(scratch, "app");
+  const vault = path.join(scratch, "vault");
+  await run("git", ["init", "--quiet", checkout], { env });
+  await run("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/example/app.git"], { env });
+  const config = await readFile(path.join(checkout, ".git", "config"));
+  const args = ["--project", "app", "--repo", "example/app", "--repo-root", checkout];
+  const preview = JSON.parse((await install(vault, ...args, "--dry-run")).stdout);
+  assert.deepEqual(preview.firstProject, { key: "app", repository: "github.com/example/app", checkout });
+  await absent(vault);
+  await install(vault, ...args, "--yes");
+  assert.match(await readFile(path.join(vault, "projects/app/PROJECT.md"), "utf8"), /example\/app/);
+  assert.match(await readFile(path.join(vault, "_meta/local.md"), "utf8"), /"project_key":"app"/);
+  await run("git", ["-C", vault, "check-ignore", "--quiet", "_meta/local.md"], { env });
+  assert.deepEqual(await readFile(path.join(checkout, ".git", "config")), config);
+  assert.deepEqual(await inventory(checkout), {});
+});
+
+test("prepack rejects forbidden canonical files before staging", async (t) => {
+  const { scratch } = await fixture(t);
+  const synthetic = path.join(scratch, "source");
+  await mkdir(path.join(synthetic, "packages/delivery-wiki-cli"), { recursive: true });
+  await mkdir(path.dirname(path.join(synthetic, skillPath)), { recursive: true });
+  await cp(path.join(root, skillPath), path.join(synthetic, skillPath), { recursive: true });
+  await copyFile(path.join(root, "packages/delivery-wiki-cli/package.json"), path.join(synthetic, "packages/delivery-wiki-cli/package.json"));
+  await writeFile(path.join(synthetic, skillPath, "references/AGENTS.md"), "repository-only content");
+  await assert.rejects(() => preparePackage(synthetic), /forbidden package path/);
+  await absent(path.join(synthetic, "packages/delivery-wiki-cli/dist"));
+});
+
+test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap script", async (t) => {
+  const { scratch, env } = await fixture(t);
+  const vault = path.join(scratch, "old-vault");
+  await git(env, "init", "--quiet", vault);
+  const files = starterFiles();
+  const bootstrap = "scripts/bootstrap.mjs";
+  const runtime = "scripts/runtime-manifest.json";
+  const owned = JSON.parse(files[runtime]);
+  delete owned[bootstrap];
+  delete files[bootstrap];
+  files[runtime] = Buffer.from(JSON.stringify(owned, null, 2) + "\n");
+  const baseline = canonicalBaseline(Object.entries(files).filter(([name]) => name !== runtime).map(([name, bytes]) =>
+    ({ path: name, sha256: digest(bytes) })));
+  files["_meta/baseline/1.json"] = Buffer.from(JSON.stringify({
+    schemaVersion: 1, skill_version: "1.6.0", ...baseline, event: "init",
+    recorded_at: "2026-01-02T03:04:05.000Z", previous_sha256: null, customizations: [],
+  }, null, 2) + "\n");
+  for (const [file, bytes] of Object.entries(files)) {
+    const target = path.join(vault, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, bytes);
+  }
+  const upgrade = () => run(process.execPath, [canonical, "upgrade", "--root", vault, "--dry-run"], { env });
+  const preview = JSON.parse((await upgrade()).stdout);
+  assert.equal(preview.baseline.recorded.skill_version, "1.6.0");
+  assert.ok(preview.previewId);
+  assert.ok(preview.changes.some((entry) => entry.path === bootstrap && entry.action === "create"));
+  await absent(path.join(vault, bootstrap));
+  await writeFile(path.join(vault, bootstrap), "user-owned\n");
+  await assert.rejects(upgrade, (error) => {
+    assert.ok(JSON.parse(error.stdout).conflicts.includes(`Unowned runtime path: ${bootstrap}`));
+    return true;
+  });
+  assert.equal(await readFile(path.join(vault, bootstrap), "utf8"), "user-owned\n");
+});
+
+test("hook preview refuses shared and incompatible effective configuration", { skip: !shell }, async (t) => {
+  const { scratch, env, install } = await fixture(t);
+  const repo = path.join(scratch, "main");
+  const linked = path.join(scratch, "linked");
+  await git(env, "init", "--quiet", "--template=", repo);
+  await git(env, "-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "commit", "--quiet", "--allow-empty", "-m", "root");
+  await git(env, "-C", repo, "worktree", "add", "--quiet", "--detach", linked);
+  await assert.rejects(() => install(linked, "--yes"), /shared with another worktree/);
+  await absent(path.join(linked, "README.md"));
+  await git(env, "-C", repo, "config", "--local", "extensions.worktreeConfig", "true");
+  await git(env, "config", "--global", "core.hooksPath", "custom-global");
+  await assert.rejects(() => install(linked, "--yes"), /Incompatible effective core.hooksPath.*custom-global/);
+  const fresh = path.join(scratch, "fresh");
+  await assert.rejects(() => install(fresh, "--yes"), /Incompatible effective core.hooksPath.*custom-global/);
+  await absent(fresh);
+  await git(env, "config", "--global", "--unset", "core.hooksPath");
+  await install(linked, "--yes");
+  assert.equal((await git(env, "-C", linked, "config", "--worktree", "--get", "core.hooksPath")).stdout.trim(), ".githooks");
+  await assert.rejects(() => git(env, "-C", repo, "config", "--get", "core.hooksPath"), { code: 1 });
+});
+
+test("hosted extraction and canonical preview reject a temp directory inside the vault", { skip: !shell }, async (t) => {
+  const { scratch, dist, mirror, env } = await fixture(t);
+  const vault = path.join(scratch, "vault");
+  const temp = path.join(vault, "temp");
+  await mkdir(temp, { recursive: true });
+  const options = { env: { ...env, TMPDIR: temp } };
+  await assert.rejects(() => run("sh", [path.join(dist, "install.sh"), "--base-url", pathToFileURL(mirror).href,
+    "--dir", vault, "--yes"], options), /Temporary root overlaps/);
+  await absent(path.join(vault, ".git"));
+  await git(env, "init", "--quiet", vault);
+  await assert.rejects(() => run(process.execPath, [path.join(root, skillPath, "scripts/bootstrap.mjs"),
+    "--dir", vault, "--dry-run"], options), /Temporary root overlaps/);
+  assert.deepEqual(await readdir(temp), []);
+  await absent(path.join(vault, "README.md"));
+});
+
+test("dry-run refuses external Git object storage without changing it", async (t) => {
+  const { scratch, env } = await fixture(t);
+  const objects = path.join(scratch, "external-objects");
+  const target = path.join(scratch, "vault");
+  const bootstrap = path.join(root, skillPath, "scripts/bootstrap.mjs");
+  await mkdir(objects);
+  await writeFile(path.join(objects, "sentinel"), "preserve\n");
+  const original = await inventory(objects);
+  for (const name of ["GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+    await assert.rejects(() => run(process.execPath, [bootstrap, "--dir", target, "--dry-run"], {
+      env: { ...env, [name]: objects },
+    }), /Clear Git repository overrides/);
+    assert.deepEqual(await inventory(objects), original);
+    await absent(target);
+  }
+});
+
+test("bootstrap refuses nested first-project roots before writing a vault", async (t) => {
+  const { scratch, env } = await fixture(t);
+  const checkout = path.join(scratch, "outer", "app");
+  const outer = path.dirname(checkout);
+  await mkdir(outer);
+  await git(env, "init", "--quiet", outer);
+  await git(env, "init", "--quiet", checkout);
+  await git(env, "-C", checkout, "remote", "add", "origin", "https://github.com/example/app.git");
+  const nested = path.join(checkout, "new-vault");
+  for (const target of [nested, outer]) {
+    await assert.rejects(() => run(process.execPath, [path.join(root, skillPath, "scripts/bootstrap.mjs"),
+      "--dir", target, "--project", "app", "--repo", "example/app", "--repo-root", checkout, "--dry-run"], { env }),
+    /Vault and repository roots must not overlap/);
+  }
+  await absent(nested);
+  await absent(path.join(outer, "_meta"));
+});
+
+test("first-project initialization detects an existing different train before creating private bindings", async (t) => {
+  const { scratch, env } = await fixture(t);
+  const checkout = path.join(scratch, "app");
+  const vault = path.join(scratch, "vault");
+  await git(env, "init", "--quiet", checkout);
+  await git(env, "-C", checkout, "remote", "add", "origin", "https://github.com/example/app.git");
+  await git(env, "init", "--quiet", vault);
+  const train = path.join(vault, "projects", "app", "TRAIN.md");
+  await mkdir(path.dirname(train), { recursive: true });
+  await writeFile(train, "# Existing project train\n");
+  for (const flag of ["--dry-run", "--yes"]) {
+    await assert.rejects(() => run(process.execPath, [path.join(root, skillPath, "scripts/bootstrap.mjs"),
+      "--dir", vault, "--project", "app", "--repo", "example/app", "--repo-root", checkout, flag], { env }),
+    /Existing project files require reconciliation: projects\/app\/TRAIN.md/);
+    await absent(path.join(vault, "_meta", "local.md"));
+    await absent(path.join(vault, "README.md"));
+    assert.equal(await readFile(train, "utf8"), "# Existing project train\n");
+  }
+});

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
+import { parse } from "yaml";
 import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
 
 const scriptRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -106,18 +107,53 @@ async function canonicalize(target) {
   }
 }
 
-function assertOutsideSource(source, destination) {
+function assertOutsideSource(source, destination, label = "canonical skill source") {
   if (source === destination || source.startsWith(`${destination}${path.sep}`) ||
       destination.startsWith(`${source}${path.sep}`)) {
-    throw new Error("Output directory must not overlap canonical skill source");
+    throw new Error(`Output directory must not overlap ${label}`);
   }
+}
+
+export async function buildWikiInstallers(root) {
+  const installers = new Map();
+  const installerRoot = path.join(root, "scripts/installers");
+  if (!(await info(installerRoot))) return installers;
+  await rejectSymlink(installerRoot);
+  const stageFile = path.join(installerRoot, "stage.mjs");
+  await rejectSymlink(stageFile);
+  const stage = await readFile(stageFile, "utf8");
+  for (const file of ["install.sh", "install.ps1"]) {
+    const source = path.join(installerRoot, file);
+    await rejectSymlink(source);
+    const template = await readFile(source, "utf8");
+    const marker = "__DELIVERY_WIKI_STAGE__";
+    if (template.split(marker).length !== 2) throw new Error(`Expected one embedded stage in ${file}`);
+    const escapedStage = stage.replaceAll("'", file.endsWith(".sh") ? "'\\''" : "''");
+    installers.set(file, Buffer.from(template.replace(marker, () => escapedStage)));
+  }
+  return installers;
+}
+
+export async function canonicalSkillVersion(directory) {
+  const skill = await readFile(path.join(directory, "SKILL.md"), "utf8");
+  return parse(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(skill)[1]).version;
+}
+
+export function renderPluginReadme(plugin) {
+  return `# ${plugin.name}\n\n${plugin.description}\n\n` +
+    "Upload this ZIP through Claude's Customize → Plugins → Add → Upload plugin. Review the bundled instructions and scripts before enabling. Installation does not grant execution authority or Hermes scanner approval.\n\n" +
+    "These are community engineering workflows. Chat, Cowork, and Claude Code do not have equivalent execution capabilities. Git workflows require a project checkout, Git, Node 22+ for packaged guards, and the target project's tooling and permissions. Hermes-specific tool names must be mapped to available host tools.\n\n" +
+    `${bundleScope[plugin.name]}\n\n` +
+    "No agents, hooks, connectors, or permission changes are installed by this package.\n\n" +
+    "Instructions: https://github.com/grewety/ai-coding-agent-skills#install-with-claude-desktop\n" +
+    "Upstream: https://claude.com/docs/plugins/overview\n\nMIT; see LICENSE. Canonical skill authors and metadata are preserved.\n";
 }
 
 export async function buildDistribution({ root = scriptRoot, output }) {
   if (!output) throw new Error("An output directory is required");
   const requested = path.resolve(output);
   await rejectSymlink(requested);
-  for (const entry of ["downloads", ".well-known", "index.html", ".nojekyll"]) {
+  for (const entry of ["downloads", ".well-known", "index.html", ".nojekyll", "install.sh", "install.ps1", "checksums.json", "SHA256SUMS.txt"]) {
     await rejectSymlink(path.join(requested, entry));
   }
   const canonicalRoot = await canonicalize(root);
@@ -125,6 +161,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   // into the canonical source subtree would pass the lexical comparison.
   const destination = await canonicalize(requested);
   assertOutsideSource(path.join(canonicalRoot, "skills"), destination);
+  assertOutsideSource(await canonicalize(path.join(canonicalRoot, "scripts/installers")), destination, "installer source");
   // The owned catalog directory is source too: a link there would redirect metadata
   // reads. Resolve through canonicalRoot so aliases above the project root stay allowed.
   await rejectSymlink(path.join(canonicalRoot, ".claude-plugin"));
@@ -155,14 +192,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   const plugins = marketplace.plugins.map((plugin) => {
     const manifest = { name: plugin.name, version: plugin.version, description: plugin.description,
       author: marketplace.owner, license: "MIT" };
-    const readme = `# ${plugin.name}\n\n${plugin.description}\n\n` +
-      "Upload this ZIP through Claude's Customize → Plugins → Add → Upload plugin. Review the bundled instructions and scripts before enabling. Installation does not grant execution authority or Hermes scanner approval.\n\n" +
-      "These are community engineering workflows. Chat, Cowork, and Claude Code do not have equivalent execution capabilities. Git workflows require a project checkout, Git, Node 22+ for packaged guards, and the target project's tooling and permissions. Hermes-specific tool names must be mapped to available host tools.\n\n" +
-      `${bundleScope[plugin.name]}\n\n` +
-      "No agents, hooks, connectors, or permission changes are installed by this package.\n\n" +
-      "Instructions: https://github.com/grewety/ai-coding-agent-skills#install-with-claude-desktop\n" +
-      "Upstream: https://claude.com/docs/plugins/overview\n\nMIT; see LICENSE. Canonical skill authors and metadata are preserved.\n";
-    const files = { ".claude-plugin/plugin.json": Buffer.from(json(manifest)), "README.md": Buffer.from(readme), LICENSE: license };
+    const files = { ".claude-plugin/plugin.json": Buffer.from(json(manifest)), "README.md": Buffer.from(renderPluginReadme(plugin)), LICENSE: license };
     for (const directory of plugin.skills) {
       const pkg = packages.find((entry) => `./skills/${entry.relativePath.split(path.sep).join("/")}` === directory);
       for (const [file, bytes] of Object.entries(contents.get(pkg.name))) files[`skills/${pkg.name}/${file}`] = bytes;
@@ -171,6 +201,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   });
   const scaffold = path.join(canonicalRoot, "skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs");
   const starters = [];
+  const installers = await buildWikiInstallers(canonicalRoot);
   if (await info(scaffold)) {
     await rejectSymlink(scaffold);
     const { starterFiles } = await import(pathToFileURL(scaffold).href);
@@ -184,6 +215,12 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   await rm(downloads, { recursive: true, force: true });
   await mkdir(downloads, { recursive: true });
   for (const [file, bytes] of archives) await writeFile(path.join(downloads, file), bytes);
+  for (const [file, bytes] of installers) await writeFile(path.join(destination, file), bytes, { mode: 0o755 });
+  const assets = [...archives, ...installers].map(([file, bytes]) => ({
+    file, path: archives.has(file) ? `downloads/${file}` : file, sha256: createHash("sha256").update(bytes).digest("hex"),
+  })).sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+  await writeFile(path.join(destination, "checksums.json"), json({ assets }));
+  await writeFile(path.join(destination, "SHA256SUMS.txt"), assets.map(({ file, sha256 }) => `${sha256}  ${file}\n`).join(""));
   await writeFile(path.join(downloads, "index.json"), json(catalog));
   const optional = new Set([
     "autonomous-orchestration", "autonomous-implementation-review",

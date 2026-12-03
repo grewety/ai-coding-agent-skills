@@ -584,7 +584,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
     "decisions/index.md", "runbooks/index.md", "runbooks/adapters/README.md", "projects/wiki/PROJECT.md",
     "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
     ...["now", "next", "later", "parked", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
-    ...["lib", "wiki", "wiki-check", "wiki-overlap", "wiki-wave", "wiki-wave-recap", "scaffold"].map((script) => `scripts/${script}.mjs`),
+    ...["bootstrap", "lib", "wiki", "wiki-check", "wiki-overlap", "wiki-wave", "wiki-wave-recap", "scaffold"].map((script) => `scripts/${script}.mjs`),
   ].sort();
   assert.equal(record.schemaVersion, 1);
   assert.deepEqual(record.manifest.map((entry) => entry.path), starterInventory);
