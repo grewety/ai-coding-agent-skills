@@ -1,7 +1,9 @@
 {
   "name": "@grewety/delivery-wiki",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "Preview, initialize and operate a portable Markdown delivery wiki",
+  "homepage": "https://github.com/grewety/ai-coding-agent-skills#quick-start-delivery-wiki-bootstrap",
+  "keywords": ["delivery-wiki", "openspec", "obsidian", "release-train", "ai-agents"],
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -12,6 +14,6 @@
   "bin": { "delivery-wiki": "bin/delivery-wiki.mjs" },
   "engines": { "node": ">=22" },
   "publishConfig": { "access": "public" },
-  "files": ["bin", "dist/wiki-delivery-sync"],
+  "files": ["bin", "dist/wiki-delivery-sync", "README.md"],
   "scripts": { "prepack": "node pack.mjs" }
 }

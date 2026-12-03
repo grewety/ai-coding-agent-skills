@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.7.2
+
+### Features
+
+- None in this patch release.
+
+### Fixes
+
+- None in this patch release.
+
+### Documentation
+
+- Add a dedicated package README (`packages/delivery-wiki-cli/README.md`) and npm metadata (`homepage`, `keywords`) for `@grewety/delivery-wiki`.
+
+### Operations and governance
+
+- Verify `README.md` is bundled in the packed `@grewety/delivery-wiki` npm tarball.
+
 ## v1.7.1
 
 ### Features
