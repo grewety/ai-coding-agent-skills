@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { addProject, initVault, validateProject, verifyBoundRepository } from "./scaffold.mjs";
+
+const wiki = fileURLToPath(new URL("wiki.mjs", import.meta.url));
+const env = process.env;
+const help = "Usage: delivery-wiki init [<dir> | --dir <dir>] [--dry-run] [--yes] [--no-hooks]\n" +
+  "  [--project <key> --repository <owner/name> --repository-root <checkout> [--repository-host <host>]]";
+const text = { type: "string" };
+const flag = { type: "boolean" };
+
+function nodeInfo(file) {
+  try { return lstatSync(file, { bigint: true }); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+}
+
+function git(args, allowed = [0]) {
+  const result = spawnSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (result.error || !allowed.includes(result.status)) {
+    throw new Error(result.stderr?.trim() || result.error?.message || "Git command failed");
+  }
+  return result;
+}
+
+function targetState(root) {
+  const parent = path.dirname(root);
+  if (parent === root || realpathSync(parent) !== parent || !nodeInfo(parent)?.isDirectory()) {
+    throw new Error("Select a vault with a canonical, existing parent directory");
+  }
+  const info = nodeInfo(root);
+  if (!info) return { info, gitRoot: false };
+  if (!info.isDirectory() || realpathSync(root) !== root) throw new Error("Select a canonical vault directory");
+  const gitEntry = nodeInfo(path.join(root, ".git"));
+  if (gitEntry && (gitEntry.isSymbolicLink() || !gitEntry.isDirectory() && !gitEntry.isFile())) {
+    throw new Error("Unsafe vault Git metadata");
+  }
+  const result = git(["-C", root, "rev-parse", "--show-toplevel"], [0, 128]);
+  const gitRoot = result.status === 0 && path.resolve(result.stdout.trim()) === root;
+  if (!gitRoot && readdirSync(root).length) throw new Error("Select an empty directory or an existing Git vault");
+  return { info, gitRoot };
+}
+
+function unchanged(first, current) {
+  return first.gitRoot === current.gitRoot && first.info?.dev === current.info?.dev && first.info?.ino === current.info?.ino;
+}
+
+function hooks(root, configure = false) {
+  const result = git(["-C", root, "config", "--local", "--get-all", "core.hooksPath"], [0, 1]);
+  if (result.status === 0 && result.stdout.trimEnd() !== ".githooks") throw new Error("Existing Git hooks configuration requires reconciliation");
+  if (result.status === 1 && configure) git(["-C", root, "config", "--local", "--add", "core.hooksPath", ".githooks"]);
+}
+
+function projectOptions(values) {
+  const project = values.project ?? env.DELIVERY_WIKI_PROJECT;
+  const repository = values.repository ?? values.repo ?? env.DELIVERY_WIKI_REPO;
+  const selectedRoot = values["repository-root"] ?? values["repo-root"] ?? env.DELIVERY_WIKI_REPO_ROOT;
+  const repositoryHost = values["repository-host"] ?? values["repo-host"] ?? env.DELIVERY_WIKI_REPO_HOST;
+  if ([project, repository, selectedRoot, repositoryHost].every((item) => item === undefined)) return null;
+  if (!project || !repository || !selectedRoot) throw new Error("Provide the project key, repository and checkout root together");
+  const repositoryRoot = path.resolve(selectedRoot);
+  validateProject(project, repository, repositoryRoot);
+  if (!verifyBoundRepository(repositoryRoot, repository, repositoryHost)) throw new Error("Repository identity could not be verified");
+  return { project, repository, repositoryRoot, repositoryHost };
+}
+
+function previewScratch(project, skipHooks, initialProject) {
+  const scratch = mkdtempSync(path.join(realpathSync(tmpdir()), "delivery-wiki-preview-"));
+  try {
+    git(["init", "--quiet", "--template=", scratch]);
+    const preview = initVault(scratch, { dryRun: true, skipHooks, initialProject });
+    if (!project) return { preview };
+    initVault(scratch, { confirm: true, previewId: preview.previewId, skipHooks, initialProject });
+    return { preview, projectPreview: addProject(scratch, { ...project, dryRun: true }) };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+export async function bootstrap(args) {
+  if (Number(process.versions.node.split(".")[0]) < 22) throw new Error("Install Node.js 22 or newer and retry");
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+    dir: text, root: text, project: text, repository: text, repo: text, "repository-root": text, "repo-root": text,
+    "repository-host": text, "repo-host": text, "dry-run": flag, "no-hooks": flag, yes: { ...flag, short: "y" },
+    help: { ...flag, short: "h" },
+  } });
+  if (values.help) return console.log(help);
+  if (positionals.length + Number(values.dir !== undefined) + Number(values.root !== undefined) > 1) {
+    throw new Error("Supply one target vault directory");
+  }
+  if (["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"].some((name) => env[name] !== undefined)) {
+    throw new Error("Clear Git repository overrides before bootstrapping a vault");
+  }
+  git(["--version"]);
+  const yes = values.yes || env.DELIVERY_WIKI_YES === "1";
+  const dryRun = values["dry-run"] || env.DELIVERY_WIKI_DRY_RUN === "1";
+  const skipHooks = values["no-hooks"] || env.DELIVERY_WIKI_NO_HOOKS === "1";
+  const prompt = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stderr }) : null;
+  try {
+    let dir = values.dir ?? values.root ?? positionals[0] ?? env.DELIVERY_WIKI_DIR;
+    if (!dir && prompt && !yes) dir = (await prompt.question("New delivery wiki directory: ")).trim();
+    if (!dir) throw new Error("Set --dir or DELIVERY_WIKI_DIR to select a vault");
+    const root = path.resolve(dir);
+    const project = projectOptions(values);
+    if (project?.repositoryRoot === root) throw new Error("Vault and repository roots must differ");
+    const before = targetState(root);
+    const initialProject = before.gitRoot ? undefined : project ?? undefined;
+    if (!skipHooks && before.gitRoot) hooks(root);
+    const staged = before.gitRoot ? {
+      preview: initVault(root, { dryRun: true, skipHooks }),
+      ...(project ? { projectPreview: nodeInfo(path.join(root, "_meta/local.md")) ?
+        addProject(root, { ...project, dryRun: true }) : previewScratch(project, skipHooks).projectPreview } : {}),
+    } : previewScratch(project, skipHooks, initialProject);
+    console.log(JSON.stringify({ root, gitInit: !before.gitRoot, configureHooks: !skipHooks, ...staged }, null, 2));
+    if (dryRun) return;
+    if (!yes) {
+      if (!prompt) throw new Error("Confirmation requires a terminal or explicit --yes");
+      if (!/^y(?:es)?$/i.test((await prompt.question("Apply the preview to the selected vault? [y/N] ")).trim())) return;
+    }
+    if (!unchanged(before, targetState(root))) throw new Error("Vault changed after preview; preview again");
+    if (!before.gitRoot) {
+      if (!before.info) mkdirSync(root);
+      git(["init", "--quiet", "--template=", root]);
+    }
+    const confirmed = before.gitRoot ? staged.preview : initVault(root, { dryRun: true, skipHooks, initialProject });
+    if (JSON.stringify(confirmed.changes) !== JSON.stringify(staged.preview.changes) ||
+        confirmed.baseline.baseline_revision !== staged.preview.baseline.baseline_revision) {
+      throw new Error("Initialization plan changed; preview again");
+    }
+    initVault(root, { confirm: true, previewId: confirmed.previewId, skipHooks, initialProject });
+    if (!skipHooks) hooks(root, true);
+    console.log(`Vault initialized at ${root}`);
+    if (project) {
+      const current = addProject(root, { ...project, dryRun: true });
+      if (JSON.stringify(current.changes) !== JSON.stringify(staged.projectPreview.changes)) {
+        throw new Error("Vault initialized. Project registration changed; run project-add to preview again");
+      }
+      const { project: key, repository, repositoryRoot, repositoryHost } = project;
+      runWiki(["project-add", "--root", root, "--project", key, "--repository", repository, "--repository-root", repositoryRoot,
+        ...(repositoryHost ? ["--repository-host", repositoryHost] : []), "--confirm"]);
+    }
+  } finally {
+    prompt?.close();
+  }
+}
+
+export function runWiki(args) {
+  const result = spawnSync(process.execPath, [wiki, ...args], { stdio: "inherit" });
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 1;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { await bootstrap(process.argv.slice(2)); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}

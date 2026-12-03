@@ -6,6 +6,57 @@ directory. Work from the installed CLI so an older vault runtime cannot
 misidentify the candidate package. Previewing and displaying commands grant
 no writes. Confirm the vault and each target repository separately.
 
+## Choose a bootstrap entry point
+
+The hosted installers and npm package use the canonical wiki runtime. The
+hosted routes verify the exact starter ZIP checksum before extraction or
+execution. Use public Pages by default, or select a specific GitHub Release.
+Mirrors selected with the base URL override must host the ZIP and its matching
+`SHA256SUMS.txt` at that base URL. A local `file:` base works for offline
+verification. Check the source before running an installer.
+
+| Purpose | Shell | PowerShell | Environment variable |
+| --- | --- | --- | --- |
+| Vault directory | `--dir <path>` or positional | `-Dir <path>` | `DELIVERY_WIKI_DIR` |
+| Exact release tag | `--version vX.Y.Z` | `-Version vX.Y.Z` | `DELIVERY_WIKI_VERSION` |
+| Preview only | `--dry-run` | `-DryRun` | `DELIVERY_WIKI_DRY_RUN=1` |
+| Confirm the displayed plan | `--yes` or `-y` | `-Yes` | `DELIVERY_WIKI_YES=1` |
+| Preserve hook configuration | `--no-hooks` | `-NoHooks` | `DELIVERY_WIKI_NO_HOOKS=1` |
+| First project key | `--project <key>` | `-Project <key>` | `DELIVERY_WIKI_PROJECT` |
+| Repository identity | `--repo <owner/name>` | `-Repo <owner/name>` | `DELIVERY_WIKI_REPO` |
+| Checkout directory | `--repo-root <path>` | `-RepoRoot <path>` | `DELIVERY_WIKI_REPO_ROOT` |
+| Provider host | `--repo-host <host>` | `-RepoHost <host>` | `DELIVERY_WIKI_REPO_HOST` |
+| Asset base URL | `--base-url <url>` | `-BaseUrl <url>` | `DELIVERY_WIKI_BASE_URL` |
+| Usage | `--help` or `-h` | `-Help` | |
+
+A command-line value takes precedence over its environment default. The
+default provider host is `github.com`. Supply the project key, repository
+identity and checkout directory together. The preview-only route creates no
+vault files or Git configuration. An interactive run can prompt for the target
+directory and confirmation. A noninteractive run requires an explicit target
+and either dry-run or affirmative confirmation. When piping into PowerShell,
+use environment settings to prefill values. To supply named parameters,
+download the script and run it as a file.
+
+For npm, preview with `npx @grewety/delivery-wiki init ./delivery-wiki --dry-run`.
+Use an exact published version as `@grewety/delivery-wiki@X.Y.Z` to pin it.
+The npm init command also supports `--yes`, `--no-hooks` and first-project
+flags. It accepts `--repository`, `--repository-root` and `--repository-host`.
+For follow-up operations, run the matching `project-add`, `upgrade`,
+`doctor`, `reconcile` or `view` command with the selected vault root.
+
+For manual setup, download the [starter vault ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/delivery-wiki-starter.zip)
+and the [checksum inventory](https://grewety.github.io/ai-coding-agent-skills/SHA256SUMS.txt).
+Compute SHA-256 with `sha256sum`, `shasum -a 256`, or PowerShell's
+`Get-FileHash -Algorithm SHA256`. Compare the digest with the exact asset
+entry before extracting to a scratch directory. The inventory uses asset
+basenames so the same checksum can verify a release download.
+
+The bootstrap writes only the selected vault. If project registration yields
+a private binding proposal, follow the merge and retry steps below. Bootstrap
+output describes local setup. GitHub Release and npm availability require
+separate publication verification.
+
 ## Bootstrap a new vault
 
 1. Inspect the selected directory and existing Git configuration. If needed,

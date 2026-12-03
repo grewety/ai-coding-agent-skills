@@ -117,7 +117,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   if (!output) throw new Error("An output directory is required");
   const requested = path.resolve(output);
   await rejectSymlink(requested);
-  for (const entry of ["downloads", ".well-known", "index.html", ".nojekyll"]) {
+  for (const entry of ["downloads", ".well-known", "index.html", ".nojekyll", "install.sh", "install.ps1", "checksums.json", "SHA256SUMS.txt"]) {
     await rejectSymlink(path.join(requested, entry));
   }
   const canonicalRoot = await canonicalize(root);
@@ -171,12 +171,29 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   });
   const scaffold = path.join(canonicalRoot, "skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs");
   const starters = [];
+  const installers = new Map();
   if (await info(scaffold)) {
     await rejectSymlink(scaffold);
     const { starterFiles } = await import(pathToFileURL(scaffold).href);
     const files = starterFiles();
     files[".githooks/pre-commit"] = [files[".githooks/pre-commit"], { os: 3, attrs: 0o100755 << 16 }];
     starters.push(archive("delivery-wiki-starter", "delivery-wiki-starter.zip", files));
+    const installerRoot = path.join(canonicalRoot, "scripts/installers");
+    if (await info(installerRoot)) {
+      await rejectSymlink(installerRoot);
+      const stageFile = path.join(installerRoot, "stage.mjs");
+      await rejectSymlink(stageFile);
+      const stage = await readFile(stageFile, "utf8");
+      for (const file of ["install.sh", "install.ps1"]) {
+        const source = path.join(installerRoot, file);
+        await rejectSymlink(source);
+        const template = await readFile(source, "utf8");
+        const marker = "__DELIVERY_WIKI_STAGE__";
+        if (template.split(marker).length !== 2) throw new Error(`Expected one embedded stage in ${file}`);
+        const escapedStage = stage.replaceAll("'", file.endsWith(".sh") ? "'\\''" : "''");
+        installers.set(file, Buffer.from(template.replace(marker, () => escapedStage)));
+      }
+    }
   }
   const catalog = { plugins, skills, starters };
   const result = await buildWellKnownSkills({ root: canonicalRoot, output: destination });
@@ -184,6 +201,12 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   await rm(downloads, { recursive: true, force: true });
   await mkdir(downloads, { recursive: true });
   for (const [file, bytes] of archives) await writeFile(path.join(downloads, file), bytes);
+  for (const [file, bytes] of installers) await writeFile(path.join(destination, file), bytes, { mode: 0o755 });
+  const assets = [...archives, ...installers].map(([file, bytes]) => ({
+    file, path: archives.has(file) ? `downloads/${file}` : file, sha256: createHash("sha256").update(bytes).digest("hex"),
+  })).sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+  await writeFile(path.join(destination, "checksums.json"), json({ assets }));
+  await writeFile(path.join(destination, "SHA256SUMS.txt"), assets.map(({ file, sha256 }) => `${sha256}  ${file}\n`).join(""));
   await writeFile(path.join(downloads, "index.json"), json(catalog));
   const optional = new Set([
     "autonomous-orchestration", "autonomous-implementation-review",

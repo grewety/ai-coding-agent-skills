@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.6.0, wiki sync
-  is 1.6.0, and Supervisor is 1.4.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.7.0, wiki sync
+  is 1.7.0, and Supervisor is 1.4.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -140,6 +140,22 @@ and [wave evidence format](../skills/delivery-operations/wiki-delivery-sync/refe
 
 Use the packaged [bootstrap and migration runbook](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md)
 for commands and readback.
+
+## Versioned wiki distribution
+
+The static build provides the hosted installers, starter ZIP and checksum
+inventories. A separately authorized numeric version tag enables the release
+workflow after tests and build verify the inputs. Set the repository variable
+`DELIVERY_WIKI_NPM_MODE` to `oidc` for npm Trusted Publishing or `token` for a
+package-scoped `NPM_TOKEN` secret. The modes select different jobs. The OIDC
+route uses a GitHub-hosted runner and Node 24, and requires a trusted publisher
+configured for `release.yml` in npm. The token route needs a publish-capable
+credential scoped to the package. With the variable unset, both npm jobs skip.
+See [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/).
+
+Local tests and builds verify the distributions before publishing. Confirm
+the release assets and the matching npm version from their live endpoints
+after separately authorized publication.
 
 ## Run wiki intake and closeout
 

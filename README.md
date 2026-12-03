@@ -2,6 +2,38 @@
 
 Portable engineering workflows for AI coding agents that use OpenSpec. This repository owns the companion skill sources and their static distribution endpoint. Adopting projects own their product behavior. OpenSpec owns specification and task progress.
 
+## Start a delivery wiki
+
+Use Node 22+ and Git. Each bootstrap command previews the new vault before asking to write it. The commands use the public Pages and npm endpoints once the corresponding artifacts are published.
+
+```sh
+curl -fsSL https://grewety.github.io/ai-coding-agent-skills/install.sh | sh
+```
+
+```powershell
+irm https://grewety.github.io/ai-coding-agent-skills/install.ps1 | iex
+```
+
+```sh
+npx @grewety/delivery-wiki init ./delivery-wiki
+```
+
+For download-and-inspect setup, save the installer and inspect its contents before launching it.
+
+```sh
+curl -fsSLo install.sh https://grewety.github.io/ai-coding-agent-skills/install.sh
+less install.sh
+sh install.sh
+```
+
+```powershell
+irm https://grewety.github.io/ai-coding-agent-skills/install.ps1 -OutFile install.ps1
+Get-Content .\install.ps1
+.\install.ps1
+```
+
+Use `project-add` to register a checkout, `doctor` to check the vault and `reconcile` to check local delivery state. Follow the [bootstrap runbook](skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md) for flags, pinned releases, package verification and upgrades.
+
 ## Active guides
 
 | Guide | Use it for |
@@ -818,7 +850,7 @@ which shipped records and quarantined scratch have aged past seven days.
 Current source versions are delivery 1.21.0 and its affected
 `openspec-development` plugin 1.21.0; `openspec-next` is 0.10.0 and
 `autonomous-orchestration` is 1.26.0 (core skill 0.36.0). The `delivery-operations`
-bundle is 1.6.0, wiki sync is 1.6.0, and Supervisor is 1.4.0. Complete well-known output,
+bundle is 1.7.0, wiki sync is 1.7.0, and Supervisor is 1.4.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Include `scripts/delegated-delivery.mjs`

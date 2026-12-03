@@ -9,12 +9,12 @@ import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
-const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
+const scriptNames = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs", "bootstrap.mjs"];
 const runtimeNames = [...scriptNames.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
 const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.6.0";
+const skillVersion = "1.7.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hexHash = /^[a-f0-9]{64}$/;
 const portablePath = (name) => typeof name === "string" &&
@@ -53,7 +53,7 @@ function safeTarget(root, name) {
 }
 
 function git(root, args, encoding = "utf8") {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding });
+  const result = spawnSync("git", ["-C", root, ...args], { encoding, stdio: ["ignore", "pipe", "pipe"] });
   if (result.error) throw result.error;
   return result;
 }
@@ -476,10 +476,10 @@ function execute(root, files, options, hooks) {
   return { dryRun: false, changes };
 }
 
-function previewInit(root) {
+function previewInit(root, { skipHooks = false, initialProject } = {}) {
   const current = git(root, ["config", "--local", "--get", "core.hooksPath"]);
   if (current.status !== 0 && current.status !== 1) throw new Error("Unable to inspect Git hooks configuration");
-  if (current.status === 0 && current.stdout.trim() !== ".githooks") throw new Error("Existing Git hooks configuration requires reconciliation");
+  if (!skipHooks && current.status === 0 && current.stdout.trim() !== ".githooks") throw new Error("Existing Git hooks configuration requires reconciliation");
   const tracked = git(root, ["ls-files", "--stage", "--", "_meta/local.md"]);
   if (tracked.status !== 0 || tracked.stdout) throw new Error("Private note must be untracked");
   const files = starterFiles();
@@ -498,7 +498,10 @@ function previewInit(root) {
     const missing = required.filter((line) => !old.split(/\r?\n/).includes(line));
     files[".gitignore"] = text(old + (old && !old.endsWith("\n") ? "\n" : "") + missing.join("\n"));
   }
-  if (!nodeInfo(safeTarget(root, "_meta/local.md"))) files["_meta/local.md"] = text("---\nprojects: []\n---\n\n# Private bindings");
+  if (!nodeInfo(safeTarget(root, "_meta/local.md"))) {
+    const bindings = initialProject ? [verifiedProjectBinding(root, initialProject)] : [];
+    files["_meta/local.md"] = text(`---\nprojects: ${JSON.stringify(bindings)}\n---\n\n# Private bindings`);
+  } else if (initialProject) throw new Error("Existing private bindings require a separate project registration");
   // Initialization never replaces unrelated pre-existing content; an incomplete .gitignore requires manual merge.
   const expectedChanges = inspect(root, files);
   const collisions = expectedChanges.filter((item) => item.action === "replace");
@@ -511,14 +514,16 @@ function previewInit(root) {
   const previewId = hash(JSON.stringify({
     operation: "init", root, installed, expectedSources, changes: expectedChanges,
     provenancePath: update?.path ?? null, hooksPath: current.stdout.trim(),
+    ...(initialProject ? { privateBindingSha256: hash(files["_meta/local.md"]) } : {}),
   }));
-  const gitConfig = current.status === 0 ? "configured" : "pending: set core.hooksPath=.githooks after inspecting local Git configuration";
+  const gitConfig = skipHooks ? "preserved" : current.status === 0 ? "configured" :
+    "pending: set core.hooksPath=.githooks after inspecting local Git configuration";
   return { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig };
 }
 
 export function initVault(root, options = {}, hooks = {}) {
   verifyRoot(root);
-  const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig } = previewInit(root);
+  const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig } = previewInit(root, options);
   if (!options.dryRun && (expectedChanges.length || update) && (options.confirm !== true || !options.previewId)) {
     throw new Error("Preview init, then confirm the vault write with its preview ID");
   }
@@ -528,7 +533,7 @@ export function initVault(root, options = {}, hooks = {}) {
     baselineWrite: update,
     verifyPreview() {
       try {
-        if (previewInit(root).previewId === previewId) return;
+        if (previewInit(root, options).previewId === previewId) return;
       } catch (error) {
         if (error instanceof BaselineConflict) throw error;
         // A newly conflicting snapshot invalidates the authorized preview.
@@ -729,20 +734,26 @@ export function verifyBoundRepository(root, repository, host = "github.com") {
   return top.status === 0 && path.resolve(top.stdout.trim()) === root && remote.status === 0 && remoteIdentity(remote.stdout, host) === repository;
 }
 
-export function addProject(root, { project, repository, repositoryRoot, repositoryHost, ...options }, hooks = {}) {
-  verifyRoot(root);
+function verifiedProjectBinding(root, { project, repository, repositoryRoot, repositoryHost }) {
   validateProject(project, repository, repositoryRoot);
   const selectedHost = repositoryHost === undefined ? "github.com" : repositoryHost;
   if (!validHost(selectedHost)) throw new Error("Invalid repository host");
   if (!verifyBoundRepository(repositoryRoot, repository, selectedHost)) throw new Error("Repository identity could not be verified");
   if (root === repositoryRoot) throw new Error("Vault and repository roots must differ");
+  return { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot,
+    ...(repositoryHost ? { repository_host: selectedHost } : {}) };
+}
+
+export function addProject(root, { project, repository, repositoryRoot, repositoryHost, ...options }, hooks = {}) {
+  verifyRoot(root);
+  const binding = verifiedProjectBinding(root, { project, repository, repositoryRoot, repositoryHost });
+  const selectedHost = repositoryHost ?? "github.com";
   privateSafe(root);
   const local = safeTarget(root, "_meta/local.md");
   if (!nodeInfo(local)?.isFile()) throw new Error("Missing private bindings");
   const localContents = readFileSync(local, "utf8");
   const bindings = readBindings(localContents);
   const existing = bindings.find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
-  const binding = { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot, ...(repositoryHost ? { repository_host: selectedHost } : {}) };
   if (existing && Object.keys(binding).filter((key) => key !== "repository_host").some((key) => existing[key] !== binding[key])) throw new Error("Conflicting project binding");
   if (bindings.some((entry) => entry.repository.toLowerCase() === repository.toLowerCase() && (entry.repository_host ?? "github.com") === selectedHost && entry.project_key !== project)) throw new Error("Repository is already bound to another project");
   if (existing && existing.repository_host && existing.repository_host !== selectedHost) throw new Error("Conflicting repository host");

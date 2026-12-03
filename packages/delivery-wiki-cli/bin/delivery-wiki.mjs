@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+import { readFileSync } from "node:fs";
+
+const [command, ...args] = process.argv.slice(2);
+const commands = ["init", "project-add", "upgrade", "doctor", "reconcile", "view"];
+
+try {
+  if (Number(process.versions.node.split(".")[0]) < 22) throw new Error("Install Node.js 22 or newer and retry");
+  if (command === "--version") {
+    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    console.log(manifest.version);
+  } else if (command === undefined || command === "--help" || command === "-h") {
+    console.log(`Usage: delivery-wiki <${commands.join("|")}> [options]\nRun delivery-wiki <command> --help for options.`);
+  } else {
+    if (!commands.includes(command)) throw new Error("Unknown command. Run delivery-wiki --help for usage.");
+    const { bootstrap, runWiki } = await import("../dist/wiki-delivery-sync/scripts/bootstrap.mjs");
+    if (command === "init") await bootstrap(args);
+    else runWiki([command, ...args]);
+  }
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}
