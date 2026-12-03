@@ -80,24 +80,23 @@ function projectOptions(values) {
   return { project, repository, repositoryRoot, repositoryHost };
 }
 
+function contains(root, target) {
+  const relative = path.relative(root, target);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
+}
+
 function scratchPrefix(root) {
   const temp = realpathSync(tmpdir());
-  const relative = path.relative(root, temp);
-  if (!relative || !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep)) {
-    throw new Error("Temporary root overlaps the selected vault");
-  }
+  if (contains(root, temp)) throw new Error("Temporary root overlaps the selected vault");
   const prefix = "delivery-wiki-preview-";
   return path.join(temp, path.basename(root).toLowerCase().startsWith(prefix) ? "wiki-preview-" : prefix);
 }
 
-function previewScratch(project, initialProject, prefix) {
+function previewScratch(initialProject, prefix) {
   const scratch = mkdtempSync(prefix);
   try {
     git(["init", "--quiet", "--template=", scratch]);
-    const preview = initVault(scratch, { dryRun: true, skipHooks: true, initialProject });
-    if (!project) return { preview };
-    initVault(scratch, { confirm: true, previewId: preview.previewId, skipHooks: true, initialProject });
-    return { preview, projectPreview: addProject(scratch, { ...project, dryRun: true }) };
+    return initVault(scratch, { dryRun: true, skipHooks: true, initialProject });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -114,7 +113,8 @@ export async function bootstrap(args) {
   if (positionals.length + Number(values.dir !== undefined) + Number(values.root !== undefined) > 1) {
     throw new Error("Supply one target vault directory");
   }
-  if (["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"].some((name) => env[name] !== undefined)) {
+  if (["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES"].some((name) => env[name] !== undefined)) {
     throw new Error("Clear Git repository overrides before bootstrapping a vault");
   }
   git(["--version"]);
@@ -128,10 +128,12 @@ export async function bootstrap(args) {
     if (!dir) throw new Error("Set --dir or DELIVERY_WIKI_DIR to select a vault");
     const root = path.resolve(dir);
     const project = projectOptions(values);
-    if (project?.repositoryRoot === root) throw new Error("Vault and repository roots must differ");
     const before = targetState(root);
+    if (project && (contains(root, project.repositoryRoot) || contains(project.repositoryRoot, root))) {
+      throw new Error("Vault and repository roots must not overlap");
+    }
     const prefix = scratchPrefix(root);
-    const initialProject = before.gitRoot ? undefined : project ?? undefined;
+    const initialProject = project && !nodeInfo(path.join(root, "_meta/local.md")) ? project : undefined;
     const inheritedHook = !skipHooks && !before.gitRoot ?
       git(["-C", path.dirname(root), "config", "--show-scope", "--show-origin", "--get-all", "core.hooksPath"], [0, 1]).stdout
         .trimEnd().split(/\r?\n/).filter((line) => /^(?:global|system|command)\t/.test(line)).at(-1)?.replace(/^\w+\t/, "") : null;
@@ -140,14 +142,12 @@ export async function bootstrap(args) {
     }
     const hookPreview = skipHooks ? null : before.gitRoot ? hookPlan(root) :
       { scope: "--local", originAndValue: inheritedHook ?? null };
-    const staged = before.gitRoot ? {
-      preview: initVault(root, { dryRun: true, skipHooks: true }),
-      ...(project ? { projectPreview: nodeInfo(path.join(root, "_meta/local.md")) ?
-        addProject(root, { ...project, dryRun: true }) : previewScratch(project, undefined, prefix).projectPreview } : {}),
-    } : previewScratch(project, initialProject, prefix);
+    const preview = before.gitRoot ? initVault(root, { dryRun: true, skipHooks: true, initialProject }) :
+      previewScratch(initialProject, prefix);
+    const projectPreview = project && !initialProject ? addProject(root, { ...project, dryRun: true }) : undefined;
     console.log(JSON.stringify({ root, gitInit: !before.gitRoot, hooks: hookPreview,
       ...(project ? { firstProject: { key: project.project, repository: `${project.repositoryHost ?? "github.com"}/${project.repository}`,
-        checkout: project.repositoryRoot } } : {}), ...staged }, null, 2));
+        checkout: project.repositoryRoot } } : {}), preview, projectPreview }, null, 2));
     if (dryRun) return;
     if (!yes) {
       if (!prompt) throw new Error("Confirmation requires a terminal or explicit --yes");
@@ -162,9 +162,10 @@ export async function bootstrap(args) {
       if (!before.info) mkdirSync(root);
       git(["init", "--quiet", "--template=", root]);
     }
-    const confirmed = before.gitRoot ? staged.preview : initVault(root, { dryRun: true, skipHooks: true, initialProject });
-    if (JSON.stringify(confirmed.changes) !== JSON.stringify(staged.preview.changes) ||
-        confirmed.baseline.baseline_revision !== staged.preview.baseline.baseline_revision) {
+    const confirmed = before.gitRoot ? preview : initVault(root, { dryRun: true, skipHooks: true, initialProject });
+    if (JSON.stringify(confirmed.changes) !== JSON.stringify(preview.changes) ||
+        JSON.stringify(confirmed.projectPreview) !== JSON.stringify(preview.projectPreview) ||
+        confirmed.baseline.baseline_revision !== preview.baseline.baseline_revision) {
       throw new Error("Initialization plan changed; preview again");
     }
     if (hookPreview && JSON.stringify(hookPlan(root)) !== JSON.stringify(hookPreview)) {
@@ -178,7 +179,7 @@ export async function bootstrap(args) {
     console.log(`Vault initialized at ${root}`);
     if (project) {
       const current = addProject(root, { ...project, dryRun: true });
-      if (JSON.stringify(current.changes) !== JSON.stringify(staged.projectPreview.changes)) {
+      if (JSON.stringify(current.changes) !== JSON.stringify(initialProject ? [] : projectPreview.changes)) {
         throw new Error("Vault initialized. Project registration changed; run project-add to preview again");
       }
       const { project: key, repository, repositoryRoot, repositoryHost } = project;

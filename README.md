@@ -18,18 +18,37 @@ irm https://grewety.github.io/ai-coding-agent-skills/install.ps1 | iex
 npx @grewety/delivery-wiki init ./delivery-wiki
 ```
 
-For download-and-inspect setup, save the installer and inspect its contents before launching it.
+For download-and-inspect setup, download the installer into a fresh temporary directory and review its contents.
 
 ```sh
-curl -fsSLo install.sh https://grewety.github.io/ai-coding-agent-skills/install.sh
-less install.sh
-sh install.sh
+wiki_tmp=$(mktemp -d "${TMPDIR:-/tmp}/delivery-wiki.XXXXXXXX") &&
+  curl -fsSLo "$wiki_tmp/install.sh.part" https://grewety.github.io/ai-coding-agent-skills/install.sh &&
+  mv "$wiki_tmp/install.sh.part" "$wiki_tmp/install.sh" &&
+  less "$wiki_tmp/install.sh"
 ```
 
 ```powershell
-irm https://grewety.github.io/ai-coding-agent-skills/install.ps1 -OutFile install.ps1
-Get-Content .\install.ps1
-.\install.ps1
+$installer = $null
+try {
+    $wikiTemp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+    New-Item -ItemType Directory -Path $wikiTemp -ErrorAction Stop | Out-Null
+    $download = Join-Path $wikiTemp 'install.ps1'
+    Invoke-WebRequest https://grewety.github.io/ai-coding-agent-skills/install.ps1 -OutFile $download -ErrorAction Stop
+    Get-Content -LiteralPath $download -ErrorAction Stop
+    $installer = $download
+} catch {
+    throw
+}
+```
+
+After a successful download and inspection, run the installer in a separate step.
+
+```sh
+test -n "$wiki_tmp" && sh "$wiki_tmp/install.sh"
+```
+
+```powershell
+if ($installer) { & $installer }
 ```
 
 Use `project-add` to register a checkout, `doctor` to check the vault and `reconcile` to check local delivery state. Follow the [bootstrap runbook](skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md) for flags, pinned releases, package verification and upgrades.

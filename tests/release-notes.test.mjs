@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { unzipSync, zipSync } from "fflate";
 import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
@@ -70,4 +71,38 @@ test("distribution refuses direct and aliased installer-source overlap without c
     await assert.rejects(() => buildDistribution({ root: source, output }), /overlap installer source/);
     assert.deepEqual(await snapshot(), before);
   }
+});
+
+test("release notes reject cross-category entries and plugin README drift with matching checksums", async (t) => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-catalog-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const output = path.join(scratch, "dist");
+  const config = { root, output, tag: "v1.7.0" };
+  const { catalog } = await buildDistribution({ root, output });
+  const catalogPath = path.join(output, "downloads", "index.json");
+  const swapped = structuredClone(catalog);
+  [swapped.skills[0], swapped.plugins[0]] = [swapped.plugins[0], swapped.skills[0]];
+  await writeFile(catalogPath, JSON.stringify(swapped));
+  await assert.rejects(() => buildReleaseNotes(config), /Download catalog skills differs/);
+  const renamed = structuredClone(catalog);
+  renamed.starters[0].name = "renamed-starter";
+  await writeFile(catalogPath, JSON.stringify(renamed));
+  await assert.rejects(() => buildReleaseNotes(config), /Download catalog starters differs/);
+
+  const plugin = catalog.plugins[0];
+  const pluginFile = path.join(output, "downloads", plugin.file);
+  const files = unzipSync(await readFile(pluginFile));
+  files["README.md"] = Buffer.from("Different wrapper guidance\n");
+  const archive = zipSync(files);
+  const sum = createHash("sha256").update(archive).digest("hex");
+  await writeFile(pluginFile, archive);
+  const sumsPath = path.join(output, "SHA256SUMS.txt");
+  const checksumsPath = path.join(output, "checksums.json");
+  const checksums = JSON.parse(await readFile(checksumsPath, "utf8"));
+  checksums.assets.find(({ file }) => file === plugin.file).sha256 = sum;
+  await writeFile(sumsPath, (await readFile(sumsPath, "utf8")).replace(`${plugin.sha256}  ${plugin.file}`, `${sum}  ${plugin.file}`));
+  await writeFile(checksumsPath, JSON.stringify(checksums));
+  plugin.sha256 = sum;
+  await writeFile(catalogPath, JSON.stringify(catalog));
+  await assert.rejects(() => buildReleaseNotes(config), /Built asset differs from canonical source: .*\.plugin\.zip/);
 });

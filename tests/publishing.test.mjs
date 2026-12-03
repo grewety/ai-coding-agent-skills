@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,5 +100,21 @@ test("the publishing tag guards reject wrong ref types, malformed tags and moved
   assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${commit}\trefs/tags/v1.2.3` }), 0);
   assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${tagObject}\trefs/tags/v1.2.3\n${commit}\trefs/tags/v1.2.3^{}` }), 0);
   assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${commit}\trefs/tags/v1.2.3\n${moved}\trefs/tags/v1.2.3^{}` }), 1);
-  assert.equal(await execute(jobs["npm-token"].steps.at(-1).run, { NODE_AUTH_TOKEN: "" }), 1);
+});
+
+test("the explicit token publishing step reports a missing secret without invoking npm", async (t) => {
+  const { jobs } = parse(await readFile(path.join(root, ".github/workflows/release.yml"), "utf8"));
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "wiki-token-fixture-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const { stdout } = await execFileAsync("sh", ["-c", "command -v bash"]);
+  const marker = path.join(scratch, "npm-called");
+  await writeFile(path.join(scratch, "npm"), '#!/bin/sh\nprintf "called\\n" >> "$NPM_CALLS"\n', { mode: 0o700 });
+  await assert.rejects(() => execFileAsync(stdout.trim(), ["-e", "-o", "pipefail", "-c", jobs["npm-token"].steps.at(-1).run], {
+    cwd: scratch, env: { PATH: scratch, NODE_AUTH_TOKEN: "", NPM_CALLS: marker },
+  }), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stdout, /Token publishing is selected, but NPM_TOKEN is missing/);
+    return true;
+  });
+  await assert.rejects(() => lstat(marker), { code: "ENOENT" });
 });

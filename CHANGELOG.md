@@ -18,3 +18,4 @@
 ### Operations and governance
 
 - Gate tagged releases on local verification and isolate OIDC and token-based npm publishing permissions.
+- Protect version tags with a repository ruleset that blocks updates and deletion before live publication.

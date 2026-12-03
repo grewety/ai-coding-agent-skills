@@ -139,6 +139,16 @@ export async function canonicalSkillVersion(directory) {
   return parse(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(skill)[1]).version;
 }
 
+export function renderPluginReadme(plugin) {
+  return `# ${plugin.name}\n\n${plugin.description}\n\n` +
+    "Upload this ZIP through Claude's Customize → Plugins → Add → Upload plugin. Review the bundled instructions and scripts before enabling. Installation does not grant execution authority or Hermes scanner approval.\n\n" +
+    "These are community engineering workflows. Chat, Cowork, and Claude Code do not have equivalent execution capabilities. Git workflows require a project checkout, Git, Node 22+ for packaged guards, and the target project's tooling and permissions. Hermes-specific tool names must be mapped to available host tools.\n\n" +
+    `${bundleScope[plugin.name]}\n\n` +
+    "No agents, hooks, connectors, or permission changes are installed by this package.\n\n" +
+    "Instructions: https://github.com/grewety/ai-coding-agent-skills#install-with-claude-desktop\n" +
+    "Upstream: https://claude.com/docs/plugins/overview\n\nMIT; see LICENSE. Canonical skill authors and metadata are preserved.\n";
+}
+
 export async function buildDistribution({ root = scriptRoot, output }) {
   if (!output) throw new Error("An output directory is required");
   const requested = path.resolve(output);
@@ -182,14 +192,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   const plugins = marketplace.plugins.map((plugin) => {
     const manifest = { name: plugin.name, version: plugin.version, description: plugin.description,
       author: marketplace.owner, license: "MIT" };
-    const readme = `# ${plugin.name}\n\n${plugin.description}\n\n` +
-      "Upload this ZIP through Claude's Customize → Plugins → Add → Upload plugin. Review the bundled instructions and scripts before enabling. Installation does not grant execution authority or Hermes scanner approval.\n\n" +
-      "These are community engineering workflows. Chat, Cowork, and Claude Code do not have equivalent execution capabilities. Git workflows require a project checkout, Git, Node 22+ for packaged guards, and the target project's tooling and permissions. Hermes-specific tool names must be mapped to available host tools.\n\n" +
-      `${bundleScope[plugin.name]}\n\n` +
-      "No agents, hooks, connectors, or permission changes are installed by this package.\n\n" +
-      "Instructions: https://github.com/grewety/ai-coding-agent-skills#install-with-claude-desktop\n" +
-      "Upstream: https://claude.com/docs/plugins/overview\n\nMIT; see LICENSE. Canonical skill authors and metadata are preserved.\n";
-    const files = { ".claude-plugin/plugin.json": Buffer.from(json(manifest)), "README.md": Buffer.from(readme), LICENSE: license };
+    const files = { ".claude-plugin/plugin.json": Buffer.from(json(manifest)), "README.md": Buffer.from(renderPluginReadme(plugin)), LICENSE: license };
     for (const directory of plugin.skills) {
       const pkg = packages.find((entry) => `./skills/${entry.relativePath.split(path.sep).join("/")}` === directory);
       for (const [file, bytes] of Object.entries(contents.get(pkg.name))) files[`skills/${pkg.name}/${file}`] = bytes;

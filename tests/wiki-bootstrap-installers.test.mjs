@@ -271,3 +271,58 @@ test("hosted extraction and canonical preview reject a temp directory inside the
   assert.deepEqual(await readdir(temp), []);
   await absent(path.join(vault, "README.md"));
 });
+
+test("dry-run refuses external Git object storage without changing it", async (t) => {
+  const { scratch, env } = await fixture(t);
+  const objects = path.join(scratch, "external-objects");
+  const target = path.join(scratch, "vault");
+  const bootstrap = path.join(root, skillPath, "scripts/bootstrap.mjs");
+  await mkdir(objects);
+  await writeFile(path.join(objects, "sentinel"), "preserve\n");
+  const original = await inventory(objects);
+  for (const name of ["GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+    await assert.rejects(() => run(process.execPath, [bootstrap, "--dir", target, "--dry-run"], {
+      env: { ...env, [name]: objects },
+    }), /Clear Git repository overrides/);
+    assert.deepEqual(await inventory(objects), original);
+    await absent(target);
+  }
+});
+
+test("bootstrap refuses nested first-project roots before writing a vault", async (t) => {
+  const { scratch, env } = await fixture(t);
+  const checkout = path.join(scratch, "outer", "app");
+  const outer = path.dirname(checkout);
+  await mkdir(outer);
+  await git(env, "init", "--quiet", outer);
+  await git(env, "init", "--quiet", checkout);
+  await git(env, "-C", checkout, "remote", "add", "origin", "https://github.com/example/app.git");
+  const nested = path.join(checkout, "new-vault");
+  for (const target of [nested, outer]) {
+    await assert.rejects(() => run(process.execPath, [path.join(root, skillPath, "scripts/bootstrap.mjs"),
+      "--dir", target, "--project", "app", "--repo", "example/app", "--repo-root", checkout, "--dry-run"], { env }),
+    /Vault and repository roots must not overlap/);
+  }
+  await absent(nested);
+  await absent(path.join(outer, "_meta"));
+});
+
+test("first-project initialization detects an existing different train before creating private bindings", async (t) => {
+  const { scratch, env } = await fixture(t);
+  const checkout = path.join(scratch, "app");
+  const vault = path.join(scratch, "vault");
+  await git(env, "init", "--quiet", checkout);
+  await git(env, "-C", checkout, "remote", "add", "origin", "https://github.com/example/app.git");
+  await git(env, "init", "--quiet", vault);
+  const train = path.join(vault, "projects", "app", "TRAIN.md");
+  await mkdir(path.dirname(train), { recursive: true });
+  await writeFile(train, "# Existing project train\n");
+  for (const flag of ["--dry-run", "--yes"]) {
+    await assert.rejects(() => run(process.execPath, [path.join(root, skillPath, "scripts/bootstrap.mjs"),
+      "--dir", vault, "--project", "app", "--repo", "example/app", "--repo-root", checkout, flag], { env }),
+    /Existing project files require reconciliation: projects\/app\/TRAIN.md/);
+    await absent(path.join(vault, "_meta", "local.md"));
+    await absent(path.join(vault, "README.md"));
+    assert.equal(await readFile(train, "utf8"), "# Existing project train\n");
+  }
+});

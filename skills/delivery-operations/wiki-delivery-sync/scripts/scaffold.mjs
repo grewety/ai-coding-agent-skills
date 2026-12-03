@@ -504,8 +504,20 @@ function previewInit(root, { skipHooks = false, initialProject } = {}) {
     const missing = required.filter((line) => !old.split(/\r?\n/).includes(line));
     files[".gitignore"] = text(old + (old && !old.endsWith("\n") ? "\n" : "") + missing.join("\n"));
   }
+  let projectPreview;
   if (!nodeInfo(safeTarget(root, "_meta/local.md"))) {
-    const bindings = initialProject ? [verifiedProjectBinding(root, initialProject)] : [];
+    const bindings = [];
+    if (initialProject) {
+      const binding = verifiedProjectBinding(root, initialProject);
+      const projectFiles = registrationFiles(binding.project_key, binding.repository);
+      const overlaps = Object.keys(projectFiles).find((name) => Object.hasOwn(files, name));
+      if (overlaps) throw new Error(`First project overlaps the starter project: ${overlaps}`);
+      const changes = inspect(root, projectFiles);
+      rejectProjectCollisions(changes);
+      projectPreview = { dryRun: true, changes, targetRepository: "preview only; no repository files changed" };
+      Object.assign(files, projectFiles);
+      bindings.push(binding);
+    }
     files["_meta/local.md"] = text(`---\nprojects: ${JSON.stringify(bindings)}\n---\n\n# Private bindings`);
   } else if (initialProject) throw new Error("Existing private bindings require a separate project registration");
   // Initialization never replaces unrelated pre-existing content; an incomplete .gitignore requires manual merge.
@@ -520,16 +532,16 @@ function previewInit(root, { skipHooks = false, initialProject } = {}) {
   const previewId = hash(JSON.stringify({
     operation: "init", root, installed, expectedSources, changes: expectedChanges,
     provenancePath: update?.path ?? null, hooksPath: current.stdout.trim(),
-    ...(initialProject ? { privateBindingSha256: hash(files["_meta/local.md"]) } : {}),
+    ...(initialProject ? { privateBindingSha256: hash(files["_meta/local.md"]), projectPreview } : {}),
   }));
   const gitConfig = skipHooks ? "preserved" : current.status === 0 ? "configured" :
     "pending: set core.hooksPath=.githooks after inspecting local Git configuration";
-  return { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig };
+  return { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig, projectPreview };
 }
 
 export function initVault(root, options = {}, hooks = {}) {
   verifyRoot(root);
-  const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig } = previewInit(root, options);
+  const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig, projectPreview } = previewInit(root, options);
   if (!options.dryRun && (expectedChanges.length || update) && (options.confirm !== true || !options.previewId)) {
     throw new Error("Preview init, then confirm the vault write with its preview ID");
   }
@@ -555,7 +567,7 @@ export function initVault(root, options = {}, hooks = {}) {
       if (checkVault(root).length) throw new Error("Strict wiki validation failed; reconcile before recording the baseline");
     },
   }, hooks);
-  if (options.dryRun) return { ...result, gitConfig, previewId, baseline: installed };
+  if (options.dryRun) return { ...result, gitConfig, previewId, baseline: installed, ...(projectPreview ? { projectPreview } : {}) };
   privateSafe(root);
   const findings = checkVault(root);
   if (findings.length) throw new Error(`Strict wiki validation reported ${findings.length} finding(s); reconcile before continuing`);
@@ -755,6 +767,28 @@ function verifiedProjectBinding(root, { project, repository, repositoryRoot, rep
     ...(repositoryHost ? { repository_host: selectedHost } : {}) };
 }
 
+function registrationFiles(project, repository) {
+  const base = `projects/${project}`;
+  const files = {
+    [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
+    [`${base}/TRAIN.md`]: text([
+      `# ${project} release train`,
+      "[Project](PROJECT.md)",
+      resumeLine(project),
+      `For a bounded train, explicitly request \`/release-train-supervisor wave-train ${project}\` or \`$release-train-supervisor wave-train ${project}\`. Plain Supervisor resume stays manual. This guidance grants no authority.`,
+      `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/now"\n\`\`\``,
+      `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/shipped"\n\`\`\``,
+    ].join("\n\n")),
+  };
+  for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
+  return files;
+}
+
+function rejectProjectCollisions(changes) {
+  const collisions = changes.filter((entry) => entry.action === "replace" && entry.path !== "_meta/local.md");
+  if (collisions.length) throw new Error(`Existing project files require reconciliation: ${collisions.map((entry) => entry.path).join(", ")}`);
+}
+
 export function addProject(root, { project, repository, repositoryRoot, repositoryHost, ...options }, hooks = {}) {
   verifyRoot(root);
   const binding = verifiedProjectBinding(root, { project, repository, repositoryRoot, repositoryHost });
@@ -773,19 +807,9 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   if (!existing) bindings.push(binding);
   const base = `projects/${project}`;
   const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
-  const files = {
-    [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
-    [`${base}/TRAIN.md`]: text([
-      `# ${project} release train`,
-      "[Project](PROJECT.md)",
-      resumeLine(project),
-      `For a bounded train, explicitly request \`/release-train-supervisor wave-train ${project}\` or \`$release-train-supervisor wave-train ${project}\`. Plain Supervisor resume stays manual. This guidance grants no authority.`,
-      `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/now"\n\`\`\``,
-      `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/shipped"\n\`\`\``,
-    ].join("\n\n")),
-    "_meta/local.md": existing && !migrateHost ? Buffer.from(localContents) : Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`)),
-  };
-  for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
+  const files = registrationFiles(project, repository);
+  files["_meta/local.md"] = existing && !migrateHost ? Buffer.from(localContents) :
+    Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`));
   if (existing) {
     for (const name of ["PROJECT.md", "TRAIN.md"]) {
       const relative = `${base}/${name}`;
@@ -804,7 +828,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
     }
   }
   const expectedChanges = inspect(root, files);
-  if (expectedChanges.some((entry) => entry.action === "replace" && entry.path !== "_meta/local.md")) throw new Error("Existing project files require reconciliation");
+  rejectProjectCollisions(expectedChanges);
   const result = execute(root, files, {
     ...options, expectedChanges, expectedSources,
     proposeBinding: true,

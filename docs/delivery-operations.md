@@ -153,6 +153,10 @@ configured for `release.yml` in npm. The token route needs a publish-capable
 credential scoped to the package. With the variable unset, both npm jobs skip.
 See [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/).
 
+Before live publication, enable a GitHub repository ruleset that prevents
+updates and deletion of `v*.*.*` tags. The workflow rechecks the verified commit
+against the remote tag. The ruleset keeps the tag stable during publication.
+
 Local tests and builds verify the distributions before publishing. Confirm
 the release assets and the matching npm version from their live endpoints
 after separately authorized publication.

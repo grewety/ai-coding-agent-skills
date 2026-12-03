@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { unzipSync } from "fflate";
 import { discoverSkillPackages } from "./build-well-known-skills.mjs";
-import { buildWikiInstallers, canonicalSkillVersion } from "./build-distribution.mjs";
+import { buildWikiInstallers, canonicalSkillVersion, renderPluginReadme } from "./build-distribution.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const project = "https://github.com/grewety/ai-coding-agent-skills";
@@ -21,10 +21,10 @@ async function verifyBuiltSources(root, output, packages, marketplace) {
     contents.set(name, Object.fromEntries(await Promise.all(files.map(async (file) =>
       [file, await readFile(path.join(directory, file))]))));
   }
-  async function archive(file, expected, generated = []) {
+  async function archive(file, expected) {
     const actual = unzipSync(await readFile(path.join(output, "downloads", file)));
-    if (Object.keys(actual).length !== Object.keys(expected).length + generated.length ||
-        generated.some((name) => !actual[name]) || Object.entries(expected).some(([name, bytes]) =>
+    if (Object.keys(actual).length !== Object.keys(expected).length ||
+        Object.entries(expected).some(([name, bytes]) =>
           !actual[name] || !Buffer.from(actual[name]).equals(bytes))) {
       throw new Error(`Built asset differs from canonical source: ${file}`);
     }
@@ -40,7 +40,8 @@ async function verifyBuiltSources(root, output, packages, marketplace) {
     });
     const manifest = { name: plugin.name, version: plugin.version, description: plugin.description, author: marketplace.owner, license: "MIT" };
     await archive(`${plugin.name}.plugin.zip`, { ...Object.fromEntries(selected), LICENSE: license,
-      ".claude-plugin/plugin.json": Buffer.from(JSON.stringify(manifest, null, 2) + "\n") }, ["README.md"]);
+      ".claude-plugin/plugin.json": Buffer.from(JSON.stringify(manifest, null, 2) + "\n"),
+      "README.md": Buffer.from(renderPluginReadme(plugin)) });
   }
   const wiki = packages.find(({ name }) => name === "wiki-delivery-sync");
   if (!wiki) throw new Error("Missing canonical wiki scaffold");
@@ -71,21 +72,29 @@ export async function buildReleaseNotes({ root, output, tag }) {
     [name, await canonicalSkillVersion(directory)])));
   const marketplace = await readJson(path.join(root, ".claude-plugin/marketplace.json"));
   const catalog = await readJson(path.join(output, "downloads/index.json"));
-  const starters = ["delivery-wiki-starter.zip"];
+  const categories = {
+    skills: new Map(packages.map(({ name }) => [`${name}.zip`, name])),
+    plugins: new Map(marketplace.plugins.map(({ name }) => [`${name}.plugin.zip`, name])),
+    starters: new Map([["delivery-wiki-starter.zip", "delivery-wiki-starter"]]),
+  };
   const expected = new Map([
-    ...packages.map(({ name }) => [`${name}.zip`, `downloads/${name}.zip`]),
-    ...marketplace.plugins.map(({ name }) => [`${name}.plugin.zip`, `downloads/${name}.plugin.zip`]),
-    ...starters.map((file) => [file, `downloads/${file}`]),
+    ...Object.values(categories).flatMap((category) => [...category.keys()].map((file) => [file, `downloads/${file}`])),
     ["install.sh", "install.sh"], ["install.ps1", "install.ps1"],
   ]);
   const { assets } = await readJson(path.join(output, "checksums.json"));
   if (!Array.isArray(assets) || assets.length !== expected.size || new Set(assets.map(({ file }) => file)).size !== expected.size) {
     throw new Error("Unexpected release asset inventory");
   }
-  const catalogEntries = [...catalog.skills, ...catalog.plugins, ...catalog.starters];
-  if (catalogEntries.length !== expected.size - 2 || new Set(catalogEntries.map(({ file }) => file)).size !== catalogEntries.length ||
-      catalogEntries.some(({ file, sha256 }) => !expected.get(file)?.startsWith("downloads/") ||
-        !assets.some((asset) => asset.file === file && asset.sha256 === sha256))) throw new Error("Download catalog differs from release inventory");
+  const assetHashes = new Map(assets.map(({ file, sha256 }) => [file, sha256]));
+  for (const [category, expectedFiles] of Object.entries(categories)) {
+    const entries = catalog[category];
+    if (!Array.isArray(entries) || entries.length !== expectedFiles.size ||
+        new Set(entries.map(({ file }) => file)).size !== entries.length ||
+        entries.some(({ name, file, sha256 }) => !expectedFiles.has(file) ||
+          expectedFiles.get(file) !== name || assetHashes.get(file) !== sha256)) {
+      throw new Error(`Download catalog ${category} differs from release inventory`);
+    }
+  }
   const sortedAssets = [...assets].sort((a, b) => byName(a.file, b.file));
   for (const asset of sortedAssets) {
     if (expected.get(asset.file) !== asset.path || !/^[a-f0-9]{64}$/.test(asset.sha256)) throw new Error("Invalid release asset entry");
