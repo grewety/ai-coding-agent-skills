@@ -82,6 +82,9 @@ async function assertVault(target, env, reference) {
 
 test("the installed npm shim matches the canonical wiki scaffold and its baseline", async (t) => {
   const { scratch, env, install } = await fixture(t);
+  const cliPkg = JSON.parse(await readFile(path.join(root, "packages/delivery-wiki-cli/package.json"), "utf8"));
+  assert.equal(cliPkg.bin["delivery-wiki"], "bin/delivery-wiki.mjs");
+  if (!isWindows) assert.ok((await lstat(path.join(root, "packages/delivery-wiki-cli/bin/delivery-wiki.mjs"))).mode & 0o111);
   const pack = await npm(["pack", "./packages/delivery-wiki-cli", "--offline", "--pack-destination", scratch], { env, cwd: root });
   const tarball = pack.stdout.trim().split("\n").at(-1);
   const consumer = path.join(scratch, "consumer");
@@ -92,7 +95,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   const cli = (...args) => isWindows ?
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
-  assert.match((await cli("--version")).stdout, /^1\.7\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.7\.1\s*$/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*doctor.*reconcile.*view/);
   const reference = await referenceVault(path.join(scratch, "canonical"), env);
   await cli("init", "npm-vault", "--yes");

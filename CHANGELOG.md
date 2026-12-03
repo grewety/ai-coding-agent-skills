@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.7.1
+
+### Features
+
+- None in this patch release.
+
+### Fixes
+
+- Normalize `@grewety/delivery-wiki` `package.json` `bin` path (`bin/delivery-wiki.mjs`) and executable permissions so `npm publish` preserves the `delivery-wiki` binary shim with zero warnings.
+
+### Documentation
+
+- None in this patch release.
+
+### Operations and governance
+
+- Add an offline packaging guard asserting `packages/delivery-wiki-cli` publishes cleanly with zero `npm warn publish` warnings.
+
 ## v1.7.0
 
 ### Features
