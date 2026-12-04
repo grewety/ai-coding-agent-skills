@@ -5,9 +5,38 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { planningWorktree } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { nativeClosure } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { historicalWaivedReceipt, waivedReceiptProvenance, verifyWaivedReceiptAuthority,
   verifyWaivedFindings } from "../skills/software-development/openspec-delivery/scripts/waived-receipt.mjs";
+
+test("native Windows planning output maps to the exact POSIX inventory", () => {
+  const change = "portable-plan";
+  const workspace = "C:\\work\\project";
+  const prefix = `openspec/changes/${change}`;
+  const root = path.win32.join(workspace, prefix);
+  const file = path.win32.join(root, "proposal.md");
+  const key = `${prefix}/proposal.md`;
+  const context = { change, inputs: { [key]: "retained-hash" }, modes: { [key]: "100644" } };
+  const validation = {
+    modes: context.modes,
+    status: { changeName: change, changeRoot: root, isPlanningComplete: true,
+      artifacts: [{ id: "proposal", status: "done" }], artifactPaths: { proposal: { existingOutputPaths: [file] } } },
+    instructions: { changeName: change, changeDir: root.replaceAll("\\", "/"), state: "ready",
+      contextFiles: { proposal: [file.replace(/^C:/, "c:").replaceAll("\\", "/")] } },
+  };
+  assert.equal(nativeClosure(validation, context, workspace, path.win32), true);
+  for (const invalid of [
+    file.replace(/^C:/, "D:"), `\\\\server\\share\\${prefix}\\proposal.md`,
+    `${root}\\..\\${change}\\proposal.md`, `${root}\\unknown.md`,
+    file.replace(/^C:/, ""), `${file}\\`,
+  ]) {
+    const changed = structuredClone(validation);
+    changed.instructions.contextFiles.proposal = [invalid];
+    assert.equal(nativeClosure(changed, context, workspace, path.win32), false, invalid);
+  }
+  assert.equal(nativeClosure({ ...validation, modes: { [key]: "100755" } }, context, workspace, path.win32), false);
+});
 
 test("the historical #132 waiver stays byte-bound to its original schema", async () => {
   const file = new URL("../openspec/changes/archive/2026-12-01-direct-driver-autopilot-zero-cost-closure-and-headroom-01m8pnzyp4eag523gd89mnyt4n/evidence/receipt.json", import.meta.url);

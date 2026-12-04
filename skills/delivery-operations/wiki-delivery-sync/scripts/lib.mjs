@@ -104,18 +104,21 @@ export function renameWithRetry(
     sleepImpl = sleepSync,
     maxRetries = 5,
     baseDelayMs = 15,
+    cleanupSource = true,
+    beforeAttempt = () => {},
   } = {},
 ) {
   let attempt = 0;
   while (true) {
     try {
+      beforeAttempt();
       renameImpl(from, to);
       return;
     } catch (error) {
       const transientWinLock = platform === "win32" && WIN_RENAME_ERROR_CODES.has(error?.code);
       if (!transientWinLock || attempt >= maxRetries) {
         try {
-          unlinkImpl(from);
+          if (cleanupSource) unlinkImpl(from);
         } catch {
           // Ignore cleanup errors when temporary file was already moved/removed.
         }
@@ -147,7 +150,7 @@ export function projectRepository(data, project) {
 
 export function safeVaultPath(root, relative) {
   const canonicalRoot = path.resolve(root);
-  if (realpathSync(canonicalRoot) !== canonicalRoot || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");
+  if (!sameNativePath(realpathSync(canonicalRoot), canonicalRoot) || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");
   let current = canonicalRoot;
   for (const part of relative.split(/[\\/]/)) {
     current = path.join(current, part);
@@ -157,10 +160,19 @@ export function safeVaultPath(root, relative) {
   return current;
 }
 
-export function moveFile(root, from, to) {
+export function nativePathKey(value, paths = path) {
+  const canonical = paths.resolve(value);
+  return paths === path.win32 ? canonical.toLowerCase() : canonical;
+}
+
+export function sameNativePath(left, right, paths = path) {
+  return typeof left === "string" && typeof right === "string" && nativePathKey(left, paths) === nativePathKey(right, paths);
+}
+
+export function moveFile(root, from, to, options) {
   safeVaultPath(root, path.relative(root, from));
   safeVaultPath(root, path.relative(root, to));
-  if (path.resolve(from) === path.resolve(to)) return;
+  if (sameNativePath(from, to)) return;
   if (existsSync(to)) throw new Error(`Destination already exists: ${path.relative(root, to)}`);
   mkdirSync(path.dirname(to), { recursive: true });
   const relFrom = path.relative(root, from);
@@ -170,7 +182,15 @@ export function moveFile(root, from, to) {
     git(root, ["mv", "--", relFrom, relTo]);
     return;
   }
-  renameSync(from, to);
+  renameWithRetry(from, to, {
+    ...options,
+    cleanupSource: false,
+    beforeAttempt() {
+      safeVaultPath(root, relFrom);
+      safeVaultPath(root, relTo);
+      if (existsSync(to)) throw new Error(`Destination already exists: ${relTo}`);
+    },
+  });
 }
 
 function pidAlive(pid) {

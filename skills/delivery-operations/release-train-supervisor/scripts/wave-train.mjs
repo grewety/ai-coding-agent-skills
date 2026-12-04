@@ -115,6 +115,8 @@ function readRecordBytes(file) {
 }
 
 function syncDirectory(directory) {
+  // Windows supports atomic file links but cannot open directories for POSIX fsync.
+  if (process.platform === "win32") return;
   const dir = openSync(directory, "r");
   try { fsyncSync(dir); }
   finally { closeSync(dir); }

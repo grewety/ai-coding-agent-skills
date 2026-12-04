@@ -896,10 +896,10 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.21.0 and `openspec-next` 0.10.0 in
-`openspec-development` 1.21.0, and core skill 0.36.0 in
-`autonomous-orchestration` 1.26.0. The `delivery-operations` bundle is 1.7.2,
-Supervisor is 1.4.0, and wiki sync is 1.7.2.
+Current source versions are delivery 1.21.1 and `openspec-next` 0.10.0 in
+`openspec-development` 1.21.1, and core skill 0.36.0 in
+`autonomous-orchestration` 1.26.0. The `delivery-operations` bundle is 1.8.0,
+Supervisor is 1.4.1, and wiki sync is 1.8.0.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
 use the installed package for offline baseline previews and require separate
 authorization for vault and target-repository writes.

@@ -310,12 +310,19 @@ Project paths such as `$PWD/.claude/skills` and `$PWD/.agents/skills` stay untou
 
 Use `--profile <name>` to limit the run to Hermes profiles, or `--client
 claude-code` / `--client codex` to limit it to detected global native clients.
+Use explicit `--client agy` or `--client grok` for installations under the
+detected `~/.gemini` or `~/.grok` configurations. Antigravity receives packages
+in `~/.gemini/config/skills`. Grok receives packages in `~/.grok/skills` and also
+discovers existing Claude skills from `~/.claude/skills`. Select one destination
+for Grok to avoid duplicate discovery. See [Antigravity skill discovery](https://antigravity.google/docs/skills).
 Selectors may be combined; `--all` selects every recognized target within the
 home-root scope below and cannot be combined with either selector.
 `--hermes-home <path>` selects an alternate base containing the default profile
 and `profiles/`; `--user-home <path>`
 selects the user home used for native-client detection. Neither path is a named
 profile home, and the installer does not infer its Hermes base from HERMES_HOME.
+On Windows, the default Hermes base is an existing `%LOCALAPPDATA%\Hermes`
+directory, with `~/.hermes` as the fallback. An explicit `--hermes-home` takes precedence.
 
 Without selectors, one explicit home root isolates the run to that family:
 `--hermes-home` alone selects only Hermes profiles, and `--user-home` alone selects
@@ -353,6 +360,8 @@ To install only into a detected global native client, use its client selector:
 ```sh
 npm run install:local -- --client claude-code
 npm run install:local -- --client codex
+npm run install:local -- --client agy --dry-run
+npm run install:local -- --client grok --dry-run
 ```
 
 Install missing packages and update existing packages across all recognized
@@ -866,10 +875,10 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.21.0 and its affected
-`openspec-development` plugin 1.21.0; `openspec-next` is 0.10.0 and
+Current source versions are delivery 1.21.1 and its affected
+`openspec-development` plugin 1.21.1; `openspec-next` is 0.10.0 and
 `autonomous-orchestration` is 1.26.0 (core skill 0.36.0). The `delivery-operations`
-bundle is 1.7.2, wiki sync is 1.7.2, and Supervisor is 1.4.0. Complete well-known output,
+bundle is 1.8.0, wiki sync is 1.8.0, and Supervisor is 1.4.1. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Include `scripts/delegated-delivery.mjs`

@@ -19,6 +19,8 @@ const profileNamePattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const clientDefinitions = [
   { name: "claude-code", detectionDirectories: [".claude"], storageDirectory: ".claude" },
   { name: "codex", detectionDirectories: [".codex", ".agents"], storageDirectory: ".agents" },
+  { name: "agy", detectionDirectories: [".gemini"], storageDirectory: path.join(".gemini", "config"), explicit: true },
+  { name: "grok", detectionDirectories: [".grok"], storageDirectory: ".grok", explicit: true },
 ];
 const retiredPackages = [
   "application-records",
@@ -88,7 +90,7 @@ async function profilesAt(hermesHome, requestedProfiles) {
 
 async function clientsAt(userHome, requestedClients) {
   const definitions = new Map(clientDefinitions.map((definition) => [definition.name, definition]));
-  const names = requestedClients?.length ? [...new Set(requestedClients)] : clientDefinitions.map(({ name }) => name);
+  const names = requestedClients?.length ? [...new Set(requestedClients)] : clientDefinitions.filter(({ explicit }) => !explicit).map(({ name }) => name);
   const clients = [];
   for (const name of names) {
     const definition = definitions.get(name);
@@ -138,6 +140,15 @@ async function assertDirectoryChain(base, destination) {
  *
  * @param {{root?: string, hermesHome?: string, userHome?: string, profiles?: string[], clients?: string[], dryRun?: boolean, update?: boolean, purge?: boolean}} options
  */
+export async function resolveHermesHome({ hermesHome, platform = process.platform, localAppData = process.env.LOCALAPPDATA, home = os.homedir() } = {}) {
+  if (hermesHome !== undefined) return path.resolve(hermesHome);
+  if (platform === "win32" && localAppData && path.isAbsolute(localAppData)) {
+    const native = path.join(localAppData, "Hermes");
+    if (await directoryExists(native)) return native;
+  }
+  return path.join(home, ".hermes");
+}
+
 export async function installLocalSkills({
   root = scriptRoot,
   hermesHome,
@@ -149,7 +160,7 @@ export async function installLocalSkills({
   purge = false,
 } = {}) {
   const packages = await discoverSkillPackages({ root });
-  const home = path.resolve(hermesHome === undefined ? path.join(os.homedir(), ".hermes") : hermesHome);
+  const home = await resolveHermesHome({ hermesHome });
   const user = path.resolve(userHome === undefined ? os.homedir() : userHome);
   const hasSelectors = requestedProfiles?.length || requestedClients?.length;
   const selectProfiles = hasSelectors ? requestedProfiles?.length : hermesHome !== undefined || userHome === undefined;
@@ -241,7 +252,7 @@ export async function installLocalSkills({
     }
   }
   if (collisions.length) {
-    throw new Error(`Refusing to overwrite existing skill packages:\n${collisions.map((entry) => `- ${entry}`).join("\n")}`);
+    throw new Error(`Refusing to overwrite existing skill packages:\n${collisions.map((entry) => `- ${entry}`).join("\n")}\nUse --update to back up and replace eligible local copies.`);
   }
 
   const backups = [];
@@ -335,20 +346,22 @@ function usage() {
   return `Usage: node scripts/install-local-skills.mjs [options]
 
 Copies every complete package in this checkout into local Hermes profiles and
-detected user-global Claude Code/Codex skill directories.
+user-global agent skill directories.
 
 Options:
   --profile <name>      Install only this profile; repeat for multiple profiles.
-  --client <name>       Install only this detected client; claude-code or codex.
+  --client <name>       Install only this detected client (claude-code, codex, agy, grok).
   --all                 Install every recognized target within home-root scope.
   --update              Also replace existing packages, preserving full backups.
   --purge               Retire only this project's known historical packages.
-  --hermes-home <path>  Override the Hermes base (~/.hermes), not a named profile.
-  --user-home <path>    Override the user home used for Claude Code and Codex.
+  --hermes-home <path>  Override the Hermes base.
+  --user-home <path>    Override the user home for native clients.
   --dry-run             Validate sources, profiles, and collisions without copying.
   --help                Show this message.
 
-With no selectors or home overrides, all recognized targets are selected.
+With no selectors or home overrides, detected Hermes, Claude Code and Codex
+targets are selected. Antigravity and Grok require explicit --client selection.
+On Windows, an existing LOCALAPPDATA/Hermes takes precedence over ~/.hermes.
 With no selectors, --hermes-home alone selects only Hermes profiles, and
 --user-home alone selects only native clients; both roots enable both families.
 --all follows the same home-root isolation and cannot be combined with selectors.

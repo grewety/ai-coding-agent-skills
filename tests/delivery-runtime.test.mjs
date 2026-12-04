@@ -16,6 +16,20 @@ import { change, current, currentSpec, fixture, own, twoGroupGuidance } from "./
 const evidence = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs", import.meta.url));
 const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs", import.meta.url));
 
+test("frozen policy retains POSIX planning inventory and exact native task identity", async (t) => {
+  const f = await fixture(t, { lowTouch: true });
+  const freeze = await f.run("policy", f.request);
+  assert.equal(freeze.status, 0, freeze.stdout);
+  const { inputs, modes } = freeze.value.context;
+  assert.ok(Object.hasOwn(inputs, `${own}/proposal.md`));
+  assert.equal(Object.keys(inputs).every((file) => !file.includes("\\")), true);
+  assert.deepEqual(Object.keys(modes), Object.keys(inputs));
+  const proposal = path.join(f.workspace, own, "proposal.md");
+  await writeFile(proposal, (await readFile(proposal, "utf8")) + "\nLocal change after freeze.\n");
+  const changed = await f.run("decision", f.request);
+  assert.equal(changed.value.reason, "WORKSPACE_DIRTY", changed.stdout);
+});
+
 async function createHandover(f, head, gateReference, attempt, role = "reviewer", active = false, identity = {}) {
   const directory = path.join(f.root, attempt);
   const request = workerRequest(f, head, gateReference, attempt, directory, role);

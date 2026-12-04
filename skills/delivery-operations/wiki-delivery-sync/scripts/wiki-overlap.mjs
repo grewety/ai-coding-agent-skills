@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { briefIdClaims, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
-import { privateSafe, readBindings, verifyBoundRepository } from "./scaffold.mjs";
+import { boundRepositoryState, privateSafe, readBindings } from "./scaffold.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
@@ -62,7 +63,7 @@ const KNOWN_ROOT_FILES = new Set([
 export function overlapCheck(root, options = {}) {
   const project = requireProject(root, options.project, "overlap-check");
   const ids = (options.changeIds ?? []).map((id) => String(id).trim()).filter(Boolean);
-  if (ids.length < 2) {
+  if (ids.length < (options.online ? 1 : 2)) {
     throw new Error(
       'overlap-check requires at least 2 <change_id> arguments.\nHint: run "node scripts/wiki.mjs overlap-check --help" for usage.',
     );
@@ -74,10 +75,10 @@ export function overlapCheck(root, options = {}) {
     }
     seen.add(id);
   }
-  return createOverlapCheck(root, project)(ids);
+  return createOverlapCheck(root, project, options)(ids);
 }
 
-export function createOverlapCheck(root, project, { wave = false } = {}) {
+export function createOverlapCheck(root, project, { wave = false, online = false, githubApi } = {}) {
   const repoContext = loadProjectRepoContext(root, project);
   if (wave && !repoContext.repoRoot) throw new Error("Missing verified repository identity for wave planning");
   const profileFile = projectFile(root, project, "PROJECT.md");
@@ -110,7 +111,171 @@ export function createOverlapCheck(root, project, { wave = false } = {}) {
       }
     }
   }
-  return (ids) => compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims });
+  return (ids) => {
+    const result = compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims });
+    if (!online) return result;
+    try {
+      const { repository, host } = repoContext;
+      const active = readLaneBriefs(root, project, "now");
+      const github = verifyRemoteClaims(host, repository, active, githubApi);
+      const remoteConflicts = github.findings.map((detail) => ({ type: "remote_claim", detail }));
+      for (const brief of result.briefs) {
+        const { data } = parseFrontmatter(readText(locateActiveBrief(root, project, brief.changeId)));
+        const claim = github.claims.get(brief.changeId) ?? readClaim(data, github.identity);
+        for (const pull of github.pulls) {
+          if (claim.pulls.includes(pull.number) && matchesHead(pull, claim)) continue;
+          const files = github.changedPaths(pull);
+          const intersections = files.filter((file) => brief.paths.some((scope) =>
+            pathsOverlap(scope, file) || (extractSkillPackage(scope) && extractSkillPackage(scope) === extractSkillPackage(file))));
+          if (!intersections.length) continue;
+          remoteConflicts.push({ type: "remote_overlap", briefs: [brief.changeId], pull: pull.number,
+            branch: pull.headRef, paths: intersections,
+            detail: `${brief.changeId} overlaps PR #${pull.number} (${pull.headRepo}:${pull.headRef}) at ${intersections.join(", ")}` });
+        }
+      }
+      github.assertCurrent();
+      result.conflicts.push(...remoteConflicts);
+      result.online = "verified";
+    } catch (error) {
+      result.online = "incomplete";
+      result.conflicts.push({ type: "remote_evidence_incomplete", detail: error.message });
+    }
+    return { ...result, ok: result.conflicts.length === 0 };
+  };
+}
+
+const githubRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const commitSha = /^[a-f0-9]{40}$/;
+const refNumber = (value) => Number.isSafeInteger(value) && value > 0;
+const sameRemote = (left, right) => typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase();
+
+function requestGitHub(host, endpoint, paginate) {
+  const command = spawnSync("gh", ["api", "--hostname", host, "--method", "GET",
+    ...(paginate ? ["--paginate", "--slurp"] : []), endpoint], {
+    encoding: "utf8", timeout: 45_000, maxBuffer: 32 * 1024 * 1024,
+  });
+  if (command.error || command.status !== 0) throw new Error(`GitHub query unavailable for ${endpoint}`, { cause: command.error });
+  return JSON.parse(command.stdout);
+}
+
+function referenceNumbers(value, identity, kind) {
+  if (!value || ["none", "null", "[]"].includes(value.trim())) return [];
+  return [...new Set(value.replace(/^\[|\]$/g, "").split(/[,\s]+/).filter(Boolean).map((token) => {
+    if (/^#?[1-9]\d*$/.test(token) && refNumber(Number(token.replace("#", "")))) return Number(token.replace("#", ""));
+    const url = new URL(token);
+    const match = /^\/([^/]+\/[^/]+)\/(issues|pull)\/([1-9]\d*)$/.exec(url.pathname);
+    if (url.protocol !== "https:" || url.host !== identity.host || url.username || url.password || url.search || url.hash ||
+        !match || !sameRemote(match[1], identity.repository) || match[2] !== kind || !refNumber(Number(match[3]))) {
+      throw new Error(`Invalid declared GitHub ${kind} reference`);
+    }
+    return Number(match[3]);
+  }))];
+}
+
+function readClaim(data, identity) {
+  const headRepo = data.head_repository ?? identity.repository;
+  const branch = data.head_branch ?? data.worktree_branch ?? data.branch ??
+    `${/closure|finish|archive/.test(data.stage ?? "") ? "closure" : "change"}/${data.change_id}`;
+  if (!validChangeId(data.change_id) || !githubRepo.test(headRepo) || !branch || /[\s\x00-\x1f]/.test(branch)) {
+    throw new Error("Unverified change branch identity");
+  }
+  const head = data.pr_head ?? data.worktree_head;
+  if (head && head !== "null" && !commitSha.test(head)) throw new Error("Invalid declared PR head");
+  return { branch, headRepo, head: commitSha.test(head ?? "") ? head : null,
+    issues: referenceNumbers(data.github_issue, identity, "issues"), pulls: referenceNumbers(data.prs, identity, "pull") };
+}
+
+function matchesHead(pull, claim) {
+  return sameRemote(pull.headRepo, claim.headRepo) && pull.headRef === claim.branch && (!claim.head || pull.headSha === claim.head);
+}
+
+function pullIdentity(row, identity) {
+  const { base, head, html_url: url, number, state } = row ?? {};
+  const validSide = (side) => typeof side?.ref === "string" && side.ref.length > 0 && commitSha.test(side.sha) &&
+    githubRepo.test(side.repo?.full_name ?? "") && sameRemote(side.repo?.html_url, `https://${identity.host}/${side.repo?.full_name}`);
+  if (!refNumber(number) || !sameRemote(url, `https://${identity.host}/${identity.repository}/pull/${number}`) ||
+      !["open", "closed"].includes(state) || !validSide(base) || !validSide(head) || !sameRemote(base.repo.full_name, identity.repository)) {
+    throw new Error("Pull request identity or refs unavailable");
+  }
+  return { number, state, baseRef: base.ref, baseSha: base.sha, headRepo: head.repo.full_name, headRef: head.ref, headSha: head.sha };
+}
+
+export function verifyRemoteClaims(host, repository, active, api = requestGitHub) {
+  if (host !== "github.com" && !/^[a-z0-9.-]+\.ghe\.com$/.test(host ?? "")) throw new Error("unsupported remote provider");
+  if (!githubRepo.test(repository ?? "")) throw new Error("repository identity unverified");
+  const identity = { host, repository };
+  const get = (endpoint, paginate = false) => api(host, `repos/${repository}/${endpoint}`, paginate);
+  const readPull = (number) => {
+    const pull = pullIdentity(get(`pulls/${number}`), identity);
+    if (pull.number !== number) throw new Error("Pull request number changed");
+    return pull;
+  };
+  const listPulls = () => {
+    const pages = get("pulls?state=open&per_page=100", true);
+    if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) throw new Error("Open pull request pagination incomplete");
+    const pulls = pages.flat().map((row) => pullIdentity(row, identity)).sort((a, b) => a.number - b.number);
+    if (pulls.some(({ state }) => state !== "open") || new Set(pulls.map(({ number }) => number)).size !== pulls.length) {
+      throw new Error("Open pull request inventory changed");
+    }
+    return pulls;
+  };
+  const pulls = listPulls();
+  const claims = new Map();
+  const findings = [];
+  for (const { data } of active) {
+    if (claims.has(data.change_id)) throw new Error("Duplicate active change identity");
+    const claim = readClaim(data, identity);
+    claims.set(data.change_id, claim);
+    for (const number of claim.issues) {
+      const issue = get(`issues/${number}`);
+      if (issue?.number !== number || issue.pull_request ||
+          !sameRemote(issue.html_url, `https://${host}/${repository}/issues/${number}`) ||
+          !["open", "closed"].includes(issue.state)) throw new Error("Issue identity unavailable");
+      if (issue.state !== "open") findings.push(`${data.change_id} declares closed issue #${number}`);
+    }
+    for (const number of claim.pulls) {
+      const pull = readPull(number);
+      if (pull.state !== "open" || !matchesHead(pull, claim)) {
+        findings.push(`${data.change_id} declares PR #${number} with inactive state or different head`);
+      } else if (!pulls.some((listed) => JSON.stringify(listed) === JSON.stringify(pull))) {
+        throw new Error("Declared pull request changed during inventory");
+      }
+    }
+    for (const pull of pulls) {
+      if (sameRemote(pull.headRepo, claim.headRepo) && pull.headRef === claim.branch && !claim.pulls.includes(pull.number)) {
+        findings.push(`Unlinked open PR #${pull.number} on claimed branch ${claim.branch} (${data.change_id})`);
+      }
+    }
+  }
+  const comparisons = new Map();
+  return {
+    identity, claims, pulls, findings,
+    changedPaths(pull) {
+      if (comparisons.has(pull.number)) return comparisons.get(pull.number);
+      const compared = get(`compare/${pull.baseSha}...${pull.headSha}`);
+      if (compared?.base_commit?.sha !== pull.baseSha || !Array.isArray(compared.files) || compared.files.length >= 300 ||
+          !Array.isArray(compared.commits) || (compared.commits.at(-1)?.sha ?? compared.merge_base_commit?.sha) !== pull.headSha) {
+        throw new Error(`PR #${pull.number} immutable comparison has incomplete file evidence`);
+      }
+      const safeRemotePath = (file) => typeof file === "string" && !file.includes("\\") &&
+        !/[\x00-\x1f]/.test(file) && file.split("/").every((part) => part && part !== "." && part !== "..");
+      const files = new Set();
+      for (const file of compared.files) {
+        if (!safeRemotePath(file?.filename) || (file.status === "renamed" && !safeRemotePath(file.previous_filename))) {
+          throw new Error(`PR #${pull.number} comparison contains an invalid path`);
+        }
+        files.add(file.filename);
+        if (file.status === "renamed") files.add(file.previous_filename);
+      }
+      if (JSON.stringify(readPull(pull.number)) !== JSON.stringify(pull)) throw new Error(`PR #${pull.number} refs changed during comparison`);
+      const result = [...files].sort();
+      comparisons.set(pull.number, result);
+      return result;
+    },
+    assertCurrent() {
+      if (JSON.stringify(listPulls()) !== JSON.stringify(pulls)) throw new Error("Open pull request inventory changed");
+    },
+  };
 }
 
 function countBriefClaims(item, claims) {
@@ -309,10 +474,10 @@ function loadProjectRepoContext(root, project) {
   }
   if (binding && (binding.project_key !== project || binding.repository !== repository)) throw new Error("PROJECT.md disagrees with private binding");
   let repoRoot = project === "wiki" && !repository ? root : null;
+  const host = binding?.repository_host ?? "github.com";
   if (repository) {
-    if (!binding || !verifyBoundRepository(binding.repository_root, repository, binding.repository_host ?? "github.com")) {
-      throw new Error("Repository identity could not be verified for overlap-check");
-    }
+    const state = binding ? boundRepositoryState(binding.repository_root, repository, host) : "missing private binding";
+    if (state !== "verified") throw new Error(`Repository identity could not be verified for overlap-check (${state})`);
     repoRoot = binding.repository_root;
   }
   if (!repoRoot || !existsSync(repoRoot) || git(repoRoot, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
@@ -345,6 +510,8 @@ function loadProjectRepoContext(root, project) {
 
   return {
     project,
+    repository,
+    host,
     hasExternalRepo: Boolean(repository),
     repoRoot,
     repoFiles,
@@ -355,6 +522,50 @@ function loadProjectRepoContext(root, project) {
     worktrees: discoverWorktrees(repoRoot),
     common: gitAbsolutePath(repoRoot, "--git-common-dir"),
   };
+}
+
+export function lintNextBriefs(root, project) {
+  const next = readLaneBriefs(root, project, "next", { includeInvalid: true });
+  if (!next.length) return [];
+  const repo = loadProjectRepoContext(root, project);
+  if (!repo.repoRoot) throw new Error("Missing verified repository for readiness lint");
+  const findings = [];
+  const scopes = [];
+  for (const item of next) {
+    if (!matchesBriefIdentity(item, project, "next")) {
+      findings.push(`${path.basename(item.file)} has invalid next brief identity`);
+      continue;
+    }
+    const { data } = item;
+    const scope = extractBriefScope(data.change_id, data, parseFrontmatter(readText(item.file)).body, repo, true);
+    for (const token of scope.unresolvedScope) findings.push(`${data.change_id} has unusable scope ${token}`);
+    for (const name of scope.paths) {
+      if (name === ".") continue;
+      try {
+        const absolute = safeVaultPath(repo.repoRoot, name);
+        if (existsSync(absolute)) continue;
+        const parent = path.posix.dirname(name);
+        const declaredFile = data.scope_paths?.split(",").some((token) =>
+          normalizeScopePath(token) === name && !token.trim().endsWith("/") && path.posix.extname(name));
+        if (declaredFile && lstatSync(parent === "." ? repo.repoRoot : safeVaultPath(repo.repoRoot, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
+      } catch (error) {
+        findings.push(`${data.change_id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
+        continue;
+      }
+      findings.push(`${data.change_id} has missing scope ${name}`);
+    }
+    scopes.push({ id: data.change_id, ...scope });
+  }
+  for (const [index, left] of scopes.entries()) {
+    for (const right of scopes.slice(index + 1)) {
+      if (left.dependencies.some(({ target }) => target === right.id) || right.dependencies.some(({ target }) => target === left.id)) continue;
+      const skills = new Set(left.paths.map(extractSkillPackage).filter(Boolean));
+      const common = [...new Set(right.paths.map(extractSkillPackage).filter((skill) => skills.has(skill)))];
+      common.push(...left.specs.filter((spec) => right.specs.includes(spec)).map((spec) => `openspec/specs/${spec}`));
+      if (common.length) findings.push(`${left.id} and ${right.id} have unsequenced scope overlap at ${common.join(", ")}`);
+    }
+  }
+  return findings;
 }
 
 function extractBriefScope(changeId, data, body, repoContext, wave) {

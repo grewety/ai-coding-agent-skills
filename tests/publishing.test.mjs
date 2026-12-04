@@ -51,6 +51,12 @@ test("the release workflow preserves least privilege across verification and pub
   assert.deepEqual(release.on, { push: { tags: ["v*.*.*"] } });
   assert.match(release.jobs.verify.steps[0].run, /GITHUB_REF_TYPE.*GITHUB_REF_NAME/);
   for (const workflow of [ci, pages, release]) assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(ci.jobs.verify.strategy.matrix.os, ["ubuntu-latest", "macos-latest", "windows-latest"]);
+  assert.match(ci.jobs.verify.steps[0].run, /core\.autocrlf false[\s\S]*core\.longpaths true/);
+  assert.ok(ci.jobs.verify.steps.some(({ run }) => run === "npm ci"));
+  assert.ok(ci.jobs.verify.steps.some(({ run }) => run === "npm test"));
+  assert.ok(ci.jobs.verify.steps.some(({ run }) => run === "npm run build"));
+  assert.equal(await readFile(path.join(root, ".gitattributes"), "utf8"), "* text=auto eol=lf\n");
   assert.equal(ci.jobs.verify.permissions, undefined);
   assert.equal(pages.jobs.build.permissions, undefined);
   assert.deepEqual(pages.jobs.deploy.permissions, { pages: "write", "id-token": "write" });

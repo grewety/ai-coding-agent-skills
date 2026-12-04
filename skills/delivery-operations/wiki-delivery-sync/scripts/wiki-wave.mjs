@@ -1,7 +1,7 @@
 import path from "node:path";
 import { briefIdClaims, lanes, matchesBriefIdentity, projectNames, validCalendarDate, validChangeId } from "./lib.mjs";
 import { locateActiveBrief, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
-import { createOverlapCheck } from "./wiki-overlap.mjs";
+import { createOverlapCheck, lintNextBriefs } from "./wiki-overlap.mjs";
 
 const openStatuses = new Set(["brief", "ready"]);
 const incompleteScope = new Set(["unknown_scope", "companion_only_scope", "unresolved_scope"]);
@@ -188,7 +188,7 @@ function readObservations(root) {
   return { observations: observations.sort(rank), observationDiagnostics: diagnostics };
 }
 
-export function planWave(root, { project, maxDrivers = "3" } = {}) {
+export function planWave(root, { project, maxDrivers = "3", readinessLint = false } = {}) {
   const limit = Number(maxDrivers);
   if (!/^[1-9]\d*$/.test(maxDrivers) || !Number.isSafeInteger(limit)) {
     throw new Error("Expected --max-drivers to be a positive safe integer. Use --help for usage.");
@@ -196,8 +196,16 @@ export function planWave(root, { project, maxDrivers = "3" } = {}) {
   const projects = project === undefined ? projectNames(root) : [requireProject(root, project, "wave-plan")];
   const eligible = [];
   const excluded = [];
+  const readiness = [];
   let nextCount = 0;
   for (const name of projects) {
+    if (readinessLint) {
+      try {
+        readiness.push(...lintNextBriefs(root, name).map((message) => ({ project: name, message })));
+      } catch (error) {
+        readiness.push({ project: name, message: diagnostic(error) });
+      }
+    }
     let next;
     try {
       next = readLaneBriefs(root, name, "next", { includeInvalid: true });
@@ -228,6 +236,7 @@ export function planWave(root, { project, maxDrivers = "3" } = {}) {
     topSingle: eligible[0]?.brief ?? null,
     excluded: excluded.sort((a, b) => rank(a.brief, b.brief)),
     decouplingHints,
+    ...(readinessLint && { readiness }),
     ...readObservations(root),
   };
 }
@@ -278,6 +287,7 @@ export function renderWavePlan(result, { prompt = false } = {}) {
   const { recommendation, topSingle, excluded, observations, observationDiagnostics } = result;
   const label = (brief) => `${brief.project}/${brief.changeId ?? (brief.filename ? JSON.stringify(brief.filename) : "(unresolved brief)")}`;
   const lines = [prompt ? "# Zero-Prompt Wave Decision Card" : "# Wave plan"];
+  for (const warning of result.readiness ?? []) lines.push(`Readiness (${warning.project}) — ${warning.message}`);
   if (topSingle) {
     const pick = recommendation.briefs.map(label).join(", ");
     lines.push(prompt ? `1. Recommended ${recommendation.mode} wave — ${pick}` : `Recommended ${recommendation.mode} wave — ${pick}`);

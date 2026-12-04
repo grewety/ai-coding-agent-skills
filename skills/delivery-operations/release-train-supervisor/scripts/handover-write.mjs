@@ -145,7 +145,17 @@ function publish(root, change, record) {
     try { writeFileSync(descriptor, data, { flush: true }); } finally { closeSync(descriptor); }
     need(pathname(root, change, "driver-handover.json") === filename, "Records directory changed");
     regularFile(filename);
-    renameSync(temporary, filename);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temporary, filename);
+        break;
+      } catch (error) {
+        if (process.platform !== "win32" || attempt >= 5 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15 * (attempt + 1));
+        need(pathname(root, change, "driver-handover.json") === filename, "Records directory changed");
+        regularFile(filename);
+      }
+    }
   } catch (error) {
     try { unlinkSync(temporary); } catch { /* Preserve the original publication error. */ }
     throw error;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -13,6 +13,7 @@ import {
   laneTitle,
   monthUtc,
   moveFile,
+  nativePathKey,
   parseFrontmatter,
   projectRepository,
   projectPlaybook,
@@ -20,6 +21,7 @@ import {
   readText,
   scannedFiles,
   safeVaultPath,
+  sameNativePath,
   sha256Hex,
   slugPattern,
   todayUtc,
@@ -31,11 +33,11 @@ import {
   withLock,
 } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
-import { overlapCheck, renderOverlapCheck } from "./wiki-overlap.mjs";
+import { lintNextBriefs, overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
 import { planWave, renderWavePlan, waveHandover } from "./wiki-wave.mjs";
 import { auditWave, writeWaveRecap } from "./wiki-wave-recap.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
-import { addProject, initVault, inspectVaultBaseline, privateSafe, readBindings, upgradeVault, verifyBoundRepository } from "./scaffold.mjs";
+import { addProject, boundRepositoryState, initVault, inspectVaultBaseline, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 const help = `Usage:
   node scripts/wiki.mjs <command> [options]
@@ -51,7 +53,7 @@ Commands:
   view        Render a terminal summary of release-train lanes
   recap       Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls
   reconcile   Compare briefs/now/ against local Git; use --online for GitHub
-  overlap-check  Verify 2+ candidate briefs have disjoint scopes, specs, and satisfied dependencies
+  overlap-check  Verify candidate scopes, dependencies and optional remote overlap evidence
   wave-plan   Recommend a read-only Driver wave and list wiki observations
   wave-recap  Audit retained wave verification and friction evidence
   doctor      Run local preflight; use --online to check GitHub authentication
@@ -140,19 +142,22 @@ Example:
   node scripts/wiki.mjs recap --project wiki --max-chars 1800`,
 
   reconcile: `Usage:
-  node scripts/wiki.mjs reconcile [--root <dir>]
+  node scripts/wiki.mjs reconcile [--root <dir>] [--change-id <id> | --owner <handle>] [--online]
 
 Description:
-  Compare active briefs in briefs/now/ against live git checkouts, linked worktrees, and open GitHub issues/PRs.
+  Compare active briefs in briefs/now/ against Git custody. WIKI_OPERATOR selects
+  a public owner when no explicit selector is provided. --online verifies declared
+  GitHub issues and PRs and finds unlinked PRs on claimed branches.
 
 Example:
   node scripts/wiki.mjs reconcile`,
 
   "overlap-check": `Usage:
-  node scripts/wiki.mjs overlap-check --project <name> <change_id_a> <change_id_b> [...] [--changes <ids>] [--json] [--root <dir>]
+  node scripts/wiki.mjs overlap-check --project <name> <change_id> [...] [--changes <ids>] [--online] [--json] [--root <dir>]
 
 Description:
-  Read-only Stage 2 preflight: verify that 2 or more active briefs have strictly disjoint target paths, capability specs, and no unmet or mutual dependencies before parallel Driver dispatch.
+  Verify that 2 or more active briefs have disjoint scope and satisfied dependencies.
+  With --online, one or more briefs can be checked against immutable open PR comparisons.
 
 Options:
   --project <name>   Target project under projects/<name> (required)
@@ -163,7 +168,7 @@ Example:
   node scripts/wiki.mjs overlap-check --project ai-coding-agent-skills brief-a-01... brief-b-01...`,
 
   "wave-plan": `Usage:
-  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
+  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
 
 Plan from open next briefs. The default driver limit is 3. Use --emit-prompt
 for an advisory Decision Card, or combine it with --json to include the card
@@ -177,7 +182,7 @@ Planning performs no writes or launches.`,
 Emit a JSON audit. The write flags separately persist the recap and later briefs.`,
 
   doctor: `Usage:
-  node scripts/wiki.mjs doctor [--root <dir>] [--json] [--online]
+  node scripts/wiki.mjs doctor [--root <dir>] [--json] [--readiness-lint] [--online]
 
 Description:
   Run a read-only preflight checking runtime ownership, baseline drift, Node version, core.hooksPath, private bindings, adapter files, and wiki-check.
@@ -227,6 +232,8 @@ function main() {
         "write-recap": { type: "boolean" },
         "write-briefs": { type: "boolean" },
         changes: { type: "string" },
+        owner: { type: "string" },
+        "readiness-lint": { type: "boolean" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -288,6 +295,8 @@ function main() {
 
   const root = path.resolve(values.root ?? vaultRoot());
   try {
+    if (values.owner !== undefined && command !== "reconcile") throw new Error("--owner requires reconcile");
+    if (values["readiness-lint"] && !["doctor", "wave-plan"].includes(command)) throw new Error("--readiness-lint requires doctor or wave-plan");
     const baselineOptions = ["establish-baseline", "confirm-establishment", "acknowledge-customizations"];
     if (command !== "upgrade" && baselineOptions.some((name) => optionNames.includes(name))) {
       throw new Error("Baseline confirmation options require upgrade");
@@ -357,18 +366,19 @@ function main() {
       return;
     }
     if (command === "reconcile") {
-      const result = reconcile(root, { online: values.online });
-      for (const message of result.messages) console.log(message);
-      if (result.drift) process.exitCode = 1;
+      const result = reconcile(root, { online: values.online, owner: values.owner, changeId: values["change-id"] });
+      if (values.json) console.log(JSON.stringify(result, null, 2));
+      else for (const message of result.messages) console.log(message);
+      if (result.drift || (values.online && result.online !== "verified")) process.exitCode = 1;
       return;
     }
     if (command === "wave-plan") {
       if (positionals.length !== 1) throw new Error("wave-plan takes no positional arguments. Use --help for usage.");
-      const supported = new Set(["project", "root", "max-drivers", "json", "emit-prompt", "emit-handover", "wave-record", "evidence-root"]);
+      const supported = new Set(["project", "root", "max-drivers", "json", "emit-prompt", "emit-handover", "wave-record", "evidence-root", "readiness-lint"]);
       if (optionNames.some((name) => !supported.has(name))) {
         throw new Error("Unsupported wave-plan option. Use --help for usage.");
       }
-      const result = planWave(root, { project: values.project, maxDrivers: values["max-drivers"] });
+      const result = planWave(root, { project: values.project, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
       if (values["emit-handover"]) {
         if (values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");
         const recap = evidenceOption && auditWave(root, {
@@ -402,7 +412,7 @@ function main() {
         ? values.changes.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
         : [];
       const changeIds = [...positionals.slice(1), ...extraIds];
-      const result = overlapCheck(root, { project: values.project, changeIds });
+      const result = overlapCheck(root, { project: values.project, changeIds, online: values.online });
       if (values.json) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -412,7 +422,7 @@ function main() {
       return;
     }
     if (command === "doctor") {
-      const result = doctor(root, { online: values.online });
+      const result = doctor(root, { online: values.online, readinessLint: values["readiness-lint"] });
       if (values.json) console.log(JSON.stringify(result, null, 2));
       else {
         for (const check of result.checks) {
@@ -753,6 +763,7 @@ export function doctor(root, options = {}) {
 
   // 3. _meta/local.md repo & worktree git paths
   const localFile = safeVaultPath(root, "_meta/local.md");
+  addGitIdentityChecks(root, "vault", checks);
   const repoProjects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
     return existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
@@ -762,22 +773,37 @@ export function doctor(root, options = {}) {
   } else {
     privateSafe(root);
     const local = readText(localFile);
-    readBindings(local);
+    const bindings = readBindings(local);
     if (repoProjects.length === 0) {
       checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });
     }
     for (const project of repoProjects) {
       const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
       const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
-      if (!repoRoot || !verifyBoundRepository(repoRoot, repo, readBindings(local).find((entry) => entry.project_key === project)?.repository_host ?? "github.com")) {
+      const state = repoRoot ? boundRepositoryState(repoRoot, repo, bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com") :
+        "unconfigured in _meta/local.md";
+      if (state !== "verified") {
         checks.push({
           name: `local:${project}:repo`,
           status: "fail",
-          message: `Target Repository invalid or missing (${repoRoot ? "not a git repository" : "unconfigured in _meta/local.md"})`,
+          message: `Target Repository cannot be verified (${state})`,
         });
       } else {
         checks.push({ name: `local:${project}:repo`, status: "ok", message: "Target Repository is a valid git checkout" });
         checks.push({ name: `local:${project}:reciprocal`, status: "warn", message: "Reciprocal private pointer requires separate verification before routing" });
+        addGitIdentityChecks(repoRoot, project, checks);
+        const manifest = safeVaultPath(repoRoot, "package.json");
+        if (existsSync(manifest)) {
+          try {
+            const pkg = JSON.parse(readText(manifest));
+            const hasDependencies = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some((key) => Object.keys(pkg[key] ?? {}).length);
+            if (hasDependencies && !lstatSync(safeVaultPath(repoRoot, "node_modules"), { throwIfNoEntry: false })?.isDirectory()) {
+              checks.push({ name: `local:${project}:dependencies`, status: "warn", message: "Declared dependencies have no node_modules directory" });
+            }
+          } catch (error) {
+            checks.push({ name: `local:${project}:dependencies`, status: "warn", message: `Dependency readiness unavailable (${error.code ?? error.message})` });
+          }
+        }
       }
       const worktrees = findLocalWorktreeBindings(local, project, repoProjects.length === 1, repoProjects);
       worktrees.forEach((binding, index) => {
@@ -792,6 +818,16 @@ export function doctor(root, options = {}) {
           checks.push({ name: checkName, status: "ok", message: "Active Worktree is a valid git worktree" });
         }
       });
+    }
+  }
+
+  if (options.readinessLint) {
+    for (const project of projectNames(root)) {
+      try {
+        for (const message of lintNextBriefs(root, project)) checks.push({ name: `readiness:${project}`, status: "warn", message });
+      } catch (error) {
+        checks.push({ name: `readiness:${project}`, status: "warn", message: error.message });
+      }
     }
   }
 
@@ -863,26 +899,63 @@ export function doctor(root, options = {}) {
   };
 }
 
+function addGitIdentityChecks(root, label, checks) {
+  for (const [field, variable] of [["name", "GIT_AUTHOR_NAME"], ["email", "GIT_AUTHOR_EMAIL"]]) {
+    const config = (key) => {
+      const result = git(root, ["config", "--get", key], { allowFailure: true });
+      return result.status === 0 ? result.stdout : undefined;
+    };
+    const value = process.env[variable] ?? config(`author.${field}`) ?? config(`user.${field}`) ??
+      (field === "email" ? process.env.EMAIL : undefined) ?? "";
+    if (!value.trim()) checks.push({ name: `git-identity:${label}:${field}`, status: "warn", message: `Git author ${field} is unset` });
+  }
+}
+
 export function reconcile(root, options = {}) {
+  const { changeId } = options;
+  if (changeId !== undefined && options.owner !== undefined) throw new Error("Select one of --change-id and --owner");
+  if (changeId !== undefined) requireChangeId(changeId, "reconcile");
+  const owner = options.owner ?? (changeId === undefined ? options.operator ?? process.env.WIKI_OPERATOR : undefined);
+  if (owner !== undefined && !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) throw new Error("Invalid public operator handle");
+  const selected = (item) => changeId !== undefined ? item.data.change_id === changeId :
+    owner === undefined || item.data.owner?.toLowerCase() === owner.toLowerCase();
+  const scoped = changeId !== undefined || owner !== undefined;
   const localFile = safeVaultPath(root, "_meta/local.md");
-  if (!existsSync(localFile)) return { drift: false, messages: ["reconcile skipped: no _meta/local.md"] };
-  privateSafe(root);
-  const local = readText(localFile);
+  const hasLocal = existsSync(localFile);
+  if (!hasLocal && !scoped && !options.online) return { drift: false, messages: ["reconcile skipped: no _meta/local.md"] };
+  if (hasLocal) privateSafe(root);
+  const local = hasLocal ? readText(localFile) : "";
   readBindings(local);
-  const projects = projectNames(root).filter((name) => projectRepository(parseFrontmatter(readText(projectFile(root, name, "PROJECT.md"))).data, name));
-  if (projects.length === 0) return { drift: false, messages: ["reconcile skipped: no project with repo frontmatter"] };
+  const projects = projectNames(root).filter((name) => {
+    const file = projectFile(root, name, "PROJECT.md");
+    const repository = existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
+    const binding = readBindings(local).find((entry) => entry.project_key === name);
+    if (binding && repository !== binding.repository) throw new Error(`${name} PROJECT.md disagrees with private binding`);
+    return repository;
+  });
+  const inventory = new Map(projects.map((project) => [project, readLaneBriefs(root, project, "now")]));
+  const matchedCount = [...inventory.values()].flat().filter(selected).length;
+  if (changeId && matchedCount !== 1) {
+    return { drift: true, pending: true, changeId, matchedCount, messages: [`Expected one active brief for ${changeId}; matched ${matchedCount}`] };
+  }
 
   const messages = [];
+  if (owner !== undefined) messages.push(`Operator ${owner} matched ${matchedCount} active brief(s)${matchedCount === 0 ? " (no matches)" : ""}`);
+  if (!projects.length) messages.push("reconcile skipped: no project with repo frontmatter");
   let drift = false;
   let pending = false;
+  let online = options.online && projects.length ? "verified" : "incomplete";
 
   for (const project of projects) {
-    const projectResult = reconcileProject(root, local, project, projects, options);
+    const shared = inventory.get(project);
+    const active = shared.filter(selected);
+    const projectResult = reconcileProject(root, local, project, projects, { ...options, active, shared, scoped });
     if (projectResult.drift) drift = true;
     if (projectResult.pending) pending = true;
+    if (projectResult.online !== "verified") online = "incomplete";
     messages.push(...projectResult.messages);
   }
-  return { drift, pending, messages };
+  return { drift, pending, messages, ...(options.online && { online }), ...(scoped && { changeId, owner, matchedCount }) };
 }
 
 function reconcileProject(root, local, project, allRepoProjects, options = {}) {
@@ -890,7 +963,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
   const repoRoot = findLocalBinding(local, "Target Repository", project, totalProjects === 1 ? "$REPO_ROOT" : null, repo);
   const explicitWorktrees = findLocalWorktreeBindings(local, project, totalProjects === 1, allRepoProjects);
-  const active = readLaneBriefs(root, project, "now");
+  const { active, shared, scoped } = options;
   const messages = [];
   let drift = false;
   let pending = false;
@@ -898,12 +971,10 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   let verifiedCheckout = false;
   const host = readBindings(local).find((entry) => entry.project_key === project)?.repository_host ?? "github.com";
 
-  if (!repoRoot || !existsSync(repoRoot)) {
+  const checkout = repoRoot ? boundRepositoryState(repoRoot, repo, host) : "unconfigured in _meta/local.md";
+  if (checkout !== "verified") {
     drift = true;
-    messages.push(`${project} checkout unavailable (${repoRoot ? "missing path" : "unconfigured in _meta/local.md"})`);
-  } else if (!verifyBoundRepository(repoRoot, repo, host)) {
-    drift = true;
-    messages.push(`${project} checkout unavailable (repository identity mismatch)`);
+    messages.push(`${project} checkout unavailable (${checkout})`);
   } else {
     verifiedCheckout = true;
     pending = true;
@@ -911,36 +982,30 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     const headResult = git(repoRoot, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
     if (headResult.status === 0) head = headResult.stdout.trim();
     else messages.push(`${project} checkout has no commits`);
-    const repoPorcelain = git(repoRoot, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]).stdout.trim();
-    if (repoPorcelain) {
+    const status = git(repoRoot, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], { allowFailure: true });
+    if (status.status !== 0) {
+      drift = true;
+      const denied = /permission denied|access is denied|operation not permitted/i.test(status.stderr);
+      messages.push(`${project} primary checkout status unavailable${denied ? " (access denied)" : ""}`);
+    } else if (status.stdout.trim()) {
       drift = true;
       messages.push(`${project} primary checkout dirty at ${head ?? "unborn HEAD"}`);
     }
   }
 
-  const expectedIssues = new Set();
-  const expectedPulls = new Set();
-  for (const item of active) {
-    for (const id of idSet(item.data.github_issue)) expectedIssues.add(id);
-    for (const id of idSet(item.data.prs)) expectedPulls.add(id);
-  }
-  let issues = null;
-  let pulls = null;
-  try {
-    if (!options.online) throw new Error("not requested");
-    if (!verifiedCheckout) throw new Error("repository identity unverified");
-    if (host !== "github.com" && !host.endsWith(".ghe.com")) throw new Error("unsupported remote provider");
-    const selector = `${host}/${repo}`;
-    const listNumbers = options.listNumbers ?? ghNumbers;
-    issues = listNumbers(selector, "issue");
-    pulls = listNumbers(selector, "pr");
-    if (!sameSet(expectedIssues, issues) || !sameSet(expectedPulls, pulls)) {
-      drift = true;
-      messages.push(`${project} github drift: briefs/now issues ${show(expectedIssues)} pulls ${show(expectedPulls)}; github issues ${show(issues)} pulls ${show(pulls)}`);
+  let online = "incomplete";
+  if (options.online) {
+    try {
+      if (!verifiedCheckout) throw new Error("repository identity unverified");
+      const github = verifyRemoteClaims(host, repo, shared, options.githubApi);
+      github.assertCurrent();
+      online = "verified";
+      if (github.findings.length) drift = true;
+      for (const finding of github.findings) messages.push(`${project} github drift: ${finding}`);
+    } catch (error) {
+      pending = true;
+      messages.push(`${project} github verification pending (${error.message})`);
     }
-  } catch (error) {
-    pending = true;
-    messages.push(`${project} github verification pending (${error.message})`);
   }
 
   const pool = new Map();
@@ -955,14 +1020,27 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
       return { drift: true, pending: true, messages };
     }
   }
-  const explicitByPath = new Map(explicitWorktrees.map((binding) => [path.resolve(binding.path), binding]));
+  const localIds = new Set(active.map(({ data }) => data.change_id));
+  const otherIds = new Set(shared.map(({ data }) => data.change_id).filter((id) => !localIds.has(id)));
+  const explicitByPath = new Map(explicitWorktrees.map((binding) => [nativePathKey(binding.path), binding]));
 
   for (const wt of worktrees) {
-    const resolved = path.resolve(wt.path);
+    const resolved = nativePathKey(wt.path);
     const binding = explicitByPath.get(resolved);
     if (wt.isPrimary && !binding) continue;
     explicitByPath.delete(resolved);
-    const observation = common && observeRegisteredWorktree(wt, common);
+    const identified = { ...wt, explicitChangeId: binding?.changeId };
+    const claimedByAnother = [...otherIds].some((id) => worktreeMatchesBrief(identified, id));
+    if (scoped && claimedByAnother && !active.some(({ data }) => worktreeMatchesBrief(identified, data.change_id))) continue;
+    let observation;
+    try {
+      observation = common && observeRegisteredWorktree(wt, common);
+    } catch (error) {
+      if (!["EPERM", "EACCES", "WIKI_SYMLINK"].includes(error.code)) throw error;
+      drift = true;
+      messages.push(`${project} worktree unavailable (${error.code === "WIKI_SYMLINK" ? "unsafe path" : "access denied"})`);
+      continue;
+    }
     if (!observation) {
       drift = true;
       messages.push(`${project} worktree unavailable (stale linked worktree registration)`);
@@ -975,7 +1053,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
       explicitChangeId: binding?.changeId ?? extractChangeIdToken(wt.branch || path.basename(wt.path)),
     });
   }
-  if (explicitByPath.size) {
+  if ([...explicitByPath.values()].some((binding) => !otherIds.has(binding.changeId))) {
     drift = true;
     messages.push(`${project} worktree unavailable (missing or invalid git worktree)`);
   }
@@ -999,7 +1077,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
 
     const unmatchedBriefs = active.filter((item) => (briefMatches.get(item.data.change_id)?.length ?? 0) === 0);
     const unmatchedExplicit = candidates.filter((wt) => wt.explicit && !matchedPaths.has(wt.resolvedPath));
-    if (unmatchedBriefs.length === 1 && unmatchedExplicit.length === 1) {
+    if (!scoped && unmatchedBriefs.length === 1 && unmatchedExplicit.length === 1) {
       const onlyBrief = unmatchedBriefs[0];
       const onlyWt = unmatchedExplicit[0];
       briefMatches.set(onlyBrief.data.change_id, [onlyWt]);
@@ -1010,6 +1088,11 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
       const changeId = item.data.change_id;
       const matches = briefMatches.get(changeId) ?? [];
       const chosen = selectWorktreeForBrief(item.data, matches);
+      if (scoped && (!chosen || chosen.head === null)) {
+        drift = true;
+        messages.push(`${project} worktree drift (${chosen ? "unborn_head" : "missing_worktree"}): ${changeId} has no matching registered worktree with a commit`);
+        continue;
+      }
       if (item.data.worktree_head) {
         if (chosen) {
           if (chosen.head !== item.data.worktree_head) {
@@ -1036,9 +1119,10 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   }
 
   if (!drift) {
-    messages.push(`reconcile ok (${project} main ${head ? head.slice(0, 8) : "unborn"}; active ${active.length}; issues ${show(issues)}; pulls ${show(pulls)})`);
+    const status = options.online && online !== "verified" ? "local reconcile ok" : "reconcile ok";
+    messages.push(`${status} (${project} main ${head ? head.slice(0, 8) : "unborn"}; active ${active.length})`);
   }
-  return { drift, pending, messages };
+  return { drift, pending, messages, online };
 }
 
 const gitPathTerminator = process.platform === "win32" ? /\r?\n$/ : /\n$/;
@@ -1052,13 +1136,13 @@ export function verifyRegisteredWorktree(wt, common) {
   if (wt.prunable) return null;
   try {
     const root = path.resolve(wt.path);
-    if (realpathSync(root) !== root || gitAbsolutePath(root, "--show-toplevel") !== root ||
-        gitAbsolutePath(root, "--git-common-dir") !== common) return null;
+    if (!sameNativePath(realpathSync(root), root) || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root) ||
+        !sameNativePath(gitAbsolutePath(root, "--git-common-dir"), common)) return null;
     const directory = gitAbsolutePath(root, "--absolute-git-dir");
-    if (wt.isPrimary ? directory !== common : !directory || path.dirname(directory) !== path.join(common, "worktrees")) return null;
+    if (wt.isPrimary ? !sameNativePath(directory, common) : !directory || !sameNativePath(path.dirname(directory), path.join(common, "worktrees"))) return null;
     if (!wt.isPrimary) {
       const pointer = readText(path.join(directory, "gitdir")).replace(gitPathTerminator, "");
-      if (path.resolve(directory, pointer) !== path.join(root, ".git")) return null;
+      if (!sameNativePath(path.resolve(directory, pointer), path.join(root, ".git"))) return null;
     }
     const branchResult = git(root, ["symbolic-ref", "--quiet", "HEAD"], { allowFailure: true });
     if (branchResult.status !== 0 && branchResult.status !== 1) return null;
@@ -1207,36 +1291,6 @@ function classifyCommitRelation(cwd, expectedHead, actualHead) {
     return `behind ${count || "?"}`;
   }
   return "not_ancestor";
-}
-
-function ghNumbers(repo, kind) {
-  const result = spawnSync("gh", [kind, "list", "--repo", repo, "--state", "open", "--json", "number"], { encoding: "utf8" });
-  if (result.status !== 0) throw new Error((result.stderr || `gh ${kind} list failed`).trim());
-  const rows = JSON.parse(result.stdout || "[]");
-  return new Set(rows.map((row) => row.number));
-}
-
-function idSet(value) {
-  if (value == null) return new Set();
-  const text = String(value).trim();
-  if (!text || text === "none" || text === "null") return new Set();
-  return new Set(
-    text
-      .split(/[\s,]+/)
-      .map((part) => Number(part.replace(/[^\d]/g, "")))
-      .filter((num) => Number.isInteger(num) && num > 0),
-  );
-}
-
-function sameSet(left, right) {
-  if (left.size !== right.size) return false;
-  for (const value of left) if (!right.has(value)) return false;
-  return true;
-}
-
-function show(values) {
-  if (!values) return "pending";
-  return values.size ? [...values].sort((a, b) => a - b).join(",") : "none";
 }
 
 function briefTemplate(project, changeId, slug, title, lane) {

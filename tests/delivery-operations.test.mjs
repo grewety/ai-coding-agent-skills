@@ -252,11 +252,11 @@ test("provider hosts and unborn checkouts are handled through project-add", asyn
   assert.throws(() => addProject(vault, { ...options, project: "duplicate", repositoryHost: "github.com" }), /already bound/);
   const { reconcile } = await loadWiki("wiki");
   const queries = [];
-  const result = reconcile(vault, { online: true, listNumbers: (selector, kind) => {
-    queries.push([selector, kind]);
-    return new Set();
+  const result = reconcile(vault, { online: true, githubApi: (host, endpoint, paginate) => {
+    queries.push([host, endpoint, paginate]);
+    return [[]];
   } });
-  assert.deepEqual(queries, [["github.com/team/alpha", "issue"], ["github.com/team/alpha", "pr"]]);
+  assert.deepEqual(queries, Array.from({ length: 2 }, () => ["github.com", "repos/team/alpha/pulls?state=open&per_page=100", true]));
   assert.ok(result.messages.includes("alpha github verification pending (unsupported remote provider)"));
   gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/alpha.git");
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), false);
@@ -299,6 +299,175 @@ test("spec-only brief scopes remain comparable", async (t) => {
   await write(vault, second, pathScope.replace("scope_paths: openspec/specs/billing/invoices/spec.md", "scope_paths: none"));
   await write(vault, second, (await read(vault, second)).replace("scope_paths: none", "scope_paths: none, docs"));
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
+});
+
+test("operator scoping preserves safety and compares same-ref fork PRs at pinned revisions", async (t) => {
+  const { root, vault, repo } = await repoPair(t);
+  commitFixture(repo);
+  const { initVault, addProject } = await loadWiki("scaffold");
+  const { reconcile, overlapCheck } = await loadWiki("wiki");
+  boot(initVault, vault);
+  await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true }));
+  const own = exampleId;
+  const other = "remote-only-01arz3ndektsv4rrffq69g5faw";
+  const checkout = path.join(root, "own-worktree");
+  const branch = `change/${own}`;
+  gitIn(repo, "worktree", "add", "-qb", branch, checkout);
+  const head = gitIn(checkout, "rev-parse", "HEAD").trim();
+  await mkdir(path.join(checkout, "openspec", "changes", own), { recursive: true });
+  await write(checkout, `openspec/changes/${own}/proposal.md`, "# Active proposal\n");
+  const brief = (id, fields) => write(vault, `projects/alpha/briefs/now/${id}.md`, markdown({
+    data: { type: "brief", project: "alpha", change_id: id, slug: id.slice(0, -27), lane: "now", ...fields }, body: "# Brief\n",
+  }));
+  await brief(own, { owner: "alice", worktree_head: head, github_issue: "https://github.com/team/alpha/issues/7", prs: "1", scope_paths: "src/old.js" });
+  await brief(other, { worktree_head: "b".repeat(40), scope_paths: "docs/remote.md" });
+  const noNetwork = () => assert.fail("offline command issued a GitHub query");
+  assert.equal(reconcile(vault, { owner: "ALICE", operator: "nobody", githubApi: noNetwork }).drift, false);
+  assert.ok(reconcile(vault).messages.some((line) => line.includes("missing_worktree") && line.includes(other)));
+  assert.equal(reconcile(vault, { changeId: other }).drift, true);
+  assert.equal(reconcile(vault, { changeId: "unknown-01arz3ndektsv4rrffq69g5faw" }).matchedCount, 0);
+  assert.match(reconcile(vault, { operator: "nobody" }).messages[0], /no matches/);
+  assert.throws(() => reconcile(vault, { owner: "alice", changeId: own }), /Select one/);
+  await write(repo, "dirty", "untracked\n");
+  assert.ok(reconcile(vault, { operator: "nobody" }).messages.some((line) => line.includes("primary checkout dirty")));
+  await rm(path.join(repo, "dirty"));
+  const baseSha = "a".repeat(40);
+  const forkSha = "c".repeat(40);
+  const node = (repoName, ref, sha) => ({ ref, sha, repo: { full_name: repoName, html_url: `https://github.com/${repoName}` } });
+  const pull = (number, repoName, sha) => ({ number, state: "open", html_url: `https://github.com/team/alpha/pull/${number}`,
+    base: node("team/alpha", "main", baseSha), head: node(repoName, branch, sha) });
+  const ours = pull(1, "team/alpha", head);
+  const fork = pull(2, "other/alpha", forkSha);
+  let compared = 0;
+  let truncated = false;
+  let retargeted = false;
+  const githubApi = (host, endpoint, paginated) => {
+    assert.equal(host, "github.com");
+    const calls = endpoint.replace(/^repos\/team\/alpha\//, "");
+    if (calls === "pulls?state=open&per_page=100") {
+      assert.equal(paginated, true);
+      return [[ours], [fork]];
+    }
+    if (calls === "issues/7") return { number: 7, state: "open", html_url: "https://github.com/team/alpha/issues/7" };
+    if (calls === "pulls/1") return ours;
+    if (calls === "pulls/2") return fork;
+    if (calls === `compare/${baseSha}...${forkSha}`) {
+      compared++;
+      // Simulate a temporary retarget while GitHub computes the response.
+      // A ref-based diff would see the temporary base. The pinned query still sees the original.
+      fork.base = node("team/alpha", "temporary", "d".repeat(40));
+      const files = truncated ? Array(300).fill({ status: "added", filename: "unrelated" }) :
+        [{ status: "renamed", previous_filename: "src/old.js", filename: "lib/new.js" }];
+      if (!retargeted) fork.base = node("team/alpha", "main", baseSha);
+      return { base_commit: { sha: baseSha }, commits: [{ sha: forkSha }], files };
+    }
+    assert.fail(endpoint);
+  };
+  const local = reconcile(vault, { changeId: own, online: true, githubApi });
+  assert.equal(local.online, "verified");
+  assert.equal(local.drift, false);
+  assert.equal(overlapCheck(vault, { project: "alpha", changeIds: [own, other], githubApi: noNetwork }).ok, true);
+  const options = { project: "alpha", changeIds: [own], online: true, githubApi };
+  const result = overlapCheck(vault, options);
+  assert.equal(result.online, "verified");
+  assert.equal(compared, 1);
+  assert.deepEqual(result.conflicts.map(({ type, pull, paths }) => ({ type, pull, paths })),
+    [{ type: "remote_overlap", pull: 2, paths: ["src/old.js"] }]);
+  truncated = true;
+  assert.equal(overlapCheck(vault, options).online, "incomplete");
+  truncated = false;
+  retargeted = true;
+  assert.equal(overlapCheck(vault, options).online, "incomplete");
+});
+
+test("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
+  const { root, vault, repo } = await repoPair(t);
+  const { initVault, addProject } = await loadWiki("scaffold");
+  const { doctor } = await loadWiki("wiki");
+  const { planWave } = await loadWiki("wiki-wave");
+  boot(initVault, vault);
+  await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true }));
+  await write(repo, "package.json", '{"dependencies":{"sample":"1.0.0"}}\n');
+  await mkdir(path.join(repo, "skills/category/demo"), { recursive: true });
+  const next = async (id, fields) => write(vault, `projects/alpha/briefs/next/${id}.md`, markdown({
+    data: { type: "brief", project: "alpha", change_id: id, slug: id.slice(0, -27), lane: "next", status: "ready", depends_on: "none", ...fields },
+    body: "# Brief\n",
+  }));
+  await next(exampleId, { scope_paths: "skills/category/demo/new.mjs, missing/path.mjs", scope_specs: "sample" });
+  await next("second-01arz3ndektsv4rrffq69g5faw", { scope_paths: "skills/category/demo/second.mjs", scope_specs: "sample" });
+  const checks = doctor(vault, { readinessLint: true }).checks;
+  assert.ok(checks.some(({ message }) => message.includes("no node_modules")));
+  assert.ok(checks.some(({ message }) => message.includes("missing scope missing/path.mjs")));
+  assert.ok(checks.some(({ message }) => message.includes("unsequenced scope overlap")));
+  assert.ok(checks.every(({ message }) => !message.includes("missing scope skills/category/demo/new.mjs")));
+  assert.ok(!doctor(vault).checks.some(({ name }) => name.startsWith("readiness:")));
+  assert.ok(planWave(vault, { project: "alpha", readinessLint: true }).readiness.some(({ message }) => message.includes("unsequenced scope overlap")));
+});
+
+test("portable wiki paths, hygiene and move retry preserve custody", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-q");
+  const { sameNativePath, moveFile } = await loadWiki("lib");
+  const { checkVault } = await loadWiki("wiki-check");
+  assert.equal(sameNativePath("C:/Workspace/checkout", "c:\\Workspace\\checkout", path.win32), true);
+  assert.equal(sameNativePath("C:/Workspace/checkout", "D:/Workspace/checkout", path.win32), false);
+  const source = path.join(root, "source.md");
+  const destination = path.join(root, "destination.md");
+  await writeFile(source, "client/home/settings client/Users/settings client/mnt/c/settings\n/home/example /Users/example /mnt/c/example\n");
+  const findings = JSON.stringify(checkVault(root));
+  for (const rule of ["home-path", "users-path", "mount-path"]) assert.ok(findings.includes(rule));
+  assert.ok(!findings.includes("client/home/settings"));
+  const denied = Object.assign(new Error("locked"), { code: "EPERM" });
+  let attempts = 0;
+  assert.throws(() => moveFile(root, source, destination, { platform: "win32", sleepImpl() {},
+    renameImpl() { attempts++; throw denied; } }), { code: "EPERM" });
+  assert.equal(attempts, 6);
+  assert.equal(await exists(source), true);
+  assert.equal(await exists(destination), false);
+  moveFile(root, source, destination, { platform: "win32", sleepImpl() {},
+    renameImpl(from, to) { if (attempts++ === 6) throw denied; fs.renameSync(from, to); } });
+  assert.equal(await exists(source), false);
+  assert.equal(await exists(destination), true);
+});
+
+test("parallel wiki lane commits rebase disjoint moves and shipments with stale brief detection", async (t) => {
+  const { root, vault } = await repoPair(t);
+  const { initVault } = await loadWiki("scaffold");
+  boot(initVault, vault);
+  const alice = exampleId;
+  const bob = "shipping-01arz3ndektsv4rrffq69g5faw";
+  const branch = (directory, ...args) => gitIn(directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args);
+  const writeBrief = async (id, lane) => {
+    const file = `projects/wiki/briefs/${lane}/${id}.md`;
+    await write(vault, file, markdown({ data: { type: "brief", project: "wiki", change_id: id,
+      slug: id.slice(0, -27), lane, status: "ready" }, body: "# Brief\n" }));
+    return file;
+  };
+  const moving = await writeBrief(alice, "next");
+  const shipping = await writeBrief(bob, "now");
+  gitIn(vault, "add", ".");
+  branch(vault, "commit", "-qm", "Shared lane baseline");
+  const base = gitIn(vault, "rev-parse", "HEAD");
+  const first = path.join(root, "first");
+  const second = path.join(root, "second");
+  gitIn(vault, "worktree", "add", "-qb", "alice", first, base);
+  gitIn(vault, "worktree", "add", "-qb", "bob", second, base);
+  const call = (directory, ...args) => run(process.execPath, [wikiCli, ...args, "--project", "wiki", "--root", directory]);
+  const before = digest(await read(first, moving));
+  await write(first, moving, await read(first, moving) + "\nA later brief edit.\n");
+  assert.throws(() => call(first, "brief-move", "--change-id", alice, "--lane", "now", "--expected-sha", before), /CAS conflict/);
+  call(first, "brief-move", "--change-id", alice, "--lane", "now", "--expected-sha", digest(await read(first, moving)));
+  gitIn(first, "add", "-A");
+  branch(first, "commit", "-qm", "Move Alice brief");
+  call(second, "brief-ship", "--change-id", bob, "--summary", "Verified fixture shipment",
+    "--commit", base, "--date", date, "--expected-sha", digest(await read(second, shipping)));
+  gitIn(second, "add", "-A");
+  branch(second, "commit", "-qm", "Ship Bob brief");
+  branch(second, "rebase", "alice");
+  assert.ok(await exists(path.join(second, "projects", "wiki", "briefs", "now", `${alice}.md`)));
+  assert.ok(await exists(path.join(second, "projects", "wiki", "briefs", "shipped", date.slice(0, 7), `${bob}.md`)));
+  assert.equal(await exists(path.join(second, moving)), false);
+  assert.equal(await exists(path.join(second, shipping)), false);
 });
 
 async function waveFixture(t) {

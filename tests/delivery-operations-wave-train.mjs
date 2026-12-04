@@ -420,6 +420,27 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     assert.throws(() => claimWave(proposal(2).input), /exhausted/);
   });
 
+  test("wave claim preserves its published identity across a POSIX directory sync failure", { skip: process.platform === "win32" }, async (t) => {
+    const { claimWave, directory, proposal } = await trainFixture(t);
+    const { fsyncSync } = fs;
+    const sync = t.mock.method(fs, "fsyncSync", (fd) => {
+      if (fstatSync(fd).isDirectory()) throw Object.assign(new Error("Fixture directory sync failed"), { code: "EIO" });
+      return fsyncSync(fd);
+    });
+    syncBuiltinESMExports();
+    const { input } = proposal(1);
+    try {
+      assert.throws(() => claimWave(input), /Fixture directory sync failed/);
+    } finally {
+      sync.mock.restore();
+      syncBuiltinESMExports();
+    }
+    const record = JSON.parse(await read(directory, "train-one-wave-1.claim.json"));
+    assert.match(record.claim_id, /^[0-9a-f-]{36}$/);
+    assert.throws(() => claimWave(input), /Unresolved wave claim/);
+    assert.deepEqual(JSON.parse(await read(directory, "train-one-wave-1.claim.json")), record);
+  });
+
   test("wave claim rejects orphaned settlements, gaps and a newly occupied slot", async (t) => {
     const { claimWave, settleWave, directory, grant, proposal } = await trainFixture(t);
     const claim = claimWave(proposal(1).input);

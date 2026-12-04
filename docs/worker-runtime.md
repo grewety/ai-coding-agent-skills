@@ -9,8 +9,8 @@ Use reviewer host schema 3 for frozen USD authority. The default route retains q
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.21.0 and next 0.10.0 packages from the
-   `openspec-development` 1.21.0 bundle and the separately selected
+   complete delivery 1.21.1 and next 0.10.0 packages from the
+   `openspec-development` 1.21.1 bundle and the separately selected
    orchestration 0.36.0 package from `autonomous-orchestration` 1.26.0.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.

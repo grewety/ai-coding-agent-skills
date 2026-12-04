@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { installLocalSkills } from "../scripts/install-local-skills.mjs";
+import { installLocalSkills, resolveHermesHome } from "../scripts/install-local-skills.mjs";
 import { checkRegistration, loadHubLock, recordLocalInstall, removeRegistration } from "../scripts/hermes-skill-provenance.mjs";
 
 const script = fileURLToPath(new URL("../scripts/install-local-skills.mjs", import.meta.url));
@@ -49,6 +49,32 @@ async function homeIsolationFixture(t) {
   }
   return { ...f, ambientHome };
 }
+
+test("native Hermes discovery and explicit Antigravity and Grok copies", async (t) => {
+  const f = await homeIsolationFixture(t);
+  const localAppData = path.join(f.directory, "appdata");
+  const native = path.join(localAppData, "Hermes");
+  const windows = { platform: "win32", localAppData, home: f.userHome };
+  assert.equal(await resolveHermesHome(windows), path.join(f.userHome, ".hermes"));
+  await mkdir(native, { recursive: true });
+  assert.equal(await resolveHermesHome(windows), native);
+  assert.equal(await resolveHermesHome({ ...windows, hermesHome: f.hermesHome }), f.hermesHome);
+  await mkdir(path.join(f.userHome, ".gemini"));
+  await mkdir(path.join(f.userHome, ".grok"));
+  const defaultClients = await installLocalSkills({ root: f.root, userHome: f.userHome, dryRun: true });
+  assert.deepEqual(defaultClients.clients.map(({ name }) => name), ["claude-code", "codex"]);
+  const options = { root: f.root, userHome: f.userHome, clients: ["agy", "grok"] };
+  await installLocalSkills(options);
+  await sourceAndDestinationMatch(f.source, path.join(f.userHome, ".gemini", "config", "skills", "demo"));
+  const grok = path.join(f.userHome, ".grok", "skills", "demo");
+  await sourceAndDestinationMatch(f.source, grok);
+  await assert.rejects(fs.lstat(path.join(f.userHome, ".claude", "skills")), { code: "ENOENT" });
+  await assert.rejects(installLocalSkills(options), /Use --update/);
+  await writeFile(path.join(grok, "local.md"), "Preserve via backup\n");
+  const updated = await installLocalSkills({ ...options, update: true });
+  assert.equal(updated.backups.length, 2);
+  await sourceAndDestinationMatch(f.source, grok);
+});
 
 test("an explicit home root alone isolates API installation to its target family", async (t) => {
   for (const option of ["hermesHome", "userHome"]) await t.test(option, async (t) => {

@@ -165,13 +165,45 @@ function runTests(args, options = {}) {
   });
 }
 
+async function runNativeFixtures(filenames, args) {
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), "st-"));
+  try {
+    const config = path.join(root, "gitconfig");
+    const templates = path.join(root, "templates");
+    writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
+    mkdirSync(templates);
+    const wrappers = filenames.map((name, index) => {
+      const fixture = path.join(root, String(index).padStart(3, "0"));
+      const home = path.join(fixture, "home");
+      const temp = path.join(fixture, "tmp");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(temp);
+      const env = {
+        HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "config"),
+        XDG_DATA_HOME: path.join(home, "data"), XDG_CACHE_HOME: path.join(home, "cache"),
+        XDG_STATE_HOME: path.join(home, "state"), TMPDIR: temp, TMP: temp, TEMP: temp,
+        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: config, AI_SKILLS_GIT_TEMPLATES: templates,
+      };
+      const file = path.join(root, name);
+      writeFileSync(file, `Object.assign(process.env, ${JSON.stringify(env)});\nawait import(${JSON.stringify(pathToFileURL(path.join(directory, name)).href)});\n`);
+      return file;
+    });
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (/^(?:GIT_|NODE_OPTIONS$)/i.test(key)) delete env[key];
+    }
+    return await runTests(["--test-concurrency=1", ...args, ...wrappers], { env });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const serial = args[0] === "--serial";
   if (serial) args.shift();
   const filenames = readdirSync(directory).filter((name) => name.endsWith(".test.mjs")).sort();
-  const files = filenames.map((name) => path.join(directory, name));
-  const unsharded = () => runTests([...(serial ? ["--test-concurrency=1"] : []), ...args, ...files]);
+  const unsharded = () => runNativeFixtures(filenames, args);
   if (serial || args.length || process.platform !== "linux" || availableParallelism() < 2) return unsharded();
 
   let root;

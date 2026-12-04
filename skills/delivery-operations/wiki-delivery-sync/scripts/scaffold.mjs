@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseFrontmatter, projectRepository, resumeLine, slugPattern } from "./lib.mjs";
+import { parseFrontmatter, projectRepository, resumeLine, sameNativePath, slugPattern } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -19,7 +19,7 @@ const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-w
 const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.7.2";
+const skillVersion = "1.8.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hexHash = /^[a-f0-9]{64}$/;
 const portablePath = (name) => typeof name === "string" &&
@@ -64,9 +64,9 @@ function git(root, args, encoding = "utf8") {
 }
 
 function verifyRoot(root) {
-  if (!path.isAbsolute(root) || !nodeInfo(root)?.isDirectory() || realpathSync(root) !== path.resolve(root)) throw new Error("Select a canonical vault directory");
+  if (!path.isAbsolute(root) || !nodeInfo(root)?.isDirectory() || !sameNativePath(realpathSync(root), root)) throw new Error("Select a canonical vault directory");
   const result = git(root, ["rev-parse", "--show-toplevel"]);
-  if (result.status !== 0 || path.resolve(result.stdout.trim()) !== root) throw new Error("Vault must be a Git root");
+  if (result.status !== 0 || !sameNativePath(result.stdout.trim(), root)) throw new Error("Vault must be a Git root");
 }
 
 export function privateSafe(root, name = "_meta/local.md") {
@@ -269,7 +269,7 @@ function sameNode(left, right) {
 }
 
 function assertDirectory(directory, expected) {
-  if (!sameNode(nodeInfo(directory), expected) || realpathSync(directory) !== directory) {
+  if (!sameNode(nodeInfo(directory), expected) || !sameNativePath(realpathSync(directory), directory)) {
     throw new Error("Scaffold directory changed");
   }
 }
@@ -281,7 +281,7 @@ function acquireScaffoldLock(root) {
   const state = git(root, ["rev-parse", "--absolute-git-dir"]);
   if (state.status !== 0) throw new Error("Unable to locate scaffold lock directory");
   const admin = path.resolve(state.stdout.trim());
-  if (!nodeInfo(admin)?.isDirectory() || realpathSync(admin) !== admin) throw new Error("Unsafe Git administration directory");
+  if (!nodeInfo(admin)?.isDirectory() || !sameNativePath(realpathSync(admin), admin)) throw new Error("Unsafe Git administration directory");
   const prefix = "wiki-scaffold-generation-";
   let latest = 0n;
   for (const name of readdirSync(admin)) {
@@ -322,7 +322,7 @@ function createFile(root, rootIdentity, name, bytes, beforeWrite) {
     const directory = path.join(parent, component);
     try { mkdirSync(directory); } catch (error) { if (error.code !== "EEXIST") throw error; }
     const info = nodeInfo(directory);
-    if (!info?.isDirectory() || realpathSync(directory) !== directory) throw new Error(`Unsafe path: ${name}`);
+    if (!info?.isDirectory() || !sameNativePath(realpathSync(directory), directory)) throw new Error(`Unsafe path: ${name}`);
     parents.push([directory, info]);
     parent = directory;
   }
@@ -747,22 +747,44 @@ function validHost(host) {
 
 function remoteIdentity(value, host) {
   const match = /^(?:https:\/\/([^\/:@]+)\/|ssh:\/\/git@([^\/:@]+)\/|git@([^\/:@]+):)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(value.trim());
-  return match && (match[1] ?? match[2] ?? match[3]).toLowerCase() === host && match[4];
+  return match && (match[1] ?? match[2] ?? match[3]).toLowerCase() === host ? match[4] : null;
+}
+
+export function boundRepositoryState(root, repository, host = "github.com") {
+  try {
+    return inspectBoundRepository(root, repository, host);
+  } catch (error) {
+    if (["EACCES", "EPERM"].includes(error.code)) return "access denied";
+    if (["ENOENT", "ENOTDIR"].includes(error.code)) return "missing path";
+    throw error;
+  }
+}
+
+function inspectBoundRepository(root, repository, host) {
+  if (!validHost(host) || !root || !path.isAbsolute(root)) return "invalid binding";
+  if (!nodeInfo(root)?.isDirectory()) return "missing or unsafe path";
+  if (!sameNativePath(realpathSync(root), root)) return "unsafe checkout path";
+  const top = git(root, ["rev-parse", "--show-toplevel"]);
+  const remote = git(root, ["remote", "get-url", "origin"]);
+  if ([top, remote].some((result) => result.status !== 0 && /permission denied|access is denied|operation not permitted|dubious ownership/i.test(result.stderr))) {
+    return "access denied";
+  }
+  if (top.status !== 0 || !sameNativePath(top.stdout.trim(), root)) return "checkout identity unavailable";
+  if (remote.status !== 0) return "remote identity unavailable";
+  return remoteIdentity(remote.stdout, host)?.toLowerCase() === repository.toLowerCase() ? "verified" : "repository identity mismatch";
 }
 
 export function verifyBoundRepository(root, repository, host = "github.com") {
-  if (!validHost(host) || !path.isAbsolute(root ?? "") || !nodeInfo(root)?.isDirectory() || realpathSync(root) !== path.resolve(root)) return false;
-  const top = git(root, ["rev-parse", "--show-toplevel"]);
-  const remote = git(root, ["remote", "get-url", "origin"]);
-  return top.status === 0 && path.resolve(top.stdout.trim()) === root && remote.status === 0 && remoteIdentity(remote.stdout, host) === repository;
+  return boundRepositoryState(root, repository, host) === "verified";
 }
 
 function verifiedProjectBinding(root, { project, repository, repositoryRoot, repositoryHost }) {
   validateProject(project, repository, repositoryRoot);
   const selectedHost = repositoryHost === undefined ? "github.com" : repositoryHost;
   if (!validHost(selectedHost)) throw new Error("Invalid repository host");
-  if (!verifyBoundRepository(repositoryRoot, repository, selectedHost)) throw new Error("Repository identity could not be verified");
-  if (root === repositoryRoot) throw new Error("Vault and repository roots must differ");
+  const observation = boundRepositoryState(repositoryRoot, repository, selectedHost);
+  if (observation !== "verified") throw new Error(`Repository identity could not be verified (${observation})`);
+  if (sameNativePath(root, repositoryRoot)) throw new Error("Vault and repository roots must differ");
   return { repository, project_key: project, project_path: `projects/${project}`, repository_root: repositoryRoot,
     ...(repositoryHost ? { repository_host: selectedHost } : {}) };
 }

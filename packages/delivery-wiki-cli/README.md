@@ -46,6 +46,11 @@ npx @grewety/delivery-wiki view --root ~/delivery-wiki
 
 ## Safety Guarantees
 
+`reconcile --change-id <id>` and `reconcile --owner <handle>` scope local Git
+custody for shared vaults. `reconcile --online` and `overlap-check --online`
+opt into read-only GitHub evidence. Use `doctor --readiness-lint` to check
+next-brief scope and dependencies before dispatch.
+
 - **Preview-first & fail-closed:** `init --dry-run` performs zero writes to the target directory; interactive `init` previews planned changes and requires confirmation unless `--yes` is explicitly passed.
 - **No silent overwrites or symlink escapes:** Rejects symlinked roots, path collisions, nested vault/project roots, and conflicting `core.hooksPath` settings.
 - **Private local bindings stay gitignored:** Machine-local paths live only in gitignored `_meta/local.md` and are never written into tracked vault files.
