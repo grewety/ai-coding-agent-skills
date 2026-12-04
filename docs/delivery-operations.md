@@ -30,6 +30,11 @@ delivery evidence.
   Nothing in either operations package creates an additional required workflow
   or selects a specific terminal multiplexer.
 
+Repository CI runs the complete suite with `npm test` on `ubuntu-latest`,
+including legacy Linux-only POSIX and containment fixtures. On `macos-latest`
+and `windows-latest`, CI runs the declared cross-OS suite with
+`npm test -- --portable`. All three runners also run `npm run build`.
+
 ## Parallel operators and runtimes
 
 Keep the primary checkout on clean `main`. Under one Supervisor, use a linked

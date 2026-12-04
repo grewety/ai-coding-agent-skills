@@ -224,7 +224,7 @@ export async function installLocalSkills({
       }
       const present = await existing(destination);
       if (present && update) await assertDirectoryChain(target.base, target.backupDirectory);
-      if (present && !update) collisions.push(`${target.name}: ${relativePath}`);
+      if (present && !update) collisions.push(`${target.name}: ${relativePath.split(path.sep).join("/")}`);
       plan.push({ target, profile: target.profile, client: target.client, skill, relativePath, destination, action: present ? "update" : "install",
         backup: present ? path.join(target.backupDirectory, batch, relativePath) : null });
     }

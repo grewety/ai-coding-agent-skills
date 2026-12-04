@@ -61,7 +61,7 @@ async function setupVault(t) {
 async function discoverFrom(f, initialRoot) {
   const readPointer = async (root) => {
     assert.equal(await realpath(root), root);
-    assert.equal(f.git(root, "rev-parse", "--show-toplevel"), root);
+    assert.equal(path.resolve(f.git(root, "rev-parse", "--show-toplevel")), path.resolve(root));
     assert.ok((await lstat(path.join(root, "_meta"))).isDirectory());
     assert.ok((await lstat(path.join(root, privateNote))).isFile());
     shell(f.guard, { root });

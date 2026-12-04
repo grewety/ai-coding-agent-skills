@@ -6,6 +6,30 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
+const PORTABLE_TEST_FILES = [
+  "change-guard.test.mjs",
+  "ci-supply-chain.test.mjs",
+  "claude-packaging.test.mjs",
+  "delivery-operations.test.mjs",
+  "delivery-status.test.mjs",
+  "evidence-retention.test.mjs",
+  "executable-specs-and-tdd.test.mjs",
+  "herdr-lifecycle-watch.test.mjs",
+  "herdr-pane-state.test.mjs",
+  "local-profile-installation.test.mjs",
+  "native-installation.test.mjs",
+  "openspec-metadata.test.mjs",
+  "openspec-naming.test.mjs",
+  "openspec-references.test.mjs",
+  "openspec-routing.test.mjs",
+  "pages-parity.test.mjs",
+  "pr-watch.test.mjs",
+  "release-notes.test.mjs",
+  "skills.test.mjs",
+  "well-known-skills.test.mjs",
+  "wiki-bootstrap-installers.test.mjs",
+  "workflow-hardening.test.mjs",
+];
 const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
   ["delivery-runtime.test.mjs", 5],
@@ -170,7 +194,7 @@ function isolatedRunnerEnvironment() {
     .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$)/i.test(name)));
 }
 
-async function runNativeFixtures(filenames, args) {
+async function runNativeFixtures(filenames, args, { serial = false } = {}) {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), "st-"));
   try {
     const config = path.join(root, "gitconfig");
@@ -198,7 +222,8 @@ async function runNativeFixtures(filenames, args) {
       writeFileSync(file, `Object.assign(process.env, ${JSON.stringify(env)});\nawait import(${JSON.stringify(pathToFileURL(path.join(directory, name)).href)});\n`);
       return file;
     });
-    return await runTests(["--test-concurrency=1", ...args, ...wrappers], { env: isolatedRunnerEnvironment() });
+    const concurrency = serial ? 1 : Math.max(1, Math.min(4, availableParallelism()));
+    return await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -206,11 +231,17 @@ async function runNativeFixtures(filenames, args) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const serial = args[0] === "--serial";
-  if (serial) args.shift();
+  const modes = new Set();
+  while (args[0] === "--serial" || args[0] === "--portable") modes.add(args.shift());
+  const serial = modes.has("--serial");
+  const portable = modes.has("--portable");
   const filenames = readdirSync(directory).filter((name) => name.endsWith(".test.mjs")).sort();
-  const unsharded = () => runNativeFixtures(filenames, args);
-  if (serial || args.length || process.platform !== "linux" || availableParallelism() < 2) return unsharded();
+  if (portable) {
+    const missing = PORTABLE_TEST_FILES.filter((name) => !filenames.includes(name));
+    if (missing.length) throw new Error(`Missing portable test files: ${missing.join(", ")}`);
+  }
+  const unsharded = () => runNativeFixtures(portable ? PORTABLE_TEST_FILES : filenames, args, { serial });
+  if (portable || serial || args.length || process.platform !== "linux" || availableParallelism() < 2) return unsharded();
 
   let root;
   let shardFiles;
