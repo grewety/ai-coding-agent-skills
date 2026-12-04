@@ -206,7 +206,9 @@ export function nativePathKey(value, paths = path) {
 
 export function assertUnlinkedPath(absolute, paths = path, lstat = lstatSync) {
   if (!paths.isAbsolute(absolute) || absolute.split(paths === path.win32 ? /[/\\]/ : "/")
-    .some((part)=>part==="."||part==="..")) throw new Error("Expected an absolute path without traversal");
+    .some((part)=>part==="."||part==="..")) {
+    throw Object.assign(new Error("Expected an absolute path without traversal"), { code: "WIKI_INVALID_PATH" });
+  }
   const resolved=paths.resolve(absolute);
   const root=paths.parse(resolved).root;
   let current=root;

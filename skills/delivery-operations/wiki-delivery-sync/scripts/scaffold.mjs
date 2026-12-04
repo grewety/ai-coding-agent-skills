@@ -757,6 +757,7 @@ export function boundRepositoryState(root, repository, host = "github.com") {
     if (["EACCES", "EPERM"].includes(error.code)) return "access denied";
     if (["ENOENT", "ENOTDIR"].includes(error.code)) return "missing path";
     if (error.code === "WIKI_SYMLINK") return "unsafe checkout path";
+    if (error.code === "WIKI_INVALID_PATH") return "invalid binding";
     throw error;
   }
 }

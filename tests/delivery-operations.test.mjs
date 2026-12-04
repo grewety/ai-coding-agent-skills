@@ -309,12 +309,12 @@ test("operator scoping preserves safety and compares same-ref fork PRs at pinned
   const { root, vault, repo } = await repoPair(t);
   commitFixture(repo);
   const { initVault, addProject } = await loadWiki("scaffold");
-  const { reconcile, overlapCheck } = await loadWiki("wiki");
+  const { doctor, reconcile, overlapCheck } = await loadWiki("wiki");
   boot(initVault, vault);
   await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true }));
   const own = exampleId;
   const other = "remote-only-01arz3ndektsv4rrffq69g5faw";
-  const checkout = path.join(root, "own-worktree");
+  const checkout = path.join(root, `alpha-${own}`);
   const branch = `change/${own}`;
   gitIn(repo, "worktree", "add", "-qb", branch, checkout);
   const head = gitIn(checkout, "rev-parse", "HEAD").trim();
@@ -351,8 +351,13 @@ test("operator scoping preserves safety and compares same-ref fork PRs at pinned
   assert.equal(unavailable.matchedCount,1);
   assert.equal(unavailable.online,"incomplete");
   assert.ok(unavailable.messages.some((line)=>line.includes("checkout unavailable")));
+  const traversal = [root, "repo", "..", "repo"].join(path.sep);
+  await write(vault, privateNote, binding.replace(JSON.stringify(repo), JSON.stringify(traversal)));
+  assert.ok(reconcile(vault).messages.includes("alpha checkout unavailable (invalid binding)"));
+  assert.ok(doctor(vault).checks.some(({ name, status, message }) =>
+    name === "local:alpha:repo" && status === "fail" && message.includes("invalid binding")));
   await write(vault,privateNote,binding);
-  const teammate=path.join(root,"generic-teammate-checkout");
+  const teammate=path.join(root,`alpha-${other}`);
   gitIn(repo,"worktree","add","-qb",`change/${other}/implementation`,teammate);
   await t.test("WIKI_OPERATOR scopes the CLI even when a teammate's change is inside a branch path",()=>{
     const output=run(process.execPath,[wikiCli,"reconcile","--root",vault,"--json"],{env:{...process.env,WIKI_OPERATOR:"alice"}});
@@ -1099,8 +1104,8 @@ test("scaffold lock release writes only through the original owner's descriptor"
 
 test("reconciliation and overlap inspect linked worktrees with an unborn primary", async (t) => {
   const { root, vault, repo } = await repoPair(t);
-  const checkout = path.join(root, process.platform === "win32" ? "linked" : "linked ");
   const change = exampleId;
+  const checkout = path.join(root, `alpha-${change}${process.platform === "win32" ? "" : " "}`);
   commitFixture(repo);
   gitIn(repo, "worktree", "add", "-qb", `change/${change}`, checkout);
   gitIn(repo, "symbolic-ref", "HEAD", "refs/heads/unborn");
@@ -1125,16 +1130,19 @@ test("reconciliation and overlap inspect linked worktrees with an unborn primary
   const unborn = reconcile(vault);
   assert.ok(unborn.messages.some((line) => line.includes("unborn_head") && line.includes(change)));
   const plan = `openspec/changes/${change}`;
-  for (const directory of [repo, checkout]) await mkdir(path.join(directory, plan), { recursive: true });
+  await mkdir(path.join(checkout, plan), { recursive: true });
   const opts = { project: "alpha", changeIds: ids };
-  assert.throws(() => overlapCheck(vault, opts), /Missing or invalid proposal file/);
-  await write(checkout, `${plan}/proposal.md`, "# Linked proposal\n");
-  await write(repo, `${plan}/proposal.md`, "# Different proposal\n");
-  assert.throws(() => overlapCheck(vault, opts), /Conflicting proposal evidence/);
   const proposal = `${plan}/proposal.md`;
+  assert.throws(() => overlapCheck(vault, opts), /Missing or invalid proposal file/);
   const inlineThenContract = '```inline code``` and prose\n\n```openspec-goal-contract\n' +
     JSON.stringify({ scope: [other] }) + "\n```\n";
-  for (const directory of [repo, checkout]) await write(directory, proposal, inlineThenContract);
+  await write(checkout, proposal, inlineThenContract);
+  assert.ok(!await exists(path.join(repo, proposal)));
+  assert.ok(overlapCheck(vault, opts).conflicts.some(({ type }) => type === "path_overlap"));
+  await mkdir(path.join(repo, plan), { recursive: true });
+  await write(repo, proposal, "# Different proposal\n");
+  assert.throws(() => overlapCheck(vault, opts), /Conflicting proposal evidence/);
+  await write(repo, proposal, inlineThenContract);
   assert.ok(overlapCheck(vault, opts).conflicts.some(({ type }) => type === "path_overlap"));
   for (const directory of [repo, checkout]) await write(directory, proposal, "# Linked proposal\n");
   assert.deepEqual(overlapCheck(vault, opts).conflicts, []);

@@ -385,6 +385,14 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     assert.throws(() => claimWave(input), /Unresolved wave claim/);
   });
 
+  test("Wave-Train refuses to publish a claim without a retained claimant key or prebound recovery key", async (t) => {
+    const { claimWave, directory, grant, proposal } = await trainFixture(t);
+    assert.equal(grant.recovery_public_key, undefined);
+    const { input } = proposal(1);
+    assert.throws(() => claimWave({ ...input, settlementKey: undefined }), /requires a retained claimant key or a prebound operator recovery key/);
+    assert.deepEqual(await readdir(directory), []);
+  });
+
   test("short-entry pause basename retains grant confinement and fail-closed checks", async (t) => {
     const { claimWave, directory, grant, proposal } = await trainFixture(t, { pause_file: "wave-train.pause" });
     const { input } = proposal(1);

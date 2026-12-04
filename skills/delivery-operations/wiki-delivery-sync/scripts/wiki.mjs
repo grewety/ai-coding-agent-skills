@@ -1265,7 +1265,9 @@ export function worktreeMatchesBrief(wt, changeId) {
 }
 
 function worktreeChangeIds(wt,bindingId) {
-  return [...new Set([bindingId,...changeIdTokens(wt.branch),...changeIdTokens(path.basename(wt.path))].filter(Boolean))];
+  const explicit = [bindingId, ...changeIdTokens(wt.branch)].filter(Boolean);
+  const observed = explicit.length ? explicit : changeIdTokens(path.basename(wt.path));
+  return [...new Set(observed)];
 }
 
 function selectWorktreeForBrief(data, matches) {
