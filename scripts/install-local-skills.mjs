@@ -160,14 +160,17 @@ export async function installLocalSkills({
   purge = false,
 } = {}) {
   const packages = await discoverSkillPackages({ root });
-  const home = await resolveHermesHome({ hermesHome });
   const user = path.resolve(userHome === undefined ? os.homedir() : userHome);
   const hasSelectors = requestedProfiles?.length || requestedClients?.length;
   const selectProfiles = hasSelectors ? requestedProfiles?.length : hermesHome !== undefined || userHome === undefined;
   const selectClients = hasSelectors ? requestedClients?.length : userHome !== undefined || hermesHome === undefined;
+  const home = selectProfiles ? await resolveHermesHome({ hermesHome }) : null;
   const profiles = selectProfiles ? await profilesAt(home, requestedProfiles) : [];
   const clients = selectClients ? await clientsAt(user, requestedClients) : [];
-  if (!profiles.length && !clients.length) throw new Error(`No local Hermes profiles or supported client configurations found under ${home} and ${user}`);
+  if (!profiles.length && !clients.length) {
+    const roots = [home, selectClients && user].filter(Boolean).join(" and ");
+    throw new Error(`No local Hermes profiles or supported client configurations found under ${roots}`);
+  }
   const canonicalHome = profiles.length ? await realpath(home) : null;
   const canonicalUserHome = clients.length ? await realpath(user) : null;
   const source = await realpath(path.join(root, "skills"));

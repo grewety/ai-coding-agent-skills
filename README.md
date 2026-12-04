@@ -349,7 +349,7 @@ For targeted installation of an operations skill, see the
 [individual ZIP and native copy routes](docs/delivery-operations.md#install-and-verify).
 
 To limit the copy to named profiles, repeat `--profile`; `default` names the
-base `~/.hermes` profile explicitly:
+base profile under the resolved Hermes root. Windows uses the precedence described above.
 
 ```sh
 npm run install:local -- --profile hermes-dev --profile default

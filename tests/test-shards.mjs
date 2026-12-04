@@ -136,8 +136,9 @@ function testFiles(filenames, root) {
     mkdirSync(home, { mode: 0o700 });
     mkdirSync(temporary, { mode: 0o700 });
     const env = {
-      PATH: "/usr/bin:/bin", LC_ALL: "C",
-      HOME: home, XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
+      PATH: ["delivery-operations.test.mjs", "git-environment.test.mjs"].includes(name) ? process.env.PATH : "/usr/bin:/bin",
+      LC_ALL: "C",
+      HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
       XDG_CACHE_HOME: path.join(home, "cache"), XDG_STATE_HOME: path.join(home, "state"),
       TMPDIR: temporary, TMP: temporary, TEMP: temporary,
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", AI_SKILLS_GIT_TEMPLATES: path.join(root, "git-templates"),
@@ -145,10 +146,9 @@ function testFiles(filenames, root) {
     const wrapper = path.join(scratch, name);
     writeFileSync(wrapper, [
       // Preserve the native test reporter's parent/child protocol.
-      ...(sharded || names ? [`process.env = { ...${JSON.stringify(env)}, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT };`,
-        ...(sharded ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : [])] :
-        (["delivery-operations.test.mjs", "git-environment.test.mjs"].includes(name) ? [] :
-          [`process.env.PATH = "/usr/bin:/bin"; process.env.GIT_CONFIG_NOSYSTEM = "1"; process.env.GIT_CONFIG_GLOBAL = "/dev/null"; process.env.AI_SKILLS_GIT_TEMPLATES = ${JSON.stringify(path.join(root, "git-templates"))};`])),
+      'for (const key of Object.keys(process.env)) if (key !== "NODE_TEST_CONTEXT") delete process.env[key];',
+      `Object.assign(process.env, ${JSON.stringify(env)});`,
+      ...(sharded ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : []),
       ...sources.map(source => `await import(${JSON.stringify(pathToFileURL(source).href)});`),
       ...(sharded ? [`(await import(${JSON.stringify(import.meta.url)})).registerFixtureShard();`] : []),
       "",
@@ -165,6 +165,11 @@ function runTests(args, options = {}) {
   });
 }
 
+function isolatedRunnerEnvironment() {
+  return Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$)/i.test(name)));
+}
+
 async function runNativeFixtures(filenames, args) {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), "st-"));
   try {
@@ -176,10 +181,15 @@ async function runNativeFixtures(filenames, args) {
       const fixture = path.join(root, String(index).padStart(3, "0"));
       const home = path.join(fixture, "home");
       const temp = path.join(fixture, "tmp");
+      const localAppData = path.join(home, "appdata-local");
+      const appData = path.join(home, "appdata-roaming");
       mkdirSync(home, { recursive: true });
       mkdirSync(temp);
+      mkdirSync(localAppData);
+      mkdirSync(appData);
       const env = {
         HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "config"),
+        LOCALAPPDATA: localAppData, APPDATA: appData,
         XDG_DATA_HOME: path.join(home, "data"), XDG_CACHE_HOME: path.join(home, "cache"),
         XDG_STATE_HOME: path.join(home, "state"), TMPDIR: temp, TMP: temp, TEMP: temp,
         GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: config, AI_SKILLS_GIT_TEMPLATES: templates,
@@ -188,11 +198,7 @@ async function runNativeFixtures(filenames, args) {
       writeFileSync(file, `Object.assign(process.env, ${JSON.stringify(env)});\nawait import(${JSON.stringify(pathToFileURL(path.join(directory, name)).href)});\n`);
       return file;
     });
-    const env = { ...process.env };
-    for (const key of Object.keys(env)) {
-      if (/^(?:GIT_|NODE_OPTIONS$)/i.test(key)) delete env[key];
-    }
-    return await runTests(["--test-concurrency=1", ...args, ...wrappers], { env });
+    return await runTests(["--test-concurrency=1", ...args, ...wrappers], { env: isolatedRunnerEnvironment() });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -228,8 +234,7 @@ async function main() {
 
   try {
     // Prevent Node options or preloads from changing test-file process isolation.
-    const env = { ...process.env };
-    delete env.NODE_OPTIONS;
+    const env = isolatedRunnerEnvironment();
     const parallelism = availableParallelism();
     return await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
   } finally {

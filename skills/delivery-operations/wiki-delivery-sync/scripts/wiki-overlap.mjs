@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { briefIdClaims, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
+import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
 import { boundRepositoryState, privateSafe, readBindings } from "./scaffold.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
@@ -112,16 +112,29 @@ export function createOverlapCheck(root, project, { wave = false, online = false
     }
   }
   return (ids) => {
-    const result = compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims });
+    const candidateNotes = online ? new Map() : null;
+    const result = compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes });
     if (!online) return result;
     try {
       const { repository, host } = repoContext;
-      const active = readLaneBriefs(root, project, "now");
+      const active = readLaneBriefs(root, project, "now").map((item) => {
+        const candidate = candidateNotes.get(item.data.change_id);
+        if (candidate && (candidate.file !== item.file || candidate.digest !== fileSnapshot(item.file).digest)) {
+          throw new Error("Active candidate changed during remote observation");
+        }
+        if (!matchesBriefIdentity(item,project,"now")) throw new Error("Invalid active brief identity for remote observation");
+        return candidate ? { file: candidate.file, data: candidate.data } : item;
+      });
       const github = verifyRemoteClaims(host, repository, active, githubApi);
       const remoteConflicts = github.findings.map((detail) => ({ type: "remote_claim", detail }));
       for (const brief of result.briefs) {
-        const { data } = parseFrontmatter(readText(locateActiveBrief(root, project, brief.changeId)));
-        const claim = github.claims.get(brief.changeId) ?? readClaim(data, github.identity);
+        const { data } = candidateNotes.get(brief.changeId);
+        const claim = readClaim(data, github.identity);
+        for (const [otherId, other] of github.claims) {
+          if (otherId !== brief.changeId && (sameBranchClaim(claim, other) || claim.pulls.some((number) => other.pulls.includes(number)))) {
+            throw new Error("Candidate PR or head branch is claimed by another brief");
+          }
+        }
         for (const pull of github.pulls) {
           if (claim.pulls.includes(pull.number) && matchesHead(pull, claim)) continue;
           const files = github.changedPaths(pull);
@@ -134,6 +147,10 @@ export function createOverlapCheck(root, project, { wave = false, online = false
         }
       }
       github.assertCurrent();
+      for (const candidate of candidateNotes.values()) {
+        const file = safeVaultPath(root,path.relative(root,candidate.file));
+        if (candidate.digest !== fileSnapshot(file).digest) throw new Error("Candidate changed during remote observation");
+      }
       result.conflicts.push(...remoteConflicts);
       result.online = "verified";
     } catch (error) {
@@ -189,6 +206,10 @@ function matchesHead(pull, claim) {
   return sameRemote(pull.headRepo, claim.headRepo) && pull.headRef === claim.branch && (!claim.head || pull.headSha === claim.head);
 }
 
+function sameBranchClaim(left,right) {
+  return sameRemote(left.headRepo,right.headRepo) && left.branch === right.branch;
+}
+
 function pullIdentity(row, identity) {
   const { base, head, html_url: url, number, state } = row ?? {};
   const validSide = (side) => typeof side?.ref === "string" && side.ref.length > 0 && commitSha.test(side.sha) &&
@@ -225,6 +246,11 @@ export function verifyRemoteClaims(host, repository, active, api = requestGitHub
   for (const { data } of active) {
     if (claims.has(data.change_id)) throw new Error("Duplicate active change identity");
     const claim = readClaim(data, identity);
+    for (const other of claims.values()) {
+      if (sameBranchClaim(claim,other) || claim.pulls.some((number)=>other.pulls.includes(number))) {
+        throw new Error("Active PR or head branch is claimed by multiple briefs");
+      }
+    }
     claims.set(data.change_id, claim);
     for (const number of claim.issues) {
       const issue = get(`issues/${number}`);
@@ -284,7 +310,7 @@ function countBriefClaims(item, claims) {
   }
 }
 
-function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims }) {
+function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes }) {
   const wave = activeClaims !== null;
   const sharedCompanions = new Set();
   const candidateSet = new Set(ids);
@@ -293,9 +319,17 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
 
   for (const changeId of ids) {
     const file = locateActiveBrief(root, project, changeId);
-    if (activeClaims && !lstatSync(file).isFile()) throw new Error("Expected a regular next brief file.");
-    const bytes = readFileSync(file);
+    if ((activeClaims || candidateNotes) && !lstatSync(file).isFile()) throw new Error("Expected a regular brief file.");
+    const snapshot = candidateNotes ? fileSnapshot(file) : null;
+    const bytes = snapshot?.bytes ?? readFileSync(file);
     const { data, body } = parseFrontmatter(bytes.toString("utf8"));
+    if (candidateNotes) {
+      const lane = path.basename(path.dirname(file));
+      if (!matchesBriefIdentity({file,data}, project, lane) || data.change_id !== changeId) {
+        throw new Error(`Invalid online candidate brief identity: ${changeId}`);
+      }
+      candidateNotes.set(changeId, {file,data,digest:snapshot.digest});
+    }
     if (activeClaims) {
       if (!matchesBriefIdentity({ file, data }, project, "next") || path.basename(path.dirname(file)) !== "next" ||
         activeClaims.get(changeId) !== 1 || shippedClaims.has(changeId)) {
@@ -537,7 +571,13 @@ export function lintNextBriefs(root, project) {
       continue;
     }
     const { data } = item;
-    const scope = extractBriefScope(data.change_id, data, parseFrontmatter(readText(item.file)).body, repo, true);
+    let scope;
+    try {
+      scope = extractBriefScope(data.change_id, data, parseFrontmatter(readText(item.file)).body, repo, true);
+    } catch (error) {
+      findings.push(`${data.change_id} has unusable scope (${error.message})`);
+      continue;
+    }
     for (const token of scope.unresolvedScope) findings.push(`${data.change_id} has unusable scope ${token}`);
     for (const name of scope.paths) {
       if (name === ".") continue;
@@ -546,7 +586,7 @@ export function lintNextBriefs(root, project) {
         if (existsSync(absolute)) continue;
         const parent = path.posix.dirname(name);
         const declaredFile = data.scope_paths?.split(",").some((token) =>
-          normalizeScopePath(token) === name && !token.trim().endsWith("/") && path.posix.extname(name));
+          normalizeScopePath(token) === name && !/[/\\]$/.test(token.trim()));
         if (declaredFile && lstatSync(parent === "." ? repo.repoRoot : safeVaultPath(repo.repoRoot, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
       } catch (error) {
         findings.push(`${data.change_id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
@@ -561,7 +601,13 @@ export function lintNextBriefs(root, project) {
       if (left.dependencies.some(({ target }) => target === right.id) || right.dependencies.some(({ target }) => target === left.id)) continue;
       const skills = new Set(left.paths.map(extractSkillPackage).filter(Boolean));
       const common = [...new Set(right.paths.map(extractSkillPackage).filter((skill) => skills.has(skill)))];
-      common.push(...left.specs.filter((spec) => right.specs.includes(spec)).map((spec) => `openspec/specs/${spec}`));
+      const capabilityPaths = new Set([left,right].flatMap(({paths,specs}) => [
+        ...specs.map((spec) => `openspec/specs/${spec}`),
+        ...paths.map((name) => /^(openspec\/specs\/.+?)\/spec\.md$/.exec(name)?.[1]).filter(Boolean),
+      ]));
+      for (const capability of capabilityPaths) {
+        if ([left,right].every(({paths}) => paths.some((name) => pathsOverlap(name, capability)))) common.push(capability);
+      }
       if (common.length) findings.push(`${left.id} and ${right.id} have unsequenced scope overlap at ${common.join(", ")}`);
     }
   }

@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   atomicWrite,
+  assertFileSnapshot,
+  fileSnapshot,
   generateChangeId,
   git,
   lanes,
@@ -47,8 +49,8 @@ Commands:
   project-add Preview or register a project without modifying its repository
   upgrade     Preview runtime and baseline changes, or record verified provenance
   brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
-  brief-move  Move an active brief between lanes (supports --dry-run, --expected-sha)
-  brief-ship  Stamp and archive a brief into briefs/shipped/YYYY-MM/ (supports --dry-run, --expected-sha)
+  brief-move  Move an active brief between lanes
+  brief-ship  Stamp and archive a brief into briefs/shipped/YYYY-MM/
   log-new     Create a monthly non-release log entry under logs/YYYY-MM/
   view        Render a terminal summary of release-train lanes
   recap       Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls
@@ -93,6 +95,9 @@ Description:
 Options:
   --dry-run                Preview the move without modifying files or acquiring the lock
   --expected-sha <sha256>  Compare-and-swap guard against concurrent edits (64-char SHA-256 of source file)
+  --expected-head <oid>   Require the current wiki HEAD to match the verified commit
+  --upstream-ref <ref>   Read a refreshed refs/remotes/... ref for --expected-upstream
+  --expected-upstream <oid>  Require the tracking ref to match the verified shared commit
 
 Example:
   node scripts/wiki.mjs brief-move --project wiki --change-id my-brief-01... --lane now --dry-run`,
@@ -106,6 +111,9 @@ Description:
 Options:
   --dry-run                Preview the closeout move without modifying files or acquiring the lock
   --expected-sha <sha256>  Compare-and-swap guard against concurrent edits (64-char SHA-256 of source file)
+  --expected-head <oid>   Require the current wiki HEAD to match the verified commit
+  --upstream-ref <ref>   Read a refreshed refs/remotes/... ref for --expected-upstream
+  --expected-upstream <oid>  Require the tracking ref to match the verified shared commit
 
 Example:
   node scripts/wiki.mjs brief-ship --project wiki --change-id my-brief-01... --summary "Hardened validator" --commit abc1234 --dry-run`,
@@ -223,6 +231,9 @@ function main() {
         "confirm-establishment": { type: "boolean" },
         "acknowledge-customizations": { type: "boolean" },
         "expected-sha": { type: "string" },
+        "expected-head": { type: "string" },
+        "upstream-ref": { type: "string" },
+        "expected-upstream": { type: "string" },
         "max-chars": { type: "string" },
         "max-drivers": { type: "string" },
         "emit-prompt": { type: "boolean", default: false },
@@ -295,6 +306,8 @@ function main() {
 
   const root = path.resolve(values.root ?? vaultRoot());
   try {
+    if (["expected-head","upstream-ref","expected-upstream"].some((key) => values[key] !== undefined) &&
+        !["brief-move","brief-ship"].includes(command)) throw new Error("Wiki revision checks require brief-move or brief-ship");
     if (values.owner !== undefined && command !== "reconcile") throw new Error("--owner requires reconcile");
     if (values["readiness-lint"] && !["doctor", "wave-plan"].includes(command)) throw new Error("--readiness-lint requires doctor or wave-plan");
     const baselineOptions = ["establish-baseline", "confirm-establishment", "acknowledge-customizations"];
@@ -461,7 +474,10 @@ function briefMove(root, values, { dryRun = false } = {}) {
   const lane = requireLane(values.lane, "brief-move");
   const changeId = requireChangeId(values["change-id"], "brief-move");
   const source = locateActiveBrief(root, project, changeId);
-  verifyExpectedSha(root, source, values["expected-sha"]);
+  const checkRevision = () => verifyLaneRevision(root, values);
+  checkRevision();
+  const original = fileSnapshot(source);
+  verifyExpectedSha(root, source, original.digest, values["expected-sha"]);
   const destination = activeBriefPath(root, project, lane, changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
@@ -474,12 +490,11 @@ function briefMove(root, values, { dryRun = false } = {}) {
   if (dryRun) {
     return `[dry-run] brief-move: ${relFrom} -> ${relTo}`;
   }
-  const original = readText(source);
-  let text = original;
+  let text = original.bytes.toString("utf8");
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", lane);
   text = upsertField(text, "updated", todayUtc());
-  updateAndMove(root, source, destination, original, text);
+  updateAndMove(root, source, destination, original, text, checkRevision);
   return `brief-move ok`;
 }
 
@@ -492,9 +507,12 @@ function briefShip(root, values, { dryRun = false } = {}) {
   }
   const date = requireDate(values.date ?? todayUtc());
   const source = locateActiveBrief(root, project, changeId);
-  verifyExpectedSha(root, source, values["expected-sha"]);
-  const original = readText(source);
-  const identity = parseFrontmatter(original).data;
+  const checkRevision = () => verifyLaneRevision(root, values);
+  checkRevision();
+  const original = fileSnapshot(source);
+  const originalText = original.bytes.toString("utf8");
+  verifyExpectedSha(root, source, original.digest, values["expected-sha"]);
+  const identity = parseFrontmatter(originalText).data;
   if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
   const destination = shippedBriefPath(root, project, monthUtc(date), changeId);
   const relFrom = path.relative(root, source);
@@ -505,7 +523,7 @@ function briefShip(root, values, { dryRun = false } = {}) {
   if (dryRun) {
     return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
   }
-  let text = original;
+  let text = originalText;
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", "shipped");
   text = upsertField(text, "status", "shipped");
@@ -516,16 +534,37 @@ function briefShip(root, values, { dryRun = false } = {}) {
   if (values.prs) text = upsertField(text, "prs", values.prs.split(",").map((p) => p.trim()).filter(Boolean).join(", "));
   text = upsertField(text, "summary", summary);
   text = upsertField(text, "updated", date);
-  updateAndMove(root, source, destination, original, text);
+  updateAndMove(root, source, destination, original, text, checkRevision);
   return `brief-ship ok`;
 }
 
-function verifyExpectedSha(root, file, expectedSha) {
+function verifyLaneRevision(root, values) {
+  const head = values["expected-head"];
+  const ref = values["upstream-ref"];
+  const upstream = values["expected-upstream"];
+  if ((ref === undefined) !== (upstream === undefined) ||
+      (ref !== undefined && (!ref.startsWith("refs/remotes/") ||
+        git(root, ["check-ref-format",ref], {allowFailure:true}).status !== 0))) {
+    throw new Error("Use a valid remote-tracking --upstream-ref with --expected-upstream");
+  }
+  for (const [label, revision, expected] of [["HEAD","HEAD",head], ["upstream",ref,upstream]]) {
+    if (expected === undefined) continue;
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expected)) throw new Error(`Expected a full wiki ${label} commit ID`);
+    const observed = git(root, ["rev-parse","--verify",`${revision}^{commit}`], {allowFailure:true});
+    if (observed.status !== 0 || observed.stdout.trim() !== expected) {
+      throw new Error(`Wiki ${label} changed or could not be verified. Refresh Git state and revalidate the lane decision.`);
+    }
+  }
+  if (upstream !== undefined && git(root, ["merge-base","--is-ancestor",upstream,"HEAD"], {allowFailure:true}).status !== 0) {
+    throw new Error("Wiki HEAD does not contain the verified upstream. Rebase and revalidate the lane decision.");
+  }
+}
+
+function verifyExpectedSha(root, file, actual, expectedSha) {
   if (!expectedSha) return;
   if (!/^[0-9a-f]{64}$/i.test(expectedSha)) {
     throw new Error(`Invalid --expected-sha "${expectedSha}". Hint: pass a 64-character hex SHA-256 digest of the source brief.`);
   }
-  const actual = sha256Hex(readFileSync(file));
   if (actual.toLowerCase() !== expectedSha.toLowerCase()) {
     const rel = path.relative(root, file);
     throw new Error(
@@ -534,15 +573,26 @@ function verifyExpectedSha(root, file, expectedSha) {
   }
 }
 
-function updateAndMove(root, source, destination, originalText, updatedText) {
+function updateAndMove(root, source, destination, original, updatedText, checkRevision) {
   if (path.resolve(source) !== path.resolve(destination) && existsSync(destination)) {
     throw new Error(`Destination already exists: ${path.relative(root, destination)}`);
   }
-  atomicWrite(source, updatedText);
+  const checkSource = (snapshot) => {
+    safeVaultPath(root, path.relative(root, source));
+    assertFileSnapshot(source, snapshot);
+  };
+  const staged = atomicWrite(source, updatedText, {captureIdentity:true,beforeAttempt() {
+    checkRevision();
+    checkSource(original);
+  }});
   try {
-    moveFile(root, source, destination);
+    moveFile(root, source, destination, {source:staged,beforeAttempt:checkRevision});
   } catch (error) {
-    if (existsSync(source)) atomicWrite(source, originalText);
+    try {
+      atomicWrite(source, original.bytes, {beforeAttempt() { checkSource(staged); }});
+    } catch (rollbackError) {
+      throw new Error(`Brief move could not be rolled back safely. Reconcile source and destination (${rollbackError.message})`, {cause:error});
+    }
     throw error;
   }
 }
@@ -925,31 +975,29 @@ export function reconcile(root, options = {}) {
   if (!hasLocal && !scoped && !options.online) return { drift: false, messages: ["reconcile skipped: no _meta/local.md"] };
   if (hasLocal) privateSafe(root);
   const local = hasLocal ? readText(localFile) : "";
-  readBindings(local);
+  const bindings = hasLocal ? readBindings(local) : [];
   const projects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
     const repository = existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
-    const binding = readBindings(local).find((entry) => entry.project_key === name);
+    const binding = bindings.find((entry) => entry.project_key === name);
     if (binding && repository !== binding.repository) throw new Error(`${name} PROJECT.md disagrees with private binding`);
     return repository;
   });
   const inventory = new Map(projects.map((project) => [project, readLaneBriefs(root, project, "now")]));
   const matchedCount = [...inventory.values()].flat().filter(selected).length;
-  if (changeId && matchedCount !== 1) {
-    return { drift: true, pending: true, changeId, matchedCount, messages: [`Expected one active brief for ${changeId}; matched ${matchedCount}`] };
-  }
-
   const messages = [];
+  const unresolvedSelection = changeId !== undefined && matchedCount !== 1;
+  if (unresolvedSelection) messages.push(`Expected one active brief for ${changeId}; matched ${matchedCount}`);
   if (owner !== undefined) messages.push(`Operator ${owner} matched ${matchedCount} active brief(s)${matchedCount === 0 ? " (no matches)" : ""}`);
   if (!projects.length) messages.push("reconcile skipped: no project with repo frontmatter");
-  let drift = false;
-  let pending = false;
+  let drift = unresolvedSelection;
+  let pending = unresolvedSelection;
   let online = options.online && projects.length ? "verified" : "incomplete";
 
   for (const project of projects) {
     const shared = inventory.get(project);
     const active = shared.filter(selected);
-    const projectResult = reconcileProject(root, local, project, projects, { ...options, active, shared, scoped });
+    const projectResult = reconcileProject(root, local, project, projects, { ...options, active, shared, scoped, bindings, unresolvedSelection });
     if (projectResult.drift) drift = true;
     if (projectResult.pending) pending = true;
     if (projectResult.online !== "verified") online = "incomplete";
@@ -969,7 +1017,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   let pending = false;
   let head = null;
   let verifiedCheckout = false;
-  const host = readBindings(local).find((entry) => entry.project_key === project)?.repository_host ?? "github.com";
+  const host = options.bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com";
 
   const checkout = repoRoot ? boundRepositoryState(repoRoot, repo, host) : "unconfigured in _meta/local.md";
   if (checkout !== "verified") {
@@ -994,6 +1042,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   }
 
   let online = "incomplete";
+  if (options.unresolvedSelection) return { drift, pending: true, online, messages };
   if (options.online) {
     try {
       if (!verifiedCheckout) throw new Error("repository identity unverified");
@@ -1088,26 +1137,17 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
       const changeId = item.data.change_id;
       const matches = briefMatches.get(changeId) ?? [];
       const chosen = selectWorktreeForBrief(item.data, matches);
-      if (scoped && (!chosen || chosen.head === null)) {
+      if (!chosen || chosen.head === null) {
         drift = true;
         messages.push(`${project} worktree drift (${chosen ? "unborn_head" : "missing_worktree"}): ${changeId} has no matching registered worktree with a commit`);
         continue;
       }
-      if (item.data.worktree_head) {
-        if (chosen) {
-          if (chosen.head !== item.data.worktree_head) {
-            const relation = chosen.head ? classifyCommitRelation(chosen.path, item.data.worktree_head, chosen.head) : "unborn_head";
-            drift = true;
-            messages.push(
-              `${project} worktree drift (${relation}): ${changeId} actual ${chosen.flag} ${chosen.head ?? "unborn HEAD"} does not match briefs/now/ worktree_head ${item.data.worktree_head}`,
-            );
-          }
-        } else if (verifiedCheckout && item.data.worktree_head !== head) {
-          drift = true;
-          messages.push(
-            `${project} worktree drift (missing_worktree): ${changeId} declares worktree_head ${item.data.worktree_head} but no matching worktree found`,
-          );
-        }
+      if (item.data.worktree_head && chosen.head !== item.data.worktree_head) {
+        const relation = classifyCommitRelation(chosen.path, item.data.worktree_head, chosen.head);
+        drift = true;
+        messages.push(
+          `${project} worktree drift (${relation}): ${changeId} actual ${chosen.flag} ${chosen.head} does not match briefs/now/ worktree_head ${item.data.worktree_head}`,
+        );
       }
     }
 

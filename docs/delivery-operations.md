@@ -39,27 +39,36 @@ separate clone, records root, cache root and scratch wiki vault. Verify the
 checkout, branch, revision and session before giving a Driver write authority.
 
 Record a public `owner` on a brief when several operators share a vault.
-`wiki reconcile --owner <handle>` (or `WIKI_OPERATOR`) checks that owner's
-local worktrees. `wiki reconcile --change-id <id>` selects one active brief
+`node scripts/wiki.mjs reconcile --owner <handle>` (or `WIKI_OPERATOR`) checks that owner's
+local worktrees. `node scripts/wiki.mjs reconcile --change-id <id>` selects one active brief
 and works for unowned briefs. Both check primary checkout safety and preserve
 the shared view of active work. `--online` verifies declared GitHub issues
 and PRs and reports unlinked open PRs on claimed branches. The branch claim
 uses the target repository by default and can specify `head_repository`
 and `head_branch` for a fork or a custom branch.
 
-For remote scope preflight, run `wiki overlap-check --project <project> <id> --online`.
+For remote scope preflight, run `node scripts/wiki.mjs overlap-check --project <project> <id> --online`.
 It checks open PRs against commit-pinned diffs, including both names of a
 renamed file. Incomplete GitHub evidence leaves the result pending. Local
-reconcile and overlap checks work offline. Run `wiki doctor --readiness-lint`
-or `wiki wave-plan --readiness-lint` for warnings about next-brief scope paths
-and unsequenced package or capability collisions.
+reconcile and overlap checks work offline. Run `node scripts/wiki.mjs doctor --readiness-lint`
+or `node scripts/wiki.mjs wave-plan --readiness-lint` for warnings about next-brief scope paths
+and unsequenced package or capability collisions. Write an explicit new file path
+without a trailing slash and end a directory scope with `/`.
 
 Before moving or shipping a lane entry, fetch and rebase the local wiki branch
 on its verified shared upstream. Keep the primary wiki checkout clean and use
 a per-change wiki branch if several operators need to edit concurrently.
-Read the brief again after synchronization and pass its current file hash
-with `--expected-sha`. Commit the authorized lane mutation on that branch.
-On rebase, retain both disjoint lane changes. For a conflict in a declared
+After rebasing, record the full values from `git rev-parse HEAD` and
+`git rev-parse refs/remotes/origin/main`, substituting the verified shared
+tracking ref as needed. Fetch again just before mutation to refresh that ref.
+Pass the recorded local commit with `--expected-head`, and the recorded shared
+commit with `--upstream-ref refs/remotes/origin/main --expected-upstream <oid>`.
+The helper checks the local checkout and refreshed tracking ref before writing.
+Pass the brief's current file hash separately with `--expected-sha`.
+Commit the authorized lane mutation on that branch and publish only with the
+adopting project's authority. On a non-fast-forward rejection, fetch, rebase,
+and revalidate the lane decision before publishing again. Retain both disjoint
+lane changes. For a conflict in a declared
 `parallel_companions` path, apply the project's `PROJECT.md` conflict playbook
 and verify the resulting semantics. If both changes touch the same brief,
 reconcile the current issue, PR and Git evidence before retrying. Record

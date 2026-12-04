@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
 import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readdirSync,
   realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -11,6 +11,18 @@ const blockers = ["goal_drift", "scope_drift", "invariant_drift", "ci_failure", 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const slotName = /^([a-z][a-z0-9-]{0,99})-wave-(.*)\.(claim|settled)\.json$/;
 const millisecondsPerHour = 3_600_000;
+
+function wavePublicKey(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9+/]{59}=$/.test(value)) return null;
+  try {
+    const key = createPublicKey({key: Buffer.from(value, "base64"), type: "spki", format: "der"});
+    return key.asymmetricKeyType === "ed25519" && publicKeyBytes(key) === value ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+const publicKeyBytes = (key) => key.export({ type: "spki", format: "der" }).toString("base64");
 
 function decimalMilliseconds(value) {
   if (!/^\d+(?:\.\d+)?$/.test(value)) return null;
@@ -91,12 +103,14 @@ function validatedGrant(grant) {
       typeof grant.pause_file !== "string" ||
       (grant.pause_file !== "wave-train.pause" && !/^pause-[a-z0-9-]{1,100}$/.test(grant.pause_file)) ||
       !Number.isSafeInteger(wallDeadline(grant)) ||
-      typeof grant.auto_promote_loop_improvements !== "boolean") throw new Error("Missing or invalid Wave-Train grant");
+      typeof grant.auto_promote_loop_improvements !== "boolean" ||
+      (grant.recovery_public_key !== undefined && !wavePublicKey(grant.recovery_public_key))) throw new Error("Missing or invalid Wave-Train grant");
   return {
     schema_version: grant.schema_version, grant_id: grant.grant_id, project: grant.project,
     issued_at_ms: grant.issued_at_ms, expires_at_ms: grant.expires_at_ms, max_waves: grant.max_waves,
     max_wall_hours: grant.max_wall_hours, pause_file: grant.pause_file,
     auto_promote_loop_improvements: grant.auto_promote_loop_improvements,
+    ...(grant.recovery_public_key && {recovery_public_key: grant.recovery_public_key}),
   };
 }
 
@@ -164,10 +178,39 @@ export function grantDigest(grant) {
 
 function verifiedClaim(file, grantSha, wave) {
   const claim = JSON.parse(readRecordBytes(file));
-  if (claim?.schema_version !== 1 || claim.wave !== wave || claim.grant_sha256 !== grantSha ||
+  if (![1, 2].includes(claim?.schema_version) || claim.wave !== wave || claim.grant_sha256 !== grantSha ||
+      (claim.schema_version === 2 && !wavePublicKey(claim.settlement_public_key)) ||
       typeof claim.claim_id !== "string" || !/^[a-f0-9-]{36}$/.test(claim.claim_id) ||
       !adapters.has(claim.adapter) || !digest.test(claim.handover_sha256 ?? "")) throw new Error("Wave claim binding differs");
   return claim;
+}
+
+function settlementFields(settlement) {
+  const { claim_id, outcome, evidence_sha256, native_session_verified, fresh_session_verified,
+    no_pending_launch_verified, prior_session, successor_session, handover_sha256 } = settlement;
+  return { claim_id, outcome, evidence_sha256, ...(outcome === "launched" ?
+    { native_session_verified, fresh_session_verified, prior_session, successor_session, handover_sha256 } :
+    { no_pending_launch_verified }) };
+}
+
+export function waveSettlementBytes(claim, settlement) {
+  const { schema_version, claim_id, wave, grant_sha256, handover_sha256, adapter, settlement_public_key } = claim;
+  return Buffer.from(JSON.stringify(["wave-settlement-v2",
+    {schema_version, claim_id, wave, grant_sha256, handover_sha256, adapter, settlement_public_key},
+    settlementFields(settlement)]));
+}
+
+function verifiesSignature(key, claim, settlement, signature) {
+  return Boolean(key && typeof signature === "string" && /^[A-Za-z0-9+/]{86}==$/.test(signature) &&
+    verify(null, waveSettlementBytes(claim, settlement), key, Buffer.from(signature, "base64")));
+}
+
+function verifiedRecordedSettlement(record, claim, grant) {
+  if (!verifiedSettlement(record, claim)) return false;
+  if (claim.schema_version === 1 && record.authority === undefined) return true;
+  const key = record.authority === "claimant" ? wavePublicKey(claim.settlement_public_key) :
+    record.authority === "recovery" ? wavePublicKey(grant.recovery_public_key) : null;
+  return verifiesSignature(key, claim, record, record.signature);
 }
 
 function verifiedSettlement(settlement, claim) {
@@ -213,7 +256,7 @@ export function claimWave({ directory, grant, handoverSha256, readLive, clock = 
   for (const [wave, file] of claims) {
     const claim = verifiedClaim(file, grantSha, wave);
     const settlementFile = settlements.get(wave);
-    if (!settlementFile || !verifiedSettlement(JSON.parse(readRecordBytes(settlementFile)), claim)) {
+    if (!settlementFile || !verifiedRecordedSettlement(JSON.parse(readRecordBytes(settlementFile)), claim, verified)) {
       throw new Error("Unresolved wave claim. Reconcile the original dispatch before continuing");
     }
     if (claim.handover_sha256 === handoverSha256) throw new Error("Wave handover already claimed");
@@ -224,8 +267,9 @@ export function claimWave({ directory, grant, handoverSha256, readLive, clock = 
   }
   const wave = claims.size + 1;
   const settlementFile = path.join(directory, `${prefix}${wave}.settled.json`);
-  const claim = { schema_version: 1, claim_id: randomUUID(), wave, grant_sha256: grantSha,
-    handover_sha256: handoverSha256, adapter };
+  const keys = generateKeyPairSync("ed25519");
+  const claim = { schema_version: 2, claim_id: randomUUID(), wave, grant_sha256: grantSha,
+    handover_sha256: handoverSha256, adapter, settlement_public_key: publicKeyBytes(keys.publicKey) };
   if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
   publishOnce(directory, `${prefix}${wave}.claim.json`, claim);
   syncDirectory(directory);
@@ -234,21 +278,25 @@ export function claimWave({ directory, grant, handoverSha256, readLive, clock = 
     throw new Error("Wave-Train adapter changed after claim");
   }
   if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
-  return claim;
+  return Object.defineProperty(claim, "settlementKey", { value: keys.privateKey });
 }
 
-export function settleWave({ directory, grant, wave, settlement }) {
+export function settleWave({ directory, grant, wave, settlement, settlementKey, recoverySignature }) {
   privateDirectory(directory);
   const verified = validatedGrant(grant);
   if (!Number.isSafeInteger(wave) || wave < 1 || wave > verified.max_waves) throw new Error("Invalid wave number");
   const stem = `${verified.grant_id}-wave-${wave}`;
   const claim = verifiedClaim(path.join(directory, `${stem}.claim.json`), grantDigest(verified), wave);
   if (!verifiedSettlement(settlement, claim)) throw new Error("Wave settlement lacks verified launch evidence");
-  const { claim_id, outcome, evidence_sha256, native_session_verified, fresh_session_verified,
-    no_pending_launch_verified, prior_session, successor_session, handover_sha256 } = settlement;
-  const record = { claim_id, outcome, evidence_sha256, ...(outcome === "launched" ?
-    { native_session_verified, fresh_session_verified, prior_session, successor_session, handover_sha256 } :
-    { no_pending_launch_verified }) };
+  if (settlementKey && recoverySignature) throw new Error("Select claimant or operator recovery authority");
+  const authority = recoverySignature ? "recovery" : "claimant";
+  let signature = recoverySignature;
+  if (settlementKey) {
+    try { signature = sign(null, waveSettlementBytes(claim, settlement), settlementKey).toString("base64"); }
+    catch { throw new Error("Wave settlement requires the winning claimant credential"); }
+  }
+  const record = { ...settlementFields(settlement), authority, signature };
+  if (!verifiedRecordedSettlement(record, claim, verified)) throw new Error("Wave settlement requires the winning claimant credential or signed operator recovery");
   const name = `${stem}.settled.json`;
   try {
     publishOnce(directory, name, record);

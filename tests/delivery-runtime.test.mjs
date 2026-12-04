@@ -11,23 +11,61 @@ import { createAttempt, publishResult } from "../skills/autonomous-ai-agents/aut
 import { runtimeIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { buildExclusiveFixture, containedHandover, gateFixture, workerRequest } from "./delivery-runtime-fixtures.mjs";
-import { change, current, currentSpec, fixture, own, twoGroupGuidance } from "./delivery-runtime-setup.mjs";
+import { boundary, change, current, currentSpec, fixture, own, twoGroupGuidance } from "./delivery-runtime-setup.mjs";
 
 const evidence = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs", import.meta.url));
 const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs", import.meta.url));
 
-test("frozen policy retains POSIX planning inventory and exact native task identity", async (t) => {
-  const f = await fixture(t, { lowTouch: true });
-  const freeze = await f.run("policy", f.request);
-  assert.equal(freeze.status, 0, freeze.stdout);
-  const { inputs, modes } = freeze.value.context;
-  assert.ok(Object.hasOwn(inputs, `${own}/proposal.md`));
-  assert.equal(Object.keys(inputs).every((file) => !file.includes("\\")), true);
-  assert.deepEqual(Object.keys(modes), Object.keys(inputs));
-  const proposal = path.join(f.workspace, own, "proposal.md");
-  await writeFile(proposal, (await readFile(proposal, "utf8")) + "\nLocal change after freeze.\n");
-  const changed = await f.run("decision", f.request);
-  assert.equal(changed.value.reason, "WORKSPACE_DIRTY", changed.stdout);
+test("guarded native freeze binds exact task, hashes and modes in the POSIX inventory", async (t) => {
+  const proposalKey = `${own}/proposal.md`;
+  const tasksKey = `${own}/tasks.md`;
+  const f = await fixture(t, { lowTouch: true, proposeToFreeze: true, beforeFreeze: async ({root,repo,workspace,base,run,draft}) => {
+    const verified = {verified:true,reference:"fixture native freeze"};
+    const changeRoot = path.join(workspace,own);
+    const contextFiles = {proposal:[path.join(workspace,proposalKey)],tasks:[path.join(workspace,tasksKey)],
+      specs:[path.join(changeRoot,"specs","widget","spec.md")]};
+    const {inputs,modes} = draft.context;
+    const rawTasks = await readFile(contextFiles.tasks[0]);
+    assert.match(rawTasks.toString("utf8"),/^- \[ \] 1\.1 Pass the widget gate$/m);
+    assert.equal(inputs[tasksKey],sha256(rawTasks));
+    assert.equal(inputs[proposalKey],sha256(await readFile(contextFiles.proposal[0])));
+    assert.ok(Object.keys(inputs).every((file)=>!file.includes("\\")));
+    assert.equal(modes[tasksKey],"100644");
+    const validation = {
+      ...verified,change,policyRevision:base,inputs,modes,nativeReady:true,strictExitCode:0,metadataExitCode:0,
+      issueReference:verified.reference,
+      status:{changeName:change,changeRoot,isPlanningComplete:true,
+        artifacts:Object.keys(contextFiles).map((id)=>({id,status:"done"})),
+        artifactPaths:Object.fromEntries(Object.entries(contextFiles).map(([id,existingOutputPaths])=>[id,{existingOutputPaths}]))},
+      instructions:{changeName:change,changeDir:changeRoot,state:"ready",contextFiles},
+    };
+    const request = {
+      repo,workspace,change,parent:base,target:base,deliveryBoundary:boundary,
+      selection:{revision:base,reference:verified.reference,preExecutionReview:false,continuousGoal:false},
+      proposal:{...verified,kind:"short-proposal",phase:"assess",goal:"Deliver the widget"},
+      baseline:{...verified,head:base,upstreamVerified:true},issue:{...verified,change,bound:true},
+      planningGrant:{...verified,workspace,change,policyRevision:base,commits:true,stopReached:false,
+        write:true,validate:true,minutes:20,minutesUsed:1,corrections:1,stop:"Frozen plan"},
+    };
+    const assess = async (label,evidence) => {
+      const file=path.join(root,`native-validation-${label}.json`);
+      const bytes=JSON.stringify(evidence);
+      await writeFile(file,bytes);
+      return (await run("proposal",{...request,validation:{file,sha256:sha256(bytes)}})).value;
+    };
+    const accepted=await assess("exact",validation);
+    assert.equal(accepted.action,"freeze-ready",JSON.stringify(accepted));
+    assert.equal(accepted.inputs[tasksKey],sha256(rawTasks));
+    assert.equal(accepted.modes[tasksKey],"100644");
+    for (const [label,stale] of [
+      ["digest",{...validation,inputs:{...inputs,[tasksKey]:sha256("stale task")}}],
+      ["mode",{...validation,modes:{...modes,[proposalKey]:"100755"}}],
+    ]) assert.equal((await assess(label,stale)).reason,"NATIVE_VALIDATION_PENDING");
+    assert.deepEqual(await readFile(contextFiles.tasks[0]),rawTasks);
+  }});
+  assert.equal(f.git(f.workspace,"status","--porcelain"),"");
+  assert.equal(f.git(f.workspace,"rev-parse","HEAD^"),f.base);
+  assert.match(f.git(f.workspace,"show",`HEAD:${tasksKey}`),/^- \[ \] 1\.1 Pass the widget gate$/m);
 });
 
 async function createHandover(f, head, gateReference, attempt, role = "reviewer", active = false, identity = {}) {

@@ -13,6 +13,7 @@ Verify skill packages and publish the tested static distribution site to GitHub 
 ## Local Contracts
 
 - CI runs `npm ci`, `npm test`, and `npm run build` on Node 22 across Linux, macOS and Windows. Each runner configures Git for LF checkouts and long paths before checkout.
+- The aggregate `verify` check reports success only after every native verification job passes.
 - `npm test` retains every test file with private home and temporary paths and neutral Git configuration. Linux uses weighted fixture shards. macOS, Windows and `npm test -- --serial` use the full serial inventory. Direct `node --test` invocations can run individual suites.
 - The approximately 8–12 second target is unproved on the Item 5.5 worker host. A sharded run reported 560 individual native cases in 38.0 seconds with one compactness failure, subsequently addressed in the skill. Under comparable load one full-coverage fixture alone took 25.78 seconds. Keep the full assertion inventory and the serial path. Compare exact baseline and candidate timings on the same runner before crediting the target.
 - Pin each third-party action to a verified full 40-character lowercase hexadecimal commit SHA. Keep its corresponding major-version comment on the `uses` field and verify each new SHA against the upstream action before updating it.

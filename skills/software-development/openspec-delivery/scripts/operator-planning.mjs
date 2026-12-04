@@ -103,14 +103,12 @@ export function nativeClosure(validation, context, workspace, paths = path) {
   const root = paths.join(workspace, planningLayout(context.change).directory);
   const nativePath = (absolute) => {
     if (typeof absolute !== "string" || !paths.isAbsolute(absolute)) return null;
-    const spelling = paths === path.win32 ? absolute.replaceAll("/", "\\") : absolute;
+    const spelling = paths === path.win32 ? absolute.replaceAll("/", "\\").replace(/^[a-z](?=:)/, (drive) => drive.toUpperCase()) : absolute;
     if (paths === path.win32 && !/^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+\\)/.test(spelling)) return null;
     return !spelling.endsWith(paths.sep) && paths.normalize(spelling) === spelling ? spelling : null;
   };
-  const atRoot = (absolute) => {
-    const normalized = nativePath(absolute);
-    return normalized !== null && paths.relative(root, normalized) === "";
-  };
+  const exactRoot = nativePath(root);
+  const atRoot = (absolute) => exactRoot !== null && nativePath(absolute) === exactRoot;
   if (status?.changeName !== context.change || !atRoot(status.changeRoot) || status.isPlanningComplete !== true ||
       context.intentAdr && (status.schemaName === "intent-driven") !== Boolean(context.intentDriven) ||
       instructions?.changeName !== context.change || !atRoot(instructions.changeDir) || instructions.state !== "ready" ||
@@ -118,10 +116,8 @@ export function nativeClosure(validation, context, workspace, paths = path) {
       !status.artifactPaths || !instructions.contextFiles || !same(validation.modes, context.modes)) return false;
   const covered = (absolute) => {
     const normalized = nativePath(absolute);
-    if (normalized === null) return null;
-    const within = paths.relative(root, normalized);
-    if (!within || paths.isAbsolute(within) || within.split(paths.sep)[0] === "..") return null;
-    const key = paths.relative(workspace, normalized).split(paths.sep).join("/");
+    if (normalized === null || !normalized.startsWith(exactRoot + paths.sep)) return null;
+    const key = planningLayout(context.change).directory + "/" + normalized.slice(exactRoot.length + 1).split(paths.sep).join("/");
     return Object.hasOwn(context.inputs, key) ? key : null;
   };
   const ids = status.artifacts.map(({ id }) => id);

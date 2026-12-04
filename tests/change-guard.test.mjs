@@ -28,6 +28,7 @@ test("native Windows planning output maps to the exact POSIX inventory", () => {
   assert.equal(nativeClosure(validation, context, workspace, path.win32), true);
   for (const invalid of [
     file.replace(/^C:/, "D:"), `\\\\server\\share\\${prefix}\\proposal.md`,
+    file.replace("project", "Project"),
     `${root}\\..\\${change}\\proposal.md`, `${root}\\unknown.md`,
     file.replace(/^C:/, ""), `${file}\\`,
   ]) {

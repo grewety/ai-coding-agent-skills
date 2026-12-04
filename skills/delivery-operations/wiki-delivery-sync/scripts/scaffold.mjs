@@ -591,10 +591,9 @@ function runtimeOwnership(root, recorded) {
     return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
   };
   const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimeNames];
-  // A reconciled 1.7.0 vault can retain its verified bootstrap while restoring
+  // A reconciled vault can retain its baseline-verified bootstrap while restoring
   // a pre-wave or pre-recap runtime. Historical manifests never claim it.
-  if (recorded?.skill_version === skillVersion &&
-      recorded.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
+  if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
     inventories.push([...runtimePreWave, bootstrapPath], [...runtimePreRecap, bootstrapPath]);
   }
   if (!inventories.some(owns)) {
