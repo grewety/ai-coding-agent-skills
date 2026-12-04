@@ -8,7 +8,7 @@ change: cross-os-reliability-and-parallel-multi-operator-git-01m8y9jkqq5ex031d0g
 
 ## 1. Local delivery outcome
 
-- [ ] 1.1 Deliver the cross-OS and parallel-operator behavior in both delta specs, including native Windows OpenSpec plan freeze and its exact-inventory regression fixtures, with Linux/macOS/Windows CI jobs, LF and isolated Git fixtures, native-safe custody and installer behavior, offline and scoped online verification, synchronized operator and installation documentation, and matching marketplace, wiki CLI and package inventories, with the OpenSpec delivery mechanical companions synchronized. Verify the local result with the Goal Contract gates and regression fixtures.
+- [x] 1.1 Deliver the cross-OS and parallel-operator behavior in both delta specs, including native Windows OpenSpec plan freeze and its exact-inventory regression fixtures, with Linux/macOS/Windows CI jobs, LF and isolated Git fixtures, native-safe custody and installer behavior, offline and scoped online verification, synchronized operator and installation documentation, and matching marketplace, wiki CLI and package inventories, with the OpenSpec delivery mechanical companions synchronized. Verify the local result with the Goal Contract gates and regression fixtures.
 
 ## Workflow follow-up
 
