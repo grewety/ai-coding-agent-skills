@@ -952,12 +952,12 @@ export function doctor(root, options = {}) {
 }
 
 function addGitIdentityChecks(root, label, checks) {
-  for (const [field, variable] of [["name", "GIT_AUTHOR_NAME"], ["email", "GIT_AUTHOR_EMAIL"]]) {
+  for (const [field, author] of [["name", process.env.GIT_AUTHOR_NAME], ["email", process.env.GIT_AUTHOR_EMAIL]]) {
     const config = (key) => {
       const result = git(root, ["config", "--get", key], { allowFailure: true });
       return result.status === 0 ? result.stdout : undefined;
     };
-    const value = process.env[variable] ?? config(`author.${field}`) ?? config(`user.${field}`) ??
+    const value = author ?? config(`author.${field}`) ?? config(`user.${field}`) ??
       (field === "email" ? process.env.EMAIL : undefined) ?? "";
     if (!value.trim()) checks.push({ name: `git-identity:${label}:${field}`, status: "warn", message: `Git author ${field} is unset` });
   }
