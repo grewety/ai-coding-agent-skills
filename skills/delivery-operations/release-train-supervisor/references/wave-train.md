@@ -87,8 +87,14 @@ safety checks still need their own evidence.
 2. Obtain an exclusive, durable claim for the next wave before any dispatch.
    All contenders for the same grant use the same private directory, including
    across Supervisor rotation. The packaged `scripts/wave-train.mjs` exposes
-   `claimWave({ directory, grant, handoverSha256, readLive })`. Use a filesystem
-   with atomic same-directory hard links and durable file and directory sync.
+   `claimWave({ directory, grant, handoverSha256, readLive, settlementKey })`.
+   Generate and retain a distinct Ed25519 private KeyObject before calling
+   so an interrupted publication can be reconciled using the original key.
+   The helper can generate a key when the grant already pins operator recovery.
+   Use a filesystem
+   with atomic same-directory hard links and durable file sync. Linux and
+   macOS also require directory fsync. Windows skips POSIX directory fsync,
+   so atomic file publication carries no additional directory durability proof.
    A competing claim, uncertain write, corrupt inventory or unresolved claim
    stops the caller. Keep the claim ID as the adapter operation's correlation
    identity. Only the caller that returned successfully from the new claim may

@@ -188,6 +188,7 @@ export function projectRepository(data, project) {
 
 export function safeVaultPath(root, relative) {
   const canonicalRoot = path.resolve(root);
+  assertUnlinkedPath(root);
   if (!sameNativePath(realpathSync(canonicalRoot), canonicalRoot) || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");
   let current = canonicalRoot;
   for (const part of relative.split(/[\\/]/)) {
@@ -200,7 +201,21 @@ export function safeVaultPath(root, relative) {
 
 export function nativePathKey(value, paths = path) {
   const canonical = paths.resolve(value);
-  return paths === path.win32 ? canonical.toLowerCase() : canonical;
+  return paths === path.win32 ? canonical.replace(/^[a-z](?=:)/,(drive)=>drive.toUpperCase()) : canonical;
+}
+
+export function assertUnlinkedPath(absolute, paths = path, lstat = lstatSync) {
+  if (!paths.isAbsolute(absolute) || absolute.split(paths === path.win32 ? /[/\\]/ : "/")
+    .some((part)=>part==="."||part==="..")) throw new Error("Expected an absolute path without traversal");
+  const resolved=paths.resolve(absolute);
+  const root=paths.parse(resolved).root;
+  let current=root;
+  for (const component of ["",...resolved.slice(root.length).split(paths.sep).filter(Boolean)]) {
+    current=paths.join(current,component);
+    if (lstat(current).isSymbolicLink()) {
+      throw Object.assign(new Error("Symbolic link or junction in checkout path"),{code:"WIKI_SYMLINK"});
+    }
+  }
 }
 
 export function sameNativePath(left, right, paths = path) {

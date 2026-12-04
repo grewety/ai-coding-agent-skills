@@ -117,7 +117,7 @@ export function createOverlapCheck(root, project, { wave = false, online = false
     if (!online) return result;
     try {
       const { repository, host } = repoContext;
-      const active = readLaneBriefs(root, project, "now").map((item) => {
+      const active = readLaneBriefs(root, project, "now", {includeInvalid:true}).map((item) => {
         const candidate = candidateNotes.get(item.data.change_id);
         if (candidate && (candidate.file !== item.file || candidate.digest !== fileSnapshot(item.file).digest)) {
           throw new Error("Active candidate changed during remote observation");
@@ -125,16 +125,12 @@ export function createOverlapCheck(root, project, { wave = false, online = false
         if (!matchesBriefIdentity(item,project,"now")) throw new Error("Invalid active brief identity for remote observation");
         return candidate ? { file: candidate.file, data: candidate.data } : item;
       });
-      const github = verifyRemoteClaims(host, repository, active, githubApi);
+      const activeIds = new Set(active.map(({data})=>data.change_id));
+      const candidates = [...candidateNotes].filter(([id])=>!activeIds.has(id)).map(([,item])=>item);
+      const github = verifyRemoteClaims(host, repository, [...active,...candidates], githubApi);
       const remoteConflicts = github.findings.map((detail) => ({ type: "remote_claim", detail }));
       for (const brief of result.briefs) {
-        const { data } = candidateNotes.get(brief.changeId);
-        const claim = readClaim(data, github.identity);
-        for (const [otherId, other] of github.claims) {
-          if (otherId !== brief.changeId && (sameBranchClaim(claim, other) || claim.pulls.some((number) => other.pulls.includes(number)))) {
-            throw new Error("Candidate PR or head branch is claimed by another brief");
-          }
-        }
+        const claim = github.claims.get(brief.changeId);
         for (const pull of github.pulls) {
           if (claim.pulls.includes(pull.number) && matchesHead(pull, claim)) continue;
           const files = github.changedPaths(pull);
@@ -240,9 +236,7 @@ export function verifyRemoteClaims(host, repository, active, api = requestGitHub
     }
     return pulls;
   };
-  const pulls = listPulls();
   const claims = new Map();
-  const findings = [];
   for (const { data } of active) {
     if (claims.has(data.change_id)) throw new Error("Duplicate active change identity");
     const claim = readClaim(data, identity);
@@ -252,24 +246,28 @@ export function verifyRemoteClaims(host, repository, active, api = requestGitHub
       }
     }
     claims.set(data.change_id, claim);
+  }
+  const pulls = listPulls();
+  const findings = [];
+  for (const [id,claim] of claims) {
     for (const number of claim.issues) {
       const issue = get(`issues/${number}`);
       if (issue?.number !== number || issue.pull_request ||
           !sameRemote(issue.html_url, `https://${host}/${repository}/issues/${number}`) ||
           !["open", "closed"].includes(issue.state)) throw new Error("Issue identity unavailable");
-      if (issue.state !== "open") findings.push(`${data.change_id} declares closed issue #${number}`);
+      if (issue.state !== "open") findings.push(`${id} declares closed issue #${number}`);
     }
     for (const number of claim.pulls) {
       const pull = readPull(number);
       if (pull.state !== "open" || !matchesHead(pull, claim)) {
-        findings.push(`${data.change_id} declares PR #${number} with inactive state or different head`);
+        findings.push(`${id} declares PR #${number} with inactive state or different head`);
       } else if (!pulls.some((listed) => JSON.stringify(listed) === JSON.stringify(pull))) {
         throw new Error("Declared pull request changed during inventory");
       }
     }
     for (const pull of pulls) {
       if (sameRemote(pull.headRepo, claim.headRepo) && pull.headRef === claim.branch && !claim.pulls.includes(pull.number)) {
-        findings.push(`Unlinked open PR #${pull.number} on claimed branch ${claim.branch} (${data.change_id})`);
+        findings.push(`Unlinked open PR #${pull.number} on claimed branch ${claim.branch} (${id})`);
       }
     }
   }
@@ -344,7 +342,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
         throw new Error("Invalid scope_specs. Use comma-separated capability keys.");
       }
     }
-    const extracted = extractBriefScope(changeId, data, body, repoContext, wave);
+    const extracted = extractBriefScope(changeId, data, body, repoContext, wave, Boolean(candidateNotes));
     summaries.push({
       changeId,
       lane: data.lane ?? path.basename(path.dirname(file)),
@@ -579,31 +577,43 @@ export function lintNextBriefs(root, project) {
       continue;
     }
     for (const token of scope.unresolvedScope) findings.push(`${data.change_id} has unusable scope ${token}`);
-    for (const name of scope.paths) {
+    const observedDirectories = new Set();
+    for (const name of new Set([...scope.paths,...scope.declaredPaths.keys()])) {
       if (name === ".") continue;
       try {
         const absolute = safeVaultPath(repo.repoRoot, name);
-        if (existsSync(absolute)) continue;
+        const existing=lstatSync(absolute,{throwIfNoEntry:false});
+        if (existing) {
+          if (existing.isDirectory()) observedDirectories.add(name);
+          if (scope.declaredPaths.get(name)==="directory"&&!existing.isDirectory()) {
+            findings.push(`${data.change_id} declares directory scope ${name} but the path is not a directory`);
+          }
+          continue;
+        }
         const parent = path.posix.dirname(name);
-        const declaredFile = data.scope_paths?.split(",").some((token) =>
-          normalizeScopePath(token) === name && !/[/\\]$/.test(token.trim()));
-        if (declaredFile && lstatSync(parent === "." ? repo.repoRoot : safeVaultPath(repo.repoRoot, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
+        if (scope.declaredPaths.get(name)==="file" &&
+            lstatSync(parent === "." ? repo.repoRoot : safeVaultPath(repo.repoRoot, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
       } catch (error) {
         findings.push(`${data.change_id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
         continue;
       }
       findings.push(`${data.change_id} has missing scope ${name}`);
     }
-    scopes.push({ id: data.change_id, ...scope });
+    scopes.push({ id: data.change_id, ...scope, observedDirectories });
   }
   for (const [index, left] of scopes.entries()) {
     for (const right of scopes.slice(index + 1)) {
       if (left.dependencies.some(({ target }) => target === right.id) || right.dependencies.some(({ target }) => target === left.id)) continue;
       const skills = new Set(left.paths.map(extractSkillPackage).filter(Boolean));
       const common = [...new Set(right.paths.map(extractSkillPackage).filter((skill) => skills.has(skill)))];
-      const capabilityPaths = new Set([left,right].flatMap(({paths,specs}) => [
+      const capabilityPaths = new Set([left,right].flatMap(({paths,specs,declaredPaths,observedDirectories}) => [
         ...specs.map((spec) => `openspec/specs/${spec}`),
         ...paths.map((name) => /^(openspec\/specs\/.+?)\/spec\.md$/.exec(name)?.[1]).filter(Boolean),
+        ...[...declaredPaths.keys()].filter((name) => {
+          const prefix="openspec/specs/";
+          return name.startsWith(prefix)&&validSpecKey(name.slice(prefix.length))&&
+            (declaredPaths.get(name)==="directory"||observedDirectories.has(name)||repo.directories.has(name));
+        }),
       ]));
       for (const capability of capabilityPaths) {
         if ([left,right].every(({paths}) => paths.some((name) => pathsOverlap(name, capability)))) common.push(capability);
@@ -614,10 +624,11 @@ export function lintNextBriefs(root, project) {
   return findings;
 }
 
-function extractBriefScope(changeId, data, body, repoContext, wave) {
+function extractBriefScope(changeId, data, body, repoContext, wave, online = false) {
   const pathSet = new Set();
   const specSet = new Set();
   const unresolvedScope = new Set();
+  const declaredPaths = new Map();
   const scopeSection = extractMarkdownSection(body, "Scope");
 
   if (data.scope_specs) {
@@ -639,16 +650,19 @@ function extractBriefScope(changeId, data, body, repoContext, wave) {
       const norm = normalizeScopePath(raw);
       if (!norm || /^none$/i.test(raw.trim())) throw new Error("Invalid explicit brief scope path");
       pathSet.add(norm);
+      if (/[/\\]$/.test(raw.trim())) declaredPaths.set(norm,"directory");
+      else if (!declaredPaths.has(norm)) declaredPaths.set(norm,"file");
     }
   }
-  if (!explicitPaths && (wave || openspec.paths.length === 0)) {
-    const declaredPaths = [...pathSet];
+  if (!explicitPaths && (wave || online || openspec.paths.length === 0)) {
+    const plannedPaths = [...pathSet];
     for (const span of extractBacktickSpans(scopeSection)) {
-      const resolved = resolveScopeToken(span, repoContext);
+      const resolved = resolveScopeToken(span, repoContext).filter((file) => !online ||
+        repoContext.repoFiles?.has(file) || repoContext.directories?.has(file));
       const capabilities = extractSpecNamesFromText(span);
-      if (wave && !resolved.length && /[/\\*?\[\]{}]|(?:^|\s)[\w.-]+\.[a-z0-9]+(?:$|\s)/i.test(span)) {
+      if ((wave || online) && !resolved.length && /[/\\*?\[\]{}]|(?:^|\s)[\w.-]+\.[a-z0-9]+(?:$|\s)/i.test(span)) {
         const normalized = normalizeScopePath(span);
-        const coveredPath = normalized && declaredPaths.some((file) => file === normalized || file === "." || normalized.startsWith(file + "/"));
+        const coveredPath = normalized && plannedPaths.some((file) => file === normalized || file === "." || normalized.startsWith(file + "/"));
         const reference = normalizeScopePath(span.split("#", 1)[0]);
         const coveredSpec = [...capabilities].some((capability) => {
           const specPath = `openspec/specs/${capability}`;
@@ -676,6 +690,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave) {
     paths: collapseRedundantPaths([...pathSet]),
     specs: [...specSet].sort(),
     dependencies,
+    declaredPaths,
     unresolvedScope,
     readonlyScope: readonlyScope && pathSet.size === 0 && specSet.size === 0,
   };

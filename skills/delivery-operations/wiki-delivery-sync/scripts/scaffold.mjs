@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseFrontmatter, projectRepository, resumeLine, sameNativePath, slugPattern } from "./lib.mjs";
+import { assertUnlinkedPath, parseFrontmatter, projectRepository, resumeLine, sameNativePath, slugPattern } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -64,6 +64,7 @@ function git(root, args, encoding = "utf8") {
 }
 
 function verifyRoot(root) {
+  assertUnlinkedPath(root);
   if (!path.isAbsolute(root) || !nodeInfo(root)?.isDirectory() || !sameNativePath(realpathSync(root), root)) throw new Error("Select a canonical vault directory");
   const result = git(root, ["rev-parse", "--show-toplevel"]);
   if (result.status !== 0 || !sameNativePath(result.stdout.trim(), root)) throw new Error("Vault must be a Git root");
@@ -755,12 +756,14 @@ export function boundRepositoryState(root, repository, host = "github.com") {
   } catch (error) {
     if (["EACCES", "EPERM"].includes(error.code)) return "access denied";
     if (["ENOENT", "ENOTDIR"].includes(error.code)) return "missing path";
+    if (error.code === "WIKI_SYMLINK") return "unsafe checkout path";
     throw error;
   }
 }
 
 function inspectBoundRepository(root, repository, host) {
   if (!validHost(host) || !root || !path.isAbsolute(root)) return "invalid binding";
+  assertUnlinkedPath(root);
   if (!nodeInfo(root)?.isDirectory()) return "missing or unsafe path";
   if (!sameNativePath(realpathSync(root), root)) return "unsafe checkout path";
   const top = git(root, ["rev-parse", "--show-toplevel"]);
@@ -770,7 +773,10 @@ function inspectBoundRepository(root, repository, host) {
   }
   if (top.status !== 0 || !sameNativePath(top.stdout.trim(), root)) return "checkout identity unavailable";
   if (remote.status !== 0) return "remote identity unavailable";
-  return remoteIdentity(remote.stdout, host)?.toLowerCase() === repository.toLowerCase() ? "verified" : "repository identity mismatch";
+  const observed=remoteIdentity(remote.stdout,host);
+  const caseInsensitive=host==="github.com"||host.endsWith(".ghe.com");
+  const matches=caseInsensitive ? observed?.toLowerCase()===repository.toLowerCase() : observed===repository;
+  return matches ? "verified" : "repository identity mismatch";
 }
 
 export function verifyBoundRepository(root, repository, host = "github.com") {

@@ -245,7 +245,7 @@ function waveInventory(directory, grant) {
   return { claims, settlements };
 }
 
-export function claimWave({ directory, grant, handoverSha256, readLive, clock = Date.now }) {
+export function claimWave({ directory, grant, handoverSha256, readLive, settlementKey, clock = Date.now }) {
   privateDirectory(directory);
   const verified = validatedGrant(grant);
   const grantSha = grantDigest(verified);
@@ -267,9 +267,13 @@ export function claimWave({ directory, grant, handoverSha256, readLive, clock = 
   }
   const wave = claims.size + 1;
   const settlementFile = path.join(directory, `${prefix}${wave}.settled.json`);
-  const keys = generateKeyPairSync("ed25519");
+  if (!settlementKey && !verified.recovery_public_key) {
+    throw new Error("Wave claim requires a retained claimant key or a prebound operator recovery key");
+  }
+  const claimant = settlementKey ?? generateKeyPairSync("ed25519").privateKey;
+  if (claimant.type !== "private" || claimant.asymmetricKeyType !== "ed25519") throw new Error("Expected an Ed25519 claimant private key");
   const claim = { schema_version: 2, claim_id: randomUUID(), wave, grant_sha256: grantSha,
-    handover_sha256: handoverSha256, adapter, settlement_public_key: publicKeyBytes(keys.publicKey) };
+    handover_sha256: handoverSha256, adapter, settlement_public_key: publicKeyBytes(createPublicKey(claimant)) };
   if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
   publishOnce(directory, `${prefix}${wave}.claim.json`, claim);
   syncDirectory(directory);
@@ -278,7 +282,7 @@ export function claimWave({ directory, grant, handoverSha256, readLive, clock = 
     throw new Error("Wave-Train adapter changed after claim");
   }
   if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
-  return Object.defineProperty(claim, "settlementKey", { value: keys.privateKey });
+  return Object.defineProperty(claim, "settlementKey", { value: claimant });
 }
 
 export function settleWave({ directory, grant, wave, settlement, settlementKey, recoverySignature }) {

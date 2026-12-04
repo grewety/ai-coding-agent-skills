@@ -324,7 +324,8 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
       const live = { grant_sha256: train.grantDigest(grant), revoked: false, phase_authority: true,
         live_scope_verified: true, handover_sha256: handoverSha256, adapter, adapter_qualified: true,
         goal_drift: false, scope_drift: false, invariant_drift: false, ci_failure: false, security_finding: false };
-      return { live, input: { directory, grant, handoverSha256, readLive: () => live, clock: () => 2000 } };
+      return { live, input: { directory, grant, handoverSha256, readLive: () => live, clock: () => 2000,
+        settlementKey:generateKeyPairSync("ed25519").privateKey } };
     };
     return { ...train, directory, grant, proposal };
   }
@@ -419,6 +420,10 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const settlement = { claim_id: winner.claim_id, outcome: "launched", evidence_sha256: digest("native readback"),
       native_session_verified: true, fresh_session_verified: true, prior_session: "prior",
       successor_session: "fresh", handover_sha256: winner.handover_sha256 };
+    const publicClaim=JSON.parse(await read(directory,"train-one-wave-1.claim.json"));
+    const keyless={...settlement,claim_id:publicClaim.claim_id,handover_sha256:publicClaim.handover_sha256};
+    assert.throws(() => settleWave({directory,grant,wave:1,settlement:keyless}),/winning claimant credential/);
+    assert.equal(await exists(path.join(directory,"train-one-wave-1.settled.json")),false);
     assert.throws(() => settleWave({ directory, grant, wave: 1, settlement, settlementKey:generateKeyPairSync("ed25519").privateKey }),
       /winning claimant credential/);
     assert.equal(JSON.parse(await read(directory,"train-one-wave-1.claim.json")).settlementKey,undefined);
@@ -436,7 +441,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
       recovery_public_key:operator.publicKey.export({type:"spki",format:"der"}).toString("base64"),
     });
     const { waveSettlementBytes } = await import(new URL("release-train-supervisor/scripts/wave-train.mjs",skills));
-    claimWave(proposal(1).input);
+    claimWave({...proposal(1).input,settlementKey:undefined});
     const claim=JSON.parse(await read(directory,"train-one-wave-1.claim.json"));
     const settlement={claim_id:claim.claim_id,outcome:"never_launched",evidence_sha256:digest("recovered"),no_pending_launch_verified:true};
     const recoverySignature=sign(null,waveSettlementBytes(claim,settlement),operator.privateKey).toString("base64");
@@ -446,7 +451,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
   });
 
   test("wave claim preserves its published identity across a POSIX directory sync failure", { skip: process.platform === "win32" }, async (t) => {
-    const { claimWave, directory, proposal } = await trainFixture(t);
+    const { claimWave, settleWave, directory, grant, proposal } = await trainFixture(t);
     const { fsyncSync } = fs;
     const sync = t.mock.method(fs, "fsyncSync", (fd) => {
       if (fstatSync(fd).isDirectory()) throw Object.assign(new Error("Fixture directory sync failed"), { code: "EIO" });
@@ -464,6 +469,9 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     assert.match(record.claim_id, /^[0-9a-f-]{36}$/);
     assert.throws(() => claimWave(input), /Unresolved wave claim/);
     assert.deepEqual(JSON.parse(await read(directory, "train-one-wave-1.claim.json")), record);
+    settleWave({directory,grant,wave:1,settlementKey:input.settlementKey,
+      settlement:{claim_id:record.claim_id,outcome:"never_launched",evidence_sha256:digest("no native launch"),no_pending_launch_verified:true}});
+    assert.equal(claimWave(proposal(2).input).wave,2);
   });
 
   test("wave claim rejects orphaned settlements, gaps and a newly occupied slot", async (t) => {

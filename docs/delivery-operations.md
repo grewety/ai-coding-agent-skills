@@ -55,14 +55,17 @@ or `node scripts/wiki.mjs wave-plan --readiness-lint` for warnings about next-br
 and unsequenced package or capability collisions. Write an explicit new file path
 without a trailing slash and end a directory scope with `/`.
 
-Before moving or shipping a lane entry, fetch and rebase the local wiki branch
-on its verified shared upstream. Keep the primary wiki checkout clean and use
-a per-change wiki branch if several operators need to edit concurrently.
-After rebasing, record the full values from `git rev-parse HEAD` and
-`git rev-parse refs/remotes/origin/main`, substituting the verified shared
-tracking ref as needed. Fetch again just before mutation to refresh that ref.
-Pass the recorded local commit with `--expected-head`, and the recorded shared
-commit with `--upstream-ref refs/remotes/origin/main --expected-upstream <oid>`.
+Before moving or shipping a lane entry, fetch the verified shared upstream.
+Immediately record the full commit from its tracking ref, for example
+`git rev-parse refs/remotes/origin/main`. Rebase onto that exact commit with
+`git rebase <recorded-upstream-oid>` and evaluate the lane decision on the
+resulting `git rev-parse HEAD`. Keep the primary wiki checkout clean and use
+a per-change wiki branch for concurrent edits.
+Fetch again just before mutation to refresh the tracking ref. Pass the
+evaluated local commit with `--expected-head` and the **original rebase input**
+with `--upstream-ref refs/remotes/origin/main --expected-upstream <oid>`.
+If the ref advanced, restart from a newly captured upstream commit and
+revalidate the lane decision.
 The helper checks the local checkout and refreshed tracking ref before writing.
 Pass the brief's current file hash separately with `--expected-sha`.
 Commit the authorized lane mutation on that branch and publish only with the

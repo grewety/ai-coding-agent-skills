@@ -167,7 +167,7 @@ function runTests(args, options = {}) {
 
 function isolatedRunnerEnvironment() {
   return Object.fromEntries(Object.entries(process.env)
-    .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$)/i.test(name)));
+    .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$)/i.test(name)));
 }
 
 async function runNativeFixtures(filenames, args) {

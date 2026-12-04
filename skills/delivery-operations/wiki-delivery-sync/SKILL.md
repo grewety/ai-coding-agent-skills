@@ -18,10 +18,12 @@ to check local custody. Use explicit `--online` for declared GitHub issue
 and PR verification or a commit-pinned remote `overlap-check`. Readiness lint
 is opt-in through `doctor --readiness-lint` and `wave-plan --readiness-lint`.
 
-Before an authorized lane move or shipment, fetch and rebase on the verified
-shared wiki branch. Record the full local `git rev-parse HEAD` and the shared
-commit from its tracking ref, for example `refs/remotes/origin/main`. Fetch again
-before mutation. Pass those pins to `brief-move` or `brief-ship` via
+Before an authorized lane move or shipment, fetch the verified shared wiki
+branch and immediately record its full tracking-ref commit, for example
+`refs/remotes/origin/main`. Rebase onto that exact commit and evaluate the
+lane decision on the resulting `git rev-parse HEAD`. Fetch again before
+mutation. Pass the evaluated HEAD and the original rebase input to
+`brief-move` or `brief-ship` via
 `--expected-head`, `--upstream-ref`, and `--expected-upstream`. Pass the current
 brief hash separately via `--expected-sha`. On non-fast-forward publication,
 fetch, rebase and revalidate the lane decision. Use per-change wiki branches

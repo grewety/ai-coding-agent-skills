@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import {
   atomicWrite,
   assertFileSnapshot,
+  assertUnlinkedPath,
   fileSnapshot,
   generateChangeId,
   git,
@@ -732,10 +733,11 @@ export function readLaneBriefs(root, project, lane, { includeInvalid = false } =
   const dir = safeVaultPath(root, `projects/${project}/briefs/${lane}`);
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => (entry.isFile() || (includeInvalid && entry.isSymbolicLink())) && entry.name.endsWith(".md"))
+    .filter((entry) => (entry.isFile() || includeInvalid) && entry.name.endsWith(".md"))
     .map((entry) => {
       const file = path.join(dir, entry.name);
       try {
+        if (!entry.isFile()) throw new Error("Non-regular brief entry");
         if (path.sep === "/" && entry.name.includes("\\")) throw new Error("Unsupported filename in brief lane");
         safeVaultPath(root, path.relative(root, file));
         return { file, data: parseFrontmatter(readText(file)).data };
@@ -972,7 +974,6 @@ export function reconcile(root, options = {}) {
   const scoped = changeId !== undefined || owner !== undefined;
   const localFile = safeVaultPath(root, "_meta/local.md");
   const hasLocal = existsSync(localFile);
-  if (!hasLocal && !scoped && !options.online) return { drift: false, messages: ["reconcile skipped: no _meta/local.md"] };
   if (hasLocal) privateSafe(root);
   const local = hasLocal ? readText(localFile) : "";
   const bindings = hasLocal ? readBindings(local) : [];
@@ -983,14 +984,25 @@ export function reconcile(root, options = {}) {
     if (binding && repository !== binding.repository) throw new Error(`${name} PROJECT.md disagrees with private binding`);
     return repository;
   });
-  const inventory = new Map(projects.map((project) => [project, readLaneBriefs(root, project, "now")]));
-  const matchedCount = [...inventory.values()].flat().filter(selected).length;
   const messages = [];
+  const inventory = new Map(projects.map((project)=>{
+    const shared=readLaneBriefs(root,project,"now",{includeInvalid:true});
+    for (const item of shared) {
+      if (item.invalid) messages.push(`${project} invalid or unsafe Now brief: ${path.basename(item.file)}`);
+    }
+    return [project,shared.filter((item)=>!item.invalid)];
+  }));
+  const publicNow=[...inventory.values()].flat();
+  const unsafeNow=messages.length>0;
+  if (!hasLocal && !scoped && !options.online && !publicNow.length && !unsafeNow) {
+    return {drift:false,messages:["reconcile skipped: no _meta/local.md"]};
+  }
+  const matchedCount = publicNow.filter(selected).length;
   const unresolvedSelection = changeId !== undefined && matchedCount !== 1;
   if (unresolvedSelection) messages.push(`Expected one active brief for ${changeId}; matched ${matchedCount}`);
   if (owner !== undefined) messages.push(`Operator ${owner} matched ${matchedCount} active brief(s)${matchedCount === 0 ? " (no matches)" : ""}`);
   if (!projects.length) messages.push("reconcile skipped: no project with repo frontmatter");
-  let drift = unresolvedSelection;
+  let drift = unresolvedSelection || unsafeNow;
   let pending = unresolvedSelection;
   let online = options.online && projects.length ? "verified" : "incomplete";
 
@@ -1078,9 +1090,13 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     const binding = explicitByPath.get(resolved);
     if (wt.isPrimary && !binding) continue;
     explicitByPath.delete(resolved);
-    const identified = { ...wt, explicitChangeId: binding?.changeId };
-    const claimedByAnother = [...otherIds].some((id) => worktreeMatchesBrief(identified, id));
-    if (scoped && claimedByAnother && !active.some(({ data }) => worktreeMatchesBrief(identified, data.change_id))) continue;
+    const changeIds=worktreeChangeIds(wt,binding?.changeId);
+    if (changeIds.length>1) {
+      drift=true;
+      messages.push(`${project} worktree unavailable (conflicting change identity)`);
+      continue;
+    }
+    if (scoped && otherIds.has(changeIds[0])) continue;
     let observation;
     try {
       observation = common && observeRegisteredWorktree(wt, common);
@@ -1099,7 +1115,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     pool.set(resolved, {
       ...observation, path: wt.path, resolvedPath: resolved, branch: wt.branch,
       explicit: Boolean(binding), linked: !wt.isPrimary,
-      explicitChangeId: binding?.changeId ?? extractChangeIdToken(wt.branch || path.basename(wt.path)),
+      changeIds,
     });
   }
   if ([...explicitByPath.values()].some((binding) => !otherIds.has(binding.changeId))) {
@@ -1125,7 +1141,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     }
 
     const unmatchedBriefs = active.filter((item) => (briefMatches.get(item.data.change_id)?.length ?? 0) === 0);
-    const unmatchedExplicit = candidates.filter((wt) => wt.explicit && !matchedPaths.has(wt.resolvedPath));
+    const unmatchedExplicit = candidates.filter((wt) => wt.explicit && !wt.changeIds.length && !matchedPaths.has(wt.resolvedPath));
     if (!scoped && unmatchedBriefs.length === 1 && unmatchedExplicit.length === 1) {
       const onlyBrief = unmatchedBriefs[0];
       const onlyWt = unmatchedExplicit[0];
@@ -1169,12 +1185,16 @@ const gitPathTerminator = process.platform === "win32" ? /\r?\n$/ : /\n$/;
 
 export function gitAbsolutePath(root, option) {
   const result = git(root, ["rev-parse", "--path-format=absolute", option], { allowFailure: true });
-  return result.status === 0 ? realpathSync(result.stdout.replace(gitPathTerminator, "")) : null;
+  if (result.status !== 0) return null;
+  const observed=result.stdout.replace(gitPathTerminator,"");
+  assertUnlinkedPath(observed);
+  return realpathSync(observed);
 }
 
 export function verifyRegisteredWorktree(wt, common) {
   if (wt.prunable) return null;
   try {
+    assertUnlinkedPath(wt.path);
     const root = path.resolve(wt.path);
     if (!sameNativePath(realpathSync(root), root) || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root) ||
         !sameNativePath(gitAbsolutePath(root, "--git-common-dir"), common)) return null;
@@ -1240,12 +1260,12 @@ export function discoverWorktrees(repoRoot) {
 }
 
 export function worktreeMatchesBrief(wt, changeId) {
-  if (!changeId) return false;
-  if (wt.explicitChangeId === changeId) return true;
-  if (wt.branch === `change/${changeId}` || wt.branch === `closure/${changeId}` || wt.branch === changeId) return true;
-  if (wt.branch && wt.branch.endsWith(`/${changeId}`)) return true;
-  const base = path.basename(wt.path);
-  return base === changeId || base.endsWith(`--${changeId}`);
+  const identities=wt.changeIds??worktreeChangeIds(wt);
+  return identities.length===1&&identities[0]===changeId;
+}
+
+function worktreeChangeIds(wt,bindingId) {
+  return [...new Set([bindingId,...changeIdTokens(wt.branch),...changeIdTokens(path.basename(wt.path))].filter(Boolean))];
 }
 
 function selectWorktreeForBrief(data, matches) {
@@ -1262,12 +1282,12 @@ function selectWorktreeForBrief(data, matches) {
 }
 
 export function extractChangeIdToken(text) {
-  if (!text) return null;
-  const matches = [...String(text).matchAll(/\b([a-z][a-z0-9]*(?:-[a-z0-9]+)*-([0-9a-hjkmnp-tv-z]{26}))\b/g)];
-  for (const m of matches) {
-    if (ulidPattern.test(m[2])) return m[1];
-  }
-  return null;
+  return changeIdTokens(text)[0]??null;
+}
+
+function changeIdTokens(text) {
+  return [...String(text??"").matchAll(/\b([a-z][a-z0-9]*(?:-[a-z0-9]+)*-([0-9a-hjkmnp-tv-z]{26}))\b/g)]
+    .filter((match)=>ulidPattern.test(match[2])).map((match)=>match[1]);
 }
 
 function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRepoProjects = []) {

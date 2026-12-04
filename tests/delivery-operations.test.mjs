@@ -260,6 +260,10 @@ test("provider hosts and unborn checkouts are handled through project-add", asyn
   assert.ok(result.messages.includes("alpha github verification pending (unsupported remote provider)"));
   gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/alpha.git");
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), false);
+  assert.equal(verifyBoundRepository(repo,"Team/Alpha","github.com"),true);
+  gitIn(repo,"remote","set-url","origin","https://git.example.test/Team/Alpha.git");
+  assert.equal(verifyBoundRepository(repo,"Team/Alpha","git.example.test"),true);
+  assert.equal(verifyBoundRepository(repo,"team/alpha","git.example.test"),false);
 });
 
 test("spec-only brief scopes remain comparable", async (t) => {
@@ -340,11 +344,39 @@ test("operator scoping preserves safety and compares same-ref fork PRs at pinned
   }
   const binding=await read(vault,privateNote);
   await rm(path.join(vault,privateNote));
+  const offlineFresh = reconcile(vault);
+  assert.equal(offlineFresh.drift,true);
+  assert.ok(offlineFresh.messages.some((line)=>line.includes("checkout unavailable")&&line.includes("unconfigured")));
   const unavailable=reconcile(vault,{changeId:own,online:true,githubApi:noNetwork});
   assert.equal(unavailable.matchedCount,1);
   assert.equal(unavailable.online,"incomplete");
   assert.ok(unavailable.messages.some((line)=>line.includes("checkout unavailable")));
   await write(vault,privateNote,binding);
+  const teammate=path.join(root,"generic-teammate-checkout");
+  gitIn(repo,"worktree","add","-qb",`change/${other}/implementation`,teammate);
+  await t.test("WIKI_OPERATOR scopes the CLI even when a teammate's change is inside a branch path",()=>{
+    const output=run(process.execPath,[wikiCli,"reconcile","--root",vault,"--json"],{env:{...process.env,WIKI_OPERATOR:"alice"}});
+    const result=JSON.parse(output);
+    assert.equal(result.drift,false);
+    assert.equal(result.owner,"alice");
+    assert.equal(result.matchedCount,1);
+    assert.ok(!result.messages.some((line)=>line.includes("orphan_worktree")));
+  });
+  const ownedFile=`projects/alpha/briefs/now/${own}.md`;
+  const unsafeNow=path.join(vault,"projects","alpha","briefs","now","unsafe-01arz3ndektsv4rrffq69g5faw.md");
+  await t.test("owner scope still reports a symlinked Now brief",async(t)=>{
+    try { await symlink(path.join(vault,ownedFile),unsafeNow,"file"); }
+    catch(error) {
+      if(process.platform==="win32"&&error.code==="EPERM") { t.skip("Native file symlinks are unavailable");return; }
+      throw error;
+    }
+    try {
+      const observed=reconcile(vault,{owner:"alice"});
+      assert.equal(observed.drift,true);
+      assert.ok(observed.messages.some((line)=>line.includes("invalid or unsafe Now brief")));
+    } finally { await rm(unsafeNow); }
+  });
+  gitIn(repo,"worktree","remove",teammate);
   const baseSha = "a".repeat(40);
   const forkSha = "c".repeat(40);
   const node = (repoName, ref, sha) => ({ ref, sha, repo: { full_name: repoName, html_url: `https://github.com/${repoName}` } });
@@ -399,6 +431,61 @@ test("operator scoping preserves safety and compares same-ref fork PRs at pinned
   assert.equal(overlapCheck(vault, options).online, "incomplete");
 });
 
+test("online overlap requires resolvable scope and unique claims across all selected briefs",async(t)=>{
+  const {root,vault,repo}=await repoPair(t);
+  await write(repo,"README.md","# Sample\n");
+  gitIn(repo,"add","README.md");
+  commitFixture(repo);
+  const {initVault,addProject}=await loadWiki("scaffold");
+  const {overlapCheck}=await loadWiki("wiki");
+  boot(initVault,vault);
+  await registerProject(root,vault,()=>addProject(vault,{project:"alpha",repository:"team/alpha",repositoryRoot:repo,confirm:true}));
+  const second="other-01arz3ndektsv4rrffq69g5faw";
+  const note=(id,fields,body="# Brief\n")=>write(vault,`projects/alpha/briefs/next/${id}.md`,markdown({
+    data:{type:"brief",project:"alpha",change_id:id,slug:id.slice(0,-27),lane:"next",...fields},body,
+  }));
+  await note(exampleId,{},"# Brief\n\n## Scope\n- `README.md`\n- `new-entry.mjs`\n");
+  const options={project:"alpha",changeIds:[exampleId],online:true,githubApi:()=>[[]]};
+  const incomplete=overlapCheck(vault,options);
+  assert.equal(incomplete.ok,false);
+  assert.ok(incomplete.conflicts.some(({type,detail})=>type==="unresolved_scope"&&detail.includes("new-entry.mjs")));
+  await note(exampleId,{scope_paths:"README.md, new-entry.mjs"});
+  assert.equal(overlapCheck(vault,options).ok,true);
+  for(const [firstClaim,secondClaim] of [
+    [{head_branch:"change/shared",prs:"7"},{head_branch:"change/shared",prs:"7"}],
+    [{head_branch:"change/left",prs:"7"},{head_branch:"change/right",prs:"7"}],
+    [{head_branch:"change/shared",prs:"7"},{head_branch:"change/shared",prs:"8"}],
+  ]) {
+    await note(exampleId,{scope_paths:"README.md",...firstClaim});
+    await note(second,{scope_paths:"new-entry.mjs",...secondClaim});
+    const duplicate=overlapCheck(vault,{...options,changeIds:[exampleId,second],githubApi:()=>assert.fail("queried ambiguous claims")});
+    assert.equal(duplicate.ok,false);
+    assert.equal(duplicate.online,"incomplete");
+    assert.ok(duplicate.conflicts.some(({detail})=>detail.includes("claimed by multiple briefs")));
+  }
+});
+
+test("unscoped reconciliation keeps an identified unrelated worktree separate from a missing brief",async(t)=>{
+  const {root,vault,repo}=await repoPair(t);
+  commitFixture(repo);
+  const {initVault,addProject}=await loadWiki("scaffold");
+  const {reconcile}=await loadWiki("wiki");
+  boot(initVault,vault);
+  await registerProject(root,vault,()=>addProject(vault,{project:"alpha",repository:"team/alpha",repositoryRoot:repo,confirm:true}));
+  const other="other-01arz3ndektsv4rrffq69g5faw";
+  const checkout=path.join(root,"otherwise-unnamed-worktree");
+  gitIn(repo,"worktree","add","-qb",`change/${other}/implementation`,checkout);
+  const head=gitIn(checkout,"rev-parse","HEAD");
+  await write(vault,`projects/alpha/briefs/now/${exampleId}.md`,markdown({
+    data:{type:"brief",project:"alpha",change_id:exampleId,slug:exampleId.slice(0,-27),lane:"now",worktree_head:head},body:"# Brief\n",
+  }));
+  await write(vault,privateNote,await read(vault,privateNote)+`\nActive Worktree \`alpha\`: \`${checkout}\`\n`);
+  const result=reconcile(vault);
+  assert.equal(result.drift,true);
+  assert.ok(result.messages.some((line)=>line.includes("missing_worktree")&&line.includes(exampleId)));
+  assert.ok(result.messages.some((line)=>line.includes("orphan_worktree")&&line.includes(other)));
+});
+
 test("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
   const { root, vault, repo } = await repoPair(t);
   const { initVault, addProject } = await loadWiki("scaffold");
@@ -416,31 +503,48 @@ test("wiki readiness lint checks scope and reports missing dependencies offline"
   await next(exampleId, { scope_paths: "skills/category/demo/new.mjs, missing/path.mjs, Dockerfile, missing-dir/", scope_specs: "sample" });
   await next("second-01arz3ndektsv4rrffq69g5faw", { scope_paths: "skills/category/demo/second.mjs, openspec/specs/sample/spec.md" });
   await next("broken-01arz3ndektsv4rrffq69g5faw",{scope_paths:"../outside"});
+  await next("file-as-dir-01arz3ndektsv4rrffq69g5faw",{scope_paths:"package.json/"});
   const checks = doctor(vault, { readinessLint: true }).checks;
   assert.ok(checks.some(({ message }) => message.includes("no node_modules")));
-  assert.ok(checks.some(({ message }) => message.includes("missing scope missing/path.mjs")));
+  assert.ok(checks.some(({ message }) => message.includes("missing scope missing/path.mjs")), JSON.stringify(checks));
   assert.ok(checks.some(({ message }) => message.includes("unsequenced scope overlap")&&message.includes("openspec/specs/sample")));
   assert.ok(checks.some(({message})=>message.includes("broken-01")&&message.includes("unusable scope")));
   assert.ok(checks.some(({message})=>message.includes("missing scope missing-dir")));
+  assert.ok(checks.some(({message})=>message.includes("declares directory scope package.json")));
   assert.ok(checks.every(({message})=>!message.includes("missing scope Dockerfile")));
   assert.ok(checks.every(({ message }) => !message.includes("missing scope skills/category/demo/new.mjs")));
   assert.ok(!doctor(vault).checks.some(({ name }) => name.startsWith("readiness:")));
   assert.ok(planWave(vault, { project: "alpha", readinessLint: true }).readiness.some(({ message }) => message.includes("unsequenced scope overlap")));
+  await mkdir(path.join(repo,"openspec","specs","second"),{recursive:true});
+  const directoryA="scope-a-01arz3ndektsv4rrffq69g5faw",directoryB="scope-b-01arz3ndektsv4rrffq69g5faw";
+  await next(directoryA,{scope_paths:"openspec/specs/second/"});
+  await next(directoryB,{scope_paths:"openspec/specs/second"});
+  assert.ok(doctor(vault,{readinessLint:true}).checks.some(({message})=>[directoryA,directoryB,"openspec/specs/second"].every((part)=>message.includes(part))));
 });
 
 test("portable wiki paths, hygiene and move retry preserve custody", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
-  const { sameNativePath, moveFile } = await loadWiki("lib");
+  const { assertUnlinkedPath, sameNativePath, moveFile } = await loadWiki("lib");
   const { checkVault } = await loadWiki("wiki-check");
   assert.equal(sameNativePath("C:/Workspace/checkout", "c:\\Workspace\\checkout", path.win32), true);
   assert.equal(sameNativePath("C:/Workspace/checkout", "D:/Workspace/checkout", path.win32), false);
+  assert.equal(sameNativePath("C:/Workspace/checkout", "c:/workspace/checkout", path.win32), false);
+  const inspected=[];
+  assert.throws(()=>assertUnlinkedPath("c:/Sibling/checkout",path.win32,(file)=>{
+    inspected.push(file);return {isSymbolicLink:()=>file.endsWith("Sibling")};
+  }),{code:"WIKI_SYMLINK"});
+  assert.equal(inspected.length,2);
+  assert.match(inspected[1],/Sibling$/);
   const source = path.join(root, "source.md");
   const destination = path.join(root, "destination.md");
-  await writeFile(source, "client/home/settings client/Users/settings client/mnt/c/settings\n/home/example /Users/example /mnt/c/example\n");
-  const findings = JSON.stringify(checkVault(root));
-  for (const rule of ["home-path", "users-path", "mount-path"]) assert.ok(findings.includes(rule));
-  assert.ok(!findings.includes("client/home/settings"));
+  await writeFile(source,"Original source\n");
+  await write(root,"prose.md","client/home/settings client/Users/settings client/mnt/c/settings\n");
+  await write(root,"absolute.md","/home/example /Users/example /mnt/c/example\n");
+  const pathRules=new Set(["home-path","users-path","mount-path"]);
+  const findings=checkVault(root).filter(({rule})=>pathRules.has(rule));
+  assert.equal(findings.filter(({file})=>file==="prose.md").length,0);
+  assert.deepEqual(new Set(findings.filter(({file})=>file==="absolute.md").map(({rule})=>rule)),pathRules);
   const denied = Object.assign(new Error("locked"), { code: "EPERM" });
   let attempts = 0;
   assert.throws(() => moveFile(root, source, destination, { platform: "win32", sleepImpl() {},
@@ -481,6 +585,8 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   };
   const moving = await writeBrief(alice, "next");
   const shipping = await writeBrief(bob, "now");
+  const pendingId="pending-01arz3ndektsv4rrffq69g5faw";
+  const pending=await writeBrief(pendingId,"next");
   gitIn(vault, "add", ".");
   branch(vault, "commit", "-qm", "Shared lane baseline");
   const base = gitIn(vault, "rev-parse", "HEAD");
@@ -494,6 +600,7 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   const call = (directory, ...args) => run(process.execPath, [wikiCli, ...args, "--project", "wiki", "--root", directory]);
   const before = digest(await read(first, moving));
   const bobHash=digest(await read(second,shipping));
+  const pendingHash=digest(await read(second,pending));
   const upstreamRef="refs/remotes/origin/main";
   const pins=(current,remote)=>["--expected-head",current,"--upstream-ref",upstreamRef,"--expected-upstream",remote];
   await write(first, moving, await read(first, moving) + "\nA later brief edit.\n");
@@ -501,23 +608,40 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   call(first, "brief-move", "--change-id", alice, "--lane", "now", "--expected-sha", digest(await read(first, moving)),...pins(base,base));
   gitIn(first, "add", "-A");
   branch(first, "commit", "-qm", "Move Alice brief");
+  call(second,"brief-ship","--change-id",bob,"--summary","Verified fixture shipment",
+    "--commit",base,"--date",date,"--expected-sha",bobHash,...pins(base,base));
+  gitIn(second,"add","-A");
+  branch(second,"commit","-qm","Ship Bob brief");
+  const bobTip=gitIn(second,"rev-parse","HEAD");
+  const aliceTip=gitIn(first,"rev-parse","HEAD");
+  assert.equal(gitIn(second,"rev-parse","HEAD^"),base);
+  assert.equal(gitIn(first,"rev-parse","HEAD^"),base);
+  assert.notEqual(aliceTip,bobTip);
   gitIn(first,"push","origin","main");
+  assert.throws(()=>gitIn(second,"push","origin","main"),/rejected|fetch first|non-fast-forward/);
   gitIn(second,"fetch","origin");
-  assert.equal(digest(await read(second,shipping)),bobHash);
-  const ship=(...expected)=>call(second, "brief-ship", "--change-id", bob, "--summary", "Verified fixture shipment",
-    "--commit", base, "--date", date, "--expected-sha", bobHash,...expected);
-  assert.throws(()=>ship(...pins(base,base)),/Wiki upstream changed/);
+  assert.equal(digest(await read(second,pending)),pendingHash);
+  const preview=(...expected)=>call(second,"brief-move","--change-id",pendingId,"--lane","now","--dry-run",
+    "--expected-sha",pendingHash,...expected);
+  assert.throws(()=>preview(...pins(bobTip,base)),/Wiki upstream changed/);
   const updated=gitIn(second,"rev-parse",upstreamRef);
-  branch(second,"rebase",upstreamRef);
-  assert.throws(()=>ship(...pins(base,updated)),/Wiki HEAD changed/);
-  ship(...pins(updated,updated));
-  gitIn(second, "add", "-A");
-  branch(second, "commit", "-qm", "Ship Bob brief");
+  assert.equal(updated,aliceTip);
+  branch(second,"rebase",updated);
+  const rebased=gitIn(second,"rev-parse","HEAD");
+  assert.notEqual(rebased,bobTip);
+  assert.equal(gitIn(second,"rev-parse","HEAD^"),aliceTip);
+  assert.throws(()=>preview(...pins(bobTip,updated)),/Wiki HEAD changed/);
+  assert.match(preview(...pins(rebased,updated)),/dry-run/);
+  assert.equal(gitIn(second,"status","--porcelain"),"");
   gitIn(second,"push","origin","main");
   assert.ok(await exists(path.join(second, "projects", "wiki", "briefs", "now", `${alice}.md`)));
   assert.ok(await exists(path.join(second, "projects", "wiki", "briefs", "shipped", date.slice(0, 7), `${bob}.md`)));
   assert.equal(await exists(path.join(second, moving)), false);
   assert.equal(await exists(path.join(second, shipping)), false);
+  const shared=new Set(gitIn(upstream,"ls-tree","-r","--name-only","main").split("\n"));
+  assert.ok(shared.has(`projects/wiki/briefs/now/${alice}.md`));
+  assert.ok(shared.has(`projects/wiki/briefs/shipped/${date.slice(0,7)}/${bob}.md`));
+  assert.ok(!shared.has(moving)&&!shared.has(shipping));
 });
 
 async function waveFixture(t) {
@@ -1193,6 +1317,46 @@ test("Driver handover CLI validates before atomic replacement and reads decision
   assert.throws(() => publish(input), /regular file/);
   assert.equal(await read(outside, "handover.json"), original);
   assert.throws(() => run(process.execPath, [handoverCli, "--records-dir", root, "--change-id", "../outside", "--read-decision"]), /change ID/);
+});
+
+test("Windows handover retries verify staged identity and bytes before publication",async(t)=>{
+  const {publishHandover}=await import(new URL("release-train-supervisor/scripts/handover-write.mjs",skills));
+  const root=await scratch(t);
+  const directory=path.join(root,exampleId);
+  await mkdir(directory,{mode:0o700});
+  const final=path.join(directory,"driver-handover.json");
+  const record={schema_version:1,change_id:exampleId,state:"working",stage:"implementing",head:"a".repeat(40),
+    packets:{completed:0,total:0},gates:{},pr:null,blocker:null,next_action:"Implement",updated_at:"2026-01-12T12:00:00Z"};
+  publishHandover(root,exampleId,record);
+  const original=await readFile(final);
+  const next={...record,state:"ready",stage:"finish-ready",next_action:"Report"};
+  const busy=Object.assign(new Error("locked"),{code:"EPERM"});
+  for(const change of ["replace-inode","modify-bytes"]) {
+    let staging, attempts=0, changed;
+    assert.throws(()=>publishHandover(root,exampleId,next,{
+      platform:"win32",
+      rename(source){staging=source;attempts++;throw busy;},
+      wait(){
+        const bytes=fs.readFileSync(staging);
+        if(change==="replace-inode"){
+          fs.renameSync(staging,path.join(directory,"old-staging"));
+          changed=bytes;
+        }else{
+          changed=Buffer.from(bytes);
+          changed[0]=0;
+        }
+        fs.writeFileSync(staging,changed);
+      },
+    }),/Staged handover identity or bytes changed/);
+    assert.equal(attempts,1);
+    assert.deepEqual(await readFile(staging),changed);
+    assert.deepEqual(await readFile(final),original);
+  }
+  let attempts=0;
+  publishHandover(root,exampleId,next,{platform:"win32",wait(){assert.deepEqual(fs.readFileSync(final),original);},
+    rename(from,to){if(++attempts===1)throw busy;fs.renameSync(from,to);}});
+  assert.equal(attempts,2);
+  assert.deepEqual(JSON.parse(await readFile(final,"utf8")),next);
 });
 
 test("Driver handover reports only to the same qualified Herdr pane and preserves native ownership", { skip: process.platform === "win32" }, async (t) => {

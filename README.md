@@ -360,8 +360,20 @@ To install only into a detected global native client, use its client selector:
 ```sh
 npm run install:local -- --client claude-code
 npm run install:local -- --client codex
+```
+
+Preview a targeted Antigravity or Grok installation:
+
+```sh
 npm run install:local -- --client agy --dry-run
 npm run install:local -- --client grok --dry-run
+```
+
+Apply the selected installation by rerunning its command without `--dry-run`:
+
+```sh
+npm run install:local -- --client agy
+npm run install:local -- --client grok
 ```
 
 Install missing packages and update existing packages across all recognized
