@@ -180,3 +180,14 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
     }
   }
 });
+
+test("regular integrated Windows Core runs require the matching handover as well as a marker", async () => {
+  const { observeAgentCompletion } = await import(new URL("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs", import.meta.url));
+  const run = { profile: "regular", route: "integrated", attempt: "fixture-attempt", head: "a".repeat(40),
+    marker: "FIXTURE-COMPLETE" };
+  const handover = { attempt: run.attempt, head: run.head, state: "completed" };
+  assert.equal(observeAgentCompletion(run, run.marker, null, null), false);
+  assert.equal(observeAgentCompletion(run, "idle", handover, null), false);
+  assert.throws(() => observeAgentCompletion(run, run.marker, { ...handover, attempt: "other-run" }, null), /identity/);
+  assert.equal(observeAgentCompletion(run, run.marker, handover, null), true);
+});

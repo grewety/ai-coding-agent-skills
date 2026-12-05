@@ -404,6 +404,23 @@ function validateRequest(request, profile) {
     "Expected an attempt-specific completion marker");
   need(request.requireHandover === undefined || profile === "regular" && request.requireHandover === true,
     "Handover completion is available only in the regular profile");
+  need(request.grantHandoverWrite === undefined || profile === "regular" && request.agent === "codex" &&
+    request.requireHandover === true && request.grantHandoverWrite === true,
+    "Handover write access requires explicit regular Codex authority");
+}
+
+export function observeAgentCompletion({ profile, route, attempt, head, marker, requireHandover }, transcript, handover, exit) {
+  const reported = transcript.split(/\r?\n/).some(line => line.trim() === marker);
+  if (route === "plain") {
+    if (!exit) return false;
+    need(exit.attempt === attempt && exit.code === 0, "Agent exited without a successful bounded turn");
+  }
+  if (requireHandover || profile === "regular" && route !== "plain") {
+    if (!reported || !handover) return false;
+    need(handover.attempt === attempt && handover.head === head && handover.state === "completed",
+      "Agent handover identity or status differs");
+  }
+  return reported;
 }
 
 async function execute(request) {
@@ -432,6 +449,10 @@ async function execute(request) {
   const scratch = path.join(scratchRoot, attempt);
   const boundWorktree = profile === "regular" ? bindRegular(request, git, records) : null;
   const agent = invocation(request, exe);
+  need(profile !== "regular" || agent.route === "plain" || request.requireHandover === true,
+    "Regular integrated or terminal agents require an attempt-bound handover");
+  need(!request.grantHandoverWrite || agent.route === "integrated",
+    "Supplemental handover write access is for integrated Codex");
   const promptSource = request.promptFile === undefined ? undefined : regularFile(request.promptFile, 32 * 1024);
   need(!promptSource || inside(records, promptSource), "Prompt file is outside the private evidence root");
   const instruction = path.join(scratch, "instruction.txt");
@@ -468,9 +489,12 @@ async function execute(request) {
     const manifest = path.join(scratch, "launch.json");
     const childExit = path.join(scratch, "exit.json");
     const childPid = path.join(scratch, "process.json");
-    const handover = request.requireHandover ? path.join(scratch, "handover.json") : undefined;
+    const handoverRoot = request.requireHandover ? path.join(scratch, "handover") : undefined;
+    const handover = handoverRoot ? path.join(handoverRoot, "result.json") : undefined;
+    if (handoverRoot) mkdirSync(handoverRoot);
+    if (request.grantHandoverWrite) agent.argv.push("--add-dir", handoverRoot);
     const completion = request.probe ? "HERDR-RECEIVED-" + attempt : request.completion;
-    writeJson(manifest, { argv: agent.argv, cwd: workspace.path, env: profile === "test" ? env : null,
+    writeJson(manifest, { argv: agent.argv, cwd: workspace.path, head: request.head, env: profile === "test" ? env : null,
       route: agent.route, readyMarker, attempt, childExit, childPid, handover, probe: request.probe });
     const launch = [process.execPath, script, "--child", manifest];
     if (profile === "test") {
@@ -485,20 +509,11 @@ async function execute(request) {
       powershellVersion,
       windowsVersion: os.release(),
       agentVersion,
-      completed: transcript => {
-        const reported = transcript.split(/\r?\n/).some(line => line.trim() === completion);
-        if (handover && reported) {
-          if (!lstatSync(handover, { throwIfNoEntry: false })) return false;
-          const observed = readJson(handover);
-          need(observed.attempt === attempt && observed.head === request.head && observed.state === "completed",
-            "Agent handover identity or status differs");
-        }
-        if (agent.route !== "plain") return reported;
-        if (!lstatSync(childExit, { throwIfNoEntry: false })) return false;
-        const exit = readJson(childExit);
-        need(exit.attempt === attempt && exit.code === 0, "Agent exited without a successful bounded turn");
-        return reported;
-      },
+      completed: transcript => observeAgentCompletion({
+        profile, route: agent.route, attempt, head: request.head, marker: completion,
+        requireHandover: request.requireHandover,
+      }, transcript, handover && lstatSync(handover, { throwIfNoEntry: false }) ? readJson(handover) : null,
+      agent.route === "plain" && lstatSync(childExit, { throwIfNoEntry: false }) ? readJson(childExit) : null),
     }, { call: scratchCore?.call ?? ambientCall, persist });
     if (request.probe) evidence.probe = request.probe;
     if (lstatSync(childExit, { throwIfNoEntry: false })) evidence.exit = readJson(childExit);
@@ -545,7 +560,7 @@ async function execute(request) {
 async function child(manifest) {
   const config = readJson(manifest);
   need(directory(process.cwd()).id === directory(config.cwd).id, "Child worktree differs");
-  const env = { ...(config.env ?? process.env), HERDR_RUN_ATTEMPT: config.attempt,
+  const env = { ...(config.env ?? process.env), HERDR_RUN_ATTEMPT: config.attempt, HERDR_RUN_HEAD: config.head,
     ...(config.handover ? { HERDR_RUN_HANDOVER: config.handover } : {}) };
   let code;
   if (["plain", "probe"].includes(config.route)) {

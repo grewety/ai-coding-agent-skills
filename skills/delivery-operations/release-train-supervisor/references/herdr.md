@@ -103,11 +103,14 @@ Ask the agent to emit it on its own line after completing the request.
   launch needs a client-specific `readyText`. Provide `route: "plain"` for
   the bounded Claude print or Codex exec route. Optional `agentVersion`
   checks the full native version string. Optional `args` are literal approved
-  client arguments. For regular handover-backed completion, set
-  `requireHandover: true` and have the approved receiver atomically record
+  client arguments. Integrated and other interactive regular runs require
+  `requireHandover: true`. Have the approved receiver atomically record
   `attempt`, `head` and `state: "completed"` at `HERDR_RUN_HANDOVER` using
-  `HERDR_RUN_ATTEMPT`. Use a scoped invocation trust setting where the pinned
-  client supports it. A folder trust or approval prompt requires operator
+  `HERDR_RUN_ATTEMPT` and `HERDR_RUN_HEAD`. If integrated Codex needs a sandbox
+  write location, the operator can explicitly set `grantHandoverWrite: true`
+  to add only the attempt's empty handover directory. A transcript marker
+  alone cannot settle the run. Use a scoped invocation trust setting where
+  the pinned client supports it. A folder trust or approval prompt requires operator
   disposition before agent input.
 - Use `test` with a canonical local Git `source`, exact `head`, and a
   short owner-private `scratchRoot` outside the source. Git copies the checkout
@@ -141,7 +144,7 @@ and Core 0.1.23. Other combinations require equivalent evidence.
 
 | Profile | Native route | Observed qualification |
 |---|---|---|
-| Regular | Codex 0.172.0 with `--no-daemon` | Integrated TUI and bounded exec both completed a literal input and response check in an approved linked worktree. |
+| Regular | Codex 0.172.0 with `--no-daemon` | Verified literal input, a linked worktree and cleanup. The integrated TUI retained a matched handover. Bounded exec retained its exit result. |
 | Regular | Claude Code 2.1.337 | Bounded plain-terminal request, completion, evidence and cleanup verified. |
 | Test | Codex 0.172.0 echo and Claude Code 2.1.337 timeout probes | Scratch Core, checkout, empty client homes, delivery roots, literal input, bounded observation and teardown verified. Authenticated model turns remain unqualified until independently exercised with dedicated test-only credentials. |
 | Regular or test | Antigravity, Grok and Hermes | Unqualified. Any regular launch is an explicitly scoped qualification attempt. |
