@@ -17,7 +17,7 @@ An Orca `orchestration` coordinator can wake on a native worker mailbox event
 for the bound request. A qualified terminal route uses the pinned
 `ORCA terminal send --wait-submit` and the applicable bounded wait.
 Select `terminal wait --for tui-idle --timeout-ms` only when the verified current readback
-has an `agentWait` source and reason supported by the selected Orca contract and
+has an `agentWait` verdict with the evidence required by its Orca source and
 the monitor qualifies `tui-idle` for the same bound agent.
 Use `exit` only when that condition is applicable and independently qualified.
 If neither condition qualifies, the adapter emits no wait command. Use the

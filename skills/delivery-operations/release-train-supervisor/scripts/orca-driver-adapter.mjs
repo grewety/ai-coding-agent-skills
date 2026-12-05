@@ -12,7 +12,6 @@ const identityFields = ["runtime", "worktree", "terminal", "session", "driver"];
 const bindingFields = [...identityFields, "change", "phase", "request"];
 const launchFields = ["runtime", "worktree", "driver", "change", "phase", "request"];
 const windowsDirectExecutable = file => /\.(?:exe|com)$/i.test(file);
-const waitSources = new Set(["hook", "prompt-text", "title"]);
 const validIdentity = value => value && identityFields.every(key => text(value[key]));
 const bound = value => validIdentity(value) && bindingFields.every(key => text(value[key]));
 const sameFields = (a, b, fields) => fields.every(key => a?.[key] === b?.[key]);
@@ -91,6 +90,15 @@ function requestBound(requestText, authority, journal) {
   return authority.requestSha256 === digest && journal.requestSha256 === digest;
 }
 
+function observedAgentWait(verdict) {
+  if (!verdict || typeof verdict !== "object" || Array.isArray(verdict)) return false;
+  const timestamp = Number.isSafeInteger(verdict.since) && verdict.since >= 0;
+  if (verdict.source === "hook") return timestamp;
+  if (verdict.source === "title") return true;
+  return verdict.source === "prompt-text" && identifier(verdict.reason) &&
+    (verdict.since === undefined || timestamp);
+}
+
 /** Rebind only a stale terminal handle after independent ownership readback. */
 export function rediscover(binding, observation) {
   if (!bound(binding) || !observation || observation.verified !== true || observation.ownerVerified !== true || !bound(observation.current) || !sameFields(binding, observation.current, bindingFields.filter(k => k !== "terminal")) || !text(observation.reference)) return null;
@@ -113,8 +121,7 @@ export function commandFor(input) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) return { allowed: false, reason: "timeout-required" };
     const { current, qualification: { monitor } } = input;
     const condition = monitor.waitCondition;
-    const tuiSupported = condition === "tui-idle" && waitSources.has(current.agentWait?.source) &&
-      identifier(current.agentWait.reason) &&
+    const tuiSupported = condition === "tui-idle" && observedAgentWait(current.agentWait) &&
       text(binding.agent) && current.agent === binding.agent && monitor.agent === binding.agent;
     if (current.verified !== true || !(condition === "exit" || tuiSupported)) {
       return { ...admission, mode: "timeout-fallback" };

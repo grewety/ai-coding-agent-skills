@@ -195,11 +195,15 @@ test("wait selects only a verified applicable condition and otherwise falls back
   Object.assign(wait.current, { agent: "codex", agentWait: { source: "prompt-text", reason: "agent-approval-prompt" } });
   const argv = ["terminal", "wait", "--terminal", "t1", "--for", "tui-idle", "--timeout-ms", "180000", "--json"];
   assert.deepEqual(commandFor(wait).argv, argv);
+  for (const agentWait of [{ source: "title" }, { source: "hook", since: 100 }]) {
+    assert.deepEqual(commandFor({ ...wait, current: { ...wait.current, agentWait } }).argv, argv);
+  }
   for (const current of [
     { ...wait.current, agentWait: null },
     { ...wait.current, agentWait: {} },
     { ...wait.current, agentWait: [] },
     { ...wait.current, agentWait: { source: "hook" } },
+    { ...wait.current, agentWait: { source: "prompt-text", reason: "agent-approval-prompt", since: "unverified" } },
     { ...wait.current, verified: false },
     { ...wait.current, agent: "different" },
   ]) {
