@@ -203,7 +203,7 @@ Hardening acceptance SHALL require safe community verdicts for all seven complet
 - AND missing native evidence or unresolved findings block completion; simulations and release claims cannot replace them
 
 ### Requirement: Bounded breaking-upgrade discovery
-Planning SHALL allow bounded probes of breaking dependency, runtime and CLI assumptions before contract lock, within local planning authority.
+Planning SHALL allow bounded probes of declared breaking dependency, runtime and CLI assumptions before contract lock, within local planning authority.
 
 #### Scenario: Observe real behavior
 - WHEN sources conflict or lack evidence

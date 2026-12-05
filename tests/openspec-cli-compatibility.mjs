@@ -410,6 +410,19 @@ async function main() {
           ...(scope === "project" ? ["--scope", "project"] : []), "--no-animation"]);
         assert.match(init.stdout, /8 skills in (?:~\/)?\.agents\/skills\//);
         const observed = await inspectSkills(runRoot, target, other, scope);
+        if (scope === "project") {
+          // Check the installed, hash-verified guidance. The CLI does not execute agent instructions.
+          const router = await fs.readFile(path.join(observed.router.resolved, "SKILL.md"), "utf8");
+          const updater = await fs.readFile(path.join(observed.update.resolved, "SKILL.md"), "utf8");
+          const governedNext = await fs.readFile(path.join(root,
+            "skills/software-development/openspec-next/SKILL.md"), "utf8");
+          assert.match(router, /If the required skill is unavailable, stop at that step and tell the user which skill to add/);
+          assert.match(router, /run them in order, one skill at a time\. Follow each skill's instructions and finish it before starting the next\./);
+          assert.match(router, /finish a change and archive it \| `openspec-archive-change`/);
+          assert.match(updater, /Point to the next step \(guidance only - NEVER act on it\)/);
+          assert.match(updater, /Everything done and implemented -> Review the completed work, then ask to archive this change\./);
+          assert.match(governedNext, /Route archive to\s+separately authorized `openspec-delivery finish`\. Keep the change active until\s+finish is authorized\./);
+        }
         await putJson(path.join(context.base, "generated.json"), {
           observed, project: await inventory(context.cwd), home: await inventory(context.env.HOME),
         });
@@ -466,6 +479,7 @@ async function main() {
           after[scope] = await skillTree(target);
           const expected = scope === scopeToRepair ? before[scope] : damaged[scope];
           assert.deepEqual(after[scope], expected, `${scope} skill tree differs from its expected snapshot`);
+          await assert.rejects(fs.lstat(path.join(target, ".claude/commands")), { code: "ENOENT" });
           await fs.rename(path.join(target, ".agents/skills/fixture-sibling"), path.join(context.base, `${scope}-sibling`));
           if (scope === scopeToRepair || action === "init") {
             await inspectSkills(runRoot, target, null, scope, expectedSkills);

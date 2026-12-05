@@ -41,7 +41,8 @@ retain the adopting project's ULID naming, charter-v1 review, frozen approval
 and Driver-only task and Git writes. Stop dependent steps when a workflow skill
 is missing. Router chaining and opt-in `auto` or `suggest` Lifecycle Actions
 grant no Git, GitHub, ticket, spend or publication authority. Route archive to
-separately authorized `openspec-delivery finish`.
+separately authorized `openspec-delivery finish`. Keep the change active until
+finish is authorized.
 
 - Do not use to invent a new proposal, prioritize several independent changes,
   approve a plan, infer remote authority or start the next change after closure.

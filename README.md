@@ -84,8 +84,9 @@ Claude account uploads versus Code execution, and Codex user-global setup.
 The optional upstream `/openspec` router (`$openspec` in Codex) selects workflows. Opt-in Lifecycle Actions supply agent guidance
 under the same governed workflow boundaries.
 Governed naming, charter review, frozen approval and separate finish authority
-apply to every routed step. `openspec update` may refresh `~/.agents/skills`
-even from a project directory.
+apply to every routed step. Project-scoped `openspec update` repairs project
+packages and preserves global skills. Refresh global skills from a separate
+global-scoped context.
 The five packages below complement those prerequisites. The separate [delivery operations](docs/delivery-operations.md) packages are optional and add no workflow prerequisites.
 
 | Skill | What it adds |
