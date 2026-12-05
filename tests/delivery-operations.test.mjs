@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,6 +23,31 @@ function commitFixture(root) {
 }
 const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
+
+test("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "herdr-stdin-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runner = fileURLToPath(new URL("release-train-supervisor/scripts/herdr-windows-run.mjs", skills));
+  const attempt = "fixture-attempt";
+  const promptFile = path.join(root, "instruction.txt");
+  const childExit = path.join(root, "exit.json");
+  const childPid = path.join(root, "process.json");
+  const manifest = path.join(root, "launch.json");
+  const prompt = Buffer.from("First line: $USD and 'quotes'\r\n" + "é".repeat(800));
+  await writeFile(promptFile, prompt);
+  await writeFile(manifest, JSON.stringify({
+    cwd: root, route: "plain", attempt, readyMarker: "READY", promptFile, childExit, childPid,
+    argv: [process.execPath, "-e", "process.stdin.pipe(process.stdout)"],
+  }));
+  const result = childProcess.spawnSync(process.execPath, [runner, "--child", manifest], {
+    cwd: root, input: "HERDR-START-" + attempt + "\n", timeout: 10000,
+  });
+  assert.equal(result.status, 0, String(result.stderr));
+  const newline = result.stdout.indexOf(10);
+  assert.equal(result.stdout.subarray(0, newline).toString().trimEnd(), "READY");
+  assert.ok(result.stdout.subarray(newline + 1).equals(prompt), "agent stdin must contain the exact file bytes");
+  assert.deepEqual(JSON.parse(await readFile(childExit, "utf8")), { attempt, code: 0 });
+});
 
 test("Windows handover reporting requires explicit verified Core identity and remains read-only", async () => {
   const { reportHerdr } = await import(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));

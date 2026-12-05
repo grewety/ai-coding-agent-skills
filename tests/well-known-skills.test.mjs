@@ -72,7 +72,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.5.1");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.6.0");
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
       "references/handover.md",
@@ -80,6 +80,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "references/orca.md",
       "references/wave-train.md",
       "scripts/handover-write.mjs",
+      "scripts/herdr-windows-run.mjs",
       "scripts/orca-driver-adapter.mjs",
       "scripts/wave-train.mjs",
       "templates/brief-checkpoint.md",

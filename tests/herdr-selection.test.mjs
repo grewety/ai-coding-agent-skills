@@ -11,7 +11,7 @@ const pane = (id, extra = {}) => ({ pane_id: id, workspace_id: "w1", tab_id: "t1
 async function run(t, panes, selection, inspection = { pane: "w1:p2", workspace: "w1", terminal: "term1", source: "pane-output", status: "idle" }) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "herdr-selection-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const args = [helper, "--workspace", "w1", "--orchestrator", "w1:p1"];
+  const args = ["-X", "utf8", helper, "--workspace", "w1", "--orchestrator", "w1:p1"];
   if (selection !== undefined) {
     const file = path.join(dir, "selection.json");
     await writeFile(file, JSON.stringify(selection));
@@ -22,7 +22,7 @@ async function run(t, panes, selection, inspection = { pane: "w1:p2", workspace:
       args.push("--inspection", proof);
     }
   }
-  return spawnFixtureSync("python3", args, { input: JSON.stringify({ result: { panes } }), encoding: "utf8" });
+  return spawnFixtureSync(process.platform === "win32" ? "python" : "python3", args, { input: JSON.stringify({ result: { panes } }), encoding: "utf8" });
 }
 const answered = { source: "clarify", outcome: "submitted", status: "answered", pane_id: "w1:p2" };
 
@@ -88,4 +88,121 @@ test("idle metadata alone cannot authorize selection or injection", async t => {
     const r = await run(t, [pane("w1:p1"), pane("w1:p2")], answered, inspection);
     assert.notEqual(r.status, 0);
   }
+});
+
+test("Windows Herdr requires an explicit execution profile and rejects ambiguous attachment", async () => {
+  const { selectCoreProfile } = await import(new URL("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs", import.meta.url));
+  assert.throws(() => selectCoreProfile({ adapter: "core" }, "win32", {}), /profile/);
+  assert.throws(() => selectCoreProfile({ adapter: "standalone", profile: "regular" }, "win32", {}), /unqualified/);
+  assert.throws(() => selectCoreProfile({ adapter: "core", profile: "regular" }, "win32", {
+    HERDR_ENV: "1", HC_TERMINAL_SOCKET: "\\\\.\\pipe\\herdr-core-example",
+  }), /ambiguous/);
+  assert.throws(() => selectCoreProfile({ adapter: "core", profile: "test", agent: "codex" }, "win32", {}),
+    /interactive test routes are unqualified/);
+  assert.equal(selectCoreProfile({ adapter: "core", profile: "test", probe: "echo" }, "win32", {}), "test");
+});
+
+test("Windows Core runs reconcile uncertain launch and clean up only the pinned terminal", async () => {
+  const { runCoreLifecycle } = await import(new URL("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs", import.meta.url));
+  const prompt = "Keep $USD and 'quotes' literal. Print FIXTURE- followed by RECEIVED.";
+  const marker = "FIXTURE-RECEIVED";
+  assert.ok(!prompt.includes(marker));
+  for (const result of ["success", "timeout", "uncertain", "rejected", "unknown-absence", "replaced", "persist-replaced"]) {
+    const replaced = result.endsWith("replaced");
+    let ticking = 0;
+    let observed = null;
+    let delivered;
+    const mutations = [];
+    const absence = () => Object.assign(new Error("not found"), { status: 3, stderr: '{"kind":"not_found"}' });
+    const request = {
+      profile: "regular", route: "integrated", agent: "codex", name: "fixture", attempt: "fixture-attempt",
+      coreId: "a".repeat(32), workspace: { path: "C:\\Fixture", id: "1:2" }, readyMarker: "READY",
+      prompt, launch: ["node.exe", "fixture.mjs"], timeoutSeconds: 10,
+      completed: transcript => transcript === "READY\n" + marker,
+    };
+    const call = (argv, timeout) => {
+      assert.ok(timeout > 0);
+      const [verb, json, address, input] = argv;
+      assert.equal(json, "--json");
+      switch (verb) {
+        case "server": return JSON.stringify({ version: "0.1.23", core: { id: request.coreId } });
+        case "get":
+          if (!observed) throw absence();
+          return JSON.stringify(observed);
+        case "run":
+          mutations.push(verb);
+          if (result === "rejected") throw Object.assign(new Error("launch rejected"), { status: 1 });
+          if (result === "unknown-absence") throw new Error("launch disconnected");
+          observed = { name: request.name, address: "t3", cwd: request.workspace.path, state: "live",
+            created_ms: 10, pid: 24, labels: { attempt: request.attempt } };
+          if (result === "uncertain") throw new Error("launch disconnected");
+          return "{}";
+        case "read":
+          return JSON.stringify({ text: delivered && result === "success" ? "READY\n" + marker : "READY" });
+        case "send":
+          mutations.push(verb);
+          assert.equal(address, "t3");
+          delivered = input;
+          if (replaced) observed = { ...observed, pid: 43 };
+          return "{}";
+        case "wait":
+          assert.equal(address, "t3");
+          assert.ok(argv.includes("--timeout"));
+          return '{"reason":"timeout"}';
+        case "kill":
+          mutations.push(verb);
+          assert.equal(address, "t3");
+          observed.state = "finished";
+          return "{}";
+        case "rm":
+          mutations.push(verb);
+          assert.equal(address, "t3");
+          observed = null;
+          return "{}";
+        default: assert.fail(argv.join(" "));
+      }
+    };
+    const checkpoints = [];
+    const evidence = await runCoreLifecycle(request, { call, persist(value) {
+      if (result === "persist-replaced" && value.cleanupFailure) throw new Error("disk full");
+      checkpoints.push(structuredClone(value));
+    },
+      identify(file) { assert.equal(file, request.workspace.path); return request.workspace; },
+      now: () => ticking, pause: ms => { ticking += ms; },
+    });
+    if (["rejected", "unknown-absence"].includes(result)) {
+      assert.deepEqual(mutations, ["run"]);
+      assert.equal(delivered, undefined);
+      assert.equal(evidence.terminalRemoved === true, result === "rejected");
+      assert.equal(Boolean(evidence.cleanupFailure), result === "unknown-absence");
+      continue;
+    }
+    if (result !== "uncertain") assert.equal(delivered, prompt);
+    if (replaced) {
+      assert.deepEqual(mutations, ["run", "send"]);
+      assert.match(evidence.cleanupFailure, /replaced/);
+      assert.notEqual(evidence.terminalRemoved, true);
+      if (result === "persist-replaced") assert.match(evidence.persistenceFailure, /disk full/);
+    } else {
+      assert.deepEqual(mutations, result === "uncertain" ? ["run", "kill", "rm"] : ["run", "send", "kill", "rm"]);
+      assert.equal(evidence.terminalRemoved, true);
+      assert.equal(Boolean(evidence.completed), result === "success");
+      if (result === "timeout") assert.match(evidence.failure, /deadline/);
+      if (result === "uncertain") assert.match(evidence.failure, /launch disconnected/);
+      assert.ok(checkpoints.at(-2).transcript.includes("READY"));
+    }
+  }
+});
+
+test("regular integrated Windows Core runs require the matching handover as well as a marker", async () => {
+  const { observeAgentCompletion } = await import(new URL("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs", import.meta.url));
+  const run = { profile: "regular", route: "integrated", attempt: "fixture-attempt", head: "a".repeat(40),
+    marker: "FIXTURE-COMPLETE" };
+  const handover = { attempt: run.attempt, head: run.head, state: "completed" };
+  assert.equal(observeAgentCompletion(run, run.marker, null, null), false);
+  assert.equal(observeAgentCompletion(run, "idle", handover, null), false);
+  assert.throws(() => observeAgentCompletion(run, run.marker, { ...handover, attempt: "other-run" }, null), /identity/);
+  assert.equal(observeAgentCompletion(run, run.marker, handover, null), true);
+  assert.equal(observeAgentCompletion({ ...run, profile: "test" }, run.marker, null, null), false);
+  assert.equal(observeAgentCompletion({ ...run, route: "plain" }, run.marker, null, { attempt: run.attempt, code: 0 }), true);
 });

@@ -73,6 +73,95 @@ use `Start-Sleep -Seconds 2` only within a bounded, authorized monitor.
 Keep the read-only fallback until the exact runtime and native client
 prove the requested operation.
 
+## Windows Core agent profiles
+
+Run the packaged controller from native PowerShell 7 with Node 22+, Git and
+the qualified native `hc.exe` on PATH. The caller verifies the exact operator
+grant, approved worktree or source commit, client and Core ID before invoking
+the runner. Use a private JSON request and a canonical, owner-private evidence
+directory outside the working checkout.
+
+```powershell
+node scripts/herdr-windows-run.mjs --request $requestFile
+```
+
+Provide `adapter` as `core`, an explicit `profile`, `coreId` from the
+verified Core status, `agent`, `head`, `authority`, `evidenceRoot`, and
+`timeoutSeconds` from 10 to 600. Supply exactly one of `prompt` or
+`promptFile`. A prompt has at most 650 characters and uses literal text.
+A longer instruction can be read from a private file under the evidence root.
+The controller copies it into the owned attempt directory and retains the
+file until settlement. Plain agents receive the file bytes on standard input.
+Other routes receive a short file pointer. Choose a unique
+`completion` marker that does not occur in the prompt or file pointer.
+For literal input, tell the agent how to assemble the marker. For example,
+ask it to print `HERDR-SMOKE-` followed by the sum of 18 and 25 on its own line,
+and set `completion` to `HERDR-SMOKE-43`. This lets the receipt distinguish the
+agent's answer from the terminal echo of the literal prompt. Put a marker
+that must be supplied verbatim in a private instruction file.
+
+- Use `regular` with `worktree` set to the canonical operator-approved linked
+  worktree and `head` set to its exact revision. The attached Core uses the
+  operator-approved environment and installed client profile. The controller
+  checks the linked Git registration and HEAD, creates a named background
+  terminal, and preserves the worktree and approved state. An integrated
+  launch needs a client-specific `readyText`. Provide `route: "plain"` for
+  the bounded Claude print or Codex exec route. Optional `agentVersion`
+  checks the full native version string. Optional `args` are literal approved
+  client arguments. Integrated and other interactive regular runs require
+  `requireHandover: true`. Have the approved receiver atomically record
+  `attempt`, `head` and `state: "completed"` at `HERDR_RUN_HANDOVER` using
+  `HERDR_RUN_ATTEMPT` and `HERDR_RUN_HEAD`. If integrated Codex needs a sandbox
+  write location, the operator can explicitly set `grantHandoverWrite: true`
+  to add only the attempt's empty handover directory. A transcript marker
+  alone cannot settle the run. Use a scoped invocation trust setting where
+  the pinned client supports it. A folder trust or approval prompt requires operator
+  disposition before agent input. If Core leaves the intended request as a
+  visible draft, first verify the exact owned terminal, idle state and draft
+  contents. Submit that existing draft once with `hc keys <address> enter`.
+  Reconcile ambiguous output without repeating the prompt.
+- Use `test` with a canonical local Git `source`, exact `head`, and a
+  short owner-private `scratchRoot` outside the source. Git copies the checkout
+  without local hardlinks and the test creates its own Core session, client
+  homes, delivery records and cache. Use `probe: "echo"` or
+  `probe: "timeout"` to exercise transport and teardown without inference
+  or credentials. The selected Codex or Claude binary is version-checked
+  under the isolated environment. The timeout probe deliberately returns a
+  failed attempt and must report successful cleanup in its evidence.
+  Authenticated test runs require an explicit plain route and a separately provisioned test-only credential
+  file. The supported staging locations under `evidenceRoot` are
+  `test-auth/codex/auth.json` and `test-auth/claude/.credentials.json`.
+  The caller checks that the file belongs to a dedicated test identity.
+  Personal profiles and credential files are outside test setup. Never
+  use them to populate these locations.
+
+The controller correlates Core ID, terminal address, creation timestamp,
+PID and directory identity before input, readback and cleanup. An idle signal
+alone never completes an attempt. The controller captures a private transcript
+and binds completion to an attempt-specific marker and plain-client exit
+or the requested regular handover. On an uncertain launch it inspects the
+original name and ownership marker. On uncertain teardown it retains scratch
+and reports the failure. Only the exact controller-started scratch Core can
+be stopped, after the terminal inventory is empty. The ambient Core and
+unrelated terminals stay up.
+
+### Windows Core qualification matrix
+
+The following observations use native Windows build 26300, PowerShell 7.6.10,
+and Core 0.1.23. Other combinations require equivalent evidence.
+
+| Profile | Native route | Observed qualification |
+|---|---|---|
+| Regular | Codex 0.172.0 with `--no-daemon` | Verified literal input, a linked worktree and cleanup. The integrated TUI retained a matched handover. Bounded exec retained its exit result. |
+| Regular | Claude Code 2.1.337 | Bounded plain-terminal request, completion, evidence and cleanup verified. |
+| Test | Codex 0.172.0 echo and Claude Code 2.1.337 timeout probes | Scratch Core, checkout, empty client homes, delivery roots, literal input, bounded observation and teardown verified. Authenticated model turns remain unqualified until independently exercised with dedicated test-only credentials. |
+| Regular or test | Antigravity, Grok and Hermes | Unqualified. Any regular launch is an explicitly scoped qualification attempt. |
+| Either | Standalone Windows Herdr | Interactive routes remain unavailable. Read-only inspection requires separate attachment proof. |
+
+The existing Driver checkpoint and receiver remain authoritative for phase
+progress. Direct integration with the exclusive implementer runtime is outside
+the Supervisor runner.
+
 ## Observe the existing Driver
 
 ```sh
