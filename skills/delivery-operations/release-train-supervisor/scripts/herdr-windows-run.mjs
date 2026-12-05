@@ -194,7 +194,11 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
         evidence.cleanupFailure = error.message;
       }
     } else evidence.terminalRemoved = true;
-    persist(evidence);
+    try { persist(evidence); }
+    catch (error) {
+      evidence.persistenceFailure = "Could not retain final lifecycle evidence: " + error.message;
+      evidence.failure ??= evidence.persistenceFailure;
+    }
   }
   return evidence;
 }
@@ -300,19 +304,21 @@ function createTestWorkspace(request, git, scratch, env) {
   return directory(target);
 }
 
-function approveTestAgent(request, env, pwsh, records, scratch) {
+function testEnvironment(env, scratch) {
   const codex = path.join(env.USERPROFILE, "codex");
   const claude = path.join(env.USERPROFILE, "claude");
   mkdirSync(codex);
   mkdirSync(claude);
-  if (!request.probe) {
-    const profile = privateDirectory(path.join(records, "test-auth", request.agent), pwsh).path;
-    const [file, dest] = request.agent === "codex" ? ["auth.json", codex] : [".credentials.json", claude];
-    copyFileSync(regularFile(path.join(profile, file), outputLimit), path.join(dest, file));
-  }
   return { ...env, CODEX_HOME: codex, CLAUDE_CONFIG_DIR: claude,
     OPENSPEC_DELIVERY_RECORDS_ROOT: path.join(scratch, "delivery-records"),
     OPENSPEC_DELIVERY_CACHE_ROOT: path.join(scratch, "delivery-cache") };
+}
+
+function stageTestAuth(request, env, pwsh, records) {
+  const profile = privateDirectory(path.join(records, "test-auth", request.agent), pwsh).path;
+  const [file, dest] = request.agent === "codex" ? ["auth.json", env.CODEX_HOME] :
+    [".credentials.json", env.CLAUDE_CONFIG_DIR];
+  copyFileSync(regularFile(path.join(profile, file), outputLimit), path.join(dest, file));
 }
 
 function runtimeEnv(env) {
@@ -425,10 +431,21 @@ async function execute(request) {
   const scratchRoot = profile === "test" ? privateDirectory(request.scratchRoot, pwsh).path : records;
   const scratch = path.join(scratchRoot, attempt);
   const boundWorktree = profile === "regular" ? bindRegular(request, git, records) : null;
+  const agent = invocation(request, exe);
+  const promptSource = request.promptFile === undefined ? undefined : regularFile(request.promptFile, 32 * 1024);
+  need(!promptSource || inside(records, promptSource), "Prompt file is outside the private evidence root");
+  const instruction = path.join(scratch, "instruction.txt");
+  const prompt = request.prompt ?? "Read and follow the private instruction file at " + JSON.stringify(instruction);
+  need(prompt.length > 0 && prompt.length <= 650 && !control.test(prompt) &&
+    !prompt.includes(request.completion), "Prompt must be 1–650 literal characters with an independent completion marker");
+  const readyMarker = ["plain", "probe"].includes(agent.route) ? "HERDR-READY-" + attempt : request.readyText;
+  need(typeof readyMarker === "string" && readyMarker.length > 0 && readyMarker.length <= 120 &&
+    !control.test(readyMarker), "Supply a pinned agent startup indicator");
   mkdirSync(scratch);
   const scratchIdentity = directory(scratch);
   let scratchCore;
   let coreStartAttempted = false;
+  let lifecycleStarted = false;
   let evidence;
   const persist = result => replaceJson(evidenceFile, result);
   try {
@@ -436,37 +453,31 @@ async function execute(request) {
     let workspace = boundWorktree;
     if (profile === "test") {
       env = cleanWindowsEnvironment(process.env, path.join(scratch, "home"));
-      env = approveTestAgent(request, env, pwsh, records, scratch);
+      env = testEnvironment(env, scratch);
       mkdirSync(env.OPENSPEC_DELIVERY_RECORDS_ROOT);
       mkdirSync(env.OPENSPEC_DELIVERY_CACHE_ROOT);
       env.HC_SESSION = "isolated-" + attempt;
-      workspace = createTestWorkspace(request, git, scratch, env);
-      coreStartAttempted = true;
-      scratchCore = startScratchCore(hc, env, ambient, diagnostic);
     }
-    const agent = invocation(request, exe);
-    const prompt = request.prompt ?? (() => {
-      const source = regularFile(request.promptFile, 32 * 1024);
-      need(inside(records, source), "Prompt file is outside the private evidence root");
-      const copy = path.join(scratch, "instruction.txt");
-      copyFileSync(source, copy);
-      return "Read and follow the private instruction file at " + JSON.stringify(copy);
-    })();
-    need(prompt.length > 0 && prompt.length <= 650 && !control.test(prompt) &&
-      !prompt.includes(request.completion), "Prompt must be 1–650 literal characters with an independent completion marker");
-    const readyMarker = ["plain", "probe"].includes(agent.route) ? "HERDR-READY-" + attempt : request.readyText;
-    need(typeof readyMarker === "string" && readyMarker.length > 0 && readyMarker.length <= 120 &&
-      !control.test(readyMarker), "Supply a pinned agent startup indicator");
+    const agentVersion = run([exe, "--version"], { cwd: workspace?.path ?? scratch, env });
+    need(request.agentVersion === undefined || agentVersion === request.agentVersion, "Agent version changed");
+    if (profile === "test") {
+      workspace = createTestWorkspace(request, git, scratch, env);
+      if (!request.probe) stageTestAuth(request, env, pwsh, records);
+    }
+    if (promptSource) copyFileSync(promptSource, instruction);
     const manifest = path.join(scratch, "launch.json");
     const childExit = path.join(scratch, "exit.json");
     const childPid = path.join(scratch, "process.json");
     const handover = request.requireHandover ? path.join(scratch, "handover.json") : undefined;
-    const agentVersion = run([exe, "--version"], { cwd: workspace.path, env });
-    need(request.agentVersion === undefined || agentVersion === request.agentVersion, "Agent version changed");
     const completion = request.probe ? "HERDR-RECEIVED-" + attempt : request.completion;
     writeJson(manifest, { argv: agent.argv, cwd: workspace.path, env: profile === "test" ? env : null,
       route: agent.route, readyMarker, attempt, childExit, childPid, handover, probe: request.probe });
     const launch = [process.execPath, script, "--child", manifest];
+    if (profile === "test") {
+      coreStartAttempted = true;
+      scratchCore = startScratchCore(hc, env, ambient, diagnostic);
+    }
+    lifecycleStarted = true;
     evidence = await runCoreLifecycle({
       ...request, ...agent, attempt, workspace, prompt, readyMarker, launch,
       name: "herdr-" + attempt.replaceAll("-", "").slice(0, 20),
@@ -507,7 +518,8 @@ async function execute(request) {
     }
   } catch (error) {
     if (evidence) evidence.cleanupFailure ??= error.message;
-    else evidence = { attempt, profile, failure: error.message, terminalRemoved: !coreStartAttempted };
+    else evidence = { attempt, profile, failure: error.message,
+      terminalRemoved: !lifecycleStarted && (!coreStartAttempted || Boolean(scratchCore)) };
   } finally {
     const canRetire = evidence.terminalRemoved && !evidence.cleanupFailure && (!coreStartAttempted || scratchCore);
     if (canRetire) {
@@ -522,7 +534,8 @@ async function execute(request) {
       } catch (error) { evidence.cleanupFailure ??= error.message; }
     }
     if (!evidence.scratchRemoved) evidence.quarantinedScratch = scratch;
-    persist({ ...evidence, diagnostics });
+    try { persist({ ...evidence, diagnostics }); }
+    catch (error) { evidence.failure ??= "Could not retain final attempt evidence: " + error.message; }
   }
   return { evidenceFile, ok: evidence.completed === true && evidence.terminalRemoved === true &&
     evidence.scratchRemoved === true && !evidence.failure && !evidence.cleanupFailure,

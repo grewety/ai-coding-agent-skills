@@ -103,7 +103,8 @@ test("Windows Herdr requires an explicit execution profile and rejects ambiguous
 test("Windows Core runs reconcile uncertain launch and clean up only the pinned terminal", async () => {
   const { runCoreLifecycle } = await import(new URL("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs", import.meta.url));
   const prompt = "Keep $USD and 'quotes' literal";
-  for (const result of ["success", "timeout", "uncertain", "replaced"]) {
+  for (const result of ["success", "timeout", "uncertain", "replaced", "persist-replaced"]) {
+    const replaced = result.endsWith("replaced");
     let ticking = 0;
     let observed = null;
     let delivered;
@@ -136,7 +137,7 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
           mutations.push(verb);
           assert.equal(address, "t3");
           delivered = input;
-          if (result === "replaced") observed = { ...observed, pid: 43 };
+          if (replaced) observed = { ...observed, pid: 43 };
           return "{}";
         case "wait":
           assert.equal(address, "t3");
@@ -156,15 +157,19 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
       }
     };
     const checkpoints = [];
-    const evidence = await runCoreLifecycle(request, { call, persist: value => checkpoints.push(structuredClone(value)),
+    const evidence = await runCoreLifecycle(request, { call, persist(value) {
+      if (result === "persist-replaced" && value.cleanupFailure) throw new Error("disk full");
+      checkpoints.push(structuredClone(value));
+    },
       identify(file) { assert.equal(file, request.workspace.path); return request.workspace; },
       now: () => ticking, pause: ms => { ticking += ms; },
     });
     if (result !== "uncertain") assert.equal(delivered, prompt);
-    if (result === "replaced") {
+    if (replaced) {
       assert.deepEqual(mutations, ["run", "send"]);
       assert.match(evidence.cleanupFailure, /replaced/);
       assert.notEqual(evidence.terminalRemoved, true);
+      if (result === "persist-replaced") assert.match(evidence.persistenceFailure, /disk full/);
     } else {
       assert.deepEqual(mutations, result === "uncertain" ? ["run", "kill", "rm"] : ["run", "send", "kill", "rm"]);
       assert.equal(evidence.terminalRemoved, true);
