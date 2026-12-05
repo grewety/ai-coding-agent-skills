@@ -89,6 +89,53 @@ test("all workflow files pin external references and disable checkout credential
   await checkWorkflowDirectory(fileURLToPath(new URL("../.github/workflows/", import.meta.url)));
 });
 
+function checkVerifyPermissions(workflow) {
+  assert.deepEqual(readKeyword(workflow, "permissions", "ci.yml"), { contents: "read" });
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    assert.equal(readKeyword(job, "permissions", `ci.yml: jobs.${name}`), undefined);
+  }
+}
+
+test("verification deduplicates pull-request pushes and preserves the required read-only check", async () => {
+  const source = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const workflow = parseDocument(source).toJS();
+  assert.deepEqual(readKeyword(workflow, "on", "ci.yml"), {
+    push: { branches: ["main"] },
+    pull_request: null,
+  });
+  assert.deepEqual(workflow.concurrency, {
+    group: "${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}",
+    "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
+  });
+  checkVerifyPermissions(workflow);
+  const { "verify-native": native, verify } = workflow.jobs;
+  assert.deepEqual(Object.keys(workflow.jobs).sort(), ["verify", "verify-native"]);
+  assert.equal(native["runs-on"], "${{ matrix.os }}");
+  assert.deepEqual(native.strategy.matrix, { os: ["ubuntu-latest", "macos-latest", "windows-latest"] });
+  assert.equal(native.strategy["fail-fast"], false);
+  const setupNode = native.steps.find(({ uses }) => uses?.startsWith("actions/setup-node@"));
+  assert.equal(setupNode?.with["node-version"], 22);
+  assert.deepEqual(native.steps.filter(({ run }) => run?.startsWith("npm ")), [
+    { run: "npm ci" },
+    { if: "matrix.os == 'ubuntu-latest'", run: "npm test" },
+    { if: "matrix.os == 'macos-latest' || matrix.os == 'windows-latest'", run: "npm test -- --portable" },
+    { run: "npm run build" },
+  ]);
+  assert.equal(verify.name, "verify");
+  assert.equal(verify.needs, "verify-native");
+  assert.equal(verify.if, "${{ always() }}");
+  assert.deepEqual(verify.steps, [
+    { run: 'test "$NATIVE_RESULT" = success', env: { NATIVE_RESULT: "${{ needs.verify-native.result }}" } },
+  ]);
+});
+
+test("verification permissions reject a mixed-case job override", () => {
+  for (const job of ["verify-native", "verify"]) {
+    const workflow = { permissions: { contents: "read" }, jobs: { [job]: { Permissions: { contents: "write" } } } };
+    assert.throws(() => checkVerifyPermissions(workflow), /use canonical key permissions instead of Permissions/);
+  }
+});
+
 test("Pages deploys after a read-only build on main pushes or manual dispatch", async () => {
   const source = await readFile(new URL("../.github/workflows/publish-skills.yml", import.meta.url), "utf8");
   const workflow = parseDocument(source).toJS();
