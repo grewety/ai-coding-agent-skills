@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.8.1
+
+### Features
+
+- None in this patch release.
+
+### Fixes
+
+- Accept equivalent Windows short and long checkout paths while refusing junctions, symbolic links, volume mounts, and mismatched Git roots.
+- Report skipped GitHub authentication in offline doctor and keep partial-clone baseline inspection local.
+- Keep category-level companion files out of readiness lint's skill package overlap warnings.
+
+### Documentation
+
+- Clarify offline reporting and the `--online` authentication check for doctor.
+
+### Operations and governance
+
+- Verify the packaged doctor and reconcile help from the installed npm shim.
+
 ## v1.8.0
 
 ### Features

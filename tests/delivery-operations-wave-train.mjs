@@ -9,6 +9,37 @@ import { fileURLToPath } from "node:url";
 import { date, digest, exists, gitIn, note, read, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
 
 export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersFor }) {
+  test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
+    const { vault, repo, put, plan } = await waveFixture(t);
+    const category = "skills/delivery-operations";
+    const categoryFile = `${category}/AGENTS.md`;
+    const firstSkill = `${category}/wiki-delivery-sync`;
+    const secondSkill = `${category}/release-train-supervisor`;
+    for (const directory of [firstSkill, secondSkill]) await mkdir(path.join(repo, directory), { recursive: true });
+    await write(repo, categoryFile, "# Category contract\n");
+    const projectPath = "projects/alpha/PROJECT.md";
+    const original = await read(vault, projectPath);
+    const profile = original.replace("---\n", `---\nparallel_companions: ${categoryFile}\n`);
+    await write(vault, projectPath, profile + `\n## Parallelism & Conflict Playbook\n\nReconcile ${categoryFile} on rebase.\n`);
+    const putWithCompanion = async (slug, file) => {
+      const id = await put(slug);
+      const brief = `projects/alpha/briefs/next/${id}.md`;
+      await write(vault, brief, (await read(vault, brief)).replace(/^scope_paths: .+$/m, `scope_paths: ${file}, ${categoryFile}`));
+      return id;
+    };
+    const first = await putWithCompanion("wiki", `${firstSkill}/wiki.mjs`);
+    const second = await putWithCompanion("supervisor", `${secondSkill}/supervisor.mjs`);
+    const ready = () => plan("--project", "alpha", "--readiness-lint");
+    const initial = ready();
+    assert.deepEqual(new Set(recommendedIds(initial)), new Set([first, second]), JSON.stringify(initial.excluded));
+    assert.ok(initial.readiness.every(({ message }) => !message.includes("unsequenced scope overlap")));
+    const third = await putWithCompanion("another-wiki", `${firstSkill}/scaffold.mjs`);
+    const overlaps = ready().readiness.filter(({ message }) => message.includes("unsequenced scope overlap"));
+    assert.equal(overlaps.length, 1);
+    assert.ok([first, third, firstSkill].every((part) => overlaps[0].message.includes(part)));
+    assert.doesNotMatch(overlaps[0].message, /AGENTS\.md/);
+  });
+
   test("runtime upgrade recognizes both previous wave inventories and rejects unowned modules", async (t) => {
     const root = await scratch(t);
     gitIn(root, "init", "-q");
@@ -21,7 +52,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const recordedPath = "_meta/baseline/1.json";
     assert.ok(recorded);
     const recordedBytes = await read(root,recordedPath);
-    await write(root,recordedPath,recordedBytes.replace('"skill_version": "1.8.0"','"skill_version": "1.7.2"'));
+    await write(root,recordedPath,recordedBytes.replace('"skill_version": "1.8.1"','"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
     const manifest = JSON.parse(await read(root, manifestFile));
     const recapBytes = await read(root, recap);

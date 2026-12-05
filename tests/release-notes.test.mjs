@@ -15,14 +15,14 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-fixture-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const output = path.join(scratch, "dist");
-  const config = { root, output, tag: "v1.8.0" };
+  const config = { root, output, tag: "v1.8.1" };
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
-  assert.match(first, /\| wiki-delivery-sync \| 1\.8\.0 \| 24 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.8\.1 \| 24 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.8.0/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.8.0"', "@grewety/delivery-wiki@1.8.0 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.8.1/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.8.1"', "@grewety/delivery-wiki@1.8.1 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }
@@ -38,8 +38,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   }
   assert.equal((await readFile(path.join(output, "SHA256SUMS.txt"), "utf8")).split("\n").filter(Boolean).length,
     catalog.skills.length + catalog.plugins.length + catalog.starters.length + 2);
-  await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v01.8.0" }), /exact vX.Y.Z tag/);
-  await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v1.8.1" }), /does not match/);
+  await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v01.8.1" }), /exact vX.Y.Z tag/);
+  await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v1.8.2" }), /does not match/);
   const changedSource = path.join(scratch, "changed-source");
   await mkdir(changedSource);
   for (const relative of ["skills", ".claude-plugin", "packages", "scripts/installers", "LICENSE", "CHANGELOG.md"]) {
@@ -77,7 +77,7 @@ test("release notes reject cross-category entries and plugin README drift with m
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-catalog-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const output = path.join(scratch, "dist");
-  const config = { root, output, tag: "v1.8.0" };
+  const config = { root, output, tag: "v1.8.1" };
   const { catalog } = await buildDistribution({ root, output });
   const catalogPath = path.join(output, "downloads", "index.json");
   const swapped = structuredClone(catalog);

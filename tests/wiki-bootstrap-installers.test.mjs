@@ -98,7 +98,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.8\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.8\.1\s*$/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*doctor.*reconcile.*view/);
   const reference = await referenceVault(path.join(scratch, "canonical"), env);
   await cli("init", "npm-vault", "--yes");
@@ -108,7 +108,12 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     await install(shellTarget, "--yes");
     await assertVault(shellTarget, env, reference);
   }
-  for (const command of ["doctor", "reconcile", "view"]) await cli(command, "--root", "npm-vault");
+  assert.match((await cli("doctor", "--root", "npm-vault")).stdout, /\[SKIP\] gh:.*--online/);
+  for (const command of ["doctor", "reconcile"]) {
+    assert.match((await cli(command, "--help")).stdout,
+      new RegExp(`^  node scripts/wiki\\.mjs ${command} .+\\[--online\\]`, "m"));
+  }
+  for (const command of ["reconcile", "view"]) await cli(command, "--root", "npm-vault");
   const source = (await discoverSkillPackages({ root })).find(({ name }) => name === "wiki-delivery-sync");
   const packed = await inventory(path.join(consumer, "node_modules/@grewety/delivery-wiki/dist/wiki-delivery-sync"));
   assert.deepEqual(Object.keys(packed).sort(), source.files.map((file) => file.split("/").join(path.sep)).sort());

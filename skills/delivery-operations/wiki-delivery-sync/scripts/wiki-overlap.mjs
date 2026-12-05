@@ -578,6 +578,7 @@ export function lintNextBriefs(root, project) {
     }
     for (const token of scope.unresolvedScope) findings.push(`${data.change_id} has unusable scope ${token}`);
     const observedDirectories = new Set();
+    const plannedDirectories = new Set();
     for (const name of new Set([...scope.paths,...scope.declaredPaths.keys()])) {
       if (name === ".") continue;
       try {
@@ -590,6 +591,7 @@ export function lintNextBriefs(root, project) {
           }
           continue;
         }
+        if (scope.declaredPaths.get(name) === "directory" && !repo.repoFiles.has(name)) plannedDirectories.add(name);
         const parent = path.posix.dirname(name);
         if (scope.declaredPaths.get(name)==="file" &&
             lstatSync(parent === "." ? repo.repoRoot : safeVaultPath(repo.repoRoot, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
@@ -599,13 +601,14 @@ export function lintNextBriefs(root, project) {
       }
       findings.push(`${data.change_id} has missing scope ${name}`);
     }
-    scopes.push({ id: data.change_id, ...scope, observedDirectories });
+    const skillPackages = new Set(scope.paths.map((name) => extractSkillPackage(name, (candidate) =>
+      observedDirectories.has(candidate) || repo.directories.has(candidate) || plannedDirectories.has(candidate))).filter(Boolean));
+    scopes.push({ id: data.change_id, ...scope, observedDirectories, skillPackages });
   }
   for (const [index, left] of scopes.entries()) {
     for (const right of scopes.slice(index + 1)) {
       if (left.dependencies.some(({ target }) => target === right.id) || right.dependencies.some(({ target }) => target === left.id)) continue;
-      const skills = new Set(left.paths.map(extractSkillPackage).filter(Boolean));
-      const common = [...new Set(right.paths.map(extractSkillPackage).filter((skill) => skills.has(skill)))];
+      const common = [...right.skillPackages].filter((skill) => left.skillPackages.has(skill));
       const capabilityPaths = new Set([left,right].flatMap(({paths,specs,declaredPaths,observedDirectories}) => [
         ...specs.map((spec) => `openspec/specs/${spec}`),
         ...paths.map((name) => /^(openspec\/specs\/.+?)\/spec\.md$/.exec(name)?.[1]).filter(Boolean),
@@ -973,7 +976,7 @@ export function pathsOverlap(left, right) {
   return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
 }
 
-function extractSkillPackage(relPath) {
-  const m = relPath.match(/^(skills\/[^/]+\/[^/]+)(?:\/|$)/);
-  return m ? m[1] : null;
+function extractSkillPackage(relPath, isDirectory = () => true) {
+  const match = /^(skills\/[^/]+\/[^/]+)(\/|$)/.exec(relPath);
+  return match && (match[2] || isDirectory(match[1])) ? match[1] : null;
 }

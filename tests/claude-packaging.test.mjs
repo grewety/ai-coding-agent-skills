@@ -47,7 +47,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.9.0");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.9.1");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));
@@ -106,6 +106,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const starterSource = starterFiles();
   assert.deepEqual(Object.keys(starterArchive).sort(), Object.keys(starterSource).sort());
   for (const [name, bytes] of Object.entries(starterSource)) assert.deepEqual(Buffer.from(starterArchive[name]), bytes);
+  assert.match(Buffer.from(starterArchive["scripts/wiki.mjs"]).toString("utf8"), /Skipped offline\. Use --online/);
   assert.equal(starterArchive["_meta/local.md"], undefined);
   assert.deepEqual(catalog.skills.map(({ name }) => name), packages.map(({ name }) => name));
   assert.equal(catalog.skills.length, 9);

@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.9.0, wiki sync
-  is 1.8.0, and Supervisor is 1.5.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.9.1, wiki sync
+  is 1.8.1, and Supervisor is 1.5.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -55,9 +55,14 @@ and `head_branch` for a fork or a custom branch.
 For remote scope preflight, run `node scripts/wiki.mjs overlap-check --project <project> <id> --online`.
 It checks open PRs against commit-pinned diffs, including both names of a
 renamed file. Incomplete GitHub evidence leaves the result pending. Local
-reconcile and overlap checks work offline. Run `node scripts/wiki.mjs doctor --readiness-lint`
+reconcile and overlap checks work offline. Doctor reports skipped GitHub
+authentication by default. Use `node scripts/wiki.mjs doctor --online` to check
+the current GitHub CLI login. A missing baseline object in a partial clone is
+reported as unavailable during local inspection.
+Run `node scripts/wiki.mjs doctor --readiness-lint`
 or `node scripts/wiki.mjs wave-plan --readiness-lint` for warnings about next-brief scope paths
-and unsequenced package or capability collisions. Write an explicit new file path
+and unsequenced package or capability collisions. A category contract file
+shared by disjoint briefs does not count as a skill package collision. Write an explicit new file path
 without a trailing slash and end a directory scope with `/`.
 
 Before moving or shipping a lane entry, fetch the verified shared upstream.

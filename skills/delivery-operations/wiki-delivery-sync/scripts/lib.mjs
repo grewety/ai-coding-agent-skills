@@ -291,8 +291,13 @@ export function withLock(root, fn) {
   }
 }
 
+export function localGitEnv() {
+  // Wiki Git callers inspect or edit local state. GitHub operations use gh separately.
+  return { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+}
+
 export function git(cwd, args, { allowFailure = false, maxBuffer = 1024 * 1024 } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer, stdio: ["ignore", "pipe", "pipe"] });
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer, env: localGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
   if (result.error) throw result.error;
   if (result.status !== 0 && !allowFailure) {
     throw new Error((result.stderr || result.stdout || `git ${args.join(" ")} failed`).trim());
