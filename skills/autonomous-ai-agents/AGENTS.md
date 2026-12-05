@@ -30,6 +30,7 @@ Herdr pane-selection helper.
 
 ## Local Contracts
 
+- Preserve the fixed search order derived from trusted native reviewer, Node and supervisor paths. Windows CLI inventory observes validated shims through the shared native Job Object supervisor. Direct reviewer and worker execution requires native executable qualification. Static AgY review uses a sealed strict settings file denying commands.
 - Bind Direct-CLI review to the verified integrated parent, exact client, packet and phase. Keep the native implementer qualification and settlement independent.
 
 

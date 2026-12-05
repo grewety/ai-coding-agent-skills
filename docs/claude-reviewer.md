@@ -1,6 +1,12 @@
 # Direct-CLI independent review
 
-Install core skill 0.36.0 from the optional `autonomous-orchestration` 1.26.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.37.0 from the optional `autonomous-orchestration` 1.27.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+
+Versioned admission binds the trusted tools and fixed launch roots. Shell PATH reordering preserves admission when it resolves the same tools and roots. Changing the resolved reviewer, supervisor or authentication root still invalidates admission. The repository's integrated token policy allows 20 cumulative packets across planning and candidate reviews. A signed extension can raise a lower held packet allowance within the verified integrated ceiling on the same ledger.
+
+For static AgY delta review, use the qualified Direct-CLI route. It supplies inline packet data through the native JSONL interface and passes an explicit `--settings` file that denies `command(*)` in strict mode with empty allow and ask lists. This keeps gate execution with the Driver.
+
+On a versioned host, retain a separately observed harmless command request that the exact AgY runtime denied before any process started. Bind its reference, settings digest, `outcome: "denied"`, and `commandStarted: false` in `nativeQualification.commandDenial`. Static review admission fails if that qualification is missing or does not match the sealed settings.
 
 Direct-CLI summaries flag mixed-model runs and identify the model used for each
 packet. Claude whole-file coverage includes assigned zero-byte files when the

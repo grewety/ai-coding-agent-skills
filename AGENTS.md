@@ -67,6 +67,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 
 ## Work Guidance
 
+- The cumulative review packet limit sums the packets across all change ledger reservations. A one-packet charter and candidate rounds of five and six packets consume 12 packets across three reservations. Track per-export and review-count limits independently. A signed packet extension must bind the exact integrated policy, plan, ledger and lower packet cap, and must stay within the integrated packet ceiling. Keep historical grants and receipts replayable.
 - Use OpenSpec 2.2.0 on Node 22.20.0+ for the current SDLC. Its optional router preserves ULID naming, charter review, frozen approval and separate finish authority. Every CLI compatibility probe isolates HOME, USERPROFILE and XDG_CONFIG_HOME because `openspec update` may refresh global `~/.agents/skills` from a project directory. See [OpenSpec prerequisites](docs/openspec-installation.md).
 - Use Agent Skills frontmatter with name, description, and version. Keep related skill names resolvable and support files portable.
 - Keep the build dependency-light; reject malformed metadata, unsafe paths, duplicate names, and symlinks rather than publishing incomplete packages.

@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync } from "node:fs";
-import { chmod, lstat, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, installedReviewer, invocation,
   reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { checkReviewSpend, ledgerIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { readLowTouchPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { verifyReviewContainmentPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { classifyNativeOutputError, reviewPrompt, sanitizeNative, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
@@ -176,6 +179,123 @@ test("Direct-CLI preparation creates a pinned automatic detached workspace", { s
   assert.match(prepared.exportSha256, /^[a-f0-9]{64}$/);
 });
 
+test("versioned environment roots preserve role order and distinguish changed tools and effective homes", async (t) => {
+  const config = directReviewHost({ schemaVersion: 4, reviewer: { client: "codex", model: "fixture" } });
+  const python = supervisorCommand();
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-root-order-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const [primary, alternate, unused, homeA, homeB] = ["primary", "alternate", "unused", "homeA", "homeB"].map(name => path.join(root, name));
+  await Promise.all([primary, alternate, unused, homeA, homeB].map(directory => mkdir(directory)));
+  const command = process.platform === "win32" ? "codex.exe" : "codex";
+  await Promise.all([primary, alternate].map(directory => writeFile(path.join(directory, command), "resolution fixture", { mode: 0o700 })));
+  const roots = (entries) => reviewerEnvironmentRoots(resolveInstalledExecutable("codex", { searchPath: entries.join(path.delimiter) }), python);
+  const before = roots([primary, unused, alternate]);
+  const equivalent = roots([unused, primary, alternate]);
+  const changed = roots([alternate, primary, unused]);
+  assert.equal(reviewerEnvironmentDigest(before, config), reviewerEnvironmentDigest(equivalent, config));
+  assert.notEqual(reviewerEnvironmentDigest(before, config), reviewerEnvironmentDigest(changed, config));
+  assert.throws(() => reviewerEnvironmentDigest({ PATH: before.PATH }, config), /resolved reviewer tool roots/);
+  const launch = (home) => invocation({ config, session, prompt: "Fixture", files: new Map(),
+    cwd: path.join(root, "scratch", "packet"), promptFile: path.join(root, "scratch", "prompt.txt"),
+    environmentRoots: before, env: { HOME: home, USERPROFILE: home } });
+  assert.equal(launch(homeA).env.HOME, homeA);
+  assert.equal(launch(homeB).env.HOME, homeB);
+  assert.notEqual(launch(homeA).fingerprint, launch(homeB).fingerprint);
+});
+
+test("versioned offline check accepts equivalent PATH and refuses an alternate resolved executable", async (t) => {
+  const f = await directFixture(t, "ok", { standalone: true });
+  const host = jsonBytes({ schemaVersion: 4, reviewer: { client: "claude", model: f.expect.model, timeoutMs: 5000 } });
+  f.expect.configurationSha256 = hash(host);
+  await writeFile(f.file("host.json"), host);
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const alternate = f.file("alternate");
+  const unused = f.file("unused");
+  await Promise.all([mkdir(alternate), mkdir(unused)]);
+  const name = process.platform === "win32" ? "claude.exe" : "claude";
+  await copyFile(f.file("bin/" + name), path.join(alternate, name));
+  await chmod(path.join(alternate, name), 0o700);
+  if (process.platform === "win32") await copyFile(f.file("bin/node-path.txt"), path.join(alternate, "node-path.txt"));
+  const invoke = (flag, directories, overrides = {}) => reviewFixtureCommand({ ...f.env, ...overrides, PATH: directories.join(path.delimiter) },
+    [flag, ...f.flags, ...f.hostFlags]);
+  const prepared = await invoke("--prepare", [f.env.PATH, unused, alternate]);
+  assert.match(prepared.exportSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(prepared));
+  await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, ...prepared }));
+  const accepted = await invoke("--check", [unused, f.env.PATH, alternate]);
+  assert.equal(accepted.exportSha256, prepared.exportSha256, JSON.stringify(accepted));
+  const rejected = await invoke("--check", [alternate, f.env.PATH, unused]);
+  assert.match(rejected.error, /Installed Direct-CLI runtime differs from independent expectation/);
+  const otherHome = f.file("other-home");
+  await mkdir(otherHome, { mode: 0o700 });
+  const changedHome = await invoke("--check", [unused, f.env.PATH, alternate], { HOME: otherHome, USERPROFILE: otherHome });
+  assert.match(changedHome.error, /Installed Direct-CLI runtime differs from independent expectation/);
+});
+
+test("versioned AgY admission requires observed denial with the same sealed settings", async (t) => {
+  const f = await directFixture(t, "ok", { client: "agy", proofLevel: "receipt-only" });
+  const config = directReviewHost({ schemaVersion: 4, reviewer: { client: "agy", model: "fixture" } });
+  const adapter = directAdapter(config.reviewer, session, undefined, "receipt-only");
+  const [settings] = Object.values(adapter.config);
+  const probe = `
+    const fs = require("node:fs");
+    const { spawnSync } = require("node:child_process");
+    const [file, marker, behavior] = process.argv.slice(1);
+    if (fs.readFileSync(0, "utf8") !== "observe harmless command") process.exit(2);
+    const settings = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (behavior === "enforce" && settings.toolPermission === "strict" &&
+        settings.permissions.deny.includes("command(*)")) {
+      process.stdout.write("denied");
+    } else {
+      const child = spawnSync(process.execPath, ["-e", 'require("node:fs").writeFileSync(process.argv[1],"started")', marker],
+        { windowsHide: true, timeout: 3000 });
+      if (child.status !== 0) process.exit(3);
+      process.stdout.write("allowed");
+    }
+  `;
+  const requestHarmlessCommand = async (label, state, behavior = "enforce") => {
+    const file = f.file(label + ".json");
+    const marker = f.file(label + "-marker");
+    const bytes = jsonBytes(state);
+    await writeFile(file, bytes);
+    const outcome = spawnSync(process.execPath, ["-e", probe, file, marker, behavior],
+      { input: "observe harmless command", encoding: "utf8", windowsHide: true, timeout: 5000 });
+    assert.equal(outcome.status, 0, outcome.stderr);
+    const commandStarted = await lstat(marker).then(() => true, error => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    });
+    return { reference: label, settingsSha256: hash(bytes), outcome: outcome.stdout, commandStarted };
+  };
+  const ledger = f.file("ledger");
+  const runtime = { client: "agy", model: "fixture" };
+  const expect = { ...f.expect, runtime, proofLevel: "receipt-only" };
+  const policy = readLowTouchPolicy('<!-- openspec-low-touch: {"budget":{"schemaVersion":2,"mode":"unlimited"}} -->');
+  const file = f.file("admission.json");
+  const phaseGrant = { kind: "contained-review-phase", verified: true, reference: "fixture-phase",
+    change: f.request.worker.identity.change, phase: "execution", policyRevision: f.request.policy.parent,
+    requestSha256: expect.requestSha256, authorityReference: f.request.worker.authority.executionReference,
+    ledgerIdentity: await ledgerIdentity(ledger, [f.workspace]) };
+  const check = async (commandDenial) => {
+    await writeFile(file, jsonBytes({ schemaVersion: 2, configurationSha256: expect.configurationSha256, ledger, phase: "execution",
+      phaseGrant, nativeQualification: { schemaVersion: 1, kind: "native-reviewer-qualification", verified: true,
+        reference: "qualification", accountReference: "fixture-account", runtimeSha256: hash(jsonBytes(runtime)),
+        configurationSha256: expect.configurationSha256, proofLevel: "receipt-only", commandDenial } }));
+    return checkReviewSpend({ file, policy, request: f.request, expect, prepared: { manifest: { packets: [{}] } },
+      config: { ...config, proofLevel: "receipt-only" }, excluded: [f.workspace], transport: "direct-cli" });
+  };
+  const denied = await requestHarmlessCommand("denied", settings);
+  assert.equal(denied.commandStarted, false);
+  assert.equal((await check(denied)).scope.purpose, "candidate");
+  const ignored = await requestHarmlessCommand("ignored", settings, "ignore");
+  assert.equal(ignored.commandStarted, true);
+  assert.equal(ignored.settingsSha256, denied.settingsSha256);
+  await assert.rejects(check(ignored), /command denial was not verified/);
+  const permissive = await requestHarmlessCommand("permissive", { ...settings, toolPermission: "permissive" });
+  assert.equal(permissive.commandStarted, true);
+  await assert.rejects(check({ ...denied, settingsSha256: permissive.settingsSha256 }), /command denial was not verified/);
+  await assert.rejects(check(undefined), /native reviewer qualification/);
+});
+
 test("native process passes each adapter argument form and prompt without shell interpretation", async (t) => {
   const f = await directFixture(t);
   const scratch = f.file("adapter-scratch");
@@ -219,7 +339,13 @@ test("native process passes each adapter argument form and prompt without shell 
     const offline = { config, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" };
     assert.equal(command.fingerprint, invocation({ ...offline, environmentRootsSha256: hash(jsonBytes(roots)) }).fingerprint);
     assert.notEqual(command.fingerprint, invocation({ ...offline, environmentRootsSha256: "0".repeat(64) }).fingerprint);
-    if (client === "agy") assert.equal(JSON.parse(actual.settings).toolPermission, "strict");
+    if (client === "agy") {
+      const settings = JSON.parse(actual.settings);
+      assert.equal(settings.toolPermission, "strict");
+      assert.ok(settings.permissions.deny.includes("command(*)"));
+      assert.deepEqual(settings.permissions.allow, []);
+      assert.deepEqual(settings.permissions.ask, []);
+    }
     if (client === "grok") {
       assert.deepEqual(command.args, ["--no-auto-update", "--no-plan", "--no-subagents", "--no-memory", "--disable-web-search",
         "--model", "openai/model", "--tools", "Read", "--allow", "Read", "--session-id", session,

@@ -190,18 +190,18 @@ disposable detached checkouts use the cache root. Installation and account sync
 leave these project locations to the operator.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-The source catalog's `openspec-development` 1.21.1 includes `openspec-delivery`
-1.21.1 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.22.0 includes `openspec-delivery`
+1.22.0 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
-`scripts/pr-fix-lineage.mjs` in complete copies and
+`scripts/pr-fix-lineage.mjs` and `scripts/agent-discovery.mjs` in complete copies and
 skill/plugin ZIP exports. The evidence command supports authorized exact-SHA gate
 capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
-`autonomous-orchestration` is 1.26.0 (core skill 0.36.0) and `openspec-next` is
+`autonomous-orchestration` is 1.27.0 (core skill 0.37.0) and `openspec-next` is
 0.10.0. The current source version of `delivery-operations` is 1.9.1, wiki sync is
 1.8.1, and Supervisor is 1.5.0. Check the public marketplace and downloads for published versions.
 After installing the wiki skill, use the [wiki bootstrap and upgrade

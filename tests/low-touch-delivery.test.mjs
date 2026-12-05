@@ -16,7 +16,7 @@ import { sha256 } from "../skills/software-development/openspec-delivery/scripts
 import { standingTriggerDecision } from "../skills/software-development/openspec-delivery/scripts/external-verification.mjs";
 import { claimPrRemediation, completePrRemediation, rebindContentAuthority, sealBrief } from "../skills/software-development/openspec-delivery/scripts/operator-records.mjs";
 import { readLowTouchPolicy, reviewAuthority } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
-import { prRemediationAdmission } from "../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs";
+import { prRemediationAdmission, resolveDeliveryPolicy } from "../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs";
 import { buildExport, changedEntries, git as reviewGit, jsonBytes, tree } from
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 
@@ -27,6 +27,21 @@ const dir = `openspec/changes/${change}`;
 const delta = "## ADDED Requirements\n\n### Requirement: Result\nThe result SHALL pass.\n\n#### Scenario: Pass\n- **WHEN** the result is read\n- **THEN** it passes\n";
 const current = "---\nmetadata_version: 1\nartifact: spec\ncapability: result\n---\n# Result\n\n## Requirements\n\n" + delta.slice(delta.indexOf("### "));
 const tasks = "# Tasks\r\n\r\n- [ ] 1.1 Réal outcome\r\n\r\n```md\r\n- [ ] 1.2 example\r\n```\r\n";
+
+test("delivery policy preserves the integrated accounting mode for brief continuation", () => {
+  const parent = "a".repeat(40);
+  const inputs = Object.fromEntries(["openspec/config.yaml", dir + "/.openspec.yaml", dir + "/proposal.md",
+    dir + "/tasks.md"].map((file) => [file, "b".repeat(64)]));
+  const selection = { revision: parent, reference: "verified-parent", preExecutionReview: false, continuousGoal: false };
+  const token = { schemaVersion: 2, mode: "tokens", maxInvocationTokens: 10, maxRunTokens: 20, maxChangeTokens: 50 };
+  for (const payload of [{ budget: token }, { maxTotalUsd: 5 }]) {
+    const lowTouch = readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(payload)} -->`);
+    const context = { ok: true, change, inputs, parent, target: parent, lowTouch };
+    const policy = resolveDeliveryPolicy({ phase: "draft", context, selection, contractPaths: [] });
+    assert.deepEqual(policy.lowTouch, lowTouch);
+    assert.equal(policy.lowTouch.budget?.mode, payload.budget?.mode);
+  }
+});
 const gateArgv = ["/usr/bin/true"];
 const baselineTemplates = new Map();
 const templateRoots = new Set();

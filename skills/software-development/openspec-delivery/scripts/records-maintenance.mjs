@@ -272,13 +272,29 @@ export async function runDeliveryCli(deliveryCommand, argv) {
   try {
     const [command, ...args] = argv;
     const recordsCommand = ["records-paths", "prune"].includes(command);
+    const watchCommand = command === "pr-watch";
     const pathOptions = ["repo", "target", "project", "change", "config-root", "records-root", "cache-root", "host-config", "ttl-days"];
     const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" },
-      "settle-all": { type: "boolean" }, ...(recordsCommand ? { "dry-run": { type: "boolean" },
+      "settle-all": { type: "boolean" }, ...(watchCommand ? { repo: { type: "string", multiple: true }, help: { type: "boolean" } } : {}),
+      ...(recordsCommand ? { "dry-run": { type: "boolean" },
         ...Object.fromEntries(pathOptions.map((key) => [key, { type: "string" }])) } : {}) } });
+    if (watchCommand && values.help) {
+      writeFileSync(1, "Usage: delivery-cli.mjs pr-watch --input <file> [--repo <owner/repo>] [--settle-all] [--json]\n" +
+        "Poll an existing pull request read-only at the exact head. Input supplies number, head, timeoutMs, intervalMs, " +
+        "repository (or --repo), and requiredChecks when settling all checks.\n");
+      return;
+    }
     need(values.input ? values.input.length === 1 : recordsCommand, "Expected one --input JSON file");
     need(!values["settle-all"] || command === "pr-watch", "--settle-all is only valid for pr-watch");
     const input = values.input ? readJson(values.input[0]) : {};
+    if (watchCommand && values.repo) {
+      const [repository] = values.repo;
+      need(values.repo.length === 1 && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
+        (input.repository === undefined || typeof input.repository === "string" &&
+          input.repository.toLowerCase() === repository.toLowerCase()),
+        "Conflicting PR repository selection");
+      input.repository ??= repository;
+    }
     if (recordsCommand) {
       for (const key of pathOptions) if (values[key] !== undefined) {
         const field = key.replace(/-([a-z])/g, (_, c) => c.toUpperCase());

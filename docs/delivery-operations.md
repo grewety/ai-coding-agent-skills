@@ -6,6 +6,11 @@ history across sessions. The adopting project owns approval, phase grants, and
 source of truth. Native OpenSpec retains specifications, `tasks.md` and
 delivery evidence.
 
+Drivers can use `node "<absolute path to openspec-delivery>/scripts/delivery-cli.mjs" pr-watch --input <file> --repo <owner/repo>`
+to poll an existing PR at its exact head. Drivers need authorization to read
+the selected repository. The command performs read-only polling, and its repository
+must agree with any identity in the input.
+
 ## Install and verify
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select

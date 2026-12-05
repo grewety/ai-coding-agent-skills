@@ -5,7 +5,7 @@ import errno
 import json
 import os
 import signal
-import subprocess
+from subprocess import PIPE, Popen, TimeoutExpired, list2cmdline
 import sys
 import threading
 import time
@@ -51,7 +51,7 @@ def settle(worker, active, threads):
     # Pipe EOF is a separate observation and may arrive after the leader exits.
     try:
         worker.wait(timeout=SETTLEMENT_SECONDS)
-    except subprocess.TimeoutExpired:
+    except TimeoutExpired:
         pass
     tree_deadline = time.monotonic() + SETTLEMENT_SECONDS
     while active(worker) and time.monotonic() < tree_deadline:
@@ -103,12 +103,17 @@ def supervise(spec, canceled, spawn, active, kill, *, descendant_grace=0):
                 stdout=captured.get("stdout", ""), stderr=captured.get("stderr", ""))
 
 
-def start_worker(spec, **kwargs):
-    return subprocess.Popen(spec["argv"], cwd=spec["cwd"], env=spec["env"],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+def start_worker(spec, *, batch=False, **kwargs):
+    argv = spec["argv"]
+    executable = None
+    if batch:
+        executable, *arguments = argv
+        argv = list2cmdline([executable]) + " " + " ".join(arguments)
+    return Popen(argv, executable=executable, cwd=spec["cwd"], env=spec["env"],
+                 stdin=PIPE, stdout=PIPE, stderr=PIPE, **kwargs)
 
 
-def windows_run(spec, canceled):
+def windows_run(spec, canceled, *, batch=False):
     import _winapi
     from ctypes import wintypes
 
@@ -176,7 +181,7 @@ def windows_run(spec, canceled):
         def spawn(payload):
             _winapi.CreateProcess = joined_process
             try:
-                return start_worker(payload, creationflags=0x00000004 | 0x08000000)
+                return start_worker(payload, batch=batch, creationflags=0x00000004 | 0x08000000)
             finally:
                 _winapi.CreateProcess = create_process
 
@@ -300,15 +305,19 @@ def main():
         return
     if sys.argv[1:2] == ["--macos-leader"]:
         macos_no_fork()
-        os.execve(sys.argv[2], sys.argv[2:], os.environ)
+        os.execv(sys.argv[2], sys.argv[2:])
     spec = json.loads(sys.stdin.buffer.readline())
     canceled = threading.Event()
+    shim_probe = sys.argv[1:] == ["--windows-shim-version"]
+    if shim_probe and sys.platform != "win32":
+        raise OSError("Windows job supervision is unavailable")
 
     def control():
         sys.stdin.buffer.read(1)
         canceled.set()
 
-    threading.Thread(target=control, daemon=True).start()
+    if not shim_probe:
+        threading.Thread(target=control, daemon=True).start()
     if sys.platform == "linux":
         # The existing kernel subreaper also observes descendants that leave the
         # leader's process group, without changing the implementer supervisor.
@@ -317,7 +326,7 @@ def main():
         run = import_module("bounded-worker").run
         result = run(spec, observe=lambda *_: "canceled" if canceled.is_set() else None)
     elif sys.platform == "win32":
-        result = windows_run(spec, canceled)
+        result = windows_run(spec, canceled, batch=shim_probe and spec.get("batch") is True)
     elif sys.platform == "darwin":
         result = macos_run(spec, canceled)
     else:

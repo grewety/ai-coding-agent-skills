@@ -7,7 +7,7 @@ import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
 import { checkReviewSpend, claimReviewRun, ledgerIdentity, reviewSpendScope, settleReviewRun, withDirectReviewSettlement } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { extractCostTelemetry, extractTokenTelemetry } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
-import { deduplicateAttachments, hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { deduplicateAttachments, hash, jsonBytes, reviewPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { checkPacketTurns, reviewClock } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { admitDirectReceipt, admitReceipt, candidateResult, reviewPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
@@ -540,15 +540,15 @@ test("approach baseline reset requires a cleared correction and unchanged target
   await claimReviewRun({ ...next, correctionCleared: true });
 });
 
-async function extensionFixture(t) {
+async function extensionFixture(t, packetCeiling) {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2030-01-01T00:01:00.000Z") });
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-extension-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const ledger = await mkdtemp(path.join(root, "ledger-"));
   const plan = { change: scope("initial").change, plan: sha, planDigest: digest, policyRevision: sha,
     approvalReference: "operator:approval", executionReference: "operator:execution" };
-  const baseCaps = { maxReviews: 1, maxTotalUsd: 5 };
-  const policy = optIn({});
+  const baseCaps = packetCeiling ? { maxReviews: 5, maxTotalUsd: 25, maxPackets: 2 } : { maxReviews: 1, maxTotalUsd: 5 };
+  const policy = optIn(packetCeiling ? { maxPackets: packetCeiling } : {});
   const lowered = reviewAuthority(policy, { phase: "planning", caps: baseCaps });
   const initial = await claimReviewRun({ root: ledger, excluded: [], policy: lowered, scope: scope("initial", "planning", 4_000_000) });
   const original = await readFile(initial.file);
@@ -655,6 +655,132 @@ test("a count-only extension leaves the original USD cap in force", async (t) =>
   await assert.rejects(f.submit("price-exceeded"), /cost cap exceeded/);
   const admitted = await claimReviewRun(await f.check("count-only", { withGrant: true, maxBudgetUsd: 0.5 }));
   assert.equal(JSON.parse(await readFile(admitted.file)).upperUsdMicros, 1_000_000);
+});
+
+test("signed packet extensions raise only the applicable ledger allowance", async (t) => {
+  const f = await extensionFixture(t, 6);
+  await assert.rejects(f.check("oversize-offline", { withKey: false, caps: { ...f.baseCaps, maxPackets: 1 } }), /packet cap exceeded/);
+  await assert.rejects(claimReviewRun(await f.check("without-extension")), /packet cap exceeded/);
+  await f.save(f.make({ caps: { maxPackets: 7 } }));
+  await assert.rejects(f.submit("over-integrated-packet-cap"), /packet extension exceeds integrated ceiling/);
+  await f.save(f.make({ policyRevision: "c".repeat(40), caps: { maxPackets: 4 } }));
+  await assert.rejects(f.submit("equal-caps-other-policy"), /exact plan, ledger or applicable base caps/);
+  await f.save(f.make({ caps: { maxPackets: 4 } }));
+  await f.submit("newly-admitted");
+  await assert.rejects(f.submit("replayed-grant"), /already consumed/);
+  await assert.rejects(claimReviewRun(await f.check("beyond-extension")), /packet cap exceeded/);
+  assert.deepEqual(await readFile(f.initial.file), f.original);
+});
+
+test("the integrated token policy admits a charter and two multi-packet execution rounds", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "two-review-rounds-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = path.join(root, "repo");
+  const ledger = path.join(root, "ledger");
+  await Promise.all([mkdir(workspace, { mode: 0o700 }), mkdir(ledger, { mode: 0o700 })]);
+  const git = (...args) => execFixtureSync("git", ["-C", workspace, "-c", "user.name=Fixture",
+    "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8" }).trim();
+  git("init");
+  await writeFile(path.join(workspace, "AGENTS.md"), await readFile(new URL("../AGENTS.md", import.meta.url)));
+  git("add", "AGENTS.md");
+  git("commit", "-m", "Adopt shipped review policy");
+  const parent = git("rev-parse", "HEAD");
+  git("commit", "--allow-empty", "-m", "Freeze fixture plan");
+  const plan = git("rev-parse", "HEAD");
+  const change = "default-packet-headroom";
+  const admission = path.join(root, "admission.json");
+  const ledgerPin = await ledgerIdentity(ledger, [workspace]);
+  const runtime = { client: "codex" };
+  const expect = { schemaVersion: 2, requestSha256: digest, exportSha256: digest, configurationSha256: digest, runtime };
+  const config = { schemaVersion: 4, client: "codex", packetConcurrency: 1 };
+  const tokenQualification = { schemaVersion: 1, kind: "bounded-review-tokens", verified: true,
+    reference: "limits", enforcementReference: "test", configurationSha256: digest,
+    runtimes: [{ runtimeSha256: hash(jsonBytes(runtime)), maxInputTokens: 10, maxOutputTokens: 5,
+      maxRequests: 1, overheadTokens: 1, tokensPerByte: 1 }] };
+  for (const [phase, purpose, packets] of [["planning", "approach", 1], ["execution", "candidate", 5], ["execution", "candidate", 6]]) {
+    const request = { mode: purpose, policy: { parent, target: parent },
+      snapshot: { plan, target: hash(String(packets)).slice(0, 40), authority: { reference: "fixture" } },
+      worker: { identity: { change, attempt: String(packets), inputs: {}, workspace, plan, planDigest: digest },
+        authority: { approvalReference: "approval", executionReference: "fixture" } } };
+    const policy = await reviewPolicy(request);
+    const admissionInput = { schemaVersion: 2, configurationSha256: digest, ledger, phase,
+      phaseGrant: { kind: "contained-review-phase", verified: true, reference: "phase", change, phase,
+        policyRevision: parent, requestSha256: digest, authorityReference: "fixture", ledgerIdentity: ledgerPin },
+      tokenQualification };
+    await writeFile(admission, jsonBytes(admissionInput), { mode: 0o600 });
+    const manifest = { packets: Array.from({ length: packets }, () => ({})) };
+    const spend = await checkReviewSpend({ file: admission, policy, request, expect, prepared: { manifest },
+      config, excluded: [workspace], transport: "direct-cli" });
+    await claimReviewRun(spend);
+    if (packets === 5) {
+      const budget = { ...policy.budget, maxPackets: 1 };
+      const explicit = { ...admissionInput, budget, mode: "explicit" };
+      const binding = reviewSpendScope(request, expect, { manifest }, config, explicit, budget, ledgerPin);
+      explicit.explicitGrant = grant("contained-review-single-run", "explicit-fixture", binding);
+      await writeFile(admission, jsonBytes(explicit));
+      await assert.rejects(checkReviewSpend({ file: admission, policy, request, expect, prepared: { manifest },
+        config, excluded: [workspace], transport: "direct-cli" }), /packet cap exceeded/);
+    }
+  }
+});
+
+test("a token-mode signed packet extension preserves the change's token limit", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "token-packet-extension-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const budget = { ...tokenBudget, maxRunTokens: 40, maxChangeTokens: 45, maxPackets: 5, maxRounds: 4 };
+  const integrated = optIn({ budget });
+  const policy = reviewAuthority(integrated, { phase: "execution", budget: { ...budget, maxPackets: 1 } });
+  const plan = { change: "token-packet-extension", plan: sha, planDigest: digest, policyRevision: sha,
+    approvalReference: "operator:approval", executionReference: "operator:execution" };
+  const runtime = { client: "codex" };
+  const expect = { schemaVersion: 2, requestSha256: digest, exportSha256: digest, configurationSha256: digest, runtime };
+  const config = { schemaVersion: 4, client: "codex", packetConcurrency: 1 };
+  const ledgerPin = await ledgerIdentity(root, []);
+  const records = await mkdtemp(path.join(await realpath(tmpdir()), "token-packet-records-"));
+  t.after(() => rm(records, { recursive: true, force: true }));
+  const file = path.join(records, "admission.json");
+  const keyFile = path.join(records, "operator-key.json");
+  const grantFile = path.join(records, "extension.json");
+  const run = async (attempt, count, extensionFiles) => {
+    const request = { mode: "candidate", policy: { parent: plan.policyRevision },
+      snapshot: { target: hash(attempt).slice(0, 40) },
+      worker: { identity: { ...plan, attempt }, authority: plan } };
+    const prepared = { manifest: { packets: Array.from({ length: count }, () => ({})) } };
+    const phaseGrant = { kind: "contained-review-phase", verified: true, reference: "fixture-phase",
+      change: plan.change, phase: "execution", policyRevision: plan.policyRevision, requestSha256: digest,
+      authorityReference: plan.executionReference, ledgerIdentity: ledgerPin };
+    const tokenQualification = { schemaVersion: 1, kind: "bounded-review-tokens", verified: true,
+      reference: "fixture-token-limits", enforcementReference: "test", configurationSha256: digest,
+      runtimes: [{ runtimeSha256: hash(jsonBytes(runtime)), maxInputTokens: 7, maxOutputTokens: 3,
+        maxRequests: 1, overheadTokens: 1, tokensPerByte: 1 }] };
+    await writeFile(file, jsonBytes({ schemaVersion: 2, configurationSha256: digest, phase: "execution", ledger: root,
+      budget: policy.budget, phaseGrant, tokenQualification }), { mode: 0o600 });
+    return checkReviewSpend({ file, policy: integrated, request, expect, prepared, config, excluded: [],
+      transport: "direct-cli", extensionFiles });
+  };
+  const initial = await claimReviewRun(await run("base", 1));
+  const identity = await ledgerIdentity(path.dirname(initial.file), []);
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const key = publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  const grant = { ...plan, schemaVersion: 2, kind: "review-budget-extension", reference: "token-packet-limit",
+    ledgerIdentity: identity, baseCaps: { maxReviews: policy.maxReviews, maxChangeTokens: 45, maxPackets: 1 },
+    caps: { maxPackets: 4 }, validFrom: "2020-01-01T00:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z" };
+  const keyBytes = jsonBytes({ publicKey: key });
+  await writeFile(keyFile, keyBytes, { mode: 0o600 });
+  const extensionKey = { key: keyFile, sha256: hash(keyBytes) };
+  const save = (signed) => writeFile(grantFile, jsonBytes({ grant: signed,
+    signature: sign(null, jsonBytes(signed), privateKey).toString("base64") }), { mode: 0o600 });
+  await assert.rejects(run("base-rejection", 3), /packet cap exceeded/);
+  await save(grant);
+  const expanded = await run("extension", 3, { ...extensionKey, record: grantFile });
+  await claimReviewRun(expanded);
+  const settlement = { settled: true, statusSha256: digest, tokenLaunches: tokenLaunches(3) };
+  assert.equal((await settleReviewRun(expanded, settlement)).chargedTokens, 30);
+  assert.equal((await settleReviewRun(expanded, settlement)).chargedTokens, 30);
+  await assert.rejects(claimReviewRun(await run("over-extended-packet-cap", 1, extensionKey)), /packet cap exceeded/);
+  const extra = { ...grant, reference: "token-packet-limit-second", caps: { maxPackets: 5 } };
+  await save(extra);
+  await assert.rejects(claimReviewRun(await run("over-token-cap", 1, { ...extensionKey, record: grantFile })), /change token cap exceeded/);
 });
 
 test("competing extension and reservation claims serialize without releasing the prior charge", async (t) => {
