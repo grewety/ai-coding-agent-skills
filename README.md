@@ -890,7 +890,7 @@ which shipped records and quarantined scratch have aged past seven days.
 Current source versions are delivery 1.21.1 and its affected
 `openspec-development` plugin 1.21.1; `openspec-next` is 0.10.0 and
 `autonomous-orchestration` is 1.26.0 (core skill 0.36.0). The `delivery-operations`
-bundle is 1.8.0, wiki sync is 1.8.0, and Supervisor is 1.4.1. Complete well-known output,
+bundle is 1.9.0, wiki sync is 1.8.0, and Supervisor is 1.5.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Include `scripts/delegated-delivery.mjs`
