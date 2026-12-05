@@ -8,7 +8,7 @@ change: wiki-delivery-sync-windows-and-doctor-reliability-01m92hfvyddzkjtesx1hrh
 
 ## 1. Local delivery
 
-- [ ] 1.1 Deliver the Windows checkout binding, offline doctor, online help, and readiness lint corrections in the canonical wiki runtime. Promote the reviewed delta and synchronize the npm package, starter vault, marketplace bundle, changelog, documentation, and packaging companions. Verify the Goal Contract with targeted regressions, all its gates, and zero added Hermes findings.
+- [x] 1.1 Deliver the Windows checkout binding, offline doctor, online help, and readiness lint corrections in the canonical wiki runtime. Promote the reviewed delta and synchronize the npm package, starter vault, marketplace bundle, changelog, documentation, and packaging companions. Verify the Goal Contract with targeted regressions, all its gates, and zero added Hermes findings.
 
 ## Workflow follow-up
 
