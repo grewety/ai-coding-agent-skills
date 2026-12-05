@@ -22,7 +22,7 @@ contributor contract. This repository selects the following ceilings for
 plans frozen under the adopting commit.
 
 ```html
-<!-- openspec-low-touch: {"maxReviews":12,"budget":{"schemaVersion":2,"mode":"tokens","maxInvocationTokens":1000000,"maxRunTokens":10000000,"maxChangeTokens":20000000,"maxPackets":10},"publicZeroCost":true} -->
+<!-- openspec-low-touch: {"maxReviews":12,"budget":{"schemaVersion":2,"mode":"tokens","maxInvocationTokens":1000000,"maxRunTokens":10000000,"maxChangeTokens":20000000,"maxPackets":20,"maxRounds":4},"publicZeroCost":true} -->
 ```
 
 `tokens` requires positive safe integers for `maxInvocationTokens`,
