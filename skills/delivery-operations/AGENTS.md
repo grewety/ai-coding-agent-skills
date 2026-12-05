@@ -9,6 +9,7 @@ This category owns the optional release-train coordination and Markdown wiki pla
 - The Supervisor owns the explicit short `wave-train` invocation, requested bounds and fail-closed startup. Plain resume remains manual. Wiki scaffolding points to the entrypoint and preserves the stable manual resume line and existing train notes.
 - The wiki package owns priority selection, advisory handover data and friction audits. Write recaps and Later candidates only with their explicit flags. The Supervisor owns bounded train continuation, durable exclusive claim custody, uncertain-dispatch reconciliation and fresh Herdr, Orca or Antigravity rotation. Keep the adopter's live grant and phase verification separate from local claim persistence.
 - The wiki package owns local owner and change scoping, readiness lint and opt-in immutable GitHub overlap evidence. Preserve primary safety and the complete shared claims inventory. The Supervisor owns per-change worktree custody, atomic claims and checkpoints across all three operating systems.
+- Keep doctor Git inspection local and report skipped GitHub authentication as a distinct status. Readiness lint groups skill directories and preserves capability overlap reporting when briefs share a category contract file.
 - Keep support files package-relative and verify exact package inventories, mocked terminal and scheduler behavior, and temporary vault scenarios. Keep live vaults and installed profiles outside these tests.
 
 Parent contract: [skills/AGENTS.md](../AGENTS.md).

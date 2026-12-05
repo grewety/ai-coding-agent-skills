@@ -883,17 +883,17 @@ export function doctor(root, options = {}) {
     }
   }
 
-  // 4. gh auth status
-  const ghResult = options.online ? spawnSync("gh", ["auth", "status"], { encoding: "utf8" }) : null;
-  if (ghResult && !ghResult.error && ghResult.status === 0) {
-    checks.push({ name: "gh", status: "ok", message: "gh auth status ok" });
+  if (!options.online) {
+    checks.push({ name: "gh", status: "skip", message: "Skipped offline. Use --online to check GitHub authentication." });
   } else {
-    const reason = !ghResult ? "not requested" : ghResult.error ? ghResult.error.message : (ghResult.stderr || ghResult.stdout || "gh auth status failed").trim().split("\n")[0];
-    checks.push({
-      name: "gh",
-      status: "warn",
-      message: `gh unavailable or unauthenticated (${reason})`,
-    });
+    const result = spawnSync("gh", ["auth", "status"], { encoding: "utf8" });
+    if (!result.error && result.status === 0) {
+      checks.push({ name: "gh", status: "ok", message: "gh auth status ok" });
+    } else {
+      const reason = result.error?.message ||
+        (result.stderr || result.stdout || "").trim().split(/\r?\n/, 1)[0] || "gh auth status failed";
+      checks.push({ name: "gh", status: "warn", message: `gh unavailable or unauthenticated (${reason})` });
+    }
   }
 
   // 5. Adapter file presence

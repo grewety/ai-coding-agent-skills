@@ -1,5 +1,8 @@
 # `@grewety/delivery-wiki`
 
+Doctor checks the vault offline by default. Run `delivery-wiki doctor --online`
+to include GitHub CLI authentication.
+
 Preview, initialize, and operate a portable Markdown delivery wiki from the canonical [`wiki-delivery-sync`](https://github.com/grewety/ai-coding-agent-skills/tree/main/skills/delivery-operations/wiki-delivery-sync) skill runtime.
 
 ## Requirements
