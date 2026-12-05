@@ -101,7 +101,7 @@ test("Windows discovery validates script shims but native resolution still requi
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const extension of [".cmd", ".ps1", ".bat"]) {
     const file = path.join(root, "openspec" + extension);
-    writeFileSync(file, extension === ".ps1" ? 'Write-Output "2.2.0"\n' : "@echo 2.2.0\r\n");
+    writeFileSync(file, extension === ".ps1" ? '[Console]::WriteLine("2.2.0")\n' : "@echo 2.2.0\r\n");
     const discover = (run) => detectAgents({ searchPath: root, run }).find(({ client }) => client === "openspec");
     const record = discover();
     assert.equal(record.status, "present", extension);
@@ -131,7 +131,7 @@ test("Windows discovery validates script shims but native resolution still requi
   mkdirSync(shims);
   const ps = path.join(shims, "openspec.ps1");
   writeFileSync(path.join(shims, "openspec.cmd"), "@exit /b 1\r\n");
-  writeFileSync(ps, 'Write-Output "2.2.0"\n');
+  writeFileSync(ps, '[Console]::WriteLine("2.2.0")\n');
   assert.equal(detectAgents({ searchPath: shims }).find(({ client }) => client === "openspec").executable, ps);
   unlinkSync(ps);
   for (const extension of [".cmd", ".bat"]) {
@@ -146,7 +146,7 @@ test("Windows discovery validates script shims but native resolution still requi
   symlinkSync(otherShim, alias, "file");
   assert.throws(() => resolveInstalledExecutable("openspec", { searchPath: shims }), /native executable unavailable/);
   assert.equal(detectAgents({ searchPath: shims }).find(({ client }) => client === "openspec").status, "unavailable");
-  writeFileSync(path.join(root, "openspec.ps1"), 'Write-Output "2.2.0"\n');
+  writeFileSync(path.join(root, "openspec.ps1"), '[Console]::WriteLine("2.2.0")\n');
   assert.equal(detectAgents({ searchPath: root }).find(({ client }) => client === "openspec").executable,
     path.join(root, "openspec.ps1"));
   const shim = path.join(root, "grok.cmd");
@@ -169,9 +169,12 @@ test("Windows shim probe settles the descendant on timeout", { skip: process.pla
   const witness = path.join(root, "child-pid.txt");
   writeFileSync(child, "setTimeout(() => {}, 15000);\n");
   writeFileSync(path.join(root, "openspec.ps1"), `
-    $worker = Start-Process -FilePath '${escape(process.execPath)}' -ArgumentList '"${escape(child)}"' -WindowStyle Hidden -PassThru
+    $psi = [Diagnostics.ProcessStartInfo]::new('${escape(process.execPath)}', '"${escape(child)}"')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $worker = [Diagnostics.Process]::Start($psi)
     [IO.File]::WriteAllText('${escape(witness)}', [string]$worker.Id)
-    Wait-Process -Id $worker.Id
+    $worker.WaitForExit()
   `);
   assert.equal(detectAgents({ searchPath: root }).find(({ client }) => client === "openspec").status, "unavailable");
   const pid = Number(readFileSync(witness, "utf8"));
