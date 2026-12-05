@@ -2,7 +2,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync,
+  closeSync, constants, copyFileSync, fstatSync, lstatSync, mkdirSync, openSync, readSync,
+  realpathSync, renameSync, rmSync, writeSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -241,8 +242,40 @@ function executable(name) {
   return realpathSync(resolved);
 }
 
+function readRegularBytes(file, maxBytes) {
+  const canonical = regularFile(file, maxBytes);
+  const fd = openSync(canonical, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const info = fstatSync(fd);
+    need(info.isFile() && info.size <= maxBytes, "Expected a bounded regular file");
+    const buffer = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < info.size) {
+      const count = readSync(fd, buffer, offset, info.size - offset, null);
+      if (count === 0) break;
+      offset += count;
+    }
+    return buffer.subarray(0, offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function writeJson(file, record) {
-  writeFileSync(file, JSON.stringify(record) + "\n", { flag: "wx" });
+  const bytes = Buffer.from(JSON.stringify(record) + "\n", "utf8");
+  const fd = openSync(
+    file,
+    constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
+    0o600,
+  );
+  try {
+    let offset = 0;
+    while (offset < bytes.length) {
+      offset += writeSync(fd, bytes, offset, bytes.length - offset);
+    }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function replaceJson(file, record) {
@@ -252,7 +285,7 @@ function replaceJson(file, record) {
 }
 
 function readJson(file) {
-  return JSON.parse(readFileSync(regularFile(file, 64 * 1024), "utf8"));
+  return JSON.parse(readRegularBytes(file, 64 * 1024).toString("utf8"));
 }
 
 function cleanWindowsEnvironment(env, home) {
@@ -599,7 +632,7 @@ async function child(manifest) {
       if (config.promptFile) {
         need(line.value === "HERDR-START-" + config.attempt &&
           path.dirname(config.promptFile) === path.dirname(manifest), "Plain prompt file binding differs");
-        payload = readFileSync(regularFile(config.promptFile, 32 * 1024));
+        payload = readRegularBytes(config.promptFile, 32 * 1024);
       }
       code = await launchChild(config, env, payload);
     }
