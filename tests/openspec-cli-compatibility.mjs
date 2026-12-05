@@ -475,8 +475,12 @@ async function main() {
           }
         }
         for (const [target, scope] of locations) damaged[scope] = await skillTree(target);
+        const separateProject = scopeToRepair === "global" ? await inventory(context.cwd) : null;
         if (action === "init") await initialize(scopeToRepair);
         else await cli(scopeToRepair === "global" ? globalContext : context, ["update"]);
+        if (separateProject) {
+          assert.deepEqual(await inventory(context.cwd), separateProject, "global repair changed the separate project");
+        }
         const after = {};
         for (const [target, scope] of locations) {
           after[scope] = await skillTree(target);

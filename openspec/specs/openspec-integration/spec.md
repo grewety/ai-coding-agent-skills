@@ -203,11 +203,11 @@ Hardening acceptance SHALL require safe community verdicts for all seven complet
 - AND missing native evidence or unresolved findings block completion; simulations and release claims cannot replace them
 
 ### Requirement: Bounded breaking-upgrade discovery
-Planning SHALL allow bounded probes of declared breaking dependency, runtime and CLI assumptions before contract lock, within local planning authority.
+Planning SHALL allow bounded probes of declared breaking dependency, runtime and CLI assumptions in disposable scratch and configuration, within local authority before contract lock.
 
 #### Scenario: Observe real behavior
 - WHEN sources conflict or lack evidence
-- THEN probe in disposable scratch with credential-free HOME, USERPROFILE, XDG_CONFIG_HOME and caches, with no writes to the source repository or installed profiles
+- THEN isolate credential-free HOME, USERPROFILE, XDG_CONFIG_HOME and caches without writing the source repo or installed profiles
 - AND use results for planning only, without execution acceptance or external authority
 
 ### Requirement: Structured preflight and delivery status
