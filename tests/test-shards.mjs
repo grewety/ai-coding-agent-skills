@@ -229,8 +229,8 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     const templates = path.join(root, "templates");
     writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
     mkdirSync(templates);
-    const parallelLimit = sharded && process.platform === "win32" ? 8 : 4;
-    const concurrency = serial ? 1 : Math.max(1, Math.min(parallelLimit, availableParallelism()));
+    const parallelism = availableParallelism();
+    const concurrency = serial ? 1 : Math.max(1, sharded ? Math.min(8, parallelism * 2) : Math.min(4, parallelism));
     const jobs = filenames.flatMap(name => {
       const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
       const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;

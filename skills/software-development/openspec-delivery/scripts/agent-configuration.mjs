@@ -293,12 +293,12 @@ const createPrivateDirectoryScript = String.raw`
 $ErrorActionPreference = 'Stop'
 $file = $env:DIRECT_REVIEW_ACL_PATH
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl = [Security.AccessControl.DirectorySecurity]::new()
 $acl.SetOwner($user)
 $acl.SetAccessRuleProtection($true, $false)
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
     $user, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-[IO.Directory]::CreateDirectory($file, $acl) | Out-Null
+$null = [IO.Directory]::CreateDirectory($file, $acl)
 `;
 
 export function privateTemporaryDirectory(prefix) {

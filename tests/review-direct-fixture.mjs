@@ -149,7 +149,7 @@ print("child-ready", flush=True)
 function privateWindowsRoot(root) {
   const system = process.env.SystemRoot;
   execFileSync(path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-    ["-NoProfile", "-NonInteractive", "-Command", String.raw`
+    ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", String.raw`
       $ErrorActionPreference = 'Stop'
       $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
       $acl = [Security.AccessControl.DirectorySecurity]::new()
@@ -157,8 +157,8 @@ function privateWindowsRoot(root) {
       $acl.SetAccessRuleProtection($true, $false)
       $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl',
         'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-      Set-Acl -LiteralPath $env:FIXTURE_ROOT -AclObject $acl`],
-    { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: root }, timeout: 15000 });
+      [IO.Directory]::SetAccessControl($env:FIXTURE_ROOT, $acl)`],
+    { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: path.toNamespacedPath(root) }, timeout: 20000 });
 }
 
 export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, standalone = false, compactReceipt = mode === "approach" } = {}) {
