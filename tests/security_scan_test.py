@@ -1,4 +1,5 @@
-"""Optional release checks against an explicitly selected real Hermes scanner."""
+"""Release checks for Hermes scanner loading and full package coverage."""
+import importlib
 import importlib.util
 import json
 import os
@@ -7,8 +8,117 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+SCANNER = ROOT / "scripts/check-skill-security.py"
+
+
+def scanner_module():
+    spec = importlib.util.spec_from_file_location("security_check", SCANNER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def write_endpoint(endpoint):
+    package = endpoint / "probe"
+    package.mkdir(parents=True)
+    (package / "SKILL.md").write_text("---\nname: probe\ndescription: Test.\n---\nRead only.\n", encoding="utf-8")
+    (endpoint / "index.json").write_text(json.dumps({
+        "skills": [{"name": "probe", "files": ["SKILL.md"]}],
+    }), encoding="utf-8")
+
+
+def write_scanner(checkout, identity, *, lazy=False):
+    tools = checkout / "tools"
+    tools.mkdir(parents=True)
+    (tools / "skills_guard_credentials.py").write_text(f"IDENTITY = {identity!r}\n", encoding="utf-8")
+    helper_import = "from tools.skills_guard_credentials import IDENTITY\n"
+    (tools / "skills_guard.py").write_text(
+        ("" if lazy else helper_import)
+        + "from types import SimpleNamespace\n"
+        + "SCANNABLE_EXTENSIONS = {'.md'}\nSCANNER_VERSION = None\n"
+        + "def scan_skill(package, source):\n"
+        + ("    " + helper_import if lazy else "")
+        + f"    assert IDENTITY == {identity!r}\n"
+        + "    global SCANNER_VERSION\n    SCANNER_VERSION = IDENTITY\n"
+        + "    return SimpleNamespace(verdict='safe', findings=[])\n"
+        + "def should_allow_install(result, force):\n"
+        + "    return (result.verdict == 'safe' and force is False, 'fixture')\n",
+        encoding="utf-8",
+    )
+
+
+class ScannerImportTests(unittest.TestCase):
+    def test_cli_selectors_load_sibling_without_pythonpath(self):
+        with tempfile.TemporaryDirectory(prefix="scanner-import-") as scratch:
+            root = Path(scratch)
+            checkout, endpoint = root / "selected", root / "endpoint"
+            write_scanner(checkout, "selected")
+            write_endpoint(endpoint)
+            command = [sys.executable, "-B", str(SCANNER), "--endpoint", str(endpoint)]
+            for selector in ("environment", "argument"):
+                for pythonpath in (None, ""):
+                    with self.subTest(selector=selector, pythonpath=pythonpath):
+                        env = os.environ.copy()
+                        env.pop("HERMES_SOURCE", None)
+                        env.pop("PYTHONPATH", None)
+                        if pythonpath is not None:
+                            env["PYTHONPATH"] = pythonpath
+                        args = command.copy()
+                        if selector == "environment":
+                            env["HERMES_SOURCE"] = str(checkout)
+                        else:
+                            args.extend(["--hermes-source", str(checkout)])
+                        result = subprocess.run(args, env=env, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual(json.loads(result.stdout)["scanner_version"], "selected")
+
+    def test_lazy_import_uses_selected_helper_and_restores_caller_state(self):
+        module = scanner_module()
+        with tempfile.TemporaryDirectory(prefix="scanner-isolation-") as scratch:
+            root = Path(scratch)
+            ambient, first, second, endpoint = (root / label for label in ("ambient", "first", "second", "endpoint"))
+            write_scanner(ambient, "ambient")
+            (ambient / "tools/__init__.py").write_text("", encoding="utf-8")
+            write_scanner(first, "first", lazy=True)
+            write_scanner(second, "second", lazy=True)
+            write_endpoint(endpoint)
+            with patch.dict(sys.modules), patch.object(sys, "path", [str(ambient), str(first.resolve()), *sys.path]):
+                for name in tuple(sys.modules):
+                    if name == "tools" or name.startswith("tools."):
+                        del sys.modules[name]
+                original_path = sys.path.copy()
+                original_meta = sys.meta_path.copy()
+                self.assertEqual(module.scan_endpoint(first, endpoint)["scanner_version"], "first")
+                self.assertNotIn("tools", sys.modules)
+                self.assertNotIn("tools.skills_guard_credentials", sys.modules)
+                ambient_helper = importlib.import_module("tools.skills_guard_credentials")
+                ambient_package = sys.modules["tools"]
+
+                def check_restored():
+                    self.assertIs(sys.modules["tools"], ambient_package)
+                    self.assertIs(sys.modules["tools.skills_guard_credentials"], ambient_helper)
+                    self.assertNotIn("release_skills_guard", sys.modules)
+                    self.assertEqual(sys.path, original_path)
+                    self.assertEqual(sys.meta_path, original_meta)
+
+                self.assertEqual(module.scan_endpoint(first, endpoint)["scanner_version"], "first")
+                check_restored()
+                self.assertEqual(module.scan_endpoint(second, endpoint)["scanner_version"], "second")
+                check_restored()
+                (second / "tools/skills_guard_credentials.py").unlink()
+                with self.assertRaises(ModuleNotFoundError):
+                    module.scan_endpoint(second, endpoint)
+                check_restored()
+
+            env = {**os.environ, "PYTHONPATH": str(ambient)}
+            result = subprocess.run([sys.executable, "-B", str(SCANNER), "--hermes-source", str(second),
+                                     "--endpoint", str(endpoint)], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("tools.skills_guard_credentials", json.loads(result.stdout)["error"])
 
 
 class SecurityScanTests(unittest.TestCase):
@@ -56,13 +166,10 @@ class SecurityScanTests(unittest.TestCase):
             self.assertFalse(json.loads(result.stdout)["ok"])
 
     def test_mjs_uses_real_hermes_rules_without_executing_payload(self):
-        spec = importlib.util.spec_from_file_location("security_check", ROOT / "scripts/check-skill-security.py")
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        guard = module.load_guard(Path(os.environ["HERMES_SOURCE"]))
-        original = set(guard.SCANNABLE_EXTENSIONS)
-        with tempfile.TemporaryDirectory(prefix="skill-security-") as scratch:
+        module = scanner_module()
+        with (module.load_guard(Path(os.environ["HERMES_SOURCE"])) as guard,
+              tempfile.TemporaryDirectory(prefix="skill-security-") as scratch):
+            original = set(guard.SCANNABLE_EXTENSIONS)
             package = Path(scratch)
             (package / "SKILL.md").write_text("---\nname: probe\ndescription: Security test.\n---\nRead only.\n")
             scripts = package / "scripts"
@@ -74,7 +181,8 @@ class SecurityScanTests(unittest.TestCase):
             result = module.scan_package(guard, package)
             self.assertEqual(result.verdict, "dangerous")
             self.assertFalse(guard.should_allow_install(result, force=False)[0])
-            self.assertTrue(any(f.file == "scripts/probe.mjs" and f.pattern_id == "prompt_injection_ignore" for f in result.findings))
+            self.assertTrue(any(Path(f.file).as_posix() == "scripts/probe.mjs"
+                                and f.pattern_id == "prompt_injection_ignore" for f in result.findings))
             self.assertEqual(set(guard.SCANNABLE_EXTENSIONS), original)
             for name in ["probe.cjs", "extensionless"]:
                 helper.unlink()

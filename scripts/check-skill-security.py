@@ -2,8 +2,10 @@
 """Release-only community scan; never install packages or change Hermes policy."""
 import importlib.util
 import argparse
+from contextlib import contextmanager
 from dataclasses import asdict
 from hashlib import sha256
+from importlib.machinery import PathFinder
 import json
 import os
 from pathlib import Path
@@ -11,15 +13,71 @@ import re
 import sys
 
 
+class HermesToolsFinder:
+    """Resolve the selected checkout's tools package without ambient fallback."""
+
+    def __init__(self, source):
+        self.source = source
+        self.tools = source / "tools"
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname != "tools" and not fullname.startswith("tools."):
+            return None
+        search = [str(self.source)] if fullname == "tools" else path
+        if not search or (fullname != "tools" and not all(self.contains(item) for item in search)):
+            raise ImportError(f"Unverified search path for {fullname}")
+        spec = PathFinder.find_spec(fullname, search, target)
+        if spec is None:
+            raise ModuleNotFoundError(f"No module named {fullname!r} in the selected Hermes checkout", name=fullname)
+        locations = spec.submodule_search_locations
+        if (spec.origin is not None and not self.contains(spec.origin)) or (
+            locations is not None and (not locations or not all(self.contains(item) for item in locations))
+        ):
+            raise ImportError(f"Unverified origin for {fullname}")
+        if fullname == "tools" and locations is None:
+            raise ImportError("The selected Hermes checkout has no tools package")
+        if locations is not None:
+            # A namespace package must keep the same search roots for lazy imports.
+            spec.submodule_search_locations = list(locations)
+        return spec
+
+    def contains(self, location):
+        return Path(location).resolve(strict=True).is_relative_to(self.tools)
+
+
+@contextmanager
 def load_guard(source):
-    """Load only the guard from an operator-selected, trusted Hermes checkout."""
-    spec = importlib.util.spec_from_file_location("release_skills_guard", source / "tools/skills_guard.py")
+    """Scope the trusted checkout to scanner loading and the complete scan."""
+    source = source.resolve(strict=True)
+    finder = HermesToolsFinder(source)
+    guard_path = source / "tools/skills_guard.py"
+    if not finder.contains(guard_path):
+        raise ImportError("Unverified origin for the selected Hermes scanner")
+    spec = importlib.util.spec_from_file_location("release_skills_guard", guard_path)
     if spec is None or spec.loader is None:
         raise ValueError("Cannot load the selected Hermes scanner")
-    guard = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = guard
-    spec.loader.exec_module(guard)
-    return guard
+
+    def scanner_module(name):
+        return name in {"tools", spec.name} or name.startswith("tools.")
+
+    previous_modules = {name: sys.modules.pop(name) for name in tuple(sys.modules) if scanner_module(name)}
+    previous_path = sys.path.copy()
+    root = os.path.normcase(str(source))
+    sys.path[:] = [str(source), *(entry for entry in previous_path
+                                  if not isinstance(entry, str) or os.path.normcase(os.path.abspath(entry)) != root)]
+    sys.meta_path.insert(0, finder)
+    try:
+        guard = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = guard
+        spec.loader.exec_module(guard)
+        yield guard
+    finally:
+        sys.meta_path.remove(finder)
+        sys.path[:] = previous_path
+        for name in tuple(sys.modules):
+            if scanner_module(name):
+                del sys.modules[name]
+        sys.modules.update(previous_modules)
 
 
 def scan_package(guard, package):
@@ -37,7 +95,11 @@ def scan_package(guard, package):
 
 
 def scan_endpoint(source, endpoint):
-    guard = load_guard(source)
+    with load_guard(source) as guard:
+        return scan_inventory(guard, endpoint)
+
+
+def scan_inventory(guard, endpoint):
     skills = json.loads((endpoint / "index.json").read_text(encoding="utf-8"))["skills"]
     if not isinstance(skills, list) or not skills:
         raise ValueError("Expected a nonempty package inventory")
@@ -62,7 +124,7 @@ def scan_endpoint(source, endpoint):
                         "verdict": result.verdict, "allowed": allowed is True,
                         "reason": reason, "findings": [asdict(f) for f in result.findings]})
     return {"scanner_version": guard.SCANNER_VERSION,
-            "scanner_sha256": sha256((source / "tools/skills_guard.py").read_bytes()).hexdigest(),
+            "scanner_sha256": sha256(Path(guard.__file__).read_bytes()).hexdigest(),
             "coverage": "all UTF-8 package files, including .mjs/.cjs; no ignore exclusions",
             "packages": results,
             "ok": all(r["verdict"] == "safe" and r["allowed"] for r in results)}
