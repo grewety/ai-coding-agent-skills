@@ -2,6 +2,8 @@
 
 This category owns the optional release-train coordination and Markdown wiki playbooks. Each package is independently usable and ships in the dedicated `delivery-operations` marketplace bundle.
 
+On native Windows the Supervisor verifies the explicitly selected Herdr runtime, attachment and exact Driver binding. The Core handover report is read-only and corroborates the private checkpoint. Standalone Windows input and agent monitoring require separate live qualification.
+
 - `release-train-supervisor` owns verified Driver dispatch, one-shot monitoring and the private handover CLI and schema. Herdr and explicitly selected Orca are terminal adapter routes. Bind Orca send retries to the original request ID and launch retries to the original operation ID. Verify the current terminal wait capability before enabling early wakeup and preserve the timeout fallback. The adopting repository owns phase admission, grants and task state.
 - `wiki-delivery-sync` owns the portable vault runtime and scaffold, Dataview lanes, reciprocal private pointers, stable Change Briefs and evidence-bound closeout. Keep templates synthetic and dashboards static. One authorized writer updates the selected brief and reads it back.
 - The wiki scaffold owns secret-free baseline generations and offline migration previews. Keep runtime ownership separate from user-owned starter files. Require separate confirmation for legacy establishment and regenerate previews after reconciliation. See the [package runbook](wiki-delivery-sync/references/bootstrap-and-migration.md).

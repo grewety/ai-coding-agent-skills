@@ -3,7 +3,23 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { main, resumeEvidence, waitArmed, watch } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr_lifecycle_watch.mjs";
+import { main as lifecycleMain, resumeEvidence, waitArmed, watch as lifecycleWatch } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr_lifecycle_watch.mjs";
+
+const main = (args, deps) => lifecycleMain(args, { platform: "linux", ...deps });
+const watch = (options, deps) => lifecycleWatch({ platform: "linux", ...options }, deps);
+
+test("Windows watcher cannot classify an unqualified standalone agent", async () => {
+  await assert.rejects(watch({ platform: "win32", adapter: "standalone" }, {
+    run: () => assert.fail("Windows watch must stop before invoking Herdr"),
+  }), /unqualified/);
+});
+
+test("standalone inspection rejects Core-only identity constraints before any read", async () => {
+  await assert.rejects(main(["--inspect", "--adapter", "standalone", "--pane", "w1:p1",
+    "--workspace", "w1", "--core-id", "a".repeat(32)], {
+    platform: "win32", run: () => assert.fail("mixed adapter constraints must stop before invoking Herdr"),
+  }), /require --adapter core/);
+});
 
 // A pending human prompt owns the composer glyph, as Hermes renders it.
 // `mid-paint` is a frame captured mid-redraw during streaming output: the

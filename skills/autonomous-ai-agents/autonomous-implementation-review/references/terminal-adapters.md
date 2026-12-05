@@ -713,6 +713,23 @@ The default watch has no lifecycle deadline. Add `--deadline-ms <operator-approv
 ## Outcomes
 
 It uses `herdr agent get <pane-id>` before and after `agent read <pane-id> --source detection`.
+On native Windows PowerShell, select `--adapter core` or
+`--adapter standalone` explicitly. Core 0.1.23 on PowerShell 7.6.10 was
+qualified for disposable terminal transport and readback. For passive Core
+inspection use `--inspect --adapter core --core-id <verified-id>
+--core-version <qualified-version> --pane <address> --workspace <absolute-cwd>
+--created-ms <launch-time> --pid <pid> --directory-id <dev:ino>` with the
+retained launch readback. Core inspection binds the exact
+terminal and cwd before and after the frame read. It reports an unknown
+agent lifecycle until that native client is separately qualified. The Core
+helper accepts only the qualified client and server release, 0.1.23.
+Windows standalone inspection requires the retained workspace and pane IDs,
+`--terminal-id <id> --worktree <absolute-cwd> --worktree-id <dev:ino>`.
+It verifies the foreground cwd and terminal before and after the read.
+An unavailable binding prevents frame output. Standalone Windows native
+agent lifecycle and input remain unqualified. The separate
+release-train-supervisor skill documents Windows PowerShell transport and recovery.
+
 The packaged `herdr-pane-state.mjs` binds literal identities and reads activity
 from the current bottom composer/footer. `agent_status`, `state_change_seq`, and
 `completion_seq` are not activity evidence: they can remain frozen while Hermes works.

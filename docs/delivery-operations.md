@@ -15,8 +15,8 @@ must agree with any identity in the input.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.9.1, wiki sync
-  is 1.8.1, and Supervisor is 1.5.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.9.2, wiki sync
+  is 1.8.1, and Supervisor is 1.5.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -97,6 +97,14 @@ also sync the containing directory. Windows flushes the file before atomic
 publication and reports persistent rename or custody failures.
 
 ## Run the Supervisor
+
+If you select Herdr on native Windows, explicitly choose Core or standalone. The
+Core 0.1.23 pilot on PowerShell 7.6.10 verified disposable terminal launch,
+literal request delivery, bounded wait, readback, checkpoint reconciliation
+and cleanup. Core native-agent interaction and lifecycle waits require
+separate qualification for the exact client. Standalone Windows agent
+interaction and waits remain unqualified. The Driver checkpoint and applicable grant govern phase
+progress. See the [native Windows Herdr runbook](../skills/delivery-operations/release-train-supervisor/references/herdr.md#native-windows-powershell).
 
 For adopting downstream Intent-Driven projects, relay an interactive proposal
 rule stop to the operator. During later phase readback, use the frozen

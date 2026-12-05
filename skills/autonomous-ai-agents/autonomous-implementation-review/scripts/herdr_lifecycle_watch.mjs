@@ -23,6 +23,11 @@ function usage() {
     "  --help                                             print this message",
     "",
     "Watch options:",
+    "  --inspect --adapter standalone  read-only standalone inspection on Windows",
+    "    --terminal-id <id> --worktree <absolute-cwd> --worktree-id <dev:ino>",
+    "  --inspect --adapter core --core-id <id> --core-version <version>",
+    "    --created-ms <launch-time> --pid <pid> --directory-id <dev:ino>",
+    "    --pane <address> --workspace <absolute-cwd>",
     "  --interval-ms <n>    poll interval (default 2000, minimum 100)",
     "  --debounce-ms <n>    settle confirmation window (default 2000, minimum 0)",
     "  --deadline-ms <n>    optional lifecycle deadline",
@@ -73,6 +78,10 @@ export function validate(options) {
     if (options.resumeFrom === options.receipt) throw new Error("resume-from and receipt must be different paths");
   }
   return {
+    adapter: options.adapter,
+    platform: options.platform,
+    env: options.env,
+    executable: options.executable,
     pane: options.pane,
     workspace: options.workspace,
     receipt: options.receipt,
@@ -136,6 +145,9 @@ export function resumeEvidence(receipt) {
  * @param {{run:(bin:string,args:string[],timeoutMs?:number)=>string, sleep?:(ms:number)=>Promise<void>, now?:()=>number, record?:(event:object)=>void}} deps
  */
 export async function watch(options, deps) {
+  if ((options.platform ?? process.platform) === "win32" || options.adapter === "core") {
+    throw new Error("Windows/Core agent lifecycle watching is unqualified. Use --inspect for read-only observation.");
+  }
   const config = validate(options);
   const run = deps.run;
   const sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
@@ -250,8 +262,10 @@ export function waitArmed(receipt, timeoutMs = 10000, { sleep, now = Date.now } 
 }
 
 function parseWatch(args) {
-  const values = flags(args, ["pane", "workspace", "receipt", "interval-ms", "debounce-ms", "deadline-ms", "unknown-tolerance", "resume-from"]);
+  const values = flags(args, ["pane", "workspace", "receipt", "interval-ms", "debounce-ms", "deadline-ms", "unknown-tolerance", "resume-from", "adapter"]);
+  if (values.adapter === "core") throw new Error("Core agent lifecycle is unqualified. Use --inspect for read-only observation.");
   return validate({
+    adapter: values.adapter,
     pane: values.pane,
     workspace: values.workspace,
     receipt: values.receipt,
@@ -268,7 +282,7 @@ function parseWait(args) {
   return { receipt: values.receipt, timeoutMs: values["timeout-ms"] ?? 10000 };
 }
 
-export async function main(args, { run = (bin, argv, timeoutMs = callTimeoutMs) => execFileSync(bin, argv, { encoding: "utf8", timeout: timeoutMs, stdio: ["ignore", "pipe", "pipe"] }), log = console.log, ...watchDeps } = {}) {
+export async function main(args, { run = (bin, argv, timeoutMs = callTimeoutMs) => execFileSync(bin, argv, { encoding: "utf8", timeout: timeoutMs, stdio: ["ignore", "pipe", "pipe"] }), log = console.log, platform = process.platform, ...watchDeps } = {}) {
   if (args.includes("--help")) {
     log(usage());
     return { outcome: "help" };
@@ -278,7 +292,19 @@ export async function main(args, { run = (bin, argv, timeoutMs = callTimeoutMs) 
     throw new Error(`${foreign} belongs to herdr_panes.py; this script never validates a selection`);
   }
   if (args.includes("--inspect")) {
-    const options = flags(args.filter(arg => arg !== "--inspect"), ["pane", "workspace"]);
+    const coreOptions = ["core-id", "core-version", "created-ms", "pid", "directory-id"];
+    const standaloneOptions = ["terminal-id", "worktree", "worktree-id"];
+    const values = flags(args.filter(arg => arg !== "--inspect"), ["pane", "workspace", "adapter", ...coreOptions, ...standaloneOptions]);
+    if (values.adapter !== "core" && coreOptions.some(key => Object.hasOwn(values, key))) {
+      throw new Error("Core binding options require --adapter core");
+    }
+    if (values.adapter === "core" && standaloneOptions.some(key => Object.hasOwn(values, key))) {
+      throw new Error("Standalone binding options require --adapter standalone");
+    }
+    const options = { ...values, platform, ...(values.adapter === "core" ? {
+      coreId: values["core-id"], coreVersion: values["core-version"],
+      createdMs: Number(values["created-ms"]), pid: Number(values.pid), directoryId: values["directory-id"],
+    } : { terminalId: values["terminal-id"], worktree: values.worktree, worktreeId: values["worktree-id"] }) };
     const result = inspectPane(options, run);
     log(JSON.stringify(result));
     return result;
@@ -289,7 +315,8 @@ export async function main(args, { run = (bin, argv, timeoutMs = callTimeoutMs) 
     log(JSON.stringify(event));
     return event;
   }
-  const options = parseWatch(args);
+  if (platform === "win32") throw new Error("Windows agent lifecycle watching is unqualified. Use --inspect for read-only observation.");
+  const options = { ...parseWatch(args), platform };
   const fd = openSync(options.receipt, "wx", 0o600);
   const record = event => {
     appendFileSync(fd, `${JSON.stringify(event)}\n`);

@@ -47,7 +47,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.9.1");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.9.2");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));
@@ -222,7 +222,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.23.0", "1.23.0", "0.37.0", "1.27.0"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.23.0", "1.23.0", "0.37.0", "1.27.1"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],
@@ -247,6 +247,13 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const declarations = [...contributorContract.matchAll(/^<!-- openspec-mechanical-companions: (.+) -->$/gm)];
   assert.equal(declarations.length, 1, "expected one mechanical companion declaration");
   const { packages: mechanicalCompanions } = JSON.parse(declarations[0][1]);
+  const supervisorScope = "skills/delivery-operations/release-train-supervisor";
+  const supervisorCompanions = mechanicalCompanions[supervisorScope];
+  for (const otherScope of [".claude-plugin/marketplace.json", "docs/delivery-operations.md",
+    "docs/claude-installation.md", "docs/openspec-workflow.md", "tests/claude-packaging.test.mjs",
+    "tests/well-known-skills.test.mjs"]) {
+    assert.ok(supervisorCompanions?.includes(otherScope), `Supervisor-only changes overlap ${otherScope}`);
+  }
   for (const [skill, guides] of [
     ["skills/software-development/openspec-delivery", companionGuides],
     ["skills/autonomous-ai-agents/autonomous-implementation-review", [...companionGuides, reviewerGuidePath]],

@@ -5,6 +5,8 @@
 Own the portable implementation-and-independent-review workflow and its safe
 Herdr pane-selection helper.
 
+On native Windows the Herdr helpers require explicit runtime selection. Core inspection verifies the runtime, worktree and terminal before and after the frame read. It leaves native agent lifecycle unclassified pending exact-client qualification.
+
 ## Ownership
 
 | Path | Owns |

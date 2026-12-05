@@ -2,6 +2,77 @@
 
 Use an operator-approved Herdr instance on the intended host for read-only observation. Confirm these CLI and server forms with local help and a controlled fixture. Qualify the terminal adapter and the one-shot scheduler independently before dispatch.
 
+## Native Windows PowerShell
+
+Select the Herdr runtime explicitly. Herdr Desktop uses Core (`hc.exe`) over
+the Windows named pipe `\\.\pipe\herdr-core-<user>-default.sock`. Treat
+`HC_SCOPE`, `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` as discovery hints.
+Standalone uses `herdr.exe`, `HERDR_ENV=1` and its own attachment, normally
+`%APPDATA%\herdr\herdr.sock` or the explicit `HERDR_SOCKET_PATH`. Resolve
+Windows executables through native `Path` and `PATHEXT`. Use an absolute
+`HERDR_BIN_PATH` to select a trusted standalone executable. A
+`server_not_running` response requires a verified standalone attachment or
+an explicit Core selection. Stop on ambiguous runtime or terminal bindings.
+
+The bounded native pilot on PowerShell 7.6.10 and Core 0.1.23 verified
+status and discovery, launch in the intended cwd, literal text delivery,
+bounded wait and readback, checkpoint reconciliation and owned-terminal
+cleanup. Verify the exact installed versions and attachment before relying
+on this path. Retain the qualified client/server version, Core ID, terminal
+address, creation timestamp, PID and worktree from launch readback for later
+inspection. Retain the worktree filesystem identity at launch as the
+decimal device and directory file ID (`dev:ino` from Node's bigint
+`statSync`). Inside Core,
+launch Codex with `--no-daemon`.
+
+```powershell
+hc.exe --version
+hc.exe server status
+hc.exe ls
+# After approved launch and readback of its exact terminal address and cwd:
+hc.exe get $terminalAddress --json
+hc.exe read $terminalAddress --lines 40
+# For a disposable echo program, send an inert transport probe once.
+$trigger = 'pilot echo $literal USD 0.00'
+hc.exe send $terminalAddress $trigger --json
+```
+
+Keep the trigger on one line, at most 650 characters. Single quotes preserve
+literal dollar signs and spelled-out USD caps. Double embedded single quotes.
+If double quotes are required, use PowerShell backtick escaping for literal
+dollar signs. Read structured stdout and keep stderr separate, including
+profile diagnostics. Use `pwsh -NoProfile` for controlled script execution.
+Use private environment input for approved credentials, secure its storage
+outside tracked files, and check Windows OpenSSH Agent with
+`Get-Service ssh-agent` and `ssh-add -l` when SSH is required.
+
+Deliver real phase decisions through the independently qualified native
+receiver that verifies the retained Driver session, change and request ID
+when accepting input. Terminal-address observations alone carry no phase
+delivery authority.
+
+For a separately authorized disposable pilot, use `hc.exe run --bg --name
+<unique-name> --cwd <scratch> --no-notify -- pwsh -NoProfile -File <script>`
+with private scratch under `$env:TEMP` or Windows local state. Establish
+readiness in the exact cwd before prompting. Arm
+`hc.exe wait <address> --output <marker> --timeout <seconds> --json` before
+the expected output, then verify the exact terminal with `get` and `read`.
+On a missed wake, use bounded PowerShell readback and the verified one-shot
+monitor. Keep the Driver checkpoint authoritative. An uncertain launch
+or delivery requires read-only reconciliation before considering retry.
+Use `hc.exe kill` then `hc.exe rm` on the owned pilot terminal only. Keep the
+operator's Core service and unrelated terminals running.
+
+Standalone Windows launch, integration, and native agent waits remain
+unqualified. With a verified independent attachment, inspect using
+`herdr.exe pane get $paneId` and `herdr.exe pane read $paneId`. For future
+qualification use the installed CLI's help for `tab create --cwd`,
+`pane run`, `pane send-text`, `pane send-keys`, and `agent wait --timeout`.
+PowerShell sets process environment with `$env:HERDR_AGENT = '<kind>'`;
+use `Start-Sleep -Seconds 2` only within a bounded, authorized monitor.
+Keep the read-only fallback until the exact runtime and native client
+prove the requested operation.
+
 ## Observe the existing Driver
 
 ```sh

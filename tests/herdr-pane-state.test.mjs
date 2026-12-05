@@ -1,7 +1,115 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 
 const moduleUrl = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr-pane-state.mjs", import.meta.url);
+
+test("native PowerShell keeps single-quoted grant text literal", { skip: process.platform !== "win32" }, () => {
+  const command = "$trigger = 'approve-and-run $openspec-next with a 0.00 USD cap'\n" +
+    "& $env:HERDR_FIXTURE_NODE -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- send t11 $trigger --json";
+  const encoded = Buffer.from(command, "utf16le").toString("base64");
+  const stdout = execFileSync("pwsh.exe", ["-NoLogo", "-NoProfile", "-EncodedCommand", encoded], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000,
+    env: { ...process.env, HERDR_FIXTURE_NODE: process.execPath },
+  });
+  assert.deepEqual(JSON.parse(stdout), ["send", "t11", "approve-and-run $openspec-next with a 0.00 USD cap", "--json"]);
+});
+
+test("Windows resolves only the explicitly selected native Herdr executable", async () => {
+  const { resolveWindowsHerdr } = await import(moduleUrl);
+  const env = { Path: 'relative;"C:\\Tools"', Pathext: ".CMD;.EXE", HERDR_ENV: "1",
+    HERDR_BIN_PATH: "C:\\Standalone\\herdr.exe" };
+  assert.equal(resolveWindowsHerdr("standalone", env, file => file === env.HERDR_BIN_PATH), env.HERDR_BIN_PATH);
+  assert.equal(resolveWindowsHerdr("core", { Path: env.Path, Pathext: env.Pathext },
+    file => file === "C:\\Tools\\hc.EXE"), "C:\\Tools\\hc.EXE");
+  assert.throws(() => resolveWindowsHerdr("standalone", { ...env, HC_TERMINAL_SOCKET: "Core transport" },
+    () => assert.fail("must not resolve")), /attachment is unverified/);
+  assert.throws(() => resolveWindowsHerdr("standalone", { ...env, HERDR_BIN_PATH: "herdr.exe" },
+    () => assert.fail("must not resolve")), /absolute native executable/);
+  assert.throws(() => resolveWindowsHerdr("standalone", { ...env, HERDR_BIN_PATH: "\\Tools\\herdr.exe" },
+    () => assert.fail("must not resolve")), /absolute native executable/);
+  assert.throws(() => resolveWindowsHerdr("core", { Path: "\\Tools" },
+    () => assert.fail("must not search relative to the current drive")), /unavailable/);
+});
+
+test("Core readback observes the exact terminal without classifying agent completion", async () => {
+  const { inspectPane } = await import(moduleUrl);
+  const coreId = "a".repeat(32);
+  const options = { platform: "win32", adapter: "core", coreId, coreVersion: "0.1.23",
+    pane: "t11", workspace: "C:\\Work", createdMs: 10, pid: 20, directoryId: "1:2",
+    env: { Path: "C:\\Tools" }, executable: () => true,
+    directoryIdentity: directory => ["C:\\Work", "c:\\Work"].includes(directory) ? "1:2" : "1:3" };
+  const terminal = { address: "t11", cwd: "c:\\Work", state: "live", created_ms: 10, pid: 20 };
+  const run = (bin, args) => {
+    assert.match(bin, /hc\.exe$/i);
+    const [verb] = args;
+    if (verb === "--version") return "hc 0.1.23\n";
+    if (verb === "server") return JSON.stringify({ core: { id: coreId }, version: "0.1.23" });
+    if (verb === "get") {
+      assert.deepEqual(args, ["get", "t11", "--json"]);
+      return JSON.stringify(terminal);
+    }
+    assert.deepEqual(args, ["read", "t11", "--lines", "100"]);
+    return "visible text";
+  };
+  assert.deepEqual(inspectPane(options, run), { pane: "t11", workspace: "C:\\Work",
+    terminal: `${coreId}:t11:10:20`, source: "core-output", status: "unknown",
+    reason: "core-agent-lifecycle-unqualified", frame: ["visible text"] });
+  assert.throws(() => inspectPane({ ...options, workspace: "C:\\Other" }, run), /identity or worktree/);
+  assert.throws(() => inspectPane({ ...options, workspace: "C:\\work" }, run), /identity or worktree/);
+  assert.throws(() => inspectPane({ ...options, directoryIdentity: () => "1:3" }, run), /identity or worktree/);
+  assert.throws(() => inspectPane({ ...options, createdMs: 9 }, run), /identity or worktree/);
+  assert.throws(() => inspectPane({ ...options, coreVersion: "0.1.24" },
+    () => assert.fail("unqualified newer client and server must not be queried")), /version is unqualified/);
+  assert.throws(() => inspectPane(options, (bin, args) => {
+    const result = run(bin, args);
+    if (args[0] === "read") terminal.pid++;
+    return result;
+  }), /identity or worktree/);
+  assert.throws(() => inspectPane({ ...options, adapter: undefined }, () => assert.fail("must not invoke")), /explicitly supported/);
+  assert.throws(() => inspectPane({ ...options, adapter: "standalone" },
+    () => assert.fail("mixed runtime bindings must not invoke a client")), /must match the selected Herdr runtime/);
+});
+
+test("standalone Windows inspection verifies the retained terminal and worktree before and after readback", async () => {
+  const { inspectPane } = await import(moduleUrl);
+  const options = { platform: "win32", adapter: "standalone", pane: "w1:p1", workspace: "w1",
+    terminalId: "terminal", worktree: "C:\\Work", worktreeId: "1:2", executable: () => true,
+    env: { Path: "C:\\Tools", HERDR_ENV: "1" }, directoryIdentity: () => "1:2" };
+  assert.throws(() => inspectPane(options, () => {
+    throw Object.assign(new Error("not attached"), { stderr: "", stdout: '{"error":{"code":"server_not_running"}}' });
+  }), /server_not_running.*explicitly select Core/);
+  assert.throws(() => inspectPane({ platform: "linux", pane: "w1:p1", workspace: "w1" }, () => {
+    throw Object.assign(new Error("not attached"), { stdout: '{"error":{"code":"server_not_running"}}' });
+  }), /server_not_running.*Restore the standalone Herdr attachment\.$/);
+  const calls = [];
+  let terminalId = "terminal";
+  const run = (bin, args) => {
+    assert.match(bin, /herdr\.exe$/i);
+    calls.push(args);
+    const [verb, operation] = args;
+    if (verb === "--version") return "herdr 0.9.5";
+    if (operation === "read") return idleScreen;
+    const pane = { pane_id: "w1:p1", terminal_id: terminalId, foreground_cwd: options.worktree };
+    return JSON.stringify({ result: verb === "pane" ? { pane } : { agent: { ...pane, workspace_id: "w1", agent: "hermes" } } });
+  };
+  const standalone = inspectPane(options, run);
+  assert.equal(standalone.status, "unknown");
+  assert.equal(standalone.reason, "standalone-agent-lifecycle-unqualified");
+  assert.deepEqual(calls.splice(0), [["--version"], ["agent", "get", "w1:p1"], ["pane", "get", "w1:p1"],
+    ["agent", "read", "w1:p1", "--source", "detection", "--lines", "100"], ["agent", "get", "w1:p1"], ["pane", "get", "w1:p1"]]);
+  terminalId = "replacement";
+  assert.throws(() => inspectPane(options, run), /retained terminal identity changed/);
+  assert.deepEqual(calls.splice(0), [["--version"], ["agent", "get", "w1:p1"]]);
+  terminalId = "terminal";
+  assert.throws(() => inspectPane({ ...options, directoryIdentity: () => "1:3" }, run), /worktree binding is unavailable/);
+  assert.deepEqual(calls.splice(0), [["--version"], ["agent", "get", "w1:p1"], ["pane", "get", "w1:p1"]]);
+  assert.throws(() => inspectPane(options, (bin, args) => {
+    const response = run(bin, args);
+    if (args[1] === "read") terminalId = "replacement";
+    return response;
+  }), /retained terminal identity changed/);
+});
 const footer = "☤ sol · 1K/500K · [░░] 1%";
 const screen = (body, composer, footerState) => `${body}\n☤ ❯ ${composer}\n────────────────\n${footer} · ${footerState}`;
 // Hermes shows a pending human prompt as a glyph in front of the composer.
@@ -101,10 +209,10 @@ test("an unreadable frame keeps a bounded, control-free excerpt", async () => {
 test("inspection carries the frame excerpt only for an unreadable pane", async () => {
   const { inspectPane } = await import(moduleUrl);
   const agent = JSON.stringify({ result: { agent: { pane_id: "w1:p1", workspace_id: "w1", terminal_id: "term1", agent: "hermes", agent_status: "idle" } } });
-  const unreadable = inspectPane({ pane: "w1:p1", workspace: "w1" }, (bin, args) => args[1] === "read" ? "no composer line at all" : agent);
+  const unreadable = inspectPane({ platform: "linux", pane: "w1:p1", workspace: "w1" }, (bin, args) => args[1] === "read" ? "no composer line at all" : agent);
   assert.equal(unreadable.reason, "no-composer");
   assert.deepEqual(unreadable.frame, ["no composer line at all"]);
-  const readable = inspectPane({ pane: "w1:p1", workspace: "w1" }, (bin, args) => args[1] === "read" ? idleScreen : agent);
+  const readable = inspectPane({ platform: "linux", pane: "w1:p1", workspace: "w1" }, (bin, args) => args[1] === "read" ? idleScreen : agent);
   assert.equal(readable.status, "idle");
   assert.ok(!("frame" in readable));
 });
@@ -119,14 +227,14 @@ test("inspection binds output to unchanged literal identities while ignoring lif
     gets++;
     return JSON.stringify({ result: { agent: { pane_id: "w1:p1", workspace_id: "w1", terminal_id: "term1", agent: "hermes", agent_status: "idle" } } });
   };
-  const result = inspectPane({ pane: "w1:p1", workspace: "w1" }, run);
+  const result = inspectPane({ platform: "linux", pane: "w1:p1", workspace: "w1" }, run);
   assert.equal(result.status, "working");
   assert.equal(result.source, "pane-output");
   assert.equal(gets, 2);
   assert.deepEqual(calls[1], ["herdr", "agent", "read", "w1:p1", "--source", "detection", "--lines", "100"]);
-  assert.throws(() => inspectPane({ pane: "w1:p1", workspace: "w2" }, run), /identity/);
+  assert.throws(() => inspectPane({ platform: "linux", pane: "w1:p1", workspace: "w2" }, run), /identity/);
   let count = 0;
-  assert.throws(() => inspectPane({ pane: "w1:p1", workspace: "w1" }, (bin, args) => {
+  assert.throws(() => inspectPane({ platform: "linux", pane: "w1:p1", workspace: "w1" }, (bin, args) => {
     const output = run(bin, args);
     if (args[1] !== "get" || ++count === 1) return output;
     return output.replace("term1", "term2");

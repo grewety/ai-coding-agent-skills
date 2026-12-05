@@ -23,6 +23,65 @@ function commitFixture(root) {
 const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 
+test("Windows handover reporting requires explicit verified Core identity and remains read-only", async () => {
+  const { reportHerdr } = await import(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
+  const coreId = "c".repeat(32), routed = [];
+  const fixture = {
+    platform: "win32", adapter: "core", terminal: "t11", cwd: "C:\\Pilot", coreId, coreVersion: "0.1.23",
+    createdMs: 1, pid: 2, directoryId: "1:2",
+    directoryIdentity: dir => ["C:\\Pilot", "c:\\Pilot"].includes(dir) ? "1:2" : "1:3",
+    env: { HC_SCOPE: "local", HC_TERMINAL_ID: "t11", HC_TERMINAL_SOCKET: "fixture" },
+    lookup(command) { assert.equal(command, "hc"); return "C:\\Tools\\hc.exe"; },
+    run(bin, args, options) {
+      assert.equal(bin, "C:\\Tools\\hc.exe");
+      assert.deepEqual(options.stdio, ["ignore", "pipe", "pipe"]);
+      routed.push(args);
+      if (args[0] === "--version") return "hc 0.1.23\n";
+      return JSON.stringify(args[0] === "server" ? { core: { id: coreId }, version: "0.1.23" } :
+        { address: "t11", cwd: "c:\\Pilot", state: "live", created_ms: 1, pid: 2 });
+    },
+  };
+  const readOnlyCommands = [["--version"], ["server", "status"], ["get", "t11", "--json"]];
+  assert.deepEqual(reportHerdr({}, fixture), { herdr: "observed" });
+  assert.deepEqual(routed.splice(0), readOnlyCommands);
+  for (const mismatch of [{ cwd: "C:\\Other" }, { cwd: "C:\\pilot" }, { directoryIdentity: () => "1:3" }, { pid: 3 }]) {
+    assert.equal(reportHerdr({}, { ...fixture, ...mismatch }).herdr, "unavailable");
+    assert.deepEqual(routed.splice(0), readOnlyCommands);
+  }
+  const upgraded = { ...fixture, coreVersion: "0.1.24", run(bin, args) {
+    routed.push(args);
+    if (args[0] === "--version") return "hc 0.1.24\n";
+    return JSON.stringify({ core: { id: coreId }, version: "0.1.24" });
+  } };
+  assert.match(reportHerdr({}, upgraded).herdrDiagnostic, /version is unqualified/);
+  assert.deepEqual(routed.splice(0), []);
+  const noLookup = () => assert.fail("route ambiguity must stop before discovery");
+  assert.equal(reportHerdr({}, { ...fixture, adapter: undefined, lookup: noLookup }).herdr, "skipped");
+  assert.deepEqual(routed.splice(0), []);
+  assert.match(reportHerdr({}, { ...fixture, adapter: "standalone", lookup: noLookup }).herdrDiagnostic, /explicitly select Core/);
+  assert.deepEqual(routed.splice(0), []);
+  const standalone = { ...fixture, adapter: "standalone",
+    env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_BIN_PATH: "C:\\Standalone\\herdr.exe" },
+    lookup(command) { assert.equal(command, "C:\\Standalone\\herdr.exe"); return command; },
+    run(bin, args) { routed.push(args); throw Object.assign(new Error("profile diagnostic"), {
+      stderr: "Starship profile skipped in a dumb terminal", stdout: '{"error":{"code":"server_not_running"}}',
+    }); } };
+  assert.match(reportHerdr({}, standalone).herdrDiagnostic, /server_not_running.*explicitly select Core/);
+  assert.deepEqual(routed.splice(0), [["agent", "get", "w1:p1"]]);
+  assert.match(reportHerdr({}, { ...standalone, platform: "linux" }).herdrDiagnostic, /Restore the standalone Herdr attachment\.$/);
+  assert.deepEqual(routed.splice(0), [["agent", "get", "w1:p1"]]);
+  assert.match(reportHerdr({}, { ...standalone, env: { ...standalone.env, HERDR_BIN_PATH: "\\Tools\\herdr.exe" },
+    lookup() { assert.fail("current-drive relative override must not resolve"); } }).herdrDiagnostic, /executable is unavailable/);
+  assert.deepEqual(routed.splice(0), []);
+  const reused = reportHerdr({}, { ...standalone, run(bin, args) {
+    routed.push(args);
+    return JSON.stringify({ result: { agent: { pane_id: "w1:p1", terminal_id: "replacement", agent: "codex" } } });
+  } });
+  assert.equal(reused.herdr, "unavailable");
+  assert.match(reused.herdrDiagnostic, /retained Windows Driver worktree binding/);
+  assert.deepEqual(routed.splice(0), [["agent", "get", "w1:p1"]]);
+});
+
 async function repoPair(t, remote = "https://github.com/team/alpha.git") {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   for (const dir of [vault, repo]) {
@@ -1628,7 +1687,8 @@ test("Driver handover reports only to the same qualified Herdr pane and preserve
   for (const [index, [owner, pane, status, expected]] of cases.entries()) {
     const calls = path.join(root, `calls-${index}.jsonl`);
     const env = { ...process.env, PATH: root + path.delimiter + process.env.PATH, HERDR_ENV: "1",
-      HERDR_PANE_ID: pane, fixture_owner: owner, fixture_calls: calls, fixture_handover: path.join(dir, "driver-handover.json") };
+      HERDR_PANE_ID: pane, HERDR_BIN_PATH: "untrusted-relative", fixture_owner: owner, fixture_calls: calls,
+      fixture_handover: path.join(dir, "driver-handover.json") };
     assert.deepEqual(JSON.parse(run(process.execPath, args, { env })), { status: "written", herdr: status });
     const observed = await exists(calls) ? (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse) : [];
     assert.deepEqual(observed, expected);

@@ -41,6 +41,19 @@ display metadata is reported. Uncertain ownership leaves Herdr untouched.
 Reporting occurs after publication and an unavailable report leaves the
 file available for fallback monitoring.
 
+On native Windows, pass `--report-herdr --herdr-adapter core` with the
+qualified `--herdr-core-version` and the `--herdr-core-id`,
+`--herdr-terminal`, `--herdr-cwd`, `--herdr-created-ms` and
+`--herdr-pid` and `--herdr-directory-id` retained at verified launch or
+attachment. Supply the directory's device and file ID as `dev:ino`.
+A matching Core readback on the qualified client and server release,
+0.1.23, returns
+`herdr: "observed"`; it leaves terminal state untouched. Explicit
+`--herdr-adapter standalone` uses the independently verified standalone
+environment and returns unavailable for Driver corroboration on Windows
+while the standalone API cannot prove the retained worktree and terminal
+binding. The checkpoint remains available after an unavailable report.
+
 ## Supervisor decision
 
 After confirming operator authority, the Supervisor publishes version `1`,
