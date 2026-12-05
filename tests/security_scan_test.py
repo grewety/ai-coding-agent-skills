@@ -34,7 +34,8 @@ def write_endpoint(endpoint):
 def write_scanner(checkout, identity, *, lazy=False):
     tools = checkout / "tools"
     tools.mkdir(parents=True)
-    (tools / "skills_guard_credentials.py").write_text(f"IDENTITY = {identity!r}\n", encoding="utf-8")
+    (checkout / "scanner_fixture_dependency.py").write_text(f"IDENTITY = {identity!r}\n", encoding="utf-8")
+    (tools / "skills_guard_credentials.py").write_text("from scanner_fixture_dependency import IDENTITY\n", encoding="utf-8")
     helper_import = "from tools.skills_guard_credentials import IDENTITY\n"
     (tools / "skills_guard.py").write_text(
         ("" if lazy else helper_import)
@@ -95,12 +96,15 @@ class ScannerImportTests(unittest.TestCase):
                 self.assertEqual(module.scan_endpoint(first, endpoint)["scanner_version"], "first")
                 self.assertNotIn("tools", sys.modules)
                 self.assertNotIn("tools.skills_guard_credentials", sys.modules)
+                self.assertNotIn("scanner_fixture_dependency", sys.modules)
                 ambient_helper = importlib.import_module("tools.skills_guard_credentials")
                 ambient_package = sys.modules["tools"]
+                ambient_dependency = sys.modules["scanner_fixture_dependency"]
 
                 def check_restored():
                     self.assertIs(sys.modules["tools"], ambient_package)
                     self.assertIs(sys.modules["tools.skills_guard_credentials"], ambient_helper)
+                    self.assertIs(sys.modules["scanner_fixture_dependency"], ambient_dependency)
                     self.assertNotIn("release_skills_guard", sys.modules)
                     self.assertEqual(sys.path, original_path)
                     self.assertEqual(sys.meta_path, original_meta)

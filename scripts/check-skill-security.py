@@ -5,7 +5,7 @@ import argparse
 from contextlib import contextmanager
 from dataclasses import asdict
 from hashlib import sha256
-from importlib.machinery import PathFinder
+from importlib.machinery import PathFinder, all_suffixes
 import json
 import os
 from pathlib import Path
@@ -13,25 +13,35 @@ import re
 import sys
 
 
-class HermesToolsFinder:
-    """Resolve the selected checkout's tools package without ambient fallback."""
+class HermesCheckoutFinder:
+    """Keep imports owned by this checkout separate from ambient modules."""
 
     def __init__(self, source):
         self.source = source
         self.tools = source / "tools"
+        suffixes = all_suffixes()
+        self.module_roots = {"tools"}
+        for entry in source.iterdir():
+            name = entry.name if entry.is_dir() else next(
+                (entry.name[:-len(suffix)] for suffix in suffixes if entry.name.endswith(suffix)), ""
+            )
+            if name.isidentifier():
+                self.module_roots.add(name)
 
     def find_spec(self, fullname, path=None, target=None):
-        if fullname != "tools" and not fullname.startswith("tools."):
+        root = fullname.partition(".")[0]
+        if root not in self.module_roots:
             return None
-        search = [str(self.source)] if fullname == "tools" else path
-        if not search or (fullname != "tools" and not all(self.contains(item) for item in search)):
+        boundary = self.tools if root == "tools" else self.source
+        search = [str(self.source)] if fullname == root else path
+        if not search or (fullname != root and not all(self.contains(item, boundary) for item in search)):
             raise ImportError(f"Unverified search path for {fullname}")
         spec = PathFinder.find_spec(fullname, search, target)
         if spec is None:
             raise ModuleNotFoundError(f"No module named {fullname!r} in the selected Hermes checkout", name=fullname)
         locations = spec.submodule_search_locations
-        if (spec.origin is not None and not self.contains(spec.origin)) or (
-            locations is not None and (not locations or not all(self.contains(item) for item in locations))
+        if (spec.origin is not None and not self.contains(spec.origin, boundary)) or (
+            locations is not None and (not locations or not all(self.contains(item, boundary) for item in locations))
         ):
             raise ImportError(f"Unverified origin for {fullname}")
         if fullname == "tools" and locations is None:
@@ -41,24 +51,25 @@ class HermesToolsFinder:
             spec.submodule_search_locations = list(locations)
         return spec
 
-    def contains(self, location):
-        return Path(location).resolve(strict=True).is_relative_to(self.tools)
+    @staticmethod
+    def contains(location, boundary):
+        return Path(location).resolve(strict=True).is_relative_to(boundary)
 
 
 @contextmanager
 def load_guard(source):
     """Scope the trusted checkout to scanner loading and the complete scan."""
     source = source.resolve(strict=True)
-    finder = HermesToolsFinder(source)
+    finder = HermesCheckoutFinder(source)
     guard_path = source / "tools/skills_guard.py"
-    if not finder.contains(guard_path):
+    if not finder.contains(guard_path, finder.tools):
         raise ImportError("Unverified origin for the selected Hermes scanner")
     spec = importlib.util.spec_from_file_location("release_skills_guard", guard_path)
     if spec is None or spec.loader is None:
         raise ValueError("Cannot load the selected Hermes scanner")
 
     def scanner_module(name):
-        return name in {"tools", spec.name} or name.startswith("tools.")
+        return name == spec.name or name.partition(".")[0] in finder.module_roots
 
     previous_modules = {name: sys.modules.pop(name) for name in tuple(sys.modules) if scanner_module(name)}
     previous_path = sys.path.copy()
