@@ -184,7 +184,7 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
     local: { ...retained, activeChangeInventoryVerified: true },
     reviewer: { ...retained, outcome: "pass", configurationSha256: config, expectedConfigurationSha256: config, packageSha256: reviewer },
     relay: { ...retained, ready: true, materialRetained: false, configurationSha256: config },
-    runtime: { ...retained, node: process.version, openspec: "2.2.0", expected: { node: process.version, openspec: "2.2.0" } },
+    runtime: { ...retained, node: process.version, openspec: "2.3.0", expected: { node: process.version, openspec: "2.3.0" } },
     checkpoint: { ...retained, head: base, policyRevision: base, prerequisitesVerified: true },
     companions: { ...retained, actual: { reviewer }, expected: { reviewer } },
   };

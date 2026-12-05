@@ -2,7 +2,7 @@
 
 Use either complete companion package's `scripts/detect-agents.mjs` to inspect installed clients and OpenSpec. Detection is read-only and reports absent clients and unknown capabilities. The operator chooses effective role settings and owns all grants and credentials.
 
-The current prerequisite is OpenSpec 2.2.0 on Node 22.20.0+. The compatibility
+The current prerequisite is OpenSpec 2.3.0 on Node 22.20.0+. The compatibility
 probe uses isolated `HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` because an
 `openspec update` from a project may also refresh `~/.agents/skills`.
 [OpenSpec prerequisites](openspec-installation.md).

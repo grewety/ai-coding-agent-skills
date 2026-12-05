@@ -118,7 +118,7 @@ export async function buildReleaseNotes({ root, output, tag }) {
     "", "| Skill | Version | Package files |", "| --- | --- | ---: |",
     ...[...packages].sort((a, b) => byName(a.name, b.name)).map(({ name, files }) => `| ${name} | ${skillVersions.get(name)} | ${files.length} |`),
     "", "## Upgrade and verification", "",
-    "The wiki requires Node 22+ and Git. The repository OpenSpec workflow requires OpenSpec 2.2.0 on Node 22.20.0+.",
+    "The wiki requires Node 22+ and Git. The repository OpenSpec workflow requires OpenSpec 2.3.0 on Node 22.20.0+.",
     "For an existing vault, use the candidate skill's `wiki.mjs upgrade --root <vault> --dry-run` and follow the packaged bootstrap and migration runbook before applying any changes.",
     "On Linux, use `sha256sum` on a downloaded asset. On macOS, use `shasum -a 256`. In PowerShell, use `Get-FileHash -Algorithm SHA256`. Compare with the published inventory.",
     "A local build verifies these assets. Check GitHub Releases and npm separately for live availability.", "",

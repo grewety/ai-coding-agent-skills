@@ -4,6 +4,11 @@ See [external AI roles and backend setup](configurable-backends.md) for explicit
 Confirm setup's exact external bytes separately from any profile update.
 Match qualification to the current runtime bytes before admitting a pilot.
 
+Use the [OpenSpec 2.3.0 prerequisites](openspec-installation.md) on Node 22.20.0+.
+When inspecting opted-in guidance with `openspec lifecycle actions`, preserve
+the same gates and authority checks as for router chaining. Archive awaits a
+separate `openspec-delivery finish` grant.
+
 ## Records and scratch retention
 
 Run `node "$delivery_cli" records-paths --repo REPO --project PROJECT --change CHANGE`
