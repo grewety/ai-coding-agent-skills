@@ -46,7 +46,12 @@ test("native Windows lookup uses case-insensitive environment keys and PATHEXT o
   const bat = path.join(root, "orca.bat");
   await Promise.all([exe, cmd, bat].map(file => writeFile(file, "")));
   const env = { Path: '"' + root + '"', pathext: ".CMD;.EXE;.BAT" };
-  assert.equal(resolveOrca({ env, platform: "win32", lookup: lookupExecutable }).executable.toLowerCase(), (await realpath(cmd)).toLowerCase());
+  const direct = resolveOrca({ env, platform: "win32", lookup: lookupExecutable });
+  assert.equal(direct.executable.toLowerCase(), (await realpath(exe)).toLowerCase());
+  assert.equal(direct.shellFree, true);
+  const batch = resolveOrca({ env: { ...env, pathext: ".CMD" }, platform: "win32", lookup: lookupExecutable });
+  assert.equal(batch.executable.toLowerCase(), (await realpath(cmd)).toLowerCase());
+  assert.equal(batch.shellFree, false);
   assert.equal(lookupExecutable("orca", { ...env, pathext: ".BAT" }).toLowerCase(), (await realpath(bat)).toLowerCase());
   assert.equal(lookupExecutable("orca", { Path: root }).toLowerCase(), (await realpath(exe)).toLowerCase());
   assert.equal(resolveOrca({ env: { ...env, ORCA_CLI_COMMAND: exe }, platform: "win32", lookup: lookupExecutable }).executable,
@@ -61,6 +66,7 @@ test("selection and identity must be explicit, including when both environments 
   assert.equal(admitAction({ ...input, adapter: undefined }).reason, "explicit-orca-selection-required");
   assert.equal(admitAction({ ...input, current: { ...binding, session: "other" } }).reason, "identity-conflict");
   assert.equal(admitAction({ ...input, current: { ...binding, terminal: "stale" } }).reason, "identity-conflict");
+  assert.equal(admitAction({ ...input, qualification: { ...input.qualification, shellFree: false } }).reason, "route-unqualified");
   assert.equal(admitAction(input).allowed, true);
   assert.equal(admitAction({ adapter: "orca", action: "inspect" }).mode, "read-only");
 });
@@ -75,12 +81,12 @@ test("stale handles need independent ownership readback", () => {
 test("nested send receipts retain exact request identity and transport stages", () => {
   const makeReceipt = (stages, promptId = "req1", mutationId = "req1") => ({
     ok: true, result: {
-      send: { accepted: true, prompt: { requestId: promptId, stages, provider: "codex", observation: {} } },
+      send: { accepted: true, prompt: { requestId: promptId, stages, provider: "codex", observation: "supported" } },
       mutation: { requestId: mutationId, replayed: false }, warnings: ["example warning"],
     }, _meta: { runtimeId: "r1" },
   });
   for (const stages of [["input_accepted"], ["input_accepted", "turn_started"]]) {
-    assert.deepEqual(submissionObservation(makeReceipt(stages)), {
+    assert.deepEqual(submissionObservation(makeReceipt(stages), { exitCode: 0 }), {
       state: "transport-accepted", requestId: "req1", stages, provider: "codex",
       warnings: ["example warning"], nativePhaseAccepted: false,
       ...(!stages.includes("turn_started") ? { retryOnlyWithOriginalId: true } : {}),
@@ -93,11 +99,19 @@ test("nested send receipts retain exact request identity and transport stages", 
   assert.equal(conflict.state, "ambiguous");
   assert.equal(conflict.requestId, null);
   assert.equal(conflict.nativePhaseAccepted, false);
-  const noStage = submissionObservation(makeReceipt(["unknown"]));
+  const noStage = submissionObservation(makeReceipt(["unknown"]), { exitCode: 0 });
   assert.equal(noStage.state, "ambiguous");
   assert.equal(noStage.requestId, "req1");
   assert.equal(noStage.retryOnlyWithOriginalId, true);
   assert.equal(submissionObservation(makeReceipt(["turn_started"]), { exitCode: 1 }).state, "ambiguous");
+  assert.equal(submissionObservation(makeReceipt(["turn_started"])).state, "ambiguous");
+  for (const patch of [{ provider: undefined }, { provider: "unparsed value" }, { provider: "unsupported" }, { observation: "unsupported" }]) {
+    const receipt = makeReceipt(["input_accepted"]);
+    Object.assign(receipt.result.send.prompt, patch);
+    const result = submissionObservation(receipt, { exitCode: 0 });
+    assert.equal(result.state, "ambiguous");
+    assert.equal(result.requestId, "req1");
+  }
   assert.equal(submissionObservation({ exitCode: 0, accepted: true, operationId: "op1" }).requestId, null);
 });
 
@@ -118,15 +132,21 @@ test("terminal launch and retry retain distinct operation identity and request b
   const argv = commandFor(launch).argv;
   assert.deepEqual(argv, ["agent", "launch", "--agent", "codex", "--worktree", binding.worktree,
     "--surface", "terminal", "--prompt", "continue", "--json"]);
+  const fresh = { ...launch, binding: { ...binding } };
+  delete fresh.binding.terminal;
+  delete fresh.binding.session;
+  assert.deepEqual(commandFor(fresh).argv, argv);
   const retry = {
     ...launch, action: "retry-launch", authority: { ...launch.authority, action: "retry-launch" },
     current: { ...launch.current, driverState: "unknown", launchRecovery: { verified: true, operationId: "op1", reference: "readback" } },
-    journal: { ...launch.journal, launchState: "ambiguous", operationId: "op1" },
+    journal: { ...launch.journal, launchState: "ambiguous", agent: "codex", operationId: "op1" },
   };
   assert.equal(admitAction({ ...launch, journal: retry.journal }).reason, "launch-may-exist");
   assert.deepEqual(commandFor(retry).argv, [...argv, "--retry-launch", "op1"]);
   assert.equal(admitAction({ ...retry, requestText: "different" }).reason, "request-bytes-unverified");
   assert.equal(admitAction({ ...retry, journal: { ...retry.journal, operationId: "req1" } }).reason, "launch-retry-unverified");
+  assert.equal(admitAction({ ...retry, journal: { ...retry.journal, agent: "other" } }).reason, "request-journal-unverified");
+  assert.equal(admitAction({ ...retry, journal: { ...retry.journal, agent: undefined } }).reason, "request-journal-unverified");
   assert.equal(admitAction({ ...retry, current: { ...retry.current, driverState: "active" } }).reason, "launch-retry-unverified");
 });
 
@@ -172,11 +192,14 @@ test("wait selects only a verified applicable condition and otherwise falls back
   wait.timeoutMs = 180000;
   const monitor = wait.qualification.monitor;
   monitor.waitCondition = "tui-idle";
-  Object.assign(wait.current, { agent: "codex", agentWait: { state: "waiting" } });
+  Object.assign(wait.current, { agent: "codex", agentWait: { source: "prompt-text", reason: "agent-approval-prompt" } });
   const argv = ["terminal", "wait", "--terminal", "t1", "--for", "tui-idle", "--timeout-ms", "180000", "--json"];
   assert.deepEqual(commandFor(wait).argv, argv);
   for (const current of [
     { ...wait.current, agentWait: null },
+    { ...wait.current, agentWait: {} },
+    { ...wait.current, agentWait: [] },
+    { ...wait.current, agentWait: { source: "hook" } },
     { ...wait.current, verified: false },
     { ...wait.current, agent: "different" },
   ]) {

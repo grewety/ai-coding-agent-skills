@@ -11,6 +11,8 @@ const identifier = value => typeof value === "string" && /^[a-z\d][a-z\d._:-]*$/
 const identityFields = ["runtime", "worktree", "terminal", "session", "driver"];
 const bindingFields = [...identityFields, "change", "phase", "request"];
 const launchFields = ["runtime", "worktree", "driver", "change", "phase", "request"];
+const windowsDirectExecutable = file => /\.(?:exe|com)$/i.test(file);
+const waitSources = new Set(["hook", "prompt-text", "title"]);
 const validIdentity = value => value && identityFields.every(key => text(value[key]));
 const bound = value => validIdentity(value) && bindingFields.every(key => text(value[key]));
 const sameFields = (a, b, fields) => fields.every(key => a?.[key] === b?.[key]);
@@ -34,7 +36,7 @@ export function resolveOrca({ env = {}, platform, lookup }) {
     throw new Error("Orca executable unavailable");
   }
   if (executable === "/usr/bin/orca") throw new Error("screen reader is not Orca IDE");
-  return { command, executable };
+  return { command, executable, shellFree: platform !== "win32" || windowsDirectExecutable(executable) };
 }
 
 /** Verify selection, ownership, monitoring and native interaction evidence before an action. */
@@ -47,13 +49,14 @@ export function admitAction(input) {
     if (!binding || !launchFields.every(key => text(binding[key])) || !sameFields(binding, current, launchFields)) return { allowed: false, reason: "identity-conflict" };
     if (action === "launch" && (current.verified !== true || current.driverState !== "absent" || current.terminal || current.session)) return { allowed: false, reason: "driver-absence-unverified" };
     if (!authority || authority.verified !== true || authority.action !== action || !sameFields(authority, binding, launchFields)) return { allowed: false, reason: "authority-unverified" };
-    if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || !sameFields(qualification, binding, ["runtime", "worktree"])) return { allowed: false, reason: "route-unqualified" };
+    if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || qualification.shellFree === false || !sameFields(qualification, binding, ["runtime", "worktree"])) return { allowed: false, reason: "route-unqualified" };
     if (!text(input.agent) || binding.agent !== input.agent || authority.agent !== input.agent || qualification.agent !== input.agent) return { allowed: false, reason: "agent-conflict" };
     const monitor = qualification.monitor;
     if (!monitor || monitor.verified !== true || monitor.returnsToSupervisor !== true || monitor.readback !== true || monitor.retirement !== true || monitor.readyToArm !== true || !text(monitor.reference)) return { allowed: false, reason: "monitor-unqualified" };
     const native = qualification.nativeApproval;
     if (!native || native.verified !== true || native.approval !== true || native.denial !== true || native.sameSessionVerified !== true || !text(native.reference)) return { allowed: false, reason: "native-approval-unqualified" };
-    if (!journal || journal.verified !== true || !sameFields(journal, binding, launchFields)) return { allowed: false, reason: "request-journal-unverified" };
+    if (!journal || journal.verified !== true || !sameFields(journal, binding, launchFields) ||
+        journal.agent !== binding.agent) return { allowed: false, reason: "request-journal-unverified" };
     if (action === "launch" && journal.launchState !== "absent") return { allowed: false, reason: "launch-may-exist" };
     if (action === "retry-launch" && (journal.launchState !== "ambiguous" || !identifier(journal.operationId) ||
         current.verified !== true || !["absent", "unknown"].includes(current.driverState) || current.terminal || current.session ||
@@ -64,7 +67,7 @@ export function admitAction(input) {
   }
   if (!bound(binding) || !bound(current) || !sameFields(binding, current, bindingFields)) return { allowed: false, reason: "identity-conflict" };
   if (!authority || authority.verified !== true || authority.action !== action || !sameFields(authority, binding, bindingFields)) return { allowed: false, reason: "authority-unverified" };
-  if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || !sameFields(qualification, binding, identityFields)) return { allowed: false, reason: "route-unqualified" };
+  if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || qualification.shellFree === false || !sameFields(qualification, binding, identityFields)) return { allowed: false, reason: "route-unqualified" };
   const monitor = qualification.monitor;
   if (!monitor || monitor.verified !== true || monitor.returnsToSupervisor !== true || monitor.readback !== true || monitor.retirement !== true || !text(monitor.reference) || !sameFields(monitor, binding, bindingFields)) return { allowed: false, reason: "monitor-unqualified" };
   if (["send", "retry", "approval"].includes(action) && (qualification.nativeApproval?.verified !== true || qualification.nativeApproval.approval !== true || qualification.nativeApproval.denial !== true || qualification.nativeApproval.sameSessionVerified !== true || qualification.nativeApproval.session !== binding.session || !text(qualification.nativeApproval.reference))) return { allowed: false, reason: "native-approval-unqualified" };
@@ -110,7 +113,8 @@ export function commandFor(input) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) return { allowed: false, reason: "timeout-required" };
     const { current, qualification: { monitor } } = input;
     const condition = monitor.waitCondition;
-    const tuiSupported = condition === "tui-idle" && current.agentWait && typeof current.agentWait === "object" &&
+    const tuiSupported = condition === "tui-idle" && waitSources.has(current.agentWait?.source) &&
+      identifier(current.agentWait.reason) &&
       text(binding.agent) && current.agent === binding.agent && monitor.agent === binding.agent;
     if (current.verified !== true || !(condition === "exit" || tuiSupported)) {
       return { ...admission, mode: "timeout-fallback" };
@@ -127,9 +131,9 @@ export function commandFor(input) {
 }
 
 /** A transport result is not native phase-acceptance evidence. */
-export function submissionObservation(envelope, { exitCode = 0 } = {}) {
+export function submissionObservation(envelope, { exitCode } = {}) {
   const { send, mutation, warnings } = envelope?.result ?? {};
-  const { requestId: promptId, stages, provider } = send?.prompt ?? {};
+  const { requestId: promptId, stages, provider, observation: providerObservation } = send?.prompt ?? {};
   const mutationId = mutation?.requestId;
   const ids = [promptId, mutationId].filter(value => value !== undefined);
   const requestId = ids.every(identifier) && new Set(ids).size === 1 ? ids[0] : null;
@@ -138,12 +142,12 @@ export function submissionObservation(envelope, { exitCode = 0 } = {}) {
     requestId,
     stages: stagesValid ? [...stages] : [],
     warnings: Array.isArray(warnings) ? [...warnings] : [],
-    provider: text(provider) ? provider : null,
+    provider: identifier(provider) ? provider : null,
     nativePhaseAccepted: false,
   };
   if (exitCode !== 0 || envelope?.ok !== true || send?.accepted !== true || requestId === null ||
       !stagesValid || !stages.includes("input_accepted") && !stages.includes("turn_started") ||
-      provider === "old-host") {
+      observation.provider === null || ["old-host", "unsupported"].includes(provider) || providerObservation !== "supported") {
     return { ...observation, state: "ambiguous", retryOnlyWithOriginalId: true };
   }
   return { ...observation, state: "transport-accepted",
@@ -173,6 +177,7 @@ export function lookupExecutable(command, env, platform = process.platform) {
   const locations = absoluteExecutable(command, paths) ? [paths.normalize(command)] :
     (searchPath || "").split(paths.delimiter).map(dir => windows ? dir.replace(/^"(.*)"$/, "$1") : dir)
       .filter(Boolean).map(dir => paths.resolve(dir, command));
+  let interpreterRequired;
   for (const location of locations) {
     for (const extension of extensions) {
       const candidate = location + extension;
@@ -185,9 +190,11 @@ export function lookupExecutable(command, env, platform = process.platform) {
         continue;
       }
       if (real === "/usr/bin/orca") throw new Error("screen reader is not Orca IDE");
-      return real;
+      if (!windows || windowsDirectExecutable(real)) return real;
+      interpreterRequired ??= real;
     }
   }
+  if (interpreterRequired) return interpreterRequired;
   throw new Error("Orca executable unavailable");
 }
 
@@ -196,6 +203,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   try {
     if (process.argv.length !== 3 || process.argv[2] !== "resolve") throw new Error("usage: orca-driver-adapter.mjs resolve");
     const resolved = resolveOrca({ env: process.env, platform: process.platform, lookup: lookupExecutable });
-    process.stdout.write(JSON.stringify({ ok: true, executable: resolved.executable }) + "\n");
+    process.stdout.write(JSON.stringify({ ok: true, executable: resolved.executable, shellFree: resolved.shellFree }) + "\n");
   } catch (error) { process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + "\n"); process.exitCode = 1; }
 }

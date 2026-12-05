@@ -2,9 +2,11 @@
 
 Select Orca explicitly. Treat `ORCA_CLI_COMMAND`, `ORCA_DEV_REPO_ROOT`, terminal names and hooks as discovery hints. Resolve once with `node scripts/orca-driver-adapter.mjs resolve` from the package, then read the installed executable's `skills get orca-cli` and `skills get orchestration` guides. The resolver uses the command override, then the development executable, then `orca-ide` on Linux and `orca` on other hosts. Native Windows discovery uses case-insensitive `Path` and `PATHEXT`. An absolute executable override may contain spaces. Shell syntax, invalid paths and the Linux screen reader are rejected. Do not start a graphical application merely to perform discovery.
 
+On Windows, automatic discovery prefers a directly executable candidate over batch shims. When discovery can only locate a candidate that needs an interpreter, it reports `shellFree: false`. Carry that value into route qualification and stop before sending an argument array to that executable.
+
 The helper exports `resolveOrca`, `lookupExecutable`, `admitAction`, `rediscover`, `commandFor` and `submissionObservation`. It constructs literal argument arrays but does not execute them, maintain a journal or authenticate observations. Its command-line interface performs discovery only. Keep the executable, request text, session and journal in approved private evidence; never print request-bearing argument arrays. The Supervisor verifies the observations, persists the request before a send and executes only under the held phase grant. Do not use shell evaluation or select Herdr automatically.
 
-Bind the exact runtime, worktree, terminal, native session, Driver, change, phase and request. Verify Driver absence before a fresh launch. Bind the selected agent to the authority and qualification, and use `--surface terminal` for terminal-bound launches. If the launch is ambiguous, reconcile first and admit the `retry-launch` action only with an independently verified `current.launchRecovery` observation and the original journal `operationId`. The retry uses `--retry-launch` with that ID.
+Bind the exact runtime, worktree, terminal, native session, Driver, change, phase and request. Verify Driver absence before a fresh launch. Bind the selected agent to the authority, qualification and launch journal, and use `--surface terminal` for terminal-bound launches. If the launch is ambiguous, reconcile first and admit the `retry-launch` action only with an independently verified `current.launchRecovery` observation and the original journal `operationId` for the same agent. The retry uses `--retry-launch` with that ID.
 
 Before launch, send or retry, bind the SHA-256 of the literal request to both the authority and the durable journal. Before sending, independently read back the current binding, native session, authority and request journal. Pass the parsed Orca JSON envelope and the CLI exit code to `submissionObservation`. It reads `result.send.accepted`, the prompt stages and provider, warnings and the prompt or mutation `requestId`. Record the original `requestId` and observed stages for a same-request retry. An ambiguous send or a send observed only through `input_accepted` may be reconciled with supported `--retry-request` and the same request ID and literal bytes. Conflicting IDs block retry. Both `input_accepted` and `turn_started` are transport observations and confer no native phase authority. On stale handles or runtime changes, rediscover and independently verify the same ownership before any input. A conflict or missing readback stops.
 
@@ -15,7 +17,8 @@ An Orca `orchestration` coordinator can wake on a native worker mailbox event
 for the bound request. A qualified terminal route uses the pinned
 `ORCA terminal send --wait-submit` and the applicable bounded wait.
 Select `terminal wait --for tui-idle --timeout-ms` only when the verified current readback
-has non-null `agentWait` and the monitor qualifies `tui-idle` for the same bound agent.
+has an `agentWait` source and reason supported by the selected Orca contract and
+the monitor qualifies `tui-idle` for the same bound agent.
 Use `exit` only when that condition is applicable and independently qualified.
 If neither condition qualifies, the adapter emits no wait command. Use the
 timeout fallback. Here `ORCA` denotes the executable resolved above.
