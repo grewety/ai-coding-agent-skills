@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { change, explicitHost, fixture, repository, startupWarning } from "./implementer-runtime-fixtures.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
-import { checkoutStatus } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
+import { checkCheckout, checkoutStatus } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
 import { claimPath, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { observeImplementer, runImplementers } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { readState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
@@ -22,6 +22,15 @@ const probe = async () => ({ proof: [{ mode: "read-only", quiescent: true }, { m
 const run = (f, entries, extra = {}) => runImplementers(entries, { registry: f.registry, runProbe: probe, ...extra });
 const attemptDirectory = (f, attempt) => path.join(claimPath(f.registry, repository, change), "attempt-" + attempt);
 const resultPath = (f, name) => path.join(f.evidence, name, "result.json");
+
+test("checkout admission resolves registered linked worktrees with native Git paths", async (t) => {
+  const f = await fixture(t, "native-checkout-paths");
+  const linked = f.dir("linked worktree");
+  f.git(f.workspace, "worktree", "add", "--detach", linked, f.plan);
+  const entry = await f.assignment("check-native-paths", "valid", { grant: { knownWorkspaces: [linked] } });
+  const grant = JSON.parse(await readFile(entry.grant.path, "utf8"));
+  await checkCheckout(entry.request, grant);
+});
 
 test("foreground implementer refuses darwin and win32 before creating worker state", async (t) => {
   const f = await fixture(t, "unsupported-platform");

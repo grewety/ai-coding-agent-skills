@@ -108,7 +108,8 @@ function nativeTasks(bytes) {
 async function compareKnownCheckouts(workspace, repository, change, knownWorkspaces, specNames) {
   const worktrees = gitText(workspace, "worktree", "list", "--porcelain", "-z").split("\0")
     .filter((line) => line.startsWith("worktree ")).map((line) => line.slice(9));
-  const observed = [...new Set([...worktrees, ...knownWorkspaces])];
+  const registered = process.platform === "win32" ? worktrees.map((checkout) => path.normalize(checkout)) : worktrees;
+  const observed = [...new Set([...registered, ...knownWorkspaces])];
   need(observed.length <= 64, "Known checkout inventory exceeds the finite bound");
   for (const checkout of observed) {
     await safePath(checkout);

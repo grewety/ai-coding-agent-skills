@@ -120,6 +120,9 @@ test('security baseline disposition verifies captured reports and controls', asy
   const disposition = { verified: true, authorityReference: 'operator-decision/test', baselineSha: f.parent,
     scannerSha256: scanner, baselineReportSha256: hash(report([finding])), candidateReportSha256: hash(report([finding])),
     negativeControlsPassed: 5, addedFindings: 0, baselineRecord };
+  const minimum = await capture('minimum-controls.json', { ...disposition, negativeControlsPassed: 3 });
+  assert.equal(minimum.ok, true);
+  assert.equal(verifyGateBundle(read(minimum.output), { head: f.parent, gates }).passed, true);
   install(report([finding]));
   const valid = await capture('valid.json', disposition);
   assert.equal(valid.ok, true);

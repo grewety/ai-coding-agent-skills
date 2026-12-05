@@ -18,6 +18,7 @@ import { autoDetachedWorkspace, deduplicateAttachments } from "../skills/autonom
 import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
+import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 
 test("offline --admit binds runtime limits and ledger, publishes privately and replays --check", async (t) => {
   const fixture = await directFixture(t, "ok", { standalone: true });
@@ -524,8 +525,9 @@ async function gitCandidate(t, behavior = "valid", concurrency) {
   const f = await fixture(t, "candidate", behavior);
   const windows = process.platform === "win32";
   const disabled = windows ? "NUL" : "/dev/null";
+  const executable = resolveInstalledExecutable("git");
   const git = (...args) => {
-    const result = spawnSync(windows ? "git" : "/usr/bin/git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+    const result = spawnSync(executable, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
       "-c", "core.hooksPath=" + disabled, ...args], { cwd: f.workspace, encoding: "utf8",
       env: { ...(windows ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } : { PATH: "/usr/bin:/bin" }),
         HOME: f.root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: disabled, LC_ALL: "C" } });
