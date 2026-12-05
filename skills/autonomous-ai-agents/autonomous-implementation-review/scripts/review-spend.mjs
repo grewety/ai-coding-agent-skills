@@ -5,7 +5,8 @@ import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
-import { reviewAuthority, reviewBudget, reviewPacketCount, reviewTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
+import { verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
 import { trustedJson } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 
@@ -24,8 +25,12 @@ const sameScope = (left, right) => reservationFields(right).every((name) => equa
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const validReservation = (record) => record.budget
   ? record.schemaVersion === 2 && (record.citationPriorStatus === null || digest(record.citationPriorStatus)) && equal(reviewBudget(record.budget), record.budget) &&
-    reviewTokenReservation(record.budget, record.invocations, reviewPacketCount(record)) === record.upperTokens
+    reviewRunTokenReservation(record.budget, record.invocations, reviewPacketCount(record)) === record.upperTokens
   : record.schemaVersion === 1 && positive(record.upperUsdMicros);
+const withinPacketAllowance = (policy, count) => {
+  const cap = reviewPacketLimit(policy);
+  return cap === undefined || count <= cap;
+};
 
 export function reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin) {
   const { identity, authority, acceptance, scope, nonGoals } = request.worker;
@@ -37,7 +42,7 @@ export function reviewSpendScope(request, expect, prepared, config, admission, b
   const reservation = budget ? {
     budget, citationPriorStatus: request.snapshot?.citationPrior?.statusSha256 ?? null,
     ...(budget.mode === "tokens" || fallback ? { tokenInvocations: { packets, fallback } } : {}),
-    ...(budget.mode === "tokens" ? { upperTokens: reviewTokenReservation(budget, invocations, packets.length) } : {}),
+    ...(budget.mode === "tokens" ? { upperTokens: reviewRunTokenReservation(budget, invocations, packets.length) } : {}),
   } : { upperUsdMicros: invocations * usdMicros(config.maxBudgetUsd) };
   need(budget || positive(reservation.upperUsdMicros), "Unproved full review cost");
   return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
@@ -68,7 +73,14 @@ async function protectedLedger(root, excluded) {
 const extensionName = (reference) => "extension-" + hash(jsonBytes(reference)) + ".json";
 const spendCaps = (policy) => ({ maxReviews: policy.maxReviews,
   ...(policy.budget ? policy.budget.mode === "tokens" ? { maxChangeTokens: policy.budget.maxChangeTokens } : {} :
-    { maxTotalUsd: policy.maxTotalUsd }) });
+    { maxTotalUsd: policy.maxTotalUsd }),
+  ...(reviewPacketLimit(policy) === undefined ? {} : { maxPackets: reviewPacketLimit(policy) }) });
+// Historical grants did not sign a packet cap. Their existing spend and count
+// authority remains valid, but they cannot change packet authority.
+const signedBase = (base, grant) => {
+  const { maxPackets, ...historical } = base;
+  return Object.hasOwn(grant.baseCaps, "maxPackets") ? base : historical;
+};
 const planFields = ["change", "plan", "planDigest", "policyRevision", "approvalReference", "executionReference"];
 const timestamp = (value) => {
   const milliseconds = typeof value === "string" ? Date.parse(value) : NaN;
@@ -114,7 +126,8 @@ function verifyExtension(envelope, publicKey) {
   const until = timestamp(grant.expiresAt);
   need(from < until, "Invalid review extension validity window");
   const capFields = ["maxReviews", ...(grant.schemaVersion === 1 ? ["maxTotalUsd"] :
-    Object.hasOwn(grant.baseCaps ?? {}, "maxChangeTokens") ? ["maxChangeTokens"] : [])];
+    Object.hasOwn(grant.baseCaps ?? {}, "maxChangeTokens") ? ["maxChangeTokens"] : []),
+    ...(Object.hasOwn(grant.baseCaps ?? {}, "maxPackets") ? ["maxPackets"] : [])];
   fields(grant.baseCaps, capFields, "review extension base caps");
   fields(grant.caps, [], "review extension caps", capFields);
   need(Object.keys(grant.caps).length > 0, "Invalid review extension caps");
@@ -141,9 +154,12 @@ function extensionCaps(policy, extension, retained, identity, reservedAt) {
   const now = timestamp(reservedAt);
   for (const { envelope: { grant }, keySha256 } of retained) {
     if (!samePlan(grant) || policy.mode === "explicit") continue;
-    need(grant.schemaVersion === (policy.budget ? 2 : 1) && Object.keys(base).every((key) => base[key] <= grant.baseCaps[key]),
+    const applicableBase = signedBase(base, grant);
+    need(grant.schemaVersion === (policy.budget ? 2 : 1) &&
+      Object.keys(grant.baseCaps).every((key) => applicableBase[key] <= grant.baseCaps[key]) &&
+      Object.keys(applicableBase).every((key) => applicableBase[key] <= grant.baseCaps[key]),
       "Review admission caps exceed the retained signed base");
-    if (keySha256 !== extension.keySha256 || !equal(base, grant.baseCaps) ||
+    if (keySha256 !== extension.keySha256 || !equal(applicableBase, grant.baseCaps) ||
       now < timestamp(grant.validFrom) || now >= timestamp(grant.expiresAt)) continue;
     for (const field of Object.keys(grant.caps)) caps[field] = Math.max(caps[field], grant.caps[field]);
   }
@@ -151,7 +167,8 @@ function extensionCaps(policy, extension, retained, identity, reservedAt) {
     const { grant } = extension.envelope;
     need(!retained.some((entry) => entry.envelope.grant.reference === grant.reference),
       "Review extension reference was already consumed");
-    need(grant.schemaVersion === (policy.budget ? 2 : 1) && samePlan(grant) && grant.ledgerIdentity === identity && equal(base, grant.baseCaps),
+    need(grant.schemaVersion === (policy.budget ? 2 : 1) && samePlan(grant) && grant.ledgerIdentity === identity &&
+      equal(signedBase(base, grant), grant.baseCaps),
       "Review extension differs from the exact plan, ledger or applicable base caps");
     need(now >= timestamp(grant.validFrom) && now < timestamp(grant.expiresAt), "Review extension is expired or not yet valid");
     for (const field of Object.keys(grant.caps)) {
@@ -160,15 +177,57 @@ function extensionCaps(policy, extension, retained, identity, reservedAt) {
     }
   }
   if (!extension?.plan || policy.mode !== "auto-approved") return policy;
+  if (caps.maxPackets !== base.maxPackets) {
+    const ceiling = reviewPacketLimit(extension.integrated);
+    need(positive(ceiling) && caps.maxPackets <= ceiling, "Review packet extension exceeds integrated ceiling");
+  }
   if (policy.budget) {
-    const { maxChangeTokens, maxReviews } = caps;
+    const { maxChangeTokens, maxReviews, maxPackets } = caps;
     return reviewAuthority(extension.integrated, { phase: "execution",
-      budget: { ...policy.budget, ...(maxChangeTokens === undefined ? {} : { maxChangeTokens }) },
+      budget: { ...policy.budget, ...(maxChangeTokens === undefined ? {} : { maxChangeTokens }),
+        ...(maxPackets === undefined ? {} : { maxPackets }) },
       caps: { maxReviews, maxAutoRecoveries: policy.maxAutoRecoveries } });
   }
   return reviewAuthority(extension.integrated, { phase: "execution", caps: { ...caps,
-    maxAutoRecoveries: policy.maxAutoRecoveries ?? 3,
-    ...(policy.maxPackets === undefined ? {} : { maxPackets: policy.maxPackets }) } });
+    maxAutoRecoveries: policy.maxAutoRecoveries ?? 3 } });
+}
+
+function validLedgerNames(names, extension) {
+  need(names.length + Number(Boolean(extension)) < maximumEntries &&
+    names.every((name) => /^(?:(?:extension|settlement)-)?[a-f0-9]{64}\.json$/.test(name)),
+  "Incomplete or exhausted review ledger");
+}
+
+async function retainedReservations(directory, names, change) {
+  const records = [];
+  for (const name of names.filter((file) => !file.startsWith("extension-") && !file.startsWith("settlement-"))) {
+    const record = await readJson(path.join(directory, name), 4096, true);
+    fields(record, ["schemaVersion", "mode", ...reservationFields(record), "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
+    need(reservationName(record) === name && record.change === change && validReservation(record) &&
+      ["auto-approved", "explicit"].includes(record.mode) && positive(record.invocations), "Invalid retained review reservation");
+    records.push(record);
+  }
+  return records;
+}
+
+async function retainedExtensions(directory, names, records, change, identity) {
+  const retained = [];
+  for (const name of names.filter((file) => file.startsWith("extension-"))) {
+    const bytes = await readClosed(path.join(directory, name), 65536, true);
+    const entry = parseStrictJson(bytes);
+    fields(entry, ["envelope", "publicKey", "keySha256", "acceptedAt", "attempt"], "retained review extension");
+    const grant = verifyExtension(entry.envelope, entry.publicKey);
+    const acceptedAt = timestamp(entry.acceptedAt);
+    need(bytes.equals(jsonBytes(entry)) && name === extensionName(grant.reference) &&
+      grant.change === change && grant.ledgerIdentity === identity &&
+      entry.keySha256 === hash(jsonBytes({ publicKey: entry.publicKey })) &&
+      acceptedAt >= timestamp(grant.validFrom) && acceptedAt < timestamp(grant.expiresAt) &&
+      records.some((record) => record.attempt === entry.attempt && record.reservedAt === entry.acceptedAt &&
+        record.mode === "auto-approved" && record.phase === "execution"),
+    "Invalid retained review extension or missing reservation");
+    retained.push(entry);
+  }
+  return retained;
 }
 
 async function syncDirectory(location) {
@@ -295,17 +354,8 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
   try {
     if (changePin) await changeLedger(root, scope.change, excluded, { pin: changePin });
     const names = (await readdir(directory)).filter((name) => name !== "lock");
-    need(names.length + Number(Boolean(extension?.envelope)) < maximumEntries &&
-      names.every((name) => /^(?:(?:extension|settlement)-)?[a-f0-9]{64}\.json$/.test(name)),
-      "Incomplete or exhausted review ledger");
-    const records = [];
-    for (const name of names.filter((name) => !name.startsWith("extension-") && !name.startsWith("settlement-"))) {
-      const record = await readJson(path.join(directory, name), 4096, true);
-      fields(record, ["schemaVersion", "mode", ...reservationFields(record), "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
-      need(reservationName(record) === name && record.change === scope.change && validReservation(record) &&
-        ["auto-approved", "explicit"].includes(record.mode) && positive(record.invocations), "Invalid retained review reservation");
-      records.push(record);
-    }
+    validLedgerNames(names, extension?.envelope);
+    const records = await retainedReservations(directory, names, scope.change);
     need(records.every((entry) => entry.schemaVersion === (scope.budget ? 2 : 1) &&
       entry.budget?.mode === scope.budget?.mode), "Ledger accounting mode differs from the authorized budget");
     const settlements = new Map();
@@ -335,25 +385,9 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
         total + ((entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens), 0);
       need(Number.isSafeInteger(accounted) && accounted === briefLedger.tokens, "Brief planning charges or holds differ from the bound ledger");
     }
-    const retained = [];
     const extensionNames = names.filter((name) => name.startsWith("extension-"));
     const identity = extensionNames.length || extension?.envelope ? await ledgerIdentity(directory, excluded) : null;
-    for (const name of extensionNames) {
-      const file = path.join(directory, name);
-      const bytes = await readClosed(file, 65536, true);
-      const entry = parseStrictJson(bytes);
-      fields(entry, ["envelope", "publicKey", "keySha256", "acceptedAt", "attempt"], "retained review extension");
-      const grant = verifyExtension(entry.envelope, entry.publicKey);
-      const acceptedAt = timestamp(entry.acceptedAt);
-      need(bytes.equals(jsonBytes(entry)) && name === extensionName(grant.reference) &&
-        grant.change === scope.change && grant.ledgerIdentity === identity &&
-        entry.keySha256 === hash(jsonBytes({ publicKey: entry.publicKey })) &&
-        acceptedAt >= timestamp(grant.validFrom) && acceptedAt < timestamp(grant.expiresAt) &&
-        records.some((record) => record.attempt === entry.attempt && record.reservedAt === entry.acceptedAt &&
-          record.mode === "auto-approved" && record.phase === "execution"),
-      "Invalid retained review extension or missing reservation");
-      retained.push(entry);
-    }
+    const retained = await retainedExtensions(directory, extensionNames, records, scope.change, identity);
     need(!extension?.envelope || (policy.mode === "auto-approved" && scope.phase === "execution" &&
       scope.purpose === "candidate" && records.length > 0), "Review extension requires an existing ledger and automatic candidate execution");
     if (extension?.envelope) {
@@ -397,10 +431,9 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     const reservedAt = new Date().toISOString();
     need(Boolean(policy.budget) === Boolean(scope.budget), "Reservation accounting differs from authority");
     const effective = extensionCaps(policy, extension, retained, identity, reservedAt);
-    const packetCap = effective.budget?.maxPackets ?? effective.maxPackets;
-    if (packetCap !== undefined) {
+    if (reviewPacketLimit(effective) !== undefined) {
       const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry), reviewPacketCount(scope));
-      need(Number.isSafeInteger(packets) && packets <= packetCap, "Review packet cap exceeded");
+      need(Number.isSafeInteger(packets) && withinPacketAllowance(effective, packets), "Review packet cap exceeded");
     }
     if (scope.budget) {
       const priorRuns = records.filter((entry) => entry.purpose === scope.purpose);
@@ -638,11 +671,13 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   checkConcurrencyQualification(request, expect, config, admission.concurrencyQualification, admission);
   await protectedLedger(admission.ledger, excluded);
   const qualification = admission.nativeQualification;
-  const requiresQualification = expect.schemaVersion === 2 && (config.authentication ||
+  const staticAgy = config.schemaVersion === 4 && config.client === "agy";
+  const requiresQualification = expect.schemaVersion === 2 && (staticAgy || config.authentication ||
     config.client === "grok" && config.proofLevel === "receipt-only" && config.packetConcurrency > 1);
   if (requiresQualification || qualification !== undefined) {
     fields(qualification, ["schemaVersion", "kind", "reference", "accountReference", "verified",
-      "runtimeSha256", "configurationSha256", "proofLevel"], "private native reviewer qualification");
+      "runtimeSha256", "configurationSha256", "proofLevel", ...(staticAgy ? ["commandDenial"] : [])],
+    "private native reviewer qualification");
     need(qualification.schemaVersion === 1 && qualification.kind === "native-reviewer-qualification" &&
       qualification.verified === true && text(qualification.reference) && text(qualification.accountReference) &&
       qualification.reference !== admission.phaseGrant?.reference &&
@@ -651,6 +686,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
       qualification.configurationSha256 === expect.configurationSha256 &&
       qualification.proofLevel === (expect.proofLevel ?? "whole-file-read"),
     "Native reviewer qualification differs from the exact host, runtime, account or proof level");
+    if (staticAgy) verifyAgyCommandDenial(config, qualification.commandDenial);
   }
   const authority = reviewAuthority(standalone ? null : policy, admission);
   need(!standalone || authority.budget && admission.phase === "execution",
@@ -699,6 +735,8 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     policyRevision: request.policy.parent, approvalReference: request.worker.authority.approvalReference,
     executionReference: grant.authorityReference,
   } } : undefined;
+  const packetCount = reviewPacketCount(scope);
+  let packetPolicy = authority;
   let identity;
   if (extensionFiles) {
     const { key, sha256, record } = extensionFiles;
@@ -706,7 +744,8 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     const { value, configurationSha256 } = await trustedJson(key, excluded.filter((item) => item !== key));
     fields(value, ["publicKey"], "operator verification key");
     need(configurationSha256 === sha256 && sha256 === hash(jsonBytes(value)), "Operator verification key pin mismatch");
-    identity = await ledgerIdentity(path.join(admission.ledger, scope.change), excluded);
+    const directory = path.join(admission.ledger, scope.change);
+    identity = await ledgerIdentity(directory, excluded);
     Object.assign(extension, { publicKey: value.publicKey, keySha256: sha256 });
     if (record) {
       const loaded = await trustedJson(record, excluded.filter((item) => item !== record), true);
@@ -715,9 +754,16 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
       need(![grant.reference, grant.authorityReference, extension.plan.approvalReference, admission.retryGrant?.reference]
         .includes(signed.reference), "Review extension requires a separate authority reference");
       extension.envelope = loaded.value;
-      extensionCaps(authority, extension, [], identity, new Date().toISOString());
+    }
+    if (record || !withinPacketAllowance(authority, packetCount)) {
+      const names = await readdir(directory);
+      validLedgerNames(names, extension.envelope);
+      const reservations = await retainedReservations(directory, names, scope.change);
+      const retained = await retainedExtensions(directory, names, reservations, scope.change, identity);
+      packetPolicy = extensionCaps(authority, extension, retained, identity, new Date().toISOString());
     }
   }
+  need(withinPacketAllowance(packetPolicy, packetCount), "Review packet cap exceeded");
   return { root: admission.ledger, excluded, scope, policy: authority, explicitGrant: admission.explicitGrant,
     retryGrant: admission.retryGrant, recovery: admission.recovery,
     correctionCleared: request.mode === "approach" && request.snapshot?.correction === null,

@@ -63,10 +63,19 @@ export function reviewPacketCount({ invocations, tokenInvocations }) {
   return packets.length;
 }
 
+export function reviewPacketLimit(policy) {
+  return policy?.budget?.maxPackets ?? policy?.maxPackets;
+}
+
 export function reviewTokenReservation(budget, invocations, packets = invocations) {
-  need(count(invocations) && count(packets) && (invocations === packets || invocations === packets * 2) &&
-    (budget.maxPackets === undefined || packets <= budget.maxPackets),
+  need(budget.maxPackets === undefined || packets <= budget.maxPackets,
     "Review packet count exceeds the versioned packet bound");
+  return reviewRunTokenReservation(budget, invocations, packets);
+}
+
+export function reviewRunTokenReservation(budget, invocations, packets) {
+  need(count(invocations) && count(packets) && packets <= 32 &&
+    (invocations === packets || invocations === packets * 2), "Invalid review run packet count");
   if (budget.mode === "unlimited") return undefined;
   const tokens = invocations * budget.maxInvocationTokens;
   need(count(tokens) && tokens <= budget.maxRunTokens, "Review run token cap exceeded");

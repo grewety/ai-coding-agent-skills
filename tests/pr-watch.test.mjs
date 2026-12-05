@@ -1,5 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
 import { observePullRequest } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 
@@ -7,6 +12,50 @@ const head = 'a'.repeat(40);
 const input = { repository: 'owner/repo', number: 42, head, timeoutMs: 5000, intervalMs: 1000 };
 const observation = (checks, other = {}) => ({ head, prState: 'OPEN', checks,
   reviewThreads: { totalUnresolved: 0, unresolvedThreads: [] }, ...other });
+
+test('PR watch CLI documents --repo and merges the exact repository before polling', async (t) => {
+  const { runDeliveryCli } = await import('../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs');
+  const cli = fileURLToPath(new URL('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs', import.meta.url));
+  const help = execFileSync(process.execPath, [cli, 'pr-watch', '--help'], { encoding: 'utf8' });
+  assert.match(help, /--repo <owner\/repo>/);
+  assert.match(help, /read-only at the exact head/);
+  const root = mkdtempSync(path.join(tmpdir(), 'pr-watch-repo-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'input.json');
+  const { repository, ...withoutRepo } = input;
+  writeFileSync(file, JSON.stringify(withoutRepo));
+  let observed;
+  const calls = [];
+  const run = async (executable, args) => {
+    assert.equal(executable, 'gh');
+    calls.push(args);
+    if (args[0] === 'pr') return { stdout: JSON.stringify({ headRefOid: head, state: 'OPEN',
+      statusCheckRollup: [{ __typename: 'CheckRun', name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS' }] }) };
+    if (args.includes('--paginate')) return { stdout: JSON.stringify({ total_count: 1,
+      check_runs: [{ name: 'verify', head_sha: head, id: 1 }] }) };
+    return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
+      nodes: [], pageInfo: { hasNextPage: false, endCursor: null },
+    } } } } }) };
+  };
+  await runDeliveryCli((command, value) => {
+    assert.equal(command, 'pr-watch');
+    observed = value;
+    return watchPullRequest(value, { observe: identity => observePullRequest(identity, run) });
+  }, ['pr-watch', '--input', file, '--repo', repository]);
+  assert.deepEqual(observed, input);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0].slice(0, 5), ['pr', 'view', '42', '--repo', repository]);
+  assert.ok(calls[1].includes(`repos/${repository}/commits/${head}/check-runs?per_page=100`));
+  assert.ok(calls[2].includes('owner=owner') && calls[2].includes('name=repo') && calls[2].includes('number=42'));
+  assert.ok(calls[2].some(arg => arg.startsWith('query=query')) && !calls.some(args => args.includes('mutation')));
+  writeFileSync(file, JSON.stringify(input));
+  await runDeliveryCli((_command, value) => {
+    assert.equal(value.repository, repository);
+    return { state: 'complete' };
+  }, ['pr-watch', '--input', file, '--repo', 'Owner/REPO']);
+  assert.throws(() => execFileSync(process.execPath, [cli, 'pr-watch', '--input', file, '--repo', 'other/repo']),
+    ({ stdout }) => JSON.parse(stdout).error === 'Conflicting PR repository selection');
+});
 
 test('PR watch binds the exact head and reports failure or completion', async () => {
   for (const [value, state] of [[observation(['success']), 'complete'], [observation(['failure']), 'failure'],

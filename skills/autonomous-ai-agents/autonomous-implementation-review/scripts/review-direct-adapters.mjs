@@ -46,6 +46,15 @@ const isolatedClients = new Set(["grok", "opencode", "kilo", "agy"]);
 const denyAll = { "*": "deny" };
 const agySettings = { toolPermission: "strict", agentMode: "", allowNonWorkspaceAccess: false, modelProvider: "gemini",
   permissions: { allow: [], ask: [], deny: ["read_file(*)", "write_file(*)", "command(*)", "read_url(*)", "mcp(*)"] } };
+const agyConfiguration = (authentication) => authentication?.mode === "native-home" ?
+  Object.fromEntries(Object.entries(agySettings).filter(([key]) => key !== "modelProvider")) : agySettings;
+
+export function verifyAgyCommandDenial(config, observation) {
+  fields(observation, ["reference", "settingsSha256", "outcome", "commandStarted"], "AgY command denial");
+  need(text(observation.reference) && observation.outcome === "denied" && observation.commandStarted === false &&
+    observation.settingsSha256 === hash(jsonBytes(agyConfiguration(config.authentication))),
+  "AgY command denial was not verified under the exact static settings");
+}
 const openCodeSettings = { permissions: [{ action: "*", resource: "*", effect: "deny" }],
   policies: ["tool.use", "mcp.use", "plugin.use", "skill.use"].map((action) => ({ action, resource: "*", effect: "deny" })) };
 
@@ -91,8 +100,7 @@ export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authe
       return { args: ["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
         ...(authentication?.mode === "native-home" ? ["--continue=false", "--conversation="] : []),
         "--model", model, ...effort("--effort", reasoningEffort)], format: "agy-json", transport: "agy",
-      config: { ".gemini/antigravity-cli/settings.json": authentication?.mode === "native-home" ?
-        Object.fromEntries(Object.entries(agySettings).filter(([key]) => key !== "modelProvider")) : agySettings } };
+      config: { ".gemini/antigravity-cli/settings.json": agyConfiguration(authentication) } };
   }
 }
 
@@ -158,6 +166,9 @@ function authenticationInputs(settings) {
 }
 
 export function reviewerEnvironmentRoots(executable, python) {
+  const resolvedTools = { reviewer: realpathSync(executable), node: realpathSync(process.execPath), supervisor: realpathSync(python) };
+  // The launch search order is fixed by role. Ambient PATH is used only to
+  // resolve trusted executables before this function, never as hash input.
   const roots = [path.dirname(executable), path.dirname(process.execPath), path.dirname(python)];
   let system;
   if (process.platform === "win32") {
@@ -172,7 +183,9 @@ export function reviewerEnvironmentRoots(executable, python) {
     roots.push("/usr/bin", "/bin");
   }
   need(roots.every((root) => path.isAbsolute(root) && !root.includes(path.delimiter)), "Invalid native reviewer PATH root");
-  return { PATH: [...new Set(roots)].join(path.delimiter), ...system };
+  const environment = { PATH: [...new Set(roots)].join(path.delimiter), ...system };
+  // Keep the launch environment and legacy schema-3 digest byte-compatible.
+  return Object.defineProperty(environment, "resolvedTools", { value: resolvedTools });
 }
 
 function scratchProfile(home, paths = path) {
@@ -238,7 +251,13 @@ export function reviewerAuthHome(config, { env = process.env, excluded = [], scr
   return { HOME: home, ...(process.platform === "win32" ? { USERPROFILE: home } : {}) };
 }
 
-export function reviewerEnvironmentDigest(roots, config) {
+export function reviewerEnvironmentDigest(roots, config, authentication) {
+  if (config.schemaVersion === 4) {
+    need(roots.resolvedTools, "Missing resolved reviewer tool roots");
+    return hash(jsonBytes({ schemaVersion: 2, roots, tools: roots.resolvedTools,
+      authentication: authentication ?? reviewerAuthHome(config),
+      authenticationMode: config.authentication?.mode ?? null }));
+  }
   return hash(jsonBytes(config.authentication ? { roots, authentication: config.authentication.mode } : roots));
 }
 
@@ -251,7 +270,8 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
   const home = path.join(scratch, "home");
   const isolated = isolatedClients.has(client);
   const authentication = client === "agy" && config.authentication?.mode === "native-home" ? [] : authenticationInputs(config.reviewer);
-  const rootsSha256 = environmentRoots ? reviewerEnvironmentDigest(environmentRoots, config) : environmentRootsSha256;
+  const authHome = environmentRoots && reviewerAuthHome(config, { env, excluded, scratch });
+  const rootsSha256 = environmentRoots ? reviewerEnvironmentDigest(environmentRoots, config, authHome) : environmentRootsSha256;
   // Replay uses the retained roots digest and symbolic scratch paths. Credential values never enter the fingerprint.
   const environmentSha256 = hash(jsonBytes({ rootsSha256, authentication,
     variables: packetEnvironment(client, adapter.env, "<scratch>", path.posix),
@@ -264,7 +284,7 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
     const auth = approved ? {} :
       Object.fromEntries(authentication.filter((name) => typeof env[name] === "string").map((name) => [name, env[name]]));
     environment = { ...environmentRoots, ...packetEnvironment(client, adapter.env, scratch),
-      ...reviewerAuthHome(config, { env, excluded, scratch }), ...auth };
+      ...authHome, ...auth };
   }
   const contents = () => prompt + "\n\nAssigned files encoded as JSON data:\n" +
     JSON.stringify([...files].map(([name, bytes]) => ({ name, text: utf8(bytes) })));

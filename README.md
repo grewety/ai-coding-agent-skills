@@ -887,13 +887,16 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.21.1 and its affected
-`openspec-development` plugin 1.21.1; `openspec-next` is 0.10.0 and
-`autonomous-orchestration` is 1.26.0 (core skill 0.36.0). The `delivery-operations`
+Current source versions are delivery 1.22.0 and its affected
+`openspec-development` plugin 1.22.0; `openspec-next` is 0.10.0 and
+`autonomous-orchestration` is 1.27.0 (core skill 0.37.0). The `delivery-operations`
 bundle is 1.9.1, wiki sync is 1.8.1, and Supervisor is 1.5.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
-read-only routing script and reference. Include `scripts/delegated-delivery.mjs`
+read-only routing script and reference. Delivery and orchestration ship the same
+Windows Job Object supervisor for validated shell shims. The
+[OpenSpec installation guide](docs/openspec-installation.md) lists the native
+Python prerequisite for Windows shim discovery. Include `scripts/delegated-delivery.mjs`
 with delivery and `scripts/run-implementer.mjs` and its helpers with optional
 orchestration. Source assertions are not executed packaging
 proof or a claim of updated public downloads, native client discovery, Desktop

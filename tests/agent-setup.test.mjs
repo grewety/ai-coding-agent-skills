@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { applySetup, previewSetup, readWorksetOpener } from "../skills/software-development/openspec-delivery/scripts/agent-setup.mjs";
 import { hashBytes, inspectPinnedFile, jsonBytes } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 import { readRoleBindings } from "../skills/software-development/openspec-delivery/scripts/agent-role-config.mjs";
-import { detectAgents, observeVersion } from "../skills/software-development/openspec-delivery/scripts/agent-discovery.mjs";
+import { detectAgents, observeVersion, resolveInstalledExecutable } from "../skills/software-development/openspec-delivery/scripts/agent-discovery.mjs";
 import { detectAgents as detectOrchestrationAgents, observeVersion as observeOrchestrationVersion } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { nativeRoleBinding } from "../skills/software-development/openspec-delivery/scripts/agent-role-adapters.mjs";
 import { pilotDisposition, qualificationInventory } from "../skills/software-development/openspec-delivery/scripts/adapter-qualification.mjs";
@@ -46,6 +46,88 @@ test("version audits preserve observed identity and independent checks", (t) => 
   assert.throws(() => checkRoleIndependence({ provider: "openai", session: "one" }, { provider: "anthropic", session: "one" }), /session/);
 });
 
+test("Windows discovery validates script shims but native resolution still requires an executable", { skip: process.platform !== "win32" }, (t) => {
+  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "agent-shim-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const extension of [".cmd", ".ps1", ".bat"]) {
+    const file = path.join(root, "openspec" + extension);
+    writeFileSync(file, extension === ".ps1" ? 'Write-Output "2.2.0"\n' : "@echo 2.2.0\r\n");
+    const discover = (run) => detectAgents({ searchPath: root, run }).find(({ client }) => client === "openspec");
+    const record = discover();
+    assert.equal(record.status, "present", extension);
+    assert.equal(record.executable, file, extension);
+    assert.equal(record.version, "2.2.0", extension);
+    assert.equal(discover(() => ({ status: 0, stdout: "unexpected" })).status, "unavailable");
+    assert.throws(() => resolveInstalledExecutable("openspec", { searchPath: root }), /native executable unavailable/);
+    unlinkSync(file);
+  }
+  const nativeRoot = path.join(root, "native");
+  mkdirSync(nativeRoot);
+  const openspec = path.join(nativeRoot, "openspec.exe");
+  const grok = path.join(nativeRoot, "grok-build.exe");
+  writeFileSync(openspec, "native discovery fixture");
+  writeFileSync(grok, "legacy discovery fixture");
+  writeFileSync(path.join(root, "openspec.cmd"), "@exit /b 1\r\n");
+  writeFileSync(path.join(root, "grok.cmd"), "@exit /b 1\r\n");
+  const run = (file) => file === openspec ? { status: 0, stdout: "2.2.0" } :
+    file === grok ? { status: 0, stdout: "grok-build 0.1.0" } : { status: 1 };
+  const searchPath = [root, nativeRoot].join(path.delimiter);
+  for (const detect of [detectAgents, detectOrchestrationAgents]) {
+    const records = detect({ searchPath, run });
+    assert.equal(records.find(({ client }) => client === "openspec").executable, openspec);
+    assert.equal(records.find(({ client }) => client === "grok-build").executable, grok);
+  }
+  const shims = path.join(root, "Program Files (x86)");
+  mkdirSync(shims);
+  const ps = path.join(shims, "openspec.ps1");
+  writeFileSync(path.join(shims, "openspec.cmd"), "@exit /b 1\r\n");
+  writeFileSync(ps, 'Write-Output "2.2.0"\n');
+  assert.equal(detectAgents({ searchPath: shims }).find(({ client }) => client === "openspec").executable, ps);
+  unlinkSync(ps);
+  for (const extension of [".cmd", ".bat"]) {
+    const batch = path.join(shims, "openspec" + extension);
+    writeFileSync(batch, "@echo 2.2.0\r\n");
+    assert.equal(detectAgents({ searchPath: shims }).find(({ client }) => client === "openspec").executable, batch);
+    unlinkSync(batch);
+  }
+  const alias = path.join(shims, "openspec.exe");
+  const otherShim = path.join(shims, "other.cmd");
+  writeFileSync(otherShim, "@echo 2.2.0\r\n");
+  symlinkSync(otherShim, alias, "file");
+  assert.throws(() => resolveInstalledExecutable("openspec", { searchPath: shims }), /native executable unavailable/);
+  assert.equal(detectAgents({ searchPath: shims }).find(({ client }) => client === "openspec").status, "unavailable");
+  writeFileSync(path.join(root, "openspec.ps1"), 'Write-Output "2.2.0"\n');
+  assert.equal(detectAgents({ searchPath: root }).find(({ client }) => client === "openspec").executable,
+    path.join(root, "openspec.ps1"));
+  const shim = path.join(root, "grok.cmd");
+  const otherExtension = path.join(root, "grok.txt");
+  unlinkSync(shim);
+  writeFileSync(otherExtension, "not a shim");
+  symlinkSync(otherExtension, shim, "file");
+  const probe = (file) => {
+    assert.notEqual(file, otherExtension);
+    return run(file);
+  };
+  assert.equal(detectAgents({ searchPath, run: probe }).find(({ client }) => client === "grok-build").executable, grok);
+});
+
+test("Windows shim probe settles the descendant on timeout", { skip: process.platform !== "win32" }, (t) => {
+  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "agent-shim-timeout-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const escape = (file) => file.replaceAll("'", "''");
+  const child = path.join(root, "wait.cjs");
+  const witness = path.join(root, "child-pid.txt");
+  writeFileSync(child, "setTimeout(() => {}, 15000);\n");
+  writeFileSync(path.join(root, "openspec.ps1"), `
+    $worker = Start-Process -FilePath '${escape(process.execPath)}' -ArgumentList '"${escape(child)}"' -WindowStyle Hidden -PassThru
+    [IO.File]::WriteAllText('${escape(witness)}', [string]$worker.Id)
+    Wait-Process -Id $worker.Id
+  `);
+  assert.equal(detectAgents({ searchPath: root }).find(({ client }) => client === "openspec").status, "unavailable");
+  const pid = Number(readFileSync(witness, "utf8"));
+  assert.ok(Number.isSafeInteger(pid) && pid > 0);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
 test("discovery redacts raw output and keeps present pilots unsupported", (t) => {
   const { root, executable, codex } = fixture(t);
   const detected = detectAgents({ searchPath: root, run: (_command, args, options) => {

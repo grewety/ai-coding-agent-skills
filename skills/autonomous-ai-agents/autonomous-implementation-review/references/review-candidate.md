@@ -79,6 +79,29 @@ candidate and finish acceptance remains subject to the applicable coverage polic
 
 ## Versioned review budgets
 
+The cumulative packet limit applies across all reservations for the change.
+It is independent of the per-export packet limit and the phase and purpose
+round cap. When the integrated parent sets a finite packet ceiling, a signed
+extension may raise a lower held allowance on the same ledger. Include
+`maxPackets` in both the signed base caps and the requested increase. The
+exact policy revision, plan, ledger, signer, validity interval and current
+caps must match. A retained grant never adds capacity on replay.
+
+Versioned runtime evidence hashes the actual resolved native reviewer, Node
+and supervisor paths, the fixed role-ordered launch roots, and the resolved
+authentication root when applicable. Reordering the invoking shell's PATH
+leaves this digest unchanged when it resolves the same tools and roots.
+Replay consumes the original retained digest.
+
+The supported static AgY review route supplies the packet as data and binds
+an explicit `--settings` file with strict permissions, empty allow and ask
+lists, and `command(*)` denied. Use that qualified route for static delta
+reviews. The native job and original-process settlement still apply.
+Versioned AgY admission requires a `nativeQualification.commandDenial`
+observation from a separately authorized harmless command attempt under the
+exact runtime and settings. Retain its `reference`, the canonical settings
+`settingsSha256`, `outcome: "denied"` and `commandStarted: false`.
+
 The versioned budget uses `schemaVersion: 2` and `mode: "tokens"` or
 `mode: "unlimited"`. Token mode requires positive safe integer
 `maxInvocationTokens`, `maxRunTokens` and `maxChangeTokens` in ascending

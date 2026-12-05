@@ -163,7 +163,8 @@ export function resolveDeliveryPolicy({ phase, context, selection, contractPaths
     approachPolicy: selection.approachConvergence === true ? "charter-v1" : "strict",
     proposeToFreeze: !exempt && recovery === undefined && context.proposeToFreeze === true && !context.proposeToFinishReady,
     ...(context.proposeToFinishReady && !exempt && recovery === undefined ? { proposeToFinishReady: true } : {}),
-    integrityGuards: !exempt, policyRevision, ...(context.directReviewer ? { directReviewer: true } : {}),
+    integrityGuards: !exempt, policyRevision, ...(!exempt && recovery === undefined && context.lowTouch ? { lowTouch: context.lowTouch } : {}),
+    ...(context.directReviewer ? { directReviewer: true } : {}),
     ...(context.proofLevel ? { proofLevel: context.proofLevel } : {}), planApproved: false, executionAuthorized: false };
 }
 

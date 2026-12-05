@@ -59,6 +59,10 @@ bind the staged manifest. The portable design guidance lives in
 
 ## Work Guidance
 
+Resolve brief-continuation accounting from the integrated plan parent. PR watch accepts `--repo OWNER/REPO` alongside its input record and rejects conflicting repository identities while preserving read-only exact-head polling.
+
+The Windows shim version probe uses the same native Job Object supervisor source as independent review. Keep the two package copies byte-identical.
+
 Use `openspec-delivery` for an authorized change. Use `git-commit-message` when committing. Use `capability-wireframes` when a primary human-facing surface changes. Do not reimplement OpenSpec propose, apply or archive.
 
 ## Verification

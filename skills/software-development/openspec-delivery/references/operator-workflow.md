@@ -33,6 +33,11 @@ it does not itself dispatch work or authorize protected finish.
 
 ## Launch independent review
 
+For read-only polling of an existing PR, use
+`node "<absolute path to openspec-delivery>/scripts/delivery-cli.mjs" pr-watch --input <file> --repo <owner/repo>`. The repository
+can also be supplied as `repository` in the input. If both are present they
+must agree. Use `pr-watch --help` for the expected exact-head input fields.
+
 Under adopting integrated policy, keep offline preparation and checking, the
 live launch, and offline replay and readback as separate invocations. For
 Codex Auto-review, run the selected line directly as a Node command. Set
