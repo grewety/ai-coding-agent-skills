@@ -167,15 +167,16 @@ const windowsAclScript = String.raw`
 $ErrorActionPreference = 'Stop'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $trusted = @($user.Value, 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-function Test-PathAccess($query) {
-  if (-not $query.paths -or @($query.paths).Count -gt 2 -or $query.privateOnly -isnot [bool]) { return $false }
-  $protected = if ($query.privateOnly) { 0x1f01ff } else { 0x0d0156 }
-  foreach ($file in $query.paths) {
-    $acl = Get-Acl -LiteralPath $file
+function Test-PathAccess([bool]$privateOnly, [string[]]$paths) {
+  if ($paths.Count -lt 1 -or $paths.Count -gt 2) { return $false }
+  $protected = if ($privateOnly) { 0x1f01ff } else { 0x0d0156 }
+  foreach ($file in $paths) {
+    $isDir = ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::Directory) -ne 0
+    $acl = if ($isDir) { [IO.Directory]::GetAccessControl($file) } else { [IO.File]::GetAccessControl($file) }
     $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     if ($null -eq $descriptor.DiscretionaryAcl) { return $false }
     $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
-    if ($owner.Value -notin $trusted -or ($query.privateOnly -and $owner.Value -ne $user.Value)) { return $false }
+    if ($owner.Value -notin $trusted -or ($privateOnly -and $owner.Value -ne $user.Value)) { return $false }
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
       if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and
           (([int]$rule.FileSystemRights -band $protected) -ne 0)) { return $false }
@@ -183,29 +184,42 @@ function Test-PathAccess($query) {
   }
   return $true
 }
-[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-while ($null -ne ($line = [Console]::ReadLine())) {
+$utf8 = [Text.UTF8Encoding]::new($false)
+$reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8)
+$writer = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), $utf8)
+$writer.AutoFlush = $true
+while ($null -ne ($line = $reader.ReadLine())) {
   try {
-    $allowed = Test-PathAccess ($line | ConvertFrom-Json)
-    if ($allowed -eq $true) { [Console]::WriteLine('allow') } else { [Console]::WriteLine('deny') }
-  } catch { [Console]::WriteLine('deny') }
+    $parts = $line.Split(' ')
+    if ($parts.Length -lt 2 -or $parts.Length -gt 3 -or ($parts[0] -ne '0' -and $parts[0] -ne '1')) {
+      $writer.WriteLine('deny')
+      continue
+    }
+    $paths = [string[]]::new($parts.Length - 1)
+    for ($i = 1; $i -lt $parts.Length; $i++) { $paths[$i - 1] = $utf8.GetString([Convert]::FromBase64String($parts[$i])) }
+    $allowed = Test-PathAccess ($parts[0] -eq '1') $paths
+    if ($allowed -eq $true) { $writer.WriteLine('allow') } else { $writer.WriteLine('deny') }
+  } catch { $writer.WriteLine('deny') }
 }
 `;
 
-const aclTimeoutMs = 6500;
+const aclStartupTimeoutMs = 20000;
+const aclTimeoutMs = 10000;
 
 // Reuse the native reader, never a permission decision. Each
 // request reopens the named path and evaluates its current security descriptor.
 function serveWindowsAcl(system) {
   const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-Command", windowsAclScript], {
+  const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsAclScript], {
     env: { SystemRoot: system, WINDIR: system }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
   });
   let pending;
   let failed = false;
+  let warmed = false;
   const complete = (result) => {
     if (!pending) return;
     clearTimeout(pending.timer);
+    if (result === 1 || result === -1) warmed = true;
     Atomics.store(pending.status, 0, result);
     Atomics.notify(pending.status, 0);
     pending = undefined;
@@ -229,8 +243,9 @@ function serveWindowsAcl(system) {
       Atomics.notify(status, 0);
       return;
     }
-    pending = { status, timer: setTimeout(fail, aclTimeoutMs) };
-    child.stdin.write(JSON.stringify(query) + "\n");
+    pending = { status, timer: setTimeout(fail, warmed ? aclTimeoutMs : aclStartupTimeoutMs) };
+    const encoded = query.paths.map((entry) => Buffer.from(entry, "utf8").toString("base64")).join(" ");
+    child.stdin.write(`${query.privateOnly ? "1" : "0"} ${encoded}\n`);
   });
 }
 
@@ -249,15 +264,17 @@ function windowsPathAccess(file, privateOnly = false, parent) {
       worker.on("error", () => { if (windowsAcl?.worker === worker) windowsAcl = undefined; });
       worker.on("exit", () => { if (windowsAcl?.worker === worker) windowsAcl = undefined; });
       worker.unref();
-      windowsAcl = { system, worker };
+      windowsAcl = { system, worker, warmed: false };
     }
     const status = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
     const paths = (parent ? [file, parent] : [file]).map((entry) => path.toNamespacedPath(entry));
-    const { worker } = windowsAcl;
+    const { worker, warmed } = windowsAcl;
     worker.postMessage({ status, query: { paths, privateOnly } });
-    Atomics.wait(status, 0, 0, aclTimeoutMs + 500);
+    Atomics.wait(status, 0, 0, (warmed ? aclTimeoutMs : aclStartupTimeoutMs) + 500);
     const result = Atomics.load(status, 0);
-    if (result === 0 || result === -2) {
+    if (result === 1 || result === -1) {
+      if (windowsAcl?.worker === worker) windowsAcl.warmed = true;
+    } else if (result === 0 || result === -2) {
       windowsAcl = undefined;
       worker.terminate();
     }
@@ -294,9 +311,9 @@ export function privateTemporaryDirectory(prefix) {
   need(windowsPathAccess(parent), "Disposable directory parent is not trusted");
   const directory = path.join(parent, prefix + randomUUID());
   const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", createPrivateDirectoryScript], {
+  const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", createPrivateDirectoryScript], {
     env: { SystemRoot: system, WINDIR: system, DIRECT_REVIEW_ACL_PATH: path.toNamespacedPath(directory) },
-    stdio: "ignore", windowsHide: true, timeout: 6500,
+    stdio: "ignore", windowsHide: true, timeout: aclStartupTimeoutMs,
   });
   need(!result.error && result.status === 0 && realpathSync(directory) === directory &&
     lstatSync(directory).isDirectory() && privatePath(directory), "Could not create an owner-private disposable directory");

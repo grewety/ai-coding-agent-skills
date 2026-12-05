@@ -212,6 +212,16 @@ function isolatedRunnerEnvironment() {
     .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$)/i.test(name)));
 }
 
+function unlockDirectory(dir) {
+  if (!lstatSync(dir, { throwIfNoEntry: false })) return;
+  chmodSync(dir, 0o700);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) unlockDirectory(file);
+    else if (entry.isFile()) chmodSync(file, 0o600);
+  }
+}
+
 async function runNativeFixtures(filenames, args, { serial = false, sharded = false } = {}) {
   const root = privateTemporaryDirectory("st-");
   try {
@@ -259,6 +269,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     });
     return await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
   } finally {
+    if (process.platform !== "win32") unlockDirectory(path.join(root, "templates"));
     rmSync(root, { recursive: true, force: true });
   }
 }
@@ -304,10 +315,7 @@ async function main() {
     const parallelism = availableParallelism();
     return await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
   } finally {
-    const unlock = dir => { chmodSync(dir, 0o700); for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const file = path.join(dir, entry.name); if (entry.isDirectory()) unlock(file); else if (entry.isFile()) chmodSync(file, 0o600);
-    } };
-    unlock(path.join(root, "git-templates"));
+    unlockDirectory(path.join(root, "git-templates"));
     rmSync(root, { recursive: true, force: true });
   }
 }

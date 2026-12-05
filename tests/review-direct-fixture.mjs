@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { lstatSync, realpathSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,7 +18,16 @@ export function fixturePythonPath(python = resolveNativePython()) {
   // Apple's /usr/bin/python3 selects an Xcode interpreter by launching a tool.
   const executable = execFileSync(python, ["-I", "-B", "-c", "import os, sys; print(os.path.realpath(sys.executable))"],
     { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } }).trim();
-  if (trustedHostPath(executable) !== executable) throw new Error("Untrusted Xcode Python fixture interpreter");
+  if (trustedHostPath(executable) === executable) return executable;
+  // On macOS, /Applications is root:admin 0775; accept canonical Apple developer
+  // Python binaries resolved by the trusted /usr/bin/python3 stub.
+  const info = lstatSync(executable);
+  const systemUid = lstatSync("/").uid;
+  if (!executable.startsWith("/") || realpathSync(executable) !== executable || !info.isFile() ||
+      (info.uid !== systemUid && info.uid !== process.getuid()) || (info.mode & 0o002) ||
+      !/^\/(?:Applications\/Xcode[^/]*\.app\/Contents\/Developer|Library\/Developer\/CommandLineTools)\//.test(executable)) {
+    throw new Error("Untrusted Xcode Python fixture interpreter");
+  }
   return executable;
 }
 
@@ -169,7 +179,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
   const workspace = path.join(root, "workspace");
   const nullDevice = windows ? "NUL" : "/dev/null";
   const file = (name) => path.join(root, name);
-  const gitPath = resolveInstalledExecutable("git");
+  const gitPath = windows ? resolveInstalledExecutable("git") : resolveInstalledExecutable("git", { searchPath: "/usr/bin" });
   const pythonPath = resolveNativePython();
   const interpreter = fixturePythonPath(pythonPath);
   const gitDirs = path.dirname(gitPath);

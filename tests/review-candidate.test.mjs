@@ -525,7 +525,7 @@ async function gitCandidate(t, behavior = "valid", concurrency) {
   const f = await fixture(t, "candidate", behavior);
   const windows = process.platform === "win32";
   const disabled = windows ? "NUL" : "/dev/null";
-  const executable = resolveInstalledExecutable("git");
+  const executable = windows ? resolveInstalledExecutable("git") : resolveInstalledExecutable("git", { searchPath: "/usr/bin" });
   const git = (...args) => {
     const result = spawnSync(executable, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
       "-c", "core.hooksPath=" + disabled, ...args], { cwd: f.workspace, encoding: "utf8",
