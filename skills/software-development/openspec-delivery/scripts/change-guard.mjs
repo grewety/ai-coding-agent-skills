@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, opendirSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { childEnv, fullOid, git, immutableReads, inspectAttributeFree, inspectImmutableStore, inspectSimpleRoot,
+import { childEnv, fullOid, git, gitReportedPath, immutableReads, inspectAttributeFree, inspectImmutableStore, inspectSimpleRoot,
   prefetchBlobs, prefetchSizes, rememberImmutable, runGit } from "./git-environment.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { planningBudget, planningLayout, planningLimits, safePlanningPath, intentAdrAdopted } from "./planning-inventory.mjs";
@@ -165,9 +165,8 @@ export function standaloneCheckoutObservation(repo, head) {
   const root = lstatSync(repo);
   const gitDir = lstatSync(metadata, { throwIfNoEntry: false });
   requireThat(root.isDirectory() && realpathSync(repo) === repo && gitDir?.isDirectory() && realpathSync(metadata) === metadata &&
-    git(repo, "rev-parse", "--show-toplevel").trim() === repo &&
-    git(repo, "rev-parse", "--absolute-git-dir").trim() === metadata &&
-    git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").trim() === metadata,
+    gitReportedPath(repo, "--show-toplevel") === repo && gitReportedPath(repo, "--absolute-git-dir") === metadata &&
+    gitReportedPath(repo, "--path-format=absolute", "--git-common-dir") === metadata,
   "Expected a standalone detached clone with its own Git directory");
   for (const name of ["objects", "objects/info", "objects/pack", "refs", "HEAD", "index", "config"]) {
     const file = path.join(metadata, name);

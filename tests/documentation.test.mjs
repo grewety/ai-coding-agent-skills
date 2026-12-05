@@ -382,16 +382,19 @@ test("operator configuration documentation covers every advertised client and ex
     }
   }
 
+  const syntheticRoot = process.platform === "win32" ? "C:\\synthetic" : "/synthetic";
+  const workspace = path.join(syntheticRoot, "workspace");
+  const capture = path.join(syntheticRoot, "capture");
   const codexTransport = preparePromptTransport({
     client: "codex",
     version: "0.169.0",
     role: "reviewer",
     session: "codex-rev-1",
-    workspace: "/synthetic/workspace",
+    workspace,
     prompt: "# Synthetic prompt\n",
-    captureDir: "/synthetic/capture",
+    captureDir: capture,
   });
-  assert.deepEqual(codexTransport.argv, ["exec", "-", "-C", "/synthetic/workspace", "-s", "read-only", "--json", "-o", "/synthetic/capture/last-message.txt"]);
+  assert.deepEqual(codexTransport.argv, ["exec", "-", "-C", workspace, "-s", "read-only", "--json", "-o", path.join(capture, "last-message.txt")]);
   assert.match(adaptersDoc, /exec - -C <workspace> -s <read-only\\\|workspace-write> --json -o <captureDir>\/last-message\.txt/);
 
   for (const requiredPattern of [

@@ -23,6 +23,7 @@ export const currentSpec = `---\nmetadata_version: 1\nartifact: spec\ncapability
 export const gateArgv = process.platform === "win32" ? ["node", "-e", "const fs=require('node:fs');if(fs.readFileSync('widget.txt','utf8')!=='new')process.exit(8);fs.writeSync(1,'widget tested')"] :
   ["/bin/sh", "-c", "[ \"$(cat widget.txt)\" = new ] && [ \"$(wc -c < widget.txt)\" -eq 3 ] && printf 'widget tested' || exit 8"];
 const env = { PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}`, GIT_CONFIG_NOSYSTEM: "1",
+  ...(process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : {}),
   GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
 export const boundary = { reversibleLocal: true, orderedDependencies: false, stagedAuthority: false, prescribedMethod: false };
 

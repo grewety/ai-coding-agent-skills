@@ -32,8 +32,8 @@ async function fixture(t, { linked = false } = {}) {
     writeFile(path.join(attemptDirectory, "request.md"), "synthetic request\n"),
     writeFile(role.executable.path, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.171.0'; exit 0; fi\nexit 1\n", { mode: 0o700 }),
   ]);
-  const git = (...args) => execFileSync("/usr/bin/git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
-    { cwd: checkout, env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1" }, stdio: "ignore" });
+  const git = (...args) => execFileSync((process.platform === "win32" ? "git" : "/usr/bin/git"), ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+    { cwd: checkout, env: { PATH: process.platform === "win32" ? process.env.PATH : "/usr/bin:/bin", SystemRoot: process.env.SystemRoot, HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1" }, stdio: "ignore" });
   git("init", "-q");
   git("add", ".");
   git("commit", "-qm", "synthetic fixture");

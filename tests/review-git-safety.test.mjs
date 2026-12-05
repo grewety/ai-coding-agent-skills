@@ -72,7 +72,9 @@ test("cached PR-fix patches recheck nested and repository Git attributes", async
   const head = f.git("rev-parse", "HEAD").trim();
   const original = process.env;
   try {
-    process.env = { ...f.env, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const windows = process.platform === "win32";
+    process.env = { ...f.env, PATH: windows ? f.env.PATH : "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: windows ? "NUL" : "/dev/null" };
     const first = prFixRange(f.workspace, base, head);
     assert.deepEqual(prFixRange(f.workspace, base, head), first);
     const indexFile = path.join(f.workspace, ".git/index");

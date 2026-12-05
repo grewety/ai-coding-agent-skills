@@ -2,7 +2,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { roleConfig } from "./role-config.mjs";
+import { absolute, roleConfig } from "./role-config.mjs";
+import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const need = (ok, reason) => { if (!ok) throw new Error(reason); };
@@ -41,16 +42,21 @@ function readHostPin(file, sha256, excluded, limit, sealed) {
   let fd;
   let bytes;
   try {
-    need(process.getuid && /^[a-f0-9]{64}$/.test(sha256), "Invalid host pin");
+    const windows = process.platform === "win32";
+    need(/^[a-f0-9]{64}$/.test(sha256), "Invalid host pin");
     canonicalExternal(file, excluded);
-    const uid = process.getuid();
-    const parent = lstatSync(path.dirname(file));
-    need(parent.isDirectory() && (sealed ? parent.uid === uid && !(parent.mode & 0o077) :
-      [0, uid].includes(parent.uid) && !(parent.mode & 0o022)), "Untrusted host directory");
+    const uid = windows ? null : process.getuid();
+    const directory = path.dirname(file);
+    const parent = lstatSync(directory);
+    need(parent.isDirectory() && (windows ? (sealed ? privatePath(directory, parent) : trustedHostPath(directory) === directory) :
+      sealed ? parent.uid === uid && !(parent.mode & 0o077) : [0, uid].includes(parent.uid) && !(parent.mode & 0o022)),
+    "Untrusted host directory");
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const before = fstatSync(fd);
     need(before.isFile() && before.nlink === 1 && before.size <= limit &&
-      (sealed ? before.uid === uid && !(before.mode & 0o277) :
+      (windows ? (sealed ? !(before.mode & 0o200) && privatePath(file, before) :
+        path.extname(file).toLowerCase() === ".exe" && trustedHostPath(file) === file) :
+      sealed ? before.uid === uid && !(before.mode & 0o277) :
         [0, uid].includes(before.uid) && !(before.mode & 0o022) && (before.mode & 0o111)),
     "Untrusted host file");
     bytes = Buffer.alloc(before.size + 1);
@@ -61,7 +67,9 @@ function readHostPin(file, sha256, excluded, limit, sealed) {
       count += size;
     }
     const after = fstatSync(fd);
-    need(count === before.size && after.ctimeMs === before.ctimeMs && after.mtimeMs === before.mtimeMs,
+    const current = lstatSync(file);
+    need(count === before.size && after.ctimeMs === before.ctimeMs && after.mtimeMs === before.mtimeMs &&
+      current.dev === before.dev && current.ino === before.ino && !current.isSymbolicLink(),
       "Host file changed during read");
     bytes = bytes.subarray(0, count);
   } catch {
@@ -101,8 +109,7 @@ export function validateHarnessBinding(binding) {
   if (Object.hasOwn(binding ?? {}, "aiRole")) fields.push("aiRole");
   need(keys(binding, binding?.kind === "mcp" ? [...fields, "tool"] : fields) &&
     typeof binding.id === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(binding.id) &&
-    ["cli", "mcp"].includes(binding.kind) && typeof binding.executable === "string" &&
-    binding.executable.startsWith("/") && !/[\x00-\x1f\x7f]/.test(binding.executable) &&
+    ["cli", "mcp"].includes(binding.kind) && absolute(binding.executable) &&
     /^[a-f0-9]{64}$/.test(binding.executableSha256) && Array.isArray(binding.args) && binding.args.length <= 32 &&
     binding.args.every((arg) => typeof arg === "string" && arg.length <= 4096 && !arg.includes("\0")) &&
     Number.isSafeInteger(binding.timeoutMs) && binding.timeoutMs >= 100 && binding.timeoutMs <= 300000 &&

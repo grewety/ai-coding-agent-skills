@@ -423,16 +423,19 @@ function gateOutcome(record, disposition) {
     disposition.verified === true && text(disposition.authorityReference) &&
     /^[a-f0-9]{40}$/.test(disposition.baselineSha ?? "") &&
     [disposition.scannerSha256, disposition.baselineReportSha256, disposition.candidateReportSha256].every(digest) &&
-    disposition.negativeControlsPassed === 3 && disposition.addedFindings === 0,
+    Number.isSafeInteger(disposition.negativeControlsPassed) && disposition.negativeControlsPassed >= 3 && disposition.addedFindings === 0,
   "Invalid security baseline disposition");
   const baseline = disposition.baselineRecord;
   verifyCapture(baseline);
   requireThat(baseline.complete && [0, 1].includes(baseline.exitStatus) &&
     stableJson(baseline.argv) === stableJson(record.argv) && baseline.revision === disposition.baselineSha,
   "Invalid security baseline capture");
-  const controls = /\bRan 3 tests in [0-9.]+s\s+OK\b/;
+  const controls = /^Ran ([1-9][0-9]*) tests in [0-9]+(?:\.[0-9]+)?s\r?\n(?:\r?\n)?OK\r?$/m;
   const decode = representation => utf8.decode(verifyRepresentation(representation));
-  requireThat(controls.test(decode(baseline.stderr)) && controls.test(decode(record.stderr)), "Missing security negative controls");
+  const controlCount = capture => Number(controls.exec(decode(capture.stderr))?.[1]);
+  const baselineCount = controlCount(baseline);
+  requireThat(Number.isSafeInteger(baselineCount) && baselineCount >= 3 &&
+    controlCount(record) === disposition.negativeControlsPassed, "Missing or mismatched security negative controls");
   const report = (capture, expectedHash) => {
     const output = decode(capture.stdout), start = output.lastIndexOf('\n{\n  "scanner_version":');
     requireThat(start >= 0, "Missing security report");

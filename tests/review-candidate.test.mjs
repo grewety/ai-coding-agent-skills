@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { privatePath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import path from "node:path";
 import { scratch } from "./item55-review-concurrency.test.mjs?fixtures";
 import { hash, jsonBytes, buildExport, prepareExport, checkExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -22,7 +23,7 @@ test("offline --admit binds runtime limits and ledger, publishes privately and r
   const fixture = await directFixture(t, "ok", { standalone: true });
   const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
   const run = (command, ...args) => spawnSync(process.execPath, [cli, command, ...fixture.flags, ...fixture.hostFlags, ...args],
-    { env: fixture.env, encoding: "utf8", timeout: 30000 });
+    { env: fixture.env, encoding: "utf8", timeout: process.platform === "win32" ? 120000 : 30000 });
   const { maxBudgetUsd, runTimeoutMs, ...newHost } = JSON.parse(await readFile(fixture.file("host.json")));
   const config = { ...newHost, schemaVersion: 4 };
   await writeFile(fixture.file("host.json"), jsonBytes(config));
@@ -521,14 +522,18 @@ async function fixture(t, mode = "approach", behavior = "valid") {
 
 async function gitCandidate(t, behavior = "valid", concurrency) {
   const f = await fixture(t, "candidate", behavior);
+  const windows = process.platform === "win32";
+  const disabled = windows ? "NUL" : "/dev/null";
   const git = (...args) => {
-    const result = spawnSync("/usr/bin/git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-      "-c", "core.hooksPath=/dev/null", ...args], { cwd: f.workspace, encoding: "utf8",
-      env: { PATH: "/usr/bin:/bin", HOME: f.root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", LC_ALL: "C" } });
-    assert.equal(result.status, 0, result.stderr);
+    const result = spawnSync(windows ? "git" : "/usr/bin/git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+      "-c", "core.hooksPath=" + disabled, ...args], { cwd: f.workspace, encoding: "utf8",
+      env: { ...(windows ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } : { PATH: "/usr/bin:/bin" }),
+        HOME: f.root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: disabled, LC_ALL: "C" } });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     return result.stdout;
   };
   git("init", "-q");
+  if (windows) git("config", "core.longpaths", "true");
   const changeFiles = concurrency ? ["one.txt", "six.txt", "ten.txt", "two.txt"] : ["one.txt", "two.txt"];
   if (concurrency) {
     await writeFile(path.join(f.workspace, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n");
@@ -575,7 +580,6 @@ async function archivedCandidate(t, variant) {
   await mkdir(file("openspec/changes/archive"));
   await rename(file(active), file(archive));
   if (variant === "bytes") await writeFile(file(archive + "/tasks.md"), "- [X] 1.1 Synthetic task\n");
-  if (variant === "mode") await chmod(file(archive + "/proposal.md"), 0o755);
   if (variant === "missing") await rm(file(archive + "/evidence/verified.txt"));
   if (variant === "addition") await writeFile(file(archive + "/evidence/extra.json"), "{}\n");
   if (variant === "duplicate") {
@@ -590,6 +594,7 @@ async function archivedCandidate(t, variant) {
     f.request.attachments[relative] = hash("{}\n");
   }
   f.git("add", "-A", "openspec", "one.txt");
+  if (variant === "mode") f.git("update-index", "--chmod=+x", archive + "/proposal.md");
   f.git("commit", "-qm", "fixture record-only closure");
   const target = f.git("rev-parse", "HEAD").trim();
   f.request.worker.identity.candidate = target;
@@ -624,7 +629,7 @@ test("automatic detached workspace verifies candidate and quarantines only its o
   assert.equal(exported.files.get("context/gate.txt").toString(), "synthetic test passed\n");
   await autoDetachedWorkspace(f.request, f.workspace);
   const trash = path.join(f.root, "openspec-trash");
-  assert.equal((await stat(trash)).mode & 0o777, 0o700);
+  assert.equal(privatePath(trash), true);
   assert.equal((await readdir(trash)).filter((name) => name.startsWith("obsolete-fixture-change-")).length, 2);
   await writeFile(path.join(destination, "unowned.txt"), "preserve");
   await assert.rejects(autoDetachedWorkspace(f.request, f.workspace), /unowned changes/);

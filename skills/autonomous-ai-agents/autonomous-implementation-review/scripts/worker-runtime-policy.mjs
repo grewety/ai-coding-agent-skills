@@ -5,6 +5,7 @@ import { absolute, digest, equal, fields, git, hash, jsonBytes, need, normalizeT
   planningPrefix, relative, separate, sha, tree, utf8, verifiedGitRoot, within } from "./review-inputs.mjs";
 import { readClosed, requestBytes, safePath, validateRequest } from "./worker-handoff.mjs";
 import { identifier, privateDirectory, repositoryIdentity, trustedJson } from "./implementer-state.mjs";
+import { privatePath } from "./agent-configuration.mjs";
 
 export const maximumBatch = 4;
 export const maximumAttemptMs = 10800000;
@@ -54,8 +55,13 @@ export function checkoutStatus(workspace) {
   return gitText(workspace, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
 }
 
+function gitMetadataPaths(workspace, ...args) {
+  const paths = gitText(workspace, "rev-parse", "--path-format=absolute", ...args).trimEnd().split(/\r?\n/);
+  return process.platform === "win32" ? paths.map(file => path.normalize(file)) : paths;
+}
+
 async function worktreePaths(workspace) {
-  const paths = gitText(workspace, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir").trimEnd().split("\n");
+  const paths = gitMetadataPaths(workspace, "--absolute-git-dir", "--git-common-dir");
   need(paths.length === 2, "Invalid Git directory paths");
   return Promise.all(paths.map(async (directory) => {
     await safePath(directory);
@@ -70,7 +76,7 @@ export async function checkoutProtectedPaths(workspace) {
 
 export async function gitState(workspace) {
   const names = ["HEAD", "index", "config", "packed-refs"];
-  const paths = gitText(workspace, "rev-parse", "--path-format=absolute", ...names.flatMap((name) => ["--git-path", name])).trimEnd().split("\n");
+  const paths = gitMetadataPaths(workspace, ...names.flatMap((name) => ["--git-path", name]));
   need(paths.length === names.length, "Invalid Git metadata paths");
   return Object.fromEntries(await Promise.all(names.map(async (name, index) => {
     const filename = paths[index];
@@ -202,7 +208,8 @@ export async function checkCheckout(request, grant, { allowRetainedProgress = fa
 export async function privateCheckoutIdentity(workspace) {
   await safePath(workspace);
   const st = await lstat(workspace, { bigint: true });
-  need(st.isDirectory() && st.uid === BigInt(process.getuid()) && (st.mode & 0o022n) === 0n,
+  need(st.isDirectory() && (process.platform === "win32" ? privatePath(workspace, st) :
+    st.uid === BigInt(process.getuid()) && (st.mode & 0o022n) === 0n),
     "Unsafe or foreign checkout owner");
   return { device: String(st.dev), inode: String(st.ino) };
 }

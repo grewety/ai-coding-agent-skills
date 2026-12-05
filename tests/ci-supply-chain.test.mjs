@@ -117,8 +117,7 @@ test("verification deduplicates pull-request pushes and preserves the required r
   assert.equal(setupNode?.with["node-version"], 22);
   assert.deepEqual(native.steps.filter(({ run }) => run?.startsWith("npm ")), [
     { run: "npm ci" },
-    { if: "matrix.os == 'ubuntu-latest'", run: "npm test" },
-    { if: "matrix.os == 'macos-latest' || matrix.os == 'windows-latest'", run: "npm test -- --portable" },
+    { run: "npm test" },
     { run: "npm run build" },
   ]);
   assert.equal(verify.name, "verify");

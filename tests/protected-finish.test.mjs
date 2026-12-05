@@ -478,8 +478,9 @@ test("record-only closure still requires the pinned exact-head harness", (t) => 
 async function closureFixture(t, adopted = false, deterministic = false) {
   const adapterDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "finish-adapter-")));
   t.after(() => rmSync(adapterDir, { recursive: true, force: true }));
-  const executable = path.join(adapterDir, "adapter");
-  const adapter = "#!/bin/sh\nexit 1\n";
+  const windows = process.platform === "win32";
+  const executable = path.join(adapterDir, windows ? "adapter.exe" : "adapter");
+  const adapter = windows ? readFileSync(path.join(process.env.SystemRoot, "System32", "whoami.exe")) : "#!/bin/sh\nexit 1\n";
   writeFileSync(executable, adapter, { mode: 0o700 });
   const binding = { id: "fixture", kind: "cli", executable, executableSha256: sha256(adapter), args: [],
     timeoutMs: 1000, maxAgeMs: 60000, exposure: "local-only" };
@@ -604,7 +605,7 @@ async function closureFixture(t, adopted = false, deterministic = false) {
   assert.equal((await call({ ...remote, issue: { ...issue, acceptance: { ...acceptance, closureMerge: head } } }, pinned)).reason, "ISSUE_ACCEPTANCE_READBACK_PENDING");
   assert.equal((await call(remote, pinned)).action, "close-issue");
   issue.state = "CLOSED";
-  const commonDirectory = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir");
+  const commonDirectory = realpathSync(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"));
   const proof = (workspace, role, ref, head) => verified("creation:" + role,
     { change, repository: f.identity.repository, commonDirectory, workspace, role, ref, head });
   remote.worktrees = f.bound("worktrees", { complete: true,
@@ -615,7 +616,7 @@ async function closureFixture(t, adopted = false, deterministic = false) {
   writeFileSync(path.join(detached, "retain.ignored"), "keep me");
   git(repo, "worktree", "lock", closureWorkspace);
   const first = await call(remote, pinned);
-  assert.equal(first.action, "retire-worktrees", first.detail ?? first.reason);
+  assert.equal(first.action, "retire-worktrees", JSON.stringify(first));
   assert.equal(first.archiveAccepted, true);
   const state = (decision, workspace) => decision.worktrees.find((entry) => entry.workspace === workspace).state;
   assert.equal(state(first, workspace), "eligible");

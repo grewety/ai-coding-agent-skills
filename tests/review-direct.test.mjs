@@ -2,7 +2,7 @@ import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync } from "node:fs";
+import { chmodSync, realpathSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -126,12 +126,11 @@ test("Direct-CLI preparation and offline replay seal large postimages within fil
 // The actual mode still performs full runtime and supervisor observation and
 // rejects this expectation if any installed bytes or capabilities differ.
 async function seedPreparedExport(f) {
-  if (process.platform === "win32") return prepareFixture(f);
   const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"), "utf8")));
   const versions = { claude: "2.1.332", codex: "0.130.0", grok: "0.2.0", pi: "1.5.2", agy: "1.6.0" };
   if (!versions[config.client]) return prepareFixture(f);
   const executable = resolveInstalledExecutable(config.client, { searchPath: f.env.PATH });
-  const python = resolveInstalledExecutable("python3", { searchPath: f.env.PATH });
+  const python = resolveInstalledExecutable(process.platform === "win32" ? "python" : "python3", { searchPath: f.env.PATH });
   const version = versions[config.client];
   const runtime = { ...config.reviewer, provider: reviewerProvider(config.reviewer), version,
     executableSha256: hash(await readFile(executable)),
@@ -400,7 +399,7 @@ async function checkQualifiedEnvironment(f) {
   const windows = process.platform === "win32";
   const locate = (name) => resolveInstalledExecutable(name, { searchPath: f.env.PATH });
   const roots = [path.dirname(locate("claude")), path.dirname(process.execPath), path.dirname(locate(windows ? "python" : "python3"))];
-  const system = windows ? await realpath(path.join(f.env.SystemRoot, "System32")) : null;
+  const system = windows ? realpathSync(path.join(f.env.SystemRoot, "System32")) : null;
   roots.push(...(windows ? [system] : ["/usr/bin", "/bin"]));
   const expected = { PATH: [...new Set(roots)].join(path.delimiter), ...(windows ? { SystemRoot: path.dirname(system) } : {}) };
   const ambientPath = f.file("ambient-bin");
@@ -1116,7 +1115,7 @@ test("credential-free probe checks and single-run synthetic probes use exact ext
     await writeFile(f.file("admission.json"), jsonBytes(grant));
     assert.match((await runFixture(f, ...args)).error, /cost control/);
     const costControl = { class: "provider-side-limit", reference: "separate-cost-proof", verified: true,
-      explicitRuntimeSha256, upperUsdMicros: 10000, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+      explicitRuntimeSha256, upperUsdMicros: 10000, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() };
     await writeFile(f.file("admission.json"), jsonBytes({ ...grant, costControl: { ...costControl, upperUsdMicros: 10001 } }));
     assert.match((await runFixture(f, ...args)).error, /external probe cost control/);
     await writeFile(f.file("admission.json"), jsonBytes({ ...grant, costControl }));

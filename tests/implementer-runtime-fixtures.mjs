@@ -18,7 +18,7 @@ import { roleConfig } from "../skills/autonomous-ai-agents/autonomous-implementa
 export const change = "synthetic-runtime-01m84dt53xh6x16nwwqebacz8m";
 const prefix = "openspec/changes/" + change + "/";
 export const repository = "github.com/example/runtime";
-const gitEnv = { PATH: "/usr/bin:/bin", HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+const gitEnv = { PATH: process.platform === "win32" ? process.env.PATH : "/usr/bin:/bin", SystemRoot: process.env.SystemRoot, HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" };
 const taskGuidedSource = { "openspec/config.yaml": "schema: spec-driven\n", [prefix + ".openspec.yaml"]: "schema: spec-driven\n",
   [prefix + "proposal.md"]: "# Synthetic plan\n", [prefix + "tasks.md"]: "- [ ] 1.1 First group\n- [ ] 2.1 Dependent group\n" };
 export const startupWarning = "Under-development features enabled: skip_host_skill_discovery. " +
@@ -118,7 +118,7 @@ export async function fixture(t, label = "first", mode = "task-guided", prospect
   await Promise.all([trusted, evidence, reviewSlot, ...(implementerProfiles ? [] : [home, xdg, codexHome])]
     .map((name) => mkdir(name, { mode: 0o700 })));
   const git = (cwd, ...args) => {
-    const result = spawnSync("/usr/bin/git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+    const result = spawnSync((process.platform === "win32" ? "git" : "/usr/bin/git"), ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
       { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();

@@ -4,17 +4,31 @@ import { chmod, copyFile, mkdir, mkdtemp, readdir, realpath, rm, writeFile } fro
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
+import { resolveInstalledExecutable, resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
+import { trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { copyGitTemplate } from "./git-fixture-template.mjs";
 
 export const session = "bbfc24d7-10be-4db1-9bf0-6d17803ceb6b";
 const windows = process.platform === "win32";
 
-export function fixturePythonPath(python = resolveInstalledExecutable(windows ? "python" : "python3")) {
+export function fixturePythonPath(python = resolveNativePython()) {
   if (process.platform !== "darwin" || python !== "/usr/bin/python3") return python;
   // Apple's /usr/bin/python3 selects an Xcode interpreter by launching a tool.
-  return execFileSync(python, ["-I", "-B", "-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
+  const executable = execFileSync(python, ["-I", "-B", "-c", "import os, sys; print(os.path.realpath(sys.executable))"],
+    { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } }).trim();
+  if (trustedHostPath(executable) !== executable) throw new Error("Untrusted Xcode Python fixture interpreter");
+  return executable;
+}
+
+export async function buildWindowsReviewFixture(bin, client, env = process.env) {
+  const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+  const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
+  const executable = path.join(bin, client + ".exe");
+  await writeFile(path.join(bin, "node-path.txt"), process.execPath);
+  execFileSync(compiler, ["/nologo", "/target:exe", "/out:" + executable, source],
+    { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+  return executable;
 }
 
 export const macosOriginalChild = `
@@ -24,6 +38,11 @@ from unittest.mock import Mock, patch
 
 run = runpy.run_path(sys.argv[1])["macos_run"]
 state = run.__globals__
+if sys.platform == "win32":
+    # This fixture mocks the native calls; Windows Python does not expose
+    # Darwin's process-group API or enumerate SIGKILL.
+    signal = SimpleNamespace(SIGKILL=9, Signals=lambda value: SimpleNamespace(name="SIGKILL") if value == 9 else None)
+    state["signal"] = signal
 
 def verify(stop, *, reaped=True, drained=True, kill_error=None):
     alive = stop != "exit"
@@ -54,7 +73,7 @@ def verify(stop, *, reaped=True, drained=True, kill_error=None):
     denied = PermissionError(errno.EPERM, "fixture group signal denied")
     with patch.dict(state, {
         "start_worker": start, "capture_pipes": Mock(return_value=(captured, [pipe], exceeded)), "time": clock
-    }), patch("os.killpg", side_effect=denied) as groups:
+    }), patch("os.killpg", side_effect=denied, create=True) as groups:
         payload = {"argv": ["/fixture/client", "argument"], "noFork": True, "timeoutMs": 15}
         if kill_error:
             try:
@@ -92,7 +111,7 @@ denied = PermissionError(errno.EPERM, "fixture group signal denied")
 with patch.dict(state, {
     "start_worker": Mock(return_value=worker),
     "capture_pipes": Mock(return_value=({"stdout": "", "stderr": ""}, [], Mock())),
-}), patch("os.killpg", side_effect=denied) as groups:
+}), patch("os.killpg", side_effect=denied, create=True) as groups:
     try:
         run({"argv": ["/fixture/client"], "noFork": False, "timeoutMs": 3000}, Mock(is_set=lambda: False))
     except PermissionError as error:
@@ -151,7 +170,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
   const nullDevice = windows ? "NUL" : "/dev/null";
   const file = (name) => path.join(root, name);
   const gitPath = resolveInstalledExecutable("git");
-  const pythonPath = resolveInstalledExecutable(windows ? "python" : "python3");
+  const pythonPath = resolveNativePython();
   const interpreter = fixturePythonPath(pythonPath);
   const gitDirs = path.dirname(gitPath);
   const dirs = [file("bin"), gitDirs, path.dirname(pythonPath), path.dirname(process.execPath)];
@@ -531,15 +550,11 @@ event(dict(type='result', subtype='success', is_error=False, permission_denials=
 `, { mode: 0o600 });
   }
   if (windows) {
-    const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
-    const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
-    await writeFile(file("bin/node-path.txt"), process.execPath);
     if (behavior === "descendant") {
       await writeFile(file("bin/python-path.txt"), pythonPath);
       await writeFile(file("descendant.py"), windowsDescendant);
     }
-    execFileSync(compiler, ["/nologo", "/target:exe", "/out:" + file("bin/" + client + ".exe"), source],
-      { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+    await buildWindowsReviewFixture(file("bin"), client, env);
   } else {
     const launcher = file("bin/" + client);
     if (!["claude", "codex", "grok", "pi", "agy"].includes(client)) await writeFile(launcher, `#!${process.execPath}\nrequire(${JSON.stringify(script)});\n`, { mode: 0o700 });

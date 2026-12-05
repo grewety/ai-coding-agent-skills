@@ -11,6 +11,7 @@ import { safePlanningPath } from "./planning-inventory.mjs";
 import { reviewAuthority, reviewPacketCount, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { verifyMechanicalCompanions } from "./delivery-preflight.mjs";
+import { privatePath } from "./agent-configuration.mjs";
 
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -425,8 +426,9 @@ function verifyRemediationHold(spend, identity, records, hostConfigurationSha256
       upperTokens === held.upperTokens &&
       held.upperTokens === spend.upperTokens && spend.heldTokens === held.upperTokens) :
     held.schemaVersion === 1 && held.upperUsdMicros === spend.upperUsdMicros && spend.heldUsdMicros === held.upperUsdMicros;
-  need(stat.isFile() && stat.nlink === 1 && (stat.mode & 0o277) === 0 &&
-    (process.getuid === undefined || stat.uid === process.getuid()) && sha256(heldBytes) === spend.holdSha256 &&
+  const sealed = process.platform === "win32" ? (stat.mode & 0o200) === 0 && privatePath(hold, stat) :
+    (stat.mode & 0o277) === 0 && stat.uid === process.getuid();
+  need(stat.isFile() && stat.nlink === 1 && sealed && sha256(heldBytes) === spend.holdSha256 &&
     accountingMatches && held.mode === "auto-approved" && held.change === identity.change &&
     held.phase === "finish" && held.purpose === "candidate" && held.target === identity.candidate &&
     [held.requestSha256, held.exportSha256, held.configurationSha256, held.scopeSha256].every(digest) &&

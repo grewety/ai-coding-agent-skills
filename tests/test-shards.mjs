@@ -4,6 +4,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const PORTABLE_TEST_FILES = [
@@ -45,6 +46,19 @@ const shardCounts = new Map([
 const durations = JSON.parse(readFileSync(new URL("./fixture-durations.json", import.meta.url), "utf8"));
 const estimates = JSON.parse(readFileSync(new URL("./fixture-shards.json", import.meta.url), "utf8"));
 const pendingFixtures = [];
+const windowsSetupDurations = new Map([
+  ["Windows discovery validates script shims but native resolution still requires an executable", 90000],
+  ["agy implementer setup pins exact settings and requires separately held, host-bound live controls", 240000],
+  ["setup previews exact bytes, refuses drift and reads back independent role and host pins", 100000],
+  ["configured opener requires approved root identities before forwarding attachments", 60000],
+]);
+// Schedule the native review suites early so their Windows process startup
+// costs can overlap the shorter fixtures.
+const windowsFileDurations = new Map([
+  ["agent-setup.test.mjs", 18000],
+  ["low-touch-review.test.mjs", 90000],
+  ["review-incremental.test.mjs", 300000],
+]);
 export const fixtureNames = () => pendingFixtures.map(([name]) => name);
 export function fixtureTest(...args) {
   const shard = globalThis[shardKey];
@@ -56,7 +70,8 @@ export function registerFixtureShard() {
   const shard = globalThis[shardKey];
   if (!shard) return;
   const bins = Array.from({ length: shard.count }, () => ({ duration: 0, fixtures: [] }));
-  const estimate = (name) => durations[name] ?? (name.startsWith("explicit receipt-only proof ") ? 3000 :
+  const estimate = (name) => (process.platform === "win32" ? windowsSetupDurations.get(name) : undefined) ??
+    durations[name] ?? (name.startsWith("explicit receipt-only proof ") ? 3000 :
     name.startsWith("approach replay ") || name.startsWith("strict proof ") ? 2000 : 100);
   const jobs = pendingFixtures.map((args, order) => ({ args, order, duration: estimate(args[0]) }));
   jobs.sort((a, b) => b.duration - a.duration || a.order - b.order);
@@ -70,6 +85,9 @@ export function registerFixtureShard() {
 }
 
 export function spawnFixtureSync(executable, args, { input, encoding, ...options } = {}) {
+  const nativePython = process.platform === "win32" && executable === "python3";
+  const command = nativePython ? "python" : executable;
+  if (nativePython) options.env = { ...(options.env ?? process.env), PYTHONUTF8: "1" };
   const directory = mkdtempSync(path.join(tmpdir(), "fixture-stdio-"));
   const file = (name) => path.join(directory, name);
   const descriptors = [];
@@ -83,7 +101,7 @@ export function spawnFixtureSync(executable, args, { input, encoding, ...options
     const stdin = input === undefined ? "ignore" : open("stdin", "r");
     const stdout = open("stdout", "wx");
     const stderr = open("stderr", "wx");
-    const result = spawnSync(executable, args, { ...options, stdio: [stdin, stdout, stderr] });
+    const result = spawnSync(command, args, { ...options, stdio: [stdin, stdout, stderr] });
     return { ...result, stdout: readFileSync(file("stdout"), encoding), stderr: readFileSync(file("stderr"), encoding) };
   } finally {
     for (const descriptor of descriptors) closeSync(descriptor);
@@ -194,15 +212,26 @@ function isolatedRunnerEnvironment() {
     .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$)/i.test(name)));
 }
 
-async function runNativeFixtures(filenames, args, { serial = false } = {}) {
-  const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), "st-"));
+async function runNativeFixtures(filenames, args, { serial = false, sharded = false } = {}) {
+  const root = privateTemporaryDirectory("st-");
   try {
     const config = path.join(root, "gitconfig");
     const templates = path.join(root, "templates");
     writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
     mkdirSync(templates);
-    const wrappers = filenames.map((name, index) => {
-      const fixture = path.join(root, String(index).padStart(3, "0"));
+    const parallelLimit = sharded && process.platform === "win32" ? 8 : 4;
+    const concurrency = serial ? 1 : Math.max(1, Math.min(parallelLimit, availableParallelism()));
+    const jobs = filenames.flatMap(name => {
+      const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
+      const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;
+      const estimate = (process.platform === "win32" ? windowsFileDurations.get(name) : undefined) ??
+        estimates[name]?.reduce((sum, duration) => sum + duration, 0) ?? 0;
+      return Array.from({ length: count }, (_, shard) => ({ name, count, shard, duration: estimate / count }));
+    });
+    if (sharded) jobs.sort((a, b) => b.duration - a.duration || a.name.localeCompare(b.name) || a.shard - b.shard);
+    const wrappers = jobs.map(({ name, count, shard }, index) => {
+      const ordinal = String(index).padStart(3, "0");
+      const fixture = path.join(root, ordinal);
       const home = path.join(fixture, "home");
       const temp = path.join(fixture, "tmp");
       const localAppData = path.join(home, "appdata-local");
@@ -218,11 +247,16 @@ async function runNativeFixtures(filenames, args, { serial = false } = {}) {
         XDG_STATE_HOME: path.join(home, "state"), TMPDIR: temp, TMP: temp, TEMP: temp,
         GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: config, AI_SKILLS_GIT_TEMPLATES: templates,
       };
-      const file = path.join(root, name);
-      writeFileSync(file, `Object.assign(process.env, ${JSON.stringify(env)});\nawait import(${JSON.stringify(pathToFileURL(path.join(directory, name)).href)});\n`);
+      const file = path.join(root, ordinal + "-" + name);
+      writeFileSync(file, [
+        `Object.assign(process.env, ${JSON.stringify(env)});`,
+        ...(count > 1 ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index: shard, count })};`] : []),
+        `await import(${JSON.stringify(pathToFileURL(path.join(directory, name)).href)});`,
+        ...(count > 1 ? [`(await import(${JSON.stringify(import.meta.url)})).registerFixtureShard();`] : []),
+        "",
+      ].join("\n"));
       return file;
     });
-    const concurrency = serial ? 1 : Math.max(1, Math.min(4, availableParallelism()));
     return await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -240,8 +274,9 @@ async function main() {
     const missing = PORTABLE_TEST_FILES.filter((name) => !filenames.includes(name));
     if (missing.length) throw new Error(`Missing portable test files: ${missing.join(", ")}`);
   }
-  const unsharded = () => runNativeFixtures(portable ? PORTABLE_TEST_FILES : filenames, args, { serial });
-  if (portable || serial || args.length || process.platform !== "linux" || availableParallelism() < 2) return unsharded();
+  const native = (sharded = false) => runNativeFixtures(portable ? PORTABLE_TEST_FILES : filenames, args, { serial, sharded });
+  if (portable || serial || args.length || availableParallelism() < 2) return native();
+  if (process.platform !== "linux") return native(true);
 
   let root;
   let shardFiles;
@@ -260,7 +295,7 @@ async function main() {
   } catch (error) {
     if (root) rmSync(root, { recursive: true, force: true });
     process.stderr.write(`Using unsharded fixtures. ${error.message}\n`);
-    return unsharded();
+    return native();
   }
 
   try {

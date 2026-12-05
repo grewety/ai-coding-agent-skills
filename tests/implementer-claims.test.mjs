@@ -35,9 +35,9 @@ test("new process, worktree and independent clone have exactly one durable host 
   const clone = path.join(dir, "clone");
   const registry = path.join(dir, "registry");
   await mkdir(first);
-  const git = (cwd, ...args) => execFileSync("/usr/bin/git", [
+  const git = (cwd, ...args) => execFileSync((process.platform === "win32" ? "git" : "/usr/bin/git"), [
     "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
-  ], { cwd, env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1" },
+  ], { cwd, env: { PATH: process.platform === "win32" ? process.env.PATH : "/usr/bin:/bin", SystemRoot: process.env.SystemRoot, HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1" },
     stdio: ["ignore", "pipe", "pipe"] });
   git(first, "init", "-q", "-b", "main");
   git(first, "remote", "add", "origin", "git@github.com:Fixture/Replay.git");

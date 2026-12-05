@@ -103,6 +103,7 @@ async function planningFixture(t) {
     return result.stdout.trim();
   };
   git("init", "-b", "main");
+  if (process.platform === "win32") git("config", "core.longpaths", "true");
   git("commit", "--allow-empty", "-m", "Integrated parent");
   const base = git("rev-parse", "HEAD");
   const specs = path.join(repo, planningRoot, "specs");

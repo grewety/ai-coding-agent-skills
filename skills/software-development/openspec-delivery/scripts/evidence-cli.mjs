@@ -470,13 +470,35 @@ function commandSpec(spec) {
     text(spec.argv[0]) && spec.argv.every((arg) => noNul(arg) && Buffer.byteLength(arg) <= 4096), "Expected a bounded argument vector");
   requireThat(Number.isSafeInteger(spec.timeoutMs) && spec.timeoutMs > 0 && spec.timeoutMs <= 3_600_000, "Expected a finite command timeout");
 }
+function gateInvocation(argv, env) {
+  const [command, ...args] = argv;
+  if (process.platform !== "win32" || !["npm", "openspec"].includes(command)) {
+    return { executable: command, args };
+  }
+  const names = [command + ".exe", command + ".cmd"];
+  for (const directory of (env.PATH ?? env.Path ?? "").split(path.delimiter)) {
+    if (!path.isAbsolute(directory)) continue;
+    for (const name of names) {
+      const file = path.join(directory, name);
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+      if (name.endsWith(".exe")) return { executable: file, args };
+      requireThat(path.isAbsolute(env.SystemRoot ?? "") && !/["%&|<>^!\x00-\x1f]/.test(file) &&
+        args.every(arg => /^[A-Za-z0-9._:/@=+-]+$/.test(arg)), "Unsafe Windows gate command arguments");
+      return { executable: path.join(env.SystemRoot, "System32", "cmd.exe"),
+        args: ["/d", "/s", "/v:off", "/c", `""${file}" ${args.join(" ")}"`], windowsVerbatimArguments: true };
+    }
+  }
+  return { executable: command, args };
+}
 export async function captureCommand({ argv, cwd, revision, scope, environmentScope, timeoutMs, env = process.env }) {
   commandSpec({ argv, timeoutMs });
   scopedPath(cwd);
   requireThat(lstatSync(cwd).isDirectory() && (revision === null || sha(revision)) &&
     text(scope) && text(environmentScope), "Missing checkout or capture provenance");
   const result = await new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const { executable, args, windowsVerbatimArguments } = gateInvocation(argv, env);
+    const child = spawn(executable, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true, windowsVerbatimArguments });
     const captured = { stdout: [], stderr: [] };
     let interruption = null;
     const interrupt = (reason) => {

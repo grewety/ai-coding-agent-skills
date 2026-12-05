@@ -391,6 +391,13 @@ export function resolveInstalledExecutable(name, { searchPath = process.env.PATH
   return match.file;
 }
 
+export function resolveNativePython({ excluded = [] } = {}) {
+  const name = process.platform === "win32" ? "python" : "python3";
+  if (process.platform !== "darwin") return resolveInstalledExecutable(name, { excluded });
+  try { return resolveInstalledExecutable(name, { excluded }); }
+  catch { return resolveInstalledExecutable(name, { searchPath: "/usr/bin", excluded }); }
+}
+
 function versionCommand(file, windows) {
   const extension = path.extname(file).toLowerCase();
   if (!windows || !windowsEntries.slice(1).includes(extension)) return { executable: file, args: ["--version"] };
