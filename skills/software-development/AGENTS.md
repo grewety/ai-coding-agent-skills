@@ -17,7 +17,7 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
 
 ## Local Contracts
 
-- The optional upstream OpenSpec 2.2.0 router selects workflows. Chaining preserves the adopting project's naming, planning review, frozen approval, and separate execution and finish authority. Keep explicit next and finish invocations available.
+- The optional upstream OpenSpec 2.3.0 router selects workflows. Router chaining and opt-in Lifecycle Actions offer agent guidance without granting Git, GitHub, ticket, spend or publication authority. Preserve ULID naming, charter-v1 review, frozen approval, Driver-only task and Git writes, and separately authorized `openspec-delivery finish`. Keep explicit next and finish invocations available.
 - Bind Direct-CLI review to the verified integrated parent, exact client, packet and phase. Keep the native implementer qualification and settlement independent.
 
 

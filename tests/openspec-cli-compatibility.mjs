@@ -9,28 +9,28 @@ import { lifecycle } from "./openspec-cli-lifecycle.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const packageName = "@fission-ai/openspec";
-const version = "2.2.0";
-const commit = "f1cd852f4edce22b8df9548a4df889172ca8ff25";
+const version = "2.3.0";
+const tagRef = `refs/tags/${packageName}@${version}`;
+const commit = "1cd87c4e811dbfe6f3bd380fe111aafa2fee017e";
 const url = `https://registry.npmjs.org/@fission-ai/openspec/-/openspec-${version}.tgz`;
-const sri = "sha512-tSLMp9NhjF8zqNI53lZcaeVOFxE25pmMA7WZDsHZbK1Rds4R6nXeCm3mSxvBN1DdiDbKPBHuEkoJrBzF3PVacA==";
+const sri = "sha512-WhV/S7DBDKW0ukNjfIXV8nNpmUCK6u/1xGvpudWBgztnBNbwMsBCjuwL56InmIwhXQI9iEC8IWo9wrfrcLs6VQ==";
 // SHA-256 of each independent SKILL.md at the pinned upstream tag commit.
 const workflowSkills = {
-  explore: ["openspec-explore", "8eb7074d34277cf09e630ebd189a127154b8007d48445824b2c4c676806d501a"],
-  propose: ["openspec-propose", "e353e74472fdef44af4af2c646348085b5b87df60efe06949ca401ff00c972e6"],
-  update: ["openspec-update-change", "ca7ef061078b2260be47c2654e7df29b4c81ac1173dc73cbd565c3ea40879e87"],
-  apply: ["openspec-apply-change", "a8933b263ab01b4ce0a04ac805bd5321cadab78c84b6717b8617fea7eb2dc7dc"],
-  sync: ["openspec-sync-specs", "75556d2ca69892525698a0c681e0c3deead1e25f3b7b9be5449eaaf1621f026b"],
-  archive: ["openspec-archive-change", "8ea5eb23ac050a781616c7b951228c9763f62fccb7e0a6537f286679f1c01a08"],
-  verify: ["openspec-verify-change", "3b86fbb9734fdb6b942dd12d0afa4247457aa7f212bb48832eae133f5e66880a"],
+  explore: ["openspec-explore", "e373678f5849044063865dce01d18986cf8bbe876e38bdef84d25bd65c3b5d4a"],
+  propose: ["openspec-propose", "87666f864531a9d4d4bbc8c9aebb76e0f474176c8f5ddacd47ece5ac1137db3b"],
+  update: ["openspec-update-change", "80c7e03c79c206ebf3d8190793226b3bdfe035a7ca15014acfed0d9d4e702c60"],
+  apply: ["openspec-apply-change", "02e0e203f76635d6bd382b6500908ab5ab319eac08dd55c1b5892c58278be5f8"],
+  sync: ["openspec-sync-specs", "e3dceca6227f6b9f014c6f367ecc2cf6df3a8d85ac3e031b49de06878d88b224"],
+  archive: ["openspec-archive-change", "53731ec8352481a6a5173d5fb5d65f11eaf21185a65db69eed01ab095881ed55"],
+  verify: ["openspec-verify-change", "e92b816d2554e29140d167dd5ffc3f7c3c50d0fcc3743e58d4e6e65c4c00a678"],
 };
 const workflows = Object.keys(workflowSkills);
 const names = Object.values(workflowSkills).map(([name]) => name).sort();
 const coreSkills = Object.fromEntries(Object.entries(workflowSkills).filter(([id]) => id !== "verify"));
 const routerFiles = {
-  "SKILL.md": "d1a7bc41fef98ad98c3b69fa926901908f7b3e95be38b9ade39287056cb3b0b3",
-  "references/answers.md": "ffa8c242ba1a5cea9e0f16c9ca2641ddecc0a7de0a7c4d2dca7aab2b321cb806",
+  "SKILL.md": "1a4ca74d2376103246dfedab0cfa0d852a59d1a9a62d8964c75a59301fbbc4ac",
+  "references/answers.md": "174dda7f6d39aba332e5bc3ef2b8b9ca6a6410f85890588d75e634d07bf99c28",
   "references/where-things-stand.md": "7abd5d2b62a3818a7a8e920d2207e609150564b7fd9c26043e922463380f8371",
-  "references/without-skills.md": "43bb917fb50249b066efb711a4dc1c8bf2ea982ca490d9a475e6a88cacf9ed1d",
 };
 const hash = (bytes, algorithm = "sha256", encoding = "hex") =>
   createHash(algorithm).update(bytes).digest(encoding);
@@ -236,7 +236,7 @@ async function main() {
 
   console.log(`OpenSpec compatibility evidence: ${runRoot}`);
   try {
-    await putJson(path.join(runRoot, "release.json"), { packageName, version, commit, url, sri, workflowSkills, routerFiles });
+    await putJson(path.join(runRoot, "release.json"), { packageName, version, tagRef, commit, url, sri, workflowSkills, routerFiles });
 
     await step("offline negative controls", async () => {
       const control = await fixture("controls");
@@ -322,7 +322,6 @@ async function main() {
     const tarball = path.join(install.base, `openspec-${version}.tgz`);
     const npm = path.join(path.dirname(process.execPath), "npm");
     const cli = await step("tag, SRI and exact local installation", async () => {
-      const tagRef = `refs/tags/v${version}`;
       const tag = await run(install, "/usr/bin/git", ["ls-remote", "--exit-code",
         "https://github.com/Fission-AI/OpenSpec.git", tagRef, `${tagRef}^{}`], 0, 60_000);
       const refs = new Map(tag.stdout.trim().split("\n").map((line) => line.split("\t").reverse()));
@@ -353,7 +352,7 @@ async function main() {
       await putJson(path.join(runRoot, "dependencies.json"), JSON.parse(deps.stdout));
       await emit({ binary, sha256: hash(await fs.readFile(binary)) });
       return async (fixture, argv, expected) => {
-        assert.ok(["--version", "config", "init", "update", "validate", "new", "instructions", "status", "archive"].includes(argv[0]),
+        assert.ok(["--version", "config", "init", "update", "validate", "new", "instructions", "status", "archive", "lifecycle"].includes(argv[0]),
           `CLI operation outside probe scope: ${argv[0]}`);
         await regularPath(prefix, binary, "file");
         return run(fixture, process.execPath, [binary, ...argv], expected);
@@ -411,6 +410,19 @@ async function main() {
           ...(scope === "project" ? ["--scope", "project"] : []), "--no-animation"]);
         assert.match(init.stdout, /8 skills in (?:~\/)?\.agents\/skills\//);
         const observed = await inspectSkills(runRoot, target, other, scope);
+        if (scope === "project") {
+          // Check the installed, hash-verified guidance. The CLI does not execute agent instructions.
+          const router = await fs.readFile(path.join(observed.router.resolved, "SKILL.md"), "utf8");
+          const updater = await fs.readFile(path.join(observed.update.resolved, "SKILL.md"), "utf8");
+          const governedNext = await fs.readFile(path.join(root,
+            "skills/software-development/openspec-next/SKILL.md"), "utf8");
+          assert.match(router, /If the required skill is unavailable, stop at that step and tell the user which skill to add/);
+          assert.match(router, /run them in order, one skill at a time\. Follow each skill's instructions and finish it before starting the next\./);
+          assert.match(router, /finish a change and archive it \| `openspec-archive-change`/);
+          assert.match(updater, /Point to the next step \(guidance only - NEVER act on it\)/);
+          assert.match(updater, /Everything done and implemented -> Review the completed work, then ask to archive this change\./);
+          assert.match(governedNext, /Route archive to\s+separately authorized `openspec-delivery finish`\. Keep the change active until\s+finish is authorized\./);
+        }
         await putJson(path.join(context.base, "generated.json"), {
           observed, project: await inventory(context.cwd), home: await inventory(context.env.HOME),
         });
@@ -427,14 +439,14 @@ async function main() {
           "empty custom profile installed a skill");
       }
     });
-    async function probeRepair(profile, initScope = null) {
-      const operation = initScope ? `${initScope} init` : "update";
+    async function probeRepair(profile, scopeToRepair, action) {
+      const operation = `${scopeToRepair} ${action}`;
       await step(`${profile} ${operation} router reference repair and sibling preservation`, async () => {
         const context = await fixture(`${profile}-${operation.replaceAll(" ", "-")}`);
         await run(context, "/usr/bin/git", ["init", "--quiet"]);
         await cli(context, ["config", "set", "profile", profile]);
         if (profile === "custom") await cli(context, ["config", "set", "workflows", JSON.stringify(workflows)]);
-        const expected = profile === "core" ? coreSkills : workflowSkills;
+        const expectedSkills = profile === "core" ? coreSkills : workflowSkills;
         const init = ["init", "--tools", "claude", "--profile", profile, "--no-animation"];
         // Global init from a project-scoped checkout also migrates that checkout
         // to global skills. Use a separate cwd to probe repair without migration.
@@ -444,35 +456,50 @@ async function main() {
         const locations = [[context.env.HOME, "global"], [context.cwd, "project"]];
         for (const [, scope] of locations) await initialize(scope);
         const before = {};
+        const damaged = {};
         const skillTree = async (target) => Object.fromEntries(Object.entries(await inventory(target))
           .filter(([file]) => /^\.(agents|claude)\/skills\//.test(file)));
         for (const [target, scope] of locations) {
           const shared = path.join(target, ".agents/skills");
-          await inspectSkills(runRoot, target, null, scope, expected);
+          await inspectSkills(runRoot, target, globalContext.cwd, scope, expectedSkills);
           const sibling = path.join(shared, "fixture-sibling");
           await fs.mkdir(sibling);
           await fs.writeFile(path.join(sibling, "SKILL.md"), "---\nname: fixture-sibling\n---\nPreserve these bytes.\n");
           before[scope] = await skillTree(target);
-          if (initScope && scope !== initScope) continue;
+          if (action === "init" && scope !== scopeToRepair) continue;
           const references = path.join(shared, "openspec/references");
           await fs.rename(path.join(references, "answers.md"), path.join(context.base, `${scope}-answers.md`));
           await fs.appendFile(path.join(references, "where-things-stand.md"), "\nDamaged reference.\n");
+          if (action === "update") {
+            await fs.writeFile(path.join(references, "without-skills.md"), "Retired 2.2.0 reference fixture.\n");
+          }
         }
-        if (initScope) await initialize(initScope);
-        else await cli(context, ["update"]);
+        for (const [target, scope] of locations) damaged[scope] = await skillTree(target);
+        const separateProject = scopeToRepair === "global" ? await inventory(context.cwd) : null;
+        if (action === "init") await initialize(scopeToRepair);
+        else await cli(scopeToRepair === "global" ? globalContext : context, ["update"]);
+        if (separateProject) {
+          assert.deepEqual(await inventory(context.cwd), separateProject, "global repair changed the separate project");
+        }
         const after = {};
         for (const [target, scope] of locations) {
           after[scope] = await skillTree(target);
-          assert.deepEqual(after[scope], before[scope], `${scope} skill tree differs from its intact snapshot`);
+          const expected = scope === scopeToRepair ? before[scope] : damaged[scope];
+          assert.deepEqual(after[scope], expected, `${scope} skill tree differs from its expected snapshot`);
+          await assert.rejects(fs.lstat(path.join(target, ".claude/commands")), { code: "ENOENT" });
           await fs.rename(path.join(target, ".agents/skills/fixture-sibling"), path.join(context.base, `${scope}-sibling`));
-          await inspectSkills(runRoot, target, null, scope, expected);
+          if (scope === scopeToRepair || action === "init") {
+            await inspectSkills(runRoot, target, globalContext.cwd, scope, expectedSkills);
+          }
         }
-        await putJson(path.join(context.base, "repair.json"), { before, after });
+        await putJson(path.join(context.base, "repair.json"), { before, damaged, after });
       });
     }
     for (const profile of ["core", "custom"]) {
-      for (const scope of ["global", "project"]) await probeRepair(profile, scope);
-      await probeRepair(profile);
+      for (const scope of ["global", "project"]) {
+        await probeRepair(profile, scope, "init");
+        await probeRepair(profile, scope, "update");
+      }
     }
     await lifecycle({
       step, fixture, cli, inventory, root, putJson,

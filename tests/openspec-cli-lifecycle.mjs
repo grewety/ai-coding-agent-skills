@@ -52,6 +52,45 @@ export async function lifecycle({ step, fixture, cli, inventory, root, putJson }
   const read = ({ cwd }, relative) => fs.readFile(path.join(cwd, relative), "utf8");
   const snapshot = async (context, label) =>
     putJson(path.join(context.base, `${label}.json`), await inventory(context.cwd));
+  await step("read-only opt-in lifecycle action inspection", async () => {
+    const context = await fixture("lifecycle-actions");
+    const config = "openspec/config.yaml";
+    await put(context, config, "schema: spec-driven\n");
+    const inspect = async (...args) =>
+      JSON.parse((await cli(context, ["lifecycle", "actions", ...args, "--json"])).stdout);
+    const initial = await inventory(context.base);
+    assert.deepEqual((await inspect()).hooks, []);
+    assert.deepEqual(await inventory(context.base), initial, "unconfigured inspection writes nothing");
+
+    await put(context, config, `schema: spec-driven
+lifecycle:
+  actions:
+    check-fixture:
+      instructions: Read the synthetic fixture.
+    note-fixture:
+      instructions: Describe the synthetic fixture.
+  triggers:
+    - on: change.create.before
+      action: check-fixture
+      mode: auto
+    - on: change.create.before
+      action: note-fixture
+      mode: suggest
+`);
+    const before = await inventory(context.base);
+    const hook = "change.create.before";
+    const summary = await inspect();
+    assert.deepEqual(summary.hooks.map((entry) => entry.hook), [hook]);
+    const selected = await inspect("--at", hook);
+    assert.equal(selected.hook, hook);
+    assert.deepEqual(selected.actions.map(({ id, mode, instructions }) => [id, mode, instructions]), [
+      ["check-fixture", "auto", "Read the synthetic fixture."],
+      ["note-fixture", "suggest", "Describe the synthetic fixture."],
+    ]);
+    assert.deepEqual((await inspect("--at", "change.archive.before")).actions, []);
+    assert.deepEqual(await inventory(context.base), before, "configured inspection writes nothing");
+    await putJson(path.join(context.base, "lifecycle-actions.json"), { summary, selected });
+  });
   const seed = async (label) => {
     const context = await fixture(label);
     await put(context, "openspec/config.yaml", "schema: spec-driven\nrules:\n  specs:\n    - Preserve capability identity.\n");

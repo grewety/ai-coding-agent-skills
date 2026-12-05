@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.22.0
+version: 1.23.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -72,11 +72,15 @@ detached gate snapshot in cache and seal its evidence in state. See
   allowlist, trusted configuration selectors and native-platform acceptance limits.
 - A separately reviewed OpenSpec CLI/native workflow installation; this package
   does not install it or assert host execution support.
-- When the host has the optional OpenSpec 2.2.0 router, apply the adopting
+- When the host has the optional OpenSpec 2.3.0 router, apply the adopting
   project's naming, charter review and frozen approval requirements at each
-  routed step. Keep local delivery and protected finish separately authorized.
-  `openspec update` can refresh global skills from the project directory. Use
-  isolated HOME, USERPROFILE and XDG_CONFIG_HOME for compatibility probes.
+  routed step. Stop dependent steps when a required workflow skill is missing.
+  Router chaining and opt-in `auto` or `suggest` Lifecycle Actions grant no
+  Git, GitHub, ticket, spend or publication authority. Preserve Driver-only Git
+  and task writes. Route archive through separately authorized
+  `openspec-delivery finish`. Project-scoped `openspec update` repairs project
+  packages without updating global skills. Isolate credential-free HOME,
+  USERPROFILE and XDG_CONFIG_HOME for compatibility probes.
 - Explicit project policy naming target, required gates, evidence retention and
   source/deployment completion boundaries.
 - For a documentation or review record: a real issue or pull request with explicit

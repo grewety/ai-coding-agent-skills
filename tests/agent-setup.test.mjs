@@ -285,7 +285,7 @@ test("accepts unambiguous native version output without treating an arbitrary ve
     ["codex", "codex-cli 0.171.0\n", "0.171.0"],
     ["claude-code", "2.1.330 (Claude Code)\n", "2.1.330"],
     ["bubblewrap", "bubblewrap 0.9.0\n", "0.9.0"],
-    ["openspec", "2.2.0\n", "2.2.0"],
+    ["openspec", "2.3.0\n", "2.3.0"],
     ["hermes", "Hermes Agent v0.11.0 (2026-01-02)\n", "0.11.0"],
     ["opencode", "1.5.0-beta.1\n", "1.5.0-beta.1"],
     ["codex", "download required version 0.172.0", null],
