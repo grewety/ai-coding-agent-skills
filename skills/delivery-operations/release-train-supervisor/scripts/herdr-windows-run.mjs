@@ -1,0 +1,597 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { lookupExecutable } from "./orca-driver-adapter.mjs";
+
+const script = fileURLToPath(import.meta.url);
+const coreVersion = "0.1.23";
+const outputLimit = 1024 * 1024;
+const coreIdPattern = /^[0-9a-f]{32}$/;
+const sha = /^[0-9a-f]{40}$/;
+const control = /[\p{Cc}]/u;
+const terminalAddress = /^t[0-9a-z]+$/;
+const agents = new Set(["codex", "claude", "agy", "grok", "hermes"]);
+
+function need(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function windowsEnv(env, name) {
+  return Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
+}
+
+export function selectCoreProfile(request, platform, env) {
+  need(platform === "win32", "Windows Herdr execution requires native Windows");
+  need(["regular", "test"].includes(request.profile), "Select the regular or test profile explicitly");
+  need(request.adapter === "core", "Windows standalone execution is unqualified. Select Core explicitly");
+  const socket = windowsEnv(env, "HC_TERMINAL_SOCKET");
+  need(windowsEnv(env, "HERDR_ENV") !== "1" &&
+    (!socket || /^\\\\\.\\pipe\\herdr-core-/i.test(socket)), "Windows Herdr attachment is ambiguous");
+  return request.profile;
+}
+
+function directory(file) {
+  need(typeof file === "string" && path.isAbsolute(file), "Expected an absolute directory");
+  const resolved = realpathSync(file);
+  const info = lstatSync(resolved, { bigint: true });
+  need(file === resolved && info.isDirectory() && info.ino !== 0n, "Expected a canonical directory");
+  return { path: resolved, id: `${info.dev}:${info.ino}` };
+}
+
+function inside(root, file) {
+  const relative = path.relative(root, file);
+  return relative === "" || (!path.isAbsolute(relative) && relative !== ".." &&
+    !relative.startsWith(".." + path.sep));
+}
+
+function regularFile(file, limit) {
+  need(path.isAbsolute(file) && file === realpathSync(file), "Expected a canonical file");
+  const info = lstatSync(file);
+  need(info.isFile() && info.nlink === 1 && info.size <= limit, "Expected a bounded ordinary file");
+  return file;
+}
+
+function run(argv, { cwd, env, ms = 10000, diagnostic } = {}) {
+  const result = spawnSync(argv[0], argv.slice(1), {
+    cwd, env, timeout: ms, maxBuffer: outputLimit, windowsHide: true,
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.stderr?.trim()) diagnostic?.(argv[1], result.stderr.trim().slice(0, 1024));
+  if (!result.error && result.status === 0) return result.stdout.trim();
+  const detail = result.stderr?.trim().split(/\r?\n/).at(-1)?.slice(0, 512);
+  const message = `${path.basename(argv[0])} ${argv[1]} failed (${result.error?.code ?? result.status ?? "unknown"})` +
+    (detail ? `: ${detail}` : "");
+  throw Object.assign(new Error(message), { status: result.status, stderr: result.stderr });
+}
+
+function absent(error) {
+  return error.status === 3 && /"kind"\s*:\s*"not_found"/.test(String(error.stderr));
+}
+
+function json(call, args, ms) {
+  const result = JSON.parse(call([args[0], "--json", ...args.slice(1)], ms));
+  need(result && typeof result === "object" && !result.error, "Invalid Herdr response");
+  return result;
+}
+
+function terminalBinding(observed, request, identify) {
+  need(observed.name === request.name && terminalAddress.test(observed.address) &&
+    Number.isSafeInteger(observed.created_ms) && observed.created_ms > 0 &&
+    Number.isSafeInteger(observed.pid) && observed.pid > 0 &&
+    observed.labels?.attempt === request.attempt && identify(observed.cwd).id === request.workspace.id &&
+    identify(request.workspace.path).id === request.workspace.id, "Herdr terminal or workspace identity differs");
+  return { address: observed.address, name: observed.name, created_ms: observed.created_ms, pid: observed.pid,
+    coreId: request.coreId, directoryId: request.workspace.id };
+}
+
+export async function runCoreLifecycle(request, { call, persist, identify = directory, pause = delay, now = Date.now }) {
+  const evidence = { profile: request.profile, route: request.route, attempt: request.attempt,
+    workspace: request.workspace, coreVersion, agent: request.agent, agentVersion: request.agentVersion,
+    powershellVersion: request.powershellVersion, windowsVersion: request.windowsVersion,
+    head: request.head, authority: request.authority };
+  const deadline = now() + request.timeoutSeconds * 1000;
+  let finalizing = false;
+  const query = (args, ms = 5000) => {
+    const remaining = finalizing ? ms : deadline - now();
+    need(remaining > 0, "Agent execution deadline exceeded");
+    return json(call, args, Math.min(ms, remaining));
+  };
+  const status = () => {
+    const observed = query(["server", "status"]);
+    need(observed.version === coreVersion && observed.core?.id === request.coreId, "Herdr Core identity differs");
+  };
+  let binding;
+  let launchAttempted = false;
+  function get(target) {
+    status();
+    return query(["get", target]);
+  }
+  function inspect(target) {
+    const observed = get(target);
+    const current = terminalBinding(observed, request, identify);
+    need(!binding || Object.keys(current).every(key => current[key] === binding[key]), "Owned Herdr terminal was replaced");
+    binding ??= current;
+    return observed;
+  }
+  function verifyAbsent(target) {
+    try { get(target); }
+    catch (error) {
+      if (absent(error)) return;
+      throw error;
+    }
+    throw new Error("Owned terminal still exists");
+  }
+  function read() {
+    inspect(binding.address);
+    const snapshot = query(["read", binding.address, "--lines", "100"]);
+    need(typeof snapshot.text === "string", "Herdr transcript text is missing");
+    evidence.transcript = snapshot.text;
+    return snapshot.text;
+  }
+  async function until(observe, reason) {
+    while (now() < deadline) {
+      if (observe()) return;
+      await pause(Math.min(250, Math.max(0, deadline - now())));
+    }
+    throw new Error(reason);
+  }
+  try {
+    status();
+    verifyAbsent(request.name);
+    launchAttempted = true;
+    query(["run", "--bg", "--name", request.name, "--cwd", request.workspace.path,
+      "--no-parent", "--no-notify", "--label", "attempt=" + request.attempt, "--", ...request.launch]);
+    inspect(request.name);
+    evidence.binding = binding;
+    persist(evidence);
+    await until(() => {
+      const transcript = read();
+      need(request.route !== "integrated" || !transcript.includes("Trust this folder?"),
+        "Codex is waiting for worktree trust");
+      return transcript.includes(request.readyMarker);
+    }, "Agent startup deadline exceeded");
+    inspect(binding.address);
+    query(["send", binding.address, request.prompt]);
+    const seconds = Math.max(1, Math.floor((deadline - now()) / 1000));
+    inspect(binding.address);
+    evidence.wait = query(["wait", binding.address, "--timeout", String(Math.min(seconds, 3))], 5000);
+    await until(() => request.completed(read()), "Agent completion deadline exceeded");
+    evidence.completed = true;
+  } catch (error) {
+    evidence.failure = error.message;
+  } finally {
+    finalizing = true;
+    if (launchAttempted) {
+      try {
+        let observed;
+        try { observed = inspect(binding?.address ?? request.name); }
+        catch (error) { if (!absent(error) || !binding) throw error; }
+        if (observed) {
+          evidence.binding = binding;
+          let captureError;
+          try { read(); persist(evidence); } catch (error) { captureError = error; }
+          if (observed.state === "live") {
+            inspect(binding.address);
+            query(["kill", binding.address]);
+          }
+          const settled = inspect(binding.address);
+          need(["finished", "exited", "failed", "killed"].includes(settled.state),
+            "Herdr terminal did not settle");
+          query(["rm", binding.address]);
+          verifyAbsent(binding.address);
+          if (captureError) evidence.failure ??= captureError.message;
+        }
+        evidence.terminalRemoved = true;
+      } catch (error) {
+        evidence.cleanupFailure = error.message;
+      }
+    } else evidence.terminalRemoved = true;
+    persist(evidence);
+  }
+  return evidence;
+}
+
+const aclScript = String.raw`
+$ErrorActionPreference = 'Stop'
+$acl = Get-Acl -LiteralPath $env:HERDR_RECORD_ROOT
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$allow = @($user, 'S-1-5-18', 'S-1-5-32-544')
+$owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+if ($owner -ne $user) { throw 'Private Herdr directory owner differs' }
+foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+  if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allow) {
+    throw 'Herdr evidence directory permits another principal'
+  }
+}
+`;
+
+function privateDirectory(file, pwsh) {
+  const result = directory(file);
+  run([pwsh, "-NoProfile", "-NonInteractive", "-Command", aclScript], {
+    env: { ...process.env, HERDR_RECORD_ROOT: result.path },
+  });
+  return result;
+}
+
+function executable(name) {
+  const resolved = lookupExecutable(name, {
+    PATH: windowsEnv(process.env, "PATH"), PATHEXT: windowsEnv(process.env, "PATHEXT"),
+  }, "win32");
+  need(/\.exe$/i.test(resolved), "Expected a native Windows executable");
+  return realpathSync(resolved);
+}
+
+function writeJson(file, record) {
+  writeFileSync(file, JSON.stringify(record) + "\n", { flag: "wx" });
+}
+
+function replaceJson(file, record) {
+  const pending = file + "." + randomUUID();
+  writeJson(pending, record);
+  renameSync(pending, file);
+}
+
+function readJson(file) {
+  return JSON.parse(readFileSync(regularFile(file, 64 * 1024), "utf8"));
+}
+
+function cleanWindowsEnvironment(env, home) {
+  const result = {};
+  for (const name of ["SystemRoot", "windir", "PATH", "PATHEXT", "ComSpec", "SystemDrive",
+    "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS"]) {
+    const value = windowsEnv(env, name);
+    if (value) Object.defineProperty(result, name, { value, enumerable: true, writable: true });
+  }
+  const roaming = path.join(home, "roaming");
+  const local = path.join(home, "local");
+  const temp = path.join(home, "temp");
+  const config = path.join(home, "config");
+  for (const file of [home, roaming, local, temp, config]) mkdirSync(file);
+  return { ...result, HOME: home, USERPROFILE: home, HOMEDRIVE: path.parse(home).root.slice(0, 2),
+    HOMEPATH: home.slice(2), APPDATA: roaming, LOCALAPPDATA: local, TEMP: temp, TMP: temp,
+    XDG_CONFIG_HOME: config, XDG_DATA_HOME: local, XDG_CACHE_HOME: temp,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "empty-gitconfig"),
+    GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.longpaths",
+    GIT_CONFIG_VALUE_0: "true" };
+}
+
+function repoCommand(git, cwd, args, env = process.env) {
+  return run([git, "-C", cwd, ...args], { env, ms: 60000 });
+}
+
+function bindRegular(request, git, records) {
+  const workspace = directory(request.worktree);
+  need(!inside(workspace.path, records) && !inside(records, workspace.path),
+    "Regular records and the approved linked worktree must be separate");
+  need(repoCommand(git, workspace.path, ["rev-parse", "--show-toplevel"]).replaceAll("/", "\\").toLowerCase() ===
+    workspace.path.toLowerCase(), "Regular root differs from Git's worktree");
+  need(lstatSync(path.join(workspace.path, ".git")).isFile() &&
+    repoCommand(git, workspace.path, ["rev-parse", "--absolute-git-dir"]) !==
+    repoCommand(git, workspace.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+    "Regular execution needs a registered linked worktree");
+  const inventory = repoCommand(git, workspace.path, ["worktree", "list", "--porcelain", "-z"]);
+  const entry = inventory.split("\0\0").map(record => record.split("\0")).find(([first]) =>
+    first?.startsWith("worktree ") &&
+    first.slice(9).replaceAll("/", "\\").toLowerCase() === workspace.path.toLowerCase());
+  need(entry?.includes("HEAD " + request.head) && !entry.some(field => /^(?:locked|prunable)\b/.test(field)),
+    "Regular linked worktree registration differs");
+  need(repoCommand(git, workspace.path, ["rev-parse", "HEAD"]) === request.head,
+    "Regular worktree HEAD differs from the grant");
+  return workspace;
+}
+
+function createTestWorkspace(request, git, scratch, env) {
+  const source = directory(request.source).path;
+  need(!inside(source, scratch) && !inside(scratch, source), "Scratch and source must be separate");
+  const target = path.join(scratch, "worktree");
+  run([git, "-c", "core.hooksPath=" + path.join(scratch, "no-hooks"), "clone",
+    "--no-local", "--no-checkout", "--no-tags", "--", source, target], { env, ms: 60000 });
+  repoCommand(git, target, ["-c", "core.hooksPath=" + path.join(scratch, "no-hooks"),
+    "checkout", "--detach", request.head], env);
+  repoCommand(git, target, ["remote", "remove", "origin"], env);
+  return directory(target);
+}
+
+function approveTestAgent(request, env, pwsh, records, scratch) {
+  const codex = path.join(env.USERPROFILE, "codex");
+  const claude = path.join(env.USERPROFILE, "claude");
+  mkdirSync(codex);
+  mkdirSync(claude);
+  if (!request.probe) {
+    const profile = privateDirectory(path.join(records, "test-auth", request.agent), pwsh).path;
+    const [file, dest] = request.agent === "codex" ? ["auth.json", codex] : [".credentials.json", claude];
+    copyFileSync(regularFile(path.join(profile, file), outputLimit), path.join(dest, file));
+  }
+  return { ...env, CODEX_HOME: codex, CLAUDE_CONFIG_DIR: claude,
+    OPENSPEC_DELIVERY_RECORDS_ROOT: path.join(scratch, "delivery-records"),
+    OPENSPEC_DELIVERY_CACHE_ROOT: path.join(scratch, "delivery-cache") };
+}
+
+function runtimeEnv(env) {
+  const copy = { ...env };
+  for (const name of Object.keys(copy)) {
+    if (/^(?:HC_TERMINAL_.*|HC_SCOPE|HERDR_.*)$/i.test(name)) Reflect.deleteProperty(copy, name);
+  }
+  return copy;
+}
+
+function unavailable(error) {
+  return error.status === 5 && /"kind"\s*:\s*"unavailable"/.test(String(error.stderr));
+}
+
+function startScratchCore(hc, env, ambient, diagnostic) {
+  const call = (args, ms) => run([hc, ...args], { env, ms, diagnostic });
+  try {
+    json(call, ["server", "status"], 5000);
+    throw new Error("Scratch Herdr session already exists");
+  } catch (error) {
+    if (!unavailable(error)) throw error;
+  }
+  json(call, ["server", "start"], 15000);
+  const status = json(call, ["server", "status"], 5000);
+  need(coreIdPattern.test(status.core?.id) && status.core.id !== ambient.core?.id &&
+    status.version === coreVersion, "Scratch Core identity does not prove separation");
+  return { call, id: status.core.id };
+}
+
+function stopScratchCore(core) {
+  const status = json(core.call, ["server", "status"], 5000);
+  need(status.core?.id === core.id && status.version === coreVersion &&
+    json(core.call, ["ls", "--all"], 5000).terminals?.length === 0,
+    "Scratch Core custody was lost or contains a terminal");
+  json(core.call, ["server", "stop"], 10000);
+  try {
+    json(core.call, ["server", "status"], 5000);
+    throw new Error("Scratch Core still reachable");
+  } catch (error) {
+    if (!unavailable(error)) throw error;
+  }
+}
+
+function invocation(request, exe) {
+  const options = request.args ?? [];
+  need(Array.isArray(options) && options.length <= 32 &&
+    options.every(value => typeof value === "string" && value.length <= 512 && !control.test(value)),
+    "Invalid agent argument list");
+  need(request.profile !== "test" || options.length === 0, "Test launch arguments are fixed");
+  if (request.probe) return { route: "probe", argv: [exe, "--version"] };
+  if (request.agent === "codex") {
+    const locked = request.profile === "test" ?
+      ["-c", 'cli_auth_credentials_store="file"', "-s", "read-only", "-a", "never",
+        "--disable", "shell_tool", "--disable", "hooks"] : [];
+    if (request.route === "plain") {
+      return { route: "plain", argv: [exe, "--no-daemon", ...locked, ...options, "exec", "--ephemeral",
+        "--ignore-user-config", "--ignore-rules", "-"] };
+    }
+    return { route: "integrated", argv: [exe, "--no-daemon", ...locked, ...options] };
+  }
+  if (request.agent === "claude" && request.route === "plain") {
+    return { route: "plain", argv: [exe, "-p", "--no-session-persistence", "--tools", "",
+      "--setting-sources", "user", ...(request.profile === "test" ? ["--strict-mcp-config"] : []), ...options] };
+  }
+  need(request.profile === "regular", "This agent route has no isolated test launch contract");
+  return { route: "terminal", argv: [exe, ...options] };
+}
+
+function validateRequest(request, profile) {
+  need(agents.has(request.agent) && sha.test(request.head) && Number.isSafeInteger(request.timeoutSeconds) &&
+    request.timeoutSeconds >= 10 && request.timeoutSeconds <= 600, "Expected agent, exact checkout head and 10–600 second deadline");
+  need(typeof request.authority === "string" && request.authority.trim() && !control.test(request.authority),
+    "Expected the verified operator grant reference");
+  need((typeof request.prompt === "string") !== (typeof request.promptFile === "string"),
+    "Supply exactly one literal prompt or private prompt file");
+  need(request.probe === undefined || profile === "test" && ["echo", "timeout"].includes(request.probe),
+    "Deterministic probes use only the test profile");
+  need(profile !== "test" || ["codex", "claude"].includes(request.agent),
+    "This agent has no qualified test-profile isolation route");
+  need(request.agent === "codex" || request.agent === "claude" && request.route === "plain" ||
+    request.probe || request.qualification === true, "This client route requires explicit qualification");
+  need(request.probe || typeof request.completion === "string" && /^[A-Za-z0-9_-]{10,100}$/.test(request.completion),
+    "Expected an attempt-specific completion marker");
+  need(request.requireHandover === undefined || profile === "regular" && request.requireHandover === true,
+    "Handover completion is available only in the regular profile");
+}
+
+async function execute(request) {
+  const profile = selectCoreProfile(request, process.platform, process.env);
+  validateRequest(request, profile);
+  const pwsh = executable("pwsh");
+  const powershellVersion = run([pwsh, "-NoProfile", "-Version"]);
+  need(/^PowerShell 7\./.test(powershellVersion), "Windows Herdr requires PowerShell 7");
+  const git = executable("git");
+  const hc = executable("hc");
+  const exe = executable(request.agent);
+  const records = privateDirectory(request.evidenceRoot, pwsh).path;
+  const launchEnv = runtimeEnv(process.env);
+  const diagnostics = [];
+  const diagnostic = (command, stderr) => {
+    if (diagnostics.length < 24) diagnostics.push({ command, stderr });
+  };
+  const ambientCall = (args, ms) => run([hc, ...args], { env: launchEnv, ms, diagnostic });
+  need(ambientCall(["--version"]) === `hc ${coreVersion}`, "Herdr Core client version is unqualified");
+  const ambient = json(ambientCall, ["server", "status"], 5000);
+  need(ambient.version === coreVersion && coreIdPattern.test(ambient.core?.id) &&
+    ambient.core.id === request.coreId, "Approved Core runtime and attached identity differ");
+  const attempt = randomUUID();
+  const evidenceFile = path.join(records, attempt + ".json");
+  const scratchRoot = profile === "test" ? privateDirectory(request.scratchRoot, pwsh).path : records;
+  const scratch = path.join(scratchRoot, attempt);
+  const boundWorktree = profile === "regular" ? bindRegular(request, git, records) : null;
+  mkdirSync(scratch);
+  const scratchIdentity = directory(scratch);
+  let scratchCore;
+  let coreStartAttempted = false;
+  let evidence;
+  const persist = result => replaceJson(evidenceFile, result);
+  try {
+    let env = launchEnv;
+    let workspace = boundWorktree;
+    if (profile === "test") {
+      env = cleanWindowsEnvironment(process.env, path.join(scratch, "home"));
+      env = approveTestAgent(request, env, pwsh, records, scratch);
+      mkdirSync(env.OPENSPEC_DELIVERY_RECORDS_ROOT);
+      mkdirSync(env.OPENSPEC_DELIVERY_CACHE_ROOT);
+      env.HC_SESSION = "isolated-" + attempt;
+      workspace = createTestWorkspace(request, git, scratch, env);
+      coreStartAttempted = true;
+      scratchCore = startScratchCore(hc, env, ambient, diagnostic);
+    }
+    const agent = invocation(request, exe);
+    const prompt = request.prompt ?? (() => {
+      const source = regularFile(request.promptFile, 32 * 1024);
+      need(inside(records, source), "Prompt file is outside the private evidence root");
+      const copy = path.join(scratch, "instruction.txt");
+      copyFileSync(source, copy);
+      return "Read and follow the private instruction file at " + JSON.stringify(copy);
+    })();
+    need(prompt.length > 0 && prompt.length <= 650 && !control.test(prompt) &&
+      !prompt.includes(request.completion), "Prompt must be 1–650 literal characters with an independent completion marker");
+    const readyMarker = ["plain", "probe"].includes(agent.route) ? "HERDR-READY-" + attempt : request.readyText;
+    need(typeof readyMarker === "string" && readyMarker.length > 0 && readyMarker.length <= 120 &&
+      !control.test(readyMarker), "Supply a pinned agent startup indicator");
+    const manifest = path.join(scratch, "launch.json");
+    const childExit = path.join(scratch, "exit.json");
+    const childPid = path.join(scratch, "process.json");
+    const handover = request.requireHandover ? path.join(scratch, "handover.json") : undefined;
+    const agentVersion = run([exe, "--version"], { cwd: workspace.path, env });
+    need(request.agentVersion === undefined || agentVersion === request.agentVersion, "Agent version changed");
+    const completion = request.probe ? "HERDR-RECEIVED-" + attempt : request.completion;
+    writeJson(manifest, { argv: agent.argv, cwd: workspace.path, env: profile === "test" ? env : null,
+      route: agent.route, readyMarker, attempt, childExit, childPid, handover, probe: request.probe });
+    const launch = [process.execPath, script, "--child", manifest];
+    evidence = await runCoreLifecycle({
+      ...request, ...agent, attempt, workspace, prompt, readyMarker, launch,
+      name: "herdr-" + attempt.replaceAll("-", "").slice(0, 20),
+      coreId: scratchCore?.id ?? ambient.core.id,
+      powershellVersion,
+      windowsVersion: os.release(),
+      agentVersion,
+      completed: transcript => {
+        const reported = transcript.split(/\r?\n/).some(line => line.trim() === completion);
+        if (handover && reported) {
+          if (!lstatSync(handover, { throwIfNoEntry: false })) return false;
+          const observed = readJson(handover);
+          need(observed.attempt === attempt && observed.head === request.head && observed.state === "completed",
+            "Agent handover identity or status differs");
+        }
+        if (agent.route !== "plain") return reported;
+        if (!lstatSync(childExit, { throwIfNoEntry: false })) return false;
+        const exit = readJson(childExit);
+        need(exit.attempt === attempt && exit.code === 0, "Agent exited without a successful bounded turn");
+        return reported;
+      },
+    }, { call: scratchCore?.call ?? ambientCall, persist });
+    if (request.probe) evidence.probe = request.probe;
+    if (lstatSync(childExit, { throwIfNoEntry: false })) evidence.exit = readJson(childExit);
+    if (handover && evidence.completed) evidence.handover = readJson(handover);
+    if (lstatSync(childPid, { throwIfNoEntry: false })) {
+      evidence.process = readJson(childPid);
+      need(evidence.process.attempt === attempt && Number.isSafeInteger(evidence.process.pid) &&
+        evidence.process.pid > 0, "Agent process evidence differs");
+      if (evidence.terminalRemoved) {
+        try { process.kill(evidence.process.pid, 0); }
+        catch (error) {
+          if (error.code !== "ESRCH") throw error;
+          evidence.processSettled = true;
+        }
+        if (!evidence.processSettled) evidence.cleanupFailure = "Agent process still exists after terminal removal";
+      }
+    }
+  } catch (error) {
+    if (evidence) evidence.cleanupFailure ??= error.message;
+    else evidence = { attempt, profile, failure: error.message, terminalRemoved: !coreStartAttempted };
+  } finally {
+    const canRetire = evidence.terminalRemoved && !evidence.cleanupFailure && (!coreStartAttempted || scratchCore);
+    if (canRetire) {
+      try {
+        if (scratchCore) stopScratchCore(scratchCore);
+        const owned = directory(scratch);
+        need(owned.id === scratchIdentity.id && owned.path === path.join(scratchRoot, attempt) &&
+          privateDirectory(scratchRoot, pwsh).path === scratchRoot,
+          "Scratch custody changed");
+        rmSync(owned.path, { recursive: true, force: false });
+        evidence.scratchRemoved = true;
+      } catch (error) { evidence.cleanupFailure ??= error.message; }
+    }
+    if (!evidence.scratchRemoved) evidence.quarantinedScratch = scratch;
+    persist({ ...evidence, diagnostics });
+  }
+  return { evidenceFile, ok: evidence.completed === true && evidence.terminalRemoved === true &&
+    evidence.scratchRemoved === true && !evidence.failure && !evidence.cleanupFailure,
+  failure: evidence.failure, cleanupFailure: evidence.cleanupFailure };
+}
+
+async function child(manifest) {
+  const config = readJson(manifest);
+  need(directory(process.cwd()).id === directory(config.cwd).id, "Child worktree differs");
+  const env = { ...(config.env ?? process.env), HERDR_RUN_ATTEMPT: config.attempt,
+    ...(config.handover ? { HERDR_RUN_HANDOVER: config.handover } : {}) };
+  let code;
+  if (["plain", "probe"].includes(config.route)) {
+    if (config.probe) {
+      console.log(run(config.argv, { cwd: config.cwd, env }));
+      console.log("HERDR-ISOLATION " + JSON.stringify({
+        session: env.HC_SESSION, cwd: config.cwd, codex: env.CODEX_HOME, claude: env.CLAUDE_CONFIG_DIR,
+        records: env.OPENSPEC_DELIVERY_RECORDS_ROOT, cache: env.OPENSPEC_DELIVERY_CACHE_ROOT,
+      }));
+    }
+    const lines = createInterface({ input: process.stdin, terminal: false });
+    const input = lines[Symbol.asyncIterator]();
+    console.log(config.readyMarker);
+    const line = await input.next();
+    lines.close();
+    need(!line.done && line.value.length <= 650 && !control.test(line.value), "Invalid literal input");
+    if (config.probe) {
+      console.log("HERDR-LITERAL:" + line.value);
+      if (config.probe === "timeout") await delay(700000);
+      console.log("HERDR-RECEIVED-" + config.attempt);
+      code = 0;
+    } else code = await launchChild(config, env, line.value);
+  } else {
+    code = await launchChild(config, env);
+  }
+  writeJson(config.childExit, { attempt: config.attempt, code });
+  process.exitCode = code ?? 1;
+}
+
+function launchChild(config, env, input) {
+  return new Promise((resolve, reject) => {
+    const agent = spawn(config.argv[0], config.argv.slice(1), {
+      cwd: config.cwd, env, stdio: input === undefined ? "inherit" : ["pipe", "inherit", "inherit"],
+      windowsHide: true,
+    });
+    agent.once("error", reject);
+    agent.once("exit", resolve);
+    agent.once("spawn", () => {
+      try { writeJson(config.childPid, { attempt: config.attempt, pid: agent.pid }); }
+      catch (error) { reject(error); }
+    });
+    if (input !== undefined) {
+      agent.stdin.once("error", reject);
+      agent.stdin.end(input + "\n");
+    }
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === script) {
+  try {
+    if (process.argv[2] === "--child" && process.argv.length === 4) await child(process.argv[3]);
+    else {
+      need(process.argv[2] === "--request" && process.argv.length === 4, "Usage: herdr-windows-run.mjs --request <private JSON>");
+      const result = await execute(readJson(process.argv[3]));
+      console.log(JSON.stringify(result));
+      if (!result.ok) process.exitCode = 1;
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

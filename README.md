@@ -892,7 +892,7 @@ which shipped records and quarantined scratch have aged past seven days.
 Current source versions are delivery 1.23.0 and its affected
 `openspec-development` plugin 1.23.0; `openspec-next` is 0.11.0 and
 `autonomous-orchestration` is 1.27.1 (core skill 0.37.0). The `delivery-operations`
-bundle is 1.9.2, wiki sync is 1.8.1, and Supervisor is 1.5.1. Complete well-known output,
+bundle is 1.10.0, wiki sync is 1.8.1, and Supervisor is 1.6.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

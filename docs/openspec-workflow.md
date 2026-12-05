@@ -903,8 +903,8 @@ quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 
 Current source versions are delivery 1.23.0 and `openspec-next` 0.11.0 in
 `openspec-development` 1.23.0, and core skill 0.37.0 in
-`autonomous-orchestration` 1.27.1. The `delivery-operations` bundle is 1.9.2,
-Supervisor is 1.5.1, and wiki sync is 1.8.1.
+`autonomous-orchestration` 1.27.1. The `delivery-operations` bundle is 1.10.0,
+Supervisor is 1.6.0, and wiki sync is 1.8.1.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
 use the installed package for offline baseline previews and require separate
 authorization for vault and target-repository writes.

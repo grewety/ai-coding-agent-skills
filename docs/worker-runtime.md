@@ -154,3 +154,14 @@ configuration and new candidate under a separate single-run grant.
 [Delegated review session binding](../skills/software-development/openspec-delivery/references/delivery-runtime.md#configured-exclusive-worker-runtime).
 Stale or missing evidence, invalid coverage, a wider correction or exhausted
 authority leaves the result pending or blocked.
+
+## Windows Herdr Core profiles
+
+The release-train Supervisor can run bounded native Windows agents in an
+approved linked worktree or an isolated scratch checkout. Use the regular
+profile for worktree-bound agent interaction. Use the test profile for
+separate Core session, checkout, records/cache and client homes. The
+Supervisor retains private transport and cleanup evidence. Its profile
+does not authorize an exclusive implementer assignment or replace the
+native phase receiver and Driver checkpoint.
+[Core profile runbook and qualification matrix](../skills/delivery-operations/release-train-supervisor/references/herdr.md#windows-core-agent-profiles).
