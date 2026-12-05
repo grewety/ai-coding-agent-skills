@@ -187,10 +187,11 @@ export function projectRepository(data, project) {
 }
 
 export function safeVaultPath(root, relative) {
-  const canonicalRoot = path.resolve(root);
   assertUnlinkedPath(root);
-  if (!sameNativePath(realpathSync(canonicalRoot), canonicalRoot) || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");
-  let current = canonicalRoot;
+  const canonicalRoot = realpathSync.native(root);
+  if ((process.platform !== "win32" && !sameNativePath(canonicalRoot, root)) || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");
+  // Callers construct relative paths from the original root, which may use an unlinked Windows alias.
+  let current = path.resolve(root);
   for (const part of relative.split(/[\\/]/)) {
     current = path.join(current, part);
     try { if (lstatSync(current).isSymbolicLink()) throw Object.assign(new Error("Symbolic link in vault path"), { code: "WIKI_SYMLINK" }); }

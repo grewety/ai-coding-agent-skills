@@ -65,9 +65,15 @@ function git(root, args, encoding = "utf8") {
 
 function verifyRoot(root) {
   assertUnlinkedPath(root);
-  if (!path.isAbsolute(root) || !nodeInfo(root)?.isDirectory() || !sameNativePath(realpathSync(root), root)) throw new Error("Select a canonical vault directory");
+  if (!nodeInfo(root)?.isDirectory()) throw new Error("Select a canonical vault directory");
+  const canonical = realpathSync.native(root);
+  if (process.platform !== "win32" && !sameNativePath(canonical, root)) throw new Error("Select a canonical vault directory");
   const result = git(root, ["rev-parse", "--show-toplevel"]);
-  if (result.status !== 0 || !sameNativePath(result.stdout.trim(), root)) throw new Error("Vault must be a Git root");
+  if (result.status !== 0) throw new Error("Vault must be a Git root");
+  const top = result.stdout.trim();
+  assertUnlinkedPath(top);
+  if (!sameNativePath(realpathSync.native(top), canonical)) throw new Error("Vault must be a Git root");
+  return canonical;
 }
 
 export function privateSafe(root, name = "_meta/local.md") {
@@ -427,7 +433,7 @@ function baselineWrite(installed, history, event, customizations) {
 }
 
 function execute(root, files, options, hooks) {
-  verifyRoot(root);
+  root = verifyRoot(root);
   const fileChanges = options.expectedChanges ?? inspect(root, files);
   const changes = options.baselineWrite ? [...fileChanges, { path: options.baselineWrite.path, action: "create" }] : fileChanges;
   if (options.dryRun) return { dryRun: true, changes };
@@ -541,7 +547,7 @@ function previewInit(root, { skipHooks = false, initialProject } = {}) {
 }
 
 export function initVault(root, options = {}, hooks = {}) {
-  verifyRoot(root);
+  root = verifyRoot(root);
   const { files, installed, history, expectedChanges, expectedSources, update, previewId, gitConfig, projectPreview } = previewInit(root, options);
   if (!options.dryRun && (expectedChanges.length || update) && (options.confirm !== true || !options.previewId)) {
     throw new Error("Preview init, then confirm the vault write with its preview ID");
@@ -650,13 +656,13 @@ function lifecyclePreview(root, establish) {
 }
 
 export function inspectVaultBaseline(root) {
-  verifyRoot(root);
+  root = verifyRoot(root);
   const { baseline, conflicts, runtimeVerified } = lifecyclePreview(root, false);
   return { ...baseline, runtimeVerified, conflicts };
 }
 
 export function upgradeVault(root, options = {}, hooks = {}) {
-  verifyRoot(root);
+  root = verifyRoot(root);
   const { establish = false, dryRun = false, reportConflicts = establish } = options;
   const preview = lifecyclePreview(root, establish);
   const { baseline, conflicts, files, changes, previewId, expectedSources, customizations, history, event } = preview;
@@ -818,7 +824,7 @@ function rejectProjectCollisions(changes) {
 }
 
 export function addProject(root, { project, repository, repositoryRoot, repositoryHost, ...options }, hooks = {}) {
-  verifyRoot(root);
+  root = verifyRoot(root);
   const binding = verifiedProjectBinding(root, { project, repository, repositoryRoot, repositoryHost });
   const selectedHost = repositoryHost ?? "github.com";
   privateSafe(root);

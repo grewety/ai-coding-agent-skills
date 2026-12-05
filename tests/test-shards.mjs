@@ -195,7 +195,7 @@ function isolatedRunnerEnvironment() {
 }
 
 async function runNativeFixtures(filenames, args, { serial = false } = {}) {
-  const root = mkdtempSync(path.join(realpathSync(tmpdir()), "st-"));
+  const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), "st-"));
   try {
     const config = path.join(root, "gitconfig");
     const templates = path.join(root, "templates");

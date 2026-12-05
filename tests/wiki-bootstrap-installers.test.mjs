@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { copyFile, cp, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,6 +19,7 @@ const run = promisify(execFile);
 const zip = "delivery-wiki-starter.zip";
 const skillPath = "skills/delivery-operations/wiki-delivery-sync";
 const canonical = path.join(root, skillPath, "scripts/wiki.mjs");
+const bootstrap = path.join(root, skillPath, "scripts/bootstrap.mjs");
 const isWindows = process.platform === "win32";
 const shell = !isWindows && spawnSync("sh", ["-c", ":"], { stdio: "ignore" }).status === 0;
 const ps = ["pwsh", ...(isWindows ? ["powershell.exe"] : [])].find((command) =>
@@ -156,6 +158,29 @@ test("shell installer previews without target writes and preserves unsafe roots,
   await run("git", ["-C", existing, "config", "--local", "core.hooksPath", "custom"], { env });
   await install(existing, "--yes", "--no-hooks");
   assert.equal((await run("git", ["-C", existing, "config", "--local", "--get", "core.hooksPath"], { env })).stdout.trim(), "custom");
+});
+
+test("PowerShell installer selects a single Node.js executable", async () => {
+  const source = await readFile(path.join(root, "scripts/installers/install.ps1"), "utf8");
+  assert.match(source, /Get-Command node -CommandType Application -TotalCount 1\b/);
+});
+
+test("vault bootstrap accepts an unlinked Windows short-name path", { skip: !isWindows }, async (t) => {
+  const { scratch, env } = await fixture(t);
+  const { stdout } = await run("cmd.exe", ["/d", "/c", "for %I in (.) do @echo %~sI"], { cwd: scratch, env });
+  const shortRoot = stdout.trim();
+  const longRoot = realpathSync.native(scratch);
+  assert.equal(realpathSync.native(shortRoot), longRoot);
+  if (!/~\d+(?:\\|$)/.test(shortRoot)) return t.skip("The fixture volume does not expose a short-name alias");
+  const target = path.join(shortRoot, "vault");
+  const tempEnv = { ...env, TMP: shortRoot, TEMP: shortRoot };
+  const preview = await run(process.execPath, [bootstrap, "--dir", target, "--dry-run"], { env: tempEnv });
+  assert.equal(JSON.parse(preview.stdout).root, path.join(longRoot, "vault"));
+  await absent(target);
+  await run(process.execPath, [bootstrap, "--dir", target, "--yes"], { env: tempEnv });
+  assert.ok((await lstat(path.join(target, "_meta/baseline/1.json"))).isFile());
+  const existing = await run(process.execPath, [canonical, "init", "--root", target, "--dry-run"], { env });
+  assert.deepEqual(JSON.parse(existing.stdout).changes, []);
 });
 
 test("PowerShell installer parses, previews and verifies the same starter", { skip: !ps }, async (t) => {
