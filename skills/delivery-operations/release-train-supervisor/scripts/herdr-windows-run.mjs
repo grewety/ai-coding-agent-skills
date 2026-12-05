@@ -32,6 +32,8 @@ export function selectCoreProfile(request, platform, env) {
   need(platform === "win32", "Windows Herdr execution requires native Windows");
   need(["regular", "test"].includes(request.profile), "Select the regular or test profile explicitly");
   need(request.adapter === "core", "Windows standalone execution is unqualified. Select Core explicitly");
+  need(request.profile !== "test" || request.probe || request.route === "plain",
+    "Authenticated interactive test routes are unqualified");
   const socket = windowsEnv(env, "HC_TERMINAL_SOCKET");
   need(windowsEnv(env, "HERDR_ENV") !== "1" &&
     (!socket || /^\\\\\.\\pipe\\herdr-core-/i.test(socket)), "Windows Herdr attachment is ambiguous");
@@ -110,6 +112,7 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
   };
   let binding;
   let launchAttempted = false;
+  let launchRejected = false;
   function get(target) {
     status();
     return query(["get", target]);
@@ -147,8 +150,13 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     status();
     verifyAbsent(request.name);
     launchAttempted = true;
-    query(["run", "--bg", "--name", request.name, "--cwd", request.workspace.path,
-      "--no-parent", "--no-notify", "--label", "attempt=" + request.attempt, "--", ...request.launch]);
+    try {
+      query(["run", "--bg", "--name", request.name, "--cwd", request.workspace.path,
+        "--no-parent", "--no-notify", "--label", "attempt=" + request.attempt, "--", ...request.launch]);
+    } catch (error) {
+      launchRejected = Number.isInteger(error.status) && error.status > 0;
+      throw error;
+    }
     inspect(request.name);
     evidence.binding = binding;
     persist(evidence);
@@ -173,7 +181,7 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
       try {
         let observed;
         try { observed = inspect(binding?.address ?? request.name); }
-        catch (error) { if (!absent(error) || !binding) throw error; }
+        catch (error) { if (!absent(error) || !binding && !launchRejected) throw error; }
         if (observed) {
           evidence.binding = binding;
           let captureError;
@@ -410,6 +418,7 @@ function validateRequest(request, profile) {
 }
 
 export function observeAgentCompletion({ profile, route, attempt, head, marker, requireHandover }, transcript, handover, exit) {
+  if (profile === "test" && !["plain", "probe"].includes(route)) return false;
   const reported = transcript.split(/\r?\n/).some(line => line.trim() === marker);
   if (route === "plain") {
     if (!exit) return false;

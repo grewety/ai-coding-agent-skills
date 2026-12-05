@@ -93,7 +93,11 @@ A longer instruction can be read from a private file under the evidence root.
 The controller copies it into the owned attempt directory and sends a
 short pointer, retaining the file until settlement. Choose a unique
 `completion` marker that does not occur in the prompt or file pointer.
-Ask the agent to emit it on its own line after completing the request.
+For literal input, tell the agent how to assemble the marker. For example,
+ask it to print `HERDR-SMOKE-` followed by the sum of 18 and 25 on its own line,
+and set `completion` to `HERDR-SMOKE-43`. This lets the receipt distinguish the
+agent's answer from the terminal echo of the literal prompt. Put a marker
+that must be supplied verbatim in a private instruction file.
 
 - Use `regular` with `worktree` set to the canonical operator-approved linked
   worktree and `head` set to its exact revision. The attached Core uses the
@@ -111,7 +115,10 @@ Ask the agent to emit it on its own line after completing the request.
   to add only the attempt's empty handover directory. A transcript marker
   alone cannot settle the run. Use a scoped invocation trust setting where
   the pinned client supports it. A folder trust or approval prompt requires operator
-  disposition before agent input.
+  disposition before agent input. If Core leaves the intended request as a
+  visible draft, first verify the exact owned terminal, idle state and draft
+  contents. Submit that existing draft once with `hc keys <address> enter`.
+  Reconcile ambiguous output without repeating the prompt.
 - Use `test` with a canonical local Git `source`, exact `head`, and a
   short owner-private `scratchRoot` outside the source. Git copies the checkout
   without local hardlinks and the test creates its own Core session, client
@@ -120,7 +127,7 @@ Ask the agent to emit it on its own line after completing the request.
   or credentials. The selected Codex or Claude binary is version-checked
   under the isolated environment. The timeout probe deliberately returns a
   failed attempt and must report successful cleanup in its evidence.
-  Authenticated tests require a separately provisioned test-only credential
+  Authenticated test runs require an explicit plain route and a separately provisioned test-only credential
   file. The supported staging locations under `evidenceRoot` are
   `test-auth/codex/auth.json` and `test-auth/claude/.credentials.json`.
   The caller checks that the file belongs to a dedicated test identity.

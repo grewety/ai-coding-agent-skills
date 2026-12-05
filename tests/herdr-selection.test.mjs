@@ -97,13 +97,17 @@ test("Windows Herdr requires an explicit execution profile and rejects ambiguous
   assert.throws(() => selectCoreProfile({ adapter: "core", profile: "regular" }, "win32", {
     HERDR_ENV: "1", HC_TERMINAL_SOCKET: "\\\\.\\pipe\\herdr-core-example",
   }), /ambiguous/);
-  assert.equal(selectCoreProfile({ adapter: "core", profile: "test" }, "win32", {}), "test");
+  assert.throws(() => selectCoreProfile({ adapter: "core", profile: "test", agent: "codex" }, "win32", {}),
+    /interactive test routes are unqualified/);
+  assert.equal(selectCoreProfile({ adapter: "core", profile: "test", probe: "echo" }, "win32", {}), "test");
 });
 
 test("Windows Core runs reconcile uncertain launch and clean up only the pinned terminal", async () => {
   const { runCoreLifecycle } = await import(new URL("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs", import.meta.url));
-  const prompt = "Keep $USD and 'quotes' literal";
-  for (const result of ["success", "timeout", "uncertain", "replaced", "persist-replaced"]) {
+  const prompt = "Keep $USD and 'quotes' literal. Print FIXTURE- followed by RECEIVED.";
+  const marker = "FIXTURE-RECEIVED";
+  assert.ok(!prompt.includes(marker));
+  for (const result of ["success", "timeout", "uncertain", "rejected", "unknown-absence", "replaced", "persist-replaced"]) {
     const replaced = result.endsWith("replaced");
     let ticking = 0;
     let observed = null;
@@ -114,7 +118,7 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
       profile: "regular", route: "integrated", agent: "codex", name: "fixture", attempt: "fixture-attempt",
       coreId: "a".repeat(32), workspace: { path: "C:\\Fixture", id: "1:2" }, readyMarker: "READY",
       prompt, launch: ["node.exe", "fixture.mjs"], timeoutSeconds: 10,
-      completed: transcript => transcript === "READY\nRECEIVED",
+      completed: transcript => transcript === "READY\n" + marker,
     };
     const call = (argv, timeout) => {
       assert.ok(timeout > 0);
@@ -127,12 +131,14 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
           return JSON.stringify(observed);
         case "run":
           mutations.push(verb);
+          if (result === "rejected") throw Object.assign(new Error("launch rejected"), { status: 1 });
+          if (result === "unknown-absence") throw new Error("launch disconnected");
           observed = { name: request.name, address: "t3", cwd: request.workspace.path, state: "live",
             created_ms: 10, pid: 24, labels: { attempt: request.attempt } };
           if (result === "uncertain") throw new Error("launch disconnected");
           return "{}";
         case "read":
-          return JSON.stringify({ text: delivered && result === "success" ? "READY\nRECEIVED" : "READY" });
+          return JSON.stringify({ text: delivered && result === "success" ? "READY\n" + marker : "READY" });
         case "send":
           mutations.push(verb);
           assert.equal(address, "t3");
@@ -164,6 +170,13 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
       identify(file) { assert.equal(file, request.workspace.path); return request.workspace; },
       now: () => ticking, pause: ms => { ticking += ms; },
     });
+    if (["rejected", "unknown-absence"].includes(result)) {
+      assert.deepEqual(mutations, ["run"]);
+      assert.equal(delivered, undefined);
+      assert.equal(evidence.terminalRemoved === true, result === "rejected");
+      assert.equal(Boolean(evidence.cleanupFailure), result === "unknown-absence");
+      continue;
+    }
     if (result !== "uncertain") assert.equal(delivered, prompt);
     if (replaced) {
       assert.deepEqual(mutations, ["run", "send"]);
@@ -190,4 +203,6 @@ test("regular integrated Windows Core runs require the matching handover as well
   assert.equal(observeAgentCompletion(run, "idle", handover, null), false);
   assert.throws(() => observeAgentCompletion(run, run.marker, { ...handover, attempt: "other-run" }, null), /identity/);
   assert.equal(observeAgentCompletion(run, run.marker, handover, null), true);
+  assert.equal(observeAgentCompletion({ ...run, profile: "test" }, run.marker, null, null), false);
+  assert.equal(observeAgentCompletion({ ...run, route: "plain" }, run.marker, null, { attempt: run.attempt, code: 0 }), true);
 });
