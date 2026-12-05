@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { lstatSync, realpathSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveInstalledExecutable, resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
-import { trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
+import { privatePath, trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { copyGitTemplate } from "./git-fixture-template.mjs";
 
@@ -32,12 +32,27 @@ export function fixturePythonPath(python = resolveNativePython()) {
 }
 
 export async function buildWindowsReviewFixture(bin, client, env = process.env) {
-  const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
-  const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
   const executable = path.join(bin, client + ".exe");
   await writeFile(path.join(bin, "node-path.txt"), process.execPath);
+  const templateRoot = process.env.AI_SKILLS_GIT_TEMPLATES;
+  const cached = templateRoot ? path.join(templateRoot, "review-direct-windows-fixture.exe") : null;
+  if (cached && existsSync(cached)) {
+    await copyFile(cached, executable);
+    return executable;
+  }
+  const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+  const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
   execFileSync(compiler, ["/nologo", "/target:exe", "/out:" + executable, source],
     { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+  if (cached) {
+    const staging = path.join(templateRoot, `fixture-${process.pid}-${randomUUID()}.exe`);
+    try {
+      await copyFile(executable, staging);
+      await rename(staging, cached);
+    } catch {
+      await rm(staging, { force: true }).catch(() => {});
+    }
+  }
   return executable;
 }
 
@@ -147,6 +162,7 @@ print("child-ready", flush=True)
 `;
 
 function privateWindowsRoot(root) {
+  if (privatePath(root)) return;
   const system = process.env.SystemRoot;
   execFileSync(path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
     ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", String.raw`

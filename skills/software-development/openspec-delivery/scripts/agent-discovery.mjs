@@ -448,8 +448,9 @@ export function observeVersion(file, { run, searchPath = process.env.PATH ?? "",
     APPDATA: path.join(path.parse(file).root, "Nonexistent"), LOCALAPPDATA: path.join(path.parse(file).root, "Nonexistent") });
   const command = versionCommand(file, windows);
   if (!command) return null;
+  const ps1 = windows && path.extname(file).toLowerCase() === ".ps1";
   const options = { cwd: path.parse(file).root, env, windowsHide: windows,
-    windowsVerbatimArguments: command.batch, timeout: 1800, killSignal: "SIGKILL",
+    windowsVerbatimArguments: command.batch, timeout: ps1 ? 5000 : 1800, killSignal: "SIGKILL",
     maxBuffer: 4096, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
   const result = !run && windows && windowsEntries.slice(1).includes(path.extname(file).toLowerCase()) ?
     observeWindowsShim(command, options) : (run ?? spawnSync)(command.executable, command.args, options);
