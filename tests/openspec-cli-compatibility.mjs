@@ -461,7 +461,7 @@ async function main() {
           .filter(([file]) => /^\.(agents|claude)\/skills\//.test(file)));
         for (const [target, scope] of locations) {
           const shared = path.join(target, ".agents/skills");
-          await inspectSkills(runRoot, target, null, scope, expectedSkills);
+          await inspectSkills(runRoot, target, globalContext.cwd, scope, expectedSkills);
           const sibling = path.join(shared, "fixture-sibling");
           await fs.mkdir(sibling);
           await fs.writeFile(path.join(sibling, "SKILL.md"), "---\nname: fixture-sibling\n---\nPreserve these bytes.\n");
@@ -470,6 +470,9 @@ async function main() {
           const references = path.join(shared, "openspec/references");
           await fs.rename(path.join(references, "answers.md"), path.join(context.base, `${scope}-answers.md`));
           await fs.appendFile(path.join(references, "where-things-stand.md"), "\nDamaged reference.\n");
+          if (action === "update") {
+            await fs.writeFile(path.join(references, "without-skills.md"), "Retired 2.2.0 reference fixture.\n");
+          }
         }
         for (const [target, scope] of locations) damaged[scope] = await skillTree(target);
         if (action === "init") await initialize(scopeToRepair);
@@ -482,7 +485,7 @@ async function main() {
           await assert.rejects(fs.lstat(path.join(target, ".claude/commands")), { code: "ENOENT" });
           await fs.rename(path.join(target, ".agents/skills/fixture-sibling"), path.join(context.base, `${scope}-sibling`));
           if (scope === scopeToRepair || action === "init") {
-            await inspectSkills(runRoot, target, null, scope, expectedSkills);
+            await inspectSkills(runRoot, target, globalContext.cwd, scope, expectedSkills);
           }
         }
         await putJson(path.join(context.base, "repair.json"), { before, damaged, after });

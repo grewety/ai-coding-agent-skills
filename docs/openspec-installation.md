@@ -204,8 +204,10 @@ nor Hermes scanner approval. Optional discovery telemetry is disabled above.
 ### What native initialization does
 
 The probe qualified Linux CLI generation for Claude using a custom profile.
-Run this recipe in a disposable working directory with fresh, distinct scratch
-`HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` directories. These commands write OpenSpec configuration and generated
+Run this recipe with reviewed absolute paths to OpenSpec and Node on Linux.
+It creates a disposable working directory with fresh, distinct scratch
+`HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` directories and passes only the
+environment needed for the probe. These commands write OpenSpec configuration and generated
 files. Use separate fresh fixtures for the two scopes. Switching an existing
 project to global scope can remove its generated project skill copies.
 Installation alone grants no authority to
@@ -215,20 +217,28 @@ initialize a target repository or modify a live profile.
 probe_openspec_init() (
   set -eu
   scope="$1"
+  openspec_cli=$(command -v openspec)
+  node_cli=$(command -v node)
+  case "$openspec_cli:$node_cli" in /*:/*) ;; *) exit 1 ;; esac
   OPENSPEC_SCRATCH=$(mktemp -d /tmp/openspec-init.XXXXXXXX)
   mkdir "$OPENSPEC_SCRATCH/home" "$OPENSPEC_SCRATCH/profile" \
-    "$OPENSPEC_SCRATCH/config" "$OPENSPEC_SCRATCH/project"
-  export HOME="$OPENSPEC_SCRATCH/home" USERPROFILE="$OPENSPEC_SCRATCH/profile"
-  export XDG_CONFIG_HOME="$OPENSPEC_SCRATCH/config"
-  export OPENSPEC_TELEMETRY=0 DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
+    "$OPENSPEC_SCRATCH/config" "$OPENSPEC_SCRATCH/project" "$OPENSPEC_SCRATCH/tmp"
+  probe_exec() {
+    /usr/bin/env -i PATH="${node_cli%/*}:/usr/bin:/bin" \
+      HOME="$OPENSPEC_SCRATCH/home" USERPROFILE="$OPENSPEC_SCRATCH/profile" \
+      XDG_CONFIG_HOME="$OPENSPEC_SCRATCH/config" TMPDIR="$OPENSPEC_SCRATCH/tmp" \
+      OPENSPEC_TELEMETRY=0 DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 "$@"
+  }
   cd "$OPENSPEC_SCRATCH/project"
+  OPENSPEC_PROBE_SENTINEL=fixture probe_exec "$node_cli" -e \
+    'require("node:assert/strict").equal(process.env.OPENSPEC_PROBE_SENTINEL, undefined)'
   workflows='["explore","propose","update","apply","sync","archive","verify"]'
-  openspec config set profile custom
-  openspec config set workflows "$workflows"
-  observed=$(openspec config get workflows)
-  node -e 'require("node:assert/strict").deepEqual(JSON.parse(process.argv[1]), JSON.parse(process.argv[2]))' "$observed" "$workflows"
-  openspec init --tools claude --profile custom --scope "$scope" --no-animation
-  case "$scope" in global) target="$HOME" ;; project) target="$PWD" ;; *) exit 1 ;; esac
+  probe_exec "$openspec_cli" config set profile custom
+  probe_exec "$openspec_cli" config set workflows "$workflows"
+  observed=$(probe_exec "$openspec_cli" config get workflows)
+  probe_exec "$node_cli" -e 'require("node:assert/strict").deepEqual(JSON.parse(process.argv[1]), JSON.parse(process.argv[2]))' "$observed" "$workflows"
+  probe_exec "$openspec_cli" init --tools claude --profile custom --scope "$scope" --no-animation
+  case "$scope" in global) target="$OPENSPEC_SCRATCH/home" ;; project) target="$PWD" ;; *) exit 1 ;; esac
   for skill in $OPENSPEC_WORKFLOW_SKILLS openspec; do
     shared="$target/.agents/skills/$skill"
     link="$target/.claude/skills/$skill"
