@@ -2,7 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   closeSync,
+  constants,
   existsSync,
+  fstatSync,
   linkSync,
   mkdirSync,
   lstatSync,
@@ -87,6 +89,34 @@ export function readText(file) {
   return readFileSync(file, "utf8");
 }
 
+function regularIdentity(stat) {
+  if (!stat.isFile()) throw new Error("Expected a regular brief file");
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+}
+
+export function fileSnapshot(file) {
+  const identity = regularIdentity(lstatSync(file, {bigint: true}));
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    if (regularIdentity(fstatSync(fd, {bigint: true})) !== identity) throw new Error("Brief source identity changed");
+    const bytes = readFileSync(fd);
+    if (regularIdentity(fstatSync(fd, {bigint: true})) !== identity ||
+        regularIdentity(lstatSync(file, {bigint: true})) !== identity) throw new Error("Brief source identity changed");
+    return { identity, digest: sha256Hex(bytes), bytes };
+  } finally { closeSync(fd); }
+}
+
+export function assertFileSnapshot(file, prior) {
+  const current = fileSnapshot(file);
+  if (current.identity !== prior.identity || current.digest !== prior.digest) throw new Error("Brief source identity or content changed");
+}
+
+function stagedSnapshot(file) {
+  const stat = lstatSync(file, {bigint: true});
+  regularIdentity(stat);
+  return {dev:stat.dev, ino:stat.ino, digest:sha256Hex(readFileSync(file))};
+}
+
 const WIN_RENAME_ERROR_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 
 export function sleepSync(ms) {
@@ -104,18 +134,21 @@ export function renameWithRetry(
     sleepImpl = sleepSync,
     maxRetries = 5,
     baseDelayMs = 15,
+    cleanupSource = true,
+    beforeAttempt = () => {},
   } = {},
 ) {
   let attempt = 0;
   while (true) {
     try {
+      beforeAttempt();
       renameImpl(from, to);
       return;
     } catch (error) {
       const transientWinLock = platform === "win32" && WIN_RENAME_ERROR_CODES.has(error?.code);
       if (!transientWinLock || attempt >= maxRetries) {
         try {
-          unlinkImpl(from);
+          if (cleanupSource) unlinkImpl(from);
         } catch {
           // Ignore cleanup errors when temporary file was already moved/removed.
         }
@@ -130,13 +163,21 @@ export function renameWithRetry(
 export function atomicWrite(file, content, options) {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(12).toString("hex")}.tmp`);
-  writeFileSync(tmp, content.endsWith("\n") ? content : `${content}\n`, { flag: "wx" });
+  writeFileSync(tmp, Buffer.isBuffer(content) || content.endsWith("\n") ? content : `${content}\n`, { flag: "wx" });
   if (options?.createOnly) {
     try { linkSync(tmp, file); }
     finally { unlinkSync(tmp); }
     return;
   }
+  const staged = options?.captureIdentity ? stagedSnapshot(tmp) : null;
   renameWithRetry(tmp, file, options);
+  if (staged) {
+    const published = fileSnapshot(file);
+    const current = lstatSync(file, {bigint: true});
+    if (current.dev !== staged.dev || current.ino !== staged.ino || published.digest !== staged.digest ||
+        regularIdentity(current) !== published.identity) throw new Error("Staged brief ownership changed during write");
+    return published;
+  }
 }
 
 export function projectRepository(data, project) {
@@ -146,9 +187,11 @@ export function projectRepository(data, project) {
 }
 
 export function safeVaultPath(root, relative) {
-  const canonicalRoot = path.resolve(root);
-  if (realpathSync(canonicalRoot) !== canonicalRoot || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");
-  let current = canonicalRoot;
+  assertUnlinkedPath(root);
+  const canonicalRoot = realpathSync.native(root);
+  if ((process.platform !== "win32" && !sameNativePath(canonicalRoot, root)) || path.isAbsolute(relative) || relative.split(/[\\/]/).some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe vault path");
+  // Callers construct relative paths from the original root, which may use an unlinked Windows alias.
+  let current = path.resolve(root);
   for (const part of relative.split(/[\\/]/)) {
     current = path.join(current, part);
     try { if (lstatSync(current).isSymbolicLink()) throw Object.assign(new Error("Symbolic link in vault path"), { code: "WIKI_SYMLINK" }); }
@@ -157,20 +200,58 @@ export function safeVaultPath(root, relative) {
   return current;
 }
 
-export function moveFile(root, from, to) {
+export function nativePathKey(value, paths = path) {
+  const canonical = paths.resolve(value);
+  return paths === path.win32 ? canonical.replace(/^[a-z](?=:)/,(drive)=>drive.toUpperCase()) : canonical;
+}
+
+export function assertUnlinkedPath(absolute, paths = path, lstat = lstatSync) {
+  if (!paths.isAbsolute(absolute) || absolute.split(paths === path.win32 ? /[/\\]/ : "/")
+    .some((part)=>part==="."||part==="..")) {
+    throw Object.assign(new Error("Expected an absolute path without traversal"), { code: "WIKI_INVALID_PATH" });
+  }
+  const resolved=paths.resolve(absolute);
+  const root=paths.parse(resolved).root;
+  let current=root;
+  for (const component of ["",...resolved.slice(root.length).split(paths.sep).filter(Boolean)]) {
+    current=paths.join(current,component);
+    if (lstat(current).isSymbolicLink()) {
+      throw Object.assign(new Error("Symbolic link or junction in checkout path"),{code:"WIKI_SYMLINK"});
+    }
+  }
+}
+
+export function sameNativePath(left, right, paths = path) {
+  return typeof left === "string" && typeof right === "string" && nativePathKey(left, paths) === nativePathKey(right, paths);
+}
+
+export function moveFile(root, from, to, options) {
   safeVaultPath(root, path.relative(root, from));
   safeVaultPath(root, path.relative(root, to));
-  if (path.resolve(from) === path.resolve(to)) return;
+  if (sameNativePath(from, to)) return;
   if (existsSync(to)) throw new Error(`Destination already exists: ${path.relative(root, to)}`);
   mkdirSync(path.dirname(to), { recursive: true });
   const relFrom = path.relative(root, from);
   const relTo = path.relative(root, to);
+  const source = options?.source ?? fileSnapshot(from);
+  const beforeAttempt = () => {
+    options?.beforeAttempt?.();
+    safeVaultPath(root, relFrom);
+    safeVaultPath(root, relTo);
+    assertFileSnapshot(from, source);
+    if (existsSync(to)) throw new Error(`Destination already exists: ${relTo}`);
+  };
   const tracked = git(root, ["ls-files", "--error-unmatch", "--", relFrom], { allowFailure: true });
   if (tracked.status === 0) {
+    beforeAttempt();
     git(root, ["mv", "--", relFrom, relTo]);
     return;
   }
-  renameSync(from, to);
+  renameWithRetry(from, to, {
+    ...options,
+    cleanupSource: false,
+    beforeAttempt,
+  });
 }
 
 function pidAlive(pid) {

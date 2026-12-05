@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.7.2
+version: 1.8.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -11,6 +11,26 @@ Use plain Markdown links and one authorized writer for affected vault records. T
 ## 1. Scaffold and read back the vault
 
 Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md) for entry points, vault previews, project registration, upgrades, baseline establishment and offline checks. Obtain separate confirmation for each affected root. [Runtime provenance](references/runtime-provenance.md) describes the portable baseline and ownership records.
+
+With shared active briefs, set a public `owner` or select one full change ID.
+Use `reconcile --owner <handle>`, `WIKI_OPERATOR`, or `reconcile --change-id <id>`
+to check local custody. Use explicit `--online` for declared GitHub issue
+and PR verification or a commit-pinned remote `overlap-check`. Readiness lint
+is opt-in through `doctor --readiness-lint` and `wave-plan --readiness-lint`.
+
+Before an authorized lane move or shipment, fetch the verified shared wiki
+branch and immediately record its full tracking-ref commit, for example
+`refs/remotes/origin/main`. Rebase onto that exact commit and evaluate the
+lane decision on the resulting `git rev-parse HEAD`. Fetch again before
+mutation. Pass the evaluated HEAD and the original rebase input to
+`brief-move` or `brief-ship` via
+`--expected-head`, `--upstream-ref`, and `--expected-upstream`. Pass the current
+brief hash separately via `--expected-sha`. On non-fast-forward publication,
+fetch, rebase and revalidate the lane decision. Use per-change wiki branches
+for concurrent edits and retain disjoint changes on rebase. Apply the adopting
+`PROJECT.md` playbook for declared parallel companions. Reconcile issue, PR
+and Git evidence before retrying a conflict on the same brief.
+OpenSpec `tasks.md` remains the task authority.
 
 ### Plan a Driver wave
 

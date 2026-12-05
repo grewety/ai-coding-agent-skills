@@ -12,7 +12,7 @@ param(
   [switch] $Help
 )
 
-$deliveryWikiNode = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+$deliveryWikiNode = @(Get-Command node -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue)[0]
 if (-not $deliveryWikiNode) { throw 'Install Node.js 22 or newer and add it to PATH.' }
 $deliveryWikiOptions = @{
   Dir = '--dir'; Version = '--version'; Project = '--project'; Repo = '--repo'

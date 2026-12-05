@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.8.0
+
+### Features
+
+- Scope local wiki reconciliation by change ID or public operator and optionally verify declared GitHub references and commit-pinned PR overlap.
+- Add offline readiness checks for Git identity, dependencies, and conflicting next-brief scopes.
+- Support explicit Antigravity and Grok skill copies and discover the native Windows Hermes directory.
+
+### Fixes
+
+- Preserve exact OpenSpec freeze inventory checks for native Windows paths.
+- Handle transient Windows rename failures for wiki moves and Driver checkpoints while preserving atomic wave claims.
+- Distinguish machine-local paths from slash-separated prose in wiki hygiene checks.
+
+### Documentation
+
+- Document shared wiki Git synchronization, per-change worktrees, and separate clones and records for concurrent runtimes.
+
+### Operations and governance
+
+- Verify packages on Linux, macOS, and Windows with isolated fixture environments and LF checkouts.
+
 ## v1.7.2
 
 ### Features

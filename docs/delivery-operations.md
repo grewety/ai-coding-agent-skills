@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.7.2, wiki sync
-  is 1.7.2, and Supervisor is 1.4.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.8.0, wiki sync
+  is 1.8.0, and Supervisor is 1.4.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -29,6 +29,62 @@ delivery evidence.
   [upstream prerequisites](openspec-installation.md) for this project's SDLC.
   Nothing in either operations package creates an additional required workflow
   or selects a specific terminal multiplexer.
+
+Repository CI runs the complete suite with `npm test` on `ubuntu-latest`,
+including legacy Linux-only POSIX and containment fixtures. On `macos-latest`
+and `windows-latest`, CI runs the declared cross-OS suite with
+`npm test -- --portable`. All three runners also run `npm run build`.
+
+## Parallel operators and runtimes
+
+Keep the primary checkout on clean `main`. Under one Supervisor, use a linked
+worktree and a separate change branch for each concurrent change. When running
+two independent runtimes or comparing them at the same revision, give each a
+separate clone, records root, cache root and scratch wiki vault. Verify the
+checkout, branch, revision and session before giving a Driver write authority.
+
+Record a public `owner` on a brief when several operators share a vault.
+`node scripts/wiki.mjs reconcile --owner <handle>` (or `WIKI_OPERATOR`) checks that owner's
+local worktrees. `node scripts/wiki.mjs reconcile --change-id <id>` selects one active brief
+and works for unowned briefs. Both check primary checkout safety and preserve
+the shared view of active work. `--online` verifies declared GitHub issues
+and PRs and reports unlinked open PRs on claimed branches. The branch claim
+uses the target repository by default and can specify `head_repository`
+and `head_branch` for a fork or a custom branch.
+
+For remote scope preflight, run `node scripts/wiki.mjs overlap-check --project <project> <id> --online`.
+It checks open PRs against commit-pinned diffs, including both names of a
+renamed file. Incomplete GitHub evidence leaves the result pending. Local
+reconcile and overlap checks work offline. Run `node scripts/wiki.mjs doctor --readiness-lint`
+or `node scripts/wiki.mjs wave-plan --readiness-lint` for warnings about next-brief scope paths
+and unsequenced package or capability collisions. Write an explicit new file path
+without a trailing slash and end a directory scope with `/`.
+
+Before moving or shipping a lane entry, fetch the verified shared upstream.
+Immediately record the full commit from its tracking ref, for example
+`git rev-parse refs/remotes/origin/main`. Rebase onto that exact commit with
+`git rebase <recorded-upstream-oid>` and evaluate the lane decision on the
+resulting `git rev-parse HEAD`. Keep the primary wiki checkout clean and use
+a per-change wiki branch for concurrent edits.
+Fetch again just before mutation to refresh the tracking ref. Pass the
+evaluated local commit with `--expected-head` and the **original rebase input**
+with `--upstream-ref refs/remotes/origin/main --expected-upstream <oid>`.
+If the ref advanced, restart from a newly captured upstream commit and
+revalidate the lane decision.
+The helper checks the local checkout and refreshed tracking ref before writing.
+Pass the brief's current file hash separately with `--expected-sha`.
+Commit the authorized lane mutation on that branch and publish only with the
+adopting project's authority. On a non-fast-forward rejection, fetch, rebase,
+and revalidate the lane decision before publishing again. Retain both disjoint
+lane changes. For a conflict in a declared
+`parallel_companions` path, apply the project's `PROJECT.md` conflict playbook
+and verify the resulting semantics. If both changes touch the same brief,
+reconcile the current issue, PR and Git evidence before retrying. Record
+task completion in the corresponding OpenSpec `tasks.md`.
+
+Wave claims use atomic hard links on supported filesystems. Linux and macOS
+also sync the containing directory. Windows flushes the file before atomic
+publication and reports persistent rename or custody failures.
 
 ## Run the Supervisor
 

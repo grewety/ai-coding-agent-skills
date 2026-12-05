@@ -42,7 +42,7 @@ setup request can use `project` to resolve that directory automatically. Create
 the private directory first and retain the established preview and confirmation
 steps. See [records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention).
 
-Delivery 1.21.0 (in `openspec-development` 1.21.0) also includes
+Delivery 1.21.1 (in `openspec-development` 1.21.1) also includes
 `references/evidence-retention.md`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and

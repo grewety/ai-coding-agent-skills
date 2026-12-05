@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
 
 const limit = 64 * 1024;
 const sha = /^[0-9a-f]{40}$/;
@@ -72,10 +73,10 @@ function pathname(root, change, file) {
   return path.join(directory, file);
 }
 
-function regularFile(filename) {
+function regularFile(filename, bigint = false) {
   // Only an absent leaf or a single regular file may participate in replacement.
-  const info = lstatSync(filename, { throwIfNoEntry: false });
-  if (info) need(info.isFile() && info.nlink === 1 && realpathSync(filename) === filename,
+  const info = lstatSync(filename, { throwIfNoEntry: false, bigint });
+  if (info) need(info.isFile() && info.nlink === (bigint ? 1n : 1) && realpathSync(filename) === filename,
     "Expected a confined regular file");
   return info;
 }
@@ -134,20 +135,58 @@ function handover(value, change) {
   return value.state === "completed" ? { ...value, blocker: null } : value;
 }
 
-function publish(root, change, record) {
+function stagedHandoverMatches(file, expected, bytes) {
+  const same = (info) => info?.isFile() && info.nlink === 1n && info.dev === expected.dev &&
+    info.ino === expected.ino && info.size === expected.size;
+  if (!same(regularFile(file, true))) return false;
+  const descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!same(fstatSync(descriptor, {bigint:true}))) return false;
+    const observed = Buffer.alloc(bytes.length + 1);
+    let length = 0;
+    while (length < observed.length) {
+      const count = readSync(descriptor, observed, length, observed.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    return length === bytes.length && observed.subarray(0,length).equals(bytes) &&
+      same(fstatSync(descriptor, {bigint:true})) && same(regularFile(file, true));
+  } finally { closeSync(descriptor); }
+}
+
+export function publishHandover(root, change, value, {
+  platform = process.platform, rename = renameSync,
+  wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),
+} = {}) {
+  const record=handover(value,change);
   const filename = pathname(root, change, "driver-handover.json");
   const temporary = path.join(path.dirname(filename), `.driver-handover-${randomUUID()}.tmp`);
-  const data = JSON.stringify(record) + "\n";
-  need(Buffer.byteLength(data) <= limit, "Handover output exceeds the size limit");
+  const data = Buffer.from(JSON.stringify(record) + "\n");
+  need(data.length <= limit, "Handover output exceeds the size limit");
   regularFile(filename);
   const descriptor = openSync(temporary, "wx", 0o600);
+  let written;
   try {
-    try { writeFileSync(descriptor, data, { flush: true }); } finally { closeSync(descriptor); }
-    need(pathname(root, change, "driver-handover.json") === filename, "Records directory changed");
-    regularFile(filename);
-    renameSync(temporary, filename);
+    try {
+      writeFileSync(descriptor, data, {flush:true});
+      written=fstatSync(descriptor,{bigint:true});
+    } finally { closeSync(descriptor); }
+    for (let attempt = 0; ; attempt++) {
+      need(pathname(root, change, "driver-handover.json") === filename, "Records directory changed");
+      regularFile(filename);
+      need(stagedHandoverMatches(temporary,written,data),"Staged handover identity or bytes changed");
+      try {
+        rename(temporary, filename);
+        break;
+      } catch (error) {
+        if (platform !== "win32" || attempt >= 5 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
+        wait(15 * (attempt + 1));
+      }
+    }
   } catch (error) {
-    try { unlinkSync(temporary); } catch { /* Preserve the original publication error. */ }
+    try {
+      if (written && stagedHandoverMatches(temporary,written,data)) unlinkSync(temporary);
+    } catch { /* Preserve the original publication error and any replacement. */ }
     throw error;
   }
 }
@@ -254,11 +293,11 @@ function main() {
   }
   need(json !== undefined && readOnly.every((option) => values[option] === undefined), "Use --json or --read-decision");
   const record = handover(parseJson(json), change);
-  publish(root, change, record);
+  publishHandover(root, change, record);
   return { status: "written", ...(values["report-herdr"] ? { herdr: reportHerdr(record) } : {}) };
 }
 
-try {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) try {
   process.stdout.write(JSON.stringify(main()) + "\n");
 } catch (error) {
   process.stderr.write(`handover-write: ${error.message}\n`);

@@ -6,6 +6,7 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { assertUnlinkedPath, sameNativePath } from "./lib.mjs";
 import { addProject, initVault, validateProject, verifyBoundRepository } from "./scaffold.mjs";
 
 const wiki = fileURLToPath(new URL("wiki.mjs", import.meta.url));
@@ -30,24 +31,35 @@ function git(args, allowed = [0]) {
 
 function targetState(root) {
   const parent = path.dirname(root);
-  if (parent === root || realpathSync(parent) !== parent || !nodeInfo(parent)?.isDirectory()) {
+  if (sameNativePath(parent, root) || !nodeInfo(parent)?.isDirectory()) {
+    throw new Error("Select a vault with a canonical, existing parent directory");
+  }
+  assertUnlinkedPath(parent);
+  const canonicalParent = realpathSync.native(parent);
+  if (process.platform !== "win32" && !sameNativePath(canonicalParent, parent)) {
     throw new Error("Select a vault with a canonical, existing parent directory");
   }
   const info = nodeInfo(root);
-  if (!info) return { info, gitRoot: false };
-  if (!info.isDirectory() || realpathSync(root) !== root) throw new Error("Select a canonical vault directory");
+  if (!info) return { root: path.join(canonicalParent, path.basename(root)), info, gitRoot: false };
+  if (!info.isDirectory()) throw new Error("Select a canonical vault directory");
+  assertUnlinkedPath(root);
+  const canonical = realpathSync.native(root);
+  if (process.platform !== "win32" && !sameNativePath(canonical, root)) throw new Error("Select a canonical vault directory");
   const gitEntry = nodeInfo(path.join(root, ".git"));
   if (gitEntry && (gitEntry.isSymbolicLink() || !gitEntry.isDirectory() && !gitEntry.isFile())) {
     throw new Error("Unsafe vault Git metadata");
   }
   const result = git(["-C", root, "rev-parse", "--show-toplevel"], [0, 128]);
-  const gitRoot = result.status === 0 && path.resolve(result.stdout.trim()) === root;
+  const top = result.status === 0 ? result.stdout.trim() : null;
+  if (top !== null) assertUnlinkedPath(top);
+  const gitRoot = top !== null && sameNativePath(realpathSync.native(top), canonical);
   if (!gitRoot && readdirSync(root).length) throw new Error("Select an empty directory or an existing Git vault");
-  return { info, gitRoot };
+  return { root: canonical, info, gitRoot };
 }
 
 function unchanged(first, current) {
-  return first.gitRoot === current.gitRoot && first.info?.dev === current.info?.dev && first.info?.ino === current.info?.ino;
+  return sameNativePath(first.root, current.root) && first.gitRoot === current.gitRoot &&
+    first.info?.dev === current.info?.dev && first.info?.ino === current.info?.ino;
 }
 
 function hookPlan(root) {
@@ -86,7 +98,7 @@ function contains(root, target) {
 }
 
 function scratchPrefix(root) {
-  const temp = realpathSync(tmpdir());
+  const temp = realpathSync.native(tmpdir());
   if (contains(root, temp)) throw new Error("Temporary root overlaps the selected vault");
   const prefix = "delivery-wiki-preview-";
   return path.join(temp, path.basename(root).toLowerCase().startsWith(prefix) ? "wiki-preview-" : prefix);
@@ -126,9 +138,10 @@ export async function bootstrap(args) {
     let dir = values.dir ?? values.root ?? positionals[0] ?? env.DELIVERY_WIKI_DIR;
     if (!dir && prompt && !yes) dir = (await prompt.question("New delivery wiki directory: ")).trim();
     if (!dir) throw new Error("Set --dir or DELIVERY_WIKI_DIR to select a vault");
-    const root = path.resolve(dir);
+    const selectedRoot = path.resolve(dir);
     const project = projectOptions(values);
-    const before = targetState(root);
+    const before = targetState(selectedRoot);
+    const { root } = before;
     if (project && (contains(root, project.repositoryRoot) || contains(project.repositoryRoot, root))) {
       throw new Error("Vault and repository roots must not overlap");
     }
@@ -153,7 +166,7 @@ export async function bootstrap(args) {
       if (!prompt) throw new Error("Confirmation requires a terminal or explicit --yes");
       if (!/^y(?:es)?$/i.test((await prompt.question("Apply the preview to the selected vault? [y/N] ")).trim())) return;
     }
-    if (!unchanged(before, targetState(root))) throw new Error("Vault changed after preview; preview again");
+    if (!unchanged(before, targetState(selectedRoot))) throw new Error("Vault changed after preview; preview again");
     if (JSON.stringify(projectOptions(values)) !== JSON.stringify(project)) throw new Error("Project binding changed; preview again");
     if (before.gitRoot && hookPreview && JSON.stringify(hookPlan(root)) !== JSON.stringify(hookPreview)) {
       throw new Error("Git hooks configuration changed; preview again");

@@ -26,9 +26,9 @@ export const DEFAULT_STALE_DAYS = 14;
 export const REQUIRED_ADAPTER_CAPABILITIES = ["Role", "Reactive timer", "Pane control"];
 
 const hygieneRules = [
-  { rule: "home-path", re: /\/home\/[A-Za-z0-9._-]+/g },
-  { rule: "mount-path", re: /\/mnt\/[a-z]\//g },
-  { rule: "users-path", re: /(?<![A-Za-z]:)\/Users\/[A-Za-z0-9._-]+/g },
+  { rule: "home-path", re: /(?<![A-Za-z0-9._-])\/home\/[A-Za-z0-9._-]+/g },
+  { rule: "mount-path", re: /(?<![A-Za-z0-9._-])\/mnt\/[a-z]\//g },
+  { rule: "users-path", re: /(?<![A-Za-z0-9._-]|[A-Za-z]:)\/Users\/[A-Za-z0-9._-]+/g },
   { rule: "win-users-path", re: /\b[A-Za-z]:[\\/]Users[\\/][A-Za-z0-9][A-Za-z0-9._-]*/g },
   { rule: "appdata-path", re: /(?:^|[\\/])AppData[\\/](?:Local|LocalLow|Roaming)(?:[\\/]|$)/gim },
   { rule: "onedrive-path", re: /OneDrive[\\/]/g },

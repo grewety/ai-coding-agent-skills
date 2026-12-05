@@ -33,6 +33,10 @@ Use owner-private directories and files on Linux and macOS (`0700` and
 paths must be in the user's profile locations. Public or UNC paths require
 explicit pins and still need custody checks. Set `git config core.longpaths true`
 in the repository before creating verification worktrees on Windows.
+For native Windows plan freeze, keep the retained planning and validation
+inventory in repository-relative POSIX form. Native CLI artifact paths are
+checked against the registered change directory before the guard matches
+those keys and verifies artifact hashes and modes.
 
 `node "$gate_capture" --input INPUT` captures the exact commit and its
 repo-relative gates. With no pinned `checkout`, it creates a private detached

@@ -87,12 +87,20 @@ safety checks still need their own evidence.
 2. Obtain an exclusive, durable claim for the next wave before any dispatch.
    All contenders for the same grant use the same private directory, including
    across Supervisor rotation. The packaged `scripts/wave-train.mjs` exposes
-   `claimWave({ directory, grant, handoverSha256, readLive })`. Use a filesystem
-   with atomic same-directory hard links and durable file and directory sync.
+   `claimWave({ directory, grant, handoverSha256, readLive, settlementKey })`.
+   Generate and retain a distinct Ed25519 private KeyObject before calling
+   so an interrupted publication can be reconciled using the original key.
+   The helper can generate a key when the grant already pins operator recovery.
+   Use a filesystem
+   with atomic same-directory hard links and durable file sync. Linux and
+   macOS also require directory fsync. Windows skips POSIX directory fsync,
+   so atomic file publication carries no additional directory durability proof.
    A competing claim, uncertain write, corrupt inventory or unresolved claim
    stops the caller. Keep the claim ID as the adapter operation's correlation
    identity. Only the caller that returned successfully from the new claim may
-   submit the exact launch once. Never dispatch from a recovered claim.
+   submit the exact launch once. Keep its non-enumerable `settlementKey` in
+   private claimant custody. The published claim contains only its public key.
+   Never dispatch from a recovered claim.
 3. Immediately before submission recheck the pause file, revocation, time, phase
    authority, handover and live safety. The helper calls `readLive` before and
    around publication. Supply fresh, independently checked observations each
@@ -104,7 +112,7 @@ safety checks still need their own evidence.
    includes the recommendation, dependencies, other Drivers, and the previous
    wave's settlement and recap for successors. The helper trusts the adopter's
    verification of these observations. It performs local claim custody.
-4. Record the outcome with `settleWave({ directory, grant, wave, settlement })`.
+4. Record the outcome with `settleWave({ directory, grant, wave, settlement, settlementKey })`.
    Supply the exact `claim_id`, an `evidence_sha256` pin, and outcome
    `launched` with `native_session_verified: true` and
    `fresh_session_verified: true`, distinct `prior_session` and
@@ -116,6 +124,12 @@ safety checks still need their own evidence.
    repository records. Until positive evidence proves the outcome, the original
    claim remains unresolved and no successor may dispatch. A missing reply,
    timeout, idle pane or missing list entry alone gives no such proof.
+   For recovery without the claimant key, the original grant must pin an
+   operator Ed25519 public key as `recovery_public_key` (base64 SPKI DER).
+   After independent verification, the operator signs
+   `waveSettlementBytes(publishedClaim, settlement)` and passes the base64
+   signature as `recoverySignature`. Recovery authorizes only the signed
+   settlement. Keep the operator private key outside the shared records.
 
 ## Rotate with fresh context
 

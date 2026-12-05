@@ -51,7 +51,18 @@ test("the release workflow preserves least privilege across verification and pub
   assert.deepEqual(release.on, { push: { tags: ["v*.*.*"] } });
   assert.match(release.jobs.verify.steps[0].run, /GITHUB_REF_TYPE.*GITHUB_REF_NAME/);
   for (const workflow of [ci, pages, release]) assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.equal(ci.jobs.verify.permissions, undefined);
+  const native = ci.jobs["verify-native"];
+  assert.deepEqual(native.strategy.matrix.os, ["ubuntu-latest", "macos-latest", "windows-latest"]);
+  assert.equal(native["runs-on"], "${{ matrix.os }}");
+  assert.match(native.steps[0].run, /core\.autocrlf false[\s\S]*core\.longpaths true/);
+  for (const command of ["npm ci", "npm test", "npm run build"]) assert.ok(native.steps.some(({ run }) => run === command));
+  assert.equal(ci.jobs.verify.name, "verify");
+  assert.equal(ci.jobs.verify.needs, "verify-native");
+  assert.equal(ci.jobs.verify.if, "${{ always() }}");
+  assert.equal(ci.jobs.verify.steps[0].env.NATIVE_RESULT, "${{ needs.verify-native.result }}");
+  assert.equal(ci.jobs.verify.steps[0].run, 'test "$NATIVE_RESULT" = success');
+  assert.equal(await readFile(path.join(root, ".gitattributes"), "utf8"), "* text=auto eol=lf\n");
+  for (const job of [native, ci.jobs.verify]) assert.equal(job.permissions, undefined);
   assert.equal(pages.jobs.build.permissions, undefined);
   assert.deepEqual(pages.jobs.deploy.permissions, { pages: "write", "id-token": "write" });
   const { verify, "github-release": github, "npm-oidc": oidc, "npm-token": token } = release.jobs;
@@ -102,7 +113,7 @@ test("the publishing tag guards reject wrong ref types, malformed tags and moved
   assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${commit}\trefs/tags/v1.2.3\n${moved}\trefs/tags/v1.2.3^{}` }), 1);
 });
 
-test("the explicit token publishing step reports a missing secret without invoking npm", async (t) => {
+test("the explicit token publishing step reports a missing secret without invoking npm", {skip: process.platform !== "linux"}, async (t) => {
   const { jobs } = parse(await readFile(path.join(root, ".github/workflows/release.yml"), "utf8"));
   const scratch = await mkdtemp(path.join(os.tmpdir(), "wiki-token-fixture-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));

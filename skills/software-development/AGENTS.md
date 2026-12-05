@@ -49,6 +49,7 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
 - Launch examples state the exact operator-authorized local Git scope and stay identical in the README and `autonomous-implementation-review`. Displaying a template is not authorization.
 
 - Under the verified adopting parent, the planning inventory includes safe custom schema paths and preserves reserved exclusions. Delivery owns exact task-completion parent/child proof, separately sealed child gates, local harness invocation and protected standing trigger admission. Keep the inventory, low-touch policy and harness result contracts identical in both independently distributable packages.
+- Native Windows freeze resolves planning outputs inside the bound change directory and matches their POSIX inventory keys. Preserve exact validated hashes, modes and artifact membership.
 
 - For an integrated parent selecting staged ADR custody, `openspec-delivery/scripts/adr-guard.mjs`
 owns confinement of Intent-Driven planning, committed numbered ADR custody and

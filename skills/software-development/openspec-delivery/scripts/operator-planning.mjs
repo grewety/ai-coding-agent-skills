@@ -98,25 +98,41 @@ export async function charterObservation(input, context, proposal, workspace) {
     currentInputs: context.inputs, authorizedPaths: paths });
 }
 
-function nativeClosure(validation, context, workspace) {
+export function nativeClosure(validation, context, workspace, paths = path) {
   const { status, instructions } = validation ?? {};
-  const root = path.join(workspace, planningLayout(context.change).directory);
-  if (status?.changeName !== context.change || status.changeRoot !== root || status.isPlanningComplete !== true ||
+  const root = paths.join(workspace, planningLayout(context.change).directory);
+  const nativePath = (absolute) => {
+    if (typeof absolute !== "string" || !paths.isAbsolute(absolute)) return null;
+    const spelling = paths === path.win32 ? absolute.replaceAll("/", "\\").replace(/^[a-z](?=:)/, (drive) => drive.toUpperCase()) : absolute;
+    if (paths === path.win32 && !/^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+\\)/.test(spelling)) return null;
+    return !spelling.endsWith(paths.sep) && paths.normalize(spelling) === spelling ? spelling : null;
+  };
+  const exactRoot = nativePath(root);
+  const atRoot = (absolute) => exactRoot !== null && nativePath(absolute) === exactRoot;
+  if (status?.changeName !== context.change || !atRoot(status.changeRoot) || status.isPlanningComplete !== true ||
       context.intentAdr && (status.schemaName === "intent-driven") !== Boolean(context.intentDriven) ||
-      instructions?.changeName !== context.change || instructions.changeDir !== root || instructions.state !== "ready" ||
+      instructions?.changeName !== context.change || !atRoot(instructions.changeDir) || instructions.state !== "ready" ||
       !Array.isArray(status.artifacts) || !status.artifacts.length || status.artifacts.length > 256 ||
       !status.artifactPaths || !instructions.contextFiles || !same(validation.modes, context.modes)) return false;
-  const covered = (absolute) => typeof absolute === "string" && path.isAbsolute(absolute) &&
-    path.normalize(absolute) === absolute && absolute.startsWith(root + path.sep) &&
-    Object.hasOwn(context.inputs, path.relative(workspace, absolute));
+  const covered = (absolute) => {
+    const normalized = nativePath(absolute);
+    if (normalized === null || !normalized.startsWith(exactRoot + paths.sep)) return null;
+    const key = planningLayout(context.change).directory + "/" + normalized.slice(exactRoot.length + 1).split(paths.sep).join("/");
+    return Object.hasOwn(context.inputs, key) ? key : null;
+  };
   const ids = status.artifacts.map(({ id }) => id);
-  const outputs = (files) => Array.isArray(files) && files.length > 0 && files.length <= 256 &&
-    new Set(files).size === files.length && files.every(covered);
+  const outputs = (files) => {
+    if (!Array.isArray(files) || !files.length || files.length > 256) return null;
+    const keys = files.map(covered);
+    return keys.includes(null) || new Set(keys).size !== keys.length ? null : keys.sort();
+  };
   const contexts = Object.entries(instructions.contextFiles);
   return new Set(ids).size === ids.length && status.artifacts.every(({ id, status: state }) =>
     typeof id === "string" && state === "done" && outputs(status.artifactPaths[id]?.existingOutputPaths)) &&
-    contexts.length > 0 && contexts.every(([id, files]) => ids.includes(id) && outputs(files) &&
-      same([...files].sort(), [...status.artifactPaths[id].existingOutputPaths].sort()));
+    contexts.length > 0 && contexts.every(([id, files]) => {
+      const keys = outputs(files);
+      return ids.includes(id) && keys !== null && same(keys, outputs(status.artifactPaths[id].existingOutputPaths));
+    });
 }
 
 function validatedDraft(input, context) {

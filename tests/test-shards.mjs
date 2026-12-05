@@ -6,6 +6,30 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
+const PORTABLE_TEST_FILES = [
+  "change-guard.test.mjs",
+  "ci-supply-chain.test.mjs",
+  "claude-packaging.test.mjs",
+  "delivery-operations.test.mjs",
+  "delivery-status.test.mjs",
+  "evidence-retention.test.mjs",
+  "executable-specs-and-tdd.test.mjs",
+  "herdr-lifecycle-watch.test.mjs",
+  "herdr-pane-state.test.mjs",
+  "local-profile-installation.test.mjs",
+  "native-installation.test.mjs",
+  "openspec-metadata.test.mjs",
+  "openspec-naming.test.mjs",
+  "openspec-references.test.mjs",
+  "openspec-routing.test.mjs",
+  "pages-parity.test.mjs",
+  "pr-watch.test.mjs",
+  "release-notes.test.mjs",
+  "skills.test.mjs",
+  "well-known-skills.test.mjs",
+  "wiki-bootstrap-installers.test.mjs",
+  "workflow-hardening.test.mjs",
+];
 const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
   ["delivery-runtime.test.mjs", 5],
@@ -136,8 +160,9 @@ function testFiles(filenames, root) {
     mkdirSync(home, { mode: 0o700 });
     mkdirSync(temporary, { mode: 0o700 });
     const env = {
-      PATH: "/usr/bin:/bin", LC_ALL: "C",
-      HOME: home, XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
+      PATH: ["delivery-operations.test.mjs", "git-environment.test.mjs"].includes(name) ? process.env.PATH : "/usr/bin:/bin",
+      LC_ALL: "C",
+      HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
       XDG_CACHE_HOME: path.join(home, "cache"), XDG_STATE_HOME: path.join(home, "state"),
       TMPDIR: temporary, TMP: temporary, TEMP: temporary,
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", AI_SKILLS_GIT_TEMPLATES: path.join(root, "git-templates"),
@@ -145,10 +170,9 @@ function testFiles(filenames, root) {
     const wrapper = path.join(scratch, name);
     writeFileSync(wrapper, [
       // Preserve the native test reporter's parent/child protocol.
-      ...(sharded || names ? [`process.env = { ...${JSON.stringify(env)}, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT };`,
-        ...(sharded ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : [])] :
-        (["delivery-operations.test.mjs", "git-environment.test.mjs"].includes(name) ? [] :
-          [`process.env.PATH = "/usr/bin:/bin"; process.env.GIT_CONFIG_NOSYSTEM = "1"; process.env.GIT_CONFIG_GLOBAL = "/dev/null"; process.env.AI_SKILLS_GIT_TEMPLATES = ${JSON.stringify(path.join(root, "git-templates"))};`])),
+      'for (const key of Object.keys(process.env)) if (key !== "NODE_TEST_CONTEXT") delete process.env[key];',
+      `Object.assign(process.env, ${JSON.stringify(env)});`,
+      ...(sharded ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : []),
       ...sources.map(source => `await import(${JSON.stringify(pathToFileURL(source).href)});`),
       ...(sharded ? [`(await import(${JSON.stringify(import.meta.url)})).registerFixtureShard();`] : []),
       "",
@@ -165,14 +189,59 @@ function runTests(args, options = {}) {
   });
 }
 
+function isolatedRunnerEnvironment() {
+  return Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$)/i.test(name)));
+}
+
+async function runNativeFixtures(filenames, args, { serial = false } = {}) {
+  const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), "st-"));
+  try {
+    const config = path.join(root, "gitconfig");
+    const templates = path.join(root, "templates");
+    writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
+    mkdirSync(templates);
+    const wrappers = filenames.map((name, index) => {
+      const fixture = path.join(root, String(index).padStart(3, "0"));
+      const home = path.join(fixture, "home");
+      const temp = path.join(fixture, "tmp");
+      const localAppData = path.join(home, "appdata-local");
+      const appData = path.join(home, "appdata-roaming");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(temp);
+      mkdirSync(localAppData);
+      mkdirSync(appData);
+      const env = {
+        HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "config"),
+        LOCALAPPDATA: localAppData, APPDATA: appData,
+        XDG_DATA_HOME: path.join(home, "data"), XDG_CACHE_HOME: path.join(home, "cache"),
+        XDG_STATE_HOME: path.join(home, "state"), TMPDIR: temp, TMP: temp, TEMP: temp,
+        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: config, AI_SKILLS_GIT_TEMPLATES: templates,
+      };
+      const file = path.join(root, name);
+      writeFileSync(file, `Object.assign(process.env, ${JSON.stringify(env)});\nawait import(${JSON.stringify(pathToFileURL(path.join(directory, name)).href)});\n`);
+      return file;
+    });
+    const concurrency = serial ? 1 : Math.max(1, Math.min(4, availableParallelism()));
+    return await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
-  const serial = args[0] === "--serial";
-  if (serial) args.shift();
+  const modes = new Set();
+  while (args[0] === "--serial" || args[0] === "--portable") modes.add(args.shift());
+  const serial = modes.has("--serial");
+  const portable = modes.has("--portable");
   const filenames = readdirSync(directory).filter((name) => name.endsWith(".test.mjs")).sort();
-  const files = filenames.map((name) => path.join(directory, name));
-  const unsharded = () => runTests([...(serial ? ["--test-concurrency=1"] : []), ...args, ...files]);
-  if (serial || args.length || process.platform !== "linux" || availableParallelism() < 2) return unsharded();
+  if (portable) {
+    const missing = PORTABLE_TEST_FILES.filter((name) => !filenames.includes(name));
+    if (missing.length) throw new Error(`Missing portable test files: ${missing.join(", ")}`);
+  }
+  const unsharded = () => runNativeFixtures(portable ? PORTABLE_TEST_FILES : filenames, args, { serial });
+  if (portable || serial || args.length || process.platform !== "linux" || availableParallelism() < 2) return unsharded();
 
   let root;
   let shardFiles;
@@ -196,8 +265,7 @@ async function main() {
 
   try {
     // Prevent Node options or preloads from changing test-file process isolation.
-    const env = { ...process.env };
-    delete env.NODE_OPTIONS;
+    const env = isolatedRunnerEnvironment();
     const parallelism = availableParallelism();
     return await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
   } finally {

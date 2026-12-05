@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { installLocalSkills } from "../scripts/install-local-skills.mjs";
+import { installLocalSkills, resolveHermesHome } from "../scripts/install-local-skills.mjs";
 import { checkRegistration, loadHubLock, recordLocalInstall, removeRegistration } from "../scripts/hermes-skill-provenance.mjs";
 
 const script = fileURLToPath(new URL("../scripts/install-local-skills.mjs", import.meta.url));
@@ -49,6 +49,63 @@ async function homeIsolationFixture(t) {
   }
   return { ...f, ambientHome };
 }
+
+test("native Hermes discovery and explicit Antigravity and Grok copies", async (t) => {
+  const f = await homeIsolationFixture(t);
+  const localAppData = path.join(f.directory, "appdata");
+  const native = path.join(localAppData, "Hermes");
+  const windows = { platform: "win32", localAppData, home: f.userHome };
+  assert.equal(await resolveHermesHome(windows), path.join(f.userHome, ".hermes"));
+  await mkdir(native, { recursive: true });
+  assert.equal(await resolveHermesHome(windows), native);
+  assert.equal(await resolveHermesHome({ ...windows, hermesHome: f.hermesHome }), f.hermesHome);
+  await mkdir(path.join(f.userHome, ".gemini"));
+  await mkdir(path.join(f.userHome, ".grok"));
+  const defaultClients = await installLocalSkills({ root: f.root, userHome: f.userHome, dryRun: true });
+  assert.deepEqual(defaultClients.clients.map(({ name }) => name), ["claude-code", "codex"]);
+  const options = { root: f.root, userHome: f.userHome, clients: ["agy", "grok"] };
+  await installLocalSkills(options);
+  await sourceAndDestinationMatch(f.source, path.join(f.userHome, ".gemini", "config", "skills", "demo"));
+  const grok = path.join(f.userHome, ".grok", "skills", "demo");
+  await sourceAndDestinationMatch(f.source, grok);
+  await assert.rejects(fs.lstat(path.join(f.userHome, ".claude", "skills")), { code: "ENOENT" });
+  await assert.rejects(installLocalSkills(options), /Use --update/);
+  await writeFile(path.join(grok, "local.md"), "Preserve via backup\n");
+  const updated = await installLocalSkills({ ...options, update: true });
+  assert.equal(updated.backups.length, 2);
+  const backup = updated.backups.find(({client,skill}) => client === "grok" && skill === "demo");
+  assert.ok(backup);
+  assert.equal(await readFile(path.join(backup.path,"local.md"),"utf8"), "Preserve via backup\n");
+  await assert.rejects(fs.lstat(path.join(grok,"local.md")), {code:"ENOENT"});
+  await sourceAndDestinationMatch(f.source, grok);
+});
+
+test("Windows client-only install never probes ambient Hermes storage", async (t) => {
+  const f = await homeIsolationFixture(t);
+  const ambient = path.join(f.ambientHome,"AppData","Local");
+  const native = path.join(ambient,"Hermes");
+  await mkdir(native,{recursive:true});
+  await writeFile(path.join(native,"config.yaml"), "model: ambient\n");
+  const platform = Object.getOwnPropertyDescriptor(process,"platform");
+  const priorAppData = process.env.LOCALAPPDATA;
+  const lstat = fs.lstat;
+  const blocked = t.mock.method(fs,"lstat",(file,...args) => file === native
+    ? Promise.reject(Object.assign(new Error("ambient Hermes access denied"),{code:"EACCES"})) : lstat(file,...args));
+  syncBuiltinESMExports();
+  try {
+    Object.defineProperty(process,"platform",{...platform,value:"win32"});
+    process.env.LOCALAPPDATA = ambient;
+    await assert.rejects(resolveHermesHome(), {code:"EACCES"});
+    const result = await installLocalSkills({root:f.root,userHome:f.userHome,clients:["codex"],dryRun:true});
+    assert.deepEqual(result.clients.map(({name}) => name),["codex"]);
+    assert.equal(blocked.mock.calls.filter(({arguments:args}) => args[0]===native).length,1);
+  } finally {
+    Object.defineProperty(process,"platform",platform);
+    if(priorAppData===undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA=priorAppData;
+    blocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test("an explicit home root alone isolates API installation to its target family", async (t) => {
   for (const option of ["hermesHome", "userHome"]) await t.test(option, async (t) => {
