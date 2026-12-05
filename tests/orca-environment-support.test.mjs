@@ -8,7 +8,7 @@ import { resolveOrca, lookupExecutable, admitAction, commandFor, rediscover, sub
 
 const binding = { runtime: "r1", worktree: "repo::tree", terminal: "t1", session: "s1", driver: "d1", change: "c1", phase: "execute", request: "q1", agent: "codex" };
 const requestSha256 = createHash("sha256").update("continue", "utf8").digest("hex");
-const make = action => ({ adapter: "orca", action, binding, current: action === "launch" ? { ...binding, terminal: null, session: null, verified: true, driverState: "absent" } : { ...binding, verified: true }, authority: { ...binding, action, verified: true, requestSha256 }, qualification: { ...binding, adapter: "orca", verified: true, monitor: { ...binding, verified: true, returnsToSupervisor: true, readback: true, retirement: true, readyToArm: true, reference: "monitor" }, nativeApproval: { verified: true, approval: true, denial: true, sameSessionVerified: true, session: "s1", reference: "native" } }, journal: { ...binding, verified: true, launchState: "absent", submissionState: "not-submitted", requestId: "req1", requestSha256 }, requestText: "continue", agent: "codex" });
+const make = action => ({ adapter: "orca", action, binding, current: action === "launch" ? { ...binding, terminal: null, session: null, verified: true, driverState: "absent" } : { ...binding, verified: true }, authority: { ...binding, action, verified: true, requestSha256 }, qualification: { ...binding, adapter: "orca", verified: true, shellFree: true, monitor: { ...binding, verified: true, returnsToSupervisor: true, readback: true, retirement: true, readyToArm: true, reference: "monitor" }, nativeApproval: { verified: true, approval: true, denial: true, sameSessionVerified: true, session: "s1", reference: "native" } }, journal: { ...binding, verified: true, launchState: "absent", submissionState: "not-submitted", requestId: "req1", requestSha256 }, requestText: "continue", agent: "codex" });
 
 test("Orca guidance layers qualified early wakeups over the timeout and pane fallbacks", async () => {
   const source = (await readFile(new URL("../skills/delivery-operations/release-train-supervisor/references/orca.md", import.meta.url), "utf8"))
@@ -54,8 +54,8 @@ test("native Windows lookup uses case-insensitive environment keys and PATHEXT o
   assert.equal(batch.shellFree, false);
   assert.equal(lookupExecutable("orca", { ...env, pathext: ".BAT" }).toLowerCase(), (await realpath(bat)).toLowerCase());
   assert.equal(lookupExecutable("orca", { Path: root }).toLowerCase(), (await realpath(exe)).toLowerCase());
-  assert.equal(resolveOrca({ env: { ...env, ORCA_CLI_COMMAND: exe }, platform: "win32", lookup: lookupExecutable }).executable,
-    await realpath(exe));
+  assert.equal(resolveOrca({ env: { ...env, ORCA_CLI_COMMAND: exe }, platform: "win32", lookup: lookupExecutable }).executable.toLowerCase(),
+    (await realpath(exe)).toLowerCase());
   assert.throws(() => resolveOrca({
     env: { ...env, ORCA_CLI_COMMAND: path.join(root, "absent executable.exe") }, platform: "win32", lookup: lookupExecutable,
   }), /unavailable/);
@@ -67,6 +67,11 @@ test("selection and identity must be explicit, including when both environments 
   assert.equal(admitAction({ ...input, current: { ...binding, session: "other" } }).reason, "identity-conflict");
   assert.equal(admitAction({ ...input, current: { ...binding, terminal: "stale" } }).reason, "identity-conflict");
   assert.equal(admitAction({ ...input, qualification: { ...input.qualification, shellFree: false } }).reason, "route-unqualified");
+  const { shellFree: _omitSend, ...missingSendShellFree } = input.qualification;
+  assert.equal(admitAction({ ...input, qualification: missingSendShellFree }).reason, "route-unqualified");
+  const launchCheck = make("launch");
+  const { shellFree: _omitLaunch, ...missingLaunchShellFree } = launchCheck.qualification;
+  assert.equal(admitAction({ ...launchCheck, qualification: missingLaunchShellFree }).reason, "route-unqualified");
   assert.equal(admitAction(input).allowed, true);
   assert.equal(admitAction({ adapter: "orca", action: "inspect" }).mode, "read-only");
 });

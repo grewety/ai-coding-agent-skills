@@ -48,7 +48,7 @@ export function admitAction(input) {
     if (!binding || !launchFields.every(key => text(binding[key])) || !sameFields(binding, current, launchFields)) return { allowed: false, reason: "identity-conflict" };
     if (action === "launch" && (current.verified !== true || current.driverState !== "absent" || current.terminal || current.session)) return { allowed: false, reason: "driver-absence-unverified" };
     if (!authority || authority.verified !== true || authority.action !== action || !sameFields(authority, binding, launchFields)) return { allowed: false, reason: "authority-unverified" };
-    if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || qualification.shellFree === false || !sameFields(qualification, binding, ["runtime", "worktree"])) return { allowed: false, reason: "route-unqualified" };
+    if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || qualification.shellFree !== true || !sameFields(qualification, binding, ["runtime", "worktree"])) return { allowed: false, reason: "route-unqualified" };
     if (!text(input.agent) || binding.agent !== input.agent || authority.agent !== input.agent || qualification.agent !== input.agent) return { allowed: false, reason: "agent-conflict" };
     const monitor = qualification.monitor;
     if (!monitor || monitor.verified !== true || monitor.returnsToSupervisor !== true || monitor.readback !== true || monitor.retirement !== true || monitor.readyToArm !== true || !text(monitor.reference)) return { allowed: false, reason: "monitor-unqualified" };
@@ -66,7 +66,7 @@ export function admitAction(input) {
   }
   if (!bound(binding) || !bound(current) || !sameFields(binding, current, bindingFields)) return { allowed: false, reason: "identity-conflict" };
   if (!authority || authority.verified !== true || authority.action !== action || !sameFields(authority, binding, bindingFields)) return { allowed: false, reason: "authority-unverified" };
-  if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || qualification.shellFree === false || !sameFields(qualification, binding, identityFields)) return { allowed: false, reason: "route-unqualified" };
+  if (!qualification || qualification.verified !== true || qualification.adapter !== "orca" || qualification.shellFree !== true || !sameFields(qualification, binding, identityFields)) return { allowed: false, reason: "route-unqualified" };
   const monitor = qualification.monitor;
   if (!monitor || monitor.verified !== true || monitor.returnsToSupervisor !== true || monitor.readback !== true || monitor.retirement !== true || !text(monitor.reference) || !sameFields(monitor, binding, bindingFields)) return { allowed: false, reason: "monitor-unqualified" };
   if (["send", "retry", "approval"].includes(action) && (qualification.nativeApproval?.verified !== true || qualification.nativeApproval.approval !== true || qualification.nativeApproval.denial !== true || qualification.nativeApproval.sameSessionVerified !== true || qualification.nativeApproval.session !== binding.session || !text(qualification.nativeApproval.reference))) return { allowed: false, reason: "native-approval-unqualified" };
@@ -191,7 +191,7 @@ export function lookupExecutable(command, env, platform = process.platform) {
       let real;
       try {
         accessSync(candidate, constants.X_OK);
-        real = realpathSync(candidate);
+        real = realpathSync.native(candidate);
         if (!statSync(real).isFile()) continue;
       } catch {
         continue;

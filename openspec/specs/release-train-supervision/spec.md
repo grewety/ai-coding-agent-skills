@@ -152,7 +152,7 @@ The Supervisor SHALL retain privately the bounded live qualification for the exa
 #### Scenario: Disposable Windows pilot produces evidence
 
 - **WHEN** an authorized pilot runs with native Windows and Orca 1.4.251
-- **THEN** it uses a fresh disposable terminal and records discovery, terminal launch, send through `turn_started`, bounded wait and screen read, same-session native approval and denial, monitor wake/readback/rearm, stale-handle ownership rediscovery and clean close
+- **THEN** it uses a fresh disposable terminal and records the observed outcome for discovery, terminal launch, send and retry observation (`input_accepted` vs `turn_started`), bounded wait and screen read, same-session native approval/denial attempt, monitor wake/readback/rearm attempt, stale-handle ownership rediscovery and clean close
 - **AND** it leaves active Driver sessions untouched and retains only verified capability claims, with read-only inspection for unproved capabilities
 
 ### Requirement: Publish an atomic Driver checkpoint
