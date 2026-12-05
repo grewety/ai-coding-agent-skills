@@ -1,3 +1,6 @@
+import { accessSync, constants, statSync } from "node:fs";
+import path from "node:path";
+
 // Activity is visible UI evidence, not agent_status or lifecycle counters.
 
 // Hermes draws a dedicated glyph in front of the composer while it waits on a
@@ -77,25 +80,139 @@ export function parsePaneOutput(raw) {
   return { status: "unknown", reason: "no-activity-marker" };
 }
 
+const qualifiedWindowsPath = value => typeof value === "string" &&
+  /^(?:[a-z]:[\\/]|\\\\[^\\/.?][^\\/]*\\[^\\/]+(?:[\\/]|$))/i.test(value);
+const qualifiedCoreVersion = "0.1.23";
+const coreBindingFields = ["coreId", "coreVersion", "createdMs", "pid", "directoryId"];
+const standaloneBindingFields = ["terminalId", "worktree", "worktreeId"];
+const directoryFileId = directory => {
+  const info = statSync(directory, { bigint: true });
+  if (!info.isDirectory() || info.ino === 0n) throw new Error("Unverified directory identity");
+  return `${info.dev}:${info.ino}`;
+};
+
+export function resolveWindowsHerdr(adapter, env, executable = file => {
+  accessSync(file, constants.X_OK);
+  return statSync(file).isFile();
+}) {
+  const get = name => Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
+  if (!["core", "standalone"].includes(adapter)) throw new Error("Select core or standalone explicitly on Windows");
+  const coreHints = ["HC_SCOPE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"].some(name => get(name));
+  const corePipe = /^\\\\\.\\pipe\\herdr-core-/i.test(get("HERDR_SOCKET_PATH") ?? "");
+  if (adapter === "standalone" && (get("HERDR_ENV") !== "1" || coreHints || corePipe)) {
+    throw new Error("Standalone Herdr attachment is unverified. Select Core explicitly for a Core session or attach standalone Herdr independently.");
+  }
+  if (adapter === "core" && get("HERDR_ENV") === "1") throw new Error("Ambiguous Herdr runtime attachment");
+  const extension = (get("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").find(value => /^\.exe$/i.test(value));
+  const override = adapter === "standalone" ? get("HERDR_BIN_PATH") : undefined;
+  if (override && (!qualifiedWindowsPath(override) || !/\.exe$/i.test(override))) {
+    throw new Error("HERDR_BIN_PATH must be an absolute native executable path");
+  }
+  const directories = (get("PATH") ?? "").split(";").map(value => value.replace(/^"(.*)"$/, "$1"))
+    .filter(qualifiedWindowsPath);
+  const name = adapter === "core" ? "hc" : "herdr";
+  const candidates = override ? [override] : extension ? directories.map(dir => path.win32.join(dir, name + extension)) : [];
+  for (const candidate of candidates) {
+    try { if (executable(candidate)) return candidate; } catch { /* Continue absolute PATH search. */ }
+  }
+  throw new Error(`Selected ${name}.exe is unavailable`);
+}
+
+function coreInspection(options, call, expectedTerminal) {
+  const { coreVersion, createdMs, pid, directoryId } = options;
+  const identity = options.directoryIdentity ?? directoryFileId;
+  if (!/^t[0-9a-z]+$/i.test(options.pane) || !qualifiedWindowsPath(options.workspace) ||
+      typeof options.coreId !== "string" || !/^[0-9a-f]{32}$/i.test(options.coreId) ||
+      typeof coreVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(coreVersion) ||
+      typeof directoryId !== "string" || !/^\d+:[1-9]\d*$/.test(directoryId) ||
+      !Number.isSafeInteger(createdMs) || createdMs <= 0 || !Number.isSafeInteger(pid) || pid <= 0) {
+    throw new Error("Core inspection requires its qualified version and retained runtime, terminal and worktree binding");
+  }
+  if (coreVersion !== qualifiedCoreVersion ||
+      call(["--version"]).trim() !== `hc ${coreVersion}`) throw new Error("Core client version is unqualified");
+  const get = () => {
+    const status = JSON.parse(call(["server", "status"]));
+    if (status.core?.id !== options.coreId || status.version !== coreVersion) {
+      throw new Error("Core runtime identity or qualified server version is unverified");
+    }
+    const row = JSON.parse(call(["get", options.pane, "--json"]));
+    if (row.address !== options.pane || row.state !== "live" || typeof row.cwd !== "string" ||
+        !qualifiedWindowsPath(row.cwd) || row.created_ms !== createdMs || row.pid !== pid ||
+        identity(row.cwd) !== directoryId || identity(options.workspace) !== directoryId) {
+      throw new Error("Core terminal identity or worktree is unverified");
+    }
+    return `${status.core.id}:${row.address}:${row.created_ms}:${row.pid}`;
+  };
+  const before = get();
+  if (expectedTerminal && before !== expectedTerminal) throw new Error("Core terminal identity changed");
+  const output = call(["read", options.pane, "--lines", "100"]);
+  const after = get();
+  if (before !== after) throw new Error("Core terminal identity changed during output read");
+  return { pane: options.pane, workspace: options.workspace, terminal: after, source: "core-output",
+    status: "unknown", reason: "core-agent-lifecycle-unqualified", frame: frameExcerpt(output) };
+}
+
 export function inspectPane(options, run, expectedTerminal = null, timeoutMs = undefined) {
+  const platform = options.platform ?? process.platform;
+  const adapter = options.adapter ?? (platform === "win32" ? null : "standalone");
+  if (!["core", "standalone"].includes(adapter) || (adapter === "core" && platform !== "win32")) {
+    throw new Error("Select an explicitly supported Herdr adapter for this host");
+  }
+  const foreignFields = adapter === "core" ? standaloneBindingFields : coreBindingFields;
+  if (foreignFields.some(key => options[key] !== undefined)) throw new Error("Binding options must match the selected Herdr runtime");
+  const bin = platform === "win32"
+    ? resolveWindowsHerdr(adapter, options.env ?? process.env, options.executable)
+    : "herdr";
+  const call = args => {
+    try { return run(bin, args, timeoutMs); }
+    catch (error) {
+      if (adapter === "standalone" && [error.stderr, error.stdout].some(stream => /server_not_running/.test(String(stream ?? "")))) {
+        throw new Error(platform === "win32"
+          ? "Standalone server_not_running. Attach standalone Herdr or explicitly select Core."
+          : "Standalone server_not_running. Restore the standalone Herdr attachment.");
+      }
+      throw error;
+    }
+  };
+  if (adapter === "core") return coreInspection(options, call, expectedTerminal);
   for (const key of ["pane", "workspace"]) {
     if (typeof options[key] !== "string" || !/^[A-Za-z0-9:_-]+$/.test(options[key])) throw new Error(`invalid ${key} ID`);
   }
+  if (platform === "win32") {
+    if (typeof options.terminalId !== "string" || !/^[A-Za-z0-9:_-]+$/.test(options.terminalId) ||
+        !qualifiedWindowsPath(options.worktree) || typeof options.worktreeId !== "string" ||
+        !/^\d+:[1-9]\d*$/.test(options.worktreeId)) {
+      throw new Error("Windows standalone inspection requires a retained terminal and worktree binding");
+    }
+    const version = /^herdr\s+(\d+)\.(\d+)\.(\d+)\s*$/.exec(call(["--version"]))?.slice(1).map(Number);
+    if (!version || !(version[0] > 0 || version[1] > 9 || (version[1] === 9 && version[2] >= 5))) {
+      throw new Error("Standalone Herdr 0.9.5 or later is required for Windows inspection");
+    }
+  }
   const get = () => {
-    const data = JSON.parse(run("herdr", ["agent", "get", options.pane], timeoutMs));
+    const data = JSON.parse(call(["agent", "get", options.pane]));
     if (data.error) throw new Error(`Herdr error: ${JSON.stringify(data.error)}`);
     const a = data.result?.agent;
     if (!a || a.pane_id !== options.pane || a.workspace_id !== options.workspace || a.agent !== "hermes" ||
         typeof a.terminal_id !== "string" || !a.terminal_id || (expectedTerminal && expectedTerminal !== a.terminal_id)) {
       throw new Error("pane/workspace/terminal identity changed or is not Hermes");
     }
+    if (platform === "win32") {
+      if (a.terminal_id !== options.terminalId) throw new Error("Standalone retained terminal identity changed");
+      const observed = JSON.parse(call(["pane", "get", options.pane])).result?.pane;
+      const identity = options.directoryIdentity ?? directoryFileId;
+      if (observed?.pane_id !== options.pane || observed.terminal_id !== options.terminalId ||
+          !qualifiedWindowsPath(observed.foreground_cwd) || identity(observed.foreground_cwd) !== options.worktreeId ||
+          identity(options.worktree) !== options.worktreeId) throw new Error("Standalone Driver worktree binding is unavailable");
+    }
     return a;
   };
   const before = get();
-  const output = run("herdr", ["agent", "read", options.pane, "--source", "detection", "--lines", "100"], timeoutMs);
+  const output = call(["agent", "read", options.pane, "--source", "detection", "--lines", "100"]);
   const after = get();
   if (before.terminal_id !== after.terminal_id) throw new Error("terminal identity changed during output read");
-  const parsed = parsePaneOutput(output);
+  const parsed = platform === "win32" ? { status: "unknown", reason: "standalone-agent-lifecycle-unqualified" }
+    : parsePaneOutput(output);
   return { pane: options.pane, workspace: options.workspace, terminal: after.terminal_id,
     source: "pane-output", ...parsed, ...(parsed.status === "unknown" ? { frame: frameExcerpt(output) } : {}) };
 }

@@ -8,6 +8,7 @@ import {
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+import { lookupExecutable } from "./orca-driver-adapter.mjs";
 
 const limit = 64 * 1024;
 const sha = /^[0-9a-f]{40}$/;
@@ -241,37 +242,107 @@ function readDecision(root, change, options) {
   return elapsed < 0 || elapsed > age * 1000 ? fallback("stale") : { status: "current", decision: value };
 }
 
-function reportHerdr(record) {
-  const pane = process.env.HERDR_PANE_ID;
-  if (process.env.HERDR_ENV !== "1" || !matches(/^w\d+:p[A-Za-z0-9_-]+$/, pane)) return "skipped";
+const qualifiedWindowsPath = value => typeof value === "string" &&
+  /^(?:[a-z]:[\\/]|\\\\[^\\/.?][^\\/]*\\[^\\/]+(?:[\\/]|$))/i.test(value);
+const qualifiedCoreVersion = "0.1.23";
+
+export function reportHerdr(record, { adapter, terminal, cwd, coreId, coreVersion, createdMs, pid, directoryId, env = process.env,
+  platform = process.platform, lookup = lookupExecutable, run = execFileSync, directoryIdentity = directory => {
+    const info = lstatSync(realpathSync(directory), { bigint: true });
+    if (!info.isDirectory() || info.ino === 0n) throw new Error("Unverified directory identity");
+    return `${info.dev}:${info.ino}`;
+  } } = {}) {
+  const result = (herdr, herdrDiagnostic) => ({ herdr, ...(herdrDiagnostic ? { herdrDiagnostic } : {}) });
+  const windows = platform === "win32";
+  const get = name => windows ? Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1] : env[name];
+  const coreHints = ["HC_SCOPE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"].some(name => get(name));
+  const standalone = get("HERDR_ENV") === "1";
+  const selected = adapter ?? (windows ? null : "standalone");
+  if (!selected) return result("skipped", "Select --herdr-adapter core or standalone explicitly on Windows");
+  if (!["core", "standalone"].includes(selected)) return result("unavailable", "Unknown Herdr adapter");
+  const corePipe = /^\\\\\.\\pipe\\herdr-core-/i.test(get("HERDR_SOCKET_PATH") ?? "");
+  if (selected === "standalone" && windows && (coreHints || corePipe || !standalone)) {
+    return result("unavailable", "Standalone attachment unverified. Attach standalone Herdr or explicitly select Core.");
+  }
+  if (selected === "core" && (!windows || standalone)) {
+    return result("unavailable", "Core Windows attachment is ambiguous or unsupported");
+  }
+  const pane = get("HERDR_PANE_ID");
+  if (selected === "standalone" && (!standalone || !matches(/^w\d+:p[A-Za-z0-9_-]+$/, pane))) return result("skipped");
   const options = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000, maxBuffer: limit };
   const source = "openspec-delivery";
-  const call = (args) => execFileSync("herdr", args, options);
+  let executable;
+  try {
+    const override = windows && selected === "standalone" && get("HERDR_BIN_PATH");
+    if (override && (!qualifiedWindowsPath(override) || !/\.exe$/i.test(override))) throw new Error();
+    executable = override || (selected === "core" ? "hc" : "herdr");
+    if (windows) {
+      const directories = (get("PATH") ?? "").split(";").map(value => value.replace(/^"(.*)"$/, "$1"))
+        .filter(qualifiedWindowsPath);
+      executable = lookup(executable, { PATH: directories.join(";"), PATHEXT: get("PATHEXT") }, platform);
+      if (!/\.exe$/i.test(executable)) throw new Error();
+    }
+  } catch {
+    return result("unavailable", "Selected native Herdr executable is unavailable");
+  }
+  const call = args => run(executable, args, { ...options, env });
+  if (selected === "core") {
+    if (!matches(/^t[0-9a-z]+$/i, terminal) || !matches(/^[0-9a-f]{32}$/i, coreId) ||
+        !qualifiedWindowsPath(cwd) || !matches(/^\d+\.\d+\.\d+$/, coreVersion) ||
+        !matches(/^\d+:[1-9]\d*$/, directoryId) ||
+        !Number.isSafeInteger(createdMs) || createdMs <= 0 || !Number.isSafeInteger(pid) || pid <= 0) {
+      return result("unavailable", "Supply the qualified Core version and retained runtime, terminal and worktree binding");
+    }
+    try {
+      if (coreVersion !== qualifiedCoreVersion ||
+          call(["--version"]).trim() !== `hc ${coreVersion}`) return result("unavailable", "Core client version is unqualified");
+      const status = parseJson(call(["server", "status"]));
+      if (status.core?.id !== coreId || status.version !== coreVersion) {
+        return result("unavailable", "Core identity or qualified server version is unverified");
+      }
+      const observed = parseJson(call(["get", terminal, "--json"]));
+      if (observed.address !== terminal || observed.state !== "live" || typeof observed.cwd !== "string" ||
+          !qualifiedWindowsPath(observed.cwd) || observed.created_ms !== createdMs || observed.pid !== pid ||
+          directoryIdentity(observed.cwd) !== directoryId || directoryIdentity(cwd) !== directoryId) {
+        return result("unavailable", "Core terminal identity or worktree is unverified");
+      }
+      return result("observed");
+    } catch {
+      return result("unavailable", "Core observation failed. Inspect the selected attachment before retrying.");
+    }
+  }
   const reportAgent = () => {
     const state = record.state === "working" || record.state === "blocked" ? record.state : "idle";
     call(["pane", "report-agent", pane, "--source", source, "--agent", source, "--state", state]);
-    return "agent";
+    return result("agent");
   };
   try {
     let agent;
     try { agent = parseJson(call(["agent", "get", pane])); }
     catch (error) {
-      if (error.status !== 1 || !error.stderr) return "unavailable";
+      if ([error.stderr, error.stdout].some(stream => /server_not_running/.test(String(stream ?? "")))) {
+        return result("unavailable", windows
+          ? "Standalone server_not_running. Attach standalone Herdr or explicitly select Core."
+          : "Standalone server_not_running. Restore the standalone Herdr attachment.");
+      }
+      if (error.status !== 1 || !error.stderr) return result("unavailable");
       const response = parseJson(error.stderr);
-      if (response.error?.code !== "agent_not_found") return "unavailable";
+      if (response.error?.code !== "agent_not_found") return result("unavailable");
+      if (windows) return result("unavailable", "Standalone cannot verify the retained Windows Driver worktree binding.");
       const paneResponse = parseJson(call(["pane", "get", pane]));
       const observed = paneResponse.result?.pane;
       if (observed?.pane_id !== pane || !text(observed.terminal_id) || observed.agent != null ||
-        observed.agent_session != null || observed.launch_pending) return "unavailable";
+        observed.agent_session != null || observed.launch_pending) return result("unavailable");
       return reportAgent();
     }
     const owner = agent.result?.agent;
-    if (owner?.pane_id !== pane || !text(owner.terminal_id) || !text(owner.agent)) return "unavailable";
+    if (owner?.pane_id !== pane || !text(owner.terminal_id) || !text(owner.agent)) return result("unavailable");
+    if (windows) return result("unavailable", "Standalone cannot verify the retained Windows Driver worktree binding.");
     if (owner.agent === source && owner.agent_session == null && !owner.launch_pending) return reportAgent();
     call(["pane", "report-metadata", pane, "--source", source, "--token", `delivery_stage=${record.stage}`]);
-    return "metadata";
+    return result("metadata");
   } catch {
-    return "unavailable";
+    return result("unavailable");
   }
 }
 
@@ -279,6 +350,10 @@ function main() {
   const { values, tokens } = parseArgs({ options: {
     "records-dir": { type: "string" }, "change-id": { type: "string" }, json: { type: "string" },
     "read-decision": { type: "boolean" }, "report-herdr": { type: "boolean" },
+    "herdr-adapter": { type: "string" }, "herdr-terminal": { type: "string" },
+    "herdr-cwd": { type: "string" }, "herdr-core-id": { type: "string" },
+    "herdr-core-version": { type: "string" }, "herdr-created-ms": { type: "string" }, "herdr-pid": { type: "string" },
+    "herdr-directory-id": { type: "string" },
     at: { type: "string" }, "max-age-seconds": { type: "string" }, "plan-commit": { type: "string" },
     "plan-digest": { type: "string" }, candidate: { type: "string" }, stage: { type: "string" },
   }, tokens: true });
@@ -287,6 +362,11 @@ function main() {
   need(matches(changeId, change) && change.length <= 200, "Invalid change ID");
   need(typeof root === "string" && path.isAbsolute(root), "Use an absolute records directory");
   const readOnly = ["at", "max-age-seconds", "plan-commit", "plan-digest", "candidate", "stage"];
+  const adapter = values["herdr-adapter"];
+  const coreOptions = ["herdr-terminal", "herdr-cwd", "herdr-core-id", "herdr-core-version", "herdr-created-ms", "herdr-pid", "herdr-directory-id"];
+  need((adapter === undefined || ["core", "standalone"].includes(adapter)) &&
+    (values["report-herdr"] || (adapter === undefined && coreOptions.every(key => values[key] === undefined))) &&
+    (adapter === "core" || coreOptions.every(key => values[key] === undefined)), "Invalid Herdr reporting options");
   if (values["read-decision"]) {
     need(json === undefined && !values["report-herdr"], "Decision reads cannot write or report");
     return readDecision(root, change, values);
@@ -294,7 +374,11 @@ function main() {
   need(json !== undefined && readOnly.every((option) => values[option] === undefined), "Use --json or --read-decision");
   const record = handover(parseJson(json), change);
   publishHandover(root, change, record);
-  return { status: "written", ...(values["report-herdr"] ? { herdr: reportHerdr(record) } : {}) };
+  return { status: "written", ...(values["report-herdr"] ? reportHerdr(record, {
+    adapter, terminal: values["herdr-terminal"], cwd: values["herdr-cwd"], coreId: values["herdr-core-id"],
+    coreVersion: values["herdr-core-version"], createdMs: Number(values["herdr-created-ms"]), pid: Number(values["herdr-pid"]),
+    directoryId: values["herdr-directory-id"],
+  }) : {}) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) try {
