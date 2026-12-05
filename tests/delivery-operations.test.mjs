@@ -109,6 +109,21 @@ test("offline doctor does not fetch a missing promised baseline blob", async (t)
   assert.doesNotMatch(observed, /git fetch\b/);
 });
 
+function emulateWindowsAliases(spellings) {
+  const native = fs.realpathSync.native, stat = fs.statSync, lstat = fs.lstatSync;
+  const mapped = (name) => spellings.get(path.normalize(name)) ?? name;
+  fs.realpathSync.native = (name, ...args) => native(mapped(name), ...args);
+  fs.statSync = (name, ...args) => stat(mapped(name), ...args);
+  fs.lstatSync = (name, ...args) => lstat(mapped(name), ...args);
+  syncBuiltinESMExports();
+  return () => {
+    fs.realpathSync.native = native;
+    fs.statSync = stat;
+    fs.lstatSync = lstat;
+    syncBuiltinESMExports();
+  };
+}
+
 test("Windows checkout aliases preserve registration and custody", { skip: process.platform !== "win32" }, async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "Delivery Vault"), repo = path.join(root, "Delivery Repository");
@@ -125,10 +140,7 @@ test("Windows checkout aliases preserve registration and custody", { skip: proce
     shortVault = path.join(root, "DELIXX~2");
     await mkdir(shortRepo);
     await mkdir(shortVault);
-    const native = fs.realpathSync.native;
-    const spellings = new Map([[shortRepo, repo], [shortVault, vault]]);
-    fs.realpathSync.native = (name, ...args) => native(spellings.get(path.normalize(name)) ?? name, ...args);
-    t.after(() => { fs.realpathSync.native = native; });
+    t.after(emulateWindowsAliases(new Map([[shortRepo, repo], [shortVault, vault]])));
   }
   const { initVault, addProject, boundRepositoryState } = await loadWiki("scaffold");
   boot(initVault, vault);
@@ -173,13 +185,48 @@ test("Windows checkout aliases preserve registration and custody", { skip: proce
   await mkdir(invalidAlias);
   gitIn(invalidRoot, "init", "-q");
   gitIn(invalidRoot, "remote", "add", "origin", "https://github.com/team/alpha.git");
-  const native = fs.realpathSync.native;
-  fs.realpathSync.native = (name, ...args) => native(path.normalize(name) === invalidAlias ? invalidRoot : name, ...args);
+  const restore = emulateWindowsAliases(new Map([[invalidAlias, invalidRoot]]));
   try {
     assert.throws(() => addProject(vault, { ...options, repositoryRoot: invalidAlias }), /repository root/i);
     assert.deepEqual(await readFile(path.join(vault, privateNote)), aliasNote);
   } finally {
-    fs.realpathSync.native = native;
+    restore();
+  }
+});
+
+test("Windows checkout verification refuses a mounted volume under either path spelling", { skip: process.platform !== "win32" }, async (t) => {
+  const { root, repo } = await repoPair(t);
+  const mount = path.join(root, "mounted"), checkout = path.join(mount, "checkout");
+  await mkdir(checkout, { recursive: true });
+  gitIn(checkout, "init", "-q");
+  gitIn(checkout, "remote", "add", "origin", "https://github.com/team/alpha.git");
+  const { boundRepositoryState } = await loadWiki("scaffold");
+  const nativeStat = fs.statSync, spawnSync = childProcess.spawnSync;
+  const volume = nativeStat(path.parse(root).root, { bigint: true });
+  let newDevice = true;
+  fs.statSync = (name, options) => {
+    const observed = nativeStat(name, options);
+    if (path.normalize(name) === mount && options?.bigint) {
+      if (newDevice) observed.dev = volume.dev + 1n;
+      else observed.ino = volume.ino;
+    }
+    return observed;
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.equal(fs.lstatSync(mount).isSymbolicLink(), false);
+    assert.equal(fs.realpathSync.native(checkout), checkout);
+    assert.equal(boundRepositoryState(checkout, "team/alpha"), "unsafe checkout path");
+    newDevice = false;
+    assert.equal(boundRepositoryState(checkout, "team/alpha"), "unsafe checkout path");
+    childProcess.spawnSync = (command, args, options) => command === "git" && args.includes("--show-toplevel") ?
+      { status: 0, stdout: checkout + "\n", stderr: "" } : spawnSync(command, args, options);
+    syncBuiltinESMExports();
+    assert.equal(boundRepositoryState(repo, "team/alpha"), "unsafe checkout path");
+  } finally {
+    fs.statSync = nativeStat;
+    childProcess.spawnSync = spawnSync;
+    syncBuiltinESMExports();
   }
 });
 

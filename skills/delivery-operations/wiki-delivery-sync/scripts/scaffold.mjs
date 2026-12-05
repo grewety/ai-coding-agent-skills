@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -773,12 +773,45 @@ function boundRepository(root, repository, host) {
   }
 }
 
+function canonicalCheckoutPath(name) {
+  assertUnlinkedPath(name);
+  if (!nodeInfo(name)?.isDirectory()) return null;
+  const canonical = realpathSync.native(name);
+  if (process.platform !== "win32") return sameNativePath(canonical, name) ? canonical : null;
+
+  const original = path.normalize(name);
+  const originalRoot = path.parse(original).root;
+  const canonicalRoot = path.parse(canonical).root;
+  const originalParts = original.slice(originalRoot.length).split(path.sep).filter(Boolean);
+  const canonicalParts = canonical.slice(canonicalRoot.length).split(path.sep).filter(Boolean);
+  const unsafe = () => Object.assign(new Error("Checkout crosses a Windows volume or reparse point"), { code: "WIKI_SYMLINK" });
+  if (!sameNativePath(originalRoot, canonicalRoot) || originalParts.length !== canonicalParts.length) throw unsafe();
+  const volume = statSync(originalRoot, { bigint: true });
+  let originalPrefix = originalRoot, canonicalPrefix = canonicalRoot;
+  const shortName = /^[^ .\\/:*?"<>|+,;=\[\]]{1,8}(?:\.[^ .\\/:*?"<>|+,;=\[\]]{1,3})?$/u;
+  for (const [index, spelling] of originalParts.entries()) {
+    const expanded = canonicalParts[index];
+    if (spelling.toUpperCase() !== expanded.toUpperCase() && !shortName.test(spelling)) throw unsafe();
+    originalPrefix = path.join(originalPrefix, spelling);
+    canonicalPrefix = path.join(canonicalPrefix, expanded);
+    const entry = nodeInfo(originalPrefix);
+    const followed = statSync(originalPrefix, { bigint: true });
+    const canonicalEntry = nodeInfo(canonicalPrefix);
+    // Some Windows volume mounts appear as directories in lstat. Check the
+    // followed entry even when native realpath returns the same spelling.
+    if (!entry?.isDirectory() || !canonicalEntry?.isDirectory() || followed.dev !== volume.dev ||
+        !followed.ino || followed.ino === volume.ino || !sameNode(entry, followed) ||
+        !sameNode(followed, canonicalEntry) || !sameNativePath(realpathSync.native(originalPrefix), canonicalPrefix)) {
+      throw unsafe();
+    }
+  }
+  return canonical;
+}
+
 function inspectBoundRepository(root, repository, host) {
   if (!validHost(host) || !root || !path.isAbsolute(root)) return { state: "invalid binding" };
-  assertUnlinkedPath(root);
-  if (!nodeInfo(root)?.isDirectory()) return { state: "missing or unsafe path" };
-  const canonicalRoot = realpathSync.native(root);
-  if (process.platform !== "win32" && !sameNativePath(canonicalRoot, root)) return { state: "unsafe checkout path" };
+  const canonicalRoot = canonicalCheckoutPath(root);
+  if (!canonicalRoot) return { state: "missing or unsafe path" };
   const top = git(canonicalRoot, ["rev-parse", "--show-toplevel"]);
   const remote = git(canonicalRoot, ["remote", "get-url", "origin"]);
   if ([top, remote].some((result) => result.status !== 0 && /permission denied|access is denied|operation not permitted|dubious ownership/i.test(result.stderr))) {
@@ -786,8 +819,7 @@ function inspectBoundRepository(root, repository, host) {
   }
   const topPath = top.stdout.trim();
   if (top.status !== 0 || !path.isAbsolute(topPath)) return { state: "checkout identity unavailable" };
-  assertUnlinkedPath(topPath);
-  if (!sameNativePath(realpathSync.native(topPath), canonicalRoot)) return { state: "checkout identity unavailable" };
+  if (!sameNativePath(canonicalCheckoutPath(topPath), canonicalRoot)) return { state: "checkout identity unavailable" };
   if (remote.status !== 0) return { state: "remote identity unavailable" };
   const observed=remoteIdentity(remote.stdout,host);
   const caseInsensitive=host==="github.com"||host.endsWith(".ghe.com");

@@ -8,7 +8,7 @@
 
 ### Fixes
 
-- Accept equivalent Windows short and long checkout paths while preserving junction, symlink, and checkout identity checks.
+- Accept equivalent Windows short and long checkout paths while refusing junctions, symbolic links, volume mounts, and mismatched Git roots.
 - Report skipped GitHub authentication in offline doctor and keep partial-clone baseline inspection local.
 - Keep category-level companion files out of readiness lint's skill package overlap warnings.
 
