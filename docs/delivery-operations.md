@@ -10,8 +10,8 @@ delivery evidence.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.8.0, wiki sync
-  is 1.8.0, and Supervisor is 1.4.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.9.0, wiki sync
+  is 1.8.0, and Supervisor is 1.5.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -100,6 +100,15 @@ manifest and the matched numbered output from ordinary delivery evidence.
    fixtures on the actual host. [Herdr](../skills/delivery-operations/release-train-supervisor/references/herdr.md)
    is an example; [Orca](../skills/delivery-operations/release-train-supervisor/references/orca.md)
    requires explicit selection and independent host and monitor qualification.
+   The native Windows Orca 1.4.251 pilot with Codex CLI 0.172.0 verified
+   executable discovery, terminal launch, input acceptance and request-ID
+   replay, screen readback, stale-handle probe rediscovery, and close.
+   The route did not report turn start. Wait success, early wake and rearming,
+   actual handle rotation, and same-session
+   approval and denial remain unqualified. Use read-only inspection until the
+   selected route has the required host, monitor and native interaction evidence.
+   A non-null `agentWait` is required for a qualified TUI idle wait. Keep the
+   bounded fallback when no supported exit or TUI wait applies.
    Verify scheduler arm, delivery, and retirement; preserve any
    existing Driver and reconcile uncertain submissions before retrying.
 3. Relay only the granted phase action. In this project's SDLC an inspect
