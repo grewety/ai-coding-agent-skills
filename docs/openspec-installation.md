@@ -20,8 +20,9 @@ an installer or permission to execute a change. Complete four separate steps:
    OpenSpec version and runtime below apply when adopting the OpenSpec workflow.
    For new or existing vaults, use the [wiki bootstrap
    and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki).
-   Run `delivery-wiki doctor` for offline preflight and add `--online` to
-   check the current GitHub CLI login.
+   From the vault root, run `node scripts/wiki.mjs doctor` for offline
+   preflight and add `--online` to check the current GitHub CLI login.
+   Use `delivery-wiki doctor` when the npm executable is on your PATH.
    Installing the packages grants no vault or repository write authority.
 4. Explicitly adopt the SDLC in the target project's contributor instructions.
    Installing skills neither adopts it nor transfers records or grants Git/GitHub

@@ -805,7 +805,14 @@ function verifiedProjectBinding(root, { project, repository, repositoryRoot, rep
   if (!validHost(selectedHost)) throw new Error("Invalid repository host");
   const observation = boundRepository(repositoryRoot, repository, selectedHost);
   if (observation.state !== "verified") throw new Error(`Repository identity could not be verified (${observation.state})`);
-  if (sameNativePath(root, observation.root)) throw new Error("Vault and repository roots must differ");
+  validateProject(project, repository, observation.root);
+  const contains = (parent, child) => {
+    const relative = path.relative(parent, child);
+    return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
+  };
+  if (contains(root, observation.root) || contains(observation.root, root)) {
+    throw new Error("Vault and repository roots must differ and cannot be nested");
+  }
   return { repository, project_key: project, project_path: `projects/${project}`, repository_root: observation.root,
     ...(repositoryHost ? { repository_host: selectedHost } : {}) };
 }

@@ -56,8 +56,9 @@ test("doctor skips gh offline and reports requested authentication results", asy
     assert.deepEqual(check(false), { name: "gh", status: "skip", message: "Skipped offline. Use --online to check GitHub authentication." });
     assert.deepEqual(calls, []);
     assert.equal(check(true).status, "ok");
-    reply = { status: 1, stderr: "Login expired\r\nMore detail" };
-    assert.deepEqual(check(true), { name: "gh", status: "warn", message: "gh unavailable or unauthenticated (Login expired)" });
+    reply = { status: 1, stderr: "github.com\r\nLogin expired" };
+    assert.deepEqual(check(true), { name: "gh", status: "warn",
+      message: "gh unavailable or unauthenticated (github.com). Run gh auth status for details." });
     reply = { error: new Error("gh executable missing") };
     assert.match(check(true).message, /gh executable missing/);
     assert.deepEqual(calls, Array.from({ length: 3 }, () => ["auth", "status"]));
@@ -66,7 +67,8 @@ test("doctor skips gh offline and reports requested authentication results", asy
     syncBuiltinESMExports();
   }
   for (const command of ["doctor", "reconcile"]) {
-    assert.match(run(process.execPath, [wikiCli, command, "--help"]), /\[--online\]/);
+    assert.match(run(process.execPath, [wikiCli, command, "--help"]),
+      new RegExp(`^  node scripts/wiki\\.mjs ${command} .+\\[--online\\]`, "m"));
   }
 });
 
@@ -115,7 +117,7 @@ test("Windows checkout aliases preserve registration and custody", { skip: proce
     gitIn(directory, "init", "-q");
     gitIn(directory, "remote", "add", "origin", "https://github.com/team/alpha.git");
   }
-  const shortPath = (directory) => run("cmd.exe", ["/d", "/c", `for %I in ("${directory}") do @echo %~sI`]);
+  const shortPath = (directory) => run("cmd.exe", ["/d", "/c", "for %I in (.) do @echo %~sI"], { cwd: directory });
   let shortRepo = shortPath(repo), shortVault = shortPath(vault);
   if ([shortRepo, shortVault].some((directory) => !path.basename(directory).includes("~"))) {
     t.diagnostic("Native 8.3 aliases are unavailable. Exercising both spellings with controlled native realpath results.");
@@ -140,11 +142,14 @@ test("Windows checkout aliases preserve registration and custody", { skip: proce
   assert.equal(boundRepositoryState(junction, "team/alpha"), "unsafe checkout path");
 
   const original = childProcess.spawnSync;
+  let reportedTop = shortRepo;
   childProcess.spawnSync = (command, args, options) => command === "git" && args.includes("--show-toplevel") ?
-    { status: 0, stdout: shortRepo + "\n", stderr: "" } : original(command, args, options);
+    { status: 0, stdout: reportedTop + "\n", stderr: "" } : original(command, args, options);
   syncBuiltinESMExports();
   try {
     assert.equal(boundRepositoryState(repo, "team/alpha"), "verified");
+    reportedTop = junction;
+    assert.equal(boundRepositoryState(repo, "team/alpha"), "unsafe checkout path");
   } finally {
     childProcess.spawnSync = original;
     syncBuiltinESMExports();
@@ -153,6 +158,7 @@ test("Windows checkout aliases preserve registration and custody", { skip: proce
   assert.throws(() => addProject(vault, { ...options, repositoryRoot: shortVault }), /roots must differ/);
   await registerProject(root, vault, () => addProject(vault, { ...options, repositoryRoot: repo }));
   const originalNote = await readFile(path.join(vault, privateNote));
+  assert.equal((await loadWiki("scaffold")).readBindings(originalNote.toString("utf8"))[0].repository_root, repo);
   assert.deepEqual(addProject(vault, { ...options, repositoryRoot: shortRepo }).changes, []);
   assert.deepEqual(await readFile(path.join(vault, privateNote)), originalNote);
   const aliasNote = Buffer.from(originalNote.toString("utf8").replace(JSON.stringify(repo), JSON.stringify(shortRepo)));
@@ -160,6 +166,44 @@ test("Windows checkout aliases preserve registration and custody", { skip: proce
   await writeFile(path.join(vault, privateNote), aliasNote);
   assert.deepEqual(addProject(vault, { ...options, repositoryRoot: repo }).changes, []);
   assert.deepEqual(await readFile(path.join(vault, privateNote)), aliasNote);
+
+  const invalidRoot = path.join(root, "bad" + String.fromCharCode(96) + "checkout");
+  const invalidAlias = path.join(root, "BADPAT~1");
+  await mkdir(invalidRoot);
+  await mkdir(invalidAlias);
+  gitIn(invalidRoot, "init", "-q");
+  gitIn(invalidRoot, "remote", "add", "origin", "https://github.com/team/alpha.git");
+  const native = fs.realpathSync.native;
+  fs.realpathSync.native = (name, ...args) => native(path.normalize(name) === invalidAlias ? invalidRoot : name, ...args);
+  try {
+    assert.throws(() => addProject(vault, { ...options, repositoryRoot: invalidAlias }), /repository root/i);
+    assert.deepEqual(await readFile(path.join(vault, privateNote)), aliasNote);
+  } finally {
+    fs.realpathSync.native = native;
+  }
+});
+
+test("project registration rejects nested verified roots and allows siblings with the same prefix", async (t) => {
+  const root = await scratch(t);
+  const vault = path.join(root, "vault");
+  const elsewhere = path.join(root, "vault-product");
+  const nested = path.join(vault, "nested-repository");
+  const childVault = path.join(elsewhere, "nested-vault");
+  for (const dir of [vault, elsewhere, childVault]) {
+    await mkdir(dir);
+    gitIn(dir, "init", "-q");
+    gitIn(dir, "remote", "add", "origin", "https://github.com/team/alpha.git");
+  }
+  const { initVault, addProject } = await loadWiki("scaffold");
+  boot(initVault, vault);
+  boot(initVault, childVault);
+  const opts = { project: "alpha", repository: "team/alpha", confirm: true };
+  assert.throws(() => addProject(childVault, { ...opts, repositoryRoot: elsewhere }), /cannot be nested/);
+  await registerProject(root, vault, () => addProject(vault, { ...opts, repositoryRoot: elsewhere }));
+  await mkdir(nested);
+  gitIn(nested, "init", "-q");
+  gitIn(nested, "remote", "add", "origin", "https://github.com/team/alpha.git");
+  assert.throws(() => addProject(vault, { ...opts, repositoryRoot: nested }), /cannot be nested/);
 });
 
 async function registerProject(root, vault, apply) {
@@ -650,6 +694,12 @@ test("wiki readiness lint checks scope and reports missing dependencies offline"
   await next(directoryA,{scope_paths:"openspec/specs/second/"});
   await next(directoryB,{scope_paths:"openspec/specs/second"});
   assert.ok(doctor(vault,{readinessLint:true}).checks.some(({message})=>[directoryA,directoryB,"openspec/specs/second"].every((part)=>message.includes(part))));
+  const futureA = "future-a-01arz3ndektsv4rrffq69g5faw", futureB = "future-b-01arz3ndektsv4rrffq69g5faw";
+  await next(futureA, { scope_paths: "skills/category/future/" });
+  await next(futureB, { scope_paths: "skills/category/future/index.mjs" });
+  const future = doctor(vault, { readinessLint: true }).checks;
+  assert.ok(future.some(({ message }) => [futureA, futureB, "unsequenced scope overlap at skills/category/future"].every((part) => message.includes(part))));
+  assert.ok(future.some(({ message }) => message.includes("missing scope skills/category/future")));
 });
 
 test("portable wiki paths, hygiene and move retry preserve custody", async (t) => {

@@ -109,7 +109,10 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     await assertVault(shellTarget, env, reference);
   }
   assert.match((await cli("doctor", "--root", "npm-vault")).stdout, /\[SKIP\] gh:.*--online/);
-  for (const command of ["doctor", "reconcile"]) assert.match((await cli(command, "--help")).stdout, /\[--online\]/);
+  for (const command of ["doctor", "reconcile"]) {
+    assert.match((await cli(command, "--help")).stdout,
+      new RegExp(`^  node scripts/wiki\\.mjs ${command} .+\\[--online\\]`, "m"));
+  }
   for (const command of ["reconcile", "view"]) await cli(command, "--root", "npm-vault");
   const source = (await discoverSkillPackages({ root })).find(({ name }) => name === "wiki-delivery-sync");
   const packed = await inventory(path.join(consumer, "node_modules/@grewety/delivery-wiki/dist/wiki-delivery-sync"));

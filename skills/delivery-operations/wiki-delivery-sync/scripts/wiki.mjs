@@ -892,7 +892,7 @@ export function doctor(root, options = {}) {
     } else {
       const reason = result.error?.message ||
         (result.stderr || result.stdout || "").trim().split(/\r?\n/, 1)[0] || "gh auth status failed";
-      checks.push({ name: "gh", status: "warn", message: `gh unavailable or unauthenticated (${reason})` });
+      checks.push({ name: "gh", status: "warn", message: `gh unavailable or unauthenticated (${reason}). Run gh auth status for details.` });
     }
   }
 
