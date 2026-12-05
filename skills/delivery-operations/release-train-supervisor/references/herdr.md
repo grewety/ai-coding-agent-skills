@@ -90,8 +90,9 @@ verified Core status, `agent`, `head`, `authority`, `evidenceRoot`, and
 `timeoutSeconds` from 10 to 600. Supply exactly one of `prompt` or
 `promptFile`. A prompt has at most 650 characters and uses literal text.
 A longer instruction can be read from a private file under the evidence root.
-The controller copies it into the owned attempt directory and sends a
-short pointer, retaining the file until settlement. Choose a unique
+The controller copies it into the owned attempt directory and retains the
+file until settlement. Plain agents receive the file bytes on standard input.
+Other routes receive a short file pointer. Choose a unique
 `completion` marker that does not occur in the prompt or file pointer.
 For literal input, tell the agent how to assemble the marker. For example,
 ask it to print `HERDR-SMOKE-` followed by the sum of 18 and 25 on its own line,

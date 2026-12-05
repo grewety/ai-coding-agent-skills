@@ -465,7 +465,9 @@ async function execute(request) {
   const promptSource = request.promptFile === undefined ? undefined : regularFile(request.promptFile, 32 * 1024);
   need(!promptSource || inside(records, promptSource), "Prompt file is outside the private evidence root");
   const instruction = path.join(scratch, "instruction.txt");
-  const prompt = request.prompt ?? "Read and follow the private instruction file at " + JSON.stringify(instruction);
+  const plainPromptFile = agent.route === "plain" && promptSource ? instruction : undefined;
+  const prompt = request.prompt ?? (plainPromptFile ? "HERDR-START-" + attempt :
+    "Read and follow the private instruction file at " + JSON.stringify(instruction));
   need(prompt.length > 0 && prompt.length <= 650 && !control.test(prompt) &&
     !prompt.includes(request.completion), "Prompt must be 1–650 literal characters with an independent completion marker");
   const readyMarker = ["plain", "probe"].includes(agent.route) ? "HERDR-READY-" + attempt : request.readyText;
@@ -504,7 +506,8 @@ async function execute(request) {
     if (request.grantHandoverWrite) agent.argv.push("--add-dir", handoverRoot);
     const completion = request.probe ? "HERDR-RECEIVED-" + attempt : request.completion;
     writeJson(manifest, { argv: agent.argv, cwd: workspace.path, head: request.head, env: profile === "test" ? env : null,
-      route: agent.route, readyMarker, attempt, childExit, childPid, handover, probe: request.probe });
+      route: agent.route, readyMarker, attempt, childExit, childPid, handover, probe: request.probe,
+      promptFile: plainPromptFile });
     const launch = [process.execPath, script, "--child", manifest];
     if (profile === "test") {
       coreStartAttempted = true;
@@ -591,7 +594,15 @@ async function child(manifest) {
       if (config.probe === "timeout") await delay(700000);
       console.log("HERDR-RECEIVED-" + config.attempt);
       code = 0;
-    } else code = await launchChild(config, env, line.value);
+    } else {
+      let payload = line.value + "\n";
+      if (config.promptFile) {
+        need(line.value === "HERDR-START-" + config.attempt &&
+          path.dirname(config.promptFile) === path.dirname(manifest), "Plain prompt file binding differs");
+        payload = readFileSync(regularFile(config.promptFile, 32 * 1024));
+      }
+      code = await launchChild(config, env, payload);
+    }
   } else {
     code = await launchChild(config, env);
   }
@@ -613,7 +624,7 @@ function launchChild(config, env, input) {
     });
     if (input !== undefined) {
       agent.stdin.once("error", reject);
-      agent.stdin.end(input + "\n");
+      agent.stdin.end(input);
     }
   });
 }
