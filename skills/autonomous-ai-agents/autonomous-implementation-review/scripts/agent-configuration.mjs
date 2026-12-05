@@ -165,7 +165,9 @@ export function disjoint(a, b) {
 
 const windowsAclScript = String.raw`
 $ErrorActionPreference = 'Stop'
-$user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$user = $identity.User
+$privateOwners = @($user.Value, $identity.Owner.Value)
 $trusted = @($user.Value, 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 function Test-PathAccess([bool]$privateOnly, [string[]]$paths) {
   if ($paths.Count -lt 1 -or $paths.Count -gt 2) { return $false }
@@ -176,7 +178,7 @@ function Test-PathAccess([bool]$privateOnly, [string[]]$paths) {
     $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     if ($null -eq $descriptor.DiscretionaryAcl) { return $false }
     $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
-    if ($owner.Value -notin $trusted -or ($privateOnly -and $owner.Value -ne $user.Value)) { return $false }
+    if ($owner.Value -notin $trusted -or ($privateOnly -and $owner.Value -notin $privateOwners)) { return $false }
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
       if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and
           (([int]$rule.FileSystemRights -band $protected) -ne 0)) { return $false }
@@ -301,13 +303,15 @@ $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
 $null = [IO.Directory]::CreateDirectory($file, $acl)
 `;
 
+const canonicalHostPath = (file) => process.platform === "win32" ? realpathSync.native(file) : realpathSync(file);
+
 export function privateTemporaryDirectory(prefix) {
-  const temp = realpathSync(os.tmpdir());
+  const temp = canonicalHostPath(os.tmpdir());
   need(/^[a-z][a-z0-9-]*-$/i.test(prefix), "Invalid private directory prefix");
   if (process.platform !== "win32") return mkdtempSync(path.join(temp, prefix));
   const system = process.env.SystemRoot;
   need(absolute(system), "Windows system directory is unavailable");
-  const parent = windowsPathAccess(temp) ? temp : realpathSync(path.join(os.userInfo().homedir, "AppData", "Local"));
+  const parent = windowsPathAccess(temp) ? temp : canonicalHostPath(path.join(os.userInfo().homedir, "AppData", "Local"));
   need(windowsPathAccess(parent), "Disposable directory parent is not trusted");
   const directory = path.join(parent, prefix + randomUUID());
   const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -315,7 +319,7 @@ export function privateTemporaryDirectory(prefix) {
     env: { SystemRoot: system, WINDIR: system, DIRECT_REVIEW_ACL_PATH: path.toNamespacedPath(directory) },
     stdio: "ignore", windowsHide: true, timeout: aclStartupTimeoutMs,
   });
-  need(!result.error && result.status === 0 && realpathSync(directory) === directory &&
+  need(!result.error && result.status === 0 && canonicalHostPath(directory) === directory &&
     lstatSync(directory).isDirectory() && privatePath(directory), "Could not create an owner-private disposable directory");
   return directory;
 }
@@ -324,7 +328,7 @@ export function trustedHostPath(file) {
   if (!absolute(file)) return null;
   if (process.platform === "win32") {
     try {
-      const resolved = path.normalize(realpathSync(file));
+      const resolved = path.normalize(realpathSync.native(file));
       return windowsPathAccess(resolved, false, path.dirname(resolved)) ? resolved : null;
     } catch {
       return null;
