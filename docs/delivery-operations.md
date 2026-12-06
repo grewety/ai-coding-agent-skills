@@ -1,5 +1,7 @@
 # Delivery operations
 
+Use the Supervisor's [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md) for private dispatch, worktree retirement, check settlement and planning scope review.
+
 Adopt these playbooks when an operator wants a Supervisor to coordinate an
 authorized OpenSpec Driver or a Markdown vault to carry requirements and release
 history across sessions. The adopting project owns approval, phase grants, and
@@ -15,8 +17,8 @@ must agree with any identity in the input.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.10.0, wiki sync
-  is 1.8.1, and Supervisor is 1.6.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.11.0, wiki sync
+  is 1.8.1, and Supervisor is 1.7.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
