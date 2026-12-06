@@ -15,6 +15,7 @@ The macOS and Windows fixture suites SHALL reduce child-process launches through
 #### Scenario: Native runner evidence is compared
 
 - **WHEN** the candidate is evaluated for fixture process reduction
-- **THEN** on the same runner class per OS, the candidate shows materially lower median full-suite wall time of at least 5% on both macOS and Windows and reports subprocess counts, wall times and the five slowest suites
+- **THEN** on the same runner class per OS, the candidate shows at least 5% lower median full-suite wall time on both macOS and Windows, reports wall times and the five slowest suites, and reports subprocess counts by executable for each of the seven cold-inventory fixtures, including or explicitly accounting for CLI descendants
+- **AND** on each OS, the combined spawn count for the seven fixtures is strictly lower than baseline, and an increase for any one fixture blocks performance credit
 - **AND** unchanged, regressed or immaterial wall time on either OS blocks credit
 - **AND** the serial control passes and each aggregate coverage measure meets its baseline with matching instrumentation and inventory

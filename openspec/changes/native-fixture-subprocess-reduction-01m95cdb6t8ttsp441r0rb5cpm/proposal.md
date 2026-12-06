@@ -67,7 +67,7 @@ The four test suites, four fixture helpers and four production Git-inspection sc
     "Reuse existing fixture-local or immutable template data only where identity and isolation remain equivalent."
   ],
   "acceptance": [
-    "At least three matched baseline and candidate samples on the same runner class per OS show at least 5% lower median full npm test wall time on both macOS and Windows. Report spawn counts, matched wall times, the five slowest suites and all seven cold-inventory fixture durations. Unchanged, regressed or immaterial wall time on either OS blocks credit.",
+    "At least three matched baseline and candidate samples on the same runner class per OS show at least 5% lower median full npm test wall time on both macOS and Windows. Report spawn counts by executable for each of the seven cold-inventory fixtures, including or explicitly accounting for CLI descendants. On each OS the combined spawn count must be strictly lower than baseline and no individual fixture may increase. Report matched wall times, the five slowest suites and all seven fixture durations. A fixture spawn-count increase or unchanged, regressed or immaterial wall time on either OS blocks credit.",
     "Full inventory, npm test -- --serial, build, strict OpenSpec validation and issue metadata gates pass. Run npm test -- --experimental-test-coverage on each baseline and candidate with identical filters and tooling, compare unrounded aggregate V8 line, branch and function ratios from retained counts and require each candidate ratio to meet or exceed its baseline. Retain the CLI smoke and positive and negative custody controls.",
     "Independent exact-candidate review verifies assertion parity, coverage, scope and the measured result."
   ],
@@ -109,7 +109,7 @@ The four test suites, four fixture helpers and four production Git-inspection sc
   ],
   "localAuthority": {
     "commits": true,
-    "Stop at the granted local candidate boundary, on unchanged, regressed or immaterial wall time on either host, an out-of-scope blocker, material drift, lost custody or coverage, unavailable authorized measurement, or exhausted grant. Phase 1 authorizes only the plan commit."
+    "stop": "Stop at the granted local candidate boundary, on unchanged, regressed or immaterial wall time on either host, an out-of-scope blocker, material drift, lost custody or coverage, unavailable authorized measurement, or exhausted grant. Phase 1 authorizes only the plan commit."
   },
   "budgets": {
     "minutes": 30,
