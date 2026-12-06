@@ -1,5 +1,7 @@
 # CLI efficiency playbooks
 
+These playbooks grant no approval, execution, finish, or publication authority.
+
 ## Dispatch a phase
 
 Write the authorized instructions to the private, disk-backed brief using the
@@ -35,7 +37,7 @@ head. Keep complete stdout, stderr, exit status, and log paths in private
 evidence. Report a brief result and selected failure lines with the log location.
 Candidate readiness requires passing exact-head gates and independent review.
 
-## Antigravity CLI
+## Antigravity CLI (`agy`)
 
 - Use `@` to target the relevant file or directory. Explore the scoped context,
   plan the edit and verification, then execute within the grant.
@@ -55,7 +57,8 @@ Candidate readiness requires passing exact-head gates and independent review.
   Medium effort is an advisory starting point. Use `/fast` selectively when
   the installed client exposes it and the grant covers the service tier.
 - Use `-c check_for_update_on_startup=false` only with centrally managed
-  updates and a qualified autonomous argv startup route. For terminal hosts
+  updates and a qualified autonomous argv startup route. The Supervisor's
+  `codexArguments` recognizes this setting. For terminal hosts
   without argument passthrough, retain the qualified startup configuration.
   Keep external memory MCPs absent on autonomous worktree Drivers.
 
@@ -88,7 +91,7 @@ Candidate readiness requires passing exact-head gates and independent review.
 - Use `prompt_cache_key` only where the qualified transport exposes the
   Responses API field. Verify the input and workflow with the installed client.
 
-[Grok Responses API](https://docs.grok.com/developers/rest-api-reference/inference/responses)
+[xAI Responses API](https://docs.x.ai/developers/rest-api-reference/inference/responses)
 
 ## Qualification and observations
 

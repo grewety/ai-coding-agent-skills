@@ -7,7 +7,7 @@ capability: release-train-supervision
 
 ## Purpose
 
-Make authorized Driver dispatch and reactive monitoring recoverable across Supervisor sessions using verified worktree state and a portable wiki handoff.
+Recover authorized Driver dispatch and monitoring across Supervisor sessions with verified worktrees and portable wiki handoffs.
 
 ## Requirements
 
@@ -582,43 +582,39 @@ The Supervisor SHALL support linked-worktree scanning and complete exact-head PR
 
 ### Requirement: Surface companion scope drift before freeze
 
-The Supervisor SHALL inspect the adopting project's `PROJECT.md` companion declarations and the repository's literal skill inventory assertions before admitting a skill-modifying plan freeze. The observed paths SHALL be checked against the declared plan scope and active parallel ownership.
+Before a skill-modifying freeze, the Supervisor SHALL check paths from `PROJECT.md` companion declarations and literal repository skill inventories against plan scope and active parallel ownership.
 
 #### Scenario: Version coupling discovered in an omitted file
-- **WHEN** a test or documented source version requires a companion edit outside proposed scope
-- **THEN** the helper reports the path, evidence and required disposition before freeze
-- **AND** unresolved scope or parallel ownership conflicts block admission without changing the plan or adding authority
+- **WHEN** a test or source version pin requires an out-of-scope companion
+- **THEN** report its path, evidence and disposition before freeze
+- **AND** block on unresolved scope or ownership conflicts and preserve plan and authority
 
 ### Requirement: Bound phase brief and terminal prompt
 
 The Supervisor SHALL dispatch with a private disk-backed brief and bounded trigger.
 
-#### Scenario: Dispatch an authorized phase
-
-- **WHEN** authority, custody and transport are verified
-- **THEN** the four blocks give goal, exact scope and companions, constraints and integrated token caps, and exact check commands
-- **AND** the trigger points to the brief and targets 300 characters within 500 and the qualified limit
+#### Scenario: Dispatch
+- **WHEN** authority, custody and transport pass
+- **THEN** list goal, exact scope and companions, constraints and token caps, and exact checks in four blocks
+- **AND** point to the brief in 300 characters where possible, capped at 500 and the qualified limit
 
 ### Requirement: Bound iterative verification output
 
-Drivers SHALL run targeted checks during iteration.
+The packaged Supervisor guidance SHALL direct Drivers to run targeted checks during iteration, capture the complete required gate inventory on the final candidate, and retain full evidence while reporting bounded output.
 
-#### Scenario: A check is noisy
-
-- **WHEN** a check produces verbose output
-- **THEN** retain full output and exit status and report selected excerpts and the log path
-- **AND** readiness requires all exact-head gates and independent review
+#### Scenario: Noisy check
+- **WHEN** output is verbose
+- **THEN** retain output and status, report excerpts and log path
+- **AND** require all exact-head gates and independent review
 
 ### Requirement: Publish qualified CLI efficiency guidance
 
-The package SHALL link playbooks for Antigravity, Codex, Claude Code and Grok.
+The Supervisor package SHALL provide discoverable efficiency guidance for Antigravity, Codex, Claude Code, and Grok, distinguish advisory thresholds from supported controls, and keep model pins and runtime admission in the existing configuration and grants.
 
-#### Scenario: Select a client control
+#### Scenario: Select controls
+- **WHEN** a control is version-sensitive
+- **THEN** verify support, honor pins and grants, and retain the qualified fallback
 
-- **WHEN** a Driver selects a control
-- **THEN** distinguish advice from qualified controls, honor pins and grants, and keep the qualified fallback
-
-#### Scenario: Verify the package
-
-- **WHEN** package gates run
-- **THEN** verify discovery, operator links, version pins, at most 50 files, and Hermes safe parity with zero added findings
+#### Scenario: Gate the package
+- **WHEN** verifying the package
+- **THEN** check discovery, links, version pins, ≤50 files, and Hermes safe parity with zero additions
