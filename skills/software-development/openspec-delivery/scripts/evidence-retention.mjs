@@ -417,7 +417,16 @@ export function verifyCapture(record) {
 // nonzero gate result. Capture validation still runs before this disposition.
 function gateOutcome(record, disposition) {
   const passed = verifyCapture(record);
-  if (!disposition) return passed;
+  if (!disposition) {
+    if (passed && stableJson(record.argv) === stableJson(["npm", "run", "test:security"])) {
+      const output = utf8.decode(verifyRepresentation(record.stdout));
+      const json = output.slice(output.lastIndexOf("\n{") + 1);
+      let report;
+      try { report = JSON.parse(json); } catch { /* Preserve historical text-only captures. */ }
+      requireThat(report?.mode !== "parity", "Strict security gate returned a parity report");
+    }
+    return passed;
+  }
   requireThat(!passed && record.complete && record.exitStatus === 1 &&
     stableJson(record.argv) === stableJson(["npm", "run", "test:security"]) &&
     disposition.verified === true && text(disposition.authorityReference) &&

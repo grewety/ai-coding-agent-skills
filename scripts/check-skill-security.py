@@ -128,7 +128,7 @@ def scan_parity(source, baseline, candidate):
         )
 
     additions = findings(after) - findings(before)
-    return {"ok": not additions, "addedFindings": additions.total(),
+    return {"mode": "parity", "ok": not additions, "addedFindings": additions.total(),
             "baseline": before, "candidate": after}
 
 
@@ -160,7 +160,8 @@ def scan_inventory(guard, endpoint):
             "scanner_sha256": sha256(Path(guard.__file__).read_bytes()).hexdigest(),
             "coverage": "all UTF-8 package files, including .mjs/.cjs; no ignore exclusions",
             "packages": results,
-            "ok": all(r["verdict"] == "safe" and r["allowed"] for r in results)}
+            "ok": all(r["verdict"] == "safe" and r["allowed"] for r in results),
+            "mode": "strict"}
 
 
 if __name__ == "__main__":
@@ -168,7 +169,7 @@ if __name__ == "__main__":
     parser.add_argument("--hermes-source", default=os.environ.get("HERMES_SOURCE"),
                         help="Trusted Hermes source checkout (or HERMES_SOURCE); no automatic download")
     parser.add_argument("--endpoint", type=Path, default=Path(__file__).resolve().parents[1] / "dist/.well-known/skills")
-    parser.add_argument("--baseline-endpoint", type=Path, default=os.environ.get("HERMES_BASELINE_ENDPOINT"),
+    parser.add_argument("--baseline-endpoint", type=Path,
                         help="Previously built trusted integrated endpoint for finding parity")
     args = parser.parse_args()
     try:

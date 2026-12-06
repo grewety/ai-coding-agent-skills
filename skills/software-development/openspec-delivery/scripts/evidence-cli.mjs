@@ -25,9 +25,10 @@ const noNul = (value) => typeof value === "string" && !value.includes("\0");
 function privateGatePath(arg, previous) {
   const selector = arg.replace(/^--[\w-]+[=:]/, "");
   const inlineCode = previous === "-e" || previous === "--eval";
-  if (!inlineCode && /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(selector)) return false;
+  const networkUrl = /^(?:https?|ssh):\/\//i.test(selector);
+  if (!inlineCode && /^file:/i.test(selector)) return true;
   const nonportable = /^(?:[A-Za-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
-  return !inlineCode && nonportable.test(selector) ||
+  return !inlineCode && !networkUrl && nonportable.test(selector) ||
     /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
 }
 function portableGateCommands(commands) {
