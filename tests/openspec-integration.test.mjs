@@ -66,7 +66,7 @@ test("repeated immutable planning reads retain live topology checks", async (t) 
   const f = await fixture(t);
   const previous = process.env;
   try {
-    process.env = { ...env, PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: gitNullDevice };
+    process.env = { ...env, ...(process.platform === "win32" ? {} : { PATH: "/usr/bin:/bin" }), GIT_CONFIG_GLOBAL: gitNullDevice };
     // Use a simple fixture config even when Git detected a case-insensitive disk.
     const fixtureConfig = await readFile(path.join(f.repo, ".git/config"), "utf8");
     const bareConfig = fixtureConfig.replace(/^[ \t]*(?:ignorecase|precomposeunicode)[ \t]*=.*\n/gm, "");

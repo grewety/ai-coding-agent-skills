@@ -6,6 +6,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { absolute, digest, hash, jsonBytes, need, parseStrictJson, git, separate, utf8 } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
+import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
 
 export const stateLimit = 1024 * 1024;
 export const identifier = (value) => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(value);
@@ -24,12 +25,14 @@ function stateFile(directory, name) {
 export async function privateDirectory(directory) {
   await canonicalPath(directory);
   const st = await lstat(directory, { bigint: true });
-  need(st.isDirectory() && st.uid === BigInt(process.getuid()) && (st.mode & 0o7777n) === 0o700n,
+  need(st.isDirectory() && (process.platform === "win32" ? privatePath(directory, st) :
+    st.uid === BigInt(process.getuid()) && (st.mode & 0o7777n) === 0o700n),
     "Expected an owner-private directory");
   return { device: String(st.dev), inode: String(st.ino) };
 }
 
 export async function syncDirectory(directory) {
+  if (process.platform === "win32") return;
   const handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try { await handle.sync(); } finally { await handle.close(); }
 }
@@ -84,8 +87,8 @@ export async function pinnedFile(pin, { executable = false, limit = 512 * 1024 *
   const handle = await open(pin.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = await handle.stat({ bigint: true });
-    need(st.isFile() && st.nlink === 1n && [0n, BigInt(process.getuid())].includes(st.uid) &&
-      (st.mode & 0o6022n) === 0n && (!executable || (st.mode & 0o100n) !== 0n) &&
+    need(st.isFile() && st.nlink === 1n && (process.platform === "win32" ? trustedHostPath(pin.path) === pin.path :
+      [0n, BigInt(process.getuid())].includes(st.uid) && (st.mode & 0o6022n) === 0n && (!executable || (st.mode & 0o100n) !== 0n)) &&
       st.size > 0n && st.size <= BigInt(limit), "Unsafe, writable or oversized local runtime pin");
     const hasher = createHash("sha256");
     for await (const chunk of handle.createReadStream({ autoClose: false, start: 0, end: Number(st.size) - 1 })) hasher.update(chunk);
@@ -117,7 +120,8 @@ export function normalizeRepository(remote) {
 }
 
 export function repositoryIdentity(workspace) {
-  need(utf8(git(workspace, "rev-parse", "--show-toplevel")).trimEnd() === workspace, "Checkout root identity changed");
+  const root = utf8(git(workspace, "rev-parse", "--show-toplevel")).trimEnd();
+  need((process.platform === "win32" ? path.normalize(root) : root) === workspace, "Checkout root identity changed");
   return normalizeRepository(utf8(git(workspace, "config", "--local", "--no-includes", "--get-all", "remote.origin.url")).trimEnd());
 }
 
@@ -153,6 +157,14 @@ export async function acquireClaim(registry, assignment, prepare = async () => {
       } else await publish();
     } catch (error) {
       if (["EEXIST", "ENOTEMPTY"].includes(error.code)) return { directory, occupied: true };
+      if (process.platform === "win32" && error.code === "EPERM") {
+        // Windows reports access denied for a rename onto an existing
+        // directory. Only classify it as a race after reading the winner.
+        const winner = await readState(directory, "owner.json").catch(() => null);
+        if (winner?.repository === assignment.repository && winner.change === assignment.change) {
+          return { directory, occupied: true };
+        }
+      }
       throw error;
     }
     await syncDirectory(registry);

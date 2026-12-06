@@ -103,6 +103,7 @@ async function fixture(t) {
   git("config", "user.email", "fixture@example.invalid");
   git("config", "commit.gpgsign", "false");
   git("config", "core.hooksPath", path.join(scratch, "no-hooks"));
+  if (process.platform === "win32") git("config", "core.longpaths", "true");
   for (const [file, bytes] of Object.entries({
     "openspec/config.yaml": "schema: spec-driven\n",
     "openspec/changes/example/.openspec.yaml": "schema: spec-driven\n",
@@ -240,7 +241,12 @@ for (const helper of ["change-guard.mjs", "change-workspace.mjs"]) {
   test(`${helper}: actual Git child inherits only allowed values and fixed controls`, async (t) => {
     const f = await fixture(t);
     const env = { ...f.env, SYNTHETIC_CREDENTIAL: "must-not-reach-child", GIT_TRACE: "1", GIT_SSH_COMMAND: "synthetic-do-not-run", GIT_NO_REPLACE_OBJECTS: "0", GIT_OPTIONAL_LOCKS: "1", LC_ALL: "synthetic-locale" };
-    const result = f.invoke(helper, env);
+    const selected = { ...env };
+    if (process.platform === "win32") {
+      delete selected.PATH;
+      selected.Path = env.PATH;
+    }
+    const result = f.invoke(helper, selected);
     assert.equal(result.status, 0, result.error ?? result.stderr);
     const children = (await readFile(f.observed, "utf8")).trim().split("\n").map(JSON.parse);
     assert.ok(children.length > 1);

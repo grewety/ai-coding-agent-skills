@@ -67,7 +67,7 @@ test("support packages reject hidden, control, credential, and URL-unsafe paths"
   const f = await fixture(t);
   const support = path.join(f.directory, "templates");
   await mkdir(support);
-  for (const name of [".env", "AGENTS.md", "secret.pem", "escape%2f.txt", "bad\\name.txt"]) {
+  for (const name of [".env", "AGENTS.md", "secret.pem", "escape%2f.txt", process.platform === "win32" ? "bad#name.txt" : "bad\\name.txt"]) {
     const file = path.join(support, name);
     await writeFile(file, "Not for publication.\n");
     await assert.rejects(buildWellKnownSkills(f), /unsafe|forbidden/);

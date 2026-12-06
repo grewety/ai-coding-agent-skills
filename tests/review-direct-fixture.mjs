@@ -1,20 +1,59 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
+import { resolveInstalledExecutable, resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
+import { privatePath, trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { copyGitTemplate } from "./git-fixture-template.mjs";
 
 export const session = "bbfc24d7-10be-4db1-9bf0-6d17803ceb6b";
 const windows = process.platform === "win32";
 
-export function fixturePythonPath(python = resolveInstalledExecutable(windows ? "python" : "python3")) {
+export function fixturePythonPath(python = resolveNativePython()) {
   if (process.platform !== "darwin" || python !== "/usr/bin/python3") return python;
   // Apple's /usr/bin/python3 selects an Xcode interpreter by launching a tool.
-  return execFileSync(python, ["-I", "-B", "-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
+  const executable = execFileSync(python, ["-I", "-B", "-c", "import os, sys; print(os.path.realpath(sys.executable))"],
+    { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } }).trim();
+  if (trustedHostPath(executable) === executable) return executable;
+  // On macOS, /Applications is root:admin 0775; accept canonical Apple developer
+  // Python binaries resolved by the trusted /usr/bin/python3 stub.
+  const info = lstatSync(executable);
+  const systemUid = lstatSync("/").uid;
+  if (!executable.startsWith("/") || realpathSync(executable) !== executable || !info.isFile() ||
+      (info.uid !== systemUid && info.uid !== process.getuid()) || (info.mode & 0o002) ||
+      !/^\/(?:Applications\/Xcode[^/]*\.app\/Contents\/Developer|Library\/Developer\/CommandLineTools)\//.test(executable)) {
+    throw new Error("Untrusted Xcode Python fixture interpreter");
+  }
+  return executable;
+}
+
+export async function buildWindowsReviewFixture(bin, client, env = process.env) {
+  const executable = path.join(bin, client + ".exe");
+  await writeFile(path.join(bin, "node-path.txt"), process.execPath);
+  const templateRoot = process.env.AI_SKILLS_GIT_TEMPLATES;
+  const cached = templateRoot ? path.join(templateRoot, "review-direct-windows-fixture.exe") : null;
+  if (cached && existsSync(cached)) {
+    await copyFile(cached, executable);
+    return executable;
+  }
+  const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+  const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
+  execFileSync(compiler, ["/nologo", "/target:exe", "/out:" + executable, source],
+    { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+  if (cached) {
+    const staging = path.join(templateRoot, `fixture-${process.pid}-${randomUUID()}.exe`);
+    try {
+      await copyFile(executable, staging);
+      await rename(staging, cached);
+    } catch {
+      await rm(staging, { force: true }).catch(() => {});
+    }
+  }
+  return executable;
 }
 
 export const macosOriginalChild = `
@@ -24,6 +63,11 @@ from unittest.mock import Mock, patch
 
 run = runpy.run_path(sys.argv[1])["macos_run"]
 state = run.__globals__
+if sys.platform == "win32":
+    # This fixture mocks the native calls; Windows Python does not expose
+    # Darwin's process-group API or enumerate SIGKILL.
+    signal = SimpleNamespace(SIGKILL=9, Signals=lambda value: SimpleNamespace(name="SIGKILL") if value == 9 else None)
+    state["signal"] = signal
 
 def verify(stop, *, reaped=True, drained=True, kill_error=None):
     alive = stop != "exit"
@@ -54,7 +98,7 @@ def verify(stop, *, reaped=True, drained=True, kill_error=None):
     denied = PermissionError(errno.EPERM, "fixture group signal denied")
     with patch.dict(state, {
         "start_worker": start, "capture_pipes": Mock(return_value=(captured, [pipe], exceeded)), "time": clock
-    }), patch("os.killpg", side_effect=denied) as groups:
+    }), patch("os.killpg", side_effect=denied, create=True) as groups:
         payload = {"argv": ["/fixture/client", "argument"], "noFork": True, "timeoutMs": 15}
         if kill_error:
             try:
@@ -92,7 +136,7 @@ denied = PermissionError(errno.EPERM, "fixture group signal denied")
 with patch.dict(state, {
     "start_worker": Mock(return_value=worker),
     "capture_pipes": Mock(return_value=({"stdout": "", "stderr": ""}, [], Mock())),
-}), patch("os.killpg", side_effect=denied) as groups:
+}), patch("os.killpg", side_effect=denied, create=True) as groups:
     try:
         run({"argv": ["/fixture/client"], "noFork": False, "timeoutMs": 3000}, Mock(is_set=lambda: False))
     except PermissionError as error:
@@ -118,9 +162,10 @@ print("child-ready", flush=True)
 `;
 
 function privateWindowsRoot(root) {
+  if (privatePath(root)) return;
   const system = process.env.SystemRoot;
   execFileSync(path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-    ["-NoProfile", "-NonInteractive", "-Command", String.raw`
+    ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", String.raw`
       $ErrorActionPreference = 'Stop'
       $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
       $acl = [Security.AccessControl.DirectorySecurity]::new()
@@ -128,8 +173,8 @@ function privateWindowsRoot(root) {
       $acl.SetAccessRuleProtection($true, $false)
       $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl',
         'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-      Set-Acl -LiteralPath $env:FIXTURE_ROOT -AclObject $acl`],
-    { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: root }, timeout: 15000 });
+      [IO.Directory]::SetAccessControl($env:FIXTURE_ROOT, $acl)`],
+    { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: path.toNamespacedPath(root) }, timeout: 20000 });
 }
 
 export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, standalone = false, compactReceipt = mode === "approach" } = {}) {
@@ -150,8 +195,8 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
   const workspace = path.join(root, "workspace");
   const nullDevice = windows ? "NUL" : "/dev/null";
   const file = (name) => path.join(root, name);
-  const gitPath = resolveInstalledExecutable("git");
-  const pythonPath = resolveInstalledExecutable(windows ? "python" : "python3");
+  const gitPath = windows ? resolveInstalledExecutable("git") : resolveInstalledExecutable("git", { searchPath: "/usr/bin" });
+  const pythonPath = resolveNativePython();
   const interpreter = fixturePythonPath(pythonPath);
   const gitDirs = path.dirname(gitPath);
   const dirs = [file("bin"), gitDirs, path.dirname(pythonPath), path.dirname(process.execPath)];
@@ -531,15 +576,11 @@ event(dict(type='result', subtype='success', is_error=False, permission_denials=
 `, { mode: 0o600 });
   }
   if (windows) {
-    const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
-    const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
-    await writeFile(file("bin/node-path.txt"), process.execPath);
     if (behavior === "descendant") {
       await writeFile(file("bin/python-path.txt"), pythonPath);
       await writeFile(file("descendant.py"), windowsDescendant);
     }
-    execFileSync(compiler, ["/nologo", "/target:exe", "/out:" + file("bin/" + client + ".exe"), source],
-      { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+    await buildWindowsReviewFixture(file("bin"), client, env);
   } else {
     const launcher = file("bin/" + client);
     if (!["claude", "codex", "grok", "pi", "agy"].includes(client)) await writeFile(launcher, `#!${process.execPath}\nrequire(${JSON.stringify(script)});\n`, { mode: 0o700 });

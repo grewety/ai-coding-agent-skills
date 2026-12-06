@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { inspectPinnedFile } from "./agent-configuration.mjs";
-import { resolveInstalledExecutable } from "./agent-discovery.mjs";
+import { resolveNativePython } from "./agent-discovery.mjs";
 import { fields, need, parseStrictJson } from "./review-inputs.mjs";
 
 const helper = fileURLToPath(new URL("./review-direct-supervisor.py", import.meta.url));
@@ -13,7 +13,7 @@ const helperEnv = () => process.platform === "win32" ? { SystemRoot: process.env
 
 export function supervisorCommand(excluded = []) {
   need(Object.hasOwn(reviewBackends, process.platform), "Unsupported native reviewer supervision platform");
-  return resolveInstalledExecutable(process.platform === "win32" ? "python" : "python3", { excluded });
+  return resolveNativePython({ excluded });
 }
 
 export async function observeSupervisor(python, excluded) {

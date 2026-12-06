@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { captureLimit } from "./bounded-worker.mjs";
 import { checkoutIdentity, checkoutStatus, gitState, privateCheckoutIdentity } from "./worker-runtime-policy.mjs";
-import { absolute, equal, hash, need, parseStrictJson, plain, relative, utf8 } from "./review-inputs.mjs";
+import { equal, hash, need, parseStrictJson, plain, relative, utf8 } from "./review-inputs.mjs";
 import { readClosed } from "./worker-handoff.mjs";
 
 const codexStartupWarning = "Under-development features enabled: skip_host_skill_discovery. " +
@@ -15,8 +15,11 @@ function isCodexStartupWarning(event) {
       item.id !== "item_0" || item.type !== "error" || typeof item.message !== "string" ||
       !item.message.startsWith(codexStartupWarning)) return false;
   // The unquoted location uses portable path characters so it cannot absorb another diagnostic.
-  const location = /^(\/[A-Za-z0-9_.@+/-]*\/config\.toml)\.$/.exec(item.message.slice(codexStartupWarning.length));
-  return location !== null && absolute(location[1]);
+  const suffix = item.message.slice(codexStartupWarning.length);
+  const posix = /^(\/[A-Za-z0-9_.@+/-]*\/config\.toml)\.$/.exec(suffix);
+  if (posix) return path.posix.normalize(posix[1]) === posix[1];
+  const windows = /^([A-Za-z]:\\(?:[A-Za-z0-9_.@+-]+\\)*config\.toml)\.$/.exec(suffix);
+  return windows !== null && path.win32.normalize(windows[1]) === windows[1];
 }
 
 function decode(value, limit) {

@@ -64,6 +64,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 - `review-candidate.mjs --admit` authors a private schema-2 token admission from retained authority and qualifications, then replays the ordinary offline check. The spend checker validates derived runtime and ledger pins before exclusive publication. Admission authoring never claims a ledger reservation.
 - `scripts/review-preflight.mjs` owns pinned concurrency, launch pacing, sibling settlement, review-request validation and probe and retry helpers with packet-bound replay. `scripts/review-spend.mjs` owns atomic reservations, per-change ledger directory custody, invocation-bound token settlement and exact signed extensions within integrated ceilings. Supervisor recovery owns identity-bound timeout settlement and progress evidence. Delivery applies the remaining grant, scope and continuation bounds before a successor can launch.
 - The review spend ledger retains immutable worst-case holds and append-only reported-cost settlements. Verified eligible automatic recoveries use their own finite count while retaining the shared spend cap and process-settlement boundary.
+- Assigned generated export attachments may be cited as findings against the current review. Git-backed carryover requires repository postimages and excludes those attachments. Windows review probes and packet copies use disposable owner-private directories and enforce ACL custody on long paths.
 
 ## Verification
 

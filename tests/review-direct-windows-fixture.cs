@@ -68,10 +68,15 @@ internal static class ReviewFixture
         if (args.Length == 1 && args[0] == "--version")
         {
             string client = Path.GetFileNameWithoutExtension(launcher);
-            if (client == "kilo")
-                Console.WriteLine("kilo 2.1.0");
-            else
-                Console.WriteLine(client == "agy" ? "agy 1.6.0" : "2.1.332 (Claude Code)");
+            switch (client)
+            {
+                case "kilo": Console.WriteLine("kilo 2.1.0"); break;
+                case "agy": Console.WriteLine("agy 1.6.0"); break;
+                case "grok": Console.WriteLine("grok-build 0.2.0"); break;
+                case "codex": Console.WriteLine("codex-cli 0.130.0"); break;
+                case "pi": Console.WriteLine("pi 1.5.2"); break;
+                default: Console.WriteLine("2.1.332 (Claude Code)"); break;
+            }
             return 0;
         }
 

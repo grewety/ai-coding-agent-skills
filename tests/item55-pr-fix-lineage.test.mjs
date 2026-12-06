@@ -239,9 +239,14 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
   const ancestorReview = await containedHandover(retained, reviewer, reviewedAncestor, ancestorGate, "ancestor-review",
     { configurationSha256, goalDigest: goalFirst ? f.planDigest : undefined,
       ...(remediation ? { work: { outcome: "Review the widget", scope: f.contract.scope, nonGoals: ["Publish"], acceptance: [] } } : {}) });
-  await chmod(path.join(f.workspace, "widget.txt"), 0o755);
+  if (process.platform === "win32") f.git(f.workspace, "update-index", "--chmod=+x", "--", "widget.txt");
+  else await chmod(path.join(f.workspace, "widget.txt"), 0o755);
   if (remediation) {
-    await f.write(f.workspace, "tests/widget.test.mjs", "import { test } from 'node:test'; import { strict as assert } from 'node:assert'; import { statSync } from 'node:fs'; test('widget is executable', () => assert.ok(statSync('widget.txt').mode & 0o111));\n");
+    const executable = process.platform === "win32"
+      ? "import { execFileSync } from 'node:child_process'; test('Git records the executable mode', () => assert.match(execFileSync('git', ['ls-files', '--stage', '--', 'widget.txt'], { encoding: 'utf8' }), /^100755 /));"
+      : "import { statSync } from 'node:fs'; test('widget is executable', () => assert.ok(statSync('widget.txt').mode & 0o111));";
+    await f.write(f.workspace, "tests/widget.test.mjs",
+      "import { test } from 'node:test'; import { strict as assert } from 'node:assert'; " + executable + "\n");
     f.git(f.workspace, "add", "tests/widget.test.mjs");
   }
   const head = f.commit(f.workspace, "Fix CI executable mode");
@@ -298,12 +303,13 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
     await assert.rejects(verifyRemediationCompletion({ input: request, reservation: { ...reservation,
       decision: { ...reservation.decision, files: ["widget.txt"] } }, lineage: prFixLineage,
     regressionGate: regression.gateRun, verifyHandover }), /bounded source/);
+    const remediationNow = Date.now();
     const grant = { schemaVersion: 1, kind: "protected-finish", verified: true, reference: "finish-grant", identity,
-      deadline: new Date(Date.now() + 60000).toISOString(), remediationBudget: { maxCycles: 1, maxUsdMicros: 5_000_000, maxMinutes: 10 } };
+      deadline: new Date(remediationNow + 60000).toISOString(), remediationBudget: { maxCycles: 1, maxUsdMicros: 5_000_000, maxMinutes: 10 } };
     const ledger = path.join(f.root, "remediation-ledger");
     await mkdir(ledger, { mode: 0o700 });
     const hold = { schemaVersion: 1, mode: "auto-approved", change, phase: "finish", purpose: "candidate", target: reviewedAncestor,
-      upperUsdMicros: 2_000_000, attempt: "reserved", invocations: 1, reservedAt: new Date().toISOString(),
+      upperUsdMicros: 2_000_000, attempt: "reserved", invocations: 1, reservedAt: new Date(remediationNow).toISOString(),
       requestSha256: "a".repeat(64), exportSha256: "b".repeat(64), configurationSha256, scopeSha256: "d".repeat(64) };
     const holdBytes = jsonBytes(hold);
     const holdFile = path.join(ledger, sha256(jsonBytes([change, hold.attempt])) + ".json");
@@ -348,7 +354,7 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
       const localGrant = { ...grant, remediationBudget: { ...commonGrant, ...(tokens ? { maxTokens: 25 } : {}) } };
       const lowTouch = { budget, phases: ["finish"], maxReviews: 10, maxAutoRecoveries: 3 };
       await assert.rejects(protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend: fallbackSpend } },
-        state: { ...state, grant: localGrant }, policy: { lowTouch }, remote, now: Date.now(),
+        state: { ...state, grant: localGrant }, policy: { lowTouch }, remote, now: remediationNow,
         hostConfigurationSha256: configurationSha256, verifyHandover }), /versioned packet bound/);
       const pinnedAttempt = attempt + "-pinned";
       const inventoryFile = path.join(ledger, sha256(jsonBytes([change, pinnedAttempt])) + ".json");
@@ -357,13 +363,13 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
       const pinnedSpend = await save(pinnedAttempt, { ...state.read(fallbackSpend),
         holdFile: inventoryFile, holdSha256: sha256(inventoryHold) });
       const pinned = await protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend: pinnedSpend } },
-        state: { ...state, grant: localGrant }, policy: { lowTouch }, remote, now: Date.now(),
+        state: { ...state, grant: localGrant }, policy: { lowTouch }, remote, now: remediationNow,
         hostConfigurationSha256: configurationSha256, verifyHandover });
       assert.equal(pinned.action, "remediation-ready");
       await rm(pinned.reservation.file);
     }
     const admitted = await protectedRemediation({ input: { ...baseInput, remediation: { action: "reserve", finding, spend } },
-      state, policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover });
+      state, policy: { lowTouch: {} }, remote, now: remediationNow, hostConfigurationSha256: configurationSha256, verifyHandover });
     assert.equal(admitted.action, "remediation-ready");
     const settlement = await save("remediation-settlement", { verified: true, reference: "settlement", grantReference: grant.reference,
       reservationSha256: admitted.reservation.sha256, processesSettled: true, usedUsdMicros: 1_000_000, usedMinutes: 1,
@@ -372,10 +378,10 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
     const earlySettlement = path.join(ledger, "settlement-" + path.basename(holdFile));
     await writeFile(earlySettlement, "{}", { mode: 0o400 });
     await assert.rejects(protectedRemediation({ input: { ...baseInput, remediation: control }, state,
-      policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover }), /hold is untrusted, settled/);
+      policy: { lowTouch: {} }, remote, now: remediationNow, hostConfigurationSha256: configurationSha256, verifyHandover }), /hold is untrusted, settled/);
     await rm(earlySettlement);
     const completed = await protectedRemediation({ input: { ...baseInput, remediation: control }, state,
-      policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover });
+      policy: { lowTouch: {} }, remote, now: remediationNow, hostConfigurationSha256: configurationSha256, verifyHandover });
     assert.equal(completed.action, "remediation-complete");
     const evidence = { reservation: admitted.reservation, completion: completed.completion, regressionGate: regression.gateRun };
     const replay = await verifyRemediationEvidence(request, evidence, prFixLineage, verifyHandover, { finishReference: grant.reference });
@@ -385,13 +391,13 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
     await verifyRemediationEvidence(request, evidence, prFixLineage, verifyHandover,
       { finishReference: grant.reference, finishGrant: successor });
     await assert.rejects(verifyRemediationEvidence(request, evidence, prFixLineage, verifyHandover,
-      { finishReference: grant.reference, finishGrant: { ...successor, deadline: new Date(Date.now() + 120000).toISOString() } }), /expands/);
+      { finishReference: grant.reference, finishGrant: { ...successor, deadline: new Date(remediationNow + 120000).toISOString() } }), /expands/);
     const ready = await finishPrFixReadiness({ ...request, repo: f.workspace }, { action: "accept-result", head: reviewedAncestor,
       independentZeroWaiver: true, gateReference: verified.proof.ancestorGate }, prFixLineage, verifyHandover,
     { remediationEvidence: evidence, reviewReference: verified.proof.ancestorReview.reference });
     assert.equal(ready.ready, true, JSON.stringify(ready));
     await assert.rejects(protectedRemediation({ input: { ...baseInput, remediation: control }, state,
-      policy: { lowTouch: {} }, remote, now: Date.now(), hostConfigurationSha256: configurationSha256, verifyHandover }), /already has a completion/);
+      policy: { lowTouch: {} }, remote, now: remediationNow, hostConfigurationSha256: configurationSha256, verifyHandover }), /already has a completion/);
     return;
   }
   const input = { ...f.request, head, hostConfiguration, taskGuidance, deliveryPhase: "result", handover: ancestorReview,
@@ -587,11 +593,18 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
     await refused(checkReadback(await save("unretained-readback", withGate(unretained))), /outside retained records/);
     await refused(checkReadback(await save("wrong-checkpoint-readback", { ...postMergeValue, checkpointSha256: unpinnedCheckpoint.sha256 })),
       /does not bind the held checkpoint/);
-    await chmod(records, 0o755);
+    const setRecordAccess = async (publicRead) => {
+      if (process.platform !== "win32") return chmod(records, publicRead ? 0o755 : 0o700);
+      const icacls = path.join(process.env.SystemRoot, "System32", "icacls.exe");
+      const args = publicRead ? ["/grant", "*S-1-1-0:(RX)"] : ["/remove:g", "*S-1-1-0"];
+      const result = exec(icacls, [path.toNamespacedPath(records), ...args]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    };
+    await setRecordAccess(true);
     try {
       await refused(replayReceipt(args, ...evidenceArgs), /owner-private/);
     } finally {
-      await chmod(records, 0o700);
+      await setRecordAccess(false);
     }
     }
 

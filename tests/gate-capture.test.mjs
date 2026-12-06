@@ -54,8 +54,8 @@ test('parallel isolated capture binds the exact revision and retains failures', 
   `));
   const output = path.join(f.root, 'parallel.json');
   const result = await deliveryCommand('gate-capture', { repo: f.repo, head: f.parent, gates, output });
-  assert.equal(result.ok, true); assert.equal(result.execution, 'parallel');
   const bundle = read(output);
+  assert.equal(result.ok, true, JSON.stringify(bundle.results.map(({ error, record }) => ({ error, interruption: record?.interruption })))); assert.equal(result.execution, 'parallel');
   assert.notEqual(bundle.results[0].checkout, bundle.results[1].checkout);
   assert.equal(verifyGateBundle(bundle, { head: f.parent, gates }).passed, true);
   assert.equal((await evidenceCommand("verify", { file: output, sha256: result.fileSha256, expected: { head: f.parent, gates } })).ok, true);
@@ -91,7 +91,9 @@ test('sequential fallback runs the complete inventory in fresh snapshots', async
 test('security baseline disposition verifies captured reports and controls', async t => {
   const f = fixture(t);
   const bin = path.join(f.root, 'bin'); mkdirSync(bin);
-  const npm = path.join(bin, 'npm');
+  const windows = process.platform === 'win32';
+  const npm = path.join(bin, windows ? 'npm.cmd' : 'npm');
+  const script = path.join(bin, 'npm-fixture.cjs');
   const previous = process.env.PATH; process.env.PATH = `${bin}${path.delimiter}${previous}`;
   t.after(() => { process.env.PATH = previous; });
   const gates = [{ argv: ['npm', 'run', 'test:security'], timeoutMs: 5000 }];
@@ -100,32 +102,56 @@ test('security baseline disposition verifies captured reports and controls', asy
   const finding = { pattern_id: 'p', severity: 'medium', category: 'test', file: 'x', match: 'm' };
   const report = findings => JSON.stringify({ scanner_version: 'skills-guard-v16', scanner_sha256: scanner,
     packages: [{ name: 'sample', findings }], ok: false }, null, 2) + '\n';
-  const install = output => { writeFileSync(npm, `#!/bin/sh\nprintf 'build\n'\nprintf '%s' '${output}'\nprintf 'Ran 3 tests in 0.1s\n\nOK\n' >&2\nexit 1\n`); chmodSync(npm, 0o755); };
+  const install = (output, count = 5, result = 'OK') => {
+    const stderr = `Ran ${count} tests in 0.1s\n\n${result}\n`;
+    if (windows) {
+      writeFileSync(npm, `@"${process.execPath}" "%~dp0npm-fixture.cjs"\r\n`);
+      writeFileSync(script, `process.stdout.write(${JSON.stringify('build\n' + output)}); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = 1;\n`);
+    } else {
+      writeFileSync(npm, `#!/bin/sh\nprintf 'build\n'\nprintf '%s' '${output}'\nprintf '%s' '${stderr}' >&2\nexit 1\n`);
+      chmodSync(npm, 0o755);
+    }
+  };
   const capture = async (name, disposition) => captureGateBundle({ repo: f.repo, head: f.parent, gates,
     output: path.join(f.root, name), ...(disposition ? { securityBaselineDisposition: disposition } : {}) });
-  install(report([finding]));
+  install(report([finding]), 3);
   const baseline = await capture('baseline.json');
   const baselineRecord = read(baseline.output).results[0].record;
   const disposition = { verified: true, authorityReference: 'operator-decision/test', baselineSha: f.parent,
     scannerSha256: scanner, baselineReportSha256: hash(report([finding])), candidateReportSha256: hash(report([finding])),
-    negativeControlsPassed: 3, addedFindings: 0, baselineRecord };
+    negativeControlsPassed: 5, addedFindings: 0, baselineRecord };
+  const minimum = await capture('minimum-controls.json', { ...disposition, negativeControlsPassed: 3 });
+  assert.equal(minimum.ok, true);
+  assert.equal(verifyGateBundle(read(minimum.output), { head: f.parent, gates }).passed, true);
+  install(report([finding]));
   const valid = await capture('valid.json', disposition);
   assert.equal(valid.ok, true);
   assert.equal(verifyGateBundle(read(valid.output), { head: f.parent, gates }).passed, true);
+  const misstated = await capture('misstated-controls.json', { ...disposition, negativeControlsPassed: 6 });
+  assert.equal(misstated.ok, false);
+  assert.throws(() => verifyGateBundle(read(misstated.output), { head: f.parent, gates }), /mismatched security negative controls/);
   install(report([finding, finding]));
   const added = await capture('added.json', { ...disposition, candidateReportSha256: hash(report([finding, finding])) });
   assert.equal(added.ok, false);
   assert.throws(() => verifyGateBundle(read(added.output), { head: f.parent, gates }), /added findings/);
-  writeFileSync(npm, '#!/bin/sh\nexit 1\n'); chmodSync(npm, 0o755);
+  install(report([finding]), 2);
   const fake = await capture('fake.json', disposition);
   assert.equal(fake.ok, false);
   assert.throws(() => verifyGateBundle(read(fake.output), { head: f.parent, gates }), /negative controls/);
+  install(report([finding]), 5, 'FAILED (failures=1)');
+  const failingControls = await capture('failed-controls.json', disposition);
+  assert.equal(failingControls.ok, false);
+  assert.throws(() => verifyGateBundle(read(failingControls.output), { head: f.parent, gates }), /negative controls/);
 });
 
 test('checkbox inheritance requires a direct eligible child and matching passing parent', async t => {
   const f = fixture(t);
   const bin = path.join(f.root, 'bin'); mkdirSync(bin);
-  for (const name of ['openspec', 'npm']) { const file = path.join(bin, name); writeFileSync(file, '#!/bin/sh\nexit 0\n'); chmodSync(file, 0o755); }
+  for (const name of ['openspec', 'npm']) {
+    const windows = process.platform === 'win32';
+    const file = path.join(bin, windows ? name + '.cmd' : name);
+    writeFileSync(file, windows ? '@exit /b 0\r\n' : '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
   const previous = process.env.PATH; process.env.PATH = `${bin}${path.delimiter}${previous}`; t.after(() => { process.env.PATH = previous; });
   const parentGates = [spec('process.exit(0)')];
   const childGates = [{ argv: ['openspec', 'validate', '--all', '--strict'], timeoutMs: 5000 },

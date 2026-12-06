@@ -1,6 +1,6 @@
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { installedReviewer, invocation, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
 import { classifyNativeOutputError, directPacketPrompt, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
@@ -9,7 +9,7 @@ import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, 
 import { observeWorktree } from "./review-direct-worktree.mjs";
 import { checkExport, equal, fileLimit, hash, jsonBytes, need, parseStrictJson, separate } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
-import { inspectPinnedFile, privatePath } from "./agent-configuration.mjs";
+import { inspectPinnedFile, privatePath, privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { reportedVersion } from "./runtime-version.mjs";
 import { usdMicros } from "./low-touch-policy.mjs";
 
@@ -142,7 +142,7 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
   const auth = probe || config.authentication?.home ? null : reviewerAuthVariable(config.reviewer);
   need(!auth || process.env[auth]?.trim(), `${config.client} requires ${auth ?? "its configured environment credential"} to avoid ambient profile fallback`);
   const supervisor = await observeSupervisor(python, excluded);
-  const scratch = await mkdtemp(path.join(await realpath(tmpdir()), "direct-review-probe-"));
+  const scratch = privateTemporaryDirectory("direct-review-probe-");
   let settled = true;
   try {
     need(excluded.every((root) => separate(scratch, root)) && privatePath(scratch), "Native CLI help requires a private disposable directory");
@@ -224,8 +224,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   const observeSource = () => probe ? { head: request.snapshot.target, statusSha256: hash("synthetic"),
     contentSha256: expect.exportSha256 } : observeWorktree(workspace);
   const files = new Map(prepared.manifest.packets[index].paths.map((name) => [name, prepared.files.get(name)]));
-  const temp = await realpath(tmpdir());
-  const scratch = await mkdtemp(path.join(temp, "direct-review-"));
+  const scratch = privateTemporaryDirectory("direct-review-");
   const cwd = path.join(scratch, "packet");
   const promptFile = path.join(scratch, "prompt.txt");
   const maxTurns = config.client === "claude" && config.maxRequests !== undefined ? Math.min(128, config.maxRequests) : undefined;

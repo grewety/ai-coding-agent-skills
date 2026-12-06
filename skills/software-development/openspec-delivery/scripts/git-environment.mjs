@@ -257,3 +257,7 @@ export function prefetchSizes(repo, entries, fileLimit) {
 }
 const gitBytes = (repo, ...args) => runGit(repo, 64 * 1024 * 1024, args);
 export const git = (repo, ...args) => decode(gitBytes(repo, ...args), "Git output is not valid UTF-8");
+export function gitReportedPath(repo, ...args) {
+  const observed = git(repo, "rev-parse", ...args).trim();
+  return process.platform === "win32" ? path.normalize(observed) : observed;
+}

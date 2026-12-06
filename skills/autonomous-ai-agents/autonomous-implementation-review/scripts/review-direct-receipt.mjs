@@ -568,7 +568,12 @@ export function admitReceipt(request, context, report, index, reference, packet,
       fields(finding, ["severity", ...details], "candidate finding");
       body(finding, versioned && legacyCitations);
       need(["critical", "high", "medium", "low"].includes(finding.severity), "Invalid finding severity");
-      if (!["base/", "target/"].some((prefix) => packet.paths.includes(prefix + finding.path))) {
+      const gitFile = ["base/", "target/"].some((prefix) => packet.paths.includes(prefix + finding.path));
+      const assignedAttachment = versioned && !legacyCitations && packet.paths.includes(finding.path) &&
+        (finding.path === "review-context.json" || finding.path.startsWith("context/"));
+      // Findings about assigned export attachments still block this review, but
+      // they never enter the carryover ledger, which requires a Git preimage.
+      if (!gitFile && !assignedAttachment) {
         need(versioned, "Finding outside assigned diff files");
         const note = { kind: "out-of-packet", packet: index + 1, finding };
         warnings.push({ ...note, id: hash(jsonBytes(note)) });

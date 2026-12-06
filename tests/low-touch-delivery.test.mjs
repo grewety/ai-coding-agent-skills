@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, re
 import os from "node:os";
 import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { fixturePythonPath } from "./review-direct-fixture.mjs";
+import { buildWindowsReviewFixture, fixturePythonPath } from "./review-direct-fixture.mjs";
 import { candidate, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, policyContext, proveTaskCompletion } from
   "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { charterObservation, proposalFreeze, verifyBriefContinuation } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
@@ -42,7 +42,7 @@ test("delivery policy preserves the integrated accounting mode for brief continu
     assert.equal(policy.lowTouch.budget?.mode, payload.budget?.mode);
   }
 });
-const gateArgv = ["/usr/bin/true"];
+const gateArgv = process.platform === "win32" ? ["node", "-e", "process.exit(0)"] : ["/usr/bin/true"];
 const baselineTemplates = new Map();
 const templateRoots = new Set();
 function templatePermissions(dir, writable) {
@@ -71,10 +71,11 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
   if (!baselineTemplates.has(key)) {
     const template = mkdtempSync(path.join(realpathSync(os.tmpdir()), "lt-tpl-"));
     templateRoots.add(template);
-    const templateGit = (...args) => execFileSync("/usr/bin/git", ["-C", template, ...args], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    const templateGit = (...args) => execFileSync((process.platform === "win32" ? "git" : "/usr/bin/git"), ["-C", template, ...args], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" },
     }).trim();
     templateGit("init", "-b", "main");
+    if (process.platform === "win32") templateGit("config", "core.longpaths", "true");
     // Under the isolated POSIX test environment Git's built-in default is
     // already false; retain the explicit override for ambient or Windows runs.
     if (process.platform === "win32" || process.env.GIT_CONFIG_NOSYSTEM !== "1" || process.env.GIT_CONFIG_GLOBAL !== "/dev/null") {
@@ -97,8 +98,8 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
   const baseline = baselineTemplates.get(key);
   cpSync(baseline.template, repo, { recursive: true });
   templatePermissions(repo, true);
-  const git = (...args) => execFileSync("/usr/bin/git", ["-C", repo, ...args],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim();
+  const git = (...args) => execFileSync((process.platform === "win32" ? "git" : "/usr/bin/git"), ["-C", repo, ...args],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" } }).trim();
   const write = (file, value) => {
     mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     writeFileSync(path.join(repo, file), value);
@@ -541,7 +542,7 @@ test("exact task child proves only lowercase accepted changes and requires diffe
   for (const [extra, expected] of [
     [() => f.write(dir + "/tasks.md", tasks.replace("[ ] 1.1", "[X] 1.1")), /lowercase/],
     [() => f.write(dir + "/tasks.md", tasks.replaceAll("[ ]", "[x]")), /other byte|Planning content/],
-    [() => chmodSync(path.join(f.repo, dir, "tasks.md"), 0o755), /Planning content|file mode/],
+    [() => { f.git("add", "--", dir + "/tasks.md"); f.git("update-index", "--chmod=+x", dir + "/tasks.md"); if (process.platform !== "win32") chmodSync(path.join(f.repo, dir, "tasks.md"), 0o755); }, /Planning content|file mode/],
     [() => f.write("extra.txt", "Extra source change"), /only the native/],
   ]) {
     f.git("reset", "--hard", reviewedParent);
@@ -584,8 +585,9 @@ test("standing authority matches exact repository event, target, cost, configura
 });
 
 function harnessBinding(root) {
-  const executable = path.join(root, "adapter");
-  const bytes = "#!/bin/sh\nexit 1\n";
+  const windows = process.platform === "win32";
+  const executable = path.join(root, windows ? "adapter.exe" : "adapter");
+  const bytes = windows ? readFileSync(path.join(process.env.SystemRoot, "System32", "whoami.exe")) : "#!/bin/sh\nexit 1\n";
   writeFileSync(executable, bytes, { mode: 0o700 });
   return { id: "fixture", kind: "cli", executable, executableSha256: sha256(bytes), args: [],
     timeoutMs: 1000, maxAgeMs: 60000, exposure: "local-only" };
@@ -594,7 +596,7 @@ function harnessBinding(root) {
 function harnessSeal(root, binding, configurationSha256, candidate, overrides = {}) {
   const file = path.join(root, "retained-harness.json");
   const result = { schemaVersion: 1, harnessId: binding.id, candidate, verdict: "pass", findings: [],
-    observedAt: new Date().toISOString() };
+    observedAt: new Date(Date.now()).toISOString() };
   const bytes = Buffer.from(JSON.stringify({ schemaVersion: 2, harnessId: binding.id, candidate, configurationSha256,
     executableSha256: binding.executableSha256, resultSha256: sha256(JSON.stringify(result)), result, ...overrides }) + "\n");
   writeFileSync(file, bytes, { mode: 0o400 });
@@ -625,8 +627,12 @@ test("host-owned CLI and MCP harnesses both seal the committed SHA and fail clos
   const linked = path.join(f.root, "linked-checkout");
   f.git("worktree", "add", "--detach", linked, plan);
   f.git("clone", "--no-local", "--no-checkout", f.repo, checkout);
-  const cloneGit = (...args) => execFileSync("/usr/bin/git", ["-C", checkout, ...args], { stdio: "ignore" });
+  const cloneGit = (...args) => execFileSync((process.platform === "win32" ? "git" : "/usr/bin/git"), ["-C", checkout, ...args], { stdio: "ignore" });
   cloneGit("checkout", "--detach", plan);
+  if (process.platform === 'win32') {
+    await assert.rejects(deliveryCommand('run-harness', { ...f, plan, checkout, candidate: plan }), /requires a POSIX host/);
+    return;
+  }
   const directHost = { schemaVersion: 3, reviewer: { client: "claude", model: "claude-fixture" }, maxBudgetUsd: 0.25 };
   for (const [name, kind, hostSettings] of [
     ["cli", "cli", { schemaVersion: 1 }],
@@ -762,18 +768,24 @@ test("candidate export includes custom artifacts and omits reserved vault preima
   writeFileSync(paths.request, bytes);
   const bin = path.join(f.root, "bin");
   mkdirSync(bin, { mode: 0o700 });
-  const fake = path.join(bin, "claude");
-  const python = fixturePythonPath();
-  writeFileSync(fake, `#!${python} -I
+  if (process.platform === "win32") {
+    writeFileSync(path.join(f.root, "fixture.cjs"), "if (process.argv.includes('--help')) console.log('--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools'); else process.exitCode = 91;\n");
+    await buildWindowsReviewFixture(bin, "claude");
+  } else {
+    const fake = path.join(bin, "claude");
+    const python = fixturePythonPath();
+    writeFileSync(fake, `#!${python} -I
 import sys
 if '--version' in sys.argv: print('2.1.330 (Claude Code)')
 elif '--help' in sys.argv: print('--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools')
 else: sys.exit(91)
 `, { mode: 0o700 });
+  }
   const originalPath = process.env.PATH;
   process.env.PATH = bin + path.delimiter + originalPath;
   t.after(() => { process.env.PATH = originalPath; });
-  const config = { schemaVersion: 3, reviewer: { client: "claude", model: "claude-fixture", timeoutMs: 4000 }, maxBudgetUsd: 0.25 };
+  const config = { schemaVersion: 3, reviewer: { client: "claude", model: "claude-fixture",
+    timeoutMs: process.platform === "win32" ? 15000 : 4000 }, maxBudgetUsd: 0.25 };
   const checkArguments = ["--request", paths.request, "--expect", paths.expect, "--export", paths.export, "--host-config", paths.host];
   const data = jsonBytes(config);
   writeFileSync(paths.host, data, { mode: 0o600 });
@@ -813,6 +825,8 @@ else: sys.exit(91)
   await assert.rejects(reviewCommand(["--check", ...checkArguments], neverRuntime), /configuration pin differs/);
 
   await t.test("configured reviewer requires an independent seal before offline or live admission", async (t) => {
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now);
     const adapter = harnessBinding(f.root);
     const hostBytes = jsonBytes({ ...config, localHarness: adapter });
     const configurationSha256 = sha256(hostBytes);
@@ -840,9 +854,18 @@ else: sys.exit(91)
     retain(copied);
     await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /private host-retained seal outside/);
     retain(seal);
-    chmodSync(paths.expect, 0o644);
-    await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /Untrusted configuration ownership/);
-    chmodSync(paths.expect, 0o600);
+    const setExpectationAccess = (publicRead) => {
+      if (process.platform !== "win32") return chmodSync(paths.expect, publicRead ? 0o644 : 0o600);
+      const icacls = path.join(process.env.SystemRoot, "System32", "icacls.exe");
+      const permissions = publicRead ? ["/grant", "*S-1-1-0:(RX)"] : ["/remove:g", "*S-1-1-0"];
+      execFileSync(icacls, [path.toNamespacedPath(paths.expect), ...permissions]);
+    };
+    setExpectationAccess(true);
+    try {
+      await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /Untrusted configuration ownership/);
+    } finally {
+      setExpectationAccess(false);
+    }
 
     retain({ ...seal, sha256: "0".repeat(64) });
     await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /seal SHA-256 mismatch/);

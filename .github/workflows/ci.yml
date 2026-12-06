@@ -17,7 +17,7 @@ jobs:
   verify-native:
     name: Verify skills (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +32,15 @@ jobs:
         run: |
           $gitRoot = Split-Path (Split-Path (Get-Command git).Source)
           Join-Path $gitRoot 'usr/bin' >> $env:GITHUB_PATH
+          $py = Get-ChildItem 'C:\hostedtoolcache\windows\Python\3.*\x64\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $py) { throw 'Expected hosted Windows Python 3 x64 installation' }
+          $pyDir = Split-Path $py.FullName
+          $pyParent = Split-Path $pyDir
+          icacls $pyParent /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+          icacls $pyDir /reset | Out-Null
+          icacls $py.FullName /reset | Out-Null
+          $pyDir >> $env:GITHUB_PATH
+          Add-MpPreference -ExclusionPath $env:TEMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -40,10 +49,7 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: npm ci
-      - if: matrix.os == 'ubuntu-latest'
-        run: npm test
-      - if: matrix.os == 'macos-latest' || matrix.os == 'windows-latest'
-        run: npm test -- --portable
+      - run: npm test
       - run: npm run build
   verify:
     name: verify

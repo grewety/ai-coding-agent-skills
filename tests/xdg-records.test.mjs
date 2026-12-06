@@ -67,9 +67,9 @@ test("explicit path pins win and legacy host discovery only advises explicit sel
     assert.deepEqual([hostConfig, records, worktrees], ["/xdg/config/openspec-delivery/demo/host.json",
       "/xdg/state/openspec-delivery/demo/changes/sample", "/xdg/cache/openspec-delivery/demo/worktrees"]);
     assert.ok(warnings.some((message) => message.includes("/home/alice/verification-records/demo/host-configs")));
-    assert.throws(() => resolveRecordsLayout({ ...fixture, env: { ...env, OPENSPEC_DELIVERY_HOST_CONFIG: "/env/state/host.json" } }),
+    assert.throws(() => resolveRecordsLayout({ ...fixture, platform: "linux", env: { ...env, OPENSPEC_DELIVERY_HOST_CONFIG: "/env/state/host.json" } }),
       /requires --host-config/);
-    assert.throws(() => resolveRecordsLayout({ ...fixture, repo: "/env", env }), /overlaps the working tree/);
+    assert.throws(() => resolveRecordsLayout({ ...fixture, platform: "linux", repo: "/env", env }), /overlaps the working tree/);
     assert.throws(() => resolveRecordsLayout({ ...fixture, change: ".." }), /Unsafe project or change/);
   }
 });
@@ -132,7 +132,8 @@ function repository(t) {
   return { root, repo, git, gitAt, base, options, layout };
 }
 
-test("dry run and prune protect active, unshipped, recent, unsafe and legacy entries", { skip: process.platform === "win32" }, async (t) => {
+test("dry run and prune protect active, unshipped, recent, unsafe and legacy entries",
+  { skip: process.platform === "win32" && "fixture models private records using POSIX ownership and permissions" }, async (t) => {
   const f = repository(t);
   const old = Date.now(), now = old + 10 * day;
   for (const change of ["finished", "branch-active", "workspace-active", "alias", "legacy", "unknown", "bad-receipt"]) {
@@ -175,7 +176,8 @@ test("dry run and prune protect active, unshipped, recent, unsafe and legacy ent
   assert.throws(() => pruneRecords({ ...f.options, ttlDays: -1 }, now), /Invalid TTL/);
 });
 
-test("managed gate captures retain unique evidence on corrections and quarantine settled failures", { skip: process.platform === "win32" }, async (t) => {
+test("managed gate captures retain unique evidence on corrections and quarantine settled failures",
+  { skip: process.platform === "win32" && "fixture uses POSIX private records and gate scratch setup" }, async (t) => {
   const f = repository(t);
   const planDir = path.join(f.repo, "openspec", "changes", "sample");
   mkdirSync(path.join(planDir, "specs", "sample"), { recursive: true });
@@ -233,7 +235,7 @@ test("managed gate captures retain unique evidence on corrections and quarantine
 });
 
 test("protected scratch retirement waits for settled writers, deregisters the worktree and preserves untracked files",
-  { skip: process.platform === "win32" }, async (t) => {
+  { skip: process.platform === "win32" && "fixture uses POSIX private scratch and filesystem ownership" }, async (t) => {
     const f = repository(t);
     delivery.recordsPath(f.layout.worktrees, { create: true, privateDirectory: true });
     const workspace = path.join(f.layout.worktrees, "sample-gate");

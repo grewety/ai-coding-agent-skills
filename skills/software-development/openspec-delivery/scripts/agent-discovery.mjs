@@ -391,6 +391,13 @@ export function resolveInstalledExecutable(name, { searchPath = process.env.PATH
   return match.file;
 }
 
+export function resolveNativePython({ excluded = [] } = {}) {
+  const name = process.platform === "win32" ? "python" : "python3";
+  if (process.platform !== "darwin") return resolveInstalledExecutable(name, { excluded });
+  try { return resolveInstalledExecutable(name, { excluded }); }
+  catch { return resolveInstalledExecutable(name, { searchPath: "/usr/bin", excluded }); }
+}
+
 function versionCommand(file, windows) {
   const extension = path.extname(file).toLowerCase();
   if (!windows || !windowsEntries.slice(1).includes(extension)) return { executable: file, args: ["--version"] };
@@ -398,7 +405,7 @@ function versionCommand(file, windows) {
   if (!system || !absolute(system)) return null;
   if (extension === ".ps1") {
     const executable = trustedHostPath(path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
-    return executable && { executable, args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", file, "--version"] };
+    return executable && { executable, args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-File", file, "--version"] };
   }
   // CMD expands percent and command metacharacters even on otherwise valid
   // Windows paths. Refuse ambiguous paths and pass only the fixed probe.
@@ -437,12 +444,15 @@ export function observeVersion(file, { run, searchPath = process.env.PATH ?? "",
     XDG_DATA_HOME: "/nonexistent", XDG_CACHE_HOME: "/nonexistent", XDG_STATE_HOME: "/nonexistent",
     LC_ALL: "C", CI: "1", NO_COLOR: "1", DISABLE_TELEMETRY: "1", DISABLE_AUTOUPDATER: "1" };
   const windows = process.platform === "win32";
-  if (windows) Object.assign(env, { SystemRoot: process.env.SystemRoot, USERPROFILE: path.join(path.parse(file).root, "Nonexistent"),
+  if (windows) Object.assign(env, { SystemRoot: process.env.SystemRoot, WINDIR: process.env.SystemRoot,
+    PSModulePath: path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+    USERPROFILE: path.join(path.parse(file).root, "Nonexistent"),
     APPDATA: path.join(path.parse(file).root, "Nonexistent"), LOCALAPPDATA: path.join(path.parse(file).root, "Nonexistent") });
   const command = versionCommand(file, windows);
   if (!command) return null;
+  const ps1 = windows && path.extname(file).toLowerCase() === ".ps1";
   const options = { cwd: path.parse(file).root, env, windowsHide: windows,
-    windowsVerbatimArguments: command.batch, timeout: 1800, killSignal: "SIGKILL",
+    windowsVerbatimArguments: command.batch, timeout: ps1 ? 5000 : 1800, killSignal: "SIGKILL",
     maxBuffer: 4096, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
   const result = !run && windows && windowsEntries.slice(1).includes(path.extname(file).toLowerCase()) ?
     observeWindowsShim(command, options) : (run ?? spawnSync)(command.executable, command.args, options);

@@ -448,8 +448,8 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
         "An unresolved citation requires a review bound to its retained evidence");
       need((scope.budget.mode !== "tokens" || scope.tokenInvocations) && equal(scope.budget, policy.budget) && validReservation({ ...scope, schemaVersion: 2 }),
         "Review reservation differs from authorized budget");
-      const rounds = records.filter((entry) => entry.phase === scope.phase && entry.purpose === scope.purpose);
-      need(rounds.length < effective.budget.maxRounds,
+      const rounds = records.filter((entry) => !entry.recovery && entry.phase === scope.phase && entry.purpose === scope.purpose);
+      need(recovery || rounds.length < effective.budget.maxRounds,
         "Review round cap reached. Seek a cross-family second opinion or an operator Decision Card for unresolved findings.");
       const recoveries = records.filter((entry) => entry.recovery).length;
       need(recovery ? recoveries < effective.maxAutoRecoveries : records.length - recoveries < effective.maxReviews,

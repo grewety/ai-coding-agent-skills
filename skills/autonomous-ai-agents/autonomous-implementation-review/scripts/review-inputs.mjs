@@ -249,6 +249,9 @@ function rememberGit(key, bytes) {
 }
 
 function prefetchReviewBlobs(workspace, entries) {
+  // This optimization relies on the Linux verified object store and its
+  // fixed system Git. Other hosts use the regular guarded Git reader.
+  if (process.platform !== "linux") return;
   const store = verifiedStore(workspace);
   if (!store) return;
   const oids = [...new Set(entries.filter(entry => entry && ["100644", "100755"].includes(entry.mode) && sha(entry.oid))

@@ -136,8 +136,10 @@ export function finishCreditJournal(records, finish, grantSha256) {
         if (error.code === "EEXIST") return null;
         throw error;
       }
-      const directory = openSync(records, "r");
-      try { fsyncSync(directory); } finally { closeSync(directory); }
+      if (process.platform !== "win32") {
+        const directory = openSync(records, "r");
+        try { fsyncSync(directory); } finally { closeSync(directory); }
+      }
       return { ...entry, sha256: sha256(bytes) };
     } finally { unlinkSync(temp); }
   } };

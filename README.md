@@ -889,9 +889,9 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.23.0 and its affected
-`openspec-development` plugin 1.23.0; `openspec-next` is 0.11.0 and
-`autonomous-orchestration` is 1.27.1 (core skill 0.37.0). The `delivery-operations`
+Current source versions are delivery 1.23.1 and its affected
+`openspec-development` plugin 1.23.1; `openspec-next` is 0.11.0 and
+`autonomous-orchestration` is 1.27.2 (core skill 0.37.1). The `delivery-operations`
 bundle is 1.10.0, wiki sync is 1.8.1, and Supervisor is 1.6.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
@@ -959,7 +959,7 @@ use `--force` to bypass security findings; `--yes` only skips the install questi
 
 Pull requests run credential-free checks. Pushes to main and manual publishing runs build and test before deploying dist/ to GitHub Pages. Deployment packages dot-directories explicitly because the stock upload-pages-artifact action omits them.
 
-The build tests cover metadata, workflow contracts, complete inventories, forbidden paths, symlinks, and deployment packaging. On Linux, `npm test` runs selected fixture suites in isolated process shards and schedules historically slow jobs first; each shard has private scratch paths. `npm test -- --serial` runs the complete inventory serially without sharding. Release verification must additionally fetch the live index and every advertised file and exercise actual Hermes discovery/installation in an isolated scratch home.
+The build tests cover metadata, workflow contracts, complete inventories, forbidden paths, symlinks, and deployment packaging. CI runs the full `npm test` inventory on Ubuntu, macOS, and Windows. Long fixture suites use weighted process shards with private scratch paths. Platform-specific fixtures run where their native prerequisites are available. New or revised platform skip guards state the reason. `npm test -- --serial` runs the complete inventory serially without sharding. Release verification must additionally fetch the live index and every advertised file and exercise actual Hermes discovery and installation in an isolated scratch home.
 
 ## Provenance and license
 

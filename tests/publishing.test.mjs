@@ -21,8 +21,10 @@ test("Pages artifact includes the hidden endpoint and Claude downloads", async (
   const scratch = await mkdtemp(path.join(os.tmpdir(), "skills-pages-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   await buildDistribution({ root, output: path.join(scratch, "dist") });
-  await execFileAsync("sh", ["-c", archive.run], { cwd: scratch, env: { ...process.env, RUNNER_TEMP: scratch } });
-  const { stdout: inventory } = await execFileAsync("tar", ["-tf", path.join(scratch, "artifact.tar")], { encoding: "utf8" });
+  // Keep the archive path relative to the fixture root. GNU tar interprets
+  // drive letters in archive arguments as remote host names.
+  await execFileAsync("sh", ["-c", archive.run], { cwd: scratch, env: { ...process.env, RUNNER_TEMP: "." } });
+  const { stdout: inventory } = await execFileAsync("tar", ["-tf", "artifact.tar"], { cwd: scratch, encoding: "utf8" });
   assert.match(inventory, /\.well-known\/skills\/index\.json/);
   assert.match(inventory, /downloads\/openspec-development\.plugin\.zip/);
   assert.match(inventory, /downloads\/autonomous-orchestration\.plugin\.zip/);

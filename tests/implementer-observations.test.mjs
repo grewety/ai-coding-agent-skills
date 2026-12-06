@@ -36,6 +36,8 @@ test("the exact Codex warning is admitted once between the thread and first turn
   assert.deepEqual(audit([threadStarted, warning, ...turn]), completed);
   const relocated = warningWith({ message: warning.item.message.replace("/tmp/fixture-codex/", "/srv/fixture/.codex_2/") });
   assert.deepEqual(audit([threadStarted, relocated, ...turn]), completed);
+  const windows = warningWith({ message: warning.item.message.replace("/tmp/fixture-codex/config.toml", "C:\\fixture\\.codex\\config.toml") });
+  assert.deepEqual(audit([threadStarted, windows, ...turn]), completed);
 });
 
 test("genuine pre-turn errors and unknown events still fail admission", () => {
@@ -57,6 +59,15 @@ test("altered warning text and malformed config locations fail admission", () =>
     message.replace("/tmp/", "/tmp/../"),
     message.replace("/config.toml", "/settings.toml"),
     message.replace("/config.toml.", "/config.toml. Synthetic failure at /tmp/other/config.toml."),
+    ...[
+      "C:\\fixture\\..\\.codex\\config.toml",
+      "C:fixture\\.codex\\config.toml",
+      "fixture\\.codex\\config.toml",
+      "\\\\fixture\\share\\.codex\\config.toml",
+      "C:\\fixture/.codex\\config.toml",
+      "C:\\fixture\\.codex\\settings.toml",
+      "C:\\fixture\\.codex\\config.toml. Synthetic failure at C:\\other\\config.toml",
+    ].map(location => message.replace("/tmp/fixture-codex/config.toml", location)),
     `${message} Extra message.`,
     `${message}\n`,
     message.slice(0, -1),

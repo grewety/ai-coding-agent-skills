@@ -11,6 +11,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as core from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 
+const syntheticWorkspace = path.join(os.tmpdir(), "synthetic", "worktree");
+const transportCaptures = path.join(os.tmpdir(), "transport-captures");
+const workerScratch = path.join(os.tmpdir(), "worker-scratch");
+
 const resolveChangeEvidenceUrl = async (
   change,
   relativePath,
@@ -252,7 +256,7 @@ test("bootstrapSupervisorDecision admits only initial task 3.1 with an independe
     },
     request: {
       requestSha256: "c".repeat(64),
-      workspace: "/synthetic/worktree",
+      workspace: syntheticWorkspace,
       client: "claude-code",
       version: "2.1.327",
       provider: "anthropic",
@@ -496,10 +500,10 @@ test("preparePromptTransport uses non-argv routes for all four qualified clients
       version,
       role: "reviewer",
       session: "rev-1",
-      workspace: "/synthetic/worktree",
+      workspace: syntheticWorkspace,
       profile: client === "hermes" ? "hermes-dev-review" : null,
       prompt,
-      captureDir: "/tmp/transport-captures",
+      captureDir: transportCaptures,
     });
     assert.equal(t.action, "ready");
     assert.equal(t.route, expectedRoute);
@@ -524,9 +528,9 @@ test("preparePromptTransport uses non-argv routes for all four qualified clients
         version: "0.23.2",
         role: "reviewer",
         session: "rev-1",
-        workspace: "/synthetic/worktree",
+        workspace: syntheticWorkspace,
         prompt,
-        captureDir: "/tmp/transport-captures",
+        captureDir: transportCaptures,
       }),
     /verified profile/,
   );
@@ -536,9 +540,9 @@ test("preparePromptTransport uses non-argv routes for all four qualified clients
       version: "2.1.327",
       role: "reviewer",
       session: "rev-1",
-      workspace: "/synthetic/worktree",
+      workspace: syntheticWorkspace,
       prompt,
-      captureDir: "/tmp/transport-captures",
+      captureDir: transportCaptures,
       preferredRoute: "prompt-file",
     }),
   );
@@ -548,9 +552,9 @@ test("preparePromptTransport uses non-argv routes for all four qualified clients
     version: "2.1.327",
     role: "reviewer",
     session: "rev-1",
-    workspace: "/synthetic/worktree",
+    workspace: syntheticWorkspace,
     prompt,
-    captureDir: "/tmp/transport-captures",
+    captureDir: transportCaptures,
     maxPayloadBytes: 1024,
   });
   assert.equal(oversized.action, "stop");
@@ -561,9 +565,9 @@ test("preparePromptTransport uses non-argv routes for all four qualified clients
     version: "0.169.0",
     role: "implementer",
     session: "impl-1",
-    workspace: "/synthetic/worktree",
+    workspace: syntheticWorkspace,
     prompt: "Short assignment",
-    captureDir: "/tmp/transport-captures",
+    captureDir: transportCaptures,
     failure: { transient: true, priorRetries: 0 },
   });
   assert.equal(retryOnce.action, "retry-once");
@@ -574,9 +578,9 @@ test("preparePromptTransport uses non-argv routes for all four qualified clients
     version: "0.169.0",
     role: "implementer",
     session: "impl-1",
-    workspace: "/synthetic/worktree",
+    workspace: syntheticWorkspace,
     prompt: "Short assignment",
-    captureDir: "/tmp/transport-captures",
+    captureDir: transportCaptures,
     failure: { transient: true, priorRetries: 1 },
   });
   assert.equal(exhausted.action, "stop");
@@ -588,9 +592,9 @@ test("supervision, process-boundary violations, interaction exposure, view clean
   const launched = core.superviseWorkerLaunch({
     adapter: "hermes",
     role: "implementer",
-    workspace: "/synthetic/worktree",
+    workspace: syntheticWorkspace,
     ...proc,
-    scratchRoot: "/tmp/worker-scratch",
+    scratchRoot: workerScratch,
     herdrEnvPresent: true,
   });
   assert.equal(launched.terminalFirst, true);
@@ -602,7 +606,7 @@ test("supervision, process-boundary violations, interaction exposure, view clean
     reason: "violation",
     violation: "reviewer-write-escalation",
     process: proc,
-    scratchRoot: "/tmp/worker-scratch",
+    scratchRoot: workerScratch,
     identityReadback: { verified: true, immediate: true, process: proc },
   });
   assert.equal(violation.action, "violation-stopped");
@@ -616,7 +620,7 @@ test("supervision, process-boundary violations, interaction exposure, view clean
     role: "implementer",
     reason: "budget-exhausted",
     process: proc,
-    scratchRoot: "/tmp/worker-scratch",
+    scratchRoot: workerScratch,
     identityReadback: { verified: false, immediate: true, process: proc },
   });
   assert.equal(unverified.action, "preserve-unverified");

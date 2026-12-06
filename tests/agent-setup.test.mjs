@@ -3,9 +3,10 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { fixtureTest as test } from "./test-shards.mjs";
 import { applySetup, previewSetup, readWorksetOpener } from "../skills/software-development/openspec-delivery/scripts/agent-setup.mjs";
-import { hashBytes, inspectPinnedFile, jsonBytes } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
+import { hashBytes, inspectPinnedFile, jsonBytes, privatePath, privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 import { readRoleBindings } from "../skills/software-development/openspec-delivery/scripts/agent-role-config.mjs";
 import { detectAgents, observeVersion, resolveInstalledExecutable } from "../skills/software-development/openspec-delivery/scripts/agent-discovery.mjs";
 import { detectAgents as detectOrchestrationAgents, observeVersion as observeOrchestrationVersion } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
@@ -14,22 +15,71 @@ import { pilotDisposition, qualificationInventory } from "../skills/software-dev
 import { checkRoleIndependence, roleConfig, verifyEffectiveRole } from "../skills/software-development/openspec-delivery/scripts/role-config.mjs";
 import { auditVersion, reportedVersion } from "../skills/software-development/openspec-delivery/scripts/runtime-version.mjs";
 
+const windowsHost = process.platform === "win32";
+const executableName = name => windowsHost ? name + ".exe" : name;
+let nativeFixture;
+function executableFixture(root, name, shellBody) {
+  const command = path.join(root, executableName(name));
+  if (windowsHost && !nativeFixture) {
+    const source = path.join(root, "fixture.cs");
+    const output = path.join(root, "native-fixture.exe");
+    writeFileSync(source, `using System;
+using System.IO;
+class Fixture {
+  public static void Main(string[] args) {
+    string command = Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]);
+    if (args.Length != 0 && args[0] == "--version") Console.WriteLine(command == "agy" ? "1.5.21" : "codex-cli 0.172.0");
+    else foreach (string arg in args) Console.WriteLine(arg);
+  }
+}`);
+    const csc = path.join(process.env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+    const result = spawnSync(csc, ["/nologo", "/target:exe", "/out:" + output, source], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    nativeFixture = readFileSync(output);
+  }
+  const bytes = windowsHost ? nativeFixture : Buffer.from(shellBody);
+  writeFileSync(command, bytes, { mode: 0o700 });
+  return { path: command, sha256: hashBytes(bytes) };
+}
 function fixture(t) {
-  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "agent-setup-"));
+  const root = privateTemporaryDirectory("agent-setup-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  if (windowsHost) {
+    const previousPath = process.env.PATH;
+    process.env.PATH = root;
+    t.after(() => { process.env.PATH = previousPath; });
+  }
   const directory = path.join(root, "host");
   const workspace = path.join(root, "workspace");
   mkdirSync(directory, { mode: 0o700 });
   mkdirSync(workspace, { mode: 0o700 });
-  const command = path.join(root, "codex");
   const executableBytes = '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "codex-cli 0.172.0\\n"; else printf "%s\\n" "$@"; fi\n';
-  writeFileSync(command, executableBytes, { mode: 0o700 });
-  const executable = { path: command, sha256: hashBytes(executableBytes) };
+  const executable = executableFixture(root, "codex", executableBytes);
+  const command = executable.path;
   const codex = { client: "codex", provider: "openai", model: "gpt-fixture", reasoningEffort: "high", executable };
   return { root, workspace, command, executable, codex, input: { schemaVersion: 2, directory,
     roles: { orchestrator: codex, implementer: codex, helper: null }, interPacketDelayMs: 100, maxBudgetUsd: 1,
     reviewer: { client: "claude", model: "claude-fixture", timeoutMs: 5000 } } };
 }
+
+test("Windows verifies private ACLs beyond the legacy path limit", { skip: !windowsHost && "requires native NTFS ACLs" }, (t) => {
+  const root = privateTemporaryDirectory("long-acl-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, "a".repeat(150), "b".repeat(150));
+  mkdirSync(directory, { recursive: true });
+  assert.ok(directory.length > 260);
+  assert.equal(privatePath(directory), true);
+  const icacls = path.join(process.env.SystemRoot, "System32", "icacls.exe");
+  const grant = spawnSync(icacls, [path.toNamespacedPath(directory), "/grant", "*S-1-1-0:(RX)"], { encoding: "utf8" });
+  assert.equal(grant.status, 0, grant.stdout + grant.stderr);
+  assert.equal(privatePath(directory), false);
+  const removeGrant = spawnSync(icacls, [path.toNamespacedPath(directory), "/remove:g", "*S-1-1-0"], { encoding: "utf8" });
+  assert.equal(removeGrant.status, 0, removeGrant.stdout + removeGrant.stderr);
+  assert.equal(privatePath(directory), true);
+  const junction = path.join(root, "junction");
+  symlinkSync(directory, junction, "junction");
+  assert.equal(privatePath(junction), false);
+});
 
 test("version audits preserve observed identity and independent checks", (t) => {
   assert.equal(auditVersion({}, "0.171.0", "0.171.0").comparison, "passed");
@@ -51,7 +101,7 @@ test("Windows discovery validates script shims but native resolution still requi
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const extension of [".cmd", ".ps1", ".bat"]) {
     const file = path.join(root, "openspec" + extension);
-    writeFileSync(file, extension === ".ps1" ? 'Write-Output "2.2.0"\n' : "@echo 2.2.0\r\n");
+    writeFileSync(file, extension === ".ps1" ? '[Console]::WriteLine("2.2.0")\n' : "@echo 2.2.0\r\n");
     const discover = (run) => detectAgents({ searchPath: root, run }).find(({ client }) => client === "openspec");
     const record = discover();
     assert.equal(record.status, "present", extension);
@@ -81,7 +131,7 @@ test("Windows discovery validates script shims but native resolution still requi
   mkdirSync(shims);
   const ps = path.join(shims, "openspec.ps1");
   writeFileSync(path.join(shims, "openspec.cmd"), "@exit /b 1\r\n");
-  writeFileSync(ps, 'Write-Output "2.2.0"\n');
+  writeFileSync(ps, '[Console]::WriteLine("2.2.0")\n');
   assert.equal(detectAgents({ searchPath: shims }).find(({ client }) => client === "openspec").executable, ps);
   unlinkSync(ps);
   for (const extension of [".cmd", ".bat"]) {
@@ -96,7 +146,7 @@ test("Windows discovery validates script shims but native resolution still requi
   symlinkSync(otherShim, alias, "file");
   assert.throws(() => resolveInstalledExecutable("openspec", { searchPath: shims }), /native executable unavailable/);
   assert.equal(detectAgents({ searchPath: shims }).find(({ client }) => client === "openspec").status, "unavailable");
-  writeFileSync(path.join(root, "openspec.ps1"), 'Write-Output "2.2.0"\n');
+  writeFileSync(path.join(root, "openspec.ps1"), '[Console]::WriteLine("2.2.0")\n');
   assert.equal(detectAgents({ searchPath: root }).find(({ client }) => client === "openspec").executable,
     path.join(root, "openspec.ps1"));
   const shim = path.join(root, "grok.cmd");
@@ -119,9 +169,12 @@ test("Windows shim probe settles the descendant on timeout", { skip: process.pla
   const witness = path.join(root, "child-pid.txt");
   writeFileSync(child, "setTimeout(() => {}, 15000);\n");
   writeFileSync(path.join(root, "openspec.ps1"), `
-    $worker = Start-Process -FilePath '${escape(process.execPath)}' -ArgumentList '"${escape(child)}"' -WindowStyle Hidden -PassThru
+    $psi = [Diagnostics.ProcessStartInfo]::new('${escape(process.execPath)}', '"${escape(child)}"')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $worker = [Diagnostics.Process]::Start($psi)
     [IO.File]::WriteAllText('${escape(witness)}', [string]$worker.Id)
-    Wait-Process -Id $worker.Id
+    $worker.WaitForExit()
   `);
   assert.equal(detectAgents({ searchPath: root }).find(({ client }) => client === "openspec").status, "unavailable");
   const pid = Number(readFileSync(witness, "utf8"));
@@ -154,7 +207,7 @@ test("agy implementer setup pins exact settings and requires separately held, ho
     return { path: file, sha256: hashBytes(bytes) };
   };
   const pin = (name, value) => write(name, jsonBytes(value));
-  const executable = write("agy", "#!/bin/sh\nprintf '1.5.21\\n'\n", 0o700);
+  const executable = executableFixture(f.root, "agy", "#!/bin/sh\nprintf '1.5.21\\n'\n");
   const implementer = { client: "agy", provider: "google", model: "fixture-gemini", reasoningEffort: "medium", transport: "stdin",
     executable, versionPolicy: "exact", exactVersion: "1.5.21", versionCheck: true };
   const options = { workspace: f.workspace };
@@ -200,14 +253,20 @@ test("discovery reports untrusted executables without probing and filters the pr
   const untrusted = path.join(shared, "bin");
   const linked = path.join(root, "linked");
   mkdirSync(untrusted, { recursive: true, mode: 0o700 });
-  chmodSync(shared, 0o770);
-  symlinkSync(untrusted, linked);
-  const claude = path.join(untrusted, "claude");
+  const makeWritable = (file) => {
+    if (!windowsHost) return chmodSync(file, 0o770);
+    const icacls = path.join(process.env.SystemRoot, "System32", "icacls.exe");
+    const result = spawnSync(icacls, [file, "/grant", "*S-1-1-0:(M)"], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  };
+  makeWritable(shared);
+  symlinkSync(untrusted, linked, windowsHost ? "junction" : "dir");
+  const claude = path.join(untrusted, executableName("claude"));
   writeFileSync(claude, '#!/bin/sh\nprintf "2.1.330 (Claude Code)\\n"\n', { mode: 0o700 });
-  symlinkSync(claude, path.join(root, "claude"));
-  const hermes = path.join(root, "hermes");
+  symlinkSync(claude, path.join(root, executableName("claude")), "file");
+  const hermes = path.join(root, executableName("hermes"));
   writeFileSync(hermes, '#!/bin/sh\nprintf "Hermes Agent v0.11.0\\n"\n', { mode: 0o700 });
-  chmodSync(hermes, 0o770);
+  makeWritable(hermes);
   const searchPath = [linked, root].join(path.delimiter);
   const probed = [];
   const detected = detectAgents({ searchPath, run: (entry, _args, options) => {
@@ -224,8 +283,8 @@ test("discovery reports untrusted executables without probing and filters the pr
     assert.equal(observed.version, null);
     assert.equal(observed.versionProbe, "untrusted-path");
   }
-  const cli = spawnSync(process.execPath, [new URL("../skills/software-development/openspec-delivery/scripts/detect-agents.mjs", import.meta.url).pathname],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { PATH: root } });
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/detect-agents.mjs", import.meta.url))],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { PATH: searchPath, ...(windowsHost ? { SystemRoot: process.env.SystemRoot } : {}) } });
   assert.equal(cli.status, 0, cli.stderr);
   const observed = JSON.parse(cli.stdout).agents;
   assert.equal(observed.find(({ client }) => client === "codex").version, "0.172.0");
@@ -235,8 +294,8 @@ test("discovery reports untrusted executables without probing and filters the pr
 
 test("Grok discovery prefers the current executable and retains the legacy client and executable fallback", (t) => {
   const { root } = fixture(t);
-  const current = path.join(root, "grok");
-  const legacy = path.join(root, "grok-build");
+  const current = path.join(root, executableName("grok"));
+  const legacy = path.join(root, executableName("grok-build"));
   const plainVersion = "grok 1.0.92 (b06756fd6256)";
   let currentVersion = plainVersion;
   const run = (file, _args, { env }) => {
@@ -256,8 +315,10 @@ test("Grok discovery prefers the current executable and retains the legacy clien
   check("grok", null);
   writeFileSync(legacy, "#!/bin/sh\n", { mode: 0o700 });
   check("grok-build", legacy);
-  writeFileSync(current, "#!/bin/sh\n", { mode: 0o600 });
-  check("grok-build", legacy);
+  if (!windowsHost) {
+    writeFileSync(current, "#!/bin/sh\n", { mode: 0o600 });
+    check("grok-build", legacy);
+  } else writeFileSync(current, "synthetic native entry");
   chmodSync(current, 0o700);
   for (const observed of [plainVersion, `${plainVersion} [stable]`]) {
     currentVersion = observed;
@@ -341,9 +402,10 @@ test("setup previews exact bytes, refuses drift and reads back independent role 
   assert.throws(() => readWorksetOpener(pin, [...native, "--model", "elsewhere"], { workspace }), /workset members/);
   assert.throws(() => readWorksetOpener(pin, native, { workspace, env: { OPENAI_BASE_URL: "fixture" } }), /override/);
   const opener = spawnSync(command, [...args, "--add-dir", workspace], { cwd: workspace, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-    env: { PATH: "/usr/bin:/bin", HOME: root } });
+    env: { PATH: windowsHost ? process.env.PATH : "/usr/bin:/bin", HOME: root,
+      ...(windowsHost ? { SystemRoot: process.env.SystemRoot } : {}) } });
   assert.equal(opener.status, 0, opener.stderr);
-  assert.deepEqual(opener.stdout.trimEnd().split("\n"), native);
+  assert.deepEqual(opener.stdout.trimEnd().split(/\r?\n/), native);
   assert.equal(JSON.parse(opener.stderr).observedVersion, "0.172.0");
   writeFileSync(preview.outputs[0].path, preview.outputs[0].utf8 + " ");
   assert.throws(() => readRoleBindings(pin), /SHA-256/);

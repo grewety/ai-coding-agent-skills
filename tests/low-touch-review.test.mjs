@@ -214,6 +214,19 @@ test("citation export keeps the declaration when its bytes match a changed posti
   assert.deepEqual([...files.keys()], names);
 });
 
+test("assigned export findings block the review without entering Git carryover", () => {
+  const binding = { session: "session", inventorySha256: digest };
+  const finding = { path: "context/review-gate-summary.json", line: 1, severity: "low",
+    impact: "wrong gate result", trigger: "gate replay", remedy: "correct evidence" };
+  const report = ["BEGIN_REVIEW_RECEIPT", "Verdict: Findings", `Target: ${sha}`,
+    JSON.stringify({ target: sha, packet: 1, findings: [finding], coverageLimitations: [], binding }), "END_REVIEW_RECEIPT"].join("\n");
+  const admit = paths => admitDirectReceipt({ mode: "candidate" }, { target: sha }, report, 0, "ref", { paths },
+    { framedOnly: true, strictFrame: true, binding, versioned: true });
+  assert.deepEqual(admit([finding.path]).findings, [finding]);
+  assert.equal(admit([finding.path]).warnings, undefined);
+  assert.deepEqual(admit(["context/other.json"]).warnings[0].finding, finding);
+});
+
 test("citation closure binds the first assigned postimage, exact excerpt and relevant hunk", async (t) => {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "citation-hunks-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -538,6 +551,29 @@ test("approach baseline reset requires a cleared correction and unchanged target
   await assert.rejects(claimReviewRun(next), /Invalid automatic/);
   await assert.rejects(claimReviewRun({ ...next, correctionCleared: true, scope: { ...next.scope, target: "c".repeat(40) } }), /Invalid automatic/);
   await claimReviewRun({ ...next, correctionCleared: true });
+});
+
+test("token reviews exclude verified recoveries from the ordinary round cap", async (t) => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "token-recovery-rounds-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const budget = { ...tokenBudget, maxChangeTokens: 50, maxRounds: 2 };
+  const policy = reviewAuthority(optIn({ budget }), { phase: "execution" });
+  const run = (attempt, target = sha) => {
+    const binding = scope(attempt, "execution", 1, target);
+    delete binding.upperUsdMicros;
+    return { root, excluded: [], policy, scope: { ...binding, budget: policy.budget, citationPriorStatus: null,
+      upperTokens: 10, invocations: 1, tokenInvocations: tokenInventory(1) } };
+  };
+  const first = run("first");
+  await claimReviewRun(first);
+  const launches = tokenLaunches(1);
+  await settleReviewRun(first, { settled: true, statusSha256: digest, tokenLaunches: launches,
+    tokenTelemetry: launches.map(usageFor) });
+  const recovery = { kind: "framing-retry", priorAttempt: "first", diagnostic: "invalid-receipt", statusSha256: digest, verified: true };
+  await assert.rejects(claimReviewRun({ ...run("invalid"), recovery: { ...recovery, verified: false } }), /Invalid automatic/);
+  await claimReviewRun({ ...run("recovery"), recovery });
+  await claimReviewRun(run("second", "c".repeat(40)));
+  await assert.rejects(claimReviewRun(run("over", "d".repeat(40))), /round cap reached/);
 });
 
 async function extensionFixture(t, packetCeiling) {
