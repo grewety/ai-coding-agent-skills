@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildExport, changedEntries, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
-import { readReviewBlobBatch, withReviewGitSnapshot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import { readReviewBlobBatch, reviewGitRoots, withReviewGitSnapshot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { directFixture, session } from "./review-direct-fixture.mjs";
 import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
@@ -63,16 +63,21 @@ test("review export rejects corrupted batched blob content", async (t) => {
 
 test("review snapshots detect topology changes between exports", async (t) => {
   const f = await directFixture(t);
+  f.git("config", "--local", "core.precomposeunicode", "true");
   const config = path.join(f.workspace, ".git/config");
-  const original = await readFile(config);
-  await withReviewGitSnapshot(async () => {
-    await buildExport(f.request);
-    try {
-      await writeFile(config, Buffer.concat([original, Buffer.from("\n[user]\n  name = Synthetic Snapshot Change\n")]));
-      await assert.rejects(buildExport(f.request), /Git object topology changed/);
-    } finally { await writeFile(config, original); }
-  });
-  assert.ok((await buildExport(f.request)).manifest);
+  for (const simple of [true, false]) {
+    if (!simple) f.git("config", "--local", "core.abbrev", "12");
+    const original = await readFile(config);
+    await withReviewGitSnapshot(async () => {
+      await buildExport(f.request);
+      assert.equal(Boolean(reviewGitRoots().get(f.workspace).simple), simple);
+      try {
+        f.git("config", "--local", "user.name", "Synthetic Snapshot Change");
+        await assert.rejects(buildExport(f.request), /Git object topology changed/);
+      } finally { await writeFile(config, original); }
+    });
+    assert.ok((await buildExport(f.request)).manifest);
+  }
 });
 
 test("review export verifies Git stores reached through a directory link", async (t) => {

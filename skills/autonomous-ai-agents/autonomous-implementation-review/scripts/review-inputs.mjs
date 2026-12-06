@@ -155,7 +155,8 @@ function simpleGitConfig(config) {
     const item = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*([^\\"#;]*)$/.exec(line);
     if (!section || !item || /[\x00-\x1f\u007f]/.test(item[2])) return false;
     const key = item[1].toLowerCase(), value = item[2].trim().toLowerCase();
-    if (section === "core" && !["repositoryformatversion", "filemode", "bare", "logallrefupdates", "hookspath", "ignorecase", "symlinks"].includes(key)) return false;
+    if (section === "core" && !["repositoryformatversion", "filemode", "bare", "logallrefupdates", "hookspath",
+      "ignorecase", "symlinks", "precomposeunicode"].includes(key)) return false;
     if (section === "core" && !["repositoryformatversion", "hookspath"].includes(key) && !["true", "false"].includes(value)) return false;
     if (section === "commit" && (key !== "gpgsign" || !["true", "false"].includes(value))) return false;
     if (section === "remote" && !["url", "fetch"].includes(key) || section === "branch" && !["remote", "merge"].includes(key)) return false;
@@ -365,7 +366,10 @@ function gitRoot(workspace, allowSimple = true) {
     need(!lstatSync(local, { throwIfNoEntry: false }), "Unsupported Git graft or alternate object store");
   }
   const stat = statSync(objects, { bigint: true });
-  return { identity: JSON.stringify([root, gitDir, common, objects, String(stat.dev), String(stat.ino), format]), format };
+  let configHash = null;
+  try { configHash = hash(readFileSync(path.join(common, "config"))); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  return { identity: JSON.stringify([root, gitDir, common, objects, String(stat.dev), String(stat.ino), format, configHash]), format };
 }
 
 export async function verifiedGitRoot(workspace) {
