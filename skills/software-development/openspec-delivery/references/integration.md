@@ -20,6 +20,10 @@ decision, bounded wait, and same-head resume under the retained finish grant.
    Only the orchestrator stages/commits under separately explicit authority.
    Preserve a clean committed candidate, actual passing gate output and independent
    review bound to it. No broad staging or unreviewed incidental files.
+   When authorized native promotion creates a capability, run the
+   [promoted spec identity guard](delivery-runtime.md#promoted-spec-identity)
+   before metadata validation and the implementation commit. The pre-promotion
+   HEAD supplies the committed delta inventory.
    Use [finish readiness](delivery-runtime.md#handover-and-finish-readiness)
    to verify native outcome completion, requirement promotion and current-spec
    metadata at that SHA. A deficiency belongs in the implementation candidate

@@ -1,0 +1,78 @@
+---
+metadata_version: 1
+artifact: spec
+capability: delivery-preflight-automation
+---
+# Delivery preflight automation
+
+## Purpose
+
+Make supported review preparation and delivery preflight reproducible across operating systems while preserving scope, custody and exact-revision proof.
+
+## Requirements
+
+### Requirement: Policy-bound review preparation
+
+Review preparation SHALL generate schema-valid admission and cost-control artifacts from verified host and integrated policy pins and default to an exact detached verification workspace. Read-only Git status probes SHALL disable optional locks.
+
+Explicit approved inputs SHALL take precedence over generated defaults. Preparation SHALL confer no launch authority.
+
+#### Scenario: Prepare a qualified review
+- **WHEN** a caller supplies independently verified host and policy inputs with remaining authority
+- **THEN** preparation emits replayable records respecting token, round and packet ceilings and leaves the source checkout evidence unchanged
+
+#### Scenario: Reject invalid inputs
+- **WHEN** policy, host pin, admission or exact workspace evidence fails verification
+- **THEN** preparation fails before any paid review launch
+
+#### Scenario: Preserve explicit approval and launch checks
+- **WHEN** a caller supplies explicit approved inputs and prepares a review without separate launch authority
+- **THEN** preparation preserves those inputs and the launch is refused
+
+### Requirement: Review boundaries and packet feasibility
+
+New charter-v1 requests SHALL include the read-only sandbox limitation. Offline preparation SHALL size cumulative packet headroom before opening a multi-round ledger.
+
+#### Scenario: Insufficient packet headroom
+- **WHEN** the actual packet plan and remaining rounds exceed the signed remaining allowance
+- **THEN** preflight reports required and available headroom without raising a cap or reserving spend
+
+#### Scenario: Windows fixture in a multi-packet export
+- **WHEN** tracked synthetic fixture text and an operator path are encountered during review preparation
+- **THEN** verified fixture text remains reviewable and the real host path is rejected before exposure
+
+### Requirement: Closeout and evidence preflight
+
+Authorized promotion SHALL verify or inject identity-only metadata for new current specs before metadata validation. Gate capture SHALL reject invalid repository path selectors before writes or execution.
+
+#### Scenario: Promote a new capability and capture gates
+- **WHEN** an authorized closeout creates a new current spec and runs capture with valid relative selectors
+- **THEN** the spec has schema version 1 identity metadata with the capability derived from its path and tracked evidence uses repository-relative paths
+
+#### Scenario: Reject nonportable custody inputs
+- **WHEN** a repository path selector is absolute, drive-relative, escaping or traverses an unsafe link
+- **THEN** capture fails with an actionable diagnostic before producing evidence
+
+#### Scenario: Preserve private custody destinations
+- **WHEN** an otherwise valid gate request supplies a separate explicit private custody location
+- **THEN** capture accepts that location subject to its existing schema and custody checks and omits the host path from tracked evidence
+
+### Requirement: Portable scanner and static reviewer configuration
+
+Security verification SHALL resolve an explicitly trusted Hermes source across native platforms and compare baseline and candidate with equivalent inputs. Direct-CLI setup SHALL support pinned Windows Claude host OAuth and qualified static-only AgY transport.
+
+#### Scenario: Verify successful offline configuration
+- **WHEN** Windows Claude host OAuth omits explicit authentication and an independently qualified AgY static route is configured
+- **THEN** the helpers use their pinned settings and AgY receives the read-only settings and prompt as literal argv without gaining broader permissions
+
+#### Scenario: Refuse unsafe or unqualified reviewer configuration
+- **WHEN** an explicit Claude native home fails private-path verification, or an AgY static route lacks independent qualification or requests broader lifecycle or tool capability
+- **THEN** the helper rejects that configuration before launch
+
+#### Scenario: Refuse oversized literal AgY argv
+- **WHEN** the complete invocation including escaping and prompt exceeds the qualified platform command-line bound
+- **THEN** offline preparation reports the limit and stops before spawn
+
+#### Scenario: Compare equivalent scans
+- **WHEN** Windows, macOS or Linux verification receives a trusted Hermes source and equivalent baseline and candidate scan settings
+- **THEN** it reports candidate additions and treats missing source or new findings as a failed gate

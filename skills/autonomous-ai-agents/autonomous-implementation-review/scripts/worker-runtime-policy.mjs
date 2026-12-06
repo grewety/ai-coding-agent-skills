@@ -52,7 +52,7 @@ export function checkoutIdentity(workspace) {
 }
 
 export function checkoutStatus(workspace) {
-  return gitText(workspace, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
+  return gitText(workspace, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
 }
 
 function gitMetadataPaths(workspace, ...args) {

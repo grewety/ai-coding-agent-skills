@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureGateBundle, verifyCheckboxInheritance } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
-import { evidenceCommand } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
+import { captureGates, evidenceCommand } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { deliveryCommand } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
 import { finishReadiness } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
 import { verifyGateBundle, verifyGateRun } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
@@ -69,12 +69,41 @@ test('parallel isolated capture binds the exact revision and retains failures', 
 
 test('gate capture rejects private absolute paths before creating evidence', async t => {
   const f = fixture(t);
-  for (const arg of ['/home/alice/private/rules', '--config=C:\\Users\\Alice\\rules', '/tmp/private-rules', '/srv/private/rules', '--config=/opt/private/rules', '--config:/srv/rules', '-I/srv/rules', '../outside/rules', 'D:\\private\\rules']) {
+  for (const arg of ['/home/alice/private/rules', '--config=C:\\Users\\Alice\\rules', '/tmp/private-rules', '/srv/private/rules', '--config=/opt/private/rules', '--config:/srv/rules', '-I/srv/rules', '../outside/rules', 'D:\\private\\rules',
+    '--config=C:private/rules', '--config=//server/share/rules', 'tests/../../rules',
+    '--registry=file:///private/rules', '--registry=file:///C:/private/rules',
+    '--registry=git+file:///private/rules', '-Ifile:///srv/rules',
+    '--registry=https://registry.example /private/rules', '--registry=https://registry.example?path=/private/rules']) {
     const output = path.join(f.root, `rejected-${Buffer.from(arg).toString('hex')}.json`);
     await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent,
       gates: [{ argv: ['scanner', arg], timeoutMs: 5000 }], output }), /private absolute host path/);
     assert.throws(() => readFileSync(output), { code: 'ENOENT' });
   }
+  await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent,
+    gates: [{ argv: ['node', '-e', "import('file:///private/x')"], timeoutMs: 5000 }],
+    output: path.join(f.root, 'rejected-inline-file-url.json') }), /private absolute host path/);
+  for (const selector of ['C:outside', '//server/share', 'tests/../../outside']) {
+    const output = path.join(f.root, 'invalid-generated.json');
+    await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent, gates: [spec('process.exit(0)')],
+      generated: [selector], output }), /repository-relative/);
+    assert.throws(() => readFileSync(output), { code: 'ENOENT' });
+  }
+  const outside = path.join(f.root, 'outside'); mkdirSync(outside);
+  const checkout = path.join(f.root, 'checkout'); mkdirSync(checkout);
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  symlinkSync(outside, path.join(checkout, 'generated'), type);
+  const output = path.join(f.root, 'linked-generated.json');
+  await assert.rejects(captureGates({ implementation: f.repo, checkout, generated: ['generated/report.json'], output }),
+    /unsafe link/);
+  assert.throws(() => readFileSync(output), { code: 'ENOENT' });
+  f.write('.gitignore', 'generated/\n');
+  const head = f.commit('ignore developer output');
+  symlinkSync(outside, path.join(f.repo, 'generated'), type);
+  const gate = { argv: ['node', '-e', "const value = '\\n'; // inline comment\nprocess.stdout.write(value);",
+    '--', '--registry=https://registry.example'], timeoutMs: 5000 };
+  const captured = await captureGateBundle({ repo: f.repo, head, gates: [gate], generated: ['generated/report.json'],
+    output: path.join(f.root, 'isolated-generated.json') });
+  assert.equal(captured.ok, true);
 });
 
 test('sequential fallback runs the complete inventory in fresh snapshots', async t => {
@@ -102,18 +131,38 @@ test('security baseline disposition verifies captured reports and controls', asy
   const finding = { pattern_id: 'p', severity: 'medium', category: 'test', file: 'x', match: 'm' };
   const report = findings => JSON.stringify({ scanner_version: 'skills-guard-v16', scanner_sha256: scanner,
     packages: [{ name: 'sample', findings }], ok: false }, null, 2) + '\n';
-  const install = (output, count = 5, result = 'OK') => {
+  const install = (output, count = 5, result = 'OK', exitCode = 1) => {
     const stderr = `Ran ${count} tests in 0.1s\n\n${result}\n`;
     if (windows) {
       writeFileSync(npm, `@"${process.execPath}" "%~dp0npm-fixture.cjs"\r\n`);
-      writeFileSync(script, `process.stdout.write(${JSON.stringify('build\n' + output)}); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = 1;\n`);
+      writeFileSync(script, `process.stdout.write(${JSON.stringify('build\n' + output)}); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${exitCode};\n`);
     } else {
-      writeFileSync(npm, `#!/bin/sh\nprintf 'build\n'\nprintf '%s' '${output}'\nprintf '%s' '${stderr}' >&2\nexit 1\n`);
+      writeFileSync(npm, `#!/bin/sh\nprintf 'build\n'\nprintf '%s' '${output}'\nprintf '%s' '${stderr}' >&2\nexit ${exitCode}\n`);
       chmodSync(npm, 0o755);
     }
   };
   const capture = async (name, disposition) => captureGateBundle({ repo: f.repo, head: f.parent, gates,
     output: path.join(f.root, name), ...(disposition ? { securityBaselineDisposition: disposition } : {}) });
+  install(JSON.stringify({ mode: "strict", ok: true, packages: [] }), 5, 'OK', 0);
+  const strictOk = await capture('strict-ok.json');
+  assert.equal(strictOk.ok, true);
+  assert.equal(verifyGateBundle(read(strictOk.output), { head: f.parent, gates }).passed, true);
+  install('not-a-json-report', 5, 'OK', 0);
+  const noReport = await capture('no-report.json');
+  assert.equal(noReport.ok, false);
+  assert.throws(() => verifyGateBundle(read(noReport.output), { head: f.parent, gates }), /Strict security gate returned no parseable report/);
+  install('{invalid json}', 5, 'OK', 0);
+  const badJson = await capture('bad-json.json');
+  assert.equal(badJson.ok, false);
+  assert.throws(() => verifyGateBundle(read(badJson.output), { head: f.parent, gates }), /Strict security gate returned unparseable report/);
+  install(JSON.stringify({ ok: true, packages: [] }), 5, 'OK', 0);
+  const missingMode = await capture('missing-mode.json');
+  assert.equal(missingMode.ok, false);
+  assert.throws(() => verifyGateBundle(read(missingMode.output), { head: f.parent, gates }), /Strict security gate must report strict mode/);
+  install(JSON.stringify({ mode: "parity", ok: true, addedFindings: 0 }), 5, 'OK', 0);
+  const parity = await capture('parity-as-strict.json');
+  assert.equal(parity.ok, false);
+  assert.throws(() => verifyGateBundle(read(parity.output), { head: f.parent, gates }), /Strict security gate returned a parity report/);
   install(report([finding]), 3);
   const baseline = await capture('baseline.json');
   const baselineRecord = read(baseline.output).results[0].record;

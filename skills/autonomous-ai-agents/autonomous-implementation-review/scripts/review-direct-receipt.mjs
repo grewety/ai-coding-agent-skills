@@ -1,6 +1,6 @@
 import path from "node:path";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
-import { directAdapter, invocation } from "./review-direct-adapters.mjs";
+import { directAdapter, invocation, staticAgyArgv } from "./review-direct-adapters.mjs";
 import { digest, equal, fields, replyLimit, hash, jsonBytes, need, parseStrictJson, scanExport, relative, text, utf8, uuid } from "./review-inputs.mjs";
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream } from "./review-preflight.mjs";
@@ -81,6 +81,20 @@ export function checkPacketInputs(request, prepared, config, limits) {
       need(Number.isSafeInteger(required) && required <= maxInputTokens, "Packet input exceeds the qualified invocation token cap");
       need(!claudeRead || files.size === 0 || priorTurns >= 1, "Qualified invocation token cap allows no Read round trip");
     }
+  }
+}
+
+export function checkStaticAgyPackets({ request, prepared, config, executable, settings, qualification }) {
+  const context = receiptContext(request, prepared);
+  const { packets, ...denial } = qualification;
+  need(Array.isArray(packets) && packets.length === prepared.manifest.packets.length,
+    "Static AgY qualification does not cover the exact packet inventory");
+  for (const [index, packet] of packets.entries()) {
+    const instructions = directPacketPrompt(request, context, prepared, index, request.session,
+      config.reviewer, config.maxBudgetUsd, config.proofLevel);
+    const prompt = instructions + "\n\nAssigned files encoded as JSON data:\n" +
+      JSON.stringify([...packetBytes(prepared, index)].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
+    staticAgyArgv({ config, executable, settings, prompt, qualification: { ...denial, promptSha256: packet } });
   }
 }
 

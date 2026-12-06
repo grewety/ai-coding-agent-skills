@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.23.1
+version: 1.23.2
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -375,6 +375,13 @@ otherwise.
 - Preserve exact IDs, failures and rejected candidates. Never rename a conflicting run, unassign an operator or discard dirty work.
 - A shared-profile package must not update/remove its installed copy while
   operating in a project. Source adoption is not installed-profile permission.
+
+## Local development
+
+During implementation, run affected suites with `node --test tests/<affected>.test.mjs`.
+Keep command output bounded and use small, focused `apply_patch` edits.
+After targeted iterations, run the full project suite on the exact candidate.
+Rerun the affected checks following a correction and bind final verification to the revised candidate.
 
 ## Verification
 

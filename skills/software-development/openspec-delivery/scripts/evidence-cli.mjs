@@ -22,11 +22,35 @@ const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(val
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const noNul = (value) => typeof value === "string" && !value.includes("\0");
 // Host-private paths are not portable gate evidence and can disclose profile state.
-const privateGatePath = (arg) => /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
+function privateGatePath(arg, previous) {
+  const selector = arg.replace(/^--[\w-]+[=:]/, "");
+  const inlineCode = previous === "-e" || previous === "--eval";
+  if (/file:\/\//i.test(arg) || /(?:^|[=:+,\s"'])file:/i.test(arg) || /^-[A-Za-z]+file:/i.test(arg)) return true;
+  const networkUrl = /^(?:https?|ssh):\/\//i.test(selector);
+  const nonportable = /^(?:[A-Za-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
+  return !inlineCode && !networkUrl && nonportable.test(selector) ||
+    /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
+}
 function portableGateCommands(commands) {
   requireThat(commands.every(({ argv }) => Array.isArray(argv) && argv.every((arg, index) => typeof arg === "string" &&
-    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg)))),
-    "Gate command contains a private absolute host path");
+    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg, argv[index - 1])))),
+    "Gate command contains a private absolute host path or escaping selector. Use repository-relative paths such as tests/fixture.json.");
+}
+
+function portableGeneratedPaths(repo, generated) {
+  requireThat(Array.isArray(generated) && generated.every(safePlanningPath) &&
+    new Set(generated).size === generated.length, "Generated selectors must use repository-relative paths such as dist/report.json");
+  if (!repo) return;
+  for (const relative of generated) {
+    let current = repo;
+    for (const part of relative.split("/")) {
+      current = path.join(current, part);
+      const info = lstatSync(current, { throwIfNoEntry: false });
+      if (!info) break;
+      requireThat(!info.isSymbolicLink() && realpathSync(current) === current,
+        "Generated selector traverses an unsafe link");
+    }
+  }
 }
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -266,13 +290,14 @@ function snapshot(repo, head, root, index) {
 
 export async function captureGateBundle(request, { prepareSnapshot = snapshot } = {}) {
   const { repo, head, gates, generated = [], execution = 'parallel' } = request;
-  const layout = request.change && repositoryRecords(request);
   scopedPath(repo);
+  portableGeneratedPaths(null, generated);
   need(sha(head) && ['parallel', 'sequential'].includes(execution) &&
     Array.isArray(gates) && gates.length > 0 && gates.length <= maxCommands &&
     gates.every(g => Array.isArray(g.argv) && g.argv.length && g.argv.every(a => typeof a === 'string' && !a.includes('\0')) &&
       Number.isSafeInteger(g.timeoutMs) && g.timeoutMs > 0 && g.timeoutMs <= 3600000), 'Invalid gate capture request');
   portableGateCommands(gates);
+  const layout = request.change && repositoryRecords(request);
   const output = gateOutput(request, layout, "gate-bundle", repo);
   const tree = git(repo, 'rev-parse', `${head}^{tree}`);
   let identity = null;
@@ -305,6 +330,7 @@ export async function captureGateBundle(request, { prepareSnapshot = snapshot } 
       try {
         snap = snapshots[i] ?? snapshot(repo, head, root, i);
         need(snap.initial.tree === tree, 'Snapshot tree mismatch');
+        portableGeneratedPaths(snap.dir, generated);
         const env = gateEnvironment(snap.home);
         record = await captureCommand({ ...spec, cwd: snap.dir, revision: head, scope: 'gate', environmentScope: 'isolated-snapshot', env });
         const final = checkoutObservation(snap.dir, head, { detached: true, generated });
@@ -540,12 +566,15 @@ export async function captureCommand({ argv, cwd, revision, scope, environmentSc
 
 export async function captureGates(request, { prepareSnapshot = snapshot } = {}) {
   const { implementation, head, base, plan, change, mode, target, planDigest, generated = [], bootstrap = [], gates } = request;
-  const layout = request.checkout ? null : repositoryRecords({ ...request, repo: implementation });
-  requireThat(Array.isArray(generated) && generated.every(safePlanningPath) && new Set(generated).size === generated.length &&
-    Array.isArray(bootstrap) && Array.isArray(gates) && gates.length > 0 &&
+  scopedPath(implementation);
+  // Generated selectors refer to the gate checkout. The implementation may
+  // have unrelated ignored developer dependencies linked outside its tree.
+  portableGeneratedPaths(request.checkout ? scopedPath(request.checkout) : null, generated);
+  requireThat(Array.isArray(bootstrap) && Array.isArray(gates) && gates.length > 0 &&
     bootstrap.length + gates.length <= maxCommands, "Invalid gate run request");
   [...bootstrap, ...gates].forEach(commandSpec);
   portableGateCommands([...bootstrap, ...gates]);
+  const layout = request.checkout ? null : repositoryRecords({ ...request, repo: implementation });
   const candidateSnapshot = candidate({ repo: implementation, base, head, plan, change, mode, target, "expect-plan": planDigest });
   const output = gateOutput(request, layout, "gate-run", implementation);
   const root = layout ? gateScratch(layout, change) : null;
@@ -559,6 +588,7 @@ export async function captureGates(request, { prepareSnapshot = snapshot } = {})
     requireThat(separate(scopedPath(checkout), implementation) && separate(output, checkout), "Gate checkout is not isolated");
     initial = scratch?.initial ?? checkoutObservation(checkout, head, { detached: true });
     requireThat(initial.tree === candidateSnapshot.tree, "Gate checkout tree does not match the candidate");
+    portableGeneratedPaths(checkout, generated);
     for (const [index, spec] of [...bootstrap, ...gates].entries()) {
       const record = await captureCommand({ argv: spec.argv, timeoutMs: spec.timeoutMs, cwd: checkout, revision: head, environmentScope: "disposable-checkout",
         scope: index < bootstrap.length ? "bootstrap" : "gate", ...(scratch ? { env: gateEnvironment(scratch.home) } : {}) });

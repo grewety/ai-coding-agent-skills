@@ -1,11 +1,13 @@
 import { privatePath, recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine, trustedHostPath } from "./agent-configuration.mjs";
-import { chmod, lstat, mkdir, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, unlink, writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { digest, hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { charterReadOnlyBoundary } from "./orchestration-core.mjs";
+import { reviewPacketCount, reviewPacketLimit } from "./low-touch-policy.mjs";
 
 const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
   info.uid === process.getuid() && (info.mode & 0o077) === 0;
@@ -116,7 +118,7 @@ export async function autoDetachedWorkspace(request, source, layout) {
     need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
       utf8(git(workspace, "rev-parse", "HEAD")).trim() === saved.target &&
       utf8(git(workspace, "branch", "--show-current")).trim() === "", "Superseded workspace is not detached");
-    const status = utf8(git(workspace, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"));
+    const status = utf8(git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"));
     const rows = status ? status.split("\0").filter(Boolean) : [];
     need(rows.every((row) => row.startsWith("?? ") && Object.hasOwn(saved.attachments, row.slice(3))) &&
       rows.length === Object.keys(saved.attachments).length, "Superseded workspace contains unowned changes");
@@ -145,7 +147,7 @@ export async function autoDetachedWorkspace(request, source, layout) {
   await verifiedGitRoot(workspace);
   need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
     utf8(git(workspace, "rev-parse", "HEAD")).trim() === target &&
-    !utf8(git(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignored")).trim(), "Detached clone is not clean at the candidate");
+    !utf8(git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignored")).trim(), "Detached clone is not clean at the candidate");
   const attachments = {};
   for (const [name, expected] of Object.entries(request.attachments)) {
     need(relative(name), "Unsafe attachment path");
@@ -334,8 +336,8 @@ function validateReviewRequest(request) {
   need(request.receiptSchemaVersion === undefined || request.receiptSchemaVersion === 2 && request.mode === "approach",
     "Unsupported receipt schema version");
   need(request.containmentClassification === undefined || request.mode === "approach" && request.policy &&
-    request.containmentClassification === "charter-v1" && request.snapshot?.record?.charter?.boundaries?.includes(
-      "Read-only reviewer cannot execute shell commands or rehash external files"), "Unbound containment classification");
+    request.containmentClassification === "charter-v1" &&
+    request.snapshot?.record?.charter?.boundaries?.includes(charterReadOnlyBoundary), "Unbound containment classification");
   if (request.packetRetry !== undefined) {
     const retry = request.packetRetry;
     fields(retry, ["priorDirectory", "priorStatusSha256", "priorRequestPath", "priorRequestSha256", "packets"], "packet retry");
@@ -695,7 +697,8 @@ export function reviewCli(argv) {
   const budgetOptions = ["budget-extension", "operator-key", "operator-key-sha256"];
   const layoutOptions = ["host-config", "config-root", "records-root", "cache-root", "project"];
   const optional = {
-    "--prepare": [...layoutOptions, "auto-detached-workspace"], "--check": [...layoutOptions, "admission", ...budgetOptions],
+    "--prepare": [...layoutOptions, "auto-detached-workspace", "template", "admission", "cost-control", "static-agy", ...budgetOptions],
+    "--check": [...layoutOptions, "admission", ...budgetOptions],
     "--admit": [...layoutOptions, ...budgetOptions], "--mode": [...layoutOptions, "admission", ...budgetOptions],
     "--verify": [], "--probe-check": [], "--probe": [],
   }[command];
@@ -712,8 +715,94 @@ export function reviewCli(argv) {
     options[key] = value;
   }
   need(commands[command].every((key) => Object.hasOwn(options, key)), "Missing CLI option");
+  if (command === "--prepare") {
+    need(options.template || !options["cost-control"], "Cost-control preparation requires a retained authority template");
+    need(!options["static-agy"] || !options.template && !options.admission,
+      "Static AgY packet checks require a separate qualification from stream admission");
+    if (options.template) {
+      options.admission ??= path.join(path.dirname(options.template), "admission.json");
+      options["cost-control"] ??= path.join(path.dirname(options.admission), "cost-control.json");
+    }
+  }
   need(Boolean(options["operator-key"]) === Boolean(options["operator-key-sha256"]) &&
     (!options["operator-key"] || options.admission) && (!options["budget-extension"] || options["operator-key"]),
   "Review extensions require admission and an independently pinned operator key");
   return { command, mode, options };
+}
+export function checkExportHostPaths(prepared, protectedRoots) {
+  const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
+  const roots = protectedRoots.filter((root) => typeof root === "string")
+    .map(normalize).filter((root) => root.length > 3);
+  for (const [name, bytes] of prepared.files) {
+    const source = normalize(utf8(bytes));
+    need(roots.every((root) => !source.includes(root)), "Review export contains an operator host path");
+    // Packet patches are assembled exclusively from the verified base and
+    // target tree objects. Their individual preimages and postimages are
+    // checked below, so they cannot acquire a fixture exemption of their own.
+    if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
+    const trackedTest = /^(?:base|target)\/tests\/.+\.(?:[cm]?js|py|json|jsonl|md)$/.test(name);
+    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])((?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+)/gm)) {
+      const fixturePath = location.trimEnd();
+      const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
+        /^(?:[a-z]:)?\/(?:users|home)\/(?:alice|bob|example|fixture|synthetic|u)(?:\/|$)/.test(fixturePath) ||
+        /^(?:c:\/other|d:\/private\/rules)$/.test(fixturePath);
+      need(trackedTest && synthetic, "Review export contains an unclassified host path");
+    }
+  }
+}
+
+
+export async function preparationSource(command, options, request) {
+  const explicit = options["auto-detached-workspace"];
+  if (explicit || command !== "--prepare" || request.mode !== "candidate") return explicit;
+  try { await lstat(request.worker.identity.workspace); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return process.cwd();
+  }
+}
+
+export function plannedReviewCost({ spend, effective, reservations, settlements, plannedRounds, expect }) {
+  const { scope } = spend;
+  const { budget } = effective;
+  const roundsUsed = reservations.filter((entry) => !entry.recovery &&
+    entry.phase === scope.phase && entry.purpose === scope.purpose).length;
+  const reviewsUsed = reservations.filter((entry) => !entry.recovery).length;
+  const remainingRounds = Math.min(budget.maxRounds - roundsUsed, effective.maxReviews - reviewsUsed);
+  const rounds = plannedRounds ?? remainingRounds;
+  need(Number.isSafeInteger(rounds) && rounds > 0 && rounds <= remainingRounds,
+    `Review needs ${rounds} rounds with ${remainingRounds} rounds available`);
+  const packets = reviewPacketCount(scope);
+  const usedPackets = reservations.reduce((count, entry) => count + reviewPacketCount(entry), 0);
+  const cap = reviewPacketLimit(effective);
+  const minimumPackets = packets * rounds;
+  need(cap === undefined || minimumPackets <= cap - usedPackets,
+    `Review needs ${minimumPackets} packets across ${rounds} retained rounds, with ${cap - usedPackets} packets available`);
+  const spent = reservations.reduce((total, entry) =>
+    total + ((entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens), 0);
+  const remainingTokens = Math.min(budget.maxChangeTokens, spend.briefLedger?.maxChangeTokens ?? Infinity) - spent;
+  const minimumTokens = scope.upperTokens * rounds;
+  need(Number.isSafeInteger(spent) && Number.isSafeInteger(minimumTokens) && minimumTokens <= remainingTokens,
+    `Review needs ${minimumTokens} tokens with ${remainingTokens} tokens available`);
+  return { schemaVersion: 1, configurationSha256: expect.configurationSha256, requestSha256: expect.requestSha256,
+    exportSha256: expect.exportSha256, budget, packets, usedPackets, remainingRounds, plannedRounds: rounds,
+    minimumPackets, remainingPackets: cap === undefined ? null : cap - usedPackets, minimumTokens, remainingTokens };
+}
+
+export async function publishPreparedAdmission(temporary, file, costFile, control) {
+  if (!control) return link(temporary, file);
+  const costStage = path.join(path.dirname(costFile), `.cost-${randomUUID()}.tmp`);
+  await writeClosed(costStage, jsonBytes(control));
+  try {
+    const staged = await lstat(costStage, { bigint: true });
+    await link(costStage, costFile);
+    try { await link(temporary, file); }
+    catch (error) {
+      const current = await lstat(costFile, { bigint: true }).catch((failure) => {
+        if (failure.code !== "ENOENT") throw failure;
+      });
+      if (current?.ino === staged.ino && current.dev === staged.dev) await unlink(costFile);
+      throw error;
+    }
+  } finally { await unlink(costStage); }
 }

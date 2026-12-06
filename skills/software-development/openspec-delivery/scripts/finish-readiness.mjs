@@ -3,7 +3,7 @@ import { verifyPrFixLineage, verifyRebaseReview, verifyRemediationEvidence } fro
 import { capabilitySpec, planningLayout, validCapabilityPath } from "./planning-inventory.mjs";
 import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { privateRecords, sealedObservation } from "./operator-records.mjs";
-import { linkSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { renameRecordsFileSync } from "./agent-configuration.mjs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -154,8 +154,19 @@ export function stampPromotedSpecs({ repo, change, base }) {
   }
   for (const { file, bytes, content } of staged) {
     const temporary = path.join(path.dirname(file), `.spec-${randomUUID()}.tmp`);
-    writeFileSync(temporary, content, { flag: "wx", mode: 0o600 });
+    scopedPath(temporary, true);
+    const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
+      (constants.O_NOFOLLOW ?? 0), 0o600);
     try {
+      try {
+        const info = fstatSync(fd);
+        need(info.isFile() && info.nlink === 1, "Promoted spec staging requires an exclusive regular file");
+        for (let offset = 0; offset < content.length;) {
+          const written = writeSync(fd, content, offset, content.length - offset);
+          need(written > 0, "Promoted spec staging write did not progress");
+          offset += written;
+        }
+      } finally { closeSync(fd); }
       renameRecordsFileSync(temporary, file, () => {
         verifyHead();
         need(lstatSync(file).nlink === 1 && readBounded(file, limit).equals(bytes), "Promoted spec changed during stamping");

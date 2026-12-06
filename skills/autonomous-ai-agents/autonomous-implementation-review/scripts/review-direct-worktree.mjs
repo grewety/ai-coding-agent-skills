@@ -54,7 +54,7 @@ export async function observeWorktree(workspace) {
   const controls = () => {
     const head = utf8(git(workspace, "rev-parse", "--verify", "HEAD")).trim();
     const symbolic = git(workspace, "rev-parse", "--symbolic-full-name", "HEAD");
-    const status = git(workspace, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all");
+    const status = git(workspace, "--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all");
     const stage = zeroRecords(git(workspace, "ls-files", "--stage", "-z"));
     need(stage.every((entry) => !entry.startsWith("160000 ")), "Submodule worktree identity is unsupported");
     const untracked = zeroRecords(git(workspace, "ls-files", "--others", "--exclude-standard", "-z"));

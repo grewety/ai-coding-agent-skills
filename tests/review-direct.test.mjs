@@ -7,7 +7,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { directAdapter, directReviewHost, installedReviewer, invocation,
+import { directAdapter, directReviewHost, installedReviewer, invocation, staticAgyArgv,
   reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { checkReviewSpend, ledgerIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { readLowTouchPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
@@ -24,6 +24,26 @@ import { committedPostimages, prFixRange } from "../skills/software-development/
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+
+test("qualified static AgY uses literal argv and rejects overlong escaped input", () => {
+  const reviewer = { client: "agy", model: "claude-opus-5-5-medium", timeoutMs: 1000 };
+  const config = { reviewer, proofLevel: "receipt-only" };
+  const sessionId = "b11295be-da06-4c28-a353-7a41d71ac3a1";
+  const adapter = directAdapter(reviewer, sessionId, undefined, config.proofLevel);
+  const settings = path.resolve("fixtures", "read-only settings.json");
+  const executable = path.resolve("fixtures", "reviewer");
+  const prompt = 'A literal "quote" and \\';
+  const qualification = { reference: "offline-static-fixture", outcome: "denied", commandStarted: false,
+    settingsSha256: hash(jsonBytes(Object.values(adapter.config)[0])), promptSha256: hash(Buffer.from(prompt)),
+    maxCommandLine: 32767 };
+  const input = { config, settings, executable, prompt, qualification, platform: "win32" };
+  assert.deepEqual(staticAgyArgv(input), ["--model", reviewer.model, "--mode", "plan", "--disable-slash-commands",
+    "--settings", settings, "--print=" + prompt]);
+  assert.throws(() => staticAgyArgv({ ...input, prompt: "different" }), /prompt approval/);
+  assert.throws(() => staticAgyArgv({ ...input, qualification: { ...qualification, commandStarted: true } }), /not verified/);
+  assert.throws(() => staticAgyArgv({ ...input, qualification: { ...qualification, maxCommandLine: 32 } }),
+    /qualified command-line bound/);
+});
 
 test("approach containment instructions are prospective and preserve actual packet gaps", () => {
   const request = { mode: "approach", snapshot: {} }, context = { identity: {} }, packet = { paths: [] };

@@ -222,7 +222,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.23.1", "1.23.1", "0.37.1", "1.27.2"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.23.2", "1.23.2", "0.37.2", "1.27.3"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],
@@ -280,7 +280,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const commandForms = (guide) => guide.split("\n")
     .filter((line) => /^(?:node "\$review_cli"|node review-candidate\.mjs) --/.test(line))
     .map((line) => line.split(" ").slice(2).join(" "));
-  assert.equal(commandForms(reviewerReference).length, 7);
+  assert.equal(commandForms(reviewerReference).length, 8);
   assert.deepEqual(commandForms(reviewerGuide), commandForms(reviewerReference));
   const integrationArchive = unzipSync(await readFile(path.join(output, "downloads", catalog.plugins[0].file)));
   const deliveryEntry = catalog.skills.find(({ name }) => name === "openspec-delivery");

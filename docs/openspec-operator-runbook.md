@@ -150,6 +150,11 @@ the sealed export offline. Set `review_cli` to the absolute packaged
 `scripts/review-candidate.mjs` path and replace the uppercase operands with
 absolute paths. Run the selected line as a standalone Node command.
 
+Pass the retained token authority template to `--prepare --template TEMPLATE`
+to derive private admission and cost-control records. Preparation sizes the
+packet inventory against prior reservations and the remaining rounds. An
+explicit approved admission can be checked in place.
+
 ```text
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 node "$review_cli" --mode approach --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT

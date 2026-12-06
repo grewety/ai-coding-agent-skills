@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.37.1
+version: 0.37.2
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -125,6 +125,6 @@ Preserve identity, budget, review and native-input gates; follow
 
 ## Pitfalls and verification
 
-- Conflicting checkout changes block; preserve them, never reset or pick a side.
-- Require acceptance evidence, actual gates and frozen review. Report verified
-  results, skips and blockers separately; integration/docs need separate authority.
+- Preserve conflicting checkout changes. Require exact gates and review.
+- Use targeted `node --test tests/<affected>.test.mjs`, small `apply_patch` edits
+  and bounded output. Run the full suite on the exact candidate.

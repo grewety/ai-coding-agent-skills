@@ -1,13 +1,16 @@
+import { checkExportHostPaths, checkPacketTurns, trustedJson } from "./review-preflight.mjs";
+import { checkReviewSpend, writeReviewAdmission } from "./review-spend.mjs";
+import { verifyHarnessSeal } from "./harness-result.mjs";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { homedir, userInfo } from "node:os";
 import { installedReviewer, invocation, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
-import { classifyNativeOutputError, directPacketPrompt, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
+import { checkPacketInputs, checkStaticAgyPackets, classifyNativeOutputError, directPacketPrompt, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
 import { randomUUID } from "node:crypto";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
 import { observeWorktree } from "./review-direct-worktree.mjs";
-import { checkExport, equal, fileLimit, hash, jsonBytes, need, parseStrictJson, separate } from "./review-inputs.mjs";
+import { checkExport, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, prepareExport, separate } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import { inspectPinnedFile, privatePath, privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { reportedVersion } from "./runtime-version.mjs";
@@ -380,4 +383,67 @@ export async function runDirectWithFallback(options, context, clock) {
   if (!second) return first;
   first.launch.fallback = second.launch;
   return { launch: first.launch, stdout: second.stdout, costTelemetry: [first.costTelemetry, second.costTelemetry] };
+}
+
+export function reviewExportPreflight({ prepared, command, request, config, expect, options,
+  excluded, hostFile, source, directory, configurationSha256 }) {
+  const { proofLevel } = config;
+  if (command === "--prepare" || request.reviewProtocol === "incremental-v1") {
+    checkExportHostPaths(prepared, [...excluded, hostFile, source, process.env.USERPROFILE, process.env.HOME]);
+  }
+  if (config.client === "claude" && proofLevel !== "receipt-only") checkPacketTurns(prepared, 128);
+  checkPacketInputs(request, prepared, config);
+  if (request.mode !== "candidate") return;
+  if (config.localHarness) {
+    const attachment = prepared.files.get("context/" + request.snapshot.harness);
+    need(request.snapshot.harness && attachment, "Missing exact local harness result before candidate review");
+    verifyHarnessSeal({ reference: expect.harness, binding: config.localHarness, configurationSha256: configurationSha256,
+      candidate: request.snapshot.target, attachment, excluded: [...excluded, hostFile, directory, options.admission].filter(Boolean) });
+  } else need(request.snapshot.harness === undefined && expect.harness === undefined, "Unexpected harness result without a host binding");
+}
+
+export async function prepareDirectExport({ request, options, expect, hostFile, configurationSha256, exportDirectory,
+  launchRoots, observed, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight }) {
+  const { python } = observed;
+  let staticAgy;
+  if (options["static-agy"]) {
+    need(config.client === "agy" && config.proofLevel === "receipt-only",
+      "Static AgY packet checks require a pinned receipt-only AgY host");
+    const { value } = await trustedJson(options["static-agy"], [...excluded, ...repositoryRoots, hostFile], true);
+    fields(value, ["settings", "configurationSha256", "runtimeSha256", "qualification"], "Static AgY preparation");
+    need(value.configurationSha256 === configurationSha256 && value.runtimeSha256 === hash(jsonBytes(observed.runtime)),
+      "Static AgY qualification differs from the exact host or runtime");
+    const settings = await trustedJson(value.settings, launchRoots, true);
+    need(hash(jsonBytes(settings.value)) === value.qualification?.settingsSha256, "Static AgY settings pin differs");
+    staticAgy = value;
+  }
+  const exportSha256 = await prepareExport(exportDirectory, request, expect.exportSha256, (prepared) => {
+    preflight(prepared);
+    if (staticAgy) checkStaticAgyPackets({ request, prepared, config, executable: observed.executable,
+      settings: staticAgy.settings, qualification: staticAgy.qualification });
+  });
+  let control;
+  if (options.admission) {
+    const prepared = await checkExport(exportDirectory, exportSha256, request);
+    const spendContext = { transport: "direct-cli", file: options.admission, policy, request,
+      expect: { ...expect, ...runtimeReadback, exportSha256 }, prepared, config,
+      excluded: [...excluded, ...repositoryRoots, hostFile, observed.executable, python],
+      extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
+        record: options["budget-extension"] } };
+    const checkEnvironment = (spend) => {
+      if (spend.tokenLimits) checkPacketInputs(request, prepared, config, spend.tokenLimits);
+      reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
+    };
+    if (options.template) {
+      try { await lstat(options.admission); }
+      catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        control = await writeReviewAdmission({ ...spendContext, template: options.template,
+          costControl: options["cost-control"] }, checkEnvironment);
+      }
+    }
+    checkEnvironment(await checkReviewSpend(spendContext));
+  }
+  return { exportSha256, ...runtimeReadback, ...(control ? { costControl: control } : {}),
+    ...(autoWorkspace ? { autoDetachedWorkspace: autoWorkspace } : {}) };
 }
