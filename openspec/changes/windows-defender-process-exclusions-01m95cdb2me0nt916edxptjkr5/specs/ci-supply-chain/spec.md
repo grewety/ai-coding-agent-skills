@@ -4,17 +4,17 @@
 
 ### Requirement: Scope and verify Windows test process exclusions
 
-If CI retains Defender process exclusions, it SHALL add only the exact Node, Git and Python executable paths used by the hosted Windows test job, restore its prior process exclusions after testing, and retain paired timing and security evidence. Offline verification SHALL enforce the Windows-only scope and exact allowlist.
+If CI retains Defender process exclusions, the hosted Windows test job SHALL use only four existing paths under its toolchain roots: `node.exe`, `<GitRoot>\cmd\git.exe`, `<GitRoot>\mingw64\bin\git.exe` and the `python.exe` handed off via `GITHUB_ENV` and verified against resolved `python`. CI SHALL restore prior process exclusions and retain comparable timing and security evidence. Offline checks SHALL enforce the Windows guard, exact allowlist and Python handoff.
 
 #### Scenario: An exclusion escapes the hosted Windows test scope
 
-- **WHEN** offline checks encounter a broadened guard, an extra executable, a wildcard, an image name without its full path or missing cleanup
+- **WHEN** offline checks encounter a broadened guard, a fifth or unapproved executable, a wildcard, a bare filename, a missing or altered Python path handoff or missing cleanup
 - **THEN** the workflow contract check fails
 
-#### Scenario: The paired experiment supports retention
+#### Scenario: The hosted comparison supports retention
 
-- **WHEN** same-runner comparisons meet the predeclared wall-time targets and verify unchanged test outcomes and scope
-- **THEN** the retained evidence includes the five slowest suites for each arm and the exclusion setup and restoration results
+- **WHEN** at least two candidate PR runs on fresh `windows-latest` VMs meet the predeclared wall-time targets against the retained default-bound runs of the same runner class and verify unchanged test outcomes and scope
+- **THEN** the retained evidence includes the five slowest suites per candidate and baseline run and the exclusion setup and restoration results
 
 #### Scenario: The experiment fails its acceptance criteria
 
