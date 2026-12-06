@@ -14,6 +14,40 @@ import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
+test("wave publication guidance converges locally and serializes protected writes", async () => {
+  const integration = await readFile(new URL(
+    "../skills/software-development/openspec-delivery/references/integration.md", import.meta.url), "utf8");
+  const supervisor = await readFile(new URL(
+    "../skills/delivery-operations/release-train-supervisor/references/wave-train.md", import.meta.url), "utf8");
+  const checklist = integration.split("### Review before push\n")[1]?.split("\n## ")[0]?.replace(/\s+/g, " ");
+  assert.ok(checklist, "the push-suppression checklist is discoverable");
+  assert.match(checklist, /Before the first `git push` or `gh pr create`.*local gates.*independent read-only review.*exact SHA/);
+  assert.match(checklist, /Repeat the required exact-head gates and independent review.*rebase/);
+  assert.match(checklist, /hold cosmetic .*runtime verification signal.*acceptance/);
+  assert.match(checklist, /hosted-only measurement requires a separate bounded grant.*exact experiment head, events, spend and deadline/);
+
+  const ordering = supervisor.split("## Ordered publication and batched closure\n")[1]?.split("\n## ")[0]?.replace(/\s+/g, " ");
+  assert.ok(ordering, "the Supervisor procedure is discoverable");
+  assert.match(ordering, /predecessor's protected merge and rebase its unpublished candidate onto verified `origin\/main`/);
+  assert.match(ordering, /Union-merge only approved `parallel_companions`.*literal pins.*Gate and independently review the exact rebased SHA before push/);
+  assert.match(ordering, /published PR becomes behind or a publication is ambiguous.*reconcile.*before any retry/);
+});
+
+test("wave closure keeps exact-head evidence and puts issue writes after verified readback", async () => {
+  const integration = await readFile(new URL(
+    "../skills/software-development/openspec-delivery/references/integration.md", import.meta.url), "utf8");
+  const route = integration.split("## Supervisor-coordinated wave closure\n")[1]?.split("\n## ")[0]?.replace(/\s+/g, " ");
+  assert.ok(route, "the authorized batch route is documented");
+  assert.match(route, /a wave of at least two members.*single change uses the existing two-PR finish route/);
+  assert.match(route, /separate bounded closure grant.*Stop on missing, stale or out-of-scope evidence/);
+  assert.match(route, /`openspec archive <id> --yes`.*45,000-byte limit.*one independently pinned factual integration receipt per member/);
+  assert.match(route, /strictly `openspec\/\*\*`.*`openspec validate --all --strict`.*`npm run validate:openspec -- --require-issue`.*`npm test`.*`npm run build`/);
+  assert.match(route, /fresh independent read-only Direct-CLI worktree review of the exact closure SHA.*covering every member.*partial review.*stops publication/);
+  assert.match(route, /factual `Refs #<issue>`.*Keep closing keywords out.*protected `verify`.*Aikido/);
+  assert.match(route, /default-branch merge.*promoted specs, archive and receipt before any issue write.*`gh issue close`.*read back its closed disposition/);
+  assert.doesNotMatch(route, /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#/i);
+});
+
 test("Windows Core documentation keeps implementer qualification independent of Supervisor transport", async () => {
   const runtime = await readFile(new URL("../docs/worker-runtime.md", import.meta.url), "utf8");
   const operations = await readFile(new URL("../docs/delivery-operations.md", import.meta.url), "utf8");
@@ -216,8 +250,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.12\.0/);
-      assert.match(source, /Supervisor is 1\.8\.0/);
+      assert.match(source, /1\.12\.1/);
+      assert.match(source, /Supervisor is 1\.8\.1/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

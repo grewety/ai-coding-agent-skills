@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.23.5
+version: 1.23.6
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -368,6 +368,16 @@ otherwise.
   classify unambiguously; fix the input instead of relaxing the check.
 - OpenSpec verification is not a substitute for executable project gates,
   independent review or protected integration. Config guidance is not enforcement.
+- Apply [review before push](references/integration.md#review-before-push) before
+  first publication. Converge locally, renew exact-head gates and review after a
+  rebase, and suppress cosmetic follow-up pushes. A hosted-only measurement
+  needs its own bounded grant.
+- An explicitly adopting project may separately authorize
+  [Supervisor-coordinated wave closure](references/integration.md#supervisor-coordinated-wave-closure)
+  after at least two protected implementation merges. Use one protected OpenSpec
+  closure PR, complete local gates and fresh independent read-only Direct-CLI
+  worktree review of the exact batch. Verify each member's promoted specs, archive
+  and factual receipt after merge before explicitly closing its issue.
 - Use factual issue and PR links during protected finish. Close the issue
   explicitly after verified integration, protected closure merge and acceptance
   readback. Keep closing keywords out of the protected closure commit and PR

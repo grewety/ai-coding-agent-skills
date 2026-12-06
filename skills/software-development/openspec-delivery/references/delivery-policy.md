@@ -642,6 +642,15 @@ Any other change follows the ordinary exact-candidate review route.
 
 ### Host configuration and finish triggers
 
+The [review-before-push gate](integration.md#review-before-push) requires exact
+local evidence before an implementation publication. Admit a hosted-only
+measurement only under a distinct bounded grant for its purpose, head, events,
+spend and deadline. Verify protection and current trigger inventory for every
+authorized publication or integration event. An adopted
+[Supervisor wave](integration.md#supervisor-coordinated-wave-closure) needs
+explicit implementation deferral authority and a separate batch closure grant.
+Per-change grants and single-change review proofs retain their own scope.
+
 A separately authorized planning, local execution or protected finish phase
 must be in force before a contained review. For an adopting parent, the contained
 runner uses the external host configuration hash and a durable pre-launch

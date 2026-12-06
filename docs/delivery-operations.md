@@ -19,8 +19,8 @@ must agree with any identity in the input.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.12.0, wiki sync
-  is 1.8.1, and Supervisor is 1.8.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.12.1, wiki sync
+  is 1.8.1, and Supervisor is 1.8.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -181,6 +181,27 @@ or unverifiable scope require a refreshed card. The Supervisor asks for explicit
 confirmation and verifies each applicable phase grant before dispatch.
 See the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md#plan-a-driver-wave)
 for metadata and priority rules.
+
+### Publish and close an ordered wave
+
+The [Supervisor wave procedure](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#ordered-publication-and-batched-closure)
+requires explicit adoption in the verified integrated parent and separate phase
+grants. Prepare in parallel, then publish implementation PRs in order. Verify
+the predecessor's protected merge, rebase the next unpublished branch onto
+verified `origin/main`, and union-merge the approved `parallel_companions`.
+Check literal version pins and spec conflicts before renewing exact-head local
+gates and independent review. Publish with `Refs #<issue>`. Stop on a behind
+or ambiguous publication and reconcile live state before any retry.
+
+After at least two admitted implementations merge, verify the common target,
+each member's integration evidence and the separate closure grant. Use one
+closure Driver and one `openspec/**`-only protected PR with factual
+`Refs #<issue>` lines. Confirm the full local closure gates, fresh independent
+read-only Direct-CLI worktree review of the exact closure SHA and all required
+hosted checks. Read back the protected merge and every member's promoted spec,
+archive and factual receipt before the Driver explicitly closes any issue.
+Verify each issue's closed state before recording wave acceptance or advancing
+the train. A one-member wave uses the existing single-change two-PR finish.
 
 ### Continue a bounded Wave-Train
 
