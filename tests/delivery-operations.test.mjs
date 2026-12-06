@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import childProcess from "node:child_process";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -23,6 +24,351 @@ function commitFixture(root) {
 }
 const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
+const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
+
+test("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {
+  const { prepareDriverPrompt } = await loadSupervisor("driver-prompt");
+  const root = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "brief-$'")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, "changes", exampleId);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const options = { recordsRoot: root, change: exampleId, request: "request-1",
+    quoting: "powershell", verifyWindows: candidate => candidate === directory };
+  const payload = "Price is $5. 'Retain it.'\r\nNext line.";
+  const pointer = prepareDriverPrompt(payload, options);
+  assert.match(pointer, /brief-\$''/);
+  assert.ok(pointer.length <= 500);
+  assert.equal(prepareDriverPrompt(payload, options), pointer);
+  const [filename] = await readdir(directory);
+  assert.equal(await readFile(path.join(directory, filename), "utf8"), payload);
+  assert.throws(() => prepareDriverPrompt(payload + "\nextra", options), /bytes differ/);
+  const long = "x".repeat(501);
+  assert.match(prepareDriverPrompt(long, { ...options, request: "request-2" }), /^Read and follow/);
+  const nested = path.join(root, ...Array.from({ length: 5 }, () => "a".repeat(100)));
+  assert.throws(() => prepareDriverPrompt(long, { ...options, recordsRoot: nested,
+    verifyWindows: () => { throw new Error("Overflow reached directory verification"); } }), /rendered pointer exceeds/);
+  assert.equal(prepareDriverPrompt("literal $5", options), "literal $5");
+});
+
+test("descriptor publication preserves destination and rejects hard-linked records", async t => {
+  const { publishBytes, readBytes, unlinkPublishedStage } = await loadSupervisor("record-io");
+  const directory = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "record-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "record");
+  const alias = path.join(directory, "alias");
+  publishBytes(file, Buffer.from("original"));
+  fs.linkSync(file, alias);
+  assert.throws(() => readBytes(file, 64), /remove only its verified same-directory staging link/);
+  assert.throws(() => publishBytes(file, Buffer.from("replacement"), { replace: true }), /confined regular file/);
+  let attempts = 0;
+  unlinkPublishedStage(alias, file, await lstat(file, { bigint: true }), { platform: "win32", wait: () => {},
+    remove: stage => {
+      if (++attempts === 1) throw Object.assign(new Error("locked"), { code: "EPERM" });
+      fs.unlinkSync(stage);
+    } });
+  assert.equal(attempts, 2);
+  assert.throws(() => publishBytes(file, Buffer.from("replacement"), { replace: true,
+    beforePublish: () => fs.writeFileSync(file, "other writer") }), /Destination changed/);
+  assert.equal((readBytes(file, 64)).toString(), "other writer");
+});
+
+test("Wave-Train recovers its interrupted claim and settlement staging links", async t => {
+  const { claimWave, settleWave, grantDigest } = await loadSupervisor("wave-train");
+  const directory = await scratch(t);
+  const grant = { schema_version: 1, grant_id: "train-one", project: "alpha", issued_at_ms: 1000,
+    expires_at_ms: 7200000, max_waves: 2, max_wall_hours: 1, pause_file: "pause-train-one",
+    auto_promote_loop_improvements: false };
+  const settlementKey = generateKeyPairSync("ed25519").privateKey;
+  const proposal = value => ({ directory, grant, handoverSha256: value, clock: () => 2000, settlementKey,
+    readLive: () => ({ grant_sha256: grantDigest(grant), handover_sha256: value,
+      phase_authority: true, live_scope_verified: true, adapter: "herdr", adapter_qualified: true,
+      revoked: false, goal_drift: false, scope_drift: false, invariant_drift: false,
+      ci_failure: false, security_finding: false }) });
+  const claim = claimWave(proposal("a".repeat(64)));
+  const orphan = path.join(directory, ".00000000-0000-4000-8000-000000000001.pending");
+  const claimFile = path.join(directory, "train-one-wave-1.claim.json");
+  const settledFile = path.join(directory, "train-one-wave-1.settled.json");
+  fs.linkSync(claimFile, orphan);
+  const disposition = { directory, grant, wave: 1, settlementKey,
+    settlement: { claim_id: claim.claim_id, outcome: "never_launched", evidence_sha256: "c".repeat(64),
+      no_pending_launch_verified: true } };
+  settleWave(disposition);
+  assert.equal((await lstat(claimFile)).nlink, 1);
+  fs.linkSync(settledFile, orphan);
+  settleWave(disposition);
+  assert.equal(await exists(orphan), false);
+  assert.equal((await lstat(settledFile)).nlink, 1);
+  assert.equal(claimWave(proposal("b".repeat(64))).wave, 2);
+});
+
+test("Orca orchestration reuses an exactly settled terminal and routes literal mail by identity", async () => {
+  const { commandFor, orchestrationStartFor, orchestrationMailFor } = await loadSupervisor("orca-driver-adapter");
+  const requestText = "literal $5 and 'quotes'";
+  const bodySha256 = createHash("sha256").update(requestText).digest("hex");
+  const binding = { runtime: "runtime", run: "run-id", worktree: path.resolve("fixture-worktree"),
+    driver: "driver", change: exampleId, phase: "apply", request: "request", agent: "codex" };
+  const reuse = { ...binding, terminal: "term-id", dispatch: "ctx-id", verified: true,
+    settled: true, keptOpen: true };
+  const input = {
+    adapter: "orca", action: "launch", agent: "codex", binding, requestText, reuse,
+    current: { ...binding, verified: true, driverState: "absent", reuse },
+    authority: { ...binding, verified: true, action: "launch", reuse, requestSha256: bodySha256 },
+    journal: { ...binding, verified: true, launchState: "absent", requestSha256: bodySha256, reuse },
+    qualification: { ...binding, verified: true, adapter: "orca", shellFree: true, orchestrationStart: true,
+      monitor: { verified: true, returnsToSupervisor: true, readback: true, retirement: true,
+        readyToArm: true, reference: "fixture" },
+      nativeApproval: { verified: true, approval: true, denial: true, sameSessionVerified: true, reference: "fixture" } },
+  };
+  const { argv, codexStartup } = orchestrationStartFor(input);
+  assert.ok(argv.includes("--terminal"));
+  assert.ok(argv.includes("--keep-open"));
+  assert.ok(["--repo", "--name", "--agent"].every(flag => !argv.includes(flag)));
+  assert.equal(argv.at(-2), requestText);
+  assert.deepEqual(codexStartup, { nativeArgumentsSupported: false,
+    configurationRoutes: ["host Codex configuration", "qualified argv-capable launcher"] });
+  assert.ok(!argv.includes("-c"));
+  const ordinaryLaunch = commandFor(input);
+  assert.equal(ordinaryLaunch.allowed, true);
+  assert.deepEqual(ordinaryLaunch.codexStartup, codexStartup);
+  assert.ok(!ordinaryLaunch.argv.includes("-c"));
+  for (const mismatch of [{ dispatch: "wrong" }, { terminal: "wrong" }, { worktree: path.resolve("elsewhere") },
+    { verified: false }, { settled: false }]) {
+    assert.throws(() => orchestrationStartFor({ ...input, reuse: { ...reuse, ...mismatch } }), /reuse/);
+  }
+  const fresh = orchestrationStartFor({ ...input, reuse: undefined }).argv;
+  assert.equal(fresh[fresh.indexOf("--agent") + 1], "codex");
+  assert.ok(["--repo", "--name", "--terminal"].every(flag => !fresh.includes(flag)));
+  const mail = { binding: reuse, current: { ...reuse, message: "msg-id" },
+    qualification: { ...reuse, adapter: "orca", shellFree: true } };
+  assert.deepEqual(orchestrationMailFor({ ...mail, mail: { action: "reply", body: requestText, message: "msg-id" },
+    authority: { ...reuse, action: "reply", message: "msg-id", bodySha256 } }),
+  ["orchestration", "reply", "--id", "msg-id", "--run", "run-id", "--body", requestText, "--json"]);
+  assert.deepEqual(orchestrationMailFor({ ...mail, mail: { action: "send", body: requestText, subject: "$5" },
+    authority: { ...reuse, action: "send", subject: "$5", bodySha256 } }),
+  ["orchestration", "send", "--run", "run-id", "--to", "term-id", "--dispatch-id", "ctx-id",
+    "--subject", "$5", "--body", requestText, "--json"]);
+  for (const action of ["reply", "send"]) {
+    assert.throws(() => orchestrationMailFor({ ...mail,
+      mail: { action, message: "msg-id", subject: "$5", body: "different" },
+      authority: { ...reuse, action, message: "msg-id", subject: "$5", bodySha256 } }), /Unqualified/);
+  }
+  assert.throws(() => orchestrationMailFor({ ...mail,
+    mail: { action: "reply", body: requestText, message: "msg-other" },
+    authority: { ...reuse, action: "reply", message: "msg-id", bodySha256 } }), /identity differs/);
+});
+
+test("retirement retries after an ambiguous terminal close and never falls back from Orca", async () => {
+  const { retireDriver } = await loadSupervisor("driver-retirement");
+  const binding = { adapter: "orca", runtime: "runtime", terminal: "term-id", dispatch: "ctx-id",
+    worktree: path.resolve("fixture-worktree"), head: "a".repeat(40), branch: "change/fixture", change: exampleId };
+  const state = { ...binding, verified: true, ownerVerified: true, linked: true, clean: true,
+    git: "present", orca: "present", branchRetention: true, terminalState: "present", worker: "running" };
+  const calls = [];
+  const options = { binding, authority: { ...binding, verified: true, action: "retire" },
+    observe: () => ({ ...state }), run: argv => {
+      calls.push(argv);
+      if (argv[2] === "worker-stop") state.worker = "settled";
+      else if (argv[2] === "close") {
+        state.terminalState = "absent";
+        throw new Error("transport lost");
+      } else {
+        state.orca = "absent";
+        state.git = "absent";
+      }
+    } };
+  state.clean = false;
+  await assert.rejects(() => retireDriver(options), /cleanliness/);
+  assert.deepEqual(calls, []);
+  state.clean = true;
+  await assert.rejects(() => retireDriver(options), /transport lost/);
+  assert.equal((await retireDriver(options)).retired, true);
+  assert.equal((await retireDriver(options)).retired, true);
+  assert.deepEqual(calls.map(argv => argv.slice(0, 3)), [
+    ["orca", "orchestration", "worker-stop"], ["orca", "terminal", "close"], ["orca", "worktree", "rm"],
+  ]);
+});
+
+test("Core retirement removes only the owned terminal and quarantines eligible scratch", async t => {
+  const { retireDriver } = await loadSupervisor("driver-retirement");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "retirement-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "active", "attempt");
+  const destination = path.join(root, "quarantine", "attempt");
+  for (const directory of [path.dirname(source), path.dirname(destination), source]) {
+    await mkdir(directory, { mode: 0o700 });
+  }
+  const scratchIdentity = await lstat(source, { bigint: true });
+  const binding = { adapter: "herdr-core", runtime: "runtime", terminal: "owned",
+    worktree: path.join(root, "linked"), head: "a".repeat(40), branch: "change/fixture", change: exampleId };
+  const state = { ...binding, verified: true, ownerVerified: true, linked: true, clean: true,
+    git: "present", terminalState: "running" };
+  const calls = [];
+  const request = { binding, authority: { ...binding, action: "retire", verified: true,
+    quarantine: { source, destination, device: String(scratchIdentity.dev), inode: String(scratchIdentity.ino) } },
+    quarantine: { source, destination, verifyWindows: () => true }, observe: () => ({ ...state }),
+    run: argv => {
+      calls.push(argv);
+      if (argv[1] === "kill") state.terminalState = "stopped";
+      else if (argv[1] === "rm") state.terminalState = "absent";
+      else state.git = "absent";
+    } };
+  await writeFile(path.join(source, "evidence"), "retained");
+  state.clean = false;
+  await assert.rejects(() => retireDriver(request), /cleanliness/);
+  state.clean = true;
+  state.ownerVerified = false;
+  await assert.rejects(() => retireDriver(request), /custody/);
+  state.ownerVerified = true;
+  await assert.rejects(() => retireDriver({ ...request, authority: { ...request.authority,
+    quarantine: { ...request.authority.quarantine, inode: String(scratchIdentity.ino + 1n) } } }), /Scratch custody/);
+  assert.deepEqual(calls, []);
+  assert.equal(await readFile(path.join(source, "evidence"), "utf8"), "retained");
+  await retireDriver(request);
+  await retireDriver(request);
+  assert.deepEqual(calls, [["hc", "kill", "owned"], ["hc", "rm", "owned"],
+    ["git", "worktree", "remove", "--", binding.worktree]]);
+  assert.equal(await readFile(path.join(destination, "evidence"), "utf8"), "retained");
+  const gitBinding = { ...binding, adapter: "git-only", terminal: undefined };
+  const gitOnly = { binding: gitBinding, authority: { ...gitBinding, action: "retire", verified: true },
+    observe: () => ({ ...state, ...gitBinding, nonOrcaHost: false }), run: request.run };
+  await assert.rejects(() => retireDriver(gitOnly), /registry is unverified/);
+  assert.equal(calls.length, 3);
+  state.git = "present";
+  await retireDriver({ ...gitOnly, observe: () => ({ ...state, ...gitBinding, nonOrcaHost: true }) });
+  assert.deepEqual(calls.at(-1), ["git", "worktree", "remove", "--", binding.worktree]);
+});
+
+test("companion preflight retains literal coupling and blocks unresolved plan scope", async t => {
+  const { companionPreflight } = await loadSupervisor("companion-preflight");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "companion-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectFile = path.join(root, "PROJECT.md");
+  await writeFile(projectFile, "---\nparallel_companions: README.md\n---\n");
+  const repo = fileURLToPath(new URL("../", import.meta.url)).replace(/[\\/]$/, "");
+  const trackedPaths = ["AGENTS.md", ".claude-plugin/marketplace.json", "README.md",
+    "docs/claude-installation.md", "docs/openspec-installation.md", "docs/delivery-operations.md",
+    "docs/openspec-workflow.md", "tests/well-known-skills.test.mjs", "tests/claude-packaging.test.mjs",
+    "tests/documentation.test.mjs", "tests/release-notes.test.mjs",
+    "skills/delivery-operations/release-train-supervisor/SKILL.md"];
+  const input = { repo, projectFile, trackedPaths, scope: trackedPaths.filter(file => file !== "README.md"),
+    skill: "skills/delivery-operations/release-train-supervisor", distribution: true,
+    parallel: [{ path: "docs/openspec-workflow.md", owner: "parallel-driver" }] };
+  const result = companionPreflight(input);
+  assert.equal(result.ready, false);
+  assert.equal(result.observations.find(item => item.file === "README.md").scoped, false);
+  assert.deepEqual(result.observations.find(item => item.file === "docs/openspec-workflow.md").conflicts,
+    ["parallel-driver"]);
+  assert.equal(result.observations.some(item => item.file === "docs/openspec-installation.md"), false);
+  assert.equal(companionPreflight({ ...input, scope: trackedPaths }).ready, false);
+  assert.equal(companionPreflight({ ...input, scope: trackedPaths,
+    parallel: [{ ...input.parallel[0], resolved: true, reference: "verified union merge" }] }).ready, true);
+  const portableSkill = "skills/local/portable";
+  await mkdir(path.join(root, portableSkill), { recursive: true });
+  await writeFile(path.join(root, portableSkill, "SKILL.md"), "---\nname: portable\nversion: 2.3.4\n---\n");
+  await writeFile(path.join(root, "usage.md"), "Install portable 2.3.4.");
+  await writeFile(projectFile, "---\nproject: portable\n---\n");
+  const portable = companionPreflight({ repo: root, projectFile, skill: portableSkill,
+    trackedPaths: [portableSkill + "/SKILL.md", "usage.md"], scope: [portableSkill + "/"],
+    testFiles: [], guideFiles: ["usage.md"] });
+  assert.equal(portable.ready, false);
+  assert.equal(portable.observations[0].file, "usage.md");
+  await writeFile(projectFile, "---\nparallel_companions:\n  - usage.md\n---\n");
+  assert.throws(() => companionPreflight({ repo: root, projectFile, skill: portableSkill,
+    trackedPaths: [portableSkill + "/SKILL.md", "usage.md"], scope: [portableSkill + "/"],
+    testFiles: [], guideFiles: ["usage.md"] }), /explicit inline/);
+});
+
+test("linked scanning uses only the approved fallback and checkout scope", async () => {
+  const { scanLinkedCheckout } = await loadSupervisor("driver-closeout");
+  const binding = { worktree: path.resolve("fixture-worktree"), head: "a".repeat(40), files: ["src/main.mjs"] };
+  const calls = [];
+  const options = {
+    binding, grant: { ...binding, verified: true, aikido: true, openGrep: true },
+    observe: () => ({ ...binding, verified: true, linked: true, clean: true, confinedFiles: true }),
+    scanAikido: () => ({ exitCode: 2, diagnostic: "linked worktree .git is not a directory" }),
+    scanOpenGrep: scope => {
+      calls.push(scope);
+      return { exitCode: 0, findings: [] };
+    },
+  };
+  assert.equal((await scanLinkedCheckout(options)).backend, "opengrep");
+  assert.deepEqual(calls, [{ cwd: binding.worktree, head: binding.head, files: binding.files }]);
+  assert.equal((await scanLinkedCheckout({ ...options, scanAikido: () => ({ exitCode: 2, diagnostic: "offline" }) })).verdict, "failed");
+  assert.equal((await scanLinkedCheckout({ ...options, scanOpenGrep: () =>
+    ({ exitCode: 2, findings: [{ file: "src/main.mjs" }] }) })).verdict, "failed");
+  await assert.rejects(() => scanLinkedCheckout({ ...options, grant: { ...options.grant, files: ["other.mjs"] } }), /authority/);
+  assert.equal(calls.length, 1);
+});
+
+test("exact-head watch waits for a late Deep Review and squash refuses drifting verified identities", async () => {
+  const { settleExactPullRequest, verifiedSquashArguments } = await loadSupervisor("driver-closeout");
+  const binding = { repository: "fixture/project", number: 12, head: "a".repeat(40) };
+  const name = "Aikido Security: Deep Review";
+  const settled = { ...binding, state: "complete", checks: [{ name, state: "success" }],
+    reviewThreads: { totalUnresolved: 0 } };
+  let time = 1;
+  const options = { binding, deadline: 5000, requiredChecks: [], requireDeepReview: true, now: () => time,
+    runtime: { verified: true, entrypoint: path.resolve("delivery.mjs"), sha256: "b".repeat(64) },
+    pause: ms => { time += ms; },
+    runWatch: ({ args, input }) => {
+      assert.deepEqual(args, ["pr-watch", "--settle-all"]);
+      assert.deepEqual(input.requiredChecks, [name]);
+      return time === 1 ? { ...binding, state: "unverified", detail: "Check missing or ambiguous" } : settled;
+    } };
+  assert.deepEqual(await settleExactPullRequest(options), settled);
+  assert.equal((await settleExactPullRequest({ ...options, runWatch: () => ({ ...binding, state: "changed-head" }) })).state, "changed-head");
+  const identity = { ...binding, verified: true, accountId: 7, gitEmail: "fixture@example.com",
+    emails: [{ email: "fixture@example.com", verified: true }] };
+  const squash = { binding, settlement: settled,
+    authority: { ...binding, verified: true, action: "protected-squash", accountId: 7,
+      requiredChecks: [], requireDeepReview: true },
+    readIdentity: () => identity };
+  assert.deepEqual((await verifiedSquashArguments(squash)).slice(-4),
+    ["--match-head-commit", binding.head, "--author-email", identity.gitEmail]);
+  await assert.rejects(() => verifiedSquashArguments({ ...squash,
+    settlement: { ...settled, checks: [{ name: "Build", state: "success" }] } }), /adopted exact-head check inventory/);
+  await assert.rejects(() => verifiedSquashArguments({ ...squash,
+    readIdentity: () => ({ ...identity, emails: [] }) }), /unverified/);
+  for (const change of [{ gitEmail: "other@example.com" }, { accountId: 8 }]) {
+    await assert.rejects(() => verifiedSquashArguments({ ...squash,
+      readIdentity: () => ({ ...identity, ...change }) }), /unverified/);
+  }
+  for (const change of [{ state: "pending" }, { head: "c".repeat(40) }]) {
+    await assert.rejects(() => verifiedSquashArguments({ ...squash,
+      settlement: { ...settled, ...change } }), /settlement is missing/);
+  }
+  await assert.rejects(() => verifiedSquashArguments({ ...squash, authority: null }), /authority/);
+});
+
+test("delivery watch runs from a private copy and rejects a drifted dependency", async t => {
+  const { invokeDeliveryWatch } = await loadSupervisor("driver-closeout");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "watch-copy-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const pkg = path.join(root, "package");
+  const records = path.join(root, "records");
+  await mkdir(pkg, { mode: 0o700 });
+  await mkdir(records, { mode: 0o700 });
+  const entrypoint = path.join(pkg, "entry.mjs");
+  const dependency = path.join(pkg, "dependency.mjs");
+  const entrySource = 'import { state } from "./dependency.mjs"; import { readFileSync } from "node:fs";' +
+    'const input = JSON.parse(readFileSync(process.argv[process.argv.indexOf("--input")+1]));' +
+    'console.log(JSON.stringify({repository:input.repository,number:input.number,head:input.head,state,path:import.meta.url}));';
+  const dependencySource = 'export const state = "complete";';
+  await writeFile(entrypoint, entrySource);
+  await writeFile(dependency, dependencySource);
+  const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+  const runtime = { verified: true, packageRoot: pkg, entrypoint, recordsDirectory: records, sha256: digest(entrySource),
+    files: { "entry.mjs": digest(entrySource), "dependency.mjs": digest(dependencySource) } };
+  const input = { repository: "fixture/project", number: 12, head: "a".repeat(40), timeoutMs: 10000 };
+  const options = { runtime, input, args: ["pr-watch", "--settle-all"] };
+  const result = invokeDeliveryWatch(options);
+  assert.equal(result.state, "complete");
+  assert.match(result.path, /\/records\/pr-watch-/);
+  assert.deepEqual(await readdir(records), []);
+  await writeFile(dependency, 'export const state = "unverified";');
+  assert.throws(() => invokeDeliveryWatch(options), /Pinned delivery package bytes changed/);
+  assert.deepEqual(await readdir(records), []);
+});
 
 test("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "herdr-stdin-")));
@@ -34,13 +380,18 @@ test("the plain Herdr child pipes the copied prompt file to the agent unchanged"
   const childPid = path.join(root, "process.json");
   const manifest = path.join(root, "launch.json");
   const prompt = Buffer.from("First line: $USD and 'quotes'\r\n" + "é".repeat(800));
-  await writeFile(promptFile, prompt);
+  await mkdir(path.join(root, "changes", exampleId), { recursive: true, mode: 0o700 });
+  const { storeDriverBrief } = await loadSupervisor("driver-prompt");
+  const brief = storeDriverBrief(prompt.toString(), { recordsRoot: root, change: exampleId,
+    request: attempt, quoting: "powershell", verifyWindows: () => true });
+  await writeFile(promptFile, await readFile(brief.file));
   await writeFile(manifest, JSON.stringify({
     cwd: root, route: "plain", attempt, readyMarker: "READY", promptFile, childExit, childPid,
+    promptTrigger: brief.pointer,
     argv: [process.execPath, "-e", "process.stdin.pipe(process.stdout)"],
   }));
   const result = childProcess.spawnSync(process.execPath, [runner, "--child", manifest], {
-    cwd: root, input: "HERDR-START-" + attempt + "\n", timeout: 10000,
+    cwd: root, input: brief.pointer + "\n", timeout: 10000,
   });
   assert.equal(result.status, 0, String(result.stderr));
   const newline = result.stdout.indexOf(10);
@@ -1644,6 +1995,11 @@ test("Windows handover retries verify staged identity and bytes before publicati
     packets:{completed:0,total:0},gates:{},pr:null,blocker:null,next_action:"Implement",updated_at:"2026-01-12T12:00:00Z"};
   publishHandover(root,exampleId,record);
   const original=await readFile(final);
+  const abandoned = path.join(directory, ".driver-handover-00000000-0000-4000-8000-000000000001.tmp");
+  fs.linkSync(final, abandoned);
+  publishHandover(root, exampleId, record);
+  assert.equal(await exists(abandoned), false);
+  assert.equal((await lstat(final)).nlink, 1);
   const next={...record,state:"ready",stage:"finish-ready",next_action:"Report"};
   const busy=Object.assign(new Error("locked"),{code:"EPERM"});
   for(const change of ["replace-inode","modify-bytes"]) {
@@ -1673,6 +2029,21 @@ test("Windows handover retries verify staged identity and bytes before publicati
   assert.equal(attempts,2);
   assert.deepEqual(JSON.parse(await readFile(final,"utf8")),next);
 });
+
+test("POSIX handovers bind a legacy records-root alias to its private canonical directory",
+  { skip: process.platform === "win32" }, async t => {
+    const { publishHandover } = await loadSupervisor("handover-write");
+    const root = await scratch(t);
+    const records = path.join(root, "records");
+    const alias = path.join(root, "alias");
+    await mkdir(path.join(records, exampleId), { recursive: true, mode: 0o700 });
+    await symlink(records, alias);
+    const record = { schema_version: 1, change_id: exampleId, state: "working", stage: "implementing",
+      head: "a".repeat(40), packets: { completed: 0, total: 0 }, gates: {}, pr: null, blocker: null,
+      next_action: "Implement", updated_at: "2026-01-12T12:00:00Z" };
+    publishHandover(alias, exampleId, record);
+    assert.deepEqual(JSON.parse(await readFile(path.join(records, exampleId, "driver-handover.json"), "utf8")), record);
+  });
 
 test("Driver handover reports only to the same qualified Herdr pane and preserves native ownership", { skip: process.platform === "win32" }, async (t) => {
   const root = await scratch(t);

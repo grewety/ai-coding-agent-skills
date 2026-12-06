@@ -5,6 +5,55 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { codexArguments } from "../skills/delivery-operations/release-train-supervisor/scripts/driver-prompt.mjs";
+import { coreLiteralPromptMode } from "../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs";
+
+test("Codex launch options preserve overrides and reject overlapping Windows attachments", () => {
+  const win = { platform: "win32", cwd: "C:\\repo\\linked", privateRoots: ["C:\\Private\\records"],
+    canonicalize: value => value.toLowerCase() };
+  for (const platform of ["linux", "darwin", "win32"]) {
+    const custody = { ...win, platform };
+    assert.deepEqual(codexArguments(["--model", "fixture"], custody),
+      ["-c", "check_for_update_on_startup=false", "--model", "fixture"]);
+    for (const options of [["-c", "check_for_update_on_startup=true"], ["--config", "check_for_update_on_startup=true"],
+      ["--config=check_for_update_on_startup=true"], ["-ccheck_for_update_on_startup=true"]]) {
+      assert.deepEqual(codexArguments(options, custody), options);
+    }
+  }
+  for (const args of [["--add-dir=C:\\PRIVATE"], ["--add-dir", "C:\\Private\\records\\changes"],
+    ["--add-dir", "..\\..\\PRIVATE\\records"], ["-C", "C:\\Private"],
+    ["-CC:\\Private\\records"], ["--cd=C:\\Private\\records"], ["--cd", "C:\\Private\\records"],
+    ["-c", 'sandbox_workspace_write.writable_roots=["C:/Private"]'],
+    ["--config", 'sandbox_workspace_write.writable_roots=["C:/Private"]'],
+    ['-csandbox_workspace_write.writable_roots=["C:/Private"]'],
+    ['--config=sandbox_workspace_write.writable_roots=["C:/Private/records"]']]) {
+    assert.throws(() => codexArguments(args, win), /overlaps/);
+  }
+  assert.throws(() => codexArguments([], { ...win, cwd: "C:\\Private" }), /overlaps/);
+  assert.throws(() => codexArguments([], { platform: "win32" }), /Unverified/);
+  for (const args of [["-s", "danger-full-access"], ["-sdanger-full-access"],
+    ["--sandbox=danger-full-access"], ["--sandbox", "danger-full-access"],
+    ["--dangerously-bypass-approvals-and-sandbox"], ["--yolo"], ["--full-auto"],
+    ["-p", "unsafe"], ["-punsafe"], ["--profile=unsafe"], ["--profile", "unsafe"],
+    ["-c", 'sandbox_mode="danger-full-access"'], ["--config=sandbox_permissions=[]"],
+    ["-csandbox_workspace_write={writable_roots=[]}"], ["--enable", "sandbox_feature"]]) {
+    assert.throws(() => codexArguments(args, win), /Unverified/);
+  }
+  assert.deepEqual(codexArguments(["--sandbox", "read-only"], win).slice(-2), ["--sandbox", "read-only"]);
+  assert.deepEqual(codexArguments(["--add-dir", "C:\\private\\sibling"], win).slice(-2),
+    ["--add-dir", "C:\\private\\sibling"]);
+});
+
+test("regular Claude plain briefs go to stdin and stored prompts cannot carry the completion marker", () => {
+  const marker = "FIXTURE-COMPLETE";
+  assert.equal(coreLiteralPromptMode("single line", marker, "regular", "plain"), "literal");
+  assert.equal(coreLiteralPromptMode("x".repeat(500), marker, "regular", "plain"), "literal");
+  assert.equal(coreLiteralPromptMode("first line\nsecond line", marker, "regular", "plain"), "stdin");
+  assert.equal(coreLiteralPromptMode("x".repeat(501), marker, "regular", "plain"), "stdin");
+  assert.equal(coreLiteralPromptMode("first\nsecond", marker, "regular", "integrated"), "private-brief");
+  assert.throws(() => coreLiteralPromptMode("first\nsecond", marker, "test", "plain"), /isolated test prompt/);
+  assert.throws(() => coreLiteralPromptMode("first\n" + marker, marker, "regular", "integrated"), /independent completion/);
+});
 
 const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr_panes.py", import.meta.url));
 const pane = (id, extra = {}) => ({ pane_id: id, workspace_id: "w1", tab_id: "t1", terminal_id: "term1", agent: "hermes", agent_status: "idle", ...extra });

@@ -2,13 +2,15 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync,
-  renameSync, unlinkSync, writeFileSync,
+  closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readSync, realpathSync,
+  fsyncSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { lookupExecutable } from "./orca-driver-adapter.mjs";
+
+import { readBytes, recoverPublishedStage, sameNode, unlinkPublishedStage, verifyPrivateDirectory } from "./record-io.mjs";
 
 const limit = 64 * 1024;
 const sha = /^[0-9a-f]{40}$/;
@@ -60,7 +62,9 @@ function parseJson(source) {
 function pathname(root, change, file) {
   need(typeof root === "string" && path.isAbsolute(root), "Use an absolute records directory");
   need(matches(changeId, change) && change.length <= 200, "Invalid change ID");
-  const canonicalRoot = realpathSync(root);
+  const canonicalRoot = realpathSync.native(root);
+  need(process.platform !== "win32" || canonicalRoot.toLowerCase() === path.normalize(root).toLowerCase(),
+    "Use a canonical Windows records directory");
   const rootInfo = lstatSync(canonicalRoot);
   const directory = path.join(canonicalRoot, change);
   const info = lstatSync(directory);
@@ -83,23 +87,9 @@ function regularFile(filename, bigint = false) {
 }
 
 function readRecord(filename) {
-  if (!regularFile(filename)) return null;
-  const descriptor = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const info = fstatSync(descriptor);
-    need(info.isFile() && info.nlink === 1 && info.size > 0 && info.size <= limit, "Unsafe decision record");
-    const buffer = Buffer.alloc(info.size + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const size = readSync(descriptor, buffer, length, buffer.length - length, null);
-      if (!size) break;
-      length += size;
-    }
-    need(length === info.size, "Decision record changed while reading");
-    return parseJson(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)));
-  } finally {
-    closeSync(descriptor);
-  }
+  verifyPrivateDirectory(path.dirname(filename));
+  const bytes = readBytes(filename, limit, { missing: true });
+  return bytes ? parseJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) : null;
 }
 
 function planIdentity(value) {
@@ -156,37 +146,56 @@ function stagedHandoverMatches(file, expected, bytes) {
 }
 
 export function publishHandover(root, change, value, {
-  platform = process.platform, rename = renameSync,
+  platform = process.platform, rename = renameSync, remove = unlinkSync,
   wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),
 } = {}) {
   const record=handover(value,change);
   const filename = pathname(root, change, "driver-handover.json");
+  const directory = path.dirname(filename);
+  const parent = verifyPrivateDirectory(directory);
   const temporary = path.join(path.dirname(filename), `.driver-handover-${randomUUID()}.tmp`);
   const data = Buffer.from(JSON.stringify(record) + "\n");
   need(data.length <= limit, "Handover output exceeds the size limit");
-  regularFile(filename);
-  const descriptor = openSync(temporary, "wx", 0o600);
+  recoverPublishedStage(filename, /^\.driver-handover-[a-f0-9-]{36}\.tmp$/, { platform, wait, remove });
+  const previous = regularFile(filename, true);
+  const descriptor = openSync(temporary,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
   let written;
+  let linked = false;
   try {
     try {
-      writeFileSync(descriptor, data, {flush:true});
+      let offset = 0;
+      while (offset < data.length) {
+        const count = writeSync(descriptor, data, offset, data.length - offset);
+        need(count > 0, "Handover write made no progress");
+        offset += count;
+      }
+      fsyncSync(descriptor);
       written=fstatSync(descriptor,{bigint:true});
     } finally { closeSync(descriptor); }
     for (let attempt = 0; ; attempt++) {
       need(pathname(root, change, "driver-handover.json") === filename, "Records directory changed");
-      regularFile(filename);
+      const current = regularFile(filename, true);
+      need((previous ? sameNode(previous, current) &&
+        previous.mtimeNs === current.mtimeNs && previous.ctimeNs === current.ctimeNs : !current) &&
+        sameNode(parent, lstatSync(directory, { bigint: true })), "Handover destination changed");
       need(stagedHandoverMatches(temporary,written,data),"Staged handover identity or bytes changed");
       try {
-        rename(temporary, filename);
+        if (previous) rename(temporary, filename);
+        else {
+          linkSync(temporary, filename);
+          linked = true;
+        }
         break;
       } catch (error) {
         if (platform !== "win32" || attempt >= 5 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
         wait(15 * (attempt + 1));
       }
     }
+    if (linked) unlinkPublishedStage(temporary, filename, written, { platform, wait, remove });
   } catch (error) {
     try {
-      if (written && stagedHandoverMatches(temporary,written,data)) unlinkSync(temporary);
+      if (!linked && written && stagedHandoverMatches(temporary,written,data)) unlinkSync(temporary);
     } catch { /* Preserve the original publication error and any replacement. */ }
     throw error;
   }

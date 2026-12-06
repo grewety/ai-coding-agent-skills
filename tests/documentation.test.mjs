@@ -198,6 +198,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     }
   }
   const guide = await readFile(new URL("docs/delivery-operations.md", root), "utf8");
+  assert.match(guide, /release-train-supervisor\/references\/driver-safeguards\.md/);
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
     /Node 22\+/, /naming helper/, /receipt SHA-256/, /preserve newer notes/i, /Live adoption/,
     /180–360 second fallback/, /Reconcile\s+live Git and GitHub/, /wiki-check --strict/,
