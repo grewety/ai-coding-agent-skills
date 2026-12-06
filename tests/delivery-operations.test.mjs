@@ -47,7 +47,9 @@ test("serialized publication rebase reconciles a companion and invalidates the p
   assert.throws(() => gitIn(repo, "rebase", "main"), /could not apply/);
   await write(repo, "versions.md", "First: 1.1\nSecond: 1.1\n");
   gitIn(repo, "add", "versions.md");
-  gitIn(repo, "-c", "core.editor=true", "rebase", "--continue");
+  run("git", ["-C", repo, "-c", "core.editor=true", "rebase", "--continue"], {
+    env: { ...process.env, GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" },
+  });
   assert.equal(gitIn(repo, "rev-parse", "HEAD^"), integrated);
   assert.notEqual(gitIn(repo, "rev-parse", "HEAD"), previouslyReviewed);
   assert.equal(gitIn(repo, "show", "HEAD:versions.md"), "First: 1.1\nSecond: 1.1");
