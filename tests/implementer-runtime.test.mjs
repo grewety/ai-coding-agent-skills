@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import fsPromises from "node:fs/promises";
-import { chmod, lstat, readFile, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,11 +15,11 @@ import { checkCheckout, checkoutStatus, loadAuthority, privateCheckoutIdentity, 
 import { claimPath, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { observeImplementer, recordClaimRelease, runImplementers, runtimeIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { readState, writeState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
-import { bindWindowsCore, cancelCoreSupervisor, coreSupervisorState, operationProcess } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
+import { bindWindowsCore, cancelCoreSupervisor, coreSupervisorState, operationProcess, supervisorState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
 import { resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
-import { privatePath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
+import { privatePath, privateTemporaryDirectory } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import { windowsSmokeRunner } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-sandbox.mjs";
 import { verifyRuntimeInventory } from "../skills/software-development/openspec-delivery/scripts/delegated-delivery.mjs";
 
@@ -439,6 +439,110 @@ test("process observation treats Linux ESRCH as absence only for the verified pr
   } finally {
     mockRead.mock.restore();
     syncBuiltinESMExports();
+  }
+});
+
+test("supervisor state awaits reverse-causal reads as startup advances and rejects missing predecessors", async (t) => {
+  const directory = privateTemporaryDirectory("supervisor-state-");
+  const order = ["settlement", "resumed", "wait", "session", "delivered", "worker", "supervisor"];
+  const files = new Map(order.map((name) => [path.join(directory, name + ".json"), name]));
+  const binding = { attempt: "fixture" };
+  const controller = { pid: 2, start: "1", boot: randomUUID(), namespace: "1", session: "2" };
+  const supervisor = { binding, process: controller };
+  const worker = { binding, supervisor: controller, process: { ...controller, pid: 3 } };
+  const session = { binding, supervisor: controller, session: randomUUID() };
+  const wait = { ...session, request: "fixture-request", kind: "approval" };
+  const records = {
+    supervisor, worker, session, wait,
+    resumed: { ...session, request: wait.request },
+    settlement: { binding, process: controller, elapsedMs: 1, result: { quiescent: true } },
+  };
+  const written = [];
+  const clearRecords = async () => {
+    while (written.length) {
+      const file = written.at(-1);
+      await chmod(file, 0o600);
+      await unlink(file);
+      written.pop();
+    }
+  };
+  t.after(async () => {
+    await clearRecords();
+    await rmdir(directory);
+  });
+  const writeRecords = async (names) => {
+    for (const name of names) {
+      await writeState(directory, name + ".json", records[name]);
+      written.push(path.join(directory, name + ".json"));
+    }
+  };
+  await writeRecords(["supervisor", "worker"]);
+
+  const root = path.parse(directory).root;
+  const firstAncestor = path.join(root, path.relative(root, directory).split(path.sep)[0]);
+  const originalLstat = fsPromises.lstat;
+  const originalOpen = fsPromises.open;
+  let visible = new Set();
+  let advanceStartup = true;
+  let pathWalks = 0;
+  const completed = [];
+  const finishRead = (name) => completed.push([name, pathWalks]);
+  const statMock = t.mock.method(fsPromises, "lstat", async (file, ...args) => {
+    // Each read walks the directory and then the record path. Count both before any I/O.
+    if (file === firstAncestor) pathWalks++;
+    const name = files.get(file);
+    if (name && !visible.has(name)) {
+      if (advanceStartup && name === "worker") {
+        advanceStartup = false;
+        visible = new Set(["supervisor", "worker"]);
+      }
+      finishRead(name);
+      throw Object.assign(new Error("Fixture record is absent"), { code: "ENOENT" });
+    }
+    return originalLstat(file, ...args);
+  });
+  const openMock = t.mock.method(fsPromises, "open", async (file, ...args) => {
+    const handle = await originalOpen(file, ...args);
+    const name = files.get(file);
+    if (name) {
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        finishRead(name);
+      };
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  try {
+    const assertReadOrder = () => {
+      assert.deepEqual(completed, order.map((name, index) => [name, 2 * (index + 1)]));
+      completed.length = 0;
+      pathWalks = 0;
+    };
+    const starting = await supervisorState(directory, binding);
+    assertReadOrder();
+    assert.deepEqual(starting.supervisor, supervisor);
+    assert.equal(starting.worker, null);
+    const running = await supervisorState(directory, binding);
+    assertReadOrder();
+    assert.deepEqual(running.supervisor, supervisor);
+    assert.deepEqual(running.worker, worker);
+  } finally {
+    statMock.mock.restore();
+    openMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  for (const [names, message] of [
+    [["worker"], "Partial unbound supervisor state"],
+    [["supervisor", "worker", "wait"], "Unverified native wait"],
+    [["supervisor", "worker", "session", "resumed"], "Unverified native wait resolution"],
+    [["supervisor", "settlement"], "Incomplete original process settlement"],
+  ]) {
+    await clearRecords();
+    await writeRecords(names);
+    await assert.rejects(supervisorState(directory, binding), { message });
   }
 });
 
