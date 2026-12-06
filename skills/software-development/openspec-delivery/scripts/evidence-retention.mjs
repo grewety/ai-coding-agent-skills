@@ -421,17 +421,19 @@ function gateOutcome(record, disposition) {
     if (passed && stableJson(record.argv) === stableJson(["npm", "run", "test:security"])) {
       const output = utf8.decode(verifyRepresentation(record.stdout));
       const start = output.lastIndexOf("\n{");
-      const end = start >= 0 ? output.lastIndexOf("}") : -1;
-      const json = start >= 0 && end > start ? output.slice(start + 1, end + 1) : "";
+      const jsonStart = start >= 0 ? start + 1 : (output.startsWith("{") ? 0 : -1);
+      const end = jsonStart >= 0 ? output.lastIndexOf("}") : -1;
+      const json = jsonStart >= 0 && end > jsonStart ? output.slice(jsonStart, end + 1) : "";
       let report;
       if (json) {
         try { report = JSON.parse(json); } catch {
-          requireThat(!/"mode"\s*:/.test(output), "Strict security gate returned unparseable mode report");
+          throw new Error("Strict security gate returned unparseable report");
         }
       } else {
-        requireThat(!/"mode"\s*:\s*"parity"/.test(output), "Strict security gate returned a parity report");
+        throw new Error("Strict security gate returned no parseable report");
       }
       requireThat(report?.mode !== "parity", "Strict security gate returned a parity report");
+      requireThat(report?.mode === "strict", "Strict security gate must report strict mode");
     }
     return passed;
   }

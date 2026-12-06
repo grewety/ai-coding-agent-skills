@@ -143,6 +143,22 @@ test('security baseline disposition verifies captured reports and controls', asy
   };
   const capture = async (name, disposition) => captureGateBundle({ repo: f.repo, head: f.parent, gates,
     output: path.join(f.root, name), ...(disposition ? { securityBaselineDisposition: disposition } : {}) });
+  install(JSON.stringify({ mode: "strict", ok: true, packages: [] }), 5, 'OK', 0);
+  const strictOk = await capture('strict-ok.json');
+  assert.equal(strictOk.ok, true);
+  assert.equal(verifyGateBundle(read(strictOk.output), { head: f.parent, gates }).passed, true);
+  install('not-a-json-report', 5, 'OK', 0);
+  const noReport = await capture('no-report.json');
+  assert.equal(noReport.ok, false);
+  assert.throws(() => verifyGateBundle(read(noReport.output), { head: f.parent, gates }), /Strict security gate returned no parseable report/);
+  install('{invalid json}', 5, 'OK', 0);
+  const badJson = await capture('bad-json.json');
+  assert.equal(badJson.ok, false);
+  assert.throws(() => verifyGateBundle(read(badJson.output), { head: f.parent, gates }), /Strict security gate returned unparseable report/);
+  install(JSON.stringify({ ok: true, packages: [] }), 5, 'OK', 0);
+  const missingMode = await capture('missing-mode.json');
+  assert.equal(missingMode.ok, false);
+  assert.throws(() => verifyGateBundle(read(missingMode.output), { head: f.parent, gates }), /Strict security gate must report strict mode/);
   install(JSON.stringify({ mode: "parity", ok: true, addedFindings: 0 }), 5, 'OK', 0);
   const parity = await capture('parity-as-strict.json');
   assert.equal(parity.ok, false);
