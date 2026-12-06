@@ -138,7 +138,16 @@ test("Windows Core binding requires exact native pins and a linked worktree", as
       return verb === "--version" ? "hc " + core.version : jsonBytes(status);
     } };
   const bind = (overrides) => bindWindowsCore(entry, roles, "r", f.registry, { ...deps, ...overrides });
-  assert.equal((await bind()).holder, status.holder.instance);
+  const bound = await bind();
+  assert.equal(bound.holder, status.holder.instance);
+  assert.equal(bound.executable.path, core.executable.path);
+  assert.deepEqual(bound.environment, { SystemRoot: root, WINDIR: root, LOCALAPPDATA: env.LOCALAPPDATA });
+  // Exercise default trustedPath = trustedHostPath without ReferenceError.
+  await assert.rejects(
+    bindWindowsCore(entry, roles, "r", f.registry, { ...deps, trustedPath: undefined,
+      env: { SystemRoot: root, LOCALAPPDATA: path.join(root, "nonexistent-trusted-check") } }),
+    (error) => !(error instanceof ReferenceError)
+  );
   await assert.rejects(bind({ readQualification: () => ({ ...core, version: "0.1.22" }) }), /qualification differs/);
   await assert.rejects(bind({ readGit: () => [f.dir("common"), f.dir("common")].join("\n") }), /linked Git worktree/);
   await assert.rejects(bind({ readQualification: () => ({ ...core, powershell: { path: f.dir("powershell.exe") } }) }),
@@ -163,21 +172,30 @@ test("Core claim release handles owned, missing and already removed terminals an
   const row = { address: terminal.address, created_ms: terminal.createdMs, pid: terminal.pid, name: terminal.name,
     cwd: terminal.workspace, labels: { "openspec-attempt": terminal.owner }, state: "finished", keep: false,
     parent: null, identity: terminal.terminalIdentity, exit_code: 0, reason: "exited" };
-  for (const scenario of ["owned", "missing", "removed", "mismatch", "retry", "stale", "cancel"]) {
+  const boundCore = {
+    executable: { path: f.dir("hc.exe") },
+    environment: { SystemRoot: f.dir("windows"), WINDIR: f.dir("windows"), LOCALAPPDATA: f.dir("local") },
+    serverPid: terminal.serverPid,
+    holder: terminal.holder,
+  };
+  for (const scenario of ["owned", "missing", "removed", "mismatch", "wrong-owner", "live-release", "removed-drift", "retry", "stale", "cancel"]) {
     const directory = f.dir(scenario);
     const attempt = path.join(directory, "attempt-core");
     await fsPromises.mkdir(directory, { mode: 0o700 });
     await fsPromises.mkdir(attempt, { mode: 0o700 });
     if (scenario !== "missing") await writeState(attempt, "core-terminal.json", terminal);
+    if (scenario === "removed-drift") await writeState(attempt, "core-removed.json", { terminal, removed: "t99" });
     let absent = scenario === "removed";
     let removes = 0;
     const cli = { identify: () => ({ path: terminal.workspace, id: terminal.directoryId }), verifyPath: () => {},
-      run: (_, [verb]) => {
+      run: (coreArg, [verb]) => {
+        assert.equal(coreArg.executable.path, boundCore.executable.path);
+        assert.deepEqual(coreArg.environment, boundCore.environment);
         if (verb === "server") return jsonBytes(scenario === "stale" ? { ...status, pid: 999 } : status);
         if (verb === "get") {
           if (absent) throw Object.assign(new Error("not found"), { status: 3, stderr: jsonBytes({ error: { kind: "not_found" } }) });
           if (scenario === "mismatch") return jsonBytes({ ...row, labels: {} });
-          return jsonBytes(scenario === "cancel" ? { ...row, state: "live" } : row);
+          return jsonBytes(["cancel", "live-release"].includes(scenario) ? { ...row, state: "live" } : row);
         }
         assert.equal(verb, "rm");
         removes++;
@@ -185,15 +203,33 @@ test("Core claim release handles owned, missing and already removed terminals an
         if (scenario === "retry") throw new Error("transport lost after removal");
         return jsonBytes({ removed: terminal.address });
       } };
-    const history = [{ attempt: "core", nonce: terminal.owner, windowsCore: {} }];
-    const release = () => recordClaimRelease(directory, history, { proof: true }, cli);
+    const history = [{ attempt: "core", nonce: scenario === "wrong-owner" ? "other-owner" : terminal.owner, windowsCore: boundCore }];
+    const release = (proof = { proof: true }) => recordClaimRelease(directory, history, proof, cli);
     if (scenario === "cancel") {
-      await cancelCoreSupervisor(attempt, {}, binding, cli);
+      await cancelCoreSupervisor(attempt, boundCore, binding, cli);
       assert.deepEqual(await readState(attempt, "core-cancel.json"), { binding });
       continue;
     }
+    if (scenario === "wrong-owner") {
+      await assert.rejects(release(), /Original Core cleanup ownership changed/);
+      assert.equal(await readState(directory, "claim-release.json", true), null);
+      assert.equal(removes, 0);
+      continue;
+    }
+    if (scenario === "live-release") {
+      await assert.rejects(release(), /Core cleanup requires original native exit/);
+      assert.equal(await readState(directory, "claim-release.json", true), null);
+      assert.equal(removes, 0);
+      continue;
+    }
+    if (scenario === "removed-drift") {
+      await assert.rejects(release(), /Retained Core removal differs/);
+      assert.equal(await readState(directory, "claim-release.json", true), null);
+      assert.equal(removes, 0);
+      continue;
+    }
     if (scenario === "stale" || scenario === "mismatch") {
-      assert.equal((await coreSupervisorState(attempt, binding, {}, cli)).phase, "unknown");
+      assert.equal((await coreSupervisorState(attempt, binding, boundCore, cli)).phase, "unknown");
       await assert.rejects(release(), /identity changed/);
       assert.equal(await readState(directory, "claim-release.json", true), null);
       assert.equal(removes, 0);
@@ -204,13 +240,16 @@ test("Core claim release handles owned, missing and already removed terminals an
         result: { stdout: "", quiescent: true } };
       await writeState(attempt, "core-settlement.json", settlement);
       await assert.rejects(release(), /transport lost/);
-      assert.equal((await coreSupervisorState(attempt, binding, {}, cli)).phase, "unknown");
+      assert.equal((await coreSupervisorState(attempt, binding, boundCore, cli)).phase, "unknown");
       await writeState(attempt, "slot-release.json", { settlementSha256: hash(jsonBytes(settlement)) });
       assert.equal(await readState(directory, "claim-release.json", true), null);
-      assert.equal((await coreSupervisorState(attempt, binding, {}, cli)).phase, "settled");
+      assert.equal((await coreSupervisorState(attempt, binding, boundCore, cli)).phase, "settled");
     }
     await release();
     await release();
+    if (scenario === "owned") {
+      await assert.rejects(release({ proof: false }), /Claim has another retained release proof/);
+    }
     assert.deepEqual(await readState(directory, "claim-release.json"), { proof: true });
     assert.equal((await readState(attempt, "core-removed.json", true))?.removed, scenario === "missing" ? undefined : "t5");
     assert.equal(removes, ["owned", "retry"].includes(scenario) ? 1 : 0);

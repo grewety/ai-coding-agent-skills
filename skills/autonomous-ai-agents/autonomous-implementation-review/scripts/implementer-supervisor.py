@@ -196,17 +196,22 @@ def core_attempt(directory, digest):
     cancel_path = os.path.join(directory, "core-cancel.json")
 
     def observe_cancel():
+        warned = False
         while not done.wait(0.1):
             try:
                 cancel = json.loads(core_record(cancel_path, 4096))
                 if cancel == {"binding": binding}:
                     canceled.set()
                     return
-                print("Core cancellation binding differs", file=sys.stderr)
+                if not warned:
+                    print("Core cancellation binding differs", file=sys.stderr)
+                    warned = True
             except FileNotFoundError:
                 continue
-            except ValueError:
-                print("Core cancellation record is invalid", file=sys.stderr)
+            except (ValueError, OSError):
+                if not warned:
+                    print("Core cancellation record is invalid or busy", file=sys.stderr)
+                    warned = True
 
     observer = threading.Thread(target=observe_cancel, daemon=True)
     observer.start()
