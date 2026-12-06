@@ -70,6 +70,9 @@ deadlines.
 | Delivered `f7a8351` | `47643712314` | `ubuntu-latest` | pass | 110.0 s | 90.2 s |
 | Delivered `f7a8351` | `47643712314` | `macos-latest` | pass | 947.0 s | 934.1 s |
 | Delivered `f7a8351` | `47643712314` | `windows-latest` | pass | 1417.0 s | 1375.3 s |
+| Final merged `68aa932` | `47646672682` | `ubuntu-latest` | pass | 104.0 s | 87.6 s |
+| Final merged `68aa932` | `47646672682` | `macos-latest` | pass | 1349.0 s | 1332.8 s |
+| Final merged `68aa932` | `47646672682` | `windows-latest` | pass | 1106.0 s | 1076.9 s |
 
 `Job Wall` is the GitHub Actions job duration and `npm test Wall` is the Node
 test reporter summary (`# duration_ms`). Observed hosted runner variance across
@@ -93,6 +96,9 @@ unchanged default-bound runs spans `947.0 s` to `1366.0 s` on `macos-latest` and
 - **Delivered `f7a8351` (`run 47643712314`):**
   - `macos-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (122.3 s), `sealed Goal-First PR-fix lineage` (100.3 s), `Task-Guided PR-fix readiness` (81.1 s), `Task-Guided results admit a sealed isolated review` (75.9 s), `clean rebase retains original independent review` (62.5 s).
   - `windows-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (336.5 s), `sealed Goal-First PR-fix lineage` (273.2 s), `Task-Guided PR-fix readiness` (227.7 s), `Task-Guided results admit a sealed isolated review` (205.9 s), `clean rebase retains original independent review` (181.5 s).
+- **Final merged `68aa932` (`run 47646672682`, PR #231 merge commit `4d9d4cb`):**
+  - `macos-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (187.7 s), `sealed Goal-First PR-fix lineage` (148.7 s), `Task-Guided results admit a sealed isolated review` (131.4 s), `Task-Guided PR-fix readiness` (128.7 s), `Goal-First local dispatch, correction and acceptance` (113.2 s).
+  - `windows-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (270.9 s), `sealed Goal-First PR-fix lineage` (221.1 s), `Task-Guided results admit a sealed isolated review` (175.2 s), `Task-Guided PR-fix readiness` (173.4 s), `finish advances verified closure in order and reconciles partial multi-worktree retirement` (141.8 s).
 
 ## Decisions
 
@@ -137,6 +143,11 @@ unchanged default-bound runs spans `947.0 s` to `1366.0 s` on `macos-latest` and
 ## Verification and rollout
 
 Local gates are `npm test`, `npm run build`, `openspec validate --all --strict`
-and `npm run validate:openspec -- --require-issue`. The final merged candidate's
-exact CI run ID, timings, and top-5 slowest tests are recorded in the factual
-closure receipt alongside archive promotion.
+and `npm run validate:openspec -- --require-issue`. Final merged implementation
+candidate `68aa9327443e24786e896ea8b0429957faa8bfa4` passed GitHub Actions
+`Verify skills` (`run 47646672682`, `verify` green across Ubuntu, macOS and
+Windows), Aikido Security `check code` (`scan 286741951`), and independent
+read-only `claude-opus-5-5` exact-candidate review (session
+`6f1378de-dcc5-426b-b941-f3f5ad6c04d2`, `Verdict: No findings`, `Findings: []`,
+`Coverage limitations: []`) before squash-merging PR #231 as
+`4d9d4cb6c03f8f0e54657803b500d35af36499c6`.
