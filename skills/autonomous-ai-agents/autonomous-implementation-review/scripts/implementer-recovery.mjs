@@ -3,7 +3,7 @@ import path from "node:path";
 import { effectiveRole } from "./implementer-bindings.mjs";
 import { privateDirectory, readState, slotPath, writeState } from "./implementer-state.mjs";
 import { auditAgyCapture, auditCodexCapture, captureObservation, verifyPostWorker } from "./implementer-observations.mjs";
-import { operationProcess, supervisorState } from "./implementer-supervisor.mjs";
+import { coreSupervisorState, operationProcess, supervisorState } from "./implementer-supervisor.mjs";
 import { describeFile } from "./review-direct-receipt.mjs";
 import { digest, equal, hash, jsonBytes, need, parseStrictJson } from "./review-inputs.mjs";
 import { publishResult, readClosed, readHandoff, requestBytes } from "./worker-handoff.mjs";
@@ -13,6 +13,7 @@ export function supervisorBinding(launch) {
 }
 
 export async function currentAttempt(directory, launch) {
+  if (launch.windowsCore) return coreSupervisorState(directory, supervisorBinding(launch), launch.windowsCore);
   const state = await supervisorState(directory, supervisorBinding(launch));
   if (state.settlement) return { phase: state.settlement.result.quiescent ? "settled" : "unknown", state };
   if (!state.supervisor || !state.worker) return { phase: "unproved-launch", state };
@@ -99,7 +100,7 @@ export async function handoffFor(context, state) {
     return { phase: result.status, reason: persisted.reason, result, settlementSha256, quiescent: true };
   }
   const git = await readState(attemptDirectory, "git-state.json");
-  const outputs = await verifyPostWorker(request, grant, git, { verifyPhysicalRoot: agy });
+  const outputs = await verifyPostWorker(request, grant, git, { verifyPhysicalRoot: agy || Boolean(launch.windowsCore) });
   const { status, reason } = native;
   if (!agy && launch.attemptPolicy === true && reason === "timeout" && state.delivered && (!state.wait || state.resumed)) {
     const before = await readState(attemptDirectory, "baseline-outputs.json");

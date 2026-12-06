@@ -173,8 +173,10 @@ function Test-PathAccess([bool]$privateOnly, [string[]]$paths) {
   if ($paths.Count -lt 1 -or $paths.Count -gt 2) { return $false }
   $protected = if ($privateOnly) { 0x1f01ff } else { 0x0d0156 }
   foreach ($file in $paths) {
-    $isDir = ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::Directory) -ne 0
-    $acl = if ($isDir) { [IO.Directory]::GetAccessControl($file) } else { [IO.File]::GetAccessControl($file) }
+    $attributes = [IO.File]::GetAttributes($file)
+    if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+    $isDir = ($attributes -band [IO.FileAttributes]::Directory) -ne 0
+    $acl = if ($isDir) { [IO.Directory]::GetAccessControl([IO.DirectoryInfo]::new($file).FullName) } else { [IO.File]::GetAccessControl($file) }
     $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     if ($null -eq $descriptor.DiscretionaryAcl) { return $false }
     $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
@@ -207,13 +209,18 @@ while ($null -ne ($line = $reader.ReadLine())) {
 
 const aclStartupTimeoutMs = 20000;
 const aclTimeoutMs = 10000;
+const aclEnvironment = (system) => ({
+  SystemRoot: system,
+  WINDIR: system,
+  PSModulePath: path.join(system, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+});
 
 // Reuse the native reader, never a permission decision. Each
 // request reopens the named path and evaluates its current security descriptor.
 function serveWindowsAcl(system) {
   const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsAclScript], {
-    env: { SystemRoot: system, WINDIR: system }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
+    env: aclEnvironment(system), stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
   });
   let pending;
   let failed = false;
@@ -316,7 +323,7 @@ export function privateTemporaryDirectory(prefix) {
   const directory = path.join(parent, prefix + randomUUID());
   const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", createPrivateDirectoryScript], {
-    env: { SystemRoot: system, WINDIR: system, DIRECT_REVIEW_ACL_PATH: path.toNamespacedPath(directory) },
+    env: { ...aclEnvironment(system), DIRECT_REVIEW_ACL_PATH: path.toNamespacedPath(directory) },
     stdio: "ignore", windowsHide: true, timeout: aclStartupTimeoutMs,
   });
   need(!result.error && result.status === 0 && canonicalHostPath(directory) === directory &&

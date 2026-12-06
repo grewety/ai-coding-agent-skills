@@ -1,8 +1,35 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import path from "node:path";
 
 const moduleUrl = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr-pane-state.mjs", import.meta.url);
+
+test("exclusive Core terminal readback refuses session, workspace and original PID drift", async () => {
+  const { verifyExclusiveCoreTerminal } = await import(moduleUrl);
+  const binding = {
+    coreId: "a".repeat(32), coreVersion: "0.1.23", serverPid: 123, holder: "b".repeat(32),
+    address: "t5", createdMs: 456, pid: 789, name: "worker-attempt",
+    workspace: "C:\\worktree", directoryId: "1:2", owner: "attempt-nonce", terminalIdentity: "terminal",
+  };
+  const status = { core: { id: binding.coreId }, version: binding.coreVersion, pid: binding.serverPid,
+    holder: { instance: binding.holder } };
+  const row = { address: binding.address, created_ms: binding.createdMs, pid: binding.pid,
+    name: binding.name, cwd: binding.workspace, labels: { "openspec-attempt": binding.owner },
+    state: "live", keep: false, parent: null, identity: "terminal" };
+  const directory = cwd => ({ path: cwd, id: "1:2" });
+  assert.equal(verifyExclusiveCoreTerminal(binding, status, row, directory), row);
+  for (const drift of [{ pid: 321 }, { core: { id: "c".repeat(32) } },
+    { version: "0.1.100" }, { holder: { instance: "c".repeat(32) } }]) {
+    assert.throws(() => verifyExclusiveCoreTerminal(binding, { ...status, ...drift }, row, directory), /Core session/);
+  }
+  for (const drift of [{ pid: 334 }, { cwd: path.win32.join(binding.workspace, "other") }, { labels: {} },
+    { created_ms: 999 }, { identity: "replacement" }, { keep: true }, { parent: "t4" }]) {
+    assert.throws(() => verifyExclusiveCoreTerminal(binding, status, { ...row, ...drift }, directory), /terminal identity/);
+  }
+  assert.throws(() => verifyExclusiveCoreTerminal(binding, status, row, (cwd) => ({ path: cwd, id: "1:3" })),
+    /identity or worktree/);
+});
 
 test("native PowerShell keeps single-quoted grant text literal", { skip: process.platform !== "win32" }, () => {
   const command = "$trigger = 'approve-and-run $openspec-next with a 0.00 USD cap'\n" +
