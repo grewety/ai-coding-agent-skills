@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Script, runInNewContext } from "node:vm";
 import { parseDocument } from "yaml";
 
 const actionPin = /^([\w.-]+\/[\w.-]+(?:\/[\w.-]+)*)@[0-9a-f]{40}$/;
@@ -36,10 +38,14 @@ function checkReference(document, keys, entry, location) {
   const usesNode = document.getIn([...keys, "uses"], true);
   assert.match(usesNode?.comment?.trim() ?? "", /^v\d+$/, `${location}: ${uses} must have an inline major-version comment`);
 
-  if (isStep && pin[1].toLowerCase() === "actions/checkout") {
+  const requiredInput = {
+    "actions/checkout": "persist-credentials",
+    "actions/setup-node": "package-manager-cache",
+  }[pin[1].toLowerCase()];
+  if (isStep && requiredInput) {
     const inputs = readKeyword(entry, "with", location);
-    const persist = readKeyword(inputs ?? {}, "persist-credentials", `${location}.with`);
-    assert.equal(persist, false, `${location}: ${uses} must set persist-credentials: false`);
+    const value = readKeyword(inputs ?? {}, requiredInput, `${location}.with`);
+    assert.equal(value, false, `${location}: ${uses} must set ${requiredInput}: false`);
   }
 }
 
@@ -85,7 +91,7 @@ async function checkWorkflowDirectory(directory) {
   }
 }
 
-test("all workflow files pin external references and disable checkout credential persistence", async () => {
+test("all workflow files pin external references and disable checkout persistence and Node caching", async () => {
   await checkWorkflowDirectory(fileURLToPath(new URL("../.github/workflows/", import.meta.url)));
 });
 
@@ -96,9 +102,13 @@ function checkVerifyPermissions(workflow) {
   }
 }
 
-test("verification deduplicates pull-request pushes and preserves the required read-only check", async () => {
+async function readCi() {
   const source = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const workflow = parseDocument(source).toJS();
+  return parseDocument(source).toJS();
+}
+
+test("verification preserves triggers, permissions and the mutually exclusive job graph", async () => {
+  const workflow = await readCi();
   assert.deepEqual(readKeyword(workflow, "on", "ci.yml"), {
     push: { branches: ["main"] },
     pull_request: null,
@@ -108,24 +118,90 @@ test("verification deduplicates pull-request pushes and preserves the required r
     "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
   });
   checkVerifyPermissions(workflow);
-  const { "verify-native": native, verify } = workflow.jobs;
-  assert.deepEqual(Object.keys(workflow.jobs).sort(), ["verify", "verify-native"]);
+  const { classify, "verify-fast": fast, "verify-native": native, verify } = workflow.jobs;
+  assert.deepEqual(Object.keys(workflow.jobs).sort(), ["classify", "verify", "verify-fast", "verify-native"]);
+  assert.equal(classify["runs-on"], "ubuntu-latest");
+  assert.equal(classify.needs, undefined);
+  assert.equal(classify.if, undefined);
+  assert.deepEqual(classify.outputs, { fast_path: "${{ steps.paths.outputs.fast_path }}" });
+  const [checkout, classifier] = classify.steps;
+  assert.match(checkout.uses, /^actions\/checkout@/);
+  assert.equal(checkout.id, "checkout");
+  assert.equal(checkout.if, "github.event_name == 'pull_request'");
+  assert.equal(checkout["continue-on-error"], true);
+  assert.deepEqual(checkout.with, { ref: "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": false });
+  assert.equal(classifier.id, "paths");
+  assert.equal(classifier.if, "${{ !cancelled() }}");
+  assert.deepEqual(classifier.env, {
+    EVENT_NAME: "${{ github.event_name }}",
+    CHECKOUT_OUTCOME: "${{ steps.checkout.outcome }}",
+    BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+    HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+    MERGE_SHA: "${{ github.sha }}",
+  });
+  assert.equal(fast.needs, "classify");
+  assert.equal(fast.if, "${{ github.event_name == 'pull_request' && needs.classify.result == 'success' && needs.classify.outputs.fast_path == 'true' }}");
+  assert.equal(native.needs, "classify");
+  assert.equal(native.if, "${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}");
+  const nativeCondition = native.if.slice(4, -3);
+  const cancelledRun = {
+    cancelled: () => true,
+    github: { event_name: "pull_request" },
+    needs: { classify: { result: "cancelled", outputs: {} } },
+  };
+  assert.equal(runInNewContext(nativeCondition, cancelledRun), false);
+  const mainPush = {
+    cancelled: () => false,
+    github: { event_name: "push" },
+    needs: { classify: { result: "success", outputs: { fast_path: "false" } } },
+  };
+  assert.equal(runInNewContext(nativeCondition, mainPush), true);
+  for (const [result, fastPath, expected] of [
+    ["failure", undefined, true],
+    ["skipped", undefined, true],
+    ["success", "true", false],
+    ["success", "false", true],
+  ]) {
+    const pullRequest = {
+      cancelled: () => false,
+      github: { event_name: "pull_request" },
+      needs: { classify: { result, outputs: { fast_path: fastPath } } },
+    };
+    assert.equal(runInNewContext(nativeCondition, pullRequest), expected,
+      `verify-native for classifier result ${result} and fast_path ${fastPath}`);
+  }
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.deepEqual(native.strategy.matrix, { os: ["ubuntu-latest", "macos-latest", "windows-latest"] });
   assert.equal(native.strategy["fail-fast"], false);
-  const setupNode = native.steps.find(({ uses }) => uses?.startsWith("actions/setup-node@"));
-  assert.equal(setupNode?.with["node-version"], 22);
+  for (const job of [native, fast]) {
+    const setupNode = job.steps.find(({ uses }) => uses?.startsWith("actions/setup-node@"));
+    assert.equal(setupNode?.with["node-version"], 22);
+  }
   assert.deepEqual(native.steps.filter(({ run }) => run?.startsWith("npm ")), [
     { run: "npm ci" },
     { run: "npm test" },
     { run: "npm run build" },
   ]);
-  assert.equal(verify.name, "verify");
-  assert.equal(verify.needs, "verify-native");
-  assert.equal(verify.if, "${{ always() }}");
-  assert.deepEqual(verify.steps, [
-    { run: 'test "$NATIVE_RESULT" = success', env: { NATIVE_RESULT: "${{ needs.verify-native.result }}" } },
+  assert.equal(fast["runs-on"], "ubuntu-latest");
+  assert.deepEqual(fast.steps.flatMap(({ run }) => run?.trimEnd().split("\n") ?? []), [
+    "npm ci",
+    'npm install --prefix "$RUNNER_TEMP/ci-openspec" --no-save --ignore-scripts @fission-ai/openspec@2.3.0',
+    'test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.3.0',
+    '"$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict',
+    "npm run validate:openspec -- --require-issue",
+    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs",
+    "npm run build",
   ]);
+  assert.equal(verify.name, "verify");
+  assert.deepEqual(verify.needs, ["classify", "verify-fast", "verify-native"]);
+  assert.equal(verify.if, "${{ always() }}");
+  assert.equal(verify.steps.length, 1);
+  assert.deepEqual(verify.steps[0].env, {
+    CLASSIFY_RESULT: "${{ needs.classify.result }}",
+    FAST_PATH: "${{ needs.classify.outputs.fast_path }}",
+    FAST_RESULT: "${{ needs.verify-fast.result }}",
+    NATIVE_RESULT: "${{ needs.verify-native.result }}",
+  });
 });
 
 test("verification permissions reject a mixed-case job override", () => {
@@ -151,6 +227,153 @@ test("Pages deploys after a read-only build on main pushes or manual dispatch", 
 
 const fixtureSha = "0123456789abcdef0123456789abcdef01234567";
 
+function workflowNode(step) {
+  assert.equal(step.shell, "bash");
+  const source = /^node <<'NODE'\n([\s\S]+)\nNODE\n?$/.exec(step.run);
+  assert.ok(source, "expected an inline Node script");
+  return new Script(source[1]);
+}
+
+function classifyPaths(script, overrides, git) {
+  const env = {
+    EVENT_NAME: "pull_request",
+    CHECKOUT_OUTCOME: "success",
+    BASE_SHA: "a".repeat(40),
+    HEAD_SHA: "b".repeat(40),
+    MERGE_SHA: "c".repeat(40),
+    GITHUB_OUTPUT: "output",
+    ...overrides,
+  };
+  const output = [];
+  const modules = {
+    "node:child_process": {
+      execFileSync(command, args) {
+        assert.equal(command, "git");
+        return git(args);
+      },
+    },
+    "node:fs": {
+      appendFileSync(file, value) {
+        assert.equal(file, env.GITHUB_OUTPUT);
+        output.push(value);
+      },
+    },
+  };
+  script.runInNewContext({
+    require: (name) => modules[name],
+    process: { env },
+    console: { error() {} },
+  });
+  assert.equal(output.length, 1);
+  assert.match(output[0], /^fast_path=(true|false)\n$/);
+  return output[0] === "fast_path=true\n";
+}
+
+test("classifier accepts only complete nonempty allowlisted path inventories", async () => {
+  const script = workflowNode((await readCi()).jobs.classify.steps[1]);
+  function fixture(diff, mergeBases = `${fixtureSha}\n`, shallow = "false\n") {
+    return ([command]) => {
+      switch (command) {
+        case "rev-parse": return Buffer.from(shallow);
+        case "rev-list": return Buffer.from(`${"c".repeat(40)} ${"a".repeat(40)} ${"b".repeat(40)}\n`);
+        case "merge-base": return Buffer.from(mergeBases);
+        case "diff": return Buffer.from(diff);
+        default: throw new Error(`Unexpected Git command: ${command}`);
+      }
+    };
+  }
+  for (const name of ["README.md", "AGENTS.md", ".github/AGENTS.md", "docs/topic.md",
+    "openspec/changes/archive/example/.openspec.yaml", "docs/with space\tline\nbreak-é.md"]) {
+    assert.equal(classifyPaths(script, {}, fixture(`${name}\0`)), true, name);
+  }
+  for (const diff of ["", "docs/a", "docs/a\0\0", "docs/\0", "docs/./a\0", "docs/../README.md\0",
+    "docs//a\0", "docs/\\a\0", "/docs/a\0", "docs/a\0.github/workflows/ci.yml\0",
+    "Docs/a\0", "docs-old/a\0", "readme.md\0", ".github/agents.md\0", "README.md.bak\0",
+    ".gitignore\0", "skills/example/SKILL.md\0", "scripts/build.mjs\0", "tests/check.test.mjs\0",
+    "package.json\0", "package-lock.json\0", ".claude-plugin/marketplace.json\0"]) {
+    assert.equal(classifyPaths(script, {}, fixture(diff)), false, JSON.stringify(diff));
+  }
+  assert.equal(classifyPaths(script, {}, fixture("docs/a\0", `${fixtureSha}\n${"d".repeat(40)}\n`)), false);
+  assert.equal(classifyPaths(script, {}, fixture("docs/a\0", undefined, "true\n")), false);
+  assert.equal(classifyPaths(script, { MERGE_SHA: "c".repeat(40) + "\n" }, fixture("docs/a\0")), false);
+  for (const overrides of [{ EVENT_NAME: "push" }, { CHECKOUT_OUTCOME: "failure" }, {}]) {
+    let gitCalls = 0;
+    assert.equal(classifyPaths(script, overrides, () => {
+      gitCalls++;
+      throw new Error("Git unavailable");
+    }), false);
+    assert.equal(gitCalls, Object.keys(overrides).length === 0 ? 1 : 0);
+  }
+});
+
+test("classifier uses the verified PR merge base and counts deletes and both rename paths", async (t) => {
+  const script = workflowNode((await readCi()).jobs.classify.steps[1]);
+  const cwd = await mkdtemp(path.join(tmpdir(), "pr-paths-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const git = (args, input) => execFileSync("git", [
+    "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false", ...args,
+  ], { cwd, input });
+  const oid = (args, input) => git(args, input).toString().trim();
+  git(["init", "--quiet", "--initial-branch=fixture", "--object-format=sha1"]);
+  const blob = oid(["hash-object", "-w", "--stdin"], "fixture content\n");
+  const add = (name) => git(["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`]);
+  const remove = (name) => git(["update-index", "--force-remove", "--", name]);
+  const commit = (message, parents = [], tree = oid(["write-tree"])) =>
+    oid(["commit-tree", tree, ...parents.flatMap((parent) => ["-p", parent]), "-m", message]);
+
+  add("docs/old.md");
+  add("src/old.js");
+  const common = commit("common");
+  add("package.json");
+  const BASE_SHA = commit("base branch changes package.json", [common]);
+
+  for (const { label, deleted, added, expected } of [
+    { label: "empty diff", expected: false },
+    { label: "docs addition with diverged base", added: "docs/new.md", expected: true },
+    { label: "docs deletion", deleted: "docs/old.md", expected: true },
+    { label: "code deletion", deleted: "src/old.js", expected: false },
+    { label: "docs rename", deleted: "docs/old.md", added: "docs/new.md", expected: true },
+    { label: "rename into docs", deleted: "src/old.js", added: "docs/new.js", expected: false },
+    { label: "rename out of docs", deleted: "docs/old.md", added: "src/new.md", expected: false },
+  ]) {
+    git(["read-tree", common]);
+    if (deleted) remove(deleted);
+    if (added) add(added);
+    const HEAD_SHA = commit(label, [common]);
+    const MERGE_SHA = commit("event merge", [BASE_SHA, HEAD_SHA]);
+    git(["update-ref", "HEAD", MERGE_SHA]);
+    const event = { BASE_SHA, HEAD_SHA, MERGE_SHA };
+    assert.equal(classifyPaths(script, event, git), expected, label);
+    if (expected) {
+      assert.equal(classifyPaths(script, { ...event, HEAD_SHA: "0".repeat(40) }, git), false);
+      assert.equal(classifyPaths(script, { ...event, BASE_SHA: HEAD_SHA, HEAD_SHA: BASE_SHA }, git), false);
+    }
+  }
+});
+
+test("aggregate runs the actual gate over every result combination", async () => {
+  const script = workflowNode((await readCi()).jobs.verify.steps[0]);
+  const results = ["success", "failure", "cancelled", "skipped", undefined];
+  const passing = [];
+  for (const CLASSIFY_RESULT of results) {
+    for (const FAST_PATH of ["true", "false", "", "TRUE", "unexpected", undefined]) {
+      for (const FAST_RESULT of results) {
+        for (const NATIVE_RESULT of results) {
+          const env = { CLASSIFY_RESULT, FAST_PATH, FAST_RESULT, NATIVE_RESULT };
+          const process = { env, exitCode: 0 };
+          script.runInNewContext({ process, console: { error() {} } });
+          if (process.exitCode === 0) passing.push(Object.values(env));
+          else assert.equal(process.exitCode, 1);
+        }
+      }
+    }
+  }
+  assert.deepEqual(passing, [
+    ["success", "true", "success", "skipped"],
+    ["success", "false", "skipped", "success"],
+  ]);
+});
+
 function checkoutFixture({ ref = fixtureSha, comment = " # v6", inputs = "\n        with: { persist-credentials: false }" } = {}) {
   return `jobs:
   verify:
@@ -163,6 +386,17 @@ function checkoutFixture({ ref = fixtureSha, comment = " # v6", inputs = "\n    
 
 test("workflow check accepts an explicitly configured SHA-pinned checkout", () => {
   checkWorkflowActions(checkoutFixture(), "fixture.yml");
+});
+
+test("workflow check requires an explicit setup-node cache opt-out", () => {
+  const source = checkoutFixture()
+    .replace("actions/checkout@", "actions/setup-node@")
+    .replaceAll("persist-credentials", "package-manager-cache");
+  checkWorkflowActions(source, "fixture.yml");
+  for (const invalid of ["package-manager-cache: true", "node-version: 22"]) {
+    assert.throws(() => checkWorkflowActions(source.replaceAll("package-manager-cache: false", invalid), "fixture.yml"),
+      /must set package-manager-cache: false/);
+  }
 });
 
 function reusableWorkflowFixture(ref) {
