@@ -31,8 +31,11 @@ jobs:
         shell: pwsh
         id: windows-tools
         run: |
-          $gitRoot = Split-Path (Split-Path (Get-Command git).Source)
+          $gitLauncher = (Get-Command git.exe -CommandType Application -TotalCount 1).Source
+          $gitRoot = Split-Path (Split-Path $gitLauncher)
           Join-Path $gitRoot 'usr/bin' >> $env:GITHUB_PATH
+          Join-Path $gitRoot 'cmd' >> $env:GITHUB_PATH
+          "git-root=$gitRoot" >> $env:GITHUB_OUTPUT
           $py = Get-ChildItem 'C:\hostedtoolcache\windows\Python\3.*\x64\python.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $py) { throw 'Expected hosted Windows Python 3 x64 installation' }
           $pyDir = Split-Path $py.FullName
@@ -72,6 +75,7 @@ jobs:
         shell: pwsh
         env:
           DEFENDER_IMAGE: ${{ steps.windows-tools.outputs.snapshot }}
+          DEFENDER_GIT_ROOT: ${{ steps.windows-tools.outputs.git-root }}
         run: |
           $attempted = $false
           try {
@@ -94,17 +98,19 @@ jobs:
               throw 'Defender is outside Normal running mode'
             }
 
-            $node = (Get-Command node.exe -CommandType Application).Source
-            $gitLauncher = (Get-Command git.exe -CommandType Application).Source
-            $gitRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Git'
+            $node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
+            $gitLauncher = (Get-Command git.exe -CommandType Application -TotalCount 1).Source
+            $gitRoot = Split-Path (Split-Path $gitLauncher)
             $gitCommand = Join-Path $gitRoot 'cmd\git.exe'
             $gitWorker = Join-Path $gitRoot 'mingw64\bin\git.exe'
             $python = $env:AI_SKILLS_CI_PYTHON_EXE
-            $resolvedPython = (Get-Command python -CommandType Application).Source
+            $resolvedPython = (Get-Command python -CommandType Application -TotalCount 1).Source
             $nodeRoot = Join-Path $env:RUNNER_TOOL_CACHE 'node'
             $nodeVersionPath = [System.IO.Path]::GetRelativePath($nodeRoot, $node)
+            Write-Host "DEFENDER_TOOLCHAIN: node=$node; gitCommand=$gitCommand; gitLauncher=$gitLauncher; python=$python; resolvedPython=$resolvedPython"
             if ($nodeVersionPath -notmatch '^22\.\d+\.\d+\\x64\\node\.exe$' -or $gitLauncher -ne $gitCommand -or
-                $python -notmatch '^C:\\hostedtoolcache\\windows\\Python\\3\.[^\\]+\\x64\\python\.exe$' -or $python -ne $resolvedPython) {
+                $gitRoot -ne $env:DEFENDER_GIT_ROOT -or $python -notmatch '^C:\\hostedtoolcache\\windows\\Python\\3\.[^\\]+\\x64\\python\.exe$' -or
+                $python -ne $resolvedPython) {
               throw 'Hosted toolchain path could not be verified'
             }
             $allowed = @($node, $gitCommand, $gitWorker, $python)
