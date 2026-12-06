@@ -1,12 +1,16 @@
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { appendFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
 import { readDelegation } from "../skills/software-development/openspec-delivery/scripts/delegated-delivery.mjs";
+import { gitEnvironment, readPlanningBatch } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 import { createAttempt, publishResult } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { runtimeIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -15,6 +19,75 @@ import { boundary, change, current, currentSpec, fixture, own, twoGroupGuidance 
 
 const evidence = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs", import.meta.url));
 const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs", import.meta.url));
+
+test("portable planning batches check object bytes, framing and Git metadata on every host", async (t) => {
+  const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), "planning-batch-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { execFileSync } = childProcess;
+  const nullDevice = process.platform === "win32" ? "NUL" : os.devNull;
+  const env = gitEnvironment({ ...process.env, GIT_CONFIG_GLOBAL: nullDevice, GIT_CONFIG_NOSYSTEM: "1" });
+  const git = (args, input) => execFileSync("git", ["-C", root, "-c", `core.hooksPath=${nullDevice}`, ...args],
+    { env, input, encoding: "utf8" }).trim();
+  git(["init", "-q", "--object-format=sha1"]);
+  git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture", "--allow-empty"]);
+  const head = git(["rev-parse", "HEAD"]);
+  const contents = ["first blob", "second blob"];
+  const ids = contents.map(body => git(["hash-object", "-w", "--stdin"], body));
+  const linked = path.join(root, "linked");
+  git(["worktree", "add", "-q", "--detach", linked, head]);
+
+  const read = (repo, transform = (_, output) => output) => {
+    const calls = [];
+    const intercepted = t.mock.method(childProcess, "execFileSync", (file, args, options) => {
+      const output = execFileSync(file, args, options);
+      const command = args.at(-1);
+      if (command === "--batch" || command === "--batch-check") {
+        calls.push(command);
+        return transform(command, output);
+      }
+      return output;
+    });
+    syncBuiltinESMExports();
+    try {
+      const get = readPlanningBatch(repo, head, ids, sizes => {
+        assert.deepEqual([...sizes], ids.map((oid, index) => [oid, Buffer.byteLength(contents[index])]));
+      });
+      assert.deepEqual(calls, ["--batch-check", "--batch"]);
+      assert.deepEqual(ids.map(oid => get(oid).toString()), contents);
+    } finally {
+      intercepted.mock.restore();
+      syncBuiltinESMExports();
+    }
+  };
+  read(root);
+  assert.throws(() => read(root, (command, output) => {
+    if (command === "--batch") output[output.indexOf(10) + 1] ^= 1;
+    return output;
+  }), /Git batch object content differs/);
+  assert.throws(() => read(root, (command, output) => command === "--batch-check"
+    ? Buffer.from(output.toString().replace(" blob ", " tree ")) : output), /Invalid Git batch object/);
+  assert.throws(() => read(root, (command, output) => command === "--batch"
+    ? output.subarray(0, -1) : output), /Incomplete Git batch object/);
+  assert.throws(() => read(root, (command, output) => command === "--batch"
+    ? Buffer.from(`${ids[0]} missing\n`) : output), /Git batch object identity differs/);
+  read(root, (command, output) => {
+    if (command === "--batch") {
+      const gitDir = path.join(root, ".git");
+      writeFileSync(path.join(gitDir, "FETCH_HEAD"), "");
+      utimesSync(gitDir, 1, 1);
+    }
+    return output;
+  });
+  assert.throws(() => read(root, (command, output) => {
+    if (command === "--batch") appendFileSync(path.join(root, ".git", "config"), "\n# concurrent edit\n");
+    return output;
+  }), /Git object store identity changed/);
+  read(linked);
+  assert.throws(() => read(linked, (command, output) => {
+    if (command === "--batch") appendFileSync(path.join(linked, ".git"), "\n");
+    return output;
+  }), /Git object store identity changed/);
+});
 
 test("guarded native freeze binds exact task, hashes and modes in the POSIX inventory", async (t) => {
   const proposalKey = `${own}/proposal.md`;

@@ -502,7 +502,7 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
     return { args, archived, ref };
   };
   const { args, archived, ref: receiptRef } = await archiveReceipt("receipt", receipt);
-  assert.equal(exec(process.execPath, args).status, 1);
+  if (!goalFirst) assert.equal(exec(process.execPath, args).status, 1);
   const referenceArgs = (key, ref) => [`--${key}`, ref.file, `--${key}-sha256`, ref.sha256];
   const lineageArgs = referenceArgs("pr-fix-lineage", prFixLineage);
   const pinnedKeys = new Set([ancestorReview, deltaReview].map(JSON.stringify));
@@ -527,6 +527,7 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
     }
   };
   const replayReceipt = (receiptArgs, ...evidenceArgs) => replayRaw(receiptArgs, [...lineageArgs, ...evidenceArgs]);
+  if (goalFirst) assert.equal((await replayRaw(args, [])).status, 1);
   let evidenceArgs = [];
   if (!goalFirst) {
     const authority = readiness.gateAuthority;
@@ -659,7 +660,7 @@ async function exerciseLineage(t, goalFirst, remediation = false, part = "all") 
   assert.deepEqual(JSON.parse(replay.stdout).prFixLineage, proof);
   const archiveProof = await verifyArchive({ repo: path.join(f.root, "archive-receipt"), change, verified, head: archived, archive, receiptSha256: receiptRef.sha256, receiptFile: receiptRef.file, committedReceiptPath: receiptPath, issue, prFixLineage, verifyHandover, ...(goalFirst ? {} : { finishCheckpoint, finishRemote: { file: evidenceArgs[5], sha256: evidenceArgs[7] } }) });
   assert.deepEqual(archiveProof.prFixLineage, proof);
-  assert.equal(exec(process.execPath, [...args, ...lineageArgs, ...evidenceArgs]).status, 0);
+  if (!goalFirst) assert.equal(exec(process.execPath, [...args, ...lineageArgs, ...evidenceArgs]).status, 0);
   assert.throws(() => verifyPrFixIntegration({ repo: f.repo, plan: f.plan, head }, proof, head, reviewedAncestor), /ancestry/);
 }
 

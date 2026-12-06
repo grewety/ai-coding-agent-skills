@@ -179,8 +179,12 @@ export function reconcileWorkspace(o) {
   for (const entry of entries.filter((value) => value.detached)) {
     requireThat(!entry.locked && !entry.prunable && !entry.bare, "Detached worktree ownership is unresolved");
     const workspace = canonical(entry.worktree);
-    requireThat(realpathSync(git(workspace, "rev-parse", "--show-toplevel")) === workspace &&
-      common(workspace) === common(o.repo) && git(workspace, "rev-parse", "--symbolic-full-name", "HEAD") === "HEAD",
+    const [root, gitCommon, branch, extra] = git(workspace, "rev-parse", "--path-format=absolute",
+      "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD").split(/\r?\n/);
+    const combined = extra === undefined && root && gitCommon && branch;
+    requireThat(realpathSync(combined ? root.trimEnd() : git(workspace, "rev-parse", "--show-toplevel")) === workspace &&
+      (combined ? realpathSync(gitCommon.trimEnd()) : common(workspace)) === common(o.repo) &&
+      (combined ? branch : git(workspace, "rev-parse", "--symbolic-full-name", "HEAD")) === "HEAD",
     "Detached worktree ownership changed");
     const head = commit(o.repo, entry.HEAD);
     requireThat(git(workspace, "rev-parse", "HEAD") === head, "Detached worktree HEAD changed");

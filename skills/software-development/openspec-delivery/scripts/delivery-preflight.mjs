@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { gitEnvironment } from "./git-environment.mjs";
+import { gitEnvironment, childEnv, inspectImmutableStore, prefetchBlobs, prefetchSizes, readPlanningBatch } from "./git-environment.mjs";
 import { readBounded, separate, sha256 } from "./evidence-retention.mjs";
 import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
 import { reviewBudget, reviewProofLevels, reviewTokenReservation } from "./low-touch-policy.mjs";
@@ -495,6 +495,52 @@ function planningBlob(repo, oid, size, file) {
   requireThat(bytes.length === size, `Incomplete planning input: ${file}`);
   return bytes;
 }
+function planningObjects(repo, ref, tree, layout, budget, custom) {
+  const blobs = [...tree].filter(([file, entry]) => layout.includes(file) && entry.type === "blob");
+  requireThat(blobs.length <= planningLimits.files, "Planning inventory file limit exceeded");
+  const sizes = new Map();
+  const account = (sizeFor) => {
+    for (const [file, entry] of tree) {
+      if (custom && entry.type === "tree" && !layout.required.includes(file)) continue;
+      if (!custom && (file === layout.specs || entry.type === "tree" && file.startsWith(`${layout.specs}/`))) {
+        requireThat(entry.type === "tree", "Planning specs must be a directory: " + file);
+        budget.add(file, null);
+      } else if (layout.includes(file)) {
+        requireThat(entry.type === "blob" && ["100644", "100755"].includes(entry.mode), "Planning inputs must be regular files: " + file);
+        const size = sizeFor(entry.oid);
+        budget.add(file, size);
+        sizes.set(file, size);
+      }
+    }
+  };
+  const ids = [...new Set(blobs.map(([, entry]) => entry.oid))];
+  if (ids.length > 1 && !inspectImmutableStore(repo, childEnv())) {
+    const read = readPlanningBatch(repo, ref, ids, metadata => account(oid => metadata.get(oid)));
+    if (read) return { sizes, read: file => read(tree.get(file).oid) };
+  }
+  prefetchSizes(repo, blobs.map(([, entry]) => entry), planningLimits.files);
+  account(oid => blobSize(repo, oid));
+  const byOid = new Map([...sizes].map(([file, size]) => [tree.get(file).oid, size]));
+  prefetchBlobs(repo, [...byOid.keys()], byOid, planningLimits.bytes);
+  return { sizes, read: file => planningBlob(repo, tree.get(file).oid, sizes.get(file), file) };
+}
+function contributorContracts(repo, ref, tree) {
+  const contracts = [...tree].filter(([file]) => ["AGENTS.md", "CLAUDE.md"].includes(file.split("/").at(-1)));
+  const budget = planningBudget();
+  for (const [file, entry] of contracts) {
+    requireThat(entry.type === "blob" && ["100644", "100755"].includes(entry.mode), "Contributor contract must be a regular file: " + file);
+  }
+  const ids = [...new Set(contracts.map(([, entry]) => entry.oid))];
+  const read = ids.length > 1 && ids.length <= planningLimits.files && readPlanningBatch(repo, ref, ids, metadata => {
+    for (const [file, entry] of contracts) budget.add(file, metadata.get(entry.oid));
+  });
+  return contracts.map(([file, entry]) => {
+    if (read) return [file, read(entry.oid)];
+    const size = blobSize(repo, entry.oid);
+    budget.add(file, size);
+    return [file, planningBlob(repo, entry.oid, size, file)];
+  });
+}
 const fenceMark = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const indentedCode = /^(?: {4,}|\t)/;
 const bulletList = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/;
@@ -696,5 +742,5 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
   }
   return { ok: true, change, ...(intentDriven ? { intentDriven } : {}), inputs, inventory: budget.totals(), taskCount, ...(custom ? { customPlanning: true, modes, normalizedTasksSha256 } : {}) };
 }
-return { committedDocument, customPlanningTree, taskLines, planningWorktree, blobSize, planningBlob };
+return { committedDocument, customPlanningTree, taskLines, planningWorktree, planningObjects, contributorContracts };
 }

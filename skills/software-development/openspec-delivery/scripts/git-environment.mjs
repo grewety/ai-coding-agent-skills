@@ -3,6 +3,7 @@ import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readF
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { planningLimits } from "./planning-inventory.mjs";
 const refused = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"]);
 const runtime = ["PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR", "TMP", "TEMP"];
 const windows = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
@@ -257,6 +258,109 @@ export function prefetchSizes(repo, entries, fileLimit) {
 }
 const gitBytes = (repo, ...args) => runGit(repo, 64 * 1024 * 1024, args);
 export const git = (repo, ...args) => decode(gitBytes(repo, ...args), "Git output is not valid UTF-8");
+
+export function verifyCommit(repo, value) {
+  requireThat(fullOid(value), "Expected a full literal commit SHA");
+  if (inspectImmutableStore(repo, childEnv())) {
+    requireThat(value.length === 40, "Expected a full literal commit SHA");
+    requireThat(git(repo, "rev-parse", "--verify", `${value}^{commit}`).trim() === value, "Commit identity mismatch");
+    return value;
+  }
+  let output;
+  try {
+    output = git(repo, "rev-parse", "--show-object-format", "--verify", `${value}^{commit}`);
+  } catch (error) {
+    const format = error.stdout?.toString().trim();
+    if (format === "sha1" || format === "sha256") {
+      requireThat(value.length === (format === "sha1" ? 40 : 64), "Expected a full literal commit SHA");
+    }
+    throw error;
+  }
+  const [format, oid, end, extra] = output.split(/\r?\n/);
+  requireThat(value.length === (format === "sha1" ? 40 : format === "sha256" ? 64 : 0), "Expected a full literal commit SHA");
+  requireThat(oid === value && end === "" && extra === undefined, "Commit identity mismatch");
+  return value;
+}
+
+export function repositoryPaths(repo) {
+  const [root, grafts, end, extra] = git(repo, "rev-parse", "--show-toplevel",
+    "--git-path", "info/grafts").split(/\r?\n/);
+  if (!root || !grafts || end !== "" || extra !== undefined) return null;
+  return { root, grafts };
+}
+
+// Both batch results are private to this read of a single committed inventory.
+// The caller supplies literal blob IDs from the selected tree and checks budgets
+// between the metadata and body requests. The body hash binds bytes to those IDs.
+export function readPlanningBatch(repo, ref, ids, checkSizes) {
+  if (!fullOid(ref)) return null;
+  const marker = path.join(repo, ".git");
+  const markerInfo = lstatSync(marker, { throwIfNoEntry: false });
+  if (!markerInfo || markerInfo.isSymbolicLink()) return null;
+  const oids = [...new Set(ids)];
+  requireThat(oids.length > 1 && oids.length <= planningLimits.files && oids.every(fullOid), "Expected bounded literal Git object IDs");
+  const [root, objects, format, end, extra] = git(repo, "rev-parse", "--path-format=absolute",
+    "--show-toplevel", "--git-path", "objects", "--show-object-format").split(/\r?\n/);
+  if (!root || !objects || end !== "" || extra !== undefined ||
+      oids.some(oid => oid.length !== ref.length) ||
+      format !== (ref.length === 40 ? "sha1" : "sha256")) return null;
+  const objectPath = path.normalize(objects);
+  if (realpathSync(root) !== path.resolve(repo) || realpathSync(objectPath) !== objectPath) return null;
+  const config = path.join(path.dirname(objectPath), "config");
+  const witness = (file, directory = false) => {
+    const info = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (!info || info.isSymbolicLink()) return null;
+    if (directory) return info.isDirectory() ? `${info.dev}:${info.ino}` : null;
+    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+  };
+  const directoryMarker = markerInfo.isDirectory();
+  const gitMarker = witness(marker, directoryMarker), configWitness = witness(config);
+  if (!gitMarker || !configWitness) return null;
+  const store = () => {
+    const info = lstatSync(objectPath, { bigint: true });
+    requireThat(info.isDirectory(), "Git object store identity changed");
+    return `${info.dev}:${info.ino}`;
+  };
+  const identity = store();
+  const key = oid => JSON.stringify([root, objectPath, identity, format, ref, ["cat-file", "blob", oid]]);
+  const env = childEnv();
+  const input = Buffer.from(oids.join("\n") + "\n");
+  const read = (command, maxBuffer) => execFileSync("git", [
+    "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "cat-file", command,
+  ], { env, input, maxBuffer, stdio: ["pipe", "pipe", "pipe"] });
+  const lines = decode(read("--batch-check", oids.length * 128), "Git output is not valid UTF-8").split("\n");
+  requireThat(lines.length === oids.length + 1 && lines.pop() === "", "Malformed Git batch inventory");
+  const sizes = new Map(oids.map((oid, index) => {
+    const match = /^([a-f0-9]+) blob (\d+)$/.exec(lines[index]);
+    const size = Number(match?.[2]);
+    requireThat(match?.[1] === oid && Number.isSafeInteger(size), "Invalid Git batch object");
+    return [oid, size];
+  }));
+  checkSizes(sizes);
+  const total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+  requireThat(total <= planningLimits.bytes, "Planning batch limit exceeded");
+  const limit = total + oids.length * 128;
+  const output = read("--batch", limit);
+  let position = 0;
+  const bodies = new Map(oids.map(oid => {
+    const end = output.indexOf(10, position);
+    const size = sizes.get(oid);
+    requireThat(end >= position && output.subarray(position, end).equals(Buffer.from(`${oid} blob ${size}`)), "Git batch object identity differs");
+    const start = end + 1;
+    requireThat(start + size < output.length && output[start + size] === 10, "Incomplete Git batch object");
+    const bytes = output.subarray(start, start + size);
+    requireThat(createHash(oid.length === 40 ? "sha1" : "sha256").update(`blob ${size}\0`).update(bytes).digest("hex") === oid,
+      "Git batch object content differs");
+    position = start + size + 1;
+    return [key(oid), bytes];
+  }));
+  requireThat(position === output.length, "Unexpected Git batch output");
+  requireThat(realpathSync(root) === path.resolve(repo) && realpathSync(objectPath) === objectPath && store() === identity &&
+    witness(marker, directoryMarker) === gitMarker && witness(config) === configWitness,
+    "Git object store identity changed");
+  return oid => bodies.get(key(oid));
+}
+
 export function gitReportedPath(repo, ...args) {
   const observed = git(repo, "rev-parse", ...args).trim();
   return process.platform === "win32" ? path.normalize(observed) : observed;
