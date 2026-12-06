@@ -32,6 +32,13 @@ Neither our marketplace, ZIPs, well-known endpoint nor `npm run install:local`
 installs upstream OpenSpec. The catalog contains nine complete packages
 and four plugins. `openspec-spec-as-source` and `test-driven-development` are optional; they do not change the required upstream workflows. No upstream packages are vendored here.
 
+For the [local companion installer](../README.md#copy-every-local-package-to-global-agent-profiles),
+Codex and Antigravity share one portable copy in `~/.agents/skills` when the
+installed Antigravity release verifies at 1.5.20 or later. Claude Code uses
+`~/.claude/skills`, which also serves Grok for portable packages in a combined
+plan. Preview to see resolved destinations, version verification, and duplicate
+discovery warnings before copying companions.
+
 Keep companion packages complete when installing or updating: the delivery Git
 helpers import `scripts/git-environment.mjs` and document their allowlist and trusted
 configuration selectors in

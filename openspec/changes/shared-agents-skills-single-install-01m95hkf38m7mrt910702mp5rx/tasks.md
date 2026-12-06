@@ -7,7 +7,7 @@ change: shared-agents-skills-single-install-01m95hkf38m7mrt910702mp5rx
 
 ## 1. Goal-First outcome
 
-- [ ] 1.1 Deliver and document one physical install per eligible canonical destination, including Grok reuse of planned portable Claude Code copies, Antigravity's verified version gate and fallback, and Codex detection from its own configuration. Verify explicit package exceptions, preview diagnostics, safe update behavior, package compatibility, and every local gate below before exact-candidate review.
+- [x] 1.1 Deliver and document one physical install per eligible canonical destination, including Grok reuse of planned portable Claude Code copies, Antigravity's verified version gate and fallback, and Codex detection from its own configuration. Verify explicit package exceptions, preview diagnostics, safe update behavior, package compatibility, and every local gate below before exact-candidate review.
 
 ## Goal Contract
 
