@@ -120,3 +120,14 @@ On the Windows diagnostic host, 15 launches each of `git --version` and an empty
 Phase 1 ran on Windows and has no observed macOS per-spawn cost. For sizing only, at 3–10 ms per Git launch and 15–40 ms per Node launch the same elimination count would save 3.04–10.12 s cumulatively on macOS. Those costs and the eligible launch count are unverified assumptions. The existing macOS fast path can lower the count further. Run the same 15-launch calibration on the authorized baseline macOS runner and recompute using its observed eligible counts. Credit the result only from the matched full-suite measurements on both hosts.
 
 One-off local probes provide launch attribution. Runner drift, changed template warm-up or omitted descendant launches can distort the comparison. Use the same host class, keep uninstrumented timing separate, and record any regressions. A new failure, timeout, skipped assertion, weaker custody, coverage decline or unverified native result blocks performance credit. External runs and publication require separate authority.
+
+### Hosted 3-OS Closure Receipt (PR #240, Commit `5adc3f3`, Merge `36574e5`)
+
+- **GitHub Actions `Verify skills` (`run 47659394948` on `5adc3f3aff50520e7e42372468d9bdc8c1e14f10`):**
+  - `ubuntu-latest` (`job 146113201992`): pass — `140.0 s` job / `131.0 s` `npm test` (`1016` tests, `1001` pass, `0` fail)
+  - `macos-latest` (`job 146113201784`): pass — `1070.0 s` job (`17m50s`) / `1052.8 s` `npm test` (`984` tests, `919` pass, `0` fail); top 5: `Task-Guided PR-fix receipt and forged-gate controls` (`184.4 s`), `sealed Goal-First PR-fix lineage` (`127.1 s`), `Task-Guided PR-fix readiness` (`111.1 s`), `Task-Guided results admit a sealed isolated review` (`107.9 s`), `Goal-First local dispatch, correction and acceptance` (`77.4 s`).
+  - `windows-latest` (`job 146113202120`): pass — `1067.0 s` job (`17m47s`) / `1028.6 s` `npm test` (`984` tests, `884` pass, `0` fail — new record low vs baseline `1072.0 s`–`1889.0 s`, −31.3% vs `1552.0 s` median); top 5: `Task-Guided PR-fix receipt and forged-gate controls` (`236.1 s`), `sealed Goal-First PR-fix lineage` (`180.5 s`), `Task-Guided results admit a sealed isolated review` (`155.7 s`), `Task-Guided PR-fix readiness` (`149.4 s`), `clean rebase retains original independent review` (`131.0 s`).
+  - `verify` aggregate (`job 146118801731`): pass (`4 s`).
+- **Aikido Security (`scan 286846581`):** `check code` pass (`53 s`), `0` review threads.
+- **Independent live read-only exact-candidate review (`claude-opus-5-5`, session `21cc55df-8335-443b-89dc-d1b5786d4a81`, 33 turns):** `Verdict: PASS (0 findings)`, `Findings: []`.
+- **Implementation merge commit:** `36574e59db79947883a6797c308375a71b751ef6` (`2026-12-06T14:35:37Z`). Remaining production Git launches (`2,154` in `review-inputs.mjs` and `4,465` in `openspec-delivery/scripts/`) are tracked in Wave 7 follow-up briefs.
