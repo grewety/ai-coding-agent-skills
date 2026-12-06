@@ -24,7 +24,13 @@ Delivery verification SHALL share only bounded immutable Git reads within one in
 
 ### Requirement: Matched evidence for delivery performance claims
 
-Claims of lower delivery Git process counts SHALL be supported by comparable baseline and candidate counts by command and source site, with aggregate line, branch and function coverage parity on each host where coverage is measured.
+Delivery Git launch reduction claims SHALL use matched baseline and candidate counts by command and source site and aggregate V8 line, branch and function coverage parity on each of Windows, macOS and Linux. Before finish, a delivery performance change with hosted timing targets SHALL demonstrate the required improvement in matched hosted runs, pass full hosted tests and build on all three systems, and pass applicable security verification.
+
+#### Scenario: A delivery change claims fewer Git launches
+
+- **WHEN** a delivery performance change claims fewer Git launches
+- **THEN** matched baseline and candidate measurements report delivery Git launches by command and source site
+- **AND** aggregate V8 line, branch and function coverage meets or exceeds the matched baseline separately on Windows, macOS and Linux
 
 #### Scenario: A delivery change claims lower native CI wall time
 

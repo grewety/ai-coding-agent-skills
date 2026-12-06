@@ -13,7 +13,7 @@ The Task-Guided PR-fix receipt verifier repeatedly launches Git to read exact co
 
 - Consolidate repeated committed tree, ancestry, parent and changed-path reads within one verification invocation. Consolidate live topology probes while preserving fresh observations at every trust boundary.
 - Keep evidence bytes, cryptographic digests, exact-head and replay checks, caller interfaces, private ACL and path checks, and existing Git-backed compatibility paths intact.
-- Require a greater than 50% launch reduction and V8 line, branch and function coverage parity in the matched local Windows measurements. Require full three-OS hosted CI and Aikido success and materially lower Windows and macOS hosted CI wall time under separate authority.
+- Require a greater than 50% launch reduction in the matched local Windows measurements and V8 line, branch and function coverage parity on each of Windows, macOS and Linux. Require full three-OS hosted CI and Aikido success and materially lower Windows and macOS hosted CI wall time under separate authority.
 
 ## Capabilities
 
