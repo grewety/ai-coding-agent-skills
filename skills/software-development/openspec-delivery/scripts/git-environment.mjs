@@ -69,17 +69,24 @@ export function gitEnvironment(source, platform = process.platform) {
 function standardGit(env) {
   const windows = process.platform === "win32";
   const name = windows ? "git.exe" : "git";
-  if (windows && lstatSync(path.join(process.cwd(), name), { throwIfNoEntry: false })) return false;
+  const present = file => lstatSync(file, { throwIfNoEntry: false });
+  if (windows && (present(path.join(process.cwd(), "git.com")) || present(path.join(process.cwd(), name)))) return false;
   for (const dir of (env.PATH ?? "").split(path.delimiter)) {
     if (!path.isAbsolute(dir)) return false;
+    if (windows && present(path.join(dir, "git.com"))) return false;
     const file = path.join(dir, name);
     const info = statSync(file, { throwIfNoEntry: false });
     if (!info?.isFile()) continue;
     try { accessSync(file, constants.X_OK); } catch { continue; }
     const executable = realpathSync(file);
-    if (!windows) return executable === realpathSync("/usr/bin/git");
-    const standard = path.join(path.parse(process.execPath).root, "Program Files", "Git");
-    return ["cmd", "bin", "mingw64/bin"].some(bin => executable === path.join(standard, bin, name));
+    if (windows) {
+      const standard = path.join(path.parse(process.execPath).root, "Program Files", "Git");
+      return ["cmd", "bin", "mingw64/bin"].some(bin => executable.toLowerCase() === path.join(standard, bin, name).toLowerCase());
+    }
+    if (executable === realpathSync("/usr/bin/git")) return true;
+    if (process.platform !== "darwin" || !/^\/(?:opt\/homebrew|usr\/local)\/Cellar\/git\/[^/]+\/bin\/git$/.test(executable)) return false;
+    return [executable, path.dirname(executable), path.dirname(path.dirname(executable))]
+      .every(file => (statSync(file).mode & 0o022) === 0);
   }
   return false;
 }
@@ -273,7 +280,7 @@ export const immutableReads = {
   },
 };
 
-function bindStore(repo, key) {
+function bindStore(repo, key, message = "Git object topology or configuration changed") {
   const state = openSnapshot();
   if (!state) return;
   if (state.bindings.has(repo) && state.bindings.get(repo) !== key) {
@@ -281,7 +288,7 @@ function bindStore(repo, key) {
     state.bindings.clear();
     state.bytes = 0;
     state.invalid = true;
-    throw new Error("Git object topology or configuration changed");
+    throw new Error(message);
   }
   state.bindings.set(repo, key);
 }
@@ -420,7 +427,12 @@ export function repositoryTopology(repo, { rejectEmptyGrafts = false } = {}) {
   const simple = inspectSimpleRoot(repo, env);
   if (simple) {
     bindStore(repo, simple.key);
-    return { ...simple, objects: path.join(simple.common, "objects"), format: "sha1" };
+    const recheck = (message) => {
+      const current = inspectSimpleRoot(repo, childEnv())?.key ?? null;
+      bindStore(repo, current, message);
+      requireThat(current === simple.key, message ?? "Git object topology or configuration changed");
+    };
+    return { ...simple, objects: path.join(simple.common, "objects"), format: "sha1", recheck };
   }
   requireThat(path.isAbsolute(repo) && realpathSync(repo) === repo, "Expected an absolute canonical repository-root path");
   const selectors = [["--show-toplevel"], ["--git-dir"], ["--git-common-dir"], ["--git-path", "objects"],
@@ -432,26 +444,47 @@ export function repositoryTopology(repo, { rejectEmptyGrafts = false } = {}) {
   requireThat([root, gitDir, common, objects, grafts, shallow].every(value => path.isAbsolute(value)) &&
     ["sha1", "sha256"].includes(format), "Invalid Git repository topology");
   requireThat(realpathSync(root) === repo, "Expected an absolute canonical repository-root path");
-  requireThat(!git(repo, "for-each-ref", "--format=%(refname)", "refs/replace/").trim(),
-    "Git replace refs are unsupported; preserve work and use an unmodified object graph");
-  if (rejectEmptyGrafts) {
-    requireThat(!lstatSync(grafts, { throwIfNoEntry: false }), "Git grafts are unsupported");
-  } else {
-    let bytes;
-    try { bytes = readFileSync(grafts); }
-    catch (error) { requireThat(error.code === "ENOENT", "Git graft file is unreadable"); }
-    requireThat(!bytes || !bytes.toString("utf8").trim(), "Git graft files are unsupported; preserve work and use an unmodified object graph");
-  }
-  const commonDir = realpathSync(common);
-  const config = topologyFile(path.join(commonDir, "config"));
-  const physical = realpathSync(objects);
-  const stat = statSync(physical, { bigint: true });
-  requireThat(stat.isDirectory(), "Invalid Git object store");
-  const key = "git:" + JSON.stringify([realpathSync(root), realpathSync(gitDir), commonDir,
-    physical, String(stat.dev), String(stat.ino), format, config, topologyFile(grafts), topologyFile(shallow),
-    topologyFile(path.join(physical, "info", "alternates")), topologyFile(path.join(physical, "info", "http-alternates"))]);
+  const optional = (read, file) => {
+    try { return read(file); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  };
+  const directory = file => {
+    const physical = realpathSync(file);
+    const stat = statSync(physical, { bigint: true });
+    requireThat(stat.isDirectory(), "Invalid Git object topology directory");
+    return [physical, String(stat.dev), String(stat.ino)];
+  };
+  const marker = path.join(repo, ".git");
+  const inspect = () => {
+    const gitDirectory = directory(gitDir);
+    const [commonDir, ...commonIdentity] = directory(common);
+    const [physical, ...objectIdentity] = directory(objects);
+    const replaced = lstatSync(path.join(commonDir, "reftable"), { throwIfNoEntry: false })
+      ? git(repo, "for-each-ref", "--format=%(refname)", "refs/replace/").trim()
+      : optional(readdirSync, path.join(commonDir, "refs", "replace"))?.length ||
+        optional(file => readFileSync(file, "utf8"), path.join(commonDir, "packed-refs"))?.includes("refs/replace/");
+    requireThat(!replaced, "Git replace refs are unsupported; preserve work and use an unmodified object graph");
+    if (rejectEmptyGrafts) requireThat(!lstatSync(grafts, { throwIfNoEntry: false }), "Git grafts are unsupported");
+    else {
+      let bytes;
+      try { bytes = readFileSync(grafts); }
+      catch (error) { requireThat(error.code === "ENOENT", "Git graft file is unreadable"); }
+      requireThat(!bytes || !bytes.toString("utf8").trim(), "Git graft files are unsupported; preserve work and use an unmodified object graph");
+    }
+    return "git:" + JSON.stringify([directory(root), gitDirectory, commonDir, ...commonIdentity,
+      physical, ...objectIdentity, format, lstatSync(marker).isDirectory() ? directory(marker) : topologyFile(marker),
+      topologyFile(path.join(gitDirectory[0], "commondir")), topologyFile(path.join(commonDir, "config")),
+      topologyFile(grafts), topologyFile(shallow), topologyFile(path.join(physical, "info", "alternates")),
+      topologyFile(path.join(physical, "info", "http-alternates"))]);
+  };
+  const key = inspect();
   bindStore(repo, key);
-  return { common: commonDir, objects, format, key };
+  const recheck = (message) => {
+    const current = inspect();
+    bindStore(repo, current, message);
+    requireThat(current === key, message ?? "Git object topology or configuration changed");
+  };
+  return { common: realpathSync(common), objects, format, key, recheck };
 }
 
 // Both batch results are private to this read of a single committed inventory.
@@ -470,30 +503,15 @@ export function readPlanningBatch(repo, ref, ids, checkSizes, checkpoint) {
       format !== (ref.length === 40 ? "sha1" : "sha256")) return null;
   const objectPath = path.normalize(objects);
   if (realpathSync(objectPath) !== objectPath) return null;
-  const common = observed.common;
-  const witness = (file, directory = false) => {
-    const info = lstatSync(file, { bigint: true, throwIfNoEntry: false });
-    if (!info || info.isSymbolicLink()) return null;
-    if (directory) return info.isDirectory() ? `${info.dev}:${info.ino}` : null;
-    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
-  };
-  const directoryMarker = markerInfo.isDirectory();
-  const gitMarker = witness(marker, directoryMarker), configHash = configDigest(common);
-  if (!gitMarker || !configHash) return null;
-  const store = () => {
-    const info = lstatSync(objectPath, { bigint: true });
-    requireThat(info.isDirectory(), "Git object store identity changed");
-    return `${info.dev}:${info.ino}`;
-  };
-  const identity = store();
-  const key = oid => JSON.stringify([repo, objectPath, identity, format, ref, ["cat-file", "blob", oid]]);
+  const recheck = () => observed.recheck("Git object store identity changed");
   const env = childEnv();
   const input = Buffer.from(oids.join("\n") + "\n");
   const read = (command, maxBuffer) => execFileSync("git", [
     "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "cat-file", command,
   ], { env, input, maxBuffer, stdio: ["pipe", "pipe", "pipe"] });
+  recheck();
   const lines = decode(read("--batch-check", oids.length * 128), "Git output is not valid UTF-8").split("\n");
-  requireThat(repositoryTopology(repo).key === observed.key, "Git object store identity changed");
+  recheck();
   requireThat(lines.length === oids.length + 1 && lines.pop() === "", "Malformed Git batch inventory");
   const sizes = new Map(oids.map((oid, index) => {
     const match = /^([a-f0-9]+) blob (\d+)$/.exec(lines[index]);
@@ -504,8 +522,7 @@ export function readPlanningBatch(repo, ref, ids, checkSizes, checkpoint) {
   checkSizes(sizes);
   const total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
   requireThat(total <= planningLimits.bytes, "Planning batch limit exceeded");
-  requireThat(witness(marker, directoryMarker) === gitMarker && configDigest(common) === configHash,
-    "Git object store identity changed");
+  recheck();
   const limit = total + oids.length * 128;
   const output = read("--batch", limit);
   let position = 0;
@@ -519,13 +536,11 @@ export function readPlanningBatch(repo, ref, ids, checkSizes, checkpoint) {
     requireThat(createHash(oid.length === 40 ? "sha1" : "sha256").update(`blob ${size}\0`).update(bytes).digest("hex") === oid,
       "Git batch object content differs");
     position = start + size + 1;
-    return [key(oid), bytes];
+    return [oid, bytes];
   }));
   requireThat(position === output.length, "Unexpected Git batch output");
-  requireThat(witness(marker, directoryMarker) === gitMarker && configDigest(common) === configHash &&
-    realpathSync(objectPath) === objectPath && store() === identity && repositoryTopology(repo).key === observed.key,
-    "Git object store identity changed");
-  return oid => bodies.get(key(oid));
+  recheck();
+  return oid => bodies.get(oid);
 }
 
 export function gitReportedPath(repo, ...args) {

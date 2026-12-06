@@ -516,7 +516,7 @@ function planningObjects(repo, ref, tree, layout, budget, custom, checkpoint) {
   const ids = [...new Set(blobs.map(([, entry]) => entry.oid))];
   if (ids.length > 1 && !inspectImmutableStore(repo, childEnv())) {
     const read = readPlanningBatch(repo, ref, ids, metadata => account(oid => metadata.get(oid)), checkpoint);
-    if (read) return { sizes, read: file => read(tree.get(file).oid) };
+    if (read) return { sizes, read: file => read(tree.get(file).oid), batched: true };
   }
   prefetchSizes(repo, blobs.map(([, entry]) => entry), planningLimits.files);
   account(oid => blobSize(repo, oid));

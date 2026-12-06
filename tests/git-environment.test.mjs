@@ -378,6 +378,27 @@ test("verified snapshots preserve NUL tree bytes and bounds across regular and l
   `, linked);
 });
 
+test("the native Darwin Git installation qualifies with Unicode and case settings", {
+  skip: process.platform !== "darwin" && "Requires the native macOS Git PATH",
+}, async t => {
+  const f = await fixture(t);
+  f.git("config", "core.precomposeunicode", "true");
+  f.git("config", "core.ignorecase", "true");
+  const { inspectImmutableStore } = await environmentModule();
+  assert.ok(inspectImmutableStore(f.repo, f.env), "Expected Apple or non-writable Homebrew Git on the runner PATH");
+});
+
+test("a Windows git.com shadow prevents native Git qualification", {
+  skip: process.platform !== "win32" && "Requires Windows executable discovery",
+}, async t => {
+  const f = await fixture(t);
+  const shadow = path.join(f.scratch, "shadow");
+  await mkdir(shadow);
+  await writeFile(path.join(shadow, "git.com"), "inert fixture");
+  const { inspectImmutableStore } = await environmentModule();
+  assert.equal(inspectImmutableStore(f.repo, { ...f.env, PATH: shadow + path.delimiter + f.env.PATH }), null);
+});
+
 test("fresh checkpoints reject config edits with both ordinary and linked object stores", async t => {
   const f = await fixture(t);
   const config = path.join(f.repo, ".git", "config");

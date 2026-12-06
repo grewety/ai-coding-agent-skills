@@ -71,7 +71,7 @@ function planningImpl(repo, ref, change, custom = false) {
   const tree = custom ? customPlanningTree(repo, ref, layout, budget) :
     entries(repo, ref, [...layout.required, layout.design, layout.specs]);
   for (const file of layout.required) requireThat(tree.has(file), `Missing planning file: ${file}`);
-  const { sizes, read } = planningObjects(repo, ref, tree, layout, budget, custom, checkpoint);
+  const { sizes, read, batched } = planningObjects(repo, ref, tree, layout, budget, custom, checkpoint);
   const hash = createHash("sha256");
   const inputs = {};
   const modes = {};
@@ -91,7 +91,7 @@ function planningImpl(repo, ref, change, custom = false) {
     hash.update(bytes);
     hash.update(Buffer.from([0]));
   }
-  repository(repo);
+  if (!batched) checkpoint.recheck();
   return { digest: hash.digest("hex"), complete: tasks.complete, taskCount: tasks.count, taskStates: tasks.states.map(({ id, checked }) => ({ id, checked })),
     normalizedTasksSha256: createHash("sha256").update(tasks.normalized).digest("hex"), inputs, inventory: budget.totals(), ...(custom ? { customPlanning: true, modes } : {}) };
 }
