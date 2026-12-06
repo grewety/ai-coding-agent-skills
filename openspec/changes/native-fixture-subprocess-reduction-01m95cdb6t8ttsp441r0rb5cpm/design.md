@@ -94,6 +94,23 @@ Changes to the four existing bundled scripts trigger the bundle version rule in 
 
 ## Risks and evidence limits
 
+### Phase 2 Windows diagnostic
+
+The same disposable preload and native serial test-name filter ran `Task-Guided PR-fix receipt and forged-gate controls preserve ordered gates and verified evidence` on the same Windows host with Node 26.13.0 and Git 2.55.0.windows.5. Both runs passed. Counts are launches initiated in the test worker. The three guard CLI launches are included. Their descendant launches and the two ACL-control invocations are outside the Git and Node columns.
+
+| Metric | Baseline source `fad6d97` | Local Phase 2 candidate |
+| --- | ---: | ---: |
+| Git launches | 9,342 | 6,684 |
+| Fixture-owned Git launches | 65 | 65 |
+| Delivery production Git launches | 7,123 | 4,465 |
+| Review production Git launches | 2,154 | 2,154 |
+| Node launches, including gates, profile and guard CLI | 19 | 19 |
+| Forged-gate test duration | 332,146.7151 ms | 233,624.1093 ms |
+
+The probe observed 2,658 fewer Git launches (28.45%) and 29.66% lower single-fixture wall time (1.42× speedup). Existing narrow Git tree queries remain bounded. Ancestor, changed-path and parent queries retain Git's topology-sensitive semantics and existing eligibility controls. The portable batch snapshot serves only the exact committed inventory in the current invocation. This diagnostic leaves matched hosted full-suite wall time, all seven fixture totals including CLI descendants, and per-host V8 coverage for Task 2.1.
+
+The local targeted Windows inventory passed, with two Grok fixture cases rerun after the ambient-config check rejected the default scratch path beneath a real `.grok` directory. The full Direct-CLI suite passed from a private scratch directory on the same volume with 43 passing and 27 platform-skipped tests. Documentation passed all 25 tests with Git's Unix utilities on PATH. The final guard is 48,301 bytes and the delivery package contains 49 files.
+
 ### Expected launch savings
 
 Use 1,000 eliminated production Git launches as the initial conservative estimate for the traced Windows case. Of the 2,378 size/body launches, 2,360 came through `planning` (1,180 of each). A qualifying group of four blobs drops from eight probes to two. The 661 paired `commit` checks offer at most 661 further removals if the combined shape is equivalent. The estimate discounts incomplete batch eligibility and counts no savings from unique tree scans or live checks. Across the named fixtures, the first setup targets remove four direct Git launches in protected closure (two config calls and two repeated synthetic tree lookups) and two guard Node wrapper launches in the sealed Goal-First case if the Task-Guided case still covers the equivalent executable success and rejection paths. Count neither retained gate launches nor unmeasured CLI descendants as savings.

@@ -22,6 +22,7 @@ import { runReview } from "../skills/autonomous-ai-agents/autonomous-implementat
 
 const evidence = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs", import.meta.url));
 const containedVerifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+const committedDiffs = new WeakMap();
 
 export async function gateFixture(f, head, label, gates = [gateArgv]) {
   const checkout = path.join(f.root, `gate-${label}`);
@@ -48,10 +49,16 @@ export async function containedHandover(f, workspace, head, gates, attempt, {
   const evidence = "fixture-gate-evidence.json";
   const evidenceBytes = await readFile(gates.gateRun.file);
   await writeFile(path.join(workspace, evidence), evidenceBytes);
-  const diff = exec("git", ["-C", workspace, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative",
-    "--find-renames=50%", "--diff-algorithm=myers", "--no-indent-heuristic", "--patch", "--text", "--full-index", "--unified=3",
-    "--src-prefix=a/", "--dst-prefix=b/", base, head, "--"]);
-  assert.equal(diff.status, 0, diff.stderr);
+  if (!committedDiffs.has(f)) committedDiffs.set(f, new Map());
+  const diffs = committedDiffs.get(f);
+  const diffKey = JSON.stringify([workspace, base, head]);
+  if (!diffs.has(diffKey)) {
+    const diff = exec("git", ["-C", workspace, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative",
+      "--find-renames=50%", "--diff-algorithm=myers", "--no-indent-heuristic", "--patch", "--text", "--full-index", "--unified=3",
+      "--src-prefix=a/", "--dst-prefix=b/", base, head, "--"]);
+    assert.equal(diff.status, 0, diff.stderr);
+    diffs.set(diffKey, sha256(diff.stdout));
+  }
   const worker = workerRequest(f, head, gateReference, attempt, output);
   if (gateReference === null) worker.acceptance = ["Widget loads"];
   if (goalDigest) worker.acceptance.push(`goal-contract:${goalDigest}`);
@@ -66,7 +73,7 @@ export async function containedHandover(f, workspace, head, gates, attempt, {
   Object.assign(worker.identity, { workspace, planDigest, ...identity });
   const record = { schemaVersion: 1, mode: "candidate", session, worker,
     ...(f.evaluated.context.lowTouch ? { policy: { parent: f.base, target: f.base } } : {}),
-    snapshot: { base, target: head, plan: f.plan, planDigest, diffSha256: sha256(diff.stdout),
+    snapshot: { base, target: head, plan: f.plan, planDigest, diffSha256: diffs.get(diffKey),
       gates: [{ command: "Check widget", commit: head, exitCode: 0, evidence }] },
     attachments: { [evidence]: sha256(evidenceBytes) }, limits: { diffBytes: 65_536 } };
   if (harness) {

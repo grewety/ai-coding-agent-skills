@@ -8,7 +8,7 @@ change: native-fixture-subprocess-reduction-01m95cdb6t8ttsp441r0rb5cpm
 
 ## 1. Batch verification reads and reduce fixture subprocess launches
 
-- [ ] 1.1 Batch qualified immutable Git reads and consolidate equivalent inspection commands in the four E1 scripts listed in the Goal Contract. Apply the scoped in-process conversions and fixture setup reuse in the four target suites and four helpers. Preserve each positive and negative behavioral and security assertion, including live topology, private ACL and path checks, exact-head evidence, forged-gate and replay rejection, isolated fixture data and real gate execution. Verify the packaged CLI success and rejection pairs through actual processes. Preserve native lifecycle tests, the complete inventory, serial execution, platform skip guards, concurrency and scratch policy.
+- [x] 1.1 Batch qualified immutable Git reads and consolidate equivalent inspection commands in the four E1 scripts listed in the Goal Contract. Apply the scoped in-process conversions and fixture setup reuse in the four target suites and four helpers. Preserve each positive and negative behavioral and security assertion, including live topology, private ACL and path checks, exact-head evidence, forged-gate and replay rejection, isolated fixture data and real gate execution. Verify the packaged CLI success and rejection pairs through actual processes. Preserve native lifecycle tests, the complete inventory, serial execution, platform skip guards, concurrency and scratch policy.
 
 ## 2. Verify and measure the exact candidate
 

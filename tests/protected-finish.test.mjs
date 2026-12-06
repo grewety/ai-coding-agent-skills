@@ -14,7 +14,8 @@ import { protectedFinish, replayFinishReviewProvenance, skillSyncDecision } from
 
 const next = fileURLToPath(new URL("../skills/software-development/openspec-next/scripts/next.mjs", import.meta.url));
 const run = promisify(execFile);
-const git = (cwd, ...argv) => execFileSync("git", argv, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (cwd, ...argv) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...argv],
+  { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const verified = (reference, fields = {}) => ({ verified: true, reference, ...fields });
 const iso = (time) => new Date(time).toISOString();
 
@@ -36,8 +37,6 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
     return { file, sha256: sha256(bytes) };
   };
   git(repo, "init", "-b", "main");
-  git(repo, "config", "user.name", "Fixture");
-  git(repo, "config", "user.email", "fixture@example.invalid");
   writeFileSync(path.join(repo, "AGENTS.md"), "# Fixture\n" +
     (goalFirst ? "<!-- openspec-delivery-mode: goal-first -->\n" : "") +
     (finishReadyPolicy ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" : "") +
@@ -107,9 +106,11 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
     createRepresentation({ original: Buffer.from(JSON.stringify(value)), provenance: { source, revision, scope,
       command: ["synthetic", "read"], environmentScope: "fixture", exitStatus: 0, pagination: "complete", observedAt: at, readbackType },
     labels: { representation: readbackType, completeness: "complete", confidentiality: "publishable" } });
+  const trees = new Map();
   const gate = (revision, label, exitStatus = 0, vectors = [["npm", "test"]]) => {
     const checkout = path.join(root, "isolated-gate");
-    const tree = git(repo, "rev-parse", revision + "^{tree}");
+    if (!trees.has(revision)) trees.set(revision, git(repo, "rev-parse", revision + "^{tree}"));
+    const tree = trees.get(revision);
     const observedAt = iso(now - 1_000);
     const stream = (name, argv) => createRepresentation({ original: Buffer.from("synthetic output"),
       provenance: { source: "command-" + name, revision, scope: "gate", environmentScope: "disposable-checkout",

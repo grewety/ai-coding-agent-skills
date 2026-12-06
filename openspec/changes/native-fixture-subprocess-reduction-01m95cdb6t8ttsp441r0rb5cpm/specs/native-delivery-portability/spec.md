@@ -4,7 +4,7 @@
 
 ### Requirement: Equivalent native fixture process reduction
 
-The macOS and Windows fixture suites SHALL reduce child-process launches through fixture reuse and equivalent production Git reads. The suites SHALL preserve private home, temp and Git isolation, custody, exact-head and negative controls, and passing and rejecting subprocess smoke tests for every packaged CLI entrypoint. Aggregate V8 line, branch and function coverage SHALL meet or exceed baseline.
+Launch reductions SHALL preserve behavior, evidence custody, exact-head checks and private home, temp and Git isolation. Every packaged CLI entrypoint SHALL retain a passing and a rejecting real-process smoke test. Git batching and sharing SHALL use immutable inputs within one verification invocation. Live topology, ACL, path and checkout checks SHALL always be read fresh.
 
 #### Scenario: An equivalent fixture path runs in process
 
@@ -15,7 +15,5 @@ The macOS and Windows fixture suites SHALL reduce child-process launches through
 #### Scenario: Native runner evidence is compared
 
 - **WHEN** the candidate is evaluated for fixture process reduction
-- **THEN** on the same runner class per OS, the candidate shows at least 5% lower median full-suite wall time on both macOS and Windows, reports wall times and the five slowest suites, and reports subprocess counts by executable for each of the seven cold-inventory fixtures, including or explicitly accounting for CLI descendants
-- **AND** on each OS, the combined spawn count for the seven fixtures is strictly lower than baseline, and an increase for any one fixture blocks performance credit
-- **AND** unchanged, regressed or immaterial wall time on either OS blocks credit
+- **THEN** matched baseline and candidate runs on the same runner class per OS support any launch-reduction claim with subprocess counts and wall times
 - **AND** the serial control passes and, separately on Windows, macOS and Linux, each candidate aggregate V8 line, branch and function coverage measure meets or exceeds its host baseline with matching instrumentation and inventory

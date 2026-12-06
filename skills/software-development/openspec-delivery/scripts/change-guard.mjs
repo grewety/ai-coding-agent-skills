@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, ope
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { childEnv, fullOid, git, gitReportedPath, immutableReads, inspectAttributeFree, inspectImmutableStore, inspectSimpleRoot,
-  prefetchBlobs, prefetchSizes, rememberImmutable, runGit } from "./git-environment.mjs";
+  rememberImmutable, repositoryPaths, runGit, verifyCommit as commit } from "./git-environment.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { planningBudget, planningLayout, planningLimits, safePlanningPath, intentAdrAdopted } from "./planning-inventory.mjs";
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
@@ -21,22 +21,17 @@ const decode = (bytes, message) => {
   try { return decoder.decode(bytes); } catch { throw new Error(message); }
 };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
-const { committedDocument, customPlanningTree, taskLines, planningWorktree, blobSize, planningBlob } = createPlanningInventory({ repository, decode, runGit, ignoredOutputs, entries });
+const { committedDocument, customPlanningTree, taskLines, planningWorktree, planningObjects, contributorContracts } = createPlanningInventory({ repository, decode, runGit, ignoredOutputs, entries });
 const { verifyPlan, verifyHead, checkCandidateParent, verifyCandidate: verifyCandidateAdrs, verifyIntegrated } = createAdrGuard({ entries, committedDocument });
 export { committedDocument, planningWorktree, verifyCandidateAdrs, verifyIntegrated as verifyIntegratedAdrs };
 
 const MAX_EVIDENCE_BYTES = 1024 * 1024;
 const MAX_CLOSURE_COMMITS = 200;
 
-export function commit(repo, value) {
-  const length = inspectImmutableStore(repo, childEnv()) ? 40 : git(repo, "rev-parse", "--show-object-format").trim() === "sha256" ? 64 : 40;
-  requireThat(typeof value === "string" && new RegExp(`^[a-f0-9]{${length}}$`).test(value), "Expected a full literal commit SHA");
-  requireThat(git(repo, "rev-parse", "--verify", `${value}^{commit}`).trim() === value, "Commit identity mismatch");
-  return value;
-}
-function topology(repo) {
+export { commit };
+function topology(repo, graftPath) {
   requireThat(!git(repo, "for-each-ref", "--format=%(refname)", "refs/replace/").trim(), "Git replace refs are unsupported; preserve work and use an unmodified object graph");
-  const grafts = path.resolve(repo, git(repo, "rev-parse", "--git-path", "info/grafts").trim());
+  const grafts = path.resolve(repo, graftPath ?? git(repo, "rev-parse", "--git-path", "info/grafts").trim());
   let bytes;
   try { bytes = readFileSync(grafts); }
   catch (error) { requireThat(error.code === "ENOENT", "Git graft file is unreadable"); }
@@ -82,31 +77,14 @@ export function planning(repo, ref, change, custom = false) {
   const tree = custom ? customPlanningTree(repo, ref, layout, budget) :
     entries(repo, ref, [...layout.required, layout.design, layout.specs]);
   for (const file of layout.required) requireThat(tree.has(file), `Missing planning file: ${file}`);
-  const blobs = [...tree].filter(([file, entry]) => layout.includes(file) && entry.type === "blob");
-  requireThat(blobs.length <= planningLimits.files, "Planning inventory file limit exceeded");
-  prefetchSizes(repo, blobs.map(([, entry]) => entry), planningLimits.files);
-  const sizes = new Map();
-  for (const [file, entry] of tree) {
-    if (custom && entry.type === "tree" && !layout.required.includes(file)) continue;
-    if (!custom && (file === layout.specs || entry.type === "tree" && file.startsWith(`${layout.specs}/`))) {
-      requireThat(entry.type === "tree", `Planning specs must be a directory: ${file}`);
-      budget.add(file, null);
-    } else if (layout.includes(file)) {
-      requireThat(entry.type === "blob" && ["100644", "100755"].includes(entry.mode), `Planning inputs must be regular files: ${file}`);
-      const size = blobSize(repo, entry.oid);
-      budget.add(file, size);
-      sizes.set(file, size);
-    }
-  }
-  prefetchBlobs(repo, [...sizes.keys()].map(file => tree.get(file).oid),
-    new Map([...sizes].map(([file, size]) => [tree.get(file).oid, size])), planningLimits.bytes);
+  const { sizes, read } = planningObjects(repo, ref, tree, layout, budget, custom);
   const hash = createHash("sha256");
   const inputs = {};
   const modes = {};
   let tasks;
   for (const file of [...sizes.keys()].sort()) {
     const entry = tree.get(file);
-    let bytes = planningBlob(repo, entry.oid, sizes.get(file), file);
+    let bytes = read(file);
     modes[file] = entry.mode;
     inputs[file] = createHash("sha256").update(bytes).digest("hex");
     const source = !custom || file === taskPath ? decode(bytes, `Planning input is not valid UTF-8: ${file}`) : null;
@@ -125,10 +103,12 @@ export function planning(repo, ref, change, custom = false) {
 
 export function repository(repo) {
   if (inspectSimpleRoot(repo, childEnv())) return;
-  requireThat(path.isAbsolute(repo) && realpathSync(repo) === repo &&
-    repo === realpathSync(git(repo, "rev-parse", "--show-toplevel").trim()), "Expected an absolute canonical repository-root path");
+  requireThat(path.isAbsolute(repo) && realpathSync(repo) === repo, "Expected an absolute canonical repository-root path");
+  const observed = repositoryPaths(repo);
+  requireThat(repo === realpathSync(observed?.root ?? git(repo, "rev-parse", "--show-toplevel").trim()),
+    "Expected an absolute canonical repository-root path");
   if (inspectImmutableStore(repo, childEnv())) return;
-  topology(repo);
+  topology(repo, observed?.grafts.trim());
 }
 function ignoredOutputs(repo, generated, draft = []) {
   requireThat(Array.isArray(generated) && generated.every(safePlanningPath), "Invalid generated output paths");
@@ -616,14 +596,8 @@ export function integratedPolicyContext(repo, parent, target, allowUnintegratedP
     integrated = false;
   }
   const contractInputs = {};
-  const budget = planningBudget();
   let rootContractSource = "";
-  for (const [file, entry] of entries(repo, parent)) {
-    if (!["AGENTS.md", "CLAUDE.md"].includes(file.split("/").at(-1))) continue;
-    requireThat(entry.type === "blob" && ["100644", "100755"].includes(entry.mode), `Contributor contract must be a regular file: ${file}`);
-    const size = Number(git(repo, "cat-file", "-s", entry.oid));
-    budget.add(file, size);
-    const bytes = runGit(repo, size + 1, ["cat-file", "blob", entry.oid]);
+  for (const [file, bytes] of contributorContracts(repo, parent, entries(repo, parent))) {
     contractInputs[file] = sha256(bytes);
     if (file === "AGENTS.md" || (file === "CLAUDE.md" && !contractInputs["AGENTS.md"])) {
       rootContractSource = decode(bytes, `Invalid contributor contract UTF-8: ${file}`);
