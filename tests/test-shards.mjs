@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
-import { availableParallelism, tmpdir, totalmem } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -8,19 +8,18 @@ import { privateTemporaryDirectory } from "../skills/software-development/opensp
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 
-// Native fixtures spend their wall time waiting on spawned Git, Node and Python
-// children rather than burning CPU, so sharded native runs oversubscribe the CPU
-// count the way the weighted Linux path already does. The bound stays independent
-// of the runner provider and is capped by an absolute ceiling and by host memory.
+// Native fixture scheduling keeps the platform process limit bounded by the CPU
+// count. Measured on the hosted runners, oversubscribing this bound timed out
+// deadline-sensitive Direct-CLI fixtures on macOS and gained no wall time on
+// Windows, so the higher concurrency stays an explicit per-run override.
 export function nativeFixtureConcurrency({ sharded = false, serial = false, parallelism = availableParallelism(),
-  totalMemoryBytes = totalmem(), override } = {}) {
+  platform = process.platform, override } = {}) {
   if (serial) return 1;
   const trimmed = typeof override === "string" ? override.trim() : "";
   const requested = typeof override === "number" ? override : /^[0-9]+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
   if (Number.isInteger(requested) && requested > 0) return Math.min(requested, 32);
-  if (!sharded) return Math.max(1, Math.min(4, parallelism));
-  const memoryLimit = Math.max(1, Math.floor(totalMemoryBytes / (512 * 1024 * 1024)));
-  return Math.max(1, Math.min(20, parallelism * 4, memoryLimit));
+  const platformLimit = sharded && platform === "win32" ? 8 : 4;
+  return Math.max(1, Math.min(platformLimit, parallelism));
 }
 
 const PORTABLE_TEST_FILES = [
