@@ -9,13 +9,14 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/237
 
 ## Why
 
-Repeated process startup adds cost to the macOS and Windows fixtures that replay sealed reviews, gates and Git lineage. The largest suites already use exported command functions for many checks, so the remaining launches need to be identified before changing their execution paths.
+Repeated process startup adds cost to the macOS and Windows fixtures that replay sealed reviews, gates and Git lineage. The Windows forged-gate case initiated 9,342 Git processes from its test worker, including 9,277 through production verification code.
 
 ## What Changes
 
 - Reuse existing in-process exports for repeated fixture operations where the same code, inputs and assertions can run under the same isolation.
+- Under operator decision E1 of 2026-12-06, batch bounded production Git reads in the four named OpenSpec delivery scripts while preserving live custody and topology checks.
 - Preserve real-process success and failure smoke tests for the packaged entrypoints and native lifecycle checks.
-- Compare spawn counts, wall times and aggregate V8 coverage on matching native runners.
+- Require materially lower full-suite wall time on matching macOS and Windows runners and verify aggregate V8 coverage parity.
 
 ## Capabilities
 
@@ -29,12 +30,12 @@ None.
 
 ## Impact
 
-The four named test suites and four shared helpers are in scope. Production code, CLI contracts and dependencies remain compatible. The Phase 1 grant ends at the local plan commit. Implementation, external measurement, and publication each require applicable authority.
+The four test suites, four fixture helpers and four production Git-inspection scripts in the contract are in scope. Existing CLI options, output, evidence formats and dependencies stay compatible. The Phase 1 grant ends at the local plan commit. Implementation, external measurement and publication each require applicable authority.
 
 ```openspec-goal-contract
 {
   "schemaVersion": 1,
-  "outcome": "Reduce subprocess launches in the four target native fixture suites and verify equivalent coverage, custody and packaged CLI behavior on the exact candidate.",
+  "outcome": "Deliver materially lower full-suite wall time on macOS and Windows on the same runner class as each baseline by reducing fixture launches and batching production Git inspection, with equivalent coverage, custody and packaged CLI behavior on the exact candidate.",
   "scope": [
     "tests/item55-pr-fix-lineage.test.mjs",
     "tests/protected-finish.test.mjs",
@@ -44,16 +45,21 @@ The four named test suites and four shared helpers are in scope. Production code
     "tests/delivery-runtime-setup.mjs",
     "tests/review-direct-fixture.mjs",
     "tests/git-fixture-template.mjs",
+    "skills/software-development/openspec-delivery/scripts/git-environment.mjs",
+    "skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs",
+    "skills/software-development/openspec-delivery/scripts/change-guard.mjs",
+    "skills/software-development/openspec-delivery/scripts/change-workspace.mjs",
     "openspec/specs/native-delivery-portability/spec.md"
   ],
   "invariants": [
     "Preserve all behavioral and security assertions, including exact-head, sealed evidence, and private home, temp and Git configuration checks.",
+    "Preserve all live ACL, canonical-root, symlink, traversal, mutable Git topology and exact-head checks and rejection of forged gates and replayed evidence. Only immutable reads may share results within one verification invocation.",
     "Keep a positive and negative real-process smoke assertion for every packaged CLI entrypoint, and keep real gates, native supervision and settlement where they are under test.",
     "Aggregate V8 line, branch and function coverage each meets or exceeds baseline with matching scope and instrumentation.",
     "Preserve the complete inventory, serial path, skip guards and reasons, native concurrency and scratch-volume selection."
   ],
   "nonGoals": [
-    "Changes to production entrypoints, .github/workflows/ci.yml, tests/ci-supply-chain.test.mjs, Windows Defender exclusions, or fixture splitting.",
+    "Changes to public CLI contracts, production scripts outside the named list, .github/workflows/ci.yml, tests/ci-supply-chain.test.mjs, Windows Defender exclusions, or fixture splitting.",
     "Push, PR, integration, protected finish, issue mutation and ungranted external measurement runs."
   ],
   "adaptableAssumptions": [
@@ -61,14 +67,26 @@ The four named test suites and four shared helpers are in scope. Production code
     "Reuse existing fixture-local or immutable template data only where identity and isolation remain equivalent."
   ],
   "acceptance": [
-    "Comparable macOS and Windows baseline and candidate runs show fewer fixture spawns and report total wall time and the five slowest suites plus the named outliers.",
-    "Full inventory, build, strict OpenSpec validation and issue metadata gates pass. CLI smoke and positive and negative custody controls remain assertively covered.",
+    "At least three matched baseline and candidate samples on the same runner class per OS show at least 5% lower median full npm test wall time on both macOS and Windows. Report spawn counts, matched wall times, the five slowest suites and all seven cold-inventory fixture durations. Unchanged, regressed or immaterial wall time on either OS blocks credit.",
+    "Full inventory, npm test -- --serial, build, strict OpenSpec validation and issue metadata gates pass. Run npm test -- --experimental-test-coverage on each baseline and candidate with identical filters and tooling, compare unrounded aggregate V8 line, branch and function ratios from retained counts and require each candidate ratio to meet or exceed its baseline. Retain the CLI smoke and positive and negative custody controls.",
     "Independent exact-candidate review verifies assertion parity, coverage, scope and the measured result."
   ],
   "gates": [
     [
       "npm",
       "test"
+    ],
+    [
+      "npm",
+      "test",
+      "--",
+      "--serial"
+    ],
+    [
+      "npm",
+      "test",
+      "--",
+      "--experimental-test-coverage"
     ],
     [
       "npm",
@@ -91,7 +109,7 @@ The four named test suites and four shared helpers are in scope. Production code
   ],
   "localAuthority": {
     "commits": true,
-    "stop": "Stop at the granted local candidate boundary or on material drift, custody or coverage regression, unavailable authorized measurement, or exhausted grant. Phase 1 authorizes only the plan commit."
+    "Stop at the granted local candidate boundary, on unchanged, regressed or immaterial wall time on either host, an out-of-scope blocker, material drift, lost custody or coverage, unavailable authorized measurement, or exhausted grant. Phase 1 authorizes only the plan commit."
   },
   "budgets": {
     "minutes": 30,
