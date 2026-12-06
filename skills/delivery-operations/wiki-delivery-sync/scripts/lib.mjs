@@ -25,7 +25,7 @@ export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 export const yearMonthPattern = /^\d{4}-\d{2}$/;
 export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
-export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "wave-recap", "doctor"];
+export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-claim", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "wave-recap", "doctor"];
 
 export function validCalendarDate(value) {
   if (typeof value !== "string" || !datePattern.test(value)) return false;
@@ -409,4 +409,174 @@ export function markdownOutsideCode(text) {
     if (fenced) return "";
     return line.replace(/`[^`]*`/g, "");
   });
+}
+
+const gitPathTerminator = process.platform === "win32" ? /\r?\n$/ : /\n$/;
+
+export function gitAbsolutePath(root, option) {
+  const result = git(root, ["rev-parse", "--path-format=absolute", option], { allowFailure: true });
+  if (result.status !== 0) return null;
+  const observed=result.stdout.replace(gitPathTerminator,"");
+  assertUnlinkedPath(observed);
+  return realpathSync(observed);
+}
+
+export function verifyRegisteredWorktree(wt, common) {
+  if (wt.prunable) return null;
+  try {
+    assertUnlinkedPath(wt.path);
+    const root = path.resolve(wt.path);
+    if (!sameNativePath(realpathSync(root), root) || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root) ||
+        !sameNativePath(gitAbsolutePath(root, "--git-common-dir"), common)) return null;
+    const directory = gitAbsolutePath(root, "--absolute-git-dir");
+    if (wt.isPrimary ? !sameNativePath(directory, common) : !directory || !sameNativePath(path.dirname(directory), path.join(common, "worktrees"))) return null;
+    if (!wt.isPrimary) {
+      const pointer = readText(path.join(directory, "gitdir")).replace(gitPathTerminator, "");
+      if (!sameNativePath(path.resolve(directory, pointer), path.join(root, ".git"))) return null;
+    }
+    const branchResult = git(root, ["symbolic-ref", "--quiet", "HEAD"], { allowFailure: true });
+    if (branchResult.status !== 0 && branchResult.status !== 1) return null;
+    const branch = branchResult.status === 0 ? branchResult.stdout.trim().replace(/^refs\/heads\//, "") : null;
+    if (branch !== wt.branch) return null;
+    const headResult = git(root, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
+    const head = headResult.status === 0 ? headResult.stdout.trim() : null;
+    if (head !== wt.head || (head === null && !wt.branch)) return null;
+    return { head };
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+export function observeRegisteredWorktree(wt, common) {
+  const identity = verifyRegisteredWorktree(wt, common);
+  if (!identity) return null;
+  const status = git(wt.path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], { allowFailure: true });
+  return status.status === 0 ? { ...identity, flag: status.stdout.trim() ? "dirty" : "clean" } : null;
+}
+
+export function discoverWorktrees(repoRoot) {
+  const res = git(repoRoot, ["worktree", "list", "--porcelain", "-z"], { allowFailure: true });
+  if (res.status !== 0) throw new Error("Worktree inventory unavailable");
+  const blocks = res.stdout.split("\0\0").filter(Boolean);
+  const entries = [];
+  for (const [index, block] of blocks.entries()) {
+    const [location, ...fields] = block.split("\0");
+    const worktreePath = location.slice("worktree ".length);
+    if (!location.startsWith("worktree ") || !path.isAbsolute(worktreePath)) throw new Error("Worktree inventory unavailable");
+    if (fields.includes("bare")) continue;
+    let head;
+    let branch = null;
+    let prunable = false;
+    for (const field of fields) {
+      if (field.startsWith("HEAD ")) {
+        const value = field.slice("HEAD ".length);
+        if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) head = /^0+$/.test(value) ? null : value;
+      }
+      else if (field.startsWith("branch refs/heads/")) branch = field.slice("branch refs/heads/".length);
+      else if (field === "prunable" || field.startsWith("prunable ")) prunable = true;
+    }
+    if (head === undefined) throw new Error("Worktree inventory unavailable");
+    entries.push({
+      path: worktreePath,
+      head,
+      branch,
+      prunable,
+      isPrimary: index === 0,
+    });
+  }
+  if (!entries.length) throw new Error("Worktree inventory unavailable");
+  return entries;
+}
+
+
+export const wikiGitHubHost = /^(?:github\.com|[a-z0-9-]+\.ghe\.com)$/;
+export const wikiGitObjectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+const codes = Object.freeze({
+  "already-published": 1, claimed: 2, "foreign-claim": 3, "owner-mismatch": 4,
+  "pending-unverifiable": 5, "dependency-blocked": 6, "ttl-invalid": 7,
+  "cas-conflict": 8, "claim-lost": 9, "needs-operator-card": 10,
+});
+
+export class ClaimRefusal extends Error {
+  constructor(result, detail) {
+    super([result, detail].filter(Boolean).join(" - "));
+    this.result = result;
+    this.exitCode = codes[result];
+  }
+}
+
+export function refuse(result, detail) {
+  throw new ClaimRefusal(result, detail);
+}
+
+export function requireEvidence(ok, detail) {
+  if (!ok) refuse("pending-unverifiable", detail);
+}
+
+export function githubIdentity(value) {
+  const match = /^(?:https:\/\/|ssh:\/\/git@|git@)(github\.com|[a-z0-9-]+\.ghe\.com)(?:\/|:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/i.exec(value ?? "");
+  return match && { host: match[1].toLowerCase(), repository: match[2].toLowerCase() };
+}
+
+export function apiResponse(host, endpoint, { pages = false, missing = false } = {}) {
+  requireEvidence(wikiGitHubHost.test(host), "Unsupported GitHub host");
+  const args = ["api", "--hostname", host, "--method", "GET"];
+  if (pages) args.push("--paginate", "--slurp");
+  else args.push("--include");
+  const response = spawnSync("gh", [...args, endpoint], {
+    encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
+    env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
+  });
+  const output = response.stdout ?? "";
+  if (response.status !== 0) {
+    if (missing && /^HTTP\/\S+ 404\b/.test(output)) return { missing: true };
+    refuse("pending-unverifiable", "GitHub evidence is unavailable");
+  }
+  const divider = /\r?\n\r?\n/.exec(output);
+  requireEvidence(pages || divider, "GitHub response headers are unavailable");
+  const headers = pages ? "" : output.slice(0, divider.index);
+  const text = pages ? output : output.slice(divider.index + divider[0].length);
+  try {
+    const data = JSON.parse(text);
+    if (pages && (!Array.isArray(data) || !data.every(Array.isArray))) throw new Error();
+    const date = /^date:\s*([^\r\n]+)\r?$/im.exec(headers)?.[1];
+    return { data: pages ? data.flat() : data, time: date ? Date.parse(date) : null };
+  } catch {
+    refuse("pending-unverifiable", "GitHub returned incomplete evidence");
+  }
+}
+
+export function githubClaimProtection({ host, repository }, api = apiResponse) {
+  const base = "repos/" + repository;
+  const { data: branch, time } = api(host, base + "/branches/claims");
+  requireEvidence(branch?.name === "claims" && branch.protected === true && wikiGitObjectId.test(branch.commit?.sha), "Claims branch is not verified as protected");
+  const effective = api(host, base + "/rules/branches/claims").data;
+  const types = ["deletion", "non_fast_forward"];
+  requireEvidence(Array.isArray(effective) && effective.length >= types.length &&
+    types.every((type) => effective.some((row) => row?.type === type)) &&
+    effective.every((row) => types.includes(row?.type) && row.ruleset_source_type === "Repository" &&
+      Number.isSafeInteger(row.ruleset_id) && row.ruleset_id > 0),
+  "Exact append-only branch rules could not be verified");
+  for (const id of new Set(effective.map((row) => row.ruleset_id))) {
+    const rule = api(host, base + "/rulesets/" + id).data;
+    const matcher = rule?.conditions?.ref_name;
+    requireEvidence(rule?.id === id && rule.target === "branch" && rule.enforcement === "active" &&
+      Array.isArray(matcher?.include) && matcher.include.includes("refs/heads/claims") &&
+      Array.isArray(matcher.exclude) && matcher.exclude.length === 0 &&
+      Array.isArray(rule.bypass_actors) && rule.bypass_actors.length === 0 && rule.current_user_can_bypass === "never" &&
+      Array.isArray(rule.rules) && rule.rules.length > 0 && rule.rules.every((item) => types.includes(item?.type)) &&
+      effective.filter((row) => row.ruleset_id === id).every(({ type }) => rule.rules.some((item) => item.type === type)),
+    "Ruleset applicability, bypass or rules are unverifiable");
+  }
+  if (branch.protection?.enabled !== false) {
+    const classic = api(host, base + "/branches/claims/protection").data;
+    requireEvidence(typeof classic?.url === "string" &&
+      classic.url.toLowerCase().endsWith("/" + base.toLowerCase() + "/branches/claims/protection") &&
+      typeof classic.enforce_admins?.enabled === "boolean" &&
+      classic.required_status_checks == null && classic.required_pull_request_reviews == null,
+    "Classic branch protection requirements are unverifiable");
+  }
+  return { oid: branch.commit.sha, time };
 }

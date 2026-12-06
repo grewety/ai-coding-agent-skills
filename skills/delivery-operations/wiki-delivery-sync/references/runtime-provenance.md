@@ -17,6 +17,12 @@ The inventory also includes `scripts/wiki-wave-recap.mjs`. An upgrade from
 either prior inventory previews missing planner and recap modules as additions.
 Resolve any unowned file at either path before upgrading.
 
+The 1.9.0 inventory adds `scripts/wiki-claims.mjs`. A managed 1.8.1 vault
+retains its pre-claims baseline for offline upgrade preview and reconciliation.
+The verified upgrade adds the module and records the new runtime and baseline
+without changing user-owned wiki content. Claim snapshots and holder
+checkpoints live under the Git common directory outside the starter inventory.
+
 Tracked `_meta/baseline/<generation>.json` records the skill version, sorted
 vault-relative starter hashes, baseline revision, event time and any preserved
 unmanaged differences. A missing file is recorded as missing. For differing

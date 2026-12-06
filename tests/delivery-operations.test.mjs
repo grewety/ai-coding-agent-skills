@@ -22,9 +22,380 @@ function boot(init, root, hooks) {
 function commitFixture(root) {
   gitIn(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial");
 }
+async function seedExistingBrief(root, project, slug, title) {
+  const { generateChangeId } = await loadWiki("lib");
+  const id = generateChangeId(slug);
+  await write(root, `projects/${project}/briefs/now/${id}.md`, markdown({
+    data: { type: "brief", project, slug, title, change_id: id, lane: "now", status: "brief", depends_on: "none", updated: date },
+    body: "# Brief\n",
+  }));
+  return id;
+}
 const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
+
+
+async function protectClaimFixture(remote) {
+  const hook = path.join(remote, "hooks", "pre-receive");
+  await writeFile(hook, [
+    "#!/bin/sh",
+    "while read old new ref; do",
+    '  [ "$ref" = refs/heads/claims ] || continue',
+    '  [ "$new" != 0000000000000000000000000000000000000000 ] || exit 1',
+    '  git merge-base --is-ancestor "$old" "$new" || exit 1',
+    "done",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return hook;
+}
+
+function claimFixtureProvider(remote, now = Date.now) {
+  return {
+    defaultBranch: "main",
+    now,
+    protection: () => fs.existsSync(path.join(remote, "hooks", "pre-receive"))
+      ? { oid: gitIn(remote, "rev-parse", "refs/heads/claims"), time: now() }
+      : null,
+    inFlight: () => ({ branch: null, branchTime: null, pulls: [], issue: null }),
+  };
+}
+
+test("claim rules require full active GitHub protection and no hidden bypass", async () => {
+  const { githubClaimProtection } = await loadWiki("wiki-claims");
+  const oid = "a".repeat(40);
+  const allow = {
+    "/branches/claims": { name: "claims", protected: true, commit: { sha: oid }, protection: { enabled: false } },
+    "/rules/branches/claims": ["deletion", "non_fast_forward"].map(type => ({ type, ruleset_id: 1, ruleset_source_type: "Repository" })),
+    "/rulesets/1": { id: 1, target: "branch", enforcement: "active", conditions: { ref_name: { include: ["refs/heads/claims"], exclude: [] } },
+      bypass_actors: [], current_user_can_bypass: "never", rules: [{ type: "deletion" }, { type: "non_fast_forward" }] },
+  };
+  const host = { host: "github.com", repository: "fixture/wiki" };
+  const readProtection = (shape) => githubClaimProtection(host, (_, route) => ({ data: shape[route.slice("repos/fixture/wiki".length)], time: 100 }));
+  assert.deepEqual(readProtection(allow), { oid, time: 100 });
+  for (const mutate of [
+    (shape) => { delete shape["/rulesets/1"].bypass_actors; },
+    (shape) => { shape["/rulesets/1"].bypass_actors.push({ actor_id: 1 }); },
+    (shape) => { shape["/rulesets/1"].current_user_can_bypass = "always"; },
+    (shape) => { shape["/rulesets/1"].conditions.ref_name.exclude.push("refs/heads/claims"); },
+    (shape) => { shape["/rulesets/1"].enforcement = "disabled"; },
+    (shape) => { shape["/branches/claims"].protected = false; },
+    (shape) => { shape["/branches/claims"].protection.enabled = true; },
+    (shape) => { shape["/rules/branches/claims"].push({ type: "pull_request" }); },
+  ]) {
+    const changed = structuredClone(allow);
+    mutate(changed);
+    assert.throws(() => readProtection(changed), { result: "pending-unverifiable", exitCode: 5 });
+  }
+});
+
+test("protected claim appends handle disjoint and same-path races, lost ack and expiry", async (t) => {
+  const root = await scratch(t);
+  const source = path.join(root, "seed");
+  gitIn(root, "init", "-qb", "main", source);
+  await mkdir(path.join(source, "projects/demo/briefs/next"), { recursive: true });
+  await write(source, "projects/demo/PROJECT.md", markdown({
+    data: { type: "project", project_key: "demo", repository: "fixture/product", owners: "alice,bob" }, body: "# Demo\n",
+  }));
+  const first = "first-01arz3ndektsv4rrffq69g5fav";
+  const second = "second-01arz3ndektsv4rrffq69g5fav";
+  const third = "third-01arz3ndektsv4rrffq69g5fav";
+  for (const id of [first, second, third]) {
+    await write(source, "projects/demo/briefs/next/" + id + ".md", markdown({
+      data: { type: "brief", project: "demo", slug: id.slice(0, -27), change_id: id, lane: "next",
+        owner: "alice", status: "ready", depends_on: "none" }, body: "# Brief\n",
+    }));
+  }
+  const later = "later-01arz3ndektsv4rrffq69g5fav";
+  const laterPath = "projects/demo/briefs/later/" + later + ".md";
+  await mkdir(path.join(source, path.dirname(laterPath)), { recursive: true });
+  await write(source, laterPath, markdown({
+    data: { type: "brief", project: "demo", slug: "later", change_id: later, lane: "later", status: "ready", depends_on: "none" },
+    body: "# Recap fixture\n",
+  }));
+  gitIn(source, "add", ".");
+  commitFixture(source);
+  gitIn(source, "branch", "claims");
+  const remote = path.join(root, "protected.git");
+  const unsafe = path.join(root, "unprotected.git");
+  gitIn(root, "clone", "--bare", source, remote);
+  gitIn(root, "clone", "--bare", source, unsafe);
+  const hook = await protectClaimFixture(remote);
+  const one = path.join(root, "one");
+  const two = path.join(root, "two");
+  const control = path.join(root, "control");
+  gitIn(root, "clone", remote, one);
+  gitIn(root, "clone", remote, two);
+  gitIn(root, "clone", unsafe, control);
+  const { runClaim, claimProjection, claimSnapshot, validateClaimRecord, checkOwnerEdits } = await loadWiki("wiki-claims");
+  let time = Date.parse("2026-03-01T10:00:00.000Z");
+  const fixture = claimFixtureProvider(remote, () => time);
+  const opts = (action, id, fields = {}) => ({ action, project: "demo", "change-id": id, owner: "alice", ...fields });
+  const controlBase = gitIn(unsafe, "rev-parse", "refs/heads/claims");
+  const controlTree = await snapshotFiles(path.join(control, "projects"));
+  assert.throws(() => runClaim(control, opts("acquire", first), claimFixtureProvider(unsafe, () => time)),
+    { result: "pending-unverifiable", exitCode: 5 });
+  assert.throws(() => runClaim(control, opts("acquire", first)), { result: "pending-unverifiable" });
+  assert.equal(gitIn(unsafe, "rev-parse", "refs/heads/claims"), controlBase);
+  assert.deepEqual(await snapshotFiles(path.join(control, "projects")), controlTree);
+  commitFixture(control);
+  gitIn(control, "push", "origin", "HEAD:refs/heads/claims");
+  gitIn(control, "push", "--force", "origin", controlBase + ":refs/heads/claims");
+  gitIn(control, "push", "origin", ":refs/heads/claims");
+  assert.doesNotMatch(gitIn(unsafe, "for-each-ref", "--format=%(refname)"), /refs\/heads\/claims/);
+
+  let disjoint;
+  const acquire = runClaim(one, opts("acquire", first), {
+    ...fixture,
+    beforePush({ attempt }) {
+      if (attempt === 1) disjoint = runClaim(two, opts("acquire", second), fixture);
+    },
+  });
+  assert.equal(acquire.result, "acquire");
+  assert.equal(disjoint.result, "acquire");
+  assert.equal(gitIn(remote, "rev-list", "--count", controlBase + "..refs/heads/claims"), "2");
+  let thirdHolder;
+  assert.throws(() => runClaim(one, opts("acquire", third), {
+    ...fixture, beforePush() { thirdHolder = runClaim(two, opts("acquire", third), fixture); },
+  }), { result: "claim-lost", exitCode: 9 });
+  assert.throws(() => gitIn(one, "push", "--force", "origin", controlBase + ":refs/heads/claims"), /remote rejected|hook declined/);
+  assert.throws(() => gitIn(one, "push", "origin", ":refs/heads/claims"), /remote rejected|hook declined/);
+  assert.ok(await exists(hook));
+  assert.equal(gitIn(remote, "show", "-s", "--format=%an %cn", acquire.head), "alice alice");
+  const nextPath = "projects/demo/briefs/next/" + first + ".md";
+  const firstText = await read(one, nextPath);
+  const counterfeit = firstText.replace("owner: alice", "owner: bob");
+  await write(one, nextPath, counterfeit);
+  gitIn(one, "add", "--", nextPath);
+  await write(one, nextPath, firstText);
+  assert.match(checkOwnerEdits(one, "demo", [[nextPath, firstText]], fixture)[0].detail, /staged owner/);
+  const { checkVault } = await loadWiki("wiki-check");
+  assert.ok(checkVault(one, { claimFixture: fixture }).some(({ file, rule, message }) =>
+    file === nextPath && rule === "claim-owner" && message.startsWith("staged owner")));
+  const { starterFiles } = await loadWiki("scaffold");
+  for (const [file, bytes] of Object.entries(starterFiles())) {
+    if (file !== ".githooks/pre-commit" && !/^scripts\/[^/]+\.mjs$/.test(file)) continue;
+    const target = path.join(one, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, bytes, { mode: file.endsWith("pre-commit") ? 0o755 : 0o644 });
+  }
+  assert.throws(() => gitIn(one, "-c", "core.hooksPath=.githooks", "-c", "user.name=Fixture",
+    "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Counterfeit staged owner"),
+  (error) => /\[claim-owner\]/.test(String(error.stderr)));
+  gitIn(one, "add", "--", nextPath);
+  assert.match(checkOwnerEdits(one, "demo", [[nextPath, counterfeit]], fixture)[0].detail, /working owner/);
+  assert.deepEqual(checkOwnerEdits(one, "demo", [[laterPath, await read(one, laterPath)]], fixture), []);
+  const ownerCard = path.join(root, "owner-card.json");
+  await writeFile(ownerCard, JSON.stringify(runClaim(one, opts("card", later, { operation: "owner", "new-owner": "alice" }), fixture)));
+  const bootstrapped = runClaim(one, opts("owner", later, { "new-owner": "alice", card: ownerCard, confirm: true }), fixture);
+  assert.equal(bootstrapped.owner, "alice");
+  assert.equal(note(await read(one, laterPath)).data.owner, "alice");
+  assert.throws(() => runClaim(one, opts("acquire", later), fixture), { result: "owner-mismatch" });
+  const file = acquire.record.epoch + "-" + acquire.record.nonce + "-" + acquire.record.seq + ".json";
+  assert.throws(() => validateClaimRecord({ ...acquire.record, max_ttl: 1e9 }, first, file), { result: "pending-unverifiable" });
+  assert.throws(() => validateClaimRecord({ ...acquire.record, state: undefined }, first, file), { result: "pending-unverifiable" });
+
+  time += 16 * 60_000;
+  let forbiddenCalls = 0;
+  const forbidden = { ...fixture, protection() { forbiddenCalls++; assert.fail("offline protection call"); },
+    api() { forbiddenCalls++; assert.fail("offline API call"); } };
+  assert.equal(claimProjection(one, "demo", [first], { owner: "alice" }, forbidden)[first].result, "pending-unverifiable");
+  claimSnapshot(one, { online: true }, fixture);
+  const originalSpawn = childProcess.spawnSync;
+  let healthy;
+  try {
+    childProcess.spawnSync = (command, args, options) => {
+      if (command === "gh" || (command === "git" && args.some((arg) => ["fetch", "push", "ls-remote"].includes(arg)))) {
+        forbiddenCalls++;
+        assert.fail("Offline observation invoked a transport or API");
+      }
+      return originalSpawn(command, args, options);
+    };
+    syncBuiltinESMExports();
+    healthy = claimProjection(one, "demo", [first], { owner: "alice" }, forbidden)[first];
+  } finally {
+    childProcess.spawnSync = originalSpawn;
+    syncBuiltinESMExports();
+  }
+  assert.equal(forbiddenCalls, 0);
+  assert.equal(healthy.result, "claimed");
+  assert.equal(healthy.live, true);
+  const clockMissing = { ...fixture, protection() { return { ...fixture.protection(), time: null }; } };
+  assert.throws(() => claimSnapshot(one, { online: true }, clockMissing), { result: "pending-unverifiable" });
+  assert.equal(claimSnapshot(one, { online: true, "clock-override": true }, clockMissing).snapshot.clockOverride, true);
+  assert.throws(() => claimSnapshot(one, { online: true, "clock-override": true }, {
+    ...fixture, protection() { return { ...fixture.protection(), time: time - 16 * 60_000 }; },
+  }), { result: "pending-unverifiable" });
+
+  const lostAck = new Error("Synthetic lost acknowledgment");
+  assert.throws(() => runClaim(one, opts("renew", first, { state: "awaiting-ci", ttl: "6h" }), {
+    ...fixture, afterPush(push) { assert.equal(push.status, 0); throw lostAck; },
+  }), lostAck);
+  const recovered = runClaim(one, opts("renew", first), fixture);
+  assert.equal(recovered.recovered, true);
+  assert.equal(recovered.record.state, "awaiting-ci");
+
+  const cardFile = path.join(root, "revoke.json");
+  const card = runClaim(two, opts("card", first, { operation: "revoke", owner: "bob" }), fixture);
+  await writeFile(cardFile, JSON.stringify(card));
+  const revoked = runClaim(two, opts("revoke", first, { owner: "bob", card: cardFile, confirm: true }), fixture);
+  assert.equal(revoked.record.revoked_by, "bob");
+  assert.equal(revoked.log.staged, false);
+  assert.throws(() => runClaim(one, opts("renew", first), fixture), { result: "claim-lost" });
+  const recoveryCard = runClaim(two, opts("card", first, { operation: "steal" }), fixture);
+  await writeFile(cardFile, JSON.stringify(recoveryCard));
+  const stolen = runClaim(two, opts("steal", first, { card: cardFile, confirm: true }), fixture);
+  assert.equal(stolen.record.epoch, revoked.record.epoch + 1);
+  assert.equal(runClaim(two, opts("release", first), fixture).record.state, "released");
+  assert.equal(runClaim(two, opts("gc", first), fixture).record.state, "gc");
+
+  const foreign = path.join(root, "foreign");
+  gitIn(root, "clone", "--branch", "claims", remote, foreign);
+  const forged = { ...thirdHolder.record, seq: thirdHolder.record.seq + 1 };
+  const prefix = "claims/" + third;
+  await write(foreign, prefix + "/" + forged.epoch + "-" + forged.nonce + "-" + forged.seq + ".json", JSON.stringify(forged) + "\n");
+  gitIn(foreign, "add", "--", prefix);
+  commitFixture(foreign);
+  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
+  assert.throws(() => runClaim(two, opts("renew", third), fixture), { result: "claim-lost" });
+  gitIn(foreign, "rm", "-r", "--", prefix);
+  commitFixture(foreign);
+  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
+  assert.throws(() => runClaim(one, opts("acquire", third), fixture), { result: "claim-lost" });
+});
+
+test("foreground lease monitor renews on its own timer and stops on lost custody", async () => {
+  const { watchClaim } = await loadWiki("wiki-wave");
+  const { ClaimRefusal } = await loadWiki("wiki-claims");
+  let now = Date.parse("2026-03-01T09:00:00.000Z");
+  const start = now;
+  const makeRecord = () => ({ state: "working", renewed_at: new Date(now).toISOString(),
+    expires_at: new Date(now + 2 * 60 * 60_000).toISOString() });
+  let record = makeRecord();
+  const waits = [];
+  const renewals = [];
+  await assert.rejects(() => watchClaim("unused", { owner: "alice" }, {
+    now: () => now,
+    sleep: async (ms) => { waits.push(ms); now += ms; },
+    run(_, { action }) {
+      if (action === "renew") { renewals.push(now); record = makeRecord(); }
+      else if (renewals.length) throw new ClaimRefusal("claim-lost", "Synthetic revocation");
+      return { result: action, record };
+    },
+  }), { result: "claim-lost" });
+  assert.deepEqual(waits, [30 * 60_000, 30 * 60_000, 1, 30 * 60_000]);
+  assert.deepEqual(renewals, [start + 60 * 60_000 + 1]);
+});
+
+
+test("publication-pending custody survives transitive prerequisite regression", async (t) => {
+  const root = await scratch(t);
+  const local = path.join(root, "vault");
+  gitIn(root, "init", "-qb", "main", local);
+  await mkdir(path.join(local, "projects/demo/briefs/next"), { recursive: true });
+  await mkdir(path.join(local, "projects/demo/briefs/shipped/2026-03"), { recursive: true });
+  await write(local, "projects/demo/PROJECT.md", markdown({
+    data: { type: "project", project_key: "demo", repository: "fixture/product", owners: "alice,bob" }, body: "# Demo\n",
+  }));
+  const dependent = "dependent-01arz3ndektsv4rrffq69g5fav";
+  const middle = "prerequisite-01arz3ndektsv4rrffq69g5fav";
+  const windowsHerdr = "windows-herdr-01arz3ndektsv4rrffq69g5fav";
+  const ancestor = "b".repeat(40);
+  const tip = "c".repeat(40);
+  const briefData = (id, lane, dependencies) => ({
+    type: "brief", project: "demo", change_id: id, slug: id.slice(0, -27), lane, owner: "alice",
+    status: lane === "shipped" ? "shipped" : "ready", depends_on: dependencies,
+  });
+  const put = (id, file, fields) => write(local, "projects/demo/briefs/" + file + "/" + id + ".md", markdown({ data: fields, body: "# Brief\n" }));
+  await put(dependent, "next", briefData(dependent, "next", middle));
+  await put(middle, "shipped/2026-03", { ...briefData(middle, "shipped", windowsHerdr), shipped_date: "2026-03-01",
+    shipped_commit: tip, receipt_sha256: "none", summary: "First prerequisite", prs: "none" });
+  await put(windowsHerdr, "shipped/2026-03", { ...briefData(windowsHerdr, "shipped", "none"), shipped_date: "2026-03-01",
+    shipped_commit: ancestor, receipt_sha256: "none", summary: "Synthetic Windows Herdr prerequisite", stage: "pr-open", prs: "218,219" });
+  gitIn(local, "add", ".");
+  commitFixture(local);
+  gitIn(local, "branch", "claims");
+  const remote = path.join(root, "shared.git");
+  gitIn(root, "clone", "--bare", local, remote);
+  gitIn(local, "remote", "add", "origin", remote);
+  await protectClaimFixture(remote);
+  let regressed = false;
+  const fixture = {
+    ...claimFixtureProvider(remote),
+    api(_, endpoint) {
+      assert.match(endpoint, /^repos\/fixture\/product(?:\/|$)/);
+      const route = endpoint.slice("repos/fixture/product".length);
+      if (!route) return { data: { full_name: "fixture/product", default_branch: "main" } };
+      if (route === "/branches/main") return { data: { name: "main", commit: { sha: tip } } };
+      if (route === "/commits/" + tip) return { data: { sha: tip } };
+      if (route === "/commits/" + ancestor) return { data: { sha: ancestor } };
+      if (route === "/compare/" + tip + "..." + tip) return {
+        data: { status: "identical", merge_base_commit: { sha: tip }, base_commit: { sha: tip } },
+      };
+      if (route === "/compare/" + ancestor + "..." + tip) return {
+        data: { status: regressed ? "diverged" : "ahead", merge_base_commit: { sha: regressed ? "d".repeat(40) : ancestor },
+          base_commit: { sha: ancestor } },
+      };
+      if (route === "/commits/" + tip + "/pulls?per_page=100" || route.startsWith("/pulls?")) return { data: [] };
+      const number = Number(/^\/pulls\/(218|219)$/.exec(route)?.[1]);
+      if (number) return { data: { number, merged: true, base: { repo: { full_name: "fixture/product" } } } };
+      assert.fail("Unexpected publication evidence route: " + route);
+    },
+  };
+  const { claimProjection, runClaim } = await loadWiki("wiki-claims");
+  const { briefShip } = await loadWiki("wiki");
+  const options = { project: "demo", "change-id": dependent, owner: "alice" };
+  const action = (name, override = {}) => runClaim(local, { ...options, action: name, ...override }, fixture);
+  const held = action("acquire");
+  assert.throws(() => action("acquire", { "change-id": windowsHerdr, owner: undefined }), { result: "already-published", exitCode: 1 });
+  assert.match(briefShip(local, { ...options, commit: tip, date: "2026-03-01", summary: "Pending publication" }, { fixture }), /brief-ship ok/);
+  regressed = true;
+  assert.throws(() => action("verify"), { result: "dependency-blocked", exitCode: 6 });
+  const projection = claimProjection(local, "demo", [dependent], options, {
+    ...fixture,
+    api() { assert.fail("Offline projection queried GitHub"); },
+  });
+  assert.equal(projection[dependent].result, "dependency-blocked");
+  assert.equal(projection[dependent].record.state, "publication-pending");
+  const renewed = action("renew");
+  assert.equal(renewed.record.epoch, held.record.epoch);
+  assert.equal(renewed.record.nonce, held.record.nonce);
+  regressed = false;
+  assert.equal(action("verify").result, "verified");
+  assert.equal(action("release").record.state, "released");
+});
+
+test("1.8.1 pre-claims baseline remains upgradeable with local content intact", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-qb", "main");
+  const { canonicalBaseline, initVault, starterFiles, upgradeVault } = await loadWiki("scaffold");
+  boot(initVault, root);
+  const claimPath = "scripts/wiki-claims.mjs";
+  const runtimePath = "scripts/runtime-manifest.json";
+  const baselinePath = "_meta/baseline/1.json";
+  const previous = JSON.parse(await read(root, baselinePath));
+  const runtime = JSON.parse(await read(root, runtimePath));
+  delete runtime[claimPath];
+  await rm(path.join(root, claimPath));
+  await write(root, runtimePath, JSON.stringify(runtime) + "\n");
+  const preClaims = canonicalBaseline(previous.manifest.filter((entry) => entry.path !== claimPath).map((entry) =>
+    entry.path === runtimePath ? { ...entry, sha256: digest(JSON.stringify(runtime) + "\n") } : entry));
+  await write(root, baselinePath, JSON.stringify({ ...previous, skill_version: "1.8.1", ...preClaims }, null, 2) + "\n");
+  await write(root, "private-notes.md", "Keep this adopter note.\n");
+  let preview = upgradeVault(root, { dryRun: true });
+  assert.ok(preview.changes.some((change) => change.path === claimPath && change.action === "create"));
+  assert.equal(preview.baseline.recorded.skill_version, "1.8.1");
+  assert.equal(await exists(path.join(root, claimPath)), false);
+  // Apply the reviewed existing-file reconciliation before confirming the new baseline.
+  const current = starterFiles();
+  for (const change of preview.changes) await write(root, change.path, current[change.path]);
+  preview = upgradeVault(root, { dryRun: true });
+  assert.equal(preview.changes.length, 0);
+  const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
+  assert.equal(upgraded.recorded.skill_version, "1.9.0");
+  assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
+  assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
+});
 
 test("serialized publication rebase reconciles a companion and invalidates the prepared head", async t => {
   const repo = await scratch(t);
@@ -891,8 +1262,9 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
   assert.match(invoke("doctor"), /local:alpha:repo.*valid git checkout/);
   assert.doesNotThrow(() => invoke("reconcile"));
-  const id = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
-  const other = invoke("brief-new", "--project", "alpha", "--slug", "two", "--title", "Two", "--lane", "now");
+  assert.throws(() => invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now"), /Later or Parked/);
+  const id = await seedExistingBrief(vault, "alpha", "one", "One");
+  const other = await seedExistingBrief(vault, "alpha", "two", "Two");
   const { reconcile } = await loadWiki("wiki");
   const before = reconcile(vault).messages.filter((line) => line.startsWith("alpha "));
   const privateContents = await read(vault, "_meta/local.md");
@@ -1060,8 +1432,8 @@ test("spec-only brief scopes remain comparable", async (t) => {
   const { initVault, addProject } = await loadWiki("scaffold"); boot(initVault, vault);
   await registerProject(root, vault, () => addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true}));
   const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
-  const a = invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now");
-  const b = invoke("brief-new", "--project", "alpha", "--slug", "two", "--title", "Two", "--lane", "now");
+  const a = await seedExistingBrief(vault, "alpha", "one", "One");
+  const b = await seedExistingBrief(vault, "alpha", "two", "Two");
   const first = `projects/alpha/briefs/now/${a}.md`, second = `projects/alpha/briefs/now/${b}.md`;
   await write(vault, first, (await read(vault, first)).replace("lane: now", "scope_paths: none\nscope_specs: shared\nlane: now"));
   await write(vault, second, (await read(vault, second)).replace("lane: now", "scope_paths: none\nscope_specs: shared\nlane: now"));
@@ -1374,13 +1746,21 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   const { root, vault } = await repoPair(t);
   const { initVault } = await loadWiki("scaffold");
   boot(initVault, vault);
+  const { runClaim, claimSnapshot } = await loadWiki("wiki-claims");
+  const { briefMove, briefShip } = await loadWiki("wiki");
+  const profile = "projects/wiki/PROJECT.md";
+  const defined = note(await read(vault, profile));
+  delete defined.data.repo;
+  defined.data.repository = "fixture/product";
+  defined.data.owners = "alice,bob";
+  await write(vault, profile, markdown(defined));
   const alice = exampleId;
   const bob = "shipping-01arz3ndektsv4rrffq69g5faw";
   const branch = (directory, ...args) => gitIn(directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args);
   const writeBrief = async (id, lane) => {
     const file = `projects/wiki/briefs/${lane}/${id}.md`;
     await write(vault, file, markdown({ data: { type: "brief", project: "wiki", change_id: id,
-      slug: id.slice(0, -27), lane, status: "ready" }, body: "# Brief\n" }));
+      slug: id.slice(0, -27), lane, status: "ready", owner: id === alice ? "alice" : "bob", depends_on: "none" }, body: "# Brief\n" }));
     return file;
   };
   const moving = await writeBrief(alice, "next");
@@ -1391,13 +1771,29 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   branch(vault, "commit", "-qm", "Shared lane baseline");
   const base = gitIn(vault, "rev-parse", "HEAD");
   gitIn(vault,"branch","-M","main");
+  gitIn(vault, "branch", "claims");
   const upstream=path.join(root,"shared.git");
   gitIn(root,"clone","--bare",vault,upstream);
+  await protectClaimFixture(upstream);
   const first = path.join(root, "first");
   const second = path.join(root, "second");
   gitIn(root,"clone",upstream,first);
   gitIn(root,"clone",upstream,second);
-  const call = (directory, ...args) => run(process.execPath, [wikiCli, ...args, "--project", "wiki", "--root", directory]);
+  const claimFixture = claimFixtureProvider(upstream);
+  const held = (directory, id, owner) => runClaim(directory, { action: "acquire", project: "wiki", "change-id": id, owner }, claimFixture);
+  held(first, alice, "alice");
+  held(second, bob, "bob");
+  held(second, pendingId, "bob");
+  const call = (directory, command, ...args) => {
+    const values = { project: "wiki", owner: directory === first ? "alice" : "bob" };
+    for (let index = 0; index < args.length; index += 2) {
+      const key = args[index].slice(2);
+      if (key === "dry-run") { values[key] = true; index--; }
+      else values[key] = args[index + 1];
+    }
+    const operation = command === "brief-move" ? briefMove : briefShip;
+    return operation(directory, values, { dryRun: values["dry-run"], fixture: claimFixture });
+  };
   const before = digest(await read(first, moving));
   const bobHash=digest(await read(second,shipping));
   const pendingHash=digest(await read(second,pending));
@@ -1431,6 +1827,7 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   assert.notEqual(rebased,bobTip);
   assert.equal(gitIn(second,"rev-parse","HEAD^"),aliceTip);
   assert.throws(()=>preview(...pins(bobTip,updated)),/Wiki HEAD changed/);
+  claimSnapshot(second, { online: true }, claimFixture);
   assert.match(preview(...pins(rebased,updated)),/dry-run/);
   assert.equal(gitIn(second,"status","--porcelain"),"");
   gitIn(second,"push","origin","main");
@@ -1658,7 +2055,7 @@ test("wave-plan is read-only across both roots in all output and error modes", a
     assert.throws(() => invoke("wave-plan", `--max-drivers=${limit}`), /positive safe integer/);
   }
   assert.throws(() => invoke("wave-plan", "--project", "missing"), /Unknown project/);
-  assert.throws(() => invoke("wave-plan", "--online"), /Unsupported wave-plan option/);
+  assert.doesNotThrow(() => invoke("wave-plan", "--online"));
   assert.throws(() => invoke("wave-plan", "extra"), /takes no positional arguments/);
   for (const option of ["--emit-prompt", "--max-drivers=2"]) {
     assert.throws(() => invoke("brief-ship", "--project", "alpha", "--change-id", a, "--summary", "Fixture",
