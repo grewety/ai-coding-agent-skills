@@ -226,11 +226,13 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
 
 const aclScript = String.raw`
 $ErrorActionPreference = 'Stop'
-$acl = Get-Acl -LiteralPath $env:HERDR_RECORD_ROOT
-$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$allow = @($user, 'S-1-5-18', 'S-1-5-32-544')
+$acl = [IO.DirectoryInfo]::new($env:HERDR_RECORD_ROOT).GetAccessControl()
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$user = $identity.User.Value
+$owners = @($user, $identity.Owner.Value)
+$allow = @($user, $identity.Owner.Value, 'S-1-5-18', 'S-1-5-32-544')
 $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-if ($owner -ne $user) { throw 'Private Herdr directory owner differs' }
+if ($owner -notin $owners) { throw 'Private Herdr directory owner differs' }
 foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
   if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allow) {
     throw 'Herdr evidence directory permits another principal'
@@ -240,9 +242,11 @@ foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.Security
 
 function privateDirectory(file, pwsh) {
   const result = directory(file);
-  run([pwsh, "-NoProfile", "-NonInteractive", "-Command", aclScript], {
-    env: { ...process.env, HERDR_RECORD_ROOT: result.path },
-  });
+  const env = { ...process.env, HERDR_RECORD_ROOT: result.path };
+  if (process.env.SystemRoot && path.isAbsolute(process.env.SystemRoot)) {
+    env.PSModulePath = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules");
+  }
+  run([pwsh, "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", aclScript], { env });
   return result;
 }
 

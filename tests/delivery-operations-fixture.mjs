@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstat, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,7 +31,7 @@ const write = (root, file, value, flag = "w") => writeFile(path.join(root, file)
 async function scratch(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "delivery-operations-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  return realpath(directory);
+  return realpathSync.native(directory);
 }
 
 async function exists(file) {

@@ -28,7 +28,7 @@ const loadSupervisor = (name) => import(new URL(`release-train-supervisor/script
 
 test("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {
   const { prepareDriverPrompt } = await loadSupervisor("driver-prompt");
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), "brief-$'")));
+  const root = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "brief-$'")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = path.join(root, "changes", exampleId);
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -52,7 +52,7 @@ test("private Driver briefs preserve literal bytes, quote paths and bind retries
 
 test("descriptor publication preserves destination and rejects hard-linked records", async t => {
   const { publishBytes, readBytes, unlinkPublishedStage } = await loadSupervisor("record-io");
-  const directory = await realpath(await mkdtemp(path.join(tmpdir(), "record-")));
+  const directory = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "record-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = path.join(directory, "record");
   const alias = path.join(directory, "alias");

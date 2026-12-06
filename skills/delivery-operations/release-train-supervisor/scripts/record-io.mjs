@@ -45,9 +45,11 @@ for ($entry = $directory; $null -ne $entry; $entry = $entry.Parent) {
   if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected ancestor' }
 }
 $acl = $directory.GetAccessControl()
-$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$allowed = @($user, 'S-1-5-18', 'S-1-5-32-544')
-if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user) { throw 'Unexpected owner' }
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$user = $identity.User.Value
+$owners = @($user, $identity.Owner.Value)
+$allowed = @($user, $identity.Owner.Value, 'S-1-5-18', 'S-1-5-32-544')
+if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $owners) { throw 'Unexpected owner' }
 foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
   if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) {
     throw 'Directory permits another principal'
@@ -59,10 +61,11 @@ function verifyWindowsAcl(directory) {
   const system = process.env.SystemRoot;
   need(system && path.isAbsolute(system), "Windows system directory is unavailable");
   const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const modulePath = path.join(system, "System32", "WindowsPowerShell", "v1.0", "Modules");
   try {
-    execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", windowsAcl], {
-      env: { ...process.env, SUPERVISOR_PRIVATE_DIRECTORY: directory },
-      timeout: 10000, stdio: "ignore", windowsHide: true,
+    execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsAcl], {
+      env: { ...process.env, PSModulePath: modulePath, SUPERVISOR_PRIVATE_DIRECTORY: directory },
+      timeout: 15000, stdio: "ignore", windowsHide: true,
     });
     return true;
   } catch {
