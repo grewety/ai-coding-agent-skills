@@ -30,15 +30,18 @@ and compared against default-bound runs on the same runner classes (`69e2c49`,
 default-bound `7e4c420`, `run 47633121733`):
 
 - `macos-latest` (oversubscribed `f09a55a`, `run 47627658826`): job wall `888.0 s`
-  (`npm test` `878.6 s`) versus default runs of `1100.0 s` (`47610518478`),
-  `1173.0 s` (`47633121733`) and `1267.0 s` (`47633702237`), but **17 tests
-  failed**, all Direct-CLI review fixtures reporting `{"phase":"timeout"}` where
-  `complete` was expected.
+  (`npm test` `878.6 s`) versus default runs of `947.0 s` (`47643712314`),
+  `1100.0 s` (`47610518478`), `1173.0 s` (`47633121733`), `1267.0 s`
+  (`47633702237`) and `1366.0 s` (`47640357110`), with **17 tests failed** (10
+  deadline timeouts in Direct-CLI review fixtures, plus native
+  supervisor/settlement, probe and low-touch handover failures, including one
+  parent aggregate).
 - `windows-latest` (oversubscribed `f09a55a`, `run 47627658826`): job wall
-  `1140.0 s` (`npm test` `1111.8 s`) with **1 failure** in the same fixture
-  family, slower than default-bound `69e2c49` (`run 47610518478`, `1072.0 s`
-  job / `1044.7 s` `npm test`, pass) and inside unexplained hosted Windows
-  variance (`1072.0 s` to `1889.0 s`), so not creditable.
+  `1140.0 s` (`npm test` `1111.8 s`) with **1 failure** (`delivery admission
+  requires the independent expectation to match the configured harness`, which
+  also failed on macOS), slower than default-bound `69e2c49` (`run 47610518478`,
+  `1072.0 s` job / `1044.7 s` `npm test`, pass) and inside unexplained hosted
+  Windows variance (`1072.0 s` to `1889.0 s`), so not creditable.
 
 The abort condition in the evidence requirement therefore applies: the default
 bound is retained and the higher concurrency stays an explicit per-run override.
@@ -56,7 +59,7 @@ deadlines.
 | Baseline `2f9de3b` | `47633702237` | `macos-latest` | pass | 1267.0 s | 1248.2 s |
 | Baseline `2f9de3b` | `47633702237` | `windows-latest` | pass | 1889.0 s | 1844.4 s |
 | Oversubscribed `f09a55a` | `47627658826` | `ubuntu-latest` | pass | 95.0 s | 88.9 s |
-| Oversubscribed `f09a55a` | `47627658826` | `macos-latest` | fail (17 timeouts) | 888.0 s | 878.6 s |
+| Oversubscribed `f09a55a` | `47627658826` | `macos-latest` | fail (17 failures) | 888.0 s | 878.6 s |
 | Oversubscribed `f09a55a` | `47627658826` | `windows-latest` | fail (1 failure) | 1140.0 s | 1111.8 s |
 | Delivered `7e4c420` | `47633121733` | `ubuntu-latest` | pass | 102.0 s | 90.4 s |
 | Delivered `7e4c420` | `47633121733` | `macos-latest` | pass | 1173.0 s | 1158.2 s |
@@ -64,10 +67,14 @@ deadlines.
 | Delivered `b998839` | `47640357110` | `ubuntu-latest` | pass | 117.0 s | 104.9 s |
 | Delivered `b998839` | `47640357110` | `macos-latest` | pass | 1366.0 s | 1352.5 s |
 | Delivered `b998839` | `47640357110` | `windows-latest` | pass | 1849.0 s | 1801.8 s |
+| Delivered `f7a8351` | `47643712314` | `ubuntu-latest` | pass | 110.0 s | 90.2 s |
+| Delivered `f7a8351` | `47643712314` | `macos-latest` | pass | 947.0 s | 934.1 s |
+| Delivered `f7a8351` | `47643712314` | `windows-latest` | pass | 1417.0 s | 1375.3 s |
 
-Observed hosted runner variance across unchanged default-bound runs spans
-`1100.0 s` to `1366.0 s` on `macos-latest` and `1072.0 s` to `1889.0 s` on
-`windows-latest`.
+`Job Wall` is the GitHub Actions job duration and `npm test Wall` is the Node
+test reporter summary (`# duration_ms`). Observed hosted runner variance across
+unchanged default-bound runs spans `947.0 s` to `1366.0 s` on `macos-latest` and
+`1072.0 s` to `1889.0 s` on `windows-latest`.
 
 ### Five slowest suites / top-level tests per measured run
 
@@ -83,6 +90,9 @@ Observed hosted runner variance across unchanged default-bound runs spans
 - **Delivered `b998839` (`run 47640357110`):**
   - `macos-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (195.0 s), `sealed Goal-First PR-fix lineage` (163.6 s), `Task-Guided PR-fix readiness` (135.7 s), `Task-Guided results admit a sealed isolated review` (131.1 s), `Goal-First local dispatch, correction and acceptance` (104.6 s).
   - `windows-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (454.4 s), `sealed Goal-First PR-fix lineage` (361.6 s), `Task-Guided PR-fix readiness` (301.5 s), `Task-Guided results admit a sealed isolated review` (280.8 s), `clean rebase retains original independent review` (234.5 s).
+- **Delivered `f7a8351` (`run 47643712314`):**
+  - `macos-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (122.3 s), `sealed Goal-First PR-fix lineage` (100.3 s), `Task-Guided PR-fix readiness` (81.1 s), `Task-Guided results admit a sealed isolated review` (75.9 s), `clean rebase retains original independent review` (62.5 s).
+  - `windows-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (336.5 s), `sealed Goal-First PR-fix lineage` (273.2 s), `Task-Guided PR-fix readiness` (227.7 s), `Task-Guided results admit a sealed isolated review` (205.9 s), `clean rebase retains original independent review` (181.5 s).
 
 ## Decisions
 
@@ -112,7 +122,8 @@ Observed hosted runner variance across unchanged default-bound runs spans
 ## Rejected alternatives
 
 - **Raising the default native concurrency.** Measured (`f09a55a`,
-  `run 47627658826`): 17 macOS deadline failures and 1 Windows fixture failure
+  `run 47627658826`): 17 macOS failures (10 Direct-CLI timeouts plus native
+  supervisor, probe and handover failures) and 1 Windows fixture failure
   without reliable wall-time reduction across observed default Windows variance
   (`1072.0 s` to `1889.0 s`); retained as an override only.
 - **Split the three longest indivisible fixtures.** Measured in a scratch copy:

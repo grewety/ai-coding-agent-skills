@@ -68,7 +68,7 @@ require their own grants.
     "Keep `AI_SKILLS_TEST_CONCURRENCY` bounded to 1 through 32 and never able to override `--serial`."
   ],
   "nonGoals": [
-    "Raising the default native concurrency; the measured oversubscribed candidate (`f09a55a`, CI run `47627658826`) timed out 17 Direct-CLI fixtures on macOS and failed a fixture on Windows without reliable wall-time reduction across observed default Windows variance (`1072.0 s` to `1889.0 s`).",
+    "Raising the default native concurrency; the measured oversubscribed candidate (`f09a55a`, CI run `47627658826`) failed 17 tests on macOS (including 10 Direct-CLI timeouts) and failed 1 test on Windows without reliable wall-time reduction across observed default Windows variance (`1072.0 s` to `1889.0 s`).",
     "Splitting the heaviest indivisible fixtures, reducing per-spawn cost through Windows Defender process exclusions or fewer fixture subprocesses, or selecting a runner provider.",
     "Depending on or modifying the manual runner benchmark workflow, `.github/workflows/ci.yml`, the test inventory, or any publication, integration, issue-closure or finish activity under this change's authority."
   ],
