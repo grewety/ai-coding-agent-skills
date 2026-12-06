@@ -197,7 +197,7 @@ async function quarantineDetachedClone({ repo, source, change, target, writers, 
     realpathSync(git(workspace, "rev-parse", "--show-toplevel")) === workspace &&
     realpathSync(git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")) === path.join(workspace, ".git") &&
     git(workspace, "rev-parse", "HEAD") === saved.target && git(workspace, "branch", "--show-current") === "" &&
-    !git(workspace, "status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=none"),
+    !git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=none"),
   "Cached review clone is no longer an unmodified detached checkout");
   git(repo, "merge-base", "--is-ancestor", saved.target, target);
   if (keepWorktree) return { workspace, state: "retained", reason: "OPERATOR_KEEP_WORKTREE" };
@@ -236,7 +236,7 @@ async function quarantineWorktree(repo, item, layout, change, now) {
     recordsPath(path.dirname(to), { create: true, privateDirectory: true });
     await renameRecordsFile(from, to);
   }
-  need(!git(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignored", "--ignore-submodules=none"),
+  need(!git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignored", "--ignore-submodules=none"),
     "Cached worktree changed during quarantine");
   git(repo, "worktree", "remove", "--", workspace);
   need(!exists(workspace), "Cached worktree path remains after removal");

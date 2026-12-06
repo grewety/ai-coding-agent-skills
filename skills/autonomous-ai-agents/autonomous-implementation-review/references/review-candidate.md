@@ -28,6 +28,7 @@ original reservation.
 ```text
 node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST
 node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --auto-detached-workspace SOURCE
+node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --template TEMPLATE
 node "$review_cli" --check --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION
 node "$review_cli" --admit --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --template TEMPLATE --admission ADMISSION
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
@@ -35,7 +36,26 @@ node "$review_cli" --mode approach --request REQUEST --expect EXPECT --export EX
 node "$review_cli" --verify --request REQUEST --expect EXPECT --export EXPORT --output OUTPUT
 ```
 
-The optional second preparation form creates the request's pinned reviewer workspace from `SOURCE` at the exact candidate SHA, verifies the clean detached clone, and copies only hash-matched attachment inputs. The workspace parent must be owner-private and outside all source worktrees. A previously created, unchanged automatic workspace is moved to a same-filesystem private `openspec-trash` quarantine; unknown or modified workspaces stop preparation. This local operation grants no paid review or remote authority.
+Candidate preparation creates a missing pinned workspace from the current
+repository or from an explicit `SOURCE`. It verifies the clean detached clone
+at the exact candidate SHA and copies only hash-matched attachments. The
+workspace parent must be owner-private and outside all source worktrees.
+A superseded automatic workspace needs verified ownership and unchanged
+contents before quarantine.
+
+With a retained token authority template, preparation derives the host and
+runtime pins and applies the integrated token ceilings. It writes
+`admission.json` and `cost-control.json` next to the template by default.
+Explicit destinations and valid existing admission inputs take precedence.
+The cost record sizes the current packet inventory across the remaining
+review rounds and includes all prior reserved packets. A shortfall stops
+preparation before spend reservation. Launch still requires its own admission.
+
+`--prepare --static-agy QUALIFICATION` checks the separately qualified
+read-only AgY transport offline. The private qualification binds the host and
+runtime hashes, a private settings file, denial evidence, an argv length bound
+and one approved prompt digest per packet. Preparation checks the full quoted
+invocation and keeps prompts out of diagnostics.
 
 Token-budget reviews may use `--admit` in place of `--check`. The offline
 command derives runtime pins, verifies the ledger identity retained at

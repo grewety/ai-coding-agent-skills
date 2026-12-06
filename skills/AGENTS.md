@@ -30,6 +30,7 @@ Own optional, versioned agent playbooks that contributors can install and reuse 
 - A skill installed in a shared agent profile must not remove or modify its installed package while operating on a target project.
 
 - The two independently installable delivery and orchestration packages ship matching portable planning inventory, low-touch policy, and harness result contracts. Delivery owns planning and protected finish admission. Orchestration owns contained review preflight, durable spend and private runtime diagnostics.
+- Orchestration derives token admission and packet feasibility from retained phase authority and the verified integrated parent. Preparation leaves ledger reservations to the admitted review launch.
 - Orchestration owns original process settlement, scoped timeout-progress evidence, packet scheduling and signed spend extensions within integrated ceilings. Delivery owns successor admission, chapter-level finish credit custody and PR-fix lineage through receipt replay, including the verified checkbox-child edge. Keep the two packages' runtime inventories synchronized for exact pin verification.
 
 ## Work Guidance

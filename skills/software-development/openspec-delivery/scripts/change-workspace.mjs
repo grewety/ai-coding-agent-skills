@@ -50,7 +50,7 @@ function ancestor(repo, base, head) {
   try { git(repo, "merge-base", "--is-ancestor", base, head); }
   catch { throw new Error("Expected base/head ancestor reachable from the named target"); }
 }
-const dirty = (repo) => Boolean(git(repo, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"));
+const dirty = (repo) => Boolean(git(repo, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"));
 const common = (repo) => realpathSync(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"));
 const overlaps = (a, b) => { const relative = path.relative(a, b); return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative)); };
 function inventory(repo) {
@@ -135,7 +135,7 @@ export function retirementInventory({ repo, repository, change, target, ownershi
       requireThat(common(workspace) === common(repo) && git(workspace, "rev-parse", "HEAD") === head &&
         git(workspace, "rev-parse", "--symbolic-full-name", "HEAD") === (ref ?? "HEAD"), "Live checkout identity differs");
       const cached = !attached && scratchRoot && path.dirname(workspace) === scratchRoot;
-      requireThat(!dirty(repo) && (cached ? !git(workspace, "status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=none") :
+      requireThat(!dirty(repo) && (cached ? !git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=none") :
         !dirty(workspace) && !git(workspace, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")) &&
         !git(workspace, "ls-files", "--stage").split("\n").some((line) => line.startsWith("160000 ")),
       "Tracked, untracked, ignored or submodule content requires preservation");

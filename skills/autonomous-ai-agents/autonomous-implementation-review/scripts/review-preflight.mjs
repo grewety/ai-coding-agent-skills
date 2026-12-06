@@ -116,7 +116,7 @@ export async function autoDetachedWorkspace(request, source, layout) {
     need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
       utf8(git(workspace, "rev-parse", "HEAD")).trim() === saved.target &&
       utf8(git(workspace, "branch", "--show-current")).trim() === "", "Superseded workspace is not detached");
-    const status = utf8(git(workspace, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"));
+    const status = utf8(git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"));
     const rows = status ? status.split("\0").filter(Boolean) : [];
     need(rows.every((row) => row.startsWith("?? ") && Object.hasOwn(saved.attachments, row.slice(3))) &&
       rows.length === Object.keys(saved.attachments).length, "Superseded workspace contains unowned changes");
@@ -145,7 +145,7 @@ export async function autoDetachedWorkspace(request, source, layout) {
   await verifiedGitRoot(workspace);
   need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
     utf8(git(workspace, "rev-parse", "HEAD")).trim() === target &&
-    !utf8(git(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignored")).trim(), "Detached clone is not clean at the candidate");
+    !utf8(git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignored")).trim(), "Detached clone is not clean at the candidate");
   const attachments = {};
   for (const [name, expected] of Object.entries(request.attachments)) {
     need(relative(name), "Unsafe attachment path");
@@ -695,7 +695,8 @@ export function reviewCli(argv) {
   const budgetOptions = ["budget-extension", "operator-key", "operator-key-sha256"];
   const layoutOptions = ["host-config", "config-root", "records-root", "cache-root", "project"];
   const optional = {
-    "--prepare": [...layoutOptions, "auto-detached-workspace"], "--check": [...layoutOptions, "admission", ...budgetOptions],
+    "--prepare": [...layoutOptions, "auto-detached-workspace", "template", "admission", "cost-control", "static-agy", ...budgetOptions],
+    "--check": [...layoutOptions, "admission", ...budgetOptions],
     "--admit": [...layoutOptions, ...budgetOptions], "--mode": [...layoutOptions, "admission", ...budgetOptions],
     "--verify": [], "--probe-check": [], "--probe": [],
   }[command];
@@ -712,6 +713,15 @@ export function reviewCli(argv) {
     options[key] = value;
   }
   need(commands[command].every((key) => Object.hasOwn(options, key)), "Missing CLI option");
+  if (command === "--prepare") {
+    need(options.template || !options["cost-control"], "Cost-control preparation requires a retained authority template");
+    need(!options["static-agy"] || !options.template && !options.admission,
+      "Static AgY packet checks require a separate qualification from stream admission");
+    if (options.template) {
+      options.admission ??= path.join(path.dirname(options.template), "admission.json");
+      options["cost-control"] ??= path.join(path.dirname(options.admission), "cost-control.json");
+    }
+  }
   need(Boolean(options["operator-key"]) === Boolean(options["operator-key-sha256"]) &&
     (!options["operator-key"] || options.admission) && (!options["budget-extension"] || options["operator-key"]),
   "Review extensions require admission and an independently pinned operator key");

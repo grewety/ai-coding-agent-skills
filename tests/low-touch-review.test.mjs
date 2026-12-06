@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
-import { checkReviewSpend, claimReviewRun, ledgerIdentity, reviewSpendScope, settleReviewRun, withDirectReviewSettlement } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { checkReviewSpend, claimReviewRun, ledgerIdentity, reviewSpendScope, settleReviewRun, withDirectReviewSettlement, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { extractCostTelemetry, extractTokenTelemetry } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
-import { deduplicateAttachments, hash, jsonBytes, reviewPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { checkExportHostPaths, deduplicateAttachments, hash, jsonBytes, reviewPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { checkPacketTurns, reviewClock } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { admitDirectReceipt, admitReceipt, candidateResult, reviewPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
@@ -18,6 +18,15 @@ import { execFixtureSync } from "./test-shards.mjs";
 const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(fields)} -->`);
 const digest = "a".repeat(64);
 const sha = "b".repeat(40);
+
+test("only tracked synthetic test paths receive an export exception", () => {
+  const fixture = Buffer.from('path = "C:\\\\fixture\\\\synthetic.txt"');
+  const tracked = { files: new Map([["target/tests/path.test.mjs", fixture]]) };
+  assert.doesNotThrow(() => checkExportHostPaths(tracked, []));
+  assert.throws(() => checkExportHostPaths(tracked, ["C:/fixture"]), /operator host path/);
+  assert.throws(() => checkExportHostPaths({ files: new Map([["context/tests/path.test.mjs", fixture]]) }, []),
+    /unclassified host path/);
+});
 const scope = (attempt, phase = "execution", amount = 2_000_000, target = sha) => ({
   change: "fixture-low-touch", phase, purpose: "candidate", target, requestSha256: digest,
   exportSha256: digest, configurationSha256: digest, attempt, scopeSha256: digest, upperUsdMicros: amount, invocations: 2,
@@ -745,6 +754,27 @@ test("the integrated token policy admits a charter and two multi-packet executio
       tokenQualification };
     await writeFile(admission, jsonBytes(admissionInput), { mode: 0o600 });
     const manifest = { packets: Array.from({ length: packets }, () => ({})) };
+    if (packets !== 6) {
+      const directory = path.join(root, "prepared-" + packets);
+      await mkdir(directory, { mode: 0o700 });
+      const template = path.join(directory, "template.json");
+      const costControl = path.join(directory, "cost-control.json");
+      const output = path.join(directory, "admission.json");
+      await writeFile(template, jsonBytes(admissionInput), { mode: 0o600 });
+      const before = await readdir(ledger);
+      const prepare = () => writeReviewAdmission({ template, costControl, file: output, policy, request, expect,
+        prepared: { manifest }, config, excluded: [workspace], transport: "direct-cli" }, () => {});
+      if (packets === 1) {
+        const control = await prepare();
+        assert.equal(control.minimumPackets, 4);
+        assert.equal(JSON.parse(await readFile(costControl, "utf8")).remainingPackets, 20);
+      } else {
+        await assert.rejects(prepare(), /needs 20 packets across 4 retained rounds, with 19 packets available/);
+        await assert.rejects(readFile(output), { code: "ENOENT" });
+        await assert.rejects(readFile(costControl), { code: "ENOENT" });
+      }
+      assert.deepEqual(await readdir(ledger), before);
+    }
     const spend = await checkReviewSpend({ file: admission, policy, request, expect, prepared: { manifest },
       config, excluded: [workspace], transport: "direct-cli" });
     await claimReviewRun(spend);

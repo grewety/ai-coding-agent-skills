@@ -150,7 +150,9 @@ function previewDirectSetup(input, workspace) {
     return { name, path: file, utf8: bytes.toString("utf8"), sha256: hashBytes(bytes), state: outputState(file, bytes) };
   });
   const details = { schemaVersion: 2, directory, identity, configurationSha256, outputs,
-    authentication: "Normal installed-client authentication", mappingBlockers: {} };
+    authentication: reviewer.client === "claude" && process.platform === "win32" ?
+      "Use installed Claude host OAuth with authentication omitted from host.json" :
+      "Normal installed-client authentication", mappingBlockers: {} };
   return { ...details, confirmationSha256: hashBytes(jsonBytes(details)) };
 }
 

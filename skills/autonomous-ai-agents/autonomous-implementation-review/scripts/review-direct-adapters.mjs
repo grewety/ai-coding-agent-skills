@@ -55,6 +55,26 @@ export function verifyAgyCommandDenial(config, observation) {
     observation.settingsSha256 === hash(jsonBytes(agyConfiguration(config.authentication))),
   "AgY command denial was not verified under the exact static settings");
 }
+
+// Separate static transport. The stream adapter and its retained receipts
+// continue to use their existing protocol.
+export function staticAgyArgv({ config, executable, settings, prompt, qualification, platform = process.platform }) {
+  const { maxCommandLine, promptSha256, ...denial } = qualification ?? {};
+  verifyAgyCommandDenial(config, denial);
+  need(config.reviewer.client === "agy" && config.proofLevel === "receipt-only" &&
+    absolute(executable) && absolute(settings) && typeof prompt === "string" && !prompt.includes("\0") &&
+    promptSha256 === hash(Buffer.from(prompt)) && Number.isSafeInteger(maxCommandLine) && maxCommandLine > 0,
+  "Static AgY argv requires exact read-only settings, prompt approval and a qualified command bound");
+  const args = ["--model", config.reviewer.model, "--mode", "plan", "--disable-slash-commands",
+    "--settings", settings, "--print=" + prompt];
+  // Match CreateProcess quoting of embedded quotes and closing backslashes.
+  const quote = (arg) => '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&') + '"';
+  const size = platform === "win32" ? [executable, ...args].map(quote).join(" ").length + 1 :
+    [executable, ...args].reduce((length, arg) => length + Buffer.byteLength(arg) + 1, 0);
+  need(size <= Math.min(maxCommandLine, platform === "win32" ? 32767 : 131072),
+    "Static AgY invocation exceeds the qualified command-line bound");
+  return args;
+}
 const openCodeSettings = { permissions: [{ action: "*", resource: "*", effect: "deny" }],
   policies: ["tool.use", "mcp.use", "plugin.use", "skill.use"].map((action) => ({ action, resource: "*", effect: "deny" })) };
 
@@ -231,7 +251,9 @@ export function reviewerAuthHome(config, { env = process.env, excluded = [], scr
   const { client } = config.reviewer;
   const approved = config.authentication?.home;
   if (!approved && !hostAuthClients.has(client)) return {};
-  const location = approved ?? (process.platform === "win32" ? env.USERPROFILE ?? homedir() : env.HOME ?? homedir());
+  const nativeHome = process.platform === "win32" ? env.USERPROFILE ?? homedir() : env.HOME ?? homedir();
+  const location = approved ?? (process.platform === "win32" && /^[a-z]:[\\/]/i.test(nativeHome) ?
+    path.resolve(nativeHome) : nativeHome);
   need(absolute(location), "Invalid native authentication home");
   let home;
   let trusted = false;

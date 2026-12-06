@@ -37,6 +37,7 @@ Add behavior tests before changing the public index or safety boundary. Use expl
 
 Run `npm test` and `npm run build`. Release verification fetches all advertised files and ZIPs, verifies checksums, and runs Hermes in an isolated home. Claude validation/local installation uses a scratch HOME and CLAUDE_CONFIG_DIR; verify component inventories and extracted ZIPs without claiming Desktop GUI acceptance or workflow execution. After publication, test the actual Desktop marketplace/upload routes separately.
 With Python compatible with the selected Hermes scanner, `HERMES_SOURCE=<trusted-checkout> npm run test:security` runs real-scanner negative controls and scans a fresh build. It reports scanner version/hash; no network or profile writes are required. Ordinary CI remains Hermes-independent.
+For authorized local parity, set `HERMES_BASELINE_ENDPOINT` to the built endpoint from the verified integrated parent. The same scanner checks both inventories and reports new findings and occurrences. Publication uses the strict release gate under its retained authorization.
 With an installed Hermes CLI and internet access, `npm run test:local-update` registers all packages in a scratch home and exercises the real public `git-commit-message` update and local-edit protection. Keep account HOME unchanged for runtime discovery, set only scratch HERMES_HOME, and remove inherited HERMES_PROFILE. The probe must not modify live profile skills or assert that unpublished packages already exist remotely.
 
 ## Child DOX Index

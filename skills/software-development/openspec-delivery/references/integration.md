@@ -234,7 +234,11 @@ Use UTC timestamps with milliseconds.
    produced by the evidence author and cannot establish that custody.
    Reuse a completed chapter only on verified readback. An unverified merge
    outcome remains pending.
-4. After integrated gates pass, prepare the receipt and record-only archive.
+4. Verify promoted current specs before metadata validation. If authorized
+   native promotion creates a capability before the implementation commit,
+   run the [promoted spec identity guard](delivery-runtime.md#promoted-spec-identity)
+   while the pre-promotion HEAD identifies the committed delta inventory.
+   After integrated gates pass, prepare the receipt and record-only archive.
    The bound `closureCandidate` identifies the `integrated` verification SHA,
    For plans with explicit proof selection, put the finish observation's
    `reviewProof` in the receipt and retain its report reference and session

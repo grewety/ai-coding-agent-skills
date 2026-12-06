@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureGateBundle, verifyCheckboxInheritance } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
@@ -69,12 +69,25 @@ test('parallel isolated capture binds the exact revision and retains failures', 
 
 test('gate capture rejects private absolute paths before creating evidence', async t => {
   const f = fixture(t);
-  for (const arg of ['/home/alice/private/rules', '--config=C:\\Users\\Alice\\rules', '/tmp/private-rules', '/srv/private/rules', '--config=/opt/private/rules', '--config:/srv/rules', '-I/srv/rules', '../outside/rules', 'D:\\private\\rules']) {
+  for (const arg of ['/home/alice/private/rules', '--config=C:\\Users\\Alice\\rules', '/tmp/private-rules', '/srv/private/rules', '--config=/opt/private/rules', '--config:/srv/rules', '-I/srv/rules', '../outside/rules', 'D:\\private\\rules',
+    '--config=C:private/rules', '--config=//server/share/rules', 'tests/../../rules']) {
     const output = path.join(f.root, `rejected-${Buffer.from(arg).toString('hex')}.json`);
     await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent,
       gates: [{ argv: ['scanner', arg], timeoutMs: 5000 }], output }), /private absolute host path/);
     assert.throws(() => readFileSync(output), { code: 'ENOENT' });
   }
+  for (const selector of ['C:outside', '//server/share', 'tests/../../outside']) {
+    const output = path.join(f.root, 'invalid-generated.json');
+    await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent, gates: [spec('process.exit(0)')],
+      generated: [selector], output }), /repository-relative/);
+    assert.throws(() => readFileSync(output), { code: 'ENOENT' });
+  }
+  const outside = path.join(f.root, 'outside'); mkdirSync(outside);
+  symlinkSync(outside, path.join(f.repo, 'generated'), process.platform === 'win32' ? 'junction' : 'dir');
+  const output = path.join(f.root, 'linked-generated.json');
+  await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent, gates: [spec('process.exit(0)')],
+    generated: ['generated/report.json'], output }), /unsafe link/);
+  assert.throws(() => readFileSync(output), { code: 'ENOENT' });
 });
 
 test('sequential fallback runs the complete inventory in fresh snapshots', async t => {

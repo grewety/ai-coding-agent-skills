@@ -132,7 +132,7 @@ export function repository(repo) {
 }
 function ignoredOutputs(repo, generated, draft = []) {
   requireThat(Array.isArray(generated) && generated.every(safePlanningPath), "Invalid generated output paths");
-  const raw = git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none", ...draft);
+  const raw = git(repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none", ...draft);
   requireThat(!raw || raw.endsWith("\0"), "Incomplete checkout status");
   const ignoredGenerated = [];
   for (const entry of raw.split("\0").slice(0, -1)) {

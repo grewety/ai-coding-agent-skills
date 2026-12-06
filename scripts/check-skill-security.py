@@ -2,6 +2,7 @@
 """Release-only community scan; never install packages or change Hermes policy."""
 import importlib.util
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import asdict
 from hashlib import sha256
@@ -110,6 +111,27 @@ def scan_endpoint(source, endpoint):
         return scan_inventory(guard, endpoint)
 
 
+def scan_parity(source, baseline, candidate):
+    with load_guard(source) as guard:
+        before = scan_inventory(guard, baseline)
+        after = scan_inventory(guard, candidate)
+    if before["scanner_sha256"] != after["scanner_sha256"]:
+        raise ValueError("Scanner changed during baseline comparison")
+    if {package["name"] for package in before["packages"]} != {package["name"] for package in after["packages"]}:
+        raise ValueError("Baseline and candidate package names differ")
+
+    def findings(report):
+        return Counter(
+            (package["name"], finding["pattern_id"], finding["severity"],
+             finding["category"], Path(finding["file"]).as_posix(), finding["match"])
+            for package in report["packages"] for finding in package["findings"]
+        )
+
+    additions = findings(after) - findings(before)
+    return {"ok": not additions, "addedFindings": additions.total(),
+            "baseline": before, "candidate": after}
+
+
 def scan_inventory(guard, endpoint):
     skills = json.loads((endpoint / "index.json").read_text(encoding="utf-8"))["skills"]
     if not isinstance(skills, list) or not skills:
@@ -146,11 +168,15 @@ if __name__ == "__main__":
     parser.add_argument("--hermes-source", default=os.environ.get("HERMES_SOURCE"),
                         help="Trusted Hermes source checkout (or HERMES_SOURCE); no automatic download")
     parser.add_argument("--endpoint", type=Path, default=Path(__file__).resolve().parents[1] / "dist/.well-known/skills")
+    parser.add_argument("--baseline-endpoint", type=Path, default=os.environ.get("HERMES_BASELINE_ENDPOINT"),
+                        help="Previously built trusted integrated endpoint for finding parity")
     args = parser.parse_args()
     try:
         if not args.hermes_source:
             raise ValueError("Set HERMES_SOURCE or --hermes-source to a trusted Hermes checkout")
-        report = scan_endpoint(Path(args.hermes_source), args.endpoint)
+        source = Path(args.hermes_source).expanduser().resolve(strict=True)
+        report = (scan_parity(source, args.baseline_endpoint, args.endpoint)
+                  if args.baseline_endpoint else scan_endpoint(source, args.endpoint))
     except Exception as error:
         report = {"ok": False, "error": str(error)}
     print(json.dumps(report, indent=2))

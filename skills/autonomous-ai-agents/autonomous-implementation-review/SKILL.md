@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.37.1
+version: 0.37.2
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -122,6 +122,13 @@ before every cap handoff: once per native task in the existing checkout.
 Never split, relabel or change sessions to reset it; a second cap stops.
 Preserve identity, budget, review and native-input gates; follow
 `references/portable-core.md`. Legacy handoff approvals still apply.
+
+## Local development
+
+Run affected suites with `node --test tests/<affected>.test.mjs` during
+implementation. Keep command output bounded and use small `apply_patch` edits.
+Run the full project suite on the exact candidate after targeted iterations
+and reverify the affected checks after corrections.
 
 ## Pitfalls and verification
 

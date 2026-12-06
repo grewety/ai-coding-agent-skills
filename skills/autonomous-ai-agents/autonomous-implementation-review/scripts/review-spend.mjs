@@ -770,19 +770,22 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     extension, tokenLimits, identityPin, briefLedger, ledgerIdentity: identity ?? identityPin };
 }
 
-export async function writeReviewAdmission({ template, ...context }, checkEnvironment) {
+export async function writeReviewAdmission({ template, costControl, ...context }, checkEnvironment) {
   const { file, excluded, expect } = context;
   need(expect.runtime && digest(expect.exportSha256) && expect.statusSha256 === undefined &&
     path.basename(file) === "admission.json" && excluded.every((root) => separate(file, root)) &&
     separate(file, template), "Admission requires a prepared expectation and a separate admission.json path");
   const { value } = await trustedJson(template, excluded, true);
-  need(value?.schemaVersion === 2 && value.budget?.schemaVersion === 2 && value.budget.mode === "tokens",
+  const { plannedRounds, ...retained } = value ?? {};
+  const budget = retained.budget ?? (costControl ? context.policy?.budget : undefined);
+  need(value?.schemaVersion === 2 && budget?.schemaVersion === 2 && budget.mode === "tokens",
     "Offline admission requires a schema-2 token budget");
-  const admission = { ...value };
   const bind = (record, key, pin) => {
     need(record && (!Object.hasOwn(record, key) || record[key] === pin), `Admission ${key} differs from retained inputs`);
     return { ...record, [key]: pin };
   };
+  need(costControl || plannedRounds === undefined, "Planned round headroom requires cost-control preparation");
+  const admission = { ...bind(retained, "configurationSha256", expect.configurationSha256), budget };
   const runtimes = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
   need(Array.isArray(value.tokenQualification?.runtimes) && value.tokenQualification.runtimes.length === runtimes.length,
     "Admission token limits do not cover the pinned runtimes");
@@ -792,18 +795,59 @@ export async function writeReviewAdmission({ template, ...context }, checkEnviro
   for (const field of ["nativeQualification", "concurrencyQualification"]) {
     if (value[field] !== undefined) admission[field] = bind(value[field], "runtimeSha256", runtimeSha256(expect.runtime));
   }
-  const ledgerExcluded = [...excluded, file, template];
+  const ledgerExcluded = [...excluded, file, template, ...(costControl ? [costControl] : [])];
   const spend = await verifyReviewSpend(admission, { ...context, excluded: ledgerExcluded });
   await checkEnvironment(spend);
 
   const parent = await protectedParent(file);
+  let control;
+  if (costControl) {
+    need(path.basename(costControl) === "cost-control.json" &&
+      [file, template, ...excluded].every((root) => separate(costControl, root)),
+    "Cost control requires a separate private cost-control.json destination");
+    await protectedParent(costControl);
+    const directory = path.join(spend.root, spend.scope.change);
+    let reservations = [];
+    try {
+      await protectedLedger(directory, ledgerExcluded);
+      const names = await readdir(directory);
+      validLedgerNames(names, spend.extension?.envelope);
+      reservations = await retainedReservations(directory, names, spend.scope.change);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    const sameRound = reservations.filter((entry) => !entry.recovery &&
+      entry.phase === spend.scope.phase && entry.purpose === spend.scope.purpose);
+    const budget = spend.policy.budget;
+    const remainingRounds = budget.maxRounds - sameRound.length;
+    const rounds = plannedRounds ?? remainingRounds;
+    need(positive(rounds) && rounds <= remainingRounds, "Planned rounds exceed the remaining review round allowance");
+    const packets = reviewPacketCount(spend.scope);
+    const used = reservations.reduce((count, entry) => count + reviewPacketCount(entry), 0);
+    let effective = spend.policy;
+    if (spend.extension?.publicKey) {
+      const names = await readdir(directory);
+      const identity = await ledgerIdentity(directory, ledgerExcluded);
+      const retained = await retainedExtensions(directory, names, reservations, spend.scope.change, identity);
+      effective = extensionCaps(spend.policy, spend.extension, retained, identity, new Date().toISOString());
+    }
+    const cap = reviewPacketLimit(effective);
+    const minimumPackets = packets * rounds;
+    need(cap === undefined || minimumPackets <= cap - used,
+      `Review needs ${minimumPackets} packets across ${rounds} retained rounds, with ${cap - used} packets available`);
+    control = { schemaVersion: 1, configurationSha256: expect.configurationSha256, requestSha256: expect.requestSha256,
+      exportSha256: expect.exportSha256, budget: effective.budget, packets, usedPackets: used,
+      remainingRounds, plannedRounds: rounds, minimumPackets, remainingPackets: cap === undefined ? null : cap - used };
+  }
   const temporary = path.join(parent, `.admission-${randomUUID()}.tmp`);
   await writeClosed(temporary, jsonBytes(admission));
   try {
     need(await ledgerIdentity(spend.root, ledgerExcluded) === spend.identityPin, "Review admission ledger identity changed before publication");
+    if (control) await writeClosed(costControl, jsonBytes(control), true);
     await link(temporary, file);
   } finally {
     await unlink(temporary);
   }
   await syncDirectory(parent);
+  return control;
 }
