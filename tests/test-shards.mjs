@@ -17,7 +17,7 @@ export function nativeFixtureConcurrency({ sharded = false, serial = false, para
   if (serial) return 1;
   const trimmed = typeof override === "string" ? override.trim() : "";
   const requested = typeof override === "number" ? override : /^[0-9]+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
-  if (Number.isInteger(requested) && requested > 0) return Math.min(requested, 32);
+  if (sharded && Number.isInteger(requested) && requested > 0) return Math.min(requested, 32);
   const platformLimit = sharded && platform === "win32" ? 8 : 4;
   return Math.max(1, Math.min(platformLimit, parallelism));
 }

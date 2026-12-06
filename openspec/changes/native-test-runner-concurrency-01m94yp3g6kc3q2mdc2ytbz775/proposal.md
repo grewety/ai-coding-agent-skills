@@ -9,17 +9,20 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/227
 
 ## Why
 
-`npm test` is about 99 percent of the macOS and Windows verification jobs, which
-took 17 m 51 s and 19 m 01 s against 1 m 39 s on Ubuntu at current `main`. The
-native fixture path clamps process concurrency to the CPU count while the
-weighted Linux path oversubscribes four-fold, so the native scheduling policy
-needed to be measured rather than assumed.
+`npm test` is about 98 to 99 percent of the macOS and Windows verification jobs
+(for example, baseline `main` at `2f9de3b`, CI run `47633702237`, took `1267.0 s`
+job / `1248.2 s` `npm test` on `macos-latest` and `1889.0 s` job / `1844.4 s`
+`npm test` on `windows-latest` against `115.0 s` job / `108.2 s` `npm test` on
+`ubuntu-latest`, with hosted runner variance spanning roughly 18 to 31 minutes on
+Windows). The native fixture path clamps process concurrency to the CPU count
+while the weighted Linux path oversubscribes four-fold, so the native scheduling
+policy needed to be measured rather than assumed.
 
 ## What Changes
 
 - Make the native fixture scheduling bound an explicit, exported, pure function and cover it with a dedicated unit suite.
 - Keep the default bound at the platform process limit bounded by the CPU count — four processes on macOS and other platforms, eight on Windows — and keep `--serial` at one process and unsharded native runs at `min(4, parallelism)`.
-- Accept `AI_SKILLS_TEST_CONCURRENCY` as a bounded override of 1 to 32 processes for same-runner experiments that need no code change, without ever overriding `--serial`.
+- Accept `AI_SKILLS_TEST_CONCURRENCY` as a bounded override of 1 to 32 processes for sharded native same-runner experiments that need no code change, without ever overriding `--serial` or unsharded paths.
 - State the bound and the override in the `.github/AGENTS.md` runner contract, and require baseline and candidate wall timings per runner class before any higher default concurrency is credited.
 - Retain the measured evidence that a four-fold native oversubscription is not creditable on the hosted runners.
 

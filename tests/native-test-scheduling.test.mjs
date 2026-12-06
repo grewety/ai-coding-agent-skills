@@ -18,9 +18,11 @@ test("a single available CPU still schedules one fixture process", () => {
   assert.equal(sharded({ platform: "win32", parallelism: 1 }), 1);
 });
 
-test("unsharded native runs keep the smaller of four processes and the CPU count", () => {
+test("unsharded native runs keep the smaller of four processes and the CPU count and ignore the override", () => {
   assert.equal(nativeFixtureConcurrency({ platform: "win32", parallelism: 8 }), 4);
   assert.equal(nativeFixtureConcurrency({ platform: "darwin", parallelism: 2 }), 2);
+  assert.equal(nativeFixtureConcurrency({ platform: "darwin", parallelism: 8, override: "12" }), 4);
+  assert.equal(nativeFixtureConcurrency({ platform: "win32", parallelism: 8, override: "12" }), 4);
 });
 
 test("serial runs use exactly one process and ignore the override", () => {
@@ -29,10 +31,14 @@ test("serial runs use exactly one process and ignore the override", () => {
 });
 
 test("the override is bounded and malformed values fall back to the computed bound", () => {
+  assert.equal(sharded({ platform: "win32", parallelism: 16, override: "1" }), 1);
   assert.equal(sharded({ platform: "darwin", parallelism: 3, override: "6" }), 6);
+  assert.equal(sharded({ platform: "darwin", parallelism: 3, override: " 6 " }), 6);
+  assert.equal(sharded({ platform: "darwin", parallelism: 3, override: "32" }), 32);
+  assert.equal(sharded({ platform: "darwin", parallelism: 3, override: "33" }), 32);
   assert.equal(sharded({ platform: "darwin", parallelism: 3, override: "99" }), 32);
   assert.equal(sharded({ platform: "darwin", parallelism: 3, override: 6 }), 6);
-  for (const override of ["", "abc", "0", "-4", "3.5"]) {
+  for (const override of ["", "abc", "0", "-4", "3.5", 0, -1, 3.5]) {
     assert.equal(sharded({ platform: "darwin", parallelism: 3, override }), 3,
       `override ${JSON.stringify(override)}`);
   }

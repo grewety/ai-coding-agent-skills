@@ -40,8 +40,10 @@ schedule fewer than one process.
 
 The runner SHALL keep `--serial` at exactly one fixture process and SHALL keep
 unsharded native runs at the smaller of four processes and the available
-parallelism. Shard counts, job ordering and fixture isolation SHALL remain
-unchanged by the concurrency bound.
+parallelism without applying the environment concurrency override. Configured
+shard counts in `tests/fixture-shards.json`, job ordering and fixture isolation
+SHALL remain unchanged relative to the baseline (effective per-file shards stay
+`min(configured count, effective concurrency)`).
 
 #### Scenario: Serial inventory
 
@@ -53,12 +55,14 @@ unchanged by the concurrency bound.
 
 - **WHEN** an unsharded native run starts on a host reporting eight available CPUs
 - **THEN** the runner schedules at most four concurrent fixture processes
+- **AND** an environment concurrency override does not change that
 
 ### Requirement: Bounded concurrency override
 
-The runner SHALL accept an integer environment override for native fixture
-concurrency, SHALL bound it to 1 through 32 processes, SHALL ignore malformed or
-non-positive values, and SHALL NOT let it override the serial path.
+The runner SHALL accept an integer environment override for sharded native
+fixture concurrency, SHALL bound it to 1 through 32 processes, SHALL ignore
+malformed or non-positive values, and SHALL NOT let it override serial or
+unsharded paths.
 
 #### Scenario: Valid override
 
