@@ -19,7 +19,7 @@ import { auditVersion } from "./runtime-version.mjs";
 import { upstreamClasses } from "./review-preflight.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
 import { auditClaudeStream, auditPiStream } from "./review-preflight.mjs";
-import { createAttempt, legacyReviewFields, legacyReviewIdentity, publishResult, readClosed, readHandoff, requestBytes as workerRequestBytes, writeClosed } from "./worker-handoff.mjs";
+import { createAttempt, legacyReviewFields, legacyReviewIdentity, publishResult, readClosed, readHandoff, requestBytes as workerRequestBytes, withReviewGitSnapshot, writeClosed } from "./worker-handoff.mjs";
 import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-preflight.mjs";
 
 import { directReviewSettings } from "./agent-role-adapters.mjs";
@@ -752,7 +752,9 @@ async function directCommand(command, mode, options) {
 
 const { checkPrior, directProbe } = createReviewCommands({ need, loadDirectInputs, loadInputs, packetConcurrency, equal, checkExport, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, hash, jsonBytes, separate, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, mkdir, randomUUID, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, path, sealDirectories });
 
-export async function reviewCommand(argv) {
+export const reviewCommand = argv => withReviewGitSnapshot(() => runReviewCommand(argv));
+
+async function runReviewCommand(argv) {
   const { command, mode, options } = reviewCli(argv);
   if (["--probe-check", "--probe"].includes(command)) return directProbe(command, options);
   const schemaVersion = (await readJson(options.expect)).schemaVersion;

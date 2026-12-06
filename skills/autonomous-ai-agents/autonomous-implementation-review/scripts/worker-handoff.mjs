@@ -2,10 +2,96 @@ import { validatePlanningInputs } from "./planning-inventory.mjs";
 // Adapter-only local artifact I/O. No launch, task updates, cleanup or authority service.
 // Callers must provide independently retained bindings and protected publisher roots.
 import { createHash, randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, link, unlink } from "node:fs/promises";
 import path from "node:path";
 import { captureLimit, captureAggregateLimit } from "./bounded-worker.mjs";
+
+const reviewSnapshots = new AsyncLocalStorage();
+
+export function withReviewGitSnapshot(operation) {
+  if (reviewSnapshots.getStore()) return operation();
+  const snapshot = { roots: new Map(), reads: new Map(), bytes: 0 };
+  return reviewSnapshots.run(snapshot, async () => {
+    try { return await operation(); }
+    finally { snapshot.roots.clear(); snapshot.reads.clear(); snapshot.bytes = 0; }
+  });
+}
+
+export const reviewGitRoots = () => reviewSnapshots.getStore()?.roots;
+
+export function snapshotGitBytes(key, bytes) {
+  const snapshot = reviewSnapshots.getStore();
+  if (!snapshot || !key) return;
+  const { reads } = snapshot;
+  const previous = reads.get(key);
+  if (bytes === undefined) return previous && Buffer.from(previous);
+  const charge = Buffer.byteLength(key) + bytes.length;
+  if (charge > 32 * 1024 * 1024) return;
+  if (previous) snapshot.bytes -= Buffer.byteLength(key) + previous.length;
+  reads.delete(key);
+  reads.set(key, Buffer.from(bytes));
+  snapshot.bytes += charge;
+  while (reads.size > 4096 || snapshot.bytes > 32 * 1024 * 1024) {
+    const [oldest, value] = reads.entries().next().value;
+    snapshot.bytes -= Buffer.byteLength(oldest) + value.length;
+    reads.delete(oldest);
+  }
+}
+
+export function readReviewBlobBatch(requests, format, run, recheck, byteLimit) {
+  const oidLength = format === "sha1" ? 40 : format === "sha256" ? 64 : 0;
+  const requireBatch = (condition, message) => { if (!condition) throw new Error(message); };
+  const results = new Map();
+  let remaining = byteLimit;
+  requireBatch(remaining >= 0, "Export byte or file limit exceeded");
+  const oidPattern = /^[0-9a-f]+$/;
+  for (const [oid, limit] of requests) {
+    requireBatch(oid.length === oidLength && oidPattern.test(oid) && Number.isSafeInteger(limit) &&
+      limit >= 0,
+      "Expected bounded literal Git blob identity");
+  }
+  const oids = [...requests.keys()];
+  for (let start = 0; start < oids.length; start += 512) {
+    const chunk = oids.slice(start, start + 512);
+    recheck();
+    const headers = run("--batch-check", Buffer.from(chunk.join("\n") + "\n"), chunk.length * 128);
+    let offset = 0;
+    let total = 0;
+    const inventory = chunk.map(oid => {
+      const end = headers.indexOf(10, offset);
+      requireBatch(end >= offset && end - offset < 128, "Malformed Git batch inventory");
+      const line = headers.subarray(offset, end);
+      offset = end + 1;
+      const match = /^([0-9a-f]+) blob (0|[1-9][0-9]*)$/.exec(line.toString("latin1"));
+      requireBatch(match?.[1] === oid && match[0].length === line.length, "Invalid Git batch object");
+      const size = Number(match[2]);
+      requireBatch(Number.isSafeInteger(size) && size <= requests.get(oid), "Whole-file export limit exceeded");
+      remaining -= size;
+      requireBatch(remaining >= 0, "Export byte or file limit exceeded");
+      total += size;
+      return { oid, size, line };
+    });
+    requireBatch(offset === headers.length, "Unexpected Git batch inventory");
+    recheck();
+    const body = run("--batch", Buffer.from(chunk.join("\n") + "\n"), total + chunk.length * 128);
+    recheck();
+    let position = 0;
+    for (const { oid, size, line } of inventory) {
+      const end = position + line.length;
+      requireBatch(body.subarray(position, end).equals(line) && body[end] === 10, "Invalid Git batch body header");
+      const bytes = body.subarray(end + 1, end + 1 + size);
+      position = end + 1 + size;
+      requireBatch(body[position++] === 10, "Incomplete Git batch object");
+      requireBatch(createHash(format).update(`blob ${size}\0`).update(bytes).digest("hex") === oid,
+        "Git batch object content differs");
+      results.set(oid, Buffer.from(bytes));
+    }
+    requireBatch(position === body.length, "Unexpected Git batch output");
+  }
+  return results;
+}
 
 const need = (ok, message) => { if (!ok) throw new Error(message); };
 const text = (v) => typeof v === "string" && v.trim().length > 0;

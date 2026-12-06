@@ -452,7 +452,7 @@ function validateReviewRequest(request) {
 return validateReviewRequest;
 }
 
-export function createFixInputValidators({ planningPrefix, tree, blob, normalizeTasks }) {
+export function createFixInputValidators({ planningPrefix, tree, blob, reviewBlobs, normalizeTasks }) {
 function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
   const { snapshot: s, worker: w } = request;
   const { workspace, change } = w.identity;
@@ -467,8 +467,9 @@ function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
   const reviewedTree = tree(workspace, reviewedParent);
   need(equal(changed(reviewedTree, oldTree), [task]) && reviewedTree.get(task)?.mode === oldTree.get(task)?.mode,
     "Acceptance child changed more than native checkboxes");
-  const before = blob(workspace, reviewedTree.get(task), task);
-  const accepted = blob(workspace, oldTree.get(task), task);
+  const inventory = reviewBlobs(workspace, [reviewedTree.get(task), oldTree.get(task)]);
+  const before = blob(workspace, reviewedTree.get(task), task, inventory);
+  const accepted = blob(workspace, oldTree.get(task), task, inventory);
   const states = (bytes) => {
     const values = new Map();
     const normalized = normalizeTasks(utf8(bytes), (id, checked, state) => {
