@@ -307,12 +307,14 @@ export function readPlanningBatch(repo, ref, ids, checkSizes) {
   const objectPath = path.normalize(objects);
   if (realpathSync(root) !== path.resolve(repo) || realpathSync(objectPath) !== objectPath) return null;
   const config = path.join(path.dirname(objectPath), "config");
-  const witness = file => {
+  const witness = (file, directory = false) => {
     const info = lstatSync(file, { bigint: true, throwIfNoEntry: false });
     if (!info || info.isSymbolicLink()) return null;
+    if (directory) return info.isDirectory() ? `${info.dev}:${info.ino}` : null;
     return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
   };
-  const gitMarker = witness(marker), configWitness = witness(config);
+  const directoryMarker = markerInfo.isDirectory();
+  const gitMarker = witness(marker, directoryMarker), configWitness = witness(config);
   if (!gitMarker || !configWitness) return null;
   const store = () => {
     const info = lstatSync(objectPath, { bigint: true });
@@ -354,7 +356,7 @@ export function readPlanningBatch(repo, ref, ids, checkSizes) {
   }));
   requireThat(position === output.length, "Unexpected Git batch output");
   requireThat(realpathSync(root) === path.resolve(repo) && realpathSync(objectPath) === objectPath && store() === identity &&
-    witness(marker) === gitMarker && witness(config) === configWitness,
+    witness(marker, directoryMarker) === gitMarker && witness(config) === configWitness,
     "Git object store identity changed");
   return oid => bodies.get(key(oid));
 }
