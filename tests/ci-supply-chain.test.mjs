@@ -156,6 +156,20 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     needs: { classify: { result: "success", outputs: { fast_path: "false" } } },
   };
   assert.equal(runInNewContext(nativeCondition, mainPush), true);
+  for (const [result, fastPath, expected] of [
+    ["failure", undefined, true],
+    ["skipped", undefined, true],
+    ["success", "true", false],
+    ["success", "false", true],
+  ]) {
+    const pullRequest = {
+      cancelled: () => false,
+      github: { event_name: "pull_request" },
+      needs: { classify: { result, outputs: { fast_path: fastPath } } },
+    };
+    assert.equal(runInNewContext(nativeCondition, pullRequest), expected,
+      `verify-native for classifier result ${result} and fast_path ${fastPath}`);
+  }
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.deepEqual(native.strategy.matrix, { os: ["ubuntu-latest", "macos-latest", "windows-latest"] });
   assert.equal(native.strategy["fail-fast"], false);
