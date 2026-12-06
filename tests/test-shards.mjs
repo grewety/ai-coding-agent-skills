@@ -7,6 +7,26 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
+
+// Native fixture scheduling keeps the platform process limit bounded by the CPU
+// count. Measured on the hosted runners, oversubscribing this bound timed out
+// deadline-sensitive Direct-CLI fixtures on macOS and failed a fixture on
+// Windows without reliable wall-time reduction across observed hosted variance,
+// so the higher concurrency stays an explicit per-run override.
+export function nativeFixtureConcurrency({ sharded = false, serial = false, parallelism = availableParallelism(),
+  platform = process.platform, override } = {}) {
+  if (serial) return 1;
+  const trimmed = typeof override === "string" ? override.trim() : "";
+  const requested = typeof override === "number" ? override : /^[0-9]+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
+  if (sharded && Number.isInteger(requested) && requested > 0) return Math.min(requested, 32);
+  const platformLimit = sharded && platform === "win32" ? 8 : 4;
+  return Math.max(1, Math.min(platformLimit, parallelism));
+}
+
+export function nativeFixtureConcurrencyFromEnv(options = {}, env = process.env) {
+  return nativeFixtureConcurrency({ ...options, override: env?.AI_SKILLS_TEST_CONCURRENCY });
+}
+
 const PORTABLE_TEST_FILES = [
   "change-guard.test.mjs",
   "ci-supply-chain.test.mjs",
@@ -229,8 +249,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     const templates = path.join(root, "templates");
     writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
     mkdirSync(templates);
-    const parallelLimit = sharded && process.platform === "win32" ? 8 : 4;
-    const concurrency = serial ? 1 : Math.max(1, Math.min(parallelLimit, availableParallelism()));
+    const concurrency = nativeFixtureConcurrencyFromEnv({ sharded, serial });
     const jobs = filenames.flatMap(name => {
       const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
       const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;
