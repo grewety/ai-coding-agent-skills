@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
-import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
+import { privatePath, privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 
@@ -137,6 +138,8 @@ export function execFixtureSync(executable, args, options) {
   return result.stdout;
 }
 
+const ambientMarkers = [".grok", ".opencode", "opencode.json", "opencode.jsonc", ".agents", "AGENTS.md", ".codex", ".mcp.json"];
+
 function scratchRoots() {
   const roots = [];
   if (process.platform === "linux") for (const dir of [process.env.XDG_RUNTIME_DIR, "/dev/shm"]) {
@@ -145,9 +148,8 @@ function scratchRoots() {
       const stats = statfsSync(dir);
       if (stats.type !== 0x01021994 || stats.bavail * stats.bsize < 1024 ** 3) continue;
       let ancestor = dir, clean = true;
-      const markers = [".grok", ".opencode", "opencode.json", "opencode.jsonc", ".agents", "AGENTS.md", ".codex", ".mcp.json"];
       while (true) {
-        if (markers.some(name => existsSync(path.join(ancestor, name)))) { clean = false; break; }
+        if (ambientMarkers.some(name => existsSync(path.join(ancestor, name)))) { clean = false; break; }
         const parent = path.dirname(ancestor); if (parent === ancestor) break; ancestor = parent;
       }
       if (clean && !roots.includes(dir)) roots.push(dir);
@@ -156,6 +158,337 @@ function scratchRoots() {
   const fallback = realpathSync(tmpdir());
   if (!roots.includes(fallback)) roots.push(fallback);
   return roots;
+}
+
+const minimumScratchBytes = 1024n ** 3n;
+const scratchOverride = "AI_SKILLS_TEST_SCRATCH_ROOT";
+
+function scratchPathKey(platform, file) {
+  return platform === "win32" ? file.toLowerCase() : file;
+}
+
+function scratchPathComponents(platform, file) {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const { root } = paths.parse(file);
+  if (platform === "win32" ? !/^[a-z]:\\$/i.test(root) : root !== "/") return [];
+  const parts = file.slice(root.length).split(platform === "win32" ? /[\\/]/ : "/");
+  if (!parts.at(-1)) parts.pop();
+  if (parts.some(part => !part || part === "." || part === ".." || /[\x00-\x1f]/.test(part) ||
+      (platform === "win32" && (/[:*?"<>|]|[ .]$/.test(part) || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part))))) return [];
+  const components = [root];
+  for (const part of parts) components.push(paths.join(components.at(-1), part));
+  return components;
+}
+
+function sameDirectory(left, right) {
+  return left.isDirectory() && right.isDirectory() && left.dev === right.dev && left.ino === right.ino;
+}
+
+function scratchStat(file, allowMissing = false) {
+  return lstatSync(file, { bigint: true, throwIfNoEntry: !allowMissing });
+}
+
+function scratchAncestry(platform, file, { stat = scratchStat, canonical = realpathSync.native } = {}) {
+  const components = scratchPathComponents(platform, file);
+  if (components.length < 2) return null;
+  for (const component of components) {
+    if (!stat(component).isDirectory()) return null;
+    if (ambientMarkers.some(name => stat((platform === "win32" ? path.win32 : path.posix).join(component, name), true))) return null;
+  }
+  const parent = components.at(-1);
+  if (scratchPathKey(platform, canonical(parent)) !== scratchPathKey(platform, parent)) return null;
+  return { parent, components, identity: stat(parent) };
+}
+
+// Keep the directory entry, ACL, and child creation checks in native PowerShell.
+// Inherit-only ACEs on an ancestor are evaluated on each existing descendant.
+const windowsScratchScript = String.raw`
+$ErrorActionPreference = 'Stop'
+$request = ConvertFrom-Json ([Console]::In.ReadToEnd())
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$sid = $identity.User
+$trusted = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
+$systemTrusted = $trusted + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+function Get-DirectoryDescriptor($entry) {
+  $attributes = [IO.File]::GetAttributes($entry)
+  if (($attributes -band [IO.FileAttributes]::Directory) -eq 0 -or
+      ($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Unsafe directory entry' }
+  $acl = [IO.Directory]::GetAccessControl($entry)
+  return [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+}
+function Test-Directory($entry, $mask, $owners) {
+  $descriptor = Get-DirectoryDescriptor $entry
+  if ($null -eq $descriptor.DiscretionaryAcl -or $descriptor.Owner.Value -notin $owners) { return $false }
+  foreach ($ace in $descriptor.DiscretionaryAcl) {
+    if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback -or
+        $ace.AceQualifier -notin @('AccessAllowed', 'AccessDenied')) { return $false }
+    if (([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }
+    if ($ace.AceQualifier -eq 'AccessAllowed' -and $ace.SecurityIdentifier.Value -notin $owners -and
+        ($ace.AccessMask -band ($mask -bor 0x50000000)) -ne 0) { return $false }
+  }
+  return $true
+}
+function Test-Ancestry {
+  for ($i = 0; $i -lt $request.components.Count; $i++) {
+    # DELETE, WRITE_DAC, WRITE_OWNER, DELETE_CHILD and WRITE_ATTRIBUTES.
+    # Ordinary ancestor grants to add unrelated siblings do not replace the next component.
+    $mask = if ($i -eq $request.components.Count - 1) { 0x0d0156 } else { 0x0d0140 }
+    # Windows commonly assigns TrustedInstaller as owner of the system drive root.
+    $owners = if ($i -eq 0) { $systemTrusted } else { $trusted }
+    if (!(Test-Directory $request.components[$i] $mask $owners)) { return $false }
+  }
+  return $true
+}
+function Test-DefaultParent($entry) {
+  # Match the shared allocator's non-private parent check for the reference.
+  $descriptor = Get-DirectoryDescriptor $entry
+  if ($null -eq $descriptor.DiscretionaryAcl -or $descriptor.Owner.Value -notin $systemTrusted) { return $false }
+  $acl = [IO.Directory]::GetAccessControl($entry)
+  foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $systemTrusted -and
+        ([int]$rule.FileSystemRights -band 0x0d0156) -ne 0) { return $false }
+  }
+  return $true
+}
+if (!(Test-Ancestry)) { 'null'; exit }
+if ($request.operation -eq 'probe') {
+  $baseline = $request.defaultTemp
+  try { $defaultTrusted = Test-DefaultParent $baseline }
+  catch { $defaultTrusted = $false }
+  if (!$defaultTrusted) {
+    $baseline = $request.localTemp
+    if (!(Test-DefaultParent $baseline)) { 'null'; exit }
+  }
+  $volumes = @(Get-CimInstance Win32_Volume -Filter 'DriveType = 3')
+  $candidateDrive = [IO.Path]::GetPathRoot($request.parent).Substring(0, 2)
+  $defaultDrive = [IO.Path]::GetPathRoot($baseline).Substring(0, 2)
+  $candidate = @($volumes | Where-Object DriveLetter -eq $candidateDrive)
+  $default = @($volumes | Where-Object DriveLetter -eq $defaultDrive)
+  if ($candidate.Count -ne 1 -or $default.Count -ne 1 -or
+      $candidate[0].FileSystem -notin @('NTFS', 'ReFS')) { 'null'; exit }
+  @{ candidate = $candidate[0].DeviceID; baseline = $default[0].DeviceID } | ConvertTo-Json -Compress
+  exit
+}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class FixtureDirectory {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes {
+        public int Length;
+        public IntPtr Descriptor;
+        public int InheritHandle;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool CreateDirectoryW(string path, ref SecurityAttributes attributes);
+
+    public static int Create(string path, byte[] descriptor) {
+        var buffer = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+        try {
+            var attributes = new SecurityAttributes {
+                Length = Marshal.SizeOf(typeof(SecurityAttributes)),
+                Descriptor = buffer.AddrOfPinnedObject()
+            };
+            return CreateDirectoryW(path, ref attributes) ? 0 : Marshal.GetLastWin32Error();
+        } finally {
+            buffer.Free();
+        }
+    }
+}
+'@
+$acl = [Security.AccessControl.DirectorySecurity]::new()
+$acl.SetOwner($sid)
+$acl.SetAccessRuleProtection($true, $false)
+$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+    $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+$created = [FixtureDirectory]::Create($request.child, $acl.GetSecurityDescriptorBinaryForm())
+if ($created -ne 0) { 'null'; exit }
+try {
+  $descriptor = Get-DirectoryDescriptor $request.child
+  $rules = $descriptor.DiscretionaryAcl
+  $private = ($descriptor.Owner.Value -eq $sid.Value -and
+    ([int]$descriptor.ControlFlags -band [int][Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -ne 0 -and
+    $null -ne $rules -and $rules.Count -eq 1 -and $rules[0] -is [Security.AccessControl.CommonAce] -and
+    !$rules[0].IsCallback -and $rules[0].AceQualifier -eq 'AccessAllowed' -and
+    $rules[0].SecurityIdentifier.Value -eq $sid.Value -and $rules[0].AccessMask -eq 0x1f01ff -and
+    [int]$rules[0].AceFlags -eq 3)
+} catch { $private = $false }
+@{ private = $private } | ConvertTo-Json -Compress
+`;
+
+function nativeScratchCommand(file, args, options) {
+  const result = spawnSync(file, args, { encoding: "utf8", timeout: 15_000, windowsHide: true, ...options });
+  if (result.error || result.status !== 0) throw new Error("Native scratch probe failed", { cause: result.error });
+  return result.stdout.trim();
+}
+
+function windowsScratchCommand(request) {
+  const system = process.env.SystemRoot;
+  if (scratchPathComponents("win32", system ?? "").length < 2) throw new Error("Windows system directory is unavailable");
+  const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0");
+  return JSON.parse(nativeScratchCommand(path.join(powershell, "powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-Command", windowsScratchScript], {
+      input: JSON.stringify(request).replace(/[^\x00-\x7f]/g, character =>
+        "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0")),
+      env: { SystemRoot: system, WINDIR: system, PSModulePath: path.join(powershell, "Modules") },
+    }));
+}
+
+function withinWindowsProfile(file, profiles) {
+  return profiles.some(profile => {
+    const relative = path.win32.relative(profile, file);
+    return !relative || (relative !== ".." && !relative.startsWith("..\\") && !path.win32.isAbsolute(relative));
+  });
+}
+
+function macDiskInfo(device, command) {
+  const plist = command("/usr/sbin/diskutil", ["info", "-plist", device]);
+  return JSON.parse(command("/usr/bin/plutil", ["-convert", "json", "-o", "-", "-"], { input: plist }));
+}
+
+function macBackingDisks(directory, command) {
+  // POSIX df gives the mounted device even when the path is below the mount point.
+  const device = command("/bin/df", ["-P", directory]).split("\n").at(-1).split(/\s+/)[0];
+  if (!/^\/dev\/disk\d+(?:s\d+)*$/.test(device)) return null;
+  const info = macDiskInfo(device, command);
+  if (info.GlobalPermissionsEnabled !== true || !["apfs", "hfs"].includes(info.FilesystemType)) return null;
+  const container = info.APFSContainerReference;
+  const physicalStores = info.APFSPhysicalStores ??
+    (info.FilesystemType === "apfs" && /^disk\d+$/.test(container) ?
+      macDiskInfo(container, command).APFSPhysicalStores : undefined);
+  const stores = info.FilesystemType === "apfs" ?
+    physicalStores?.map(store => store.APFSPhysicalStore) : [info.DeviceIdentifier];
+  if (!stores?.length || stores.some(store => !/^disk\d+(?:s\d+)*$/.test(store))) return null;
+  const disks = stores.map(store => macDiskInfo(store, command).ParentWholeDisk);
+  if (disks.some(disk => !/^disk\d+$/.test(disk) || macDiskInfo(disk, command).VirtualOrPhysical !== "Physical")) return null;
+  return disks;
+}
+
+function macAclRules(file, command) {
+  const [, ...rules] = command("/bin/ls", ["-lde", file], { env: { LC_ALL: "C" } }).split("\n");
+  return rules;
+}
+
+export function nativeScratchProbe(platform, file, {
+  stat = scratchStat, canonical = realpathSync.native, space = statfsSync,
+  defaultTemp = tmpdir(), profile = userInfo().homedir, environmentProfile = process.env.USERPROFILE,
+  uid = process.getuid?.(), windows = windowsScratchCommand, command = nativeScratchCommand,
+} = {}) {
+  const entry = scratchAncestry(platform, file, { stat, canonical });
+  if (!entry) return null;
+  const { parent, components, identity } = entry;
+  if (platform === "win32") {
+    const profiles = [profile, environmentProfile].filter(Boolean);
+    if (profiles.some(profile => !path.win32.isAbsolute(profile))) return null;
+    if (withinWindowsProfile(parent, profiles) || withinWindowsProfile(parent, profiles.map(profile => canonical(profile)))) return null;
+    const volumes = windows({
+      operation: "probe", parent, components, defaultTemp: canonical(defaultTemp),
+      localTemp: canonical(path.win32.join(profile, "AppData", "Local")),
+    });
+    if (!volumes?.candidate || !volumes.baseline || volumes.candidate.toLowerCase() === volumes.baseline.toLowerCase()) return null;
+  } else {
+    const baseline = canonical(defaultTemp);
+    if (identity.dev === stat(baseline).dev) return null;
+    if (components.some(component => {
+      const { uid: owner, mode } = stat(component);
+      return (owner !== 0n && owner !== BigInt(uid)) || (mode & 0o022n) !== 0n ||
+        macAclRules(component, command).some(rule => !/^\s*\d+:\s+(?:user|group):.+\sdeny\s/.test(rule));
+    })) return null;
+    const candidateDisks = macBackingDisks(parent, command);
+    const baselineDisks = candidateDisks && macBackingDisks(baseline, command);
+    if (!baselineDisks || candidateDisks.some(disk => baselineDisks.includes(disk))) return null;
+  }
+  const { bavail, bsize } = space(parent, { bigint: true });
+  return bavail * bsize >= minimumScratchBytes ? entry : null;
+}
+
+export function allocateNativeScratch(platform, entry, {
+  windows = windowsScratchCommand, command = nativeScratchCommand, stat = scratchStat, makeTemp = mkdtempSync,
+  uid = process.getuid?.(),
+} = {}) {
+  const { parent, components, identity } = entry;
+  const canonical = () => scratchPathKey(platform, realpathSync.native(parent)) === scratchPathKey(platform, parent);
+  const parentMatches = () => sameDirectory(identity, stat(parent)) && canonical();
+  if (!parentMatches()) return null;
+  let root;
+  let privateAcl;
+  if (platform === "win32") {
+    root = path.join(parent, "st-" + randomUUID());
+    if (stat(root, true)) return null;
+    try {
+      const result = windows({ operation: "create", parent, components, child: root });
+      if (result === null) return null;
+      if (typeof result?.private !== "boolean") throw new Error("Missing allocation readback");
+      privateAcl = result.private;
+    } catch (error) {
+      // The creator is synchronous. If no entry exists after it settles there
+      // is no allocation to reconcile. Never adopt an entry on lost readback.
+      if (!parentMatches() || stat(root, true)) {
+        throw new Error("Windows fixture scratch ownership is ambiguous", { cause: error });
+      }
+      return null;
+    }
+  } else {
+    try {
+      root = makeTemp(path.join(parent, "st-"));
+    } catch {
+      if (!parentMatches()) throw new Error("macOS fixture scratch parent changed during allocation");
+      return null;
+    }
+  }
+  const owned = stat(root);
+  const assertOwned = () => {
+    if (!parentMatches() || !sameDirectory(owned, stat(root)) ||
+        scratchPathKey(platform, realpathSync.native(root)) !== scratchPathKey(platform, root)) {
+      throw new Error("Fixture scratch ownership changed");
+    }
+  };
+  assertOwned();
+  let verified;
+  try {
+    verified = platform === "win32" ? privateAcl && privatePath(root) :
+      owned.uid === BigInt(uid) && (owned.mode & 0o7777n) === 0o700n && macAclRules(root, command).length === 0;
+  } catch {
+    verified = false;
+  }
+  if (!verified) {
+    assertOwned();
+    rmdirSync(root);
+    if (stat(root, true)) throw new Error("Rejected fixture scratch directory still exists after cleanup");
+    return null;
+  }
+  assertOwned();
+  return { root, assertOwned };
+}
+
+export function selectNativeScratch({ sharded, platform = process.platform, env = process.env,
+  probe = nativeScratchProbe, allocate = allocateNativeScratch, fallback = privateTemporaryDirectory,
+} = {}) {
+  if (sharded && ["win32", "darwin"].includes(platform)) {
+    const seen = new Set();
+    for (const source of [scratchOverride, "RUNNER_TEMP"]) {
+      const candidate = env[source];
+      if (!candidate) continue;
+      // Normalize only after rejecting aliases such as dot components.
+      const parent = scratchPathComponents(platform, candidate).at(-1);
+      if (!parent) continue;
+      const key = scratchPathKey(platform, parent);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let entry;
+      try {
+        entry = probe(platform, candidate);
+      } catch {
+        // A read-only probe failure makes this candidate unavailable.
+        continue;
+      }
+      if (!entry) continue;
+      const scratch = allocate(platform, entry);
+      if (scratch) return { ...scratch, source };
+    }
+  }
+  return { root: fallback("st-") };
 }
 
 function testFiles(filenames, root) {
@@ -227,9 +560,9 @@ function runTests(args, options = {}) {
   });
 }
 
-function isolatedRunnerEnvironment() {
-  return Object.fromEntries(Object.entries(process.env)
-    .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$)/i.test(name)));
+export function isolatedRunnerEnvironment(env = process.env) {
+  return Object.fromEntries(Object.entries(env)
+    .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$|AI_SKILLS_TEST_SCRATCH_ROOT$)/i.test(name)));
 }
 
 function unlockDirectory(dir) {
@@ -242,9 +575,14 @@ function unlockDirectory(dir) {
   }
 }
 
-async function runNativeFixtures(filenames, args, { serial = false, sharded = false } = {}) {
-  const root = privateTemporaryDirectory("st-");
+export async function runNativeFixtures(filenames, args, { serial = false, sharded = false,
+  selectScratch = selectNativeScratch, run = runTests,
+} = {}) {
+  const { root, assertOwned, source } = selectScratch({ sharded });
   try {
+    if (sharded && ["win32", "darwin"].includes(process.platform)) {
+      process.stdout.write(`Native fixture scratch: ${source ?? "private temporary fallback"}\n`);
+    }
     const config = path.join(root, "gitconfig");
     const templates = path.join(root, "templates");
     writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
@@ -286,10 +624,15 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       ].join("\n"));
       return file;
     });
-    return await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
+    return await run([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
   } finally {
-    if (process.platform !== "win32") unlockDirectory(path.join(root, "templates"));
-    rmSync(root, { recursive: true, force: true });
+    assertOwned?.();
+    try {
+      if (process.platform !== "win32") unlockDirectory(path.join(root, "templates"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    if (assertOwned && scratchStat(root, true)) throw new Error("Fixture scratch directory still exists after cleanup");
   }
 }
 
