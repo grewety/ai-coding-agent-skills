@@ -9,7 +9,7 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/227
 
 ## Why
 
-`npm test` is about 98 to 99 percent of the macOS and Windows verification jobs
+`npm test` is about 97 to 99 percent of the macOS and Windows verification jobs
 (for example, baseline `main` at `2f9de3b`, CI run `47633702237`, took `1267.0 s`
 job / `1248.2 s` `npm test` on `macos-latest` and `1889.0 s` job / `1844.4 s`
 `npm test` on `windows-latest` against `115.0 s` job / `108.2 s` `npm test` on

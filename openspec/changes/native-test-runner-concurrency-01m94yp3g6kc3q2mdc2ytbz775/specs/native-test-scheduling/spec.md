@@ -10,25 +10,25 @@ and require same-runner evidence before any higher concurrency is credited.
 
 ### Requirement: Bounded native fixture concurrency
 
-The test runner SHALL schedule sharded native fixture runs with at most the
-smaller of the platform process limit — four processes on macOS and other
-platforms, eight on Windows — and the available parallelism, and SHALL never
-schedule fewer than one process.
+Without a valid concurrency override, the test runner SHALL schedule sharded
+native fixture runs with at most the smaller of the platform process limit —
+four processes on macOS and other platforms, eight on Windows — and the
+available parallelism, and SHALL never schedule fewer than one process.
 
 #### Scenario: Sharded macOS run
 
-- **WHEN** a sharded native run starts on macOS reporting three available CPUs
+- **WHEN** a sharded native run starts on macOS reporting three available CPUs without a concurrency override
 - **THEN** the runner schedules at most three concurrent fixture processes
 - **AND** every fixture keeps its private home, temporary and Git configuration paths
 
 #### Scenario: Sharded macOS run on a larger host
 
-- **WHEN** a sharded native run starts on macOS reporting eight available CPUs
+- **WHEN** a sharded native run starts on macOS reporting eight available CPUs without a concurrency override
 - **THEN** the runner schedules at most four concurrent fixture processes
 
 #### Scenario: Sharded Windows run
 
-- **WHEN** a sharded native run starts on Windows reporting eight available CPUs
+- **WHEN** a sharded native run starts on Windows reporting eight available CPUs without a concurrency override
 - **THEN** the runner schedules at most eight concurrent fixture processes
 
 #### Scenario: Single available CPU
@@ -41,8 +41,8 @@ schedule fewer than one process.
 The runner SHALL keep `--serial` at one fixture process and unsharded native
 runs at the smaller of four processes and available parallelism, ignoring any
 environment concurrency override. Configured shard counts, duration estimates,
-job ordering and fixture isolation SHALL remain unchanged from baseline, with
-effective per-file shards bounded by effective concurrency.
+job ordering and fixture isolation SHALL NOT depend on the concurrency override,
+except that effective per-file shards are bounded by effective concurrency.
 
 #### Scenario: Serial inventory
 

@@ -61,6 +61,13 @@ deadlines.
 | Delivered `7e4c420` | `47633121733` | `ubuntu-latest` | pass | 102.0 s | 90.4 s |
 | Delivered `7e4c420` | `47633121733` | `macos-latest` | pass | 1173.0 s | 1158.2 s |
 | Delivered `7e4c420` | `47633121733` | `windows-latest` | pass | 1687.0 s | 1645.7 s |
+| Delivered `b998839` | `47640357110` | `ubuntu-latest` | pass | 117.0 s | 104.9 s |
+| Delivered `b998839` | `47640357110` | `macos-latest` | pass | 1366.0 s | 1352.5 s |
+| Delivered `b998839` | `47640357110` | `windows-latest` | pass | 1849.0 s | 1801.8 s |
+
+Observed hosted runner variance across unchanged default-bound runs spans
+`1100.0 s` to `1366.0 s` on `macos-latest` and `1072.0 s` to `1889.0 s` on
+`windows-latest`.
 
 ### Five slowest suites / top-level tests per measured run
 
@@ -73,12 +80,17 @@ deadlines.
 - **Delivered `7e4c420` (`run 47633121733`):**
   - `macos-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (165.9 s), `sealed Goal-First PR-fix lineage` (118.0 s), `Task-Guided results admit a sealed isolated review` (114.8 s), `Goal-First local dispatch, correction and acceptance` (96.0 s), `Task-Guided PR-fix readiness` (95.3 s).
   - `windows-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (414.0 s), `sealed Goal-First PR-fix lineage` (338.1 s), `Task-Guided PR-fix readiness` (279.1 s), `Task-Guided results admit a sealed isolated review` (252.2 s), `clean rebase retains original independent review` (220.3 s).
+- **Delivered `b998839` (`run 47640357110`):**
+  - `macos-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (195.0 s), `sealed Goal-First PR-fix lineage` (163.6 s), `Task-Guided PR-fix readiness` (135.7 s), `Task-Guided results admit a sealed isolated review` (131.1 s), `Goal-First local dispatch, correction and acceptance` (104.6 s).
+  - `windows-latest`: `Task-Guided PR-fix receipt and forged-gate controls` (454.4 s), `sealed Goal-First PR-fix lineage` (361.6 s), `Task-Guided PR-fix readiness` (301.5 s), `Task-Guided results admit a sealed isolated review` (280.8 s), `clean rebase retains original independent review` (234.5 s).
 
 ## Decisions
 
-1. **Pure scheduling function.** `nativeFixtureConcurrency()` is exported and
-   takes `sharded`, `serial`, `parallelism`, `platform` and `override`, so the
-   policy is unit-testable without spawning processes.
+1. **Pure scheduling function and env helper.** `nativeFixtureConcurrency()` is
+   exported and takes `sharded`, `serial`, `parallelism`, `platform` and
+   `override`, and `nativeFixtureConcurrencyFromEnv()` reads
+   `AI_SKILLS_TEST_CONCURRENCY` from `env` (defaulting to `process.env`), so
+   both the policy and its environment wiring are unit-testable.
 2. **Default stays safe.** Sharded native runs use the smaller of the platform
    process limit — four on macOS and other platforms, eight on Windows — and the
    available parallelism; unsharded runs use `min(4, parallelism)`; `--serial`

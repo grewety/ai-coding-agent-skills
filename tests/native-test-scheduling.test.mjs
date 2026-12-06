@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { nativeFixtureConcurrency } from "./test-shards.mjs";
+import { nativeFixtureConcurrency, nativeFixtureConcurrencyFromEnv } from "./test-shards.mjs";
 
 const sharded = (options) => nativeFixtureConcurrency({ sharded: true, ...options });
 
@@ -44,4 +45,19 @@ test("the override is bounded and malformed values fall back to the computed bou
   }
   assert.equal(sharded({ platform: "win32", parallelism: 16, override: "abc" }), 8);
   assert.equal(sharded({ platform: "win32", parallelism: 16, override: "0" }), 8);
+});
+
+test("environment override wiring reads AI_SKILLS_TEST_CONCURRENCY only for sharded native runs", () => {
+  const env = { AI_SKILLS_TEST_CONCURRENCY: "6" };
+  assert.equal(nativeFixtureConcurrencyFromEnv({ sharded: true, platform: "darwin", parallelism: 3 }, env), 6);
+  assert.equal(nativeFixtureConcurrencyFromEnv({ sharded: false, platform: "darwin", parallelism: 8 }, env), 4);
+  assert.equal(nativeFixtureConcurrencyFromEnv({ sharded: true, serial: true, platform: "win32", parallelism: 8 }, env), 1);
+  const moduleUrl = new URL("./test-shards.mjs", import.meta.url).href;
+  const child = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", `import { nativeFixtureConcurrencyFromEnv } from ${JSON.stringify(moduleUrl)}; process.stdout.write(String(nativeFixtureConcurrencyFromEnv({ sharded: true, platform: "darwin", parallelism: 3 })));`],
+    { env: { ...process.env, AI_SKILLS_TEST_CONCURRENCY: "6" }, encoding: "utf8" },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout, "6");
 });

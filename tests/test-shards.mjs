@@ -23,6 +23,10 @@ export function nativeFixtureConcurrency({ sharded = false, serial = false, para
   return Math.max(1, Math.min(platformLimit, parallelism));
 }
 
+export function nativeFixtureConcurrencyFromEnv(options = {}, env = process.env) {
+  return nativeFixtureConcurrency({ ...options, override: env?.AI_SKILLS_TEST_CONCURRENCY });
+}
+
 const PORTABLE_TEST_FILES = [
   "change-guard.test.mjs",
   "ci-supply-chain.test.mjs",
@@ -245,7 +249,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     const templates = path.join(root, "templates");
     writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
     mkdirSync(templates);
-    const concurrency = nativeFixtureConcurrency({ sharded, serial, override: process.env.AI_SKILLS_TEST_CONCURRENCY });
+    const concurrency = nativeFixtureConcurrencyFromEnv({ sharded, serial });
     const jobs = filenames.flatMap(name => {
       const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
       const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;
