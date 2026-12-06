@@ -238,9 +238,12 @@ export async function startSupervisor(directory, launch, binding, limits, deadli
 
 export async function supervisorState(directory, binding) {
   const names = ["supervisor", "worker", "delivered", "session", "wait", "resumed", "settlement"];
-  // Read settlement first. Its existence makes every earlier record final.
+  // Read later records first. Their required predecessors have already been published.
   const settlement = await readState(directory, "settlement.json", true, 24 * 1024 * 1024);
-  const values = await Promise.all(names.slice(0, -1).map((name) => readState(directory, name + ".json", true)));
+  const values = [];
+  for (let index = names.length - 2; index >= 0; index--) {
+    values[index] = await readState(directory, names[index] + ".json", true);
+  }
   const state = Object.fromEntries(names.map((name, i) => [name, i === values.length ? settlement : values[i]]));
   for (const item of [...values, settlement].filter(Boolean)) need(equal(item.binding, binding), "Original supervisor binding changed");
   if (!state.supervisor) {
