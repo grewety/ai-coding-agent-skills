@@ -12,7 +12,7 @@ change: native-test-runner-concurrency-01m94yp3g6kc3q2mdc2ytbz775
 
 ## 2. Retained performance evidence and candidate readiness
 
-- [ ] 2.1 Retain the measured baseline and candidate wall timings for the macOS and Windows jobs on the required runner class, together with the five slowest suites, and record the comparison with the exact candidate revision. Treat material slowdown, a new timeout, an out-of-memory failure or a new fixture flake as an abort condition that retains the default bound or lowers the override instead of crediting the candidate. Retain gate evidence and obtain independent exact-candidate review within the held local grant.
+- [x] 2.1 Retain the measured baseline and candidate wall timings for the macOS and Windows jobs on the required runner class, together with the five slowest suites, and record the comparison with the exact candidate revision. Treat material slowdown, a new timeout, an out-of-memory failure or a new fixture flake as an abort condition that retains the default bound or lowers the override instead of crediting the candidate. Retain gate evidence and obtain independent exact-candidate review within the held local grant.
 
 Publishing, integration, protected closeout, issue closure and any wiki updates
 require separate grants. This change ends at local candidate readiness and the
