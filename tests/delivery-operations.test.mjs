@@ -26,6 +26,125 @@ const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", ski
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
+test("serialized publication rebase reconciles a companion and invalidates the prepared head", async t => {
+  const repo = await scratch(t);
+  gitIn(repo, "init", "-qb", "main");
+  gitIn(repo, "config", "user.name", "Test");
+  gitIn(repo, "config", "user.email", "test@example.com");
+  await write(repo, "versions.md", "First: 1.0\nSecond: 1.0\n");
+  gitIn(repo, "add", "versions.md");
+  gitIn(repo, "commit", "-qm", "base");
+  gitIn(repo, "switch", "-qc", "wave-second");
+  await write(repo, "versions.md", "First: 1.0\nSecond: 1.1\n");
+  gitIn(repo, "commit", "-qam", "second companion");
+  const previouslyReviewed = gitIn(repo, "rev-parse", "HEAD");
+  gitIn(repo, "switch", "-q", "main");
+  await write(repo, "versions.md", "First: 1.1\nSecond: 1.0\n");
+  gitIn(repo, "commit", "-qam", "first companion");
+  const integrated = gitIn(repo, "rev-parse", "HEAD");
+  gitIn(repo, "switch", "-q", "wave-second");
+  assert.throws(() => gitIn(repo, "merge-base", "--is-ancestor", integrated, previouslyReviewed));
+  assert.throws(() => gitIn(repo, "rebase", "main"), /could not apply/);
+  await write(repo, "versions.md", "First: 1.1\nSecond: 1.1\n");
+  gitIn(repo, "add", "versions.md");
+  run("git", ["-C", repo, "-c", "core.editor=true", "rebase", "--continue"], {
+    env: { ...process.env, GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" },
+  });
+  assert.equal(gitIn(repo, "rev-parse", "HEAD^"), integrated);
+  assert.notEqual(gitIn(repo, "rev-parse", "HEAD"), previouslyReviewed);
+  assert.equal(gitIn(repo, "show", "HEAD:versions.md"), "First: 1.1\nSecond: 1.1");
+});
+
+const waveArchiveCli = process.env.OPENSPEC_WAVE_TEST_CLI;
+
+test("native wave archive preserves two members and promotes current specs in scratch", {
+  skip: waveArchiveCli ? false : "set OPENSPEC_WAVE_TEST_CLI to the pinned OpenSpec 2.3.0 JavaScript entrypoint",
+}, async t => {
+  assert.ok(path.isAbsolute(waveArchiveCli), "use an absolute CLI entrypoint");
+  const repo = await scratch(t);
+  const profile = path.join(repo, "profile");
+  await mkdir(profile);
+  const cli = (...args) => run(process.execPath, [waveArchiveCli, ...args], {
+    cwd: repo,
+    env: { ...process.env, HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: profile, DO_NOT_TRACK: "1" },
+  });
+  assert.equal(cli("--version"), "2.3.0");
+  const { stampPromotedSpecs, verifyRecordOnlyClosure } = await import(new URL(
+    "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs", import.meta.url));
+  gitIn(repo, "init", "-qb", "main");
+  gitIn(repo, "config", "user.name", "Test");
+  gitIn(repo, "config", "user.email", "test@example.com");
+  await mkdir(path.join(repo, "openspec/specs/release-train-supervision"), { recursive: true });
+  await write(repo, "openspec/config.yaml", "schema: spec-driven\n");
+  const currentPath = "openspec/specs/release-train-supervision/spec.md";
+  const current = await readFile(new URL(`../${currentPath}`, import.meta.url), "utf8");
+  await write(repo, currentPath, current);
+  const members = [
+    { change: "wave-existing", capability: "release-train-supervision", delta: current.match(
+      /^### Requirement: Operator wave decision\r?\n[\s\S]*?(?=^### Requirement:)/m)?.[0].trimEnd(), operation: "MODIFIED" },
+    {
+      change: "wave-fresh",
+      capability: "published-evidence",
+      purpose: "Define how Drivers retain factual integration evidence for a wave.",
+      delta: "### Requirement: Record verified evidence\n\nThe Driver SHALL record verified evidence.\n\n"
+        + "#### Scenario: Accepted evidence\n\n- **WHEN** a member's evidence is accepted\n- **THEN** the Driver retains the result.\n",
+      operation: "ADDED",
+    },
+  ];
+  for (const [index, member] of members.entries()) {
+    const active = `openspec/changes/${member.change}`;
+    await mkdir(path.join(repo, active, "specs", member.capability), { recursive: true });
+    await write(repo, `${active}/.openspec.yaml`, "schema: spec-driven\ncreated: 2026-01-12\n");
+    const identity = artifact => `---\nmetadata_version: 1\nartifact: ${artifact}\nchange: ${member.change}\n`;
+    await write(repo, `${active}/proposal.md`, identity("proposal")
+      + `github_issue: https://github.com/example/project/issues/${index + 1}\n---\n# Wave member\n\n## Why\n\nTest native promotion.\n\n## What Changes\n\nUpdate a capability.\n`);
+    await write(repo, `${active}/design.md`, identity("design") + "---\n# Design\n\nArchive with the native CLI.\n");
+    await write(repo, `${active}/tasks.md`, identity("tasks") + "---\n# Tasks\n\n- [x] 1.1 Complete fixture.\n");
+    assert.ok(member.delta, `missing delta for ${member.change}`);
+    const purpose = member.purpose ? `## Purpose\n\n${member.purpose}\n\n` : "";
+    await write(repo, `${active}/specs/${member.capability}/spec.md`,
+      `${purpose}## ${member.operation} Requirements\n\n${member.delta.trimEnd()}\n`);
+    member.before = await snapshotFiles(path.join(repo, active));
+  }
+  gitIn(repo, "add", "openspec");
+  gitIn(repo, "commit", "-qm", "merged wave members");
+  const verified = gitIn(repo, "rev-parse", "HEAD");
+  for (const member of members) {
+    assert.match(cli("archive", member.change, "--yes"), /archived/i);
+    stampPromotedSpecs({ repo, change: member.change, base: verified });
+    const archives = "openspec/changes/archive";
+    const destination = (await readdir(path.join(repo, archives))).filter(name => name.endsWith(`-${member.change}`));
+    assert.equal(destination.length, 1);
+    assert.match(destination[0], /^\d{4}-\d{2}-\d{2}-/);
+    member.archive = `${archives}/${destination[0]}`;
+    assert.deepEqual(await snapshotFiles(path.join(repo, member.archive)), member.before);
+    assert.equal(await exists(path.join(repo, "openspec/changes", member.change)), false);
+    const receipt = JSON.stringify({ change: member.change, verified, gate: "fixture-pass" });
+    member.receiptPath = `${member.archive}/evidence/integration.json`;
+    member.receiptSha256 = digest(receipt);
+    await mkdir(path.join(repo, member.archive, "evidence"));
+    await write(repo, member.receiptPath, receipt);
+  }
+  assert.ok((await lstat(path.join(repo, currentPath))).size <= 45_000);
+  const newSpec = await read(repo, "openspec/specs/published-evidence/spec.md");
+  assert.match(newSpec, /^---\nmetadata_version: 1\nartifact: spec\ncapability: published-evidence\n---/);
+  assert.ok(newSpec.includes(members[1].purpose), "native archive promotes the new capability's Purpose");
+  assert.match(newSpec, /### Requirement: Record verified evidence/);
+  assert.match(cli("validate", "--all", "--strict"), /0 failed/);
+  const metadata = fileURLToPath(new URL("../scripts/validate-openspec-metadata.mjs", import.meta.url));
+  assert.equal(JSON.parse(run(process.execPath, [metadata, "--root", repo, "--require-issue"])).ok, true);
+
+  gitIn(repo, "add", "openspec");
+  gitIn(repo, "commit", "-qm", "archive wave");
+  const head = gitIn(repo, "rev-parse", "HEAD");
+  const paths = gitIn(repo, "diff", "--name-only", "--no-renames", verified, head).split(/\r?\n/);
+  assert.ok(paths.every(file => file.startsWith("openspec/")));
+  for (const { before, ...member } of members) {
+    assert.ok(paths.includes(member.receiptPath));
+    assert.throws(() => verifyRecordOnlyClosure({ repo, verified, head, ...member }), /Non-archive content changed/);
+  }
+});
+
 test("the Supervisor CLI playbooks use portable examples and external model selection", async () => {
   const reference = await readFile(new URL("release-train-supervisor/references/cli-efficiency.md", skills), "utf8");
   const modelAlias = /\b(?:claude-(?:opus|sonnet|haiku)|gpt|gemini|grok)[-\w.]*-?\d+(?:[-.][\w]+)*\b|\b(?:opus|sonnet|haiku|o[34](?:-mini)?|(?:gpt|gemini|grok)-latest)\b/i;

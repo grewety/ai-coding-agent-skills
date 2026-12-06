@@ -673,6 +673,43 @@ If `pin-note` and another active change both edit `openspec/specs/notes/spec.md`
 stop before either merges and reconcile the overlap. A clean Git merge of the
 two files is not combined-system evidence.
 
+### Review before push and close an adopted wave
+
+Before the first `git push` or `gh pr create`, the Driver finishes local
+code, spec and guide corrections, runs the approved gates, and obtains fresh
+independent read-only review of the exact committed candidate. Use the
+[push-suppression checklist](../skills/software-development/openspec-delivery/references/integration.md#review-before-push)
+to hold cosmetic follow-ups that add no runtime signal or acceptance correction.
+A hosted-only measurement requires a distinct bounded grant. Recheck live
+protection, triggers and publication authority before writing.
+
+The [adopted Supervisor route](../skills/software-development/openspec-delivery/references/integration.md#supervisor-coordinated-wave-closure)
+allows protected implementation PRs with committed deltas to defer spec promotion,
+archive and issue closure. Verify explicit adoption and phase authority. Serialize
+publication, rebase unpublished branches onto verified `origin/main`, union-merge
+approved `parallel_companions` and renew exact-head gates and review after any
+head change. Use `Refs #<issue>`. Reconcile a behind PR or ambiguous publication
+before retrying. Keep the existing two-PR finish for a single change.
+
+After all implementations in an authorized wave of at least two changes merge,
+pin the common integrated target and verify each member's gates and receipt
+provenance. Rehearse native archive and promotion in scratch, validate the
+45,000-byte current-spec ceiling, and prepare one separately authorized
+`openspec/**`-only closure PR. The exact closure SHA requires strict OpenSpec
+and issue metadata validation, full local tests and build, and fresh independent
+read-only Direct-CLI worktree review covering every archive, promotion and receipt.
+#242's fast path applies to an eligible PR diff and retains the required
+`verify` and applicable Aikido checks. A main-push run follows its existing route.
+
+Use factual `Refs #<issue>` lines in the closure PR. After the protected
+default-branch merge, verify every member's specs, archive and receipt. Explicitly
+close each verified issue using `gh issue close` under the closure grant and read
+back its closed state. A missing, ambiguous or out-of-scope result keeps
+acceptance pending. The archive follows the merged implementations so its
+receipts can name actual integrated verification. Archiving inside parallel
+implementation PRs would risk current-spec conflicts while still running full
+three-OS verification.
+
 ## Authorities
 
 | Concern | Authority |
@@ -903,10 +940,10 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.23.5 and `openspec-next` 0.11.0 in
-`openspec-development` 1.23.5, and core skill 0.37.5 in
-`autonomous-orchestration` 1.27.6. The `delivery-operations` bundle is 1.12.0,
-Supervisor is 1.8.0, and wiki sync is 1.8.1.
+Current source versions are delivery 1.23.6 and `openspec-next` 0.11.0 in
+`openspec-development` 1.23.6, and core skill 0.37.5 in
+`autonomous-orchestration` 1.27.6. The `delivery-operations` bundle is 1.12.1,
+Supervisor is 1.8.1, and wiki sync is 1.8.1.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
 use the installed package for offline baseline previews and require separate
 authorization for vault and target-repository writes.

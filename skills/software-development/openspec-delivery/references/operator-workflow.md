@@ -54,6 +54,14 @@ packets for paid inference. Use the exact authority verified by `ADMISSION`
 for the selected mode and phase. Codex still applies its permission checks.
 Use the original single-run authority procedure under inherited policy.
 
+Before first publication, verify the clean exact implementation SHA, its full
+local gates and fresh independent review using the
+[push-suppression checklist](integration.md#review-before-push). A changed base
+or head requires new evidence after local reconciliation. For the separately
+authorized [Supervisor wave closure](integration.md#supervisor-coordinated-wave-closure),
+bind a fresh read-only Direct-CLI worktree session to the whole closure base and
+SHA. Verify factual coverage of every member before admitting publication.
+
 ## Prepare, review and freeze
 
 1. On a short proposal or `/goal draft`, read the inline goal or named note,

@@ -24,13 +24,15 @@ decision, bounded wait, and same-head resume under the retained finish grant.
    [promoted spec identity guard](delivery-runtime.md#promoted-spec-identity)
    before metadata validation and the implementation commit. The pre-promotion
    HEAD supplies the committed delta inventory.
-   Use [finish readiness](delivery-runtime.md#handover-and-finish-readiness)
+   For single-change finish, use [finish readiness](delivery-runtime.md#handover-and-finish-readiness)
    to verify native outcome completion, requirement promotion and current-spec
    metadata at that SHA. A deficiency belongs in the implementation candidate
    and requires fresh gates and review before first publication.
 3. Inspect the actual remote target and current capability specifications. Include
-   updated implemented specs and stable visuals in the implementation PR; proposed
-   visuals remain change-owned. Reconcile semantic overlaps even if Git merges cleanly.
+   updated implemented specs in the single-change implementation PR. Apply the
+   authorized deferral below for a [Supervisor wave](#supervisor-coordinated-wave-closure).
+   Include stable visuals in the implementation PR; proposed visuals remain
+   change-owned. Reconcile semantic overlaps even if Git merges cleanly.
    Rebased/conflict-resolved candidates require renewed candidate review and gates.
 4. Verify actual protection and entitlement: required review and up-to-date combined
    checks, or a configured merge queue whose CI runs on `merge_group`. Verify direct
@@ -44,6 +46,29 @@ decision, bounded wait, and same-head resume under the retained finish grant.
    readback, not a blind retry. The pull request is the review record of the
    candidate. Use a plain issue reference when a documentation issue exists; do
    not close a still-unverified request.
+
+### Review before push
+
+Before the first `git push` or `gh pr create`, run the approved local gates and
+obtain fresh independent read-only review of the clean committed candidate's
+exact SHA. Resolve code, spec and documentation findings locally. Repeat the
+required exact-head gates and independent review after any candidate change,
+including a rebase or a companion conflict resolution. Check applicable
+readiness and publication authority before sending the reviewed head.
+
+Use this push-suppression checklist before every implementation publication:
+
+- Finish all required edits locally while the candidate is unpublished.
+- For a published candidate, hold cosmetic wording or formatting edits that
+  add no runtime verification signal and do not correct acceptance. Inspect the
+  full diff for semantic changes, including test, spec, packaging and workflow
+  changes. A factual correction or required fix needs an authorized finding
+  disposition and renewed exact-head evidence. Stop if classification is unclear.
+- Verify the target, protection, trigger inventory and reservations before any
+  authorized write. A hosted-only measurement requires a separate bounded
+  grant naming why local execution cannot provide it, the exact experiment
+  head, events, spend and deadline. The final implementation SHA still needs
+  passing gates, independent review and protected checks.
 
 ## Integration and verification
 
@@ -122,6 +147,70 @@ The receipt is evidence for the named integrated verification, not a prediction
 about its own publication. Closure CI checks the closure diff; remote readback
 proves the closure merge. Do not open an extra PR merely to attest the previous
 receipt PR. Stop at this one change; no next-task dispatch or release is implied.
+
+## Supervisor-coordinated wave closure
+
+Use this operator-controlled procedure only when the verified integrated parent
+explicitly adopts it and separate authority covers protected implementation
+publication with deferred spec promotion, archive and issue closure for a wave
+of at least two members. A single change uses the existing two-PR finish route.
+Its readiness, receipt replay and single-change `relocatedPlan` checks retain
+their original scope. Use ordinary exact-candidate review of the actual
+implementation head, including completed native tasks and committed deltas.
+The existing task-completion-child exception still requires current-spec
+promotion.
+
+1. Prepare concurrently and publish implementation PRs in order. Verify the
+   predecessor's protected merge and required evidence before publishing the
+   next PR. Fetch and rebase each unpublished candidate onto verified
+   `origin/main`. Union-merge approved `parallel_companions` edits, confirm
+   literal version pins and reconcile semantic capability overlaps. Stop on
+   planning or scope drift. A changed head invalidates exact-head gates and
+   review, even for a clean rebase. Use `Refs #<issue>` on implementation PRs.
+   If a published PR becomes behind or a write outcome is ambiguous, reconcile
+   the original PR and grant before any retry or additional push.
+2. After every admitted implementation PR merges to `main`, pin the shared
+   integrated base. Verify each member's exact reviewed and merged candidate,
+   plan and committed deltas, passing integrated gates, and distinct issue.
+   Require a separate bounded closure grant naming the repository, base, ordered
+   members, promotion scope, required gates, trigger limits and permitted
+   publication and issue writes. Stop on missing, stale or out-of-scope
+   evidence, duplicate identities or changed membership.
+3. Rehearse native archive and promotion in isolated scratch space. At the pinned
+   base in the closure worktree, reconcile overlaps and run
+   `openspec archive <id> --yes` for each verified member in dependency order.
+   Verify each dated archive preserves the original files and modes. Keep the
+   common base at HEAD through each
+   [identity stamp](delivery-runtime.md#promoted-spec-identity) so newly created
+   current specs are stamped from committed deltas. Check that a new
+   capability's reviewed delta supplies its Purpose for native promotion.
+   Verify the merged requirements and preserve unrelated current-spec content. Respect the
+   project's spec byte caps, including the 45,000-byte limit for
+   `release-train-supervision/spec.md` in this distribution. Record one
+   independently pinned factual integration receipt per member from actual
+   gate evidence. Reconcile a partial scratch result before preparing a candidate.
+4. Verify the complete diff and history are strictly `openspec/**` and contain
+   only approved spec promotions, canonical archive moves and receipt additions.
+   Run `openspec validate --all --strict`,
+   `npm run validate:openspec -- --require-issue`, `npm test`, `npm run build`
+   and any other required closure gates on the exact committed closure SHA.
+   Obtain fresh independent read-only Direct-CLI worktree review of the exact
+   closure SHA and pinned base, covering every member's archive, receipt and
+   promotion against integrated evidence. Use the qualified host, review
+   authority and bounded record custody. The single-change `relocatedPlan`
+   route does not establish batch review. A partial review, unavailable qualified
+   worktree route, or changed base or head stops publication until verified.
+5. Open one authorized protected batch PR with factual `Refs #<issue>` lines.
+   Keep closing keywords out of its body and commits. Confirm live triggers
+   and all exact-head checks, including protected `verify`, applicable Aikido
+   and required reviews. The hosted fast path still uses the required aggregate
+   check. Read back the protected default-branch merge, containing target and
+   every member's promoted specs, archive and receipt before any issue write.
+   Under the closure grant, explicitly run `gh issue close` for each verified
+   issue and read back its closed disposition. Keep acceptance pending on
+   incomplete or ambiguous evidence and reconcile the same batch before retry.
+   Verify retirement eligibility and settle any separately authorized cleanup
+   before the Supervisor records the wave recap.
 
 ## Protected finish checkpoints
 

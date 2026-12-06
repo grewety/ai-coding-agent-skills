@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.8.0
+version: 1.8.1
 ---
 
 # Supervise a release train
@@ -111,6 +111,13 @@ One authorized writer updates the selected [brief checkpoint](templates/brief-ch
 Use the [Driver handover contract](references/handover.md) for private schema and CLI details. A valid handover or decision is an observation. Verify the separately held approval or grant before using it.
 
 ## 7. Close a wave and verify continuation
+
+For an explicitly adopting project with separate phase authority, follow
+[ordered publication and batched closure](references/wave-train.md#ordered-publication-and-batched-closure).
+Drivers may prepare concurrently. Publish one reviewed implementation at a time
+and reconcile one protected archive PR after at least two implementation merges.
+Verify each member's receipt, archive, promoted specs and explicit issue closure
+before treating the wave as accepted.
 
 Follow the [bounded Wave-Train contract](references/wave-train.md) from an
 explicit train entrypoint or separately authorized train continuation. For an

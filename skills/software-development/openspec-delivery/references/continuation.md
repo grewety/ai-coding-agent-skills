@@ -126,6 +126,13 @@ Missing actual approval or unresolved operator restrictions still stop execution
 
 ## Finish is one bounded terminal authorization
 
+This section covers single-change finish. For the separately authorized
+[Supervisor wave route](integration.md#supervisor-coordinated-wave-closure),
+retain the pinned ordered membership, each implementation's evidence and
+the shared closure grant. On resume, reconcile the original closure SHA, PR,
+protected merge and per-member specs, archives, receipts and issue dispositions
+before any further write. Never replay a settled merge or issue close.
+
 `finish <name>` covers the named change's protected publication/integration,
 post-merge verification, receipt and native archive, record-only closure PR,
 issue closure after acceptance, and clean dedicated workspace retirement. It

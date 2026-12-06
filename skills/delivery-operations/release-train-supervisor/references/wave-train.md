@@ -131,6 +131,45 @@ safety checks still need their own evidence.
    signature as `recoverySignature`. Recovery authorizes only the signed
    settlement. Keep the operator private key outside the shared records.
 
+## Ordered publication and batched closure
+
+Use the adopter's protected integration procedure only when the verified
+integrated parent explicitly adopts wave batching and the Operator grants the
+named implementation and closure phases separately. A one-member wave uses
+the existing single-change two-PR procedure.
+
+1. Retain the approved ordered members and companion scope. Drivers can
+   prepare in parallel. Ask the next authorized Driver to verify its
+   predecessor's protected merge and rebase its unpublished candidate onto
+   verified `origin/main` before first publication. Union-merge only approved
+   `parallel_companions`, verifying literal pins and semantic spec overlap.
+   Gate and independently review the exact rebased SHA before push. Use
+   `Refs #<issue>` on implementation PRs. If a published PR becomes behind
+   or a publication is ambiguous, reconcile its exact remote state and retained
+   authority before any retry or additional push.
+2. With at least two merged implementations on `main` and every admitted
+   member settled, verify the common integrated base, each exact candidate
+   and merge, committed deltas, passing integrated gates and issue identities.
+   Verify the separate bounded closure grant for that base, membership,
+   promotion scope, checks, triggers, publication and issue effects. Select one
+   authorized closure Driver. Stop on duplicate, missing, stale or out-of-scope
+   evidence and retain the actual incomplete checkpoint.
+3. Require a scratch rehearsal and the exact batch of native archives and
+   approved spec promotions, with one factual integration receipt per member.
+   For this distribution verify the 45,000-byte Supervisor current-spec cap.
+   Confirm an `openspec/**`-only closure diff and full local closure gates on
+   the exact SHA. A fresh independent read-only Direct-CLI worktree review of
+   the pinned base and closure SHA must cover all archives, promoted specs and
+   receipts. Renew gates and review if the base or head changes.
+4. Require one protected closure PR using factual `Refs #<issue>` lines.
+   Confirm exact-head `verify`, applicable Aikido and required reviews.
+   Read back its default-branch merge and every member's verified specs,
+   archive and receipt before any issue write. The closure Driver explicitly
+   closes the verified issues under the grant and reads back their disposition.
+   Keep acceptance pending for an incomplete or ambiguous result. Reconcile
+   the same batch before retry. Use the per-member acceptance evidence in the
+   wave recap before any successor.
+
 ## Rotate with fresh context
 
 Start each successor at 0% carried conversation context. Supply only the

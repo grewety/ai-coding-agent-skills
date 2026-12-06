@@ -37,6 +37,15 @@ head. Keep complete stdout, stderr, exit status, and log paths in private
 evidence. Report a brief result and selected failure lines with the log location.
 Candidate readiness requires passing exact-head gates and independent review.
 
+Apply the adopting workflow's review-before-push checklist. Complete required
+edits while unpublished, hold a cosmetic follow-up that has no runtime or
+acceptance effect, and renew exact-head gates and independent review after a
+rebase or approved companion reconciliation. Bind hosted-only measurements to
+a separate bounded grant. For an eligible
+[batched wave closure](wave-train.md#ordered-publication-and-batched-closure),
+retain the complete local gate and factual review evidence even when hosted CI
+takes its fast path.
+
 ## Antigravity CLI (`agy`)
 
 - Use `@` to target the relevant file or directory. Explore the scoped context,
