@@ -199,6 +199,18 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   }
   const guide = await readFile(new URL("docs/delivery-operations.md", root), "utf8");
   assert.match(guide, /release-train-supervisor\/references\/driver-safeguards\.md/);
+  const reference = "skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md";
+  assert.match(supervisorSkill, /\]\(references\/cli-efficiency\.md\)/);
+  for (const file of ["README.md", "docs/delivery-operations.md", "docs/claude-installation.md",
+    "docs/openspec-workflow.md", "docs/openspec-operator-runbook.md", "docs/claude-reviewer.md"]) {
+    const source = await readFile(new URL(file, root), "utf8");
+    const target = file.startsWith("docs/") ? `../${reference}` : reference;
+    assert.ok(source.includes(`](${target})`), file);
+    if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
+      assert.match(source, /1\.12\.0/);
+      assert.match(source, /Supervisor is 1\.8\.0/);
+    }
+  }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
     /Node 22\+/, /naming helper/, /receipt SHA-256/, /preserve newer notes/i, /Live adoption/,
     /180–360 second fallback/, /Reconcile\s+live Git and GitHub/, /wiki-check --strict/,

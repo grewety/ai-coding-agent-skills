@@ -588,3 +588,37 @@ The Supervisor SHALL inspect the adopting project's `PROJECT.md` companion decla
 - **WHEN** a test or documented source version requires a companion edit outside proposed scope
 - **THEN** the helper reports the path, evidence and required disposition before freeze
 - **AND** unresolved scope or parallel ownership conflicts block admission without changing the plan or adding authority
+
+### Requirement: Bound phase brief and terminal prompt
+
+The Supervisor SHALL dispatch with a private disk-backed brief and bounded trigger.
+
+#### Scenario: Dispatch an authorized phase
+
+- **WHEN** authority, custody and transport are verified
+- **THEN** the four blocks give goal, exact scope and companions, constraints and integrated token caps, and exact check commands
+- **AND** the trigger points to the brief and targets 300 characters within 500 and the qualified limit
+
+### Requirement: Bound iterative verification output
+
+Drivers SHALL run targeted checks during iteration.
+
+#### Scenario: A check is noisy
+
+- **WHEN** a check produces verbose output
+- **THEN** retain full output and exit status and report selected excerpts and the log path
+- **AND** readiness requires all exact-head gates and independent review
+
+### Requirement: Publish qualified CLI efficiency guidance
+
+The package SHALL link playbooks for Antigravity, Codex, Claude Code and Grok.
+
+#### Scenario: Select a client control
+
+- **WHEN** a Driver selects a control
+- **THEN** distinguish advice from qualified controls, honor pins and grants, and keep the qualified fallback
+
+#### Scenario: Verify the package
+
+- **WHEN** package gates run
+- **THEN** verify discovery, operator links, version pins, at most 50 files, and Hermes safe parity with zero added findings

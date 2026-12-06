@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.7.0
+version: 1.8.0
 ---
 
 # Supervise a release train
@@ -83,6 +83,8 @@ applicable phase grant before launch. The decision card, the digit and the
 wiki later observation track carry no dispatch or promotion authority.
 
 ## 3. Dispatch or relay once
+
+Use the [CLI efficiency playbooks](references/cli-efficiency.md) to write the bound phase brief, keep terminal dispatch short, and select qualified client controls.
 
 1. Verify the dedicated worktree root against registered Git worktree and actual branch/HEAD for the phase. Verify Driver/runtime eligibility, the relevant grant and any separate host, authentication, external-run or spend authority. Bind the exact permitted invocation or reply and a request identifier to the verified change, phase, worktree, plan/candidate as applicable, and target session. Keep this launch record in approved private evidence.
 2. For a new launch, use the adapter to start in that worktree and verify pane, terminal, actual working directory and live Driver session. Initialize SSH support only when the selected route requires it, using the operator's already approved host-local SSH agent or launcher. Check from the intended session that the expected agent is usable, without exposing credentials or copying SSH material into notes. Preserve argument boundaries and use the client's literal input or private request channel. If start is uncertain, arm the observation for the potentially active Driver in this turn and reconcile it before any phase relay. [Herdr example](references/herdr.md)
