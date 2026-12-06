@@ -3,9 +3,9 @@
 ## Purpose
 
 Define how the test runner schedules isolated native fixtures across processes
-on macOS and Windows, so verification wall time reflects real work instead of an
-artificial concurrency ceiling, while isolation, the complete inventory and the
-serial path stay intact.
+on macOS and Windows for every supported runner class, so verification wall time
+reflects real work instead of an artificial concurrency ceiling, while
+isolation, the complete inventory and the serial path stay intact.
 
 ## ADDED Requirements
 
@@ -15,13 +15,19 @@ The test runner SHALL schedule sharded native fixture runs with a bounded
 oversubscription of the available parallelism instead of clamping concurrency to
 the CPU count. The bound SHALL be the smallest of four times the available
 parallelism, twenty concurrent processes, and the host memory divided by 512 MiB
-per process, and SHALL never be less than one process.
+per process, and SHALL never be less than one process. The bound SHALL NOT depend
+on the runner provider.
 
 #### Scenario: Sharded native run on a four-core host
 
 - **WHEN** a sharded native run starts on a host reporting four available CPUs and at least 8 GiB of memory
 - **THEN** the runner schedules at most sixteen concurrent fixture processes
 - **AND** every fixture keeps its private home, temporary and Git configuration paths
+
+#### Scenario: Sharded native run on an eight-core host
+
+- **WHEN** a sharded native run starts on a host reporting eight available CPUs and at least 16 GiB of memory
+- **THEN** the runner schedules at most twenty concurrent fixture processes
 
 #### Scenario: Memory-bounded host
 
@@ -69,21 +75,21 @@ non-positive values, and SHALL NOT let it override the serial path.
 - **THEN** the runner ignores it or clamps it to 32 processes
 - **AND** the computed bound applies when the value is ignored
 
-### Requirement: Same-runner performance evidence
+### Requirement: Per-runner-class performance evidence
 
 The project SHALL retain baseline and candidate wall timings for the macOS and
-Windows verification jobs from the same runner class, together with the five
-slowest suites, before crediting any performance target for native scheduling.
-Material slowdown, new timeouts, out-of-memory failures or new fixture flakes
-SHALL be treated as abort conditions for the candidate.
+Windows verification jobs for each measured runner class, together with the
+five slowest suites, before crediting any performance target for native
+scheduling. Material slowdown, new timeouts, out-of-memory failures or new
+fixture flakes SHALL be treated as abort conditions for the candidate.
 
 #### Scenario: Candidate is credited
 
 - **WHEN** a candidate changes the native concurrency bound
-- **THEN** baseline and candidate wall timings from the same runner class are retained with the five slowest suites
+- **THEN** baseline and candidate wall timings for each measured runner class are retained with the five slowest suites
 - **AND** the candidate is credited only when the inventory, isolation and gates are unchanged
 
 #### Scenario: Candidate regresses
 
-- **WHEN** the candidate shows material slowdown, a new timeout, an out-of-memory failure or a new fixture flake
+- **WHEN** the candidate shows material slowdown, a new timeout, an out-of-memory failure or a new fixture flake on any measured runner class
 - **THEN** the candidate is reverted or the override is lowered instead of being credited

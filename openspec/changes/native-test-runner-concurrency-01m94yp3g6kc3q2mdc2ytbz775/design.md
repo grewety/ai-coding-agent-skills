@@ -13,7 +13,8 @@ shard wrappers and runs them with `--test-concurrency` of four times the
 parallelism (capped at twenty), which reaches about 12.8x effective parallelism
 on a 4-vCPU runner. On macOS and Windows `runNativeFixtures` clamps concurrency
 to `min(4 on macOS | 8 on Windows, availableParallelism())`, which resolves to 3
-and 4 processes on the hosted runners.
+and 4 processes on the hosted runners and would stay at the CPU count on larger
+runner classes.
 
 Measured on main run `47610331518` (2026-12-06): sum of top-level test durations
 was 5613 s on Windows, 3033 s on macOS and 1264 s on Ubuntu, against wall times
@@ -27,19 +28,26 @@ resident memory measured 100-140 MB per test process.
    function so the policy is unit-testable without spawning processes:
    sharded runs use `min(20, parallelism * 4, floor(totalmem / 512 MiB))`,
    unsharded native runs keep `min(4, parallelism)`, and `--serial` stays 1.
-2. **Bounded override.** `AI_SKILLS_TEST_CONCURRENCY` accepts an integer, is
+2. **Runner-class agnostic.** The bound derives only from reported parallelism
+   and host memory, never from a provider name, so a 4-vCPU hosted runner gets
+   16, a 3-vCPU hosted macOS runner 12, and an 8-vCPU alternative runner the
+   ceiling of 20.
+3. **Bounded override.** `AI_SKILLS_TEST_CONCURRENCY` accepts an integer, is
    clamped to 1-32, is ignored when malformed or non-positive, and never
-   overrides the serial path. This lets a measurement run change concurrency
-   without a code change.
-3. **Memory ceiling.** 512 MiB per concurrent process keeps a 7 GB macOS runner
+   overrides the serial path.
+4. **Memory ceiling.** 512 MiB per concurrent process keeps a 7 GB macOS runner
    inside its memory while leaving the CPU-derived bound effective on larger
    hosts. The allowance is an adaptable assumption, not an invariant.
-4. **No inventory, isolation or workflow change.** Shard counts, job ordering,
+5. **Dedicated unit suite.** Coverage lives in `tests/native-test-scheduling.test.mjs`
+   so the change does not edit the shared `tests/ci-supply-chain.test.mjs` suite.
+6. **No inventory, isolation or workflow change.** Shard counts, job ordering,
    per-fixture private paths, platform skip guards and `.github/workflows/ci.yml`
    stay untouched, so the change is revertible in one expression.
-5. **Evidence before credit.** Baseline and candidate wall timings from the same
-   runner class, plus the five slowest suites, are required before any
-   performance target is credited; the existing contract already demands this.
+7. **Evidence before credit, per runner class.** Baseline and candidate wall
+   timings per measured runner class, plus the five slowest suites, are required
+   before any performance target is credited. The manual runner benchmark
+   workflow, when it exists, supplies additional alternative-provider rows; this
+   change neither depends on nor modifies it.
 
 ## Rejected alternatives
 
@@ -51,8 +59,9 @@ resident memory measured 100-140 MB per test process.
   makespan at every concurrency on both platforms (+7 s to +51 s). Lowering the
   364 s single-test floor would instead require caching that shared prefix, which
   is a separate refactor with retained-record and worktree identity risk.
-- **Paid or larger runners.** No code change, but recurring cost and a separate
-  spend grant; it also leaves local macOS and Windows runs slow.
+- **Runner-provider selection or larger runners.** Being pursued separately; the
+  concurrency bound is complementary because it applies to whatever runner class
+  executes the inventory.
 - **Windows Defender process exclusions and fewer fixture subprocesses.** Real
   per-test cost reduction, but a wider change across fixture setup and host
   configuration; deferred to its own change.
@@ -70,5 +79,5 @@ resident memory measured 100-140 MB per test process.
 
 Local gates are `npm test`, `npm run build`, `openspec validate --all --strict`
 and `npm run validate:openspec -- --require-issue`. The candidate is measured on
-the macOS and Windows jobs against the recorded baseline; revert or lower the
-override on any abort condition.
+the macOS and Windows jobs against the recorded baseline for each measured
+runner class; revert or lower the override on any abort condition.
