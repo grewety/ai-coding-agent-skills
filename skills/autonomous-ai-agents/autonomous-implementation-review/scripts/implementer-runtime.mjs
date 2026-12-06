@@ -12,7 +12,8 @@ import { verifyPostWorker } from "./implementer-observations.mjs";
 import { currentAttempt, handoffFor, supervisorBinding, verifyTimeoutContinuation } from "./implementer-recovery.mjs";
 import { buildCodexLaunch, smokeCheck } from "./implementer-sandbox.mjs";
 import { buildAgyLaunch } from "./implementer-agy.mjs";
-import { cancelSupervisor, operationProcess, startSupervisor } from "./implementer-supervisor.mjs";
+import { bindWindowsCore, cancelCoreSupervisor, cancelSupervisor, operationProcess, removeCoreTerminal,
+  startCoreSupervisor, startSupervisor } from "./implementer-supervisor.mjs";
 import { attemptWindow, checkCheckout, checkoutProtectedPaths, gitState, loadAuthority, maximumBatch,
   privateCheckoutIdentity, validateInvocation } from "./worker-runtime-policy.mjs";
 
@@ -21,7 +22,7 @@ const packageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/
 const runtimeSources = [
   "adapter-qualification.mjs", "agent-configuration.mjs", "agent-discovery.mjs", "agent-role-adapters.mjs",
   "agent-role-config.mjs", "agent-setup.mjs", "role-config.mjs", "runtime-version.mjs", "setup.mjs",
-  "bounded-worker.mjs", "bounded-worker.py", "implementer-agy.mjs", "implementer-bindings.mjs",
+  "bounded-worker.mjs", "bounded-worker.py", "herdr-pane-state.mjs", "implementer-agy.mjs", "implementer-bindings.mjs",
   "implementer-observations.mjs", "implementer-recovery.mjs", "implementer-runtime.mjs", "implementer-sandbox.mjs",
   "implementer-state.mjs", "implementer-supervisor.mjs", "implementer-supervisor.py", "orchestration-core.mjs",
   "review-candidate.mjs", "review-inputs.mjs",
@@ -148,12 +149,13 @@ export async function predecessorCheck(entry, grant, roles, registry, claimDirec
 }
 
 async function dimensions(context) {
-  const { entry, roles, registry, grant } = context;
+  const { entry, roles, registry, grant, windowsCore } = context;
   const workspace = entry.request.identity.workspace;
   const roots = [workspace, registry, entry.request.evidenceRoots[0], ...implementerProfiles(roles.pair.implementer),
     ...(roles.pair.reviewer.slot ? [roles.pair.reviewer.slot] : []),
     ...await checkoutProtectedPaths(workspace)];
   const locations = [entry.approval.path, entry.grant.path, entry.host.path, grant.inference.path,
+    ...(windowsCore ? [entry.windowsCore.path, windowsCore.executable.path, windowsCore.powershell.path, windowsCore.python.path] : []),
     ...[grant.continuation?.path, ...grant.accepted.map(({ receipt }) => receipt?.path)].filter(Boolean), ...[roles.pair.implementer, roles.pair.reviewer]
     .flatMap((role) => [role.configuration.path, ...(role.qualification ? [role.qualification.path] : []), ...role.inventory.map((pin) => pin.path)])];
   for (const loc of [...locations, roles.roleAudit?.implementer.containment?.path].filter(Boolean)) need(
@@ -193,7 +195,8 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
   need(predecessor !== null || grant.continuation === null, "Continuation lacks its original predecessor");
   const roles = await bindPair(entry, grant, runtimeSha256, registry, prospective);
   if (standalone) need(roles.roleAudit, "Standalone Implementer requires a qualified explicit pair");
-  const context = { entry, grant, roles, registry, repository, claimDirectory, runtimeSha256 };
+  const windowsCore = entry.windowsCore && await bindWindowsCore(entry, roles, runtimeSha256, registry);
+  const context = { entry, grant, roles, registry, repository, claimDirectory, runtimeSha256, windowsCore };
   const protectedFiles = await dimensions(context);
   const role = roles.pair.implementer;
   const pilot = roles.roleAudit?.implementer;
@@ -222,6 +225,7 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
       limits: grant.limits, grantExpiresAt: grant.expiresAt,
       requestSha256: hash(requestBytes(request)), invocationSha256: hash(jsonBytes(entry)), runtimeSha256,
       pair: roles.pair, mutablePaths: request.mutablePaths, reservation: binding, slot: roles.physicalSlot, evidence,
+      ...(windowsCore ? { windowsCore } : {}),
       ...(roles.roleAudit ? { roleAudit: roles.roleAudit } : {}),
       ...(prospective ? { attemptPolicy: true, timeoutMs, hostTimeoutMs: roles.goalFirstTimeoutMs,
         commits: grant.commits === true } : {}),
@@ -276,13 +280,15 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
   const { smokeBudgetMs } = attemptWindow(request, grant, roles, [], owner.createdAt, expiry);
   need(Date.now() + smokeBudgetMs <= smokeDeadline, "Finite preflight budget cannot admit native sandbox checks");
   const smoke = await runProbe({ request, role, registry, attemptDirectory: evidence, protectedFiles,
-    protectedFile: entry.grant.path, controlDirectory: attemptDirectory, pilot });
+    protectedFile: entry.grant.path, controlDirectory: attemptDirectory, pilot, windowsCore });
   await writeState(attemptDirectory, "smoke.json", smoke);
   await checkCheckout(request, grant, { allowRetainedProgress: Boolean(launch.timeoutContinuation) });
   const refreshed = await loadAuthority(entry, repository);
   need(equal(refreshed.grant, grant) && equal(refreshed.inference, inference), "Execution authority changed after preflight");
   const checkedRoles = await bindPair(entry, grant, runtimeSha256, registry, prospective);
   need(equal(checkedRoles, roles), "Paired role runtime changed after native preflight");
+  if (windowsCore) need(equal(await bindWindowsCore(entry, checkedRoles, runtimeSha256, registry), windowsCore),
+    "Original Core host changed after native preflight");
   const protectedGit = await gitState(workspace);
   if (prospective) {
     const baseline = await verifyPostWorker(request, grant, protectedGit, { includeModes: true });
@@ -291,14 +297,16 @@ async function prepareAttempt(entry, registry, runtimeSha256, batchSize, emit, r
   }
   await writeState(attemptDirectory, "git-state.json", protectedGit);
   const native = agy ? await buildAgyLaunch(request, role, registry, pilot, protectedFiles) :
-    await buildCodexLaunch(request, role, registry, attemptDirectory, launch.nonce, pilot);
+    await buildCodexLaunch(request, role, registry, attemptDirectory, launch.nonce, pilot, windowsCore);
   need(await runtimeIdentity() === runtimeSha256, "Packaged runtime changed before prompt delivery");
   const remaining = launch.deadline - Date.now();
   const timeoutMs = prospective ? Math.min(launch.timeoutMs, remaining) : grant.limits.timeoutMs;
   need(timeoutMs > 0 && timeoutMs <= remaining, "Dispatch deadline expired before prompt delivery");
   milestone(emit, request, "supervisor-armed", { claimId: owner.claimId, ...(prospective ? { timeoutMs } : {}) });
-  const supervisor = await startSupervisor(attemptDirectory, native, supervisorBinding(launch),
-    { ...grant.limits, timeoutMs }, prospective ? launch.deadline : undefined);
+  const limits = { ...grant.limits, timeoutMs };
+  const supervisor = windowsCore ? await startCoreSupervisor(attemptDirectory, native, supervisorBinding(launch),
+    limits, windowsCore, grant.checkoutIdentity, launch.deadline) : await startSupervisor(attemptDirectory, native, supervisorBinding(launch),
+    limits, prospective ? launch.deadline : undefined);
   return { ...context, ...prepared, supervisor };
 }
 
@@ -359,8 +367,11 @@ function stopped(error) {
 export async function runImplementers(entries, {
   registry = defaultRegistry(), emit = () => {}, runProbe = smokeCheck, standalone = false,
 } = {}) {
-  need(process.platform === "linux" && Array.isArray(entries) && entries.length > 0 && entries.length <= maximumBatch,
+  need(Array.isArray(entries) && entries.length > 0 && entries.length <= maximumBatch,
     "Unsupported host or invalid foreground batch bound");
+  need(process.platform === "linux" && entries.every((entry) => !entry?.windowsCore) ||
+    (process.platform === "win32" && entries.length === 1 && entries[0]?.windowsCore),
+  "Unsupported host or invalid foreground batch bound");
   need(!standalone || entries.length === 1, "Standalone Implementer requires one exact assignment");
   const identifiers = entries.map((entry) => entry?.request?.identity?.attempt);
   need(identifiers.every(identifier) && new Set(identifiers).size === identifiers.length, "Batch attempt mapping is ambiguous");
@@ -397,6 +408,8 @@ async function retainedContext(entry, registry) {
     launch.requestSha256 === hash(requestBytes(entry.request)) && launch.invocationSha256 === hash(jsonBytes(entry)) &&
     launch.runtimeSha256 === runtimeSha256, "Original retained attempt, runtime or request differs");
   const roles = await bindPair(entry, grant, runtimeSha256, registry, prospective);
+  if (launch.windowsCore) need(equal(await bindWindowsCore(entry, roles, runtimeSha256, registry), launch.windowsCore),
+    "Original Core qualification or server session changed");
   need(equal(roles.pair, launch.pair) && equal(roles.roleAudit, launch.roleAudit) && equal(roles.physicalSlot, launch.slot) &&
     equal(physicalReservation(launch.claimId, attempt, roles), launch.reservation), "Original pinned role or physical slot differs");
   return { entry, registry, repository, claimDirectory, attemptDirectory, owner, launch, grant, roles, runtimeSha256 };
@@ -411,7 +424,8 @@ export async function observeImplementer(entry, { registry = defaultRegistry(), 
     if (action === "inspect") return summarize(view);
     if (action === "recover") return await finish(context);
     if (action === "cancel") {
-      await cancelSupervisor(attemptDirectory, view.state);
+      if (launch.windowsCore) await cancelCoreSupervisor(attemptDirectory, launch.windowsCore, supervisorBinding(launch));
+      else await cancelSupervisor(attemptDirectory, view.state);
       return { phase: "cancellation-requested", attempt: launch.attempt };
     }
     return await exclusiveOperation(claimDirectory, async () => {
@@ -422,10 +436,12 @@ export async function observeImplementer(entry, { registry = defaultRegistry(), 
         receipt.change === launch.change && receipt.attempt === launch.attempt && receipt.settlementSha256 === settlementSha256 &&
         receipt.orchestrator === entry.request.authority.orchestrator && receipt.quiescent === true &&
         receipt.falloutVerified === true, "Release lacks verified settlement, fallout or exact authority");
-      const controller = await operationProcess(view.state.supervisor.process);
-      const worker = await operationProcess(view.state.worker.process);
-      need(["absent", "settled-process", "reused-pid"].includes(controller) &&
-        ["absent", "settled-process", "reused-pid"].includes(worker), "Original process identity has not settled");
+      if (!launch.windowsCore) {
+        const controller = await operationProcess(view.state.supervisor.process);
+        const worker = await operationProcess(view.state.worker.process);
+        need(["absent", "settled-process", "reused-pid"].includes(controller) &&
+          ["absent", "settled-process", "reused-pid"].includes(worker), "Original process identity has not settled");
+      }
       const history = await readHistory(claimDirectory);
       need(history.toSorted((a, b) => a.sequence - b.sequence).at(-1)?.attempt === launch.attempt,
         "Only the latest retained attempt may release ownership");
@@ -443,6 +459,9 @@ export async function observeImplementer(entry, { registry = defaultRegistry(), 
         const retained = await readState(claimDirectory, "claim-release.json", true);
         if (retained) need(equal(retained, proof), "Claim has another retained release proof");
         else await writeState(claimDirectory, "claim-release.json", proof);
+        for (const prior of history.filter(({ windowsCore }) => windowsCore)) {
+          await removeCoreTerminal(path.join(claimDirectory, "attempt-" + prior.attempt), prior.windowsCore);
+        }
       }
       return { phase: action === "release-slot" ? "slot-released" : "claim-release-recorded", quiescent: true };
     }).then(async (result) => {

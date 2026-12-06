@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
 import { link, lstat, mkdir, open, realpath, unlink, readdir, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
@@ -14,7 +14,7 @@ export const identifier = (value) => typeof value === "string" && /^[a-zA-Z0-9][
 async function canonicalPath(file) {
   need(absolute(file) && path.resolve(file) === file, "Invalid canonical runtime path");
   await safePath(file);
-  need(await realpath(file) === file, "Noncanonical runtime path");
+  need((process.platform === "win32" ? realpathSync.native(file) : await realpath(file)) === file, "Noncanonical runtime path");
 }
 
 function stateFile(directory, name) {

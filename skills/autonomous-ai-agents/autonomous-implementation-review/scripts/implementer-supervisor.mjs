@@ -1,11 +1,151 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { lstatSync, realpathSync } from "node:fs";
+import path from "node:path";
 import { readFile, stat } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
 import { captureLimit } from "./bounded-worker.mjs";
-import { equal, hash, jsonBytes, need, uuid } from "./review-inputs.mjs";
-import { readState, writeState } from "./implementer-state.mjs";
+import { verifyExclusiveCoreTerminal } from "./herdr-pane-state.mjs";
+import { equal, fields, git, hash, jsonBytes, need, parseStrictJson, separate, uuid } from "./review-inputs.mjs";
+import { pinnedFile, readState, trustedJson, writeState } from "./implementer-state.mjs";
+import { safePath } from "./worker-handoff.mjs";
 
 const supervisor = fileURLToPath(new URL("./implementer-supervisor.py", import.meta.url));
+const runCore = (core, argv) => execFileSync(core.executable.path, argv, {
+  timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+});
+const coreJson = (core, argv) => parseStrictJson(runCore(core, [...argv, "--json"]));
+
+export async function bindWindowsCore(entry, roles, runtimeSha256, registry) {
+  need(process.platform === "win32" && roles.roleAudit && roles.pair.implementer.client === "codex",
+    "Windows Core requires native Windows and an independently bound Codex role");
+  const core = await trustedJson(entry.windowsCore);
+  fields(core, ["schemaVersion", "kind", "runtimeSha256", "workspace", "worker", "qualification",
+    "executable", "powershell", "python", "version", "coreId", "sandboxBackend", "supervisor"], "Windows Core qualification");
+  const worker = roles.pair.implementer;
+  const protectedRoots = [entry.request.identity.workspace, ...entry.request.evidenceRoots, registry,
+    worker.home, worker.xdg, worker.codexHome];
+  need(core.schemaVersion === 1 && core.kind === "windows-core-implementer-qualification" &&
+    core.runtimeSha256 === runtimeSha256 && core.workspace === entry.request.identity.workspace && core.sandboxBackend === "elevated" &&
+    equal(core.worker, worker.executable) && core.qualification === roles.roleAudit.implementer.qualificationSha256 &&
+    typeof core.supervisor === "string" && core.supervisor.length > 0 &&
+    ![entry.request.authority.authorSession, entry.request.authority.orchestrator].includes(core.supervisor) &&
+    /^0\.1\.(?:2[3-9]|[3-9][0-9]|[1-9][0-9]{2,})$|^0\.(?:[2-9]|[1-9][0-9]+)\.\d+$|^[1-9]\d*\.\d+\.\d+$/.test(core.version) &&
+    /^[a-f0-9]{32}$/.test(core.coreId) && protectedRoots.every((root) => separate(root, entry.windowsCore.path)),
+  "Windows Core exact host, runtime, worktree or worker qualification differs");
+  const [gitDirectory, commonDirectory] = git(core.workspace, "rev-parse", "--path-format=absolute",
+    "--git-dir", "--git-common-dir").toString().trimEnd().split(/\r?\n/).map((name) => path.normalize(name));
+  need(path.isAbsolute(gitDirectory) && path.isAbsolute(commonDirectory) &&
+    path.relative(gitDirectory, commonDirectory) !== "", "Windows Core requires a linked Git worktree");
+  const windowsPowerShell = path.join(process.env.SystemRoot ?? "", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  need(path.relative(windowsPowerShell, core.powershell.path) === "", "Qualification did not select Windows PowerShell");
+  for (const [pin, name] of [[core.executable, "hc.exe"], [core.powershell, "powershell.exe"], [core.python, "python.exe"]]) {
+    need(typeof pin?.path === "string" && path.basename(pin.path).toLowerCase() === name &&
+      protectedRoots.every((root) => separate(root, pin.path)), "Core tool overlaps protected state or is not native");
+    await pinnedFile(pin, { executable: true });
+  }
+  need(runCore(core, ["--version"]).toString().trim() === "hc " + core.version, "Pinned Core client version changed");
+  const status = coreJson(core, ["server", "status"]);
+  need(status.core?.id === core.coreId && status.version === core.version && Number.isSafeInteger(status.pid) && status.pid > 0 &&
+    /^[a-f0-9]{32}$/.test(status.holder?.instance), "Pinned live Core server session unavailable");
+  return { ...core, serverPid: status.pid, holder: status.holder.instance };
+}
+
+function directoryIdentity(location) {
+  const canonical = realpathSync.native(location);
+  const stat = lstatSync(canonical, { bigint: true });
+  need(stat.isDirectory() && stat.ino > 0n && trustedHostPath(location) === canonical && privatePath(canonical, stat),
+    "Core worktree path or ACL is unverified");
+  return { path: canonical, id: `${stat.dev}:${stat.ino}` };
+}
+
+async function coreTerminal(core, terminal) {
+  const status = coreJson(core, ["server", "status"]);
+  const row = coreJson(core, ["get", terminal.address]);
+  await safePath(path.normalize(row.cwd));
+  return verifyExclusiveCoreTerminal(terminal, status, row, directoryIdentity, row.state === "finished" ? "finished" : "live");
+}
+
+export async function startCoreSupervisor(directory, launch, binding, limits, core, checkout, deadline) {
+  const { timeoutMs, stdoutBytes: stdoutLimit, stderrBytes: stderrLimit } = limits;
+  need(launch.input.length <= 128 * 1024 && [stdoutLimit, stderrLimit].every((n) =>
+    Number.isSafeInteger(n) && n > 0 && n <= captureLimit), "Core supervisor capture bounds changed");
+  const status = coreJson(core, ["server", "status"]);
+  need(status.core?.id === core.coreId && status.version === core.version && status.pid === core.serverPid &&
+    status.holder?.instance === core.holder, "Original Core session changed before launch");
+  const spec = { binding, argv: [launch.command, ...launch.args], cwd: launch.cwd, env: launch.env,
+    timeoutMs, stdoutLimit, stderrLimit, deadlineMs: Math.min(deadline, Date.now() + timeoutMs) };
+  await writeState(directory, "core-spawn.json", spec);
+  const quote = (value) => "'" + value.replaceAll("'", "''") + "'";
+  const command = "& " + [core.python.path, "-I", "-B", supervisor, "--windows-core", directory, hash(jsonBytes(spec))]
+    .map(quote).join(" ") + "; exit $LASTEXITCODE";
+  const name = "od-" + binding.nonce.replaceAll("-", "").slice(0, 27);
+  const argv = [core.powershell.path, "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand",
+    Buffer.from(command, "utf16le").toString("base64")];
+  const output = parseStrictJson(runCore(core, ["run", "--json", "--bg", "--no-notify", "--no-parent", "--name", name,
+    "--label", "openspec-attempt=" + binding.nonce, "--cwd", launch.cwd, "--", ...argv]));
+  need(/^t[0-9a-z]+$/.test(output.address), "Core launch returned no local terminal address");
+  const row = coreJson(core, ["get", output.address]);
+  need(Number.isSafeInteger(row.pid) && row.pid > 0 && Number.isSafeInteger(row.created_ms) && row.created_ms > 0 &&
+    typeof row.identity === "string" && row.identity.length > 0 && equal(row.argv, argv),
+    "Core launch returned no original process or command identity");
+  const terminal = { coreId: core.coreId, coreVersion: core.version, serverPid: core.serverPid, holder: core.holder,
+    address: output.address, createdMs: row.created_ms, pid: row.pid, name, workspace: launch.cwd,
+    directoryId: `${checkout.device}:${checkout.inode}`, owner: binding.nonce, terminalIdentity: row.identity };
+  need((await coreTerminal(core, terminal)).state === "live", "Core terminal is not armed");
+  await writeState(directory, "core-terminal.json", terminal);
+  need((await coreTerminal(core, terminal)).state === "live", "Original Core terminal changed before prompt delivery");
+  await writeState(directory, "core-request.json", { binding, input: launch.input.toString("base64"), prohibitMultiplexers: true });
+  return { wait: (async () => {
+    while (Date.now() <= spec.deadlineMs + 3000) {
+      if ((await coreTerminal(core, terminal)).state === "finished") return true;
+      await delay(500);
+    }
+    return false;
+  })().catch(() => false) };
+}
+
+export async function coreSupervisorState(directory, binding, core) {
+  const terminal = await readState(directory, "core-terminal.json", true);
+  if (!terminal) return { phase: "unproved-launch", state: {} };
+  need(terminal.owner === binding.nonce, "Original Core attempt ownership changed");
+  const row = await coreTerminal(core, terminal);
+  if (row.state === "live") return { phase: "running", state: {} };
+  const settlement = await readState(directory, "core-settlement.json", true, 24 * 1024 * 1024);
+  if (!settlement || row.exit_code !== 0 || row.reason !== "exited" || !equal(settlement.binding, binding) ||
+      settlement.result?.quiescent !== true || settlement.requestSha256 !== binding.requestSha256 ||
+      !Number.isSafeInteger(settlement.workerPid) || settlement.workerPid <= 0 ||
+      !Number.isSafeInteger(settlement.elapsedMs) || settlement.elapsedMs < 0) {
+    return { phase: "unknown", state: {} };
+  }
+  const result = settlement.result;
+  const first = Buffer.from(result.stdout, "base64").subarray(0, 4096).toString().split("\n")[0];
+  let session;
+  try { session = parseStrictJson(Buffer.from(first)).thread_id; } catch { /* No native session can be accepted. */ }
+  return { phase: "settled", state: { settlement, session: uuid(session) ? { session } : null,
+    supervisor: { process: { pid: terminal.pid, terminal } }, worker: { process: { pid: settlement.workerPid } }, delivered: true } };
+}
+
+export async function removeCoreTerminal(directory, core) {
+  const terminal = await readState(directory, "core-terminal.json");
+  const recorded = await readState(directory, "core-removed.json", true);
+  if (recorded) {
+    need(equal(recorded, { terminal, removed: terminal.address }), "Retained Core removal differs from original terminal");
+    return;
+  }
+  need((await coreTerminal(core, terminal)).state === "finished", "Core cleanup requires original native exit");
+  const removed = coreJson(core, ["rm", terminal.address]);
+  need(removed.removed === terminal.address, "Core cleanup did not remove the original terminal");
+  await writeState(directory, "core-removed.json", { terminal, removed: removed.removed });
+}
+
+export async function cancelCoreSupervisor(directory, core, binding) {
+  const terminal = await readState(directory, "core-terminal.json");
+  need(terminal.owner === binding.nonce && (await coreTerminal(core, terminal)).state === "live",
+    "Original Core cancellation target is unverified");
+  await writeState(directory, "core-cancel.json", { binding });
+}
 const identifier = (p) => Number.isSafeInteger(p?.pid) && p.pid > 1 &&
   /^\d+$/.test(p.start) && uuid(p.boot) && /^\d+$/.test(p.namespace) && /^\d+$/.test(p.session);
 

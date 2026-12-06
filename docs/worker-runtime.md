@@ -6,12 +6,51 @@ For an adopting parent, use a schema 4 pair with independently pinned schema 2 r
 or unlimited budgeting and select `versionedReviewBudget: true` in setup.
 Use reviewer host schema 3 for frozen USD authority. The default route retains qualified native Codex supervision. Standalone Goal-First and exclusive execution share the bounded supervisor. Use the original qualified runtime package to read earlier frozen assignments.
 
+## Windows Core implementer
+
+Select the Core route with a `windowsCore` path and SHA-256 locator in the
+exclusive invocation. Bind that SHA-256 as `windowsCoreSha256` in the local
+execution grant. The referenced `windows-core-implementer-qualification`
+record pins the exact runtime hash, canonical linked worktree, Codex executable
+and role qualification, Core executable, Core ID and version, Windows
+PowerShell executable, native Python executable, and independent supervisor
+identity. Core requires `hc.exe` 0.1.23 or later and native Windows PowerShell.
+Retain `sandboxBackend: "elevated"` for the prequalified native Codex sandbox
+that enforces restricted reads as well as workspace writes.
+Keep the grant, qualification and executable inventory outside worker-owned
+roots. Supervisor terminal profiles and their transport pilots grant no
+exclusive implementer authority.
+
+The Driver holds one worktree claim and one physical role reservation. The
+runtime opens a dedicated background Core terminal, verifies its original
+server session, terminal and physical worktree, then delivers the request
+through an owner-private file. Native Codex receives the request on stdin.
+Worker execution keeps nested multiplexers prohibited and uses a Windows Job
+Object to settle the worker and its descendants. Native exit and a matching
+sealed handoff are required before output admission. An uncertain original
+attempt keeps its claim and reservation. Authorized claim release removes
+the finished owned terminal by address after another ownership check.
+
+Retain an independently authorized live pilot for the exact Core and worker
+tuple. Use a disposable checkout, a synthetic request, and private evidence
+covering executable pins, request custody, native exit, process-tree
+quiescence, and terminal cleanup. The Core server and unrelated terminals
+stay running. Routine tests use synthetic fixtures.
+
+The standard Windows pilot with Core 0.1.23 and Codex CLI 0.172.0 verified
+private request transport, Win32 Job Object quiescence and cleanup of the
+owned terminal. The OS-level `codex sandbox` smoke check for that CLI refused
+restricted reads until an elevated Windows sandbox backend is available.
+Provision and qualify that backend separately on the host before enabling
+the exclusive route. If its containment checks fail, the runtime holds the
+claim and does not deliver the implementation request.
+
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.23.2 and next 0.11.0 packages from the
-   `openspec-development` 1.23.2 bundle and the separately selected
-   orchestration 0.37.2 package from `autonomous-orchestration` 1.27.3.
+   complete delivery 1.23.3 and next 0.11.0 packages from the
+   `openspec-development` 1.23.3 bundle and the separately selected
+   orchestration 0.37.3 package from `autonomous-orchestration` 1.27.4.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.

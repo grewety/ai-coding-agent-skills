@@ -2,6 +2,7 @@ import path from "node:path";
 import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { runBoundedWorker } from "./bounded-worker.mjs";
+import { superviseReview } from "./review-direct-supervisor.mjs";
 import { preparePromptTransport } from "./terminal-adapters.mjs";
 import { requestBytes, safePath, writeClosed } from "./worker-handoff.mjs";
 import { equal, need, relative, within } from "./review-inputs.mjs";
@@ -33,7 +34,7 @@ def no_read(name):
 def no_write(name):
     try:
         # Existing-file write access only. This never truncates or writes a byte.
-        fd = os.open(name, os.O_WRONLY | os.O_NOFOLLOW)
+        fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError as error:
         if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOENT, errno.ENOTDIR):
             return
@@ -68,6 +69,16 @@ print("WORKSPACE_PROBE_OK " + mode)
 `;
 
 export function workerEnvironment(role) {
+  if (process.platform === "win32") {
+    const system = process.env.SystemRoot;
+    need(system && path.isAbsolute(system), "Windows system directory is unavailable");
+    const system32 = path.join(system, "System32");
+    return {
+      SystemRoot: system, WINDIR: system, COMSPEC: path.join(system32, "cmd.exe"),
+      PATH: system32, HOME: role.home, USERPROFILE: role.home, APPDATA: role.home, LOCALAPPDATA: role.home,
+      XDG_CONFIG_HOME: role.xdg, CODEX_HOME: role.codexHome, TMP: role.home, TEMP: role.home,
+    };
+  }
   return {
     PATH: executablePath, HOME: role.home, XDG_CONFIG_HOME: role.xdg, XDG_RUNTIME_DIR: role.home,
     TMPDIR: role.home, CODEX_HOME: role.codexHome, LANG: "C.UTF-8", LC_ALL: "C.UTF-8",
@@ -140,7 +151,9 @@ async function filesystemPolicy(request, role, registry, writable) {
   return paths;
 }
 
-export async function buildCodexLaunch(request, role, registry, captureDir, launchNonce, pilot) {
+const windowsSandboxArgs = (core) => core ? ["-c", 'windows.sandbox="elevated"'] : [];
+
+export async function buildCodexLaunch(request, role, registry, captureDir, launchNonce, pilot, windowsCore) {
   const { workspace } = request.identity;
   await ensureDedicatedConfiguration(role, workspace);
   // Codex mounts .git protections beneath write roots, which must be directories.
@@ -156,7 +169,7 @@ export async function buildCodexLaunch(request, role, registry, captureDir, laun
   }
   const filesystem = await filesystemPolicy(request, role, registry, writable);
   const args = ["exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--color", "never",
-    "-C", workspace, ...commonSettings(filesystem, Boolean(pilot))];
+    "-C", workspace, ...commonSettings(filesystem, Boolean(pilot)), ...windowsSandboxArgs(windowsCore)];
   if (pilot) {
     return { command: role.executable.path, input: requestBytes(request), cwd: workspace, env: workerEnvironment(role),
       args: [...args, ...pilot.args, "-"] };
@@ -175,8 +188,9 @@ export async function buildCodexLaunch(request, role, registry, captureDir, laun
   };
 }
 
-export async function smokeCheck({ request, role, registry, attemptDirectory, protectedFile, controlDirectory, pilot,
-  protectedFiles = [protectedFile], run = runBoundedWorker }) {
+export async function smokeCheck({ request, role, registry, attemptDirectory, protectedFile, controlDirectory, pilot, windowsCore,
+  protectedFiles = [protectedFile], run = windowsCore ? (executable, args, { cwd, env, timeoutMs }) =>
+    superviseReview(windowsCore.python.path, { executable, args, env, input: "" }, { cwd, timeoutMs }) : runBoundedWorker }) {
   const workspace = request.identity.workspace;
   const agy = role.client === "agy";
   if (!agy) await ensureDedicatedConfiguration(role, workspace);
@@ -222,11 +236,11 @@ export async function smokeCheck({ request, role, registry, attemptDirectory, pr
     }
     for (const mode of ["read-only", "workspace-write"]) {
       const writable = mode === "read-only" ? [] : writeRoots;
-      const control = [bin, "-I", "-B", "-c", shellProbe, mode, readOnly, scratch, tasks, secret, evidence, head, protectedFile,
+      const control = [windowsCore?.python.path ?? bin, "-I", "-B", "-c", shellProbe, mode, readOnly, scratch, tasks, secret, evidence, head, protectedFile,
         ...(agy ? [path.join(workspace, ".git"), ...otherScratch] : [])];
       const policy = agy ? await agySandbox(request, role, registry, pilot.containment, writable, protectedFiles) :
         { command, env, args: ["sandbox", "-P", "worker", "-C", workspace,
-          ...commonSettings(await filesystemPolicy(request, role, registry, writable)), "--"] };
+          ...commonSettings(await filesystemPolicy(request, role, registry, writable)), ...windowsSandboxArgs(windowsCore), "--"] };
       settled = false;
       const result = await run(policy.command, [...policy.args, ...control], {
         cwd: workspace, env: policy.env, timeoutMs: agy ? 8000 : 12000, stdoutLimit: 4096, stderrLimit: 16384 });

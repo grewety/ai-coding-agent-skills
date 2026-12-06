@@ -6,6 +6,7 @@ import fsPromises from "node:fs/promises";
 import { chmod, lstat, readFile, unlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { change, explicitHost, fixture, repository, startupWarning } from "./implementer-runtime-fixtures.mjs";
@@ -15,6 +16,7 @@ import { claimPath, slotPath } from "../skills/autonomous-ai-agents/autonomous-i
 import { observeImplementer, runImplementers } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { readState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { operationProcess } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
+import { resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
 const linuxOnly = { skip: process.platform !== "linux" && "implementer-runtime requires Linux" };
@@ -50,6 +52,37 @@ test("foreground implementer refuses darwin and win32 before creating worker sta
     assert.equal(f.git(f.workspace, "status", "--porcelain", "--untracked-files=all"), checkout);
   }
 });
+
+test("Windows Core supervisor settles the original synthetic worker using its private request",
+  { skip: process.platform !== "win32" && "Windows Job Objects require Windows" }, async (t) => {
+    const f = await fixture(t, "core-private-request");
+    const python = resolveNativePython();
+    const directory = f.dir("core-supervisor");
+    await fsPromises.mkdir(directory, { mode: 0o700 });
+    const input = Buffer.from("synthetic-worker-input");
+    const binding = { requestSha256: hash(input), nonce: randomUUID() };
+    const environment = { SystemRoot: process.env.SystemRoot };
+    const spec = { binding, argv: [python, "-I", "-B", "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+      cwd: directory, env: environment, timeoutMs: 10000, stdoutLimit: 256, stderrLimit: 1024,
+      deadlineMs: Date.now() + 10000 };
+    const spawnBytes = jsonBytes(spec);
+    await writeFile(path.join(directory, "core-spawn.json"), spawnBytes, { mode: 0o400 });
+    const supervisor = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.py", import.meta.url));
+    const child = spawn(python, ["-I", "-B", supervisor, "--windows-core", directory, hash(spawnBytes)], {
+      env: environment, stdio: "ignore", windowsHide: true,
+    });
+    const exited = once(child, "exit");
+    await assert.rejects(lstat(path.join(directory, "core-settlement.json")), { code: "ENOENT" });
+    const temporary = path.join(directory, "request-stage");
+    await writeFile(temporary, jsonBytes({ binding, input: input.toString("base64"), prohibitMultiplexers: true }), { mode: 0o400 });
+    await fsPromises.rename(temporary, path.join(directory, "core-request.json"));
+    assert.deepEqual(await exited, [0, null]);
+    const settlement = await readState(directory, "core-settlement.json");
+    assert.deepEqual(settlement.binding, binding);
+    assert.equal(settlement.result.code, 0);
+    assert.equal(settlement.result.quiescent, true);
+    assert.deepEqual(Buffer.from(settlement.result.stdout, "base64"), input);
+  });
 
 test("explicit pair launches the same sealed native Codex route for standalone Goal-First and exclusive assignments", linuxOnly, async (t) => {
   for (const [mode, standalone] of [["goal-first", true], ["task-guided", false]]) {

@@ -4,6 +4,26 @@ import { execFileSync } from "node:child_process";
 
 const moduleUrl = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr-pane-state.mjs", import.meta.url);
 
+test("exclusive Core terminal readback refuses session, workspace and original PID drift", async () => {
+  const { verifyExclusiveCoreTerminal } = await import(moduleUrl);
+  const binding = {
+    coreId: "a".repeat(32), coreVersion: "0.1.23", serverPid: 123, holder: "b".repeat(32),
+    address: "t5", createdMs: 456, pid: 789, name: "worker-attempt",
+    workspace: "C:\\worktree", directoryId: "1:2", owner: "attempt-nonce", terminalIdentity: "terminal",
+  };
+  const status = { core: { id: binding.coreId }, version: binding.coreVersion, pid: binding.serverPid,
+    holder: { instance: binding.holder } };
+  const row = { address: binding.address, created_ms: binding.createdMs, pid: binding.pid,
+    name: binding.name, cwd: binding.workspace, labels: { "openspec-attempt": binding.owner },
+    state: "live", keep: false, parent: null, identity: "terminal" };
+  const directory = cwd => ({ path: cwd, id: "1:2" });
+  assert.equal(verifyExclusiveCoreTerminal(binding, status, row, directory), row);
+  assert.throws(() => verifyExclusiveCoreTerminal(binding, { ...status, holder: { instance: "stale" } }, row, directory), /Core session/);
+  for (const drift of [{ pid: 334 }, { cwd: "C:\\other" }, { labels: {} }, { created_ms: 999 }, { identity: "replacement" }]) {
+    assert.throws(() => verifyExclusiveCoreTerminal(binding, status, { ...row, ...drift }, directory), /terminal identity/);
+  }
+});
+
 test("native PowerShell keeps single-quoted grant text literal", { skip: process.platform !== "win32" }, () => {
   const command = "$trigger = 'approve-and-run $openspec-next with a 0.00 USD cap'\n" +
     "& $env:HERDR_FIXTURE_NODE -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- send t11 $trigger --json";

@@ -42,6 +42,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 - The exclusive worker runtime requires separate exact qualification of the runtime and both roles. It retains assignment and physical slot ownership until authorized release with original process-tree settlement. Bootstrap and synthetic fixture evidence cannot qualify the candidate. The orchestration package owns launch and recovery observations. Delivery owns task order, exact candidate gates, independent acceptance and Git.
 - The Antigravity implementer is explicit and single-worker. `implementer-agy.mjs` owns the pinned Bubblewrap boundary and native file tool policy. Recheck the exact workspace and allowlist after original process settlement. Keep Codex as the default and preserve original frozen package pins.
+- The Windows Core implementer is explicit and single-worker. The implementer supervisor owns terminal and request custody, native Windows Job settlement, and ownership-bound removal. The passive Herdr watcher keeps its existing lifecycle classification. Preserve historical runtime inventories.
 
 - The implementation and review phases use distinct, goal-named sessions; review is read-only. One qualified client and the same model may run roles sequentially unless project policy sets `requireDistinctModels: true`.
 - Orca environment hints do not qualify a worker interaction route. Preserve the selected qualified Direct-CLI route and separately qualify any Orca same-session worker interaction.
