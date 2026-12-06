@@ -39,18 +39,22 @@ const planningRoot = `openspec/changes/${change}`;
 const gitEnv = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
 
-test("committed inventory checks count and all byte limits before reading blobs", (t) => {
+test("committed inventory checks count and all byte limits before reading blobs", async (t) => {
+  const { repo, git } = await planningFixture(t);
+  git("config", "core.fsync", "none");
+  const { execFileSync } = childProcess;
   const task = Buffer.from("- [ ] 1.1 Test bounds\n");
   const required = ["openspec/config.yaml", ...[".openspec.yaml", "proposal.md", "tasks.md"]
     .map((name) => `${planningRoot}/${name}`)];
   const oid = (index) => String(index + 1).padStart(40, "0");
   let paths, sizes, truncated, sizeLookups, blobReads;
-  const exec = t.mock.method(childProcess, "execFileSync", (_command, args, { maxBuffer }) => {
+  const exec = t.mock.method(childProcess, "execFileSync", (command, args, options) => {
     const [verb, flag, object] = args.slice(5);
+    const { maxBuffer } = options;
     if (verb === "ls-tree") {
       return Buffer.from(paths.map((file, index) => `100644 blob ${oid(index)}\t${file}\0`).join(""));
     }
-    assert.equal(verb, "cat-file");
+    if (verb !== "cat-file") return execFileSync(command, args, options);
     const index = Number(object) - 1;
     if (flag === "-s") {
       sizeLookups++;
@@ -69,7 +73,7 @@ test("committed inventory checks count and all byte limits before reading blobs"
     sizes = [0, 0, 0, task.length, ...extra];
     truncated = short;
     sizeLookups = blobReads = 0;
-    return planning(path.join(os.tmpdir(), "mock-planning-git"), "a".repeat(40), change);
+    return planning(repo, "HEAD", change);
   };
   try {
     assert.throws(() => inspect(Array(planningLimits.files - required.length + 1).fill(0)), /file limit/);

@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 /** Read-only worktree previews. The authorized orchestrator executes returned argv. */
-import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { gitEnvironment } from "./git-environment.mjs";
+import { repositoryTopology, runGit, scopedGit } from "./git-environment.mjs";
 import { requireLongPaths } from "./agent-configuration.mjs";
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 function git(repo, ...args) {
-  return execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, ...args], { env: gitEnvironment(process.env), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 }).trimEnd();
+  return runGit(repo, 16 * 1024 * 1024, args).toString("utf8").trimEnd();
 }
 export function hasControlCharacter(value) {
   for (let index = 0; index < value.length; index += 1) {
@@ -29,8 +28,7 @@ function canonical(file) {
   return file;
 }
 function topology(repo) {
-  requireThat(!git(repo, "for-each-ref", "--format=%(refname)", "refs/replace/"), "Git replace refs are unsupported; preserve work and use an unmodified object graph");
-  requireThat(!existsSync(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts")), "Git grafts are unsupported");
+  return repositoryTopology(repo, { rejectEmptyGrafts: true });
 }
 function planningPaths(repo, change) {
   let current = repo;
@@ -85,7 +83,8 @@ function inspectSource(repo) {
   topology(repo);
 }
 
-export function retirementInventory({ repo, repository, change, target, ownership, writers, keepWorktree, scratchRoot }) {
+export const retirementInventory = scopedGit(inspectRetirement);
+function inspectRetirement({ repo, repository, change, target, ownership, writers, keepWorktree, scratchRoot }) {
   inspectSource(repo);
   commit(repo, target);
   requireThat(Array.isArray(ownership) && new Set(ownership.map(({ workspace }) => workspace)).size === ownership.length,
@@ -145,7 +144,8 @@ export function retirementInventory({ repo, repository, change, target, ownershi
   }
   return result;
 }
-export function sourceObservation({ repo, targetBranch, remote }) {
+export const sourceObservation = scopedGit(observeSource);
+function observeSource({ repo, targetBranch, remote }) {
   inspectSource(repo);
   requireThat(typeof targetBranch === "string" && !targetBranch.startsWith("-") &&
     git(repo, "check-ref-format", "--branch", targetBranch) === targetBranch, "Invalid target branch");
@@ -155,7 +155,8 @@ export function sourceObservation({ repo, targetBranch, remote }) {
     targetHead: git(repo, "rev-parse", "--verify", `refs/heads/${targetBranch}^{commit}`),
     trackingHead: tracking || null, dirty: dirty(repo), registeredWorktrees: inventory(repo).length };
 }
-export function reconcileWorkspace(o) {
+export const reconcileWorkspace = scopedGit(inspectWorkspaces);
+function inspectWorkspaces(o) {
   inspectSource(o.repo);
   requireThat(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(o.change) && o.change.length <= 200 && o.change !== "archive", "Malformed full change name");
   commit(o.repo, o.base);
@@ -219,7 +220,8 @@ function main() {
   return workspacePreview(command, o);
 }
 
-export function workspacePreview(command, o) {
+export const workspacePreview = scopedGit(previewWorkspace);
+function previewWorkspace(command, o) {
   requireThat(["prepare", "locate", "retire"].includes(command), "Unknown workspace preview");
   requireThat(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(o.change) && o.change.length <= 200 && o.change !== "archive", "Malformed full change name");
   canonical(o.repo);
