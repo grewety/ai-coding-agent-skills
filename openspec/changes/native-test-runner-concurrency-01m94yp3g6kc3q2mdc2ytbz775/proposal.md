@@ -9,27 +9,25 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/227
 
 ## Why
 
-`npm test` is about 99 percent of the macOS and Windows verification jobs and
-took 1178 s and 1424 s against 99 s on Ubuntu for the same inventory in main run
-`47610331518` on 2026-12-06. The native fixture path clamps process concurrency
-to the CPU count, while the weighted Linux path already oversubscribes four-fold
-and reaches about 12.8x effective parallelism on a 4-vCPU runner. Both native
-runners are scheduler-starved rather than compute-bound, and the same clamp
-would also under-use the larger runner classes now being benchmarked.
+`npm test` is about 99 percent of the macOS and Windows verification jobs, which
+took 17 m 51 s and 19 m 01 s against 1 m 39 s on Ubuntu at current `main`. The
+native fixture path clamps process concurrency to the CPU count while the
+weighted Linux path oversubscribes four-fold, so the native scheduling policy
+needed to be measured rather than assumed.
 
 ## What Changes
 
-- Schedule sharded native fixture runs with an explicit bounded oversubscription instead of the CPU count: four times the available parallelism, capped at twenty concurrent processes and at 512 MiB of host memory per process. The bound is runner-class agnostic, so a 4-vCPU hosted runner and an 8-vCPU alternative runner both get a correct bound.
-- Keep `--serial` at exactly one process, keep unsharded native runs at `min(4, parallelism)`, and keep shard counts, job ordering, fixture isolation and the complete assertion inventory unchanged.
-- Accept `AI_SKILLS_TEST_CONCURRENCY` as a bounded override of 1 to 32 processes for same-runner experiments that need no code change.
-- Make the policy executable: expose the bound as a pure scheduling function, cover it with focused unit tests in a dedicated suite, and state the bound in the `.github/AGENTS.md` runner contract.
-- Require baseline and candidate wall timings per runner class before crediting any performance target, using the required native job and, when the manual runner benchmark exists, its alternative-provider rows as well.
+- Make the native fixture scheduling bound an explicit, exported, pure function and cover it with a dedicated unit suite.
+- Keep the default bound at the platform process limit bounded by the CPU count — four processes on macOS and other platforms, eight on Windows — and keep `--serial` at one process and unsharded native runs at `min(4, parallelism)`.
+- Accept `AI_SKILLS_TEST_CONCURRENCY` as a bounded override of 1 to 32 processes for same-runner experiments that need no code change, without ever overriding `--serial`.
+- State the bound and the override in the `.github/AGENTS.md` runner contract, and require baseline and candidate wall timings per runner class before any higher default concurrency is credited.
+- Retain the measured evidence that a four-fold native oversubscription is not creditable on the hosted runners.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `native-test-scheduling`: how the test runner schedules isolated native fixtures across processes on macOS and Windows for every supported runner class, including its concurrency bound, its bounded override, the serial and unsharded paths, and the same-runner evidence required before crediting a performance target.
+- `native-test-scheduling`: how the test runner schedules isolated native fixtures across processes on macOS and Windows, including its default bound, its bounded override, the serial and unsharded paths, and the same-runner evidence required before crediting a performance target.
 
 ### Modified Capabilities
 
@@ -45,14 +43,13 @@ new `tests/native-test-scheduling.test.mjs`, the runner contract sentence in
 This change excludes `.github/workflows/ci.yml`, the test inventory, fixture
 refactoring, Windows Defender configuration, runner-provider selection, and any
 publication, integration, issue closure or finish activity. It does not depend
-on the manual runner benchmark workflow; when that workflow exists, its
-alternative-provider rows are additional measurement evidence only. Planning and
-local implementation require their own grants.
+on the manual runner benchmark workflow. Planning and local implementation
+require their own grants.
 
 ```openspec-goal-contract
 {
   "schemaVersion": 1,
-  "outcome": "Cut macOS and Windows `npm test` wall time on every supported runner class by replacing the CPU-count concurrency clamp with a bounded oversubscription policy, without changing the assertion inventory, fixture isolation, serial path or workflow files.",
+  "outcome": "Make native macOS and Windows fixture scheduling an explicit, tested and overridable policy with retained same-runner evidence, without changing the default concurrency, the assertion inventory, fixture isolation, the serial path or workflow files.",
   "scope": [
     "tests/test-shards.mjs",
     "tests/native-test-scheduling.test.mjs",
@@ -62,21 +59,21 @@ local implementation require their own grants.
   "invariants": [
     "Keep the complete `npm test` inventory, the `--serial` path, platform skip guards with their stated reasons, private fixture home, temporary and Git configuration paths, and the unchanged `--test-concurrency` job ordering.",
     "Keep `.github/workflows/ci.yml`, the three-runner matrix, the aggregate `verify` job and every existing spec byte ceiling unchanged.",
-    "Keep the bound at or above one process and never above twenty concurrent processes, four times the available parallelism, or host memory divided by 512 MiB per process, for every runner class.",
+    "Keep the default native bound at the smaller of the platform process limit and the available parallelism, and never below one process.",
     "Keep `AI_SKILLS_TEST_CONCURRENCY` bounded to 1 through 32 and never able to override `--serial`."
   ],
   "nonGoals": [
-    "Splitting the heaviest indivisible fixtures; measurement shows the split adds about 51 percent work for that suite and worsens the modelled makespan at every concurrency.",
-    "Reducing per-test cost through Windows Defender process exclusions, fewer fixture subprocesses, or runner-provider selection.",
+    "Raising the default native concurrency; the measured candidate timed out deadline-sensitive Direct-CLI fixtures on macOS and gained no wall time on Windows.",
+    "Splitting the heaviest indivisible fixtures, reducing per-spawn cost through Windows Defender process exclusions or fewer fixture subprocesses, or selecting a runner provider.",
     "Depending on or modifying the manual runner benchmark workflow, `.github/workflows/ci.yml`, the test inventory, or any publication, integration, issue-closure or finish activity under this change's authority."
   ],
   "adaptableAssumptions": [
-    "The exact memory allowance per concurrent process may be adjusted if measured runner behaviour requires it, while preserving the ceiling structure.",
-    "Per-test durations may inflate under higher concurrency; the measurement task decides whether the candidate is kept."
+    "The override remains available for bounded same-runner experiments on other runner classes.",
+    "A future candidate that raises the default bound needs fresh baseline and candidate timings on the same runner class."
   ],
   "acceptance": [
-    "macOS and Windows complete the unchanged full `npm test` inventory and `npm run build` with materially lower wall time, evidenced by baseline and candidate timings per runner class.",
-    "The scheduling bound, the bounded override, the serial path, the unsharded path and both the 4-vCPU and 8-vCPU runner classes are covered by focused unit tests that pass in the full suite.",
+    "The default native bound, the bounded override, the serial path and the unsharded path are covered by focused unit tests that pass in the full suite.",
+    "The measured oversubscription result is retained with its baseline and candidate timings per runner class.",
     "All approved local gates pass on the exact candidate and the assertion inventory, isolation and workflow files are unchanged."
   ],
   "gates": [
