@@ -118,8 +118,13 @@ test("Direct-CLI preparation and offline replay seal large postimages within fil
   const exportPath = f.file("export");
   const prepared = await prepareAtHead(exportPath);
   assert.match(prepared.exportSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(prepared));
+  const manifestBytes = await readFile(path.join(exportPath, "manifest.json"));
+  assert.equal(hash(manifestBytes), prepared.exportSha256);
+  const manifest = JSON.parse(manifestBytes);
   for (const [index, name] of paths.entries()) {
-    assert.deepEqual(await readFile(path.join(exportPath, "files", "target", name)), Buffer.from(postimages[index]));
+    const bytes = await readFile(path.join(exportPath, "files", "target", name));
+    assert.deepEqual(bytes, Buffer.from(postimages[index]));
+    assert.equal(manifest.files.find(file => file.name === `target/${name}`).sha256, hash(bytes));
   }
 
   Object.assign(f.expect, prepared);

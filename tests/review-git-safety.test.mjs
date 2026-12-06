@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildExport, changedEntries, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { readReviewBlobBatch } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { directFixture, session } from "./review-direct-fixture.mjs";
 import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
@@ -38,7 +39,7 @@ test("repeated review export rejects new replace refs, grafts and alternates", a
   assert.deepEqual((await buildExport(f.request)).manifest, before.manifest);
 });
 
-test("review export rejects corrupted batched blob content", { skip: process.platform !== "linux" }, async (t) => {
+test("review export rejects corrupted batched blob content", async (t) => {
   const f = await directFixture(t);
   const module = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs", import.meta.url).href;
   const script = `
@@ -55,9 +56,34 @@ test("review export rejects corrupted batched blob content", { skip: process.pla
     try { await buildExport(JSON.parse(process.argv[1])); }
     catch (error) { console.error(error.message); process.exit(1); }
   `;
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(f.request)], { env: f.env, encoding: "utf8", timeout: 10000 });
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(f.request)], { env: f.env, encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /batch object content differs/);
+});
+
+test("review Git batches admit only exact metadata, framing and object bytes", () => {
+  for (const format of ["sha1", "sha256"]) {
+    const bytes = Buffer.from([0, 10, 255]);
+    const oid = createHash(format).update("blob 3\0").update(bytes).digest("hex");
+    const header = Buffer.from(`${oid} blob 3\n`);
+    const body = Buffer.concat([header, bytes, Buffer.from("\n")]);
+    const read = (check, data) => readReviewBlobBatch(new Map([[oid, 3]]), format, (command, input) => {
+      assert.equal(input.toString(), oid + "\n");
+      return command === "--batch-check" ? check : data;
+    }, () => {}, 8);
+    assert.deepEqual(read(header, body).get(oid), bytes);
+    for (const line of [`${oid} missing\n`, `${oid} tree 3\n`, `${oid} blob 4\n`, `${oid} blob 3\r\n`,
+      `${oid} blob 3`, `${oid} blob 9007199254740993\n`, header.toString().repeat(2)]) {
+      assert.throws(() => read(Buffer.from(line), body), /batch|limit/i);
+    }
+    for (const malformed of [body.subarray(0, -1), Buffer.concat([body, Buffer.from("\n")]),
+      Buffer.concat([header, Buffer.from([0, 10, 254, 10])])]) {
+      assert.throws(() => read(header, malformed), /batch/i);
+    }
+    const highBit = Buffer.from(header);
+    highBit[0] |= 128;
+    assert.throws(() => read(highBit, body), /batch/i);
+  }
 });
 
 test("cached PR-fix patches recheck nested and repository Git attributes", async (t) => {

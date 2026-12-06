@@ -377,6 +377,10 @@ test("local fix verifies parent findings, exact child and offline replay", async
     "--src-prefix=a/", "--dst-prefix=b/", badLineage.snapshot.base, head, "--");
   badLineage.snapshot.diffSha256 = hash(badDiff);
   await assert.rejects(buildExport(badLineage), /direct child/i);
+  const exactInputs = await buildExport(request);
+  assert.deepEqual((await buildExport(request)).manifest, exactInputs.manifest);
+  assert.equal(hash(exactInputs.files.get("review-context.json")),
+    exactInputs.manifest.files.find(file => file.name === "review-context.json").sha256);
   const expect = { ...f.expect, requestSha256: hash(jsonBytes(request)), exportSha256: null };
   const flags = ["--request", f.file("local-request.json"), "--expect", f.file("local-expect.json"), "--export", f.file("local-export")];
   admission.phaseGrant.requestSha256 = expect.requestSha256;
