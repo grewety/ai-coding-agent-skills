@@ -1,5 +1,7 @@
 # OpenSpec SDLC
 
+The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
+
 This distribution supports one lifecycle: OpenSpec for specification and task
 progress, plus five companion skills for the boundaries OpenSpec does not
 enforce. Installing a package does not select the workflow for another project,
@@ -903,8 +905,8 @@ quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 
 Current source versions are delivery 1.23.2 and `openspec-next` 0.11.0 in
 `openspec-development` 1.23.2, and core skill 0.37.2 in
-`autonomous-orchestration` 1.27.3. The `delivery-operations` bundle is 1.11.0,
-Supervisor is 1.7.0, and wiki sync is 1.8.1.
+`autonomous-orchestration` 1.27.3. The `delivery-operations` bundle is 1.12.0,
+Supervisor is 1.8.0, and wiki sync is 1.8.1.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
 use the installed package for offline baseline previews and require separate
 authorization for vault and target-repository writes.
