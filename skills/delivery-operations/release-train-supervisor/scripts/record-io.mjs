@@ -1,0 +1,210 @@
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import {
+  closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync,
+  readSync, realpathSync, renameSync, unlinkSync, writeSync,
+} from "node:fs";
+import path from "node:path";
+
+const noFollow = constants.O_NOFOLLOW ?? 0;
+const nonblock = constants.O_NONBLOCK ?? 0;
+const statOptions = { bigint: true, throwIfNoEntry: false };
+
+function need(ok, message) {
+  if (!ok) throw new Error(message);
+}
+
+function samePath(a, b) {
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+export function sameNode(a, b) {
+  return a && b && a.ino !== 0n && a.ino === b.ino && a.dev === b.dev;
+}
+
+function directoryIdentity(directory) {
+  need(path.isAbsolute(directory) && path.normalize(directory) === directory,
+    "Expected an absolute normalized directory");
+  let current = directory;
+  let identity;
+  for (;;) {
+    const info = lstatSync(current, statOptions);
+    need(info?.isDirectory() && samePath(realpathSync.native(current), current),
+      "Redirected or missing directory");
+    identity ??= info;
+    const parent = path.dirname(current);
+    if (parent === current) return identity;
+    current = parent;
+  }
+}
+
+const windowsAcl = String.raw`
+$ErrorActionPreference = 'Stop'
+$directory = [IO.DirectoryInfo]::new($env:SUPERVISOR_PRIVATE_DIRECTORY)
+for ($entry = $directory; $null -ne $entry; $entry = $entry.Parent) {
+  if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected ancestor' }
+}
+$acl = $directory.GetAccessControl()
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$allowed = @($user, 'S-1-5-18', 'S-1-5-32-544')
+if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user) { throw 'Unexpected owner' }
+foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+  if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) {
+    throw 'Directory permits another principal'
+  }
+}
+`;
+
+function verifyWindowsAcl(directory) {
+  const system = process.env.SystemRoot;
+  need(system && path.isAbsolute(system), "Windows system directory is unavailable");
+  const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  try {
+    execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", windowsAcl], {
+      env: { ...process.env, SUPERVISOR_PRIVATE_DIRECTORY: directory },
+      timeout: 10000, stdio: "ignore", windowsHide: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function verifyPrivateDirectory(directory, verifyWindows = verifyWindowsAcl) {
+  const identity = directoryIdentity(directory);
+  if (process.platform === "win32") {
+    need(verifyWindows?.(directory) === true, "Windows directory custody is unverified");
+  } else {
+    need(identity.uid === BigInt(process.getuid()) && (identity.mode & 0o077n) === 0n,
+      "Expected an owner-private directory");
+  }
+  need(sameNode(identity, directoryIdentity(directory)), "Directory identity changed");
+  return identity;
+}
+
+function leaf(file) {
+  const info = lstatSync(file, statOptions);
+  if (info?.isFile() && info.nlink > 1n) {
+    throw new Error("Expected a confined regular file. If publication was interrupted, settle the writer and remove only its verified same-directory staging link after matching the file identities.");
+  }
+  if (info) need(info.isFile() && info.nlink === 1n &&
+    samePath(realpathSync.native(file), file), "Expected a confined regular file");
+  return info;
+}
+
+function sameBytesState(a, b) {
+  return sameNode(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+}
+
+export function readBytes(file, limit, { missing = false } = {}) {
+  const directory = path.dirname(file);
+  const parent = directoryIdentity(directory);
+  const initial = leaf(file);
+  if (!initial && missing) return null;
+  need(initial && initial.size <= BigInt(limit), "Missing or oversized record");
+  const fd = openSync(file, constants.O_RDONLY | noFollow | nonblock);
+  try {
+    const opened = fstatSync(fd, statOptions);
+    need(opened.isFile() && opened.nlink === 1n && sameBytesState(initial, opened) &&
+      sameBytesState(opened, leaf(file)) && sameNode(parent, directoryIdentity(directory)),
+    "Record identity changed before reading");
+    const bytes = Buffer.alloc(Number(opened.size) + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (!count) break;
+      offset += count;
+    }
+    need(offset === Number(opened.size) && sameBytesState(opened, fstatSync(fd, statOptions)) &&
+      sameBytesState(opened, leaf(file)) && sameNode(parent, directoryIdentity(directory)),
+    "Record identity changed while reading");
+    return bytes.subarray(0, offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function unlinkPublishedStage(temporary, destination, expected, {
+  platform = process.platform, remove = unlinkSync,
+  wait = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+} = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const final = lstatSync(destination, statOptions);
+    const staged = lstatSync(temporary, statOptions);
+    need(sameNode(expected, final) && final.isFile(), "Published record identity changed");
+    if (!staged && final.nlink === 1n) return;
+    need(sameNode(expected, staged) && staged.isFile() && staged.nlink === 2n,
+      "Staging link identity changed after publication");
+    try { remove(temporary); }
+    catch (error) {
+      if (error.code === "ENOENT") continue;
+      if (platform !== "win32" || attempt >= 5 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) {
+        throw new Error("Record was published. Settle the writer and remove only its same-identity staging link after verifying custody.", { cause: error });
+      }
+      wait(15 * (attempt + 1));
+      continue;
+    }
+    need(sameNode(expected, leaf(destination)), "Published record identity changed");
+    return;
+  }
+}
+
+export function recoverPublishedStage(file, pattern = /^\.[a-f0-9-]{36}\.pending$/, options) {
+  const published = lstatSync(file, statOptions);
+  if (!published?.isFile() || published.nlink !== 2n) return false;
+  const directory = path.dirname(file);
+  const parent = verifyPrivateDirectory(directory);
+  const staged = readdirSync(directory).filter(name => pattern.test(name))
+    .map(name => path.join(directory, name)).filter(candidate =>
+      sameNode(published, lstatSync(candidate, statOptions)));
+  const current = lstatSync(file, statOptions);
+  if (!staged.length && sameNode(published, current) && current.nlink === 1n) return false;
+  need(staged.length === 1 && sameNode(parent, verifyPrivateDirectory(directory)),
+    "Cannot verify the interrupted publication staging link");
+  unlinkPublishedStage(staged[0], file, published, options);
+  return true;
+}
+
+export function publishBytes(file, bytes, { replace = false, beforePublish } = {}) {
+  const directory = path.dirname(file);
+  const parent = directoryIdentity(directory);
+  const original = leaf(file);
+  const temporary = path.join(directory, "." + randomUUID() + ".pending");
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o600);
+  let written;
+  let linked = false;
+  try {
+    written = fstatSync(fd, statOptions);
+    need(written.isFile() && sameNode(written, leaf(temporary)) &&
+      sameNode(parent, directoryIdentity(directory)), "Staged record identity changed");
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = writeSync(fd, bytes, offset, bytes.length - offset);
+      need(count > 0, "Record write made no progress");
+      offset += count;
+    }
+    fsyncSync(fd);
+    written = fstatSync(fd, statOptions);
+    beforePublish?.();
+    need(sameNode(parent, directoryIdentity(directory)) && sameBytesState(written, leaf(temporary)) &&
+      readBytes(temporary, bytes.length).equals(bytes), "Staged record changed before publication");
+    if (replace) {
+      const destination = leaf(file);
+      need(original ? sameBytesState(original, destination) : !destination, "Destination changed");
+      if (original) renameSync(temporary, file);
+      else {
+        linkSync(temporary, file);
+        linked = true;
+      }
+    } else {
+      linkSync(temporary, file);
+      linked = true;
+    }
+  } finally {
+    closeSync(fd);
+    if (sameNode(parent, directoryIdentity(directory))) {
+      if (linked) unlinkPublishedStage(temporary, file, written);
+      else if (sameNode(written, lstatSync(temporary, statOptions))) unlinkSync(temporary);
+    }
+  }
+}

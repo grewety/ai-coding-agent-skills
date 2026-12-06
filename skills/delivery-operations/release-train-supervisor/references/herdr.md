@@ -37,7 +37,7 @@ $trigger = 'pilot echo $literal USD 0.00'
 hc.exe send $terminalAddress $trigger --json
 ```
 
-Keep the trigger on one line, at most 650 characters. Single quotes preserve
+Keep the trigger on one line, at most 500 characters. Single quotes preserve
 literal dollar signs and spelled-out USD caps. Double embedded single quotes.
 If double quotes are required, use PowerShell backtick escaping for literal
 dollar signs. Read structured stdout and keep stderr separate, including
@@ -88,7 +88,11 @@ node scripts/herdr-windows-run.mjs --request $requestFile
 Provide `adapter` as `core`, an explicit `profile`, `coreId` from the
 verified Core status, `agent`, `head`, `authority`, `evidenceRoot`, and
 `timeoutSeconds` from 10 to 600. Supply exactly one of `prompt` or
-`promptFile`. A prompt has at most 650 characters and uses literal text.
+`promptFile`. The bound transport sends at most 500 characters of literal text.
+For multiline or longer regular literal prompts, supply the verified `change`
+and `requestId`. Set `OPENSPEC_DELIVERY_RECORDS_ROOT` and provision its
+ACL-protected `changes/<change-id>` subdirectory before launch. The bound
+plain child accepts the same short pointer and reads the brief into agent stdin.
 A longer instruction can be read from a private file under the evidence root.
 The controller copies it into the owned attempt directory and retains the
 file until settlement. Plain agents receive the file bytes on standard input.
@@ -111,9 +115,11 @@ that must be supplied verbatim in a private instruction file.
   client arguments. Integrated and other interactive regular runs require
   `requireHandover: true`. Have the approved receiver atomically record
   `attempt`, `head` and `state: "completed"` at `HERDR_RUN_HANDOVER` using
-  `HERDR_RUN_ATTEMPT` and `HERDR_RUN_HEAD`. If integrated Codex needs a sandbox
-  write location, the operator can explicitly set `grantHandoverWrite: true`
-  to add only the attempt's empty handover directory. A transcript marker
+  `HERDR_RUN_ATTEMPT` and `HERDR_RUN_HEAD` through an independently authorized
+  route. For integrated Codex with explicit `grantHandoverWrite: true`, provide
+  the authorized, ACL-protected `handoverWriteRoot` outside the private config
+  and records roots. The controller adds only the new attempt directory under
+  that root and retains it for readback. A transcript marker
   alone cannot settle the run. Use a scoped invocation trust setting where
   the pinned client supports it. A folder trust or approval prompt requires operator
   disposition before agent input. If Core leaves the intended request as a

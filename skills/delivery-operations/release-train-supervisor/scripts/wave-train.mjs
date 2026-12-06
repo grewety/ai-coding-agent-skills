@@ -1,8 +1,9 @@
 import { createHash, createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
-import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readdirSync,
-  realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { publishBytes, readBytes, recoverPublishedStage, verifyPrivateDirectory } from "./record-io.mjs";
 
 const digest = /^[a-f0-9]{64}$/;
 const identifier = /^[a-z][a-z0-9-]{0,99}$/;
@@ -115,17 +116,12 @@ function validatedGrant(grant) {
 }
 
 function privateDirectory(directory) {
-  const stat = path.isAbsolute(directory ?? "") && lstatSync(directory);
-  if (!stat || !stat.isDirectory() || realpathSync(directory) !== directory ||
-      (typeof process.getuid === "function" && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new Error("Expected a canonical private Wave-Train directory");
-  }
+  verifyPrivateDirectory(directory);
 }
 
 function readRecordBytes(file) {
-  const stat = lstatSync(file);
-  if (!stat.isFile() || stat.size > 4096) throw new Error("Invalid wave claim or settlement file");
-  return readFileSync(file);
+  if (recoverPublishedStage(file)) syncDirectory(path.dirname(file));
+  return readBytes(file, 64 * 1024);
 }
 
 function syncDirectory(directory) {
@@ -137,19 +133,10 @@ function syncDirectory(directory) {
 }
 
 function publishOnce(directory, name, value) {
-  const temp = path.join(directory, `.${randomUUID()}.tmp`);
-  const fd = openSync(temp, "wx", 0o600);
-  try {
-    try {
-      writeFileSync(fd, `${JSON.stringify(value)}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    linkSync(temp, path.join(directory, name));
-  } finally {
-    unlinkSync(temp);
-  }
+  const file = path.join(directory, name);
+  if (recoverPublishedStage(file)) syncDirectory(directory);
+  publishBytes(file, Buffer.from(JSON.stringify(value) + "\n"));
+  syncDirectory(directory);
 }
 
 function verifyTimeAndPause(directory, grant, clock) {

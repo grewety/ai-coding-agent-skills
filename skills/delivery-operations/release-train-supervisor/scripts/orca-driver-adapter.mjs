@@ -5,6 +5,7 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { prepareDriverPrompt } from "./driver-prompt.mjs";
 
 const text = value => typeof value === "string" && value.length > 0 && !/[\r\n\0]/.test(value);
 const identifier = value => typeof value === "string" && /^[a-z\d][a-z\d._:-]*$/i.test(value);
@@ -12,6 +13,10 @@ const identityFields = ["runtime", "worktree", "terminal", "session", "driver"];
 const bindingFields = [...identityFields, "change", "phase", "request"];
 const launchFields = ["runtime", "worktree", "driver", "change", "phase", "request"];
 const windowsDirectExecutable = file => /\.(?:exe|com)$/i.test(file);
+const orcaCodexStartup = Object.freeze({
+  nativeArgumentsSupported: false,
+  configurationRoutes: Object.freeze(["host Codex configuration", "qualified argv-capable launcher"]),
+});
 const validIdentity = value => value && identityFields.every(key => text(value[key]));
 const bound = value => validIdentity(value) && bindingFields.every(key => text(value[key]));
 const sameFields = (a, b, fields) => fields.every(key => a?.[key] === b?.[key]);
@@ -85,9 +90,20 @@ export function admitAction(input) {
 }
 
 function requestBound(requestText, authority, journal) {
-  if (!text(requestText)) return false;
+  if (typeof requestText !== "string" || !requestText.trim() || requestText.includes("\0")) return false;
   const digest = createHash("sha256").update(requestText, "utf8").digest("hex");
   return authority.requestSha256 === digest && journal.requestSha256 === digest;
+}
+
+function transportPrompt(input) {
+  const { binding, qualification, requestText, journal } = input;
+  return prepareDriverPrompt(requestText, {
+    recordsRoot: qualification.promptRecordsRoot,
+    change: binding.change,
+    request: journal.request,
+    quoting: qualification.promptQuoting,
+    verifyWindows: input.verifyPromptDirectory,
+  });
 }
 
 function observedAgentWait(verdict) {
@@ -109,11 +125,10 @@ export function rediscover(binding, observation) {
 export function commandFor(input) {
   const admission = admitAction(input);
   if (!admission.allowed) return admission;
-  const { action, binding, requestText, journal, timeoutMs } = input;
+  const { action, binding, journal, timeoutMs } = input;
   if (action === "inspect") return { ...admission, argv: ["status", "--json"] };
   if (action === "send" || action === "retry") {
-    if (!text(requestText)) return { allowed: false, reason: "literal-request-required" };
-    const argv = ["terminal", "send", "--terminal", binding.terminal, "--text", requestText, "--enter", "--wait-submit", "10", "--json"];
+    const argv = ["terminal", "send", "--terminal", binding.terminal, "--text", transportPrompt(input), "--enter", "--wait-submit", "10", "--json"];
     if (action === "retry") argv.push("--retry-request", journal.requestId);
     return { ...admission, argv };
   }
@@ -130,11 +145,65 @@ export function commandFor(input) {
   }
   if (action === "launch" || action === "retry-launch") {
     const argv = ["agent", "launch", "--agent", input.agent, "--worktree", binding.worktree,
-      "--surface", "terminal", "--prompt", requestText, "--json"];
+      "--surface", "terminal", "--prompt", transportPrompt(input), "--json"];
     if (action === "retry-launch") argv.push("--retry-launch", journal.operationId);
-    return { ...admission, argv };
+    return { ...admission, argv, ...(input.agent === "codex" && { codexStartup: orcaCodexStartup }) };
   }
   return { allowed: false, reason: "use-qualified-native-surface" };
+}
+
+export function orchestrationStartFor(input) {
+  const admission = admitAction(input);
+  if (!admission.allowed || !["launch", "retry-launch"].includes(input.action)) {
+    throw new Error("Unqualified Orca orchestration launch");
+  }
+  const { binding, reuse, current, qualification, authority, journal } = input;
+  const { run } = binding;
+  if (!identifier(run) || run !== authority.run || run !== journal.run ||
+      qualification.orchestrationStart !== true || !path.isAbsolute(binding.worktree)) {
+    throw new Error("Orca orchestration launch binding is unverified");
+  }
+  const argv = ["orchestration", "worker-start", "--run", run, "--worktree", "path:" + binding.worktree,
+    "--keep-open"];
+  if (reuse) {
+    const keys = ["runtime", "run", "worktree", "terminal", "dispatch", "agent"];
+    if (reuse.verified !== true || reuse.settled !== true || reuse.keptOpen !== true ||
+        !identifier(reuse.terminal) || !identifier(reuse.dispatch) ||
+        reuse.runtime !== binding.runtime || reuse.run !== run || reuse.worktree !== binding.worktree ||
+        reuse.agent !== binding.agent || !sameFields(reuse, current.reuse, keys) ||
+        !sameFields(reuse, authority.reuse, keys) || !sameFields(reuse, journal.reuse, keys) ||
+        current.reuse.verified !== true ||
+        current.reuse.settled !== true || current.reuse.keptOpen !== true) {
+      throw new Error("Settled Orca terminal reuse is unverified");
+    }
+    argv.push("--terminal", reuse.terminal);
+  } else {
+    argv.push("--agent", input.agent);
+  }
+  if (input.action === "retry-launch") argv.push("--retry-request", journal.operationId);
+  return { argv: [...argv, "--spec", transportPrompt(input), "--json"],
+    ...(input.agent === "codex" && { codexStartup: orcaCodexStartup }) };
+}
+
+export function orchestrationMailFor({ binding, current, authority, qualification, mail }) {
+  const keys = ["runtime", "run", "worktree", "terminal", "dispatch", "change", "phase"];
+  if (!keys.every(key => text(binding?.[key])) ||
+      !["run", "terminal", "dispatch"].every(key => identifier(binding[key])) ||
+      ![authority, current, qualification].every(value => value?.verified === true && sameFields(value, binding, keys)) ||
+      qualification.adapter !== "orca" || qualification.shellFree !== true ||
+      authority.action !== mail?.action || typeof mail.body !== "string" || !mail.body.trim() ||
+      mail.body.includes("\0") || authority.bodySha256 !== createHash("sha256").update(mail.body).digest("hex")) {
+    throw new Error("Unqualified Orca orchestration mail");
+  }
+  if (mail.action === "reply" && identifier(mail.message) &&
+      mail.message === current.message && mail.message === authority.message) {
+    return ["orchestration", "reply", "--id", mail.message, "--run", binding.run, "--body", mail.body, "--json"];
+  }
+  if (mail.action === "send" && text(mail.subject) && mail.subject === authority.subject) {
+    return ["orchestration", "send", "--run", binding.run, "--to", binding.terminal,
+      "--dispatch-id", binding.dispatch, "--subject", mail.subject, "--body", mail.body, "--json"];
+  }
+  throw new Error("Orca orchestration mail identity differs");
 }
 
 /** A transport result is not native phase-acceptance evidence. */

@@ -2,8 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, constants, copyFileSync, fstatSync, lstatSync, mkdirSync, openSync, readSync,
-  realpathSync, renameSync, rmSync, writeSync,
+  lstatSync, mkdirSync, realpathSync, rmSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +10,9 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { lookupExecutable } from "./orca-driver-adapter.mjs";
+
+import { publishBytes, readBytes } from "./record-io.mjs";
+import { codexArguments, driverBriefDirectory, storeDriverBrief } from "./driver-prompt.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const coreVersion = "0.1.23";
@@ -60,6 +62,16 @@ function regularFile(file, limit) {
   const info = lstatSync(file);
   need(info.isFile() && info.nlink === 1 && info.size <= limit, "Expected a bounded ordinary file");
   return file;
+}
+
+function canonicalLocation(file) {
+  try { return realpathSync.native(file); }
+  catch (error) {
+    if (error.code !== "ENOENT" || lstatSync(file, { throwIfNoEntry: false })) throw error;
+    const parent = path.dirname(file);
+    if (parent === file) throw error;
+    return path.join(canonicalLocation(parent), path.basename(file));
+  }
 }
 
 function run(argv, { cwd, env, ms = 10000, diagnostic } = {}) {
@@ -243,45 +255,15 @@ function executable(name) {
 }
 
 function readRegularBytes(file, maxBytes) {
-  const canonical = regularFile(file, maxBytes);
-  const fd = openSync(canonical, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const info = fstatSync(fd);
-    need(info.isFile() && info.size <= maxBytes, "Expected a bounded regular file");
-    const buffer = Buffer.alloc(info.size);
-    let offset = 0;
-    while (offset < info.size) {
-      const count = readSync(fd, buffer, offset, info.size - offset, null);
-      if (count === 0) break;
-      offset += count;
-    }
-    return buffer.subarray(0, offset);
-  } finally {
-    closeSync(fd);
-  }
+  return readBytes(file, maxBytes);
 }
 
 function writeJson(file, record) {
-  const bytes = Buffer.from(JSON.stringify(record) + "\n", "utf8");
-  const fd = openSync(
-    file,
-    constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
-    0o600,
-  );
-  try {
-    let offset = 0;
-    while (offset < bytes.length) {
-      offset += writeSync(fd, bytes, offset, bytes.length - offset);
-    }
-  } finally {
-    closeSync(fd);
-  }
+  publishBytes(file, Buffer.from(JSON.stringify(record) + "\n"));
 }
 
 function replaceJson(file, record) {
-  const pending = file + "." + randomUUID();
-  writeJson(pending, record);
-  renameSync(pending, file);
+  publishBytes(file, Buffer.from(JSON.stringify(record) + "\n"), { replace: true });
 }
 
 function readJson(file) {
@@ -359,7 +341,7 @@ function stageTestAuth(request, env, pwsh, records) {
   const profile = privateDirectory(path.join(records, "test-auth", request.agent), pwsh).path;
   const [file, dest] = request.agent === "codex" ? ["auth.json", env.CODEX_HOME] :
     [".credentials.json", env.CLAUDE_CONFIG_DIR];
-  copyFileSync(regularFile(path.join(profile, file), outputLimit), path.join(dest, file));
+  publishBytes(path.join(dest, file), readBytes(path.join(profile, file), outputLimit));
 }
 
 function runtimeEnv(env) {
@@ -403,7 +385,7 @@ function stopScratchCore(core) {
   }
 }
 
-function invocation(request, exe) {
+function invocation(request, exe, custody) {
   const options = request.args ?? [];
   need(Array.isArray(options) && options.length <= 32 &&
     options.every(value => typeof value === "string" && value.length <= 512 && !control.test(value)),
@@ -411,14 +393,15 @@ function invocation(request, exe) {
   need(request.profile !== "test" || options.length === 0, "Test launch arguments are fixed");
   if (request.probe) return { route: "probe", argv: [exe, "--version"] };
   if (request.agent === "codex") {
+    const codexOptions = codexArguments(options, custody);
     const locked = request.profile === "test" ?
       ["-c", 'cli_auth_credentials_store="file"', "-s", "read-only", "-a", "never",
         "--disable", "shell_tool", "--disable", "hooks"] : [];
     if (request.route === "plain") {
-      return { route: "plain", argv: [exe, "--no-daemon", ...locked, ...options, "exec", "--ephemeral",
+      return { route: "plain", argv: [exe, "--no-daemon", ...locked, ...codexOptions, "exec", "--ephemeral",
         "--ignore-user-config", "--ignore-rules", "-"] };
     }
-    return { route: "integrated", argv: [exe, "--no-daemon", ...locked, ...options] };
+    return { route: "integrated", argv: [exe, "--no-daemon", ...locked, ...codexOptions] };
   }
   if (request.agent === "claude" && request.route === "plain") {
     return { route: "plain", argv: [exe, "-p", "--no-session-persistence", "--tools", "",
@@ -446,8 +429,26 @@ function validateRequest(request, profile) {
   need(request.requireHandover === undefined || profile === "regular" && request.requireHandover === true,
     "Handover completion is available only in the regular profile");
   need(request.grantHandoverWrite === undefined || profile === "regular" && request.agent === "codex" &&
-    request.requireHandover === true && request.grantHandoverWrite === true,
+    request.requireHandover === true && request.grantHandoverWrite === true &&
+    typeof request.handoverWriteRoot === "string" && path.isAbsolute(request.handoverWriteRoot),
     "Handover write access requires explicit regular Codex authority");
+  need(request.grantHandoverWrite === true || request.handoverWriteRoot === undefined,
+    "Handover attachment needs explicit authority");
+  const route = ["codex", "claude"].includes(request.agent) && request.route === "plain" ? "plain" : "terminal";
+  const mode = coreLiteralPromptMode(request.prompt, request.completion, profile, route);
+  if (mode === "stdin" || mode === "private-brief") driverBriefDirectory({ recordsRoot: process.env.OPENSPEC_DELIVERY_RECORDS_ROOT,
+    change: request.change, request: request.requestId });
+  return mode;
+}
+
+export function coreLiteralPromptMode(prompt, completion, profile, route) {
+  if (prompt === undefined) return null;
+  need(typeof prompt === "string" && prompt.trim() && !prompt.includes("\0") &&
+    (typeof completion !== "string" || !prompt.includes(completion)),
+  "Use a nonempty prompt with an independent completion marker");
+  if (prompt.length <= 500 && !control.test(prompt)) return "literal";
+  need(profile !== "test", "Use an isolated test prompt file for multiline or oversized requests");
+  return route === "plain" ? "stdin" : "private-brief";
 }
 
 export function observeAgentCompletion({ profile, route, attempt, head, marker, requireHandover }, transcript, handover, exit) {
@@ -467,7 +468,7 @@ export function observeAgentCompletion({ profile, route, attempt, head, marker, 
 
 async function execute(request) {
   const profile = selectCoreProfile(request, process.platform, process.env);
-  validateRequest(request, profile);
+  const promptMode = validateRequest(request, profile);
   const pwsh = executable("pwsh");
   const powershellVersion = run([pwsh, "-NoProfile", "-Version"]);
   need(/^PowerShell 7\./.test(powershellVersion), "Windows Herdr requires PowerShell 7");
@@ -490,19 +491,36 @@ async function execute(request) {
   const scratchRoot = profile === "test" ? privateDirectory(request.scratchRoot, pwsh).path : records;
   const scratch = path.join(scratchRoot, attempt);
   const boundWorktree = profile === "regular" ? bindRegular(request, git, records) : null;
-  const agent = invocation(request, exe);
+  const recordsRoot = process.env.OPENSPEC_DELIVERY_RECORDS_ROOT;
+  const privateRoots = [records, recordsRoot, process.env.OPENSPEC_DELIVERY_CONFIG_ROOT,
+    process.env.APPDATA && path.join(process.env.APPDATA, "openspec-delivery"),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "openspec-delivery"),
+    process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex")].filter(Boolean);
+  const custody = { cwd: boundWorktree?.path ?? scratch, privateRoots, canonicalize: canonicalLocation };
+  const agent = invocation(request, exe, custody);
   need(profile !== "regular" || agent.route === "plain" || request.requireHandover === true,
     "Regular integrated or terminal agents require an attempt-bound handover");
-  need(!request.grantHandoverWrite || agent.route === "integrated",
-    "Supplemental handover write access is for integrated Codex");
+  let handoverParent;
+  if (request.grantHandoverWrite) {
+    need(agent.route === "integrated", "Supplemental handover write access is for integrated Codex");
+    handoverParent = privateDirectory(request.handoverWriteRoot, pwsh);
+    codexArguments(["--add-dir", handoverParent.path], custody);
+  }
   const promptSource = request.promptFile === undefined ? undefined : regularFile(request.promptFile, 32 * 1024);
   need(!promptSource || inside(records, promptSource), "Prompt file is outside the private evidence root");
   const instruction = path.join(scratch, "instruction.txt");
-  const plainPromptFile = agent.route === "plain" && promptSource ? instruction : undefined;
-  const prompt = request.prompt ?? (plainPromptFile ? "HERDR-START-" + attempt :
-    "Read and follow the private instruction file at " + JSON.stringify(instruction));
-  need(prompt.length > 0 && prompt.length <= 650 && !control.test(prompt) &&
-    !prompt.includes(request.completion), "Prompt must be 1–650 literal characters with an independent completion marker");
+  need(promptMode !== "stdin" || Buffer.byteLength(request.prompt) <= 32 * 1024,
+    "Plain prompt exceeds the private instruction limit");
+  const brief = promptMode === "stdin" || promptMode === "private-brief" ? storeDriverBrief(request.prompt, {
+    recordsRoot, change: request.change, request: request.requestId, quoting: "powershell",
+    verifyWindows: directory => Boolean(privateDirectory(directory, pwsh)),
+  }) : null;
+  const instructionSource = promptMode === "stdin" ? brief.file : promptSource;
+  const plainPromptFile = agent.route === "plain" && instructionSource ? instruction : undefined;
+  const prompt = brief?.pointer ?? (plainPromptFile ? "HERDR-START-" + attempt :
+    request.prompt ?? "Read and follow the private instruction file at " + JSON.stringify(instruction));
+  need(prompt.length > 0 && prompt.length <= 500 && !control.test(prompt) &&
+    !prompt.includes(request.completion), "Prompt must be 1–500 literal characters with an independent completion marker");
   const readyMarker = ["plain", "probe"].includes(agent.route) ? "HERDR-READY-" + attempt : request.readyText;
   need(typeof readyMarker === "string" && readyMarker.length > 0 && readyMarker.length <= 120 &&
     !control.test(readyMarker), "Supply a pinned agent startup indicator");
@@ -529,18 +547,24 @@ async function execute(request) {
       workspace = createTestWorkspace(request, git, scratch, env);
       if (!request.probe) stageTestAuth(request, env, pwsh, records);
     }
-    if (promptSource) copyFileSync(promptSource, instruction);
+    if (instructionSource) publishBytes(instruction, readBytes(instructionSource, 32 * 1024));
     const manifest = path.join(scratch, "launch.json");
     const childExit = path.join(scratch, "exit.json");
     const childPid = path.join(scratch, "process.json");
-    const handoverRoot = request.requireHandover ? path.join(scratch, "handover") : undefined;
+    const handoverRoot = handoverParent ? path.join(handoverParent.path, attempt) :
+      request.requireHandover ? path.join(scratch, "handover") : undefined;
     const handover = handoverRoot ? path.join(handoverRoot, "result.json") : undefined;
+    if (handoverParent) {
+      need(privateDirectory(handoverParent.path, pwsh).id === handoverParent.id,
+        "Supplemental handover custody changed");
+    }
     if (handoverRoot) mkdirSync(handoverRoot);
-    if (request.grantHandoverWrite) agent.argv.push("--add-dir", handoverRoot);
+    const handoverIdentity = handoverRoot ? directory(handoverRoot) : undefined;
+    if (handoverParent) agent.argv.push("--add-dir", handoverRoot);
     const completion = request.probe ? "HERDR-RECEIVED-" + attempt : request.completion;
     writeJson(manifest, { argv: agent.argv, cwd: workspace.path, head: request.head, env: profile === "test" ? env : null,
       route: agent.route, readyMarker, attempt, childExit, childPid, handover, probe: request.probe,
-      promptFile: plainPromptFile });
+      promptFile: plainPromptFile, promptTrigger: plainPromptFile ? prompt : undefined });
     const launch = [process.execPath, script, "--child", manifest];
     if (profile === "test") {
       coreStartAttempted = true;
@@ -554,11 +578,14 @@ async function execute(request) {
       powershellVersion,
       windowsVersion: os.release(),
       agentVersion,
-      completed: transcript => observeAgentCompletion({
-        profile, route: agent.route, attempt, head: request.head, marker: completion,
-        requireHandover: request.requireHandover,
-      }, transcript, handover && lstatSync(handover, { throwIfNoEntry: false }) ? readJson(handover) : null,
-      agent.route === "plain" && lstatSync(childExit, { throwIfNoEntry: false }) ? readJson(childExit) : null),
+      completed: transcript => {
+        need(!handoverRoot || directory(handoverRoot).id === handoverIdentity.id, "Handover directory changed");
+        return observeAgentCompletion({
+          profile, route: agent.route, attempt, head: request.head, marker: completion,
+          requireHandover: request.requireHandover,
+        }, transcript, handover && lstatSync(handover, { throwIfNoEntry: false }) ? readJson(handover) : null,
+        agent.route === "plain" && lstatSync(childExit, { throwIfNoEntry: false }) ? readJson(childExit) : null);
+      },
     }, { call: scratchCore?.call ?? ambientCall, persist });
     if (request.probe) evidence.probe = request.probe;
     if (lstatSync(childExit, { throwIfNoEntry: false })) evidence.exit = readJson(childExit);
@@ -621,7 +648,7 @@ async function child(manifest) {
     console.log(config.readyMarker);
     const line = await input.next();
     lines.close();
-    need(!line.done && line.value.length <= 650 && !control.test(line.value), "Invalid literal input");
+    need(!line.done && line.value.length <= 500 && !control.test(line.value), "Invalid literal input");
     if (config.probe) {
       console.log("HERDR-LITERAL:" + line.value);
       if (config.probe === "timeout") await delay(700000);
@@ -630,7 +657,7 @@ async function child(manifest) {
     } else {
       let payload = line.value + "\n";
       if (config.promptFile) {
-        need(line.value === "HERDR-START-" + config.attempt &&
+        need(line.value === (config.promptTrigger ?? "HERDR-START-" + config.attempt) &&
           path.dirname(config.promptFile) === path.dirname(manifest), "Plain prompt file binding differs");
         payload = readRegularBytes(config.promptFile, 32 * 1024);
       }
