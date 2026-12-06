@@ -92,6 +92,8 @@ test("all workflow files pin external references and disable checkout credential
 const workflowDirectory = new URL("../.github/workflows/", import.meta.url);
 const windowsGuard = "matrix.os == 'windows-latest' && runner.os == 'Windows'";
 const defenderMutator = /\b(?:Add|Set|Remove)-MpPreference\b/gi;
+const nodeRootCheck = String.raw`$nodeVersionPath -notmatch '^22\.\d+\.\d+\\x64\\node\.exe$'`;
+const pythonRootCheck = String.raw`$python -notmatch '^C:\\hostedtoolcache\\windows\\Python\\3\.[^\\]+\\x64\\python\.exe$'`;
 const defenderGates = [
   ["real-time protection gate", "$status.RealTimeProtectionEnabled -ne $true -or $image.RealTimeProtectionEnabled -ne $true"],
   ["Normal mode gate", "$status.AMRunningMode -ne 'Normal' -or $image.AMRunningMode -ne 'Normal'"],
@@ -134,17 +136,23 @@ function checkDefenderContract(source, filename) {
   assert.match(setup.run, /"AI_SKILLS_CI_PYTHON_EXE=\$\(\$py\.FullName\)" >> \$env:GITHUB_ENV/, "Python path handoff");
   assert.match(apply.run, /^\s*\$python = \$env:AI_SKILLS_CI_PYTHON_EXE$/m, "Python path handoff");
   assert.match(apply.run, /^\s*\$allowed = @\(\$node, \$gitCommand, \$gitWorker, \$python\)$/m, "exact executable allowlist");
+  assert.equal([...apply.run.matchAll(/\$allowed\s*=(?!=)/g)].length, 1, "assign the allowlist exactly once");
+  assert.doesNotMatch(apply.run, /\$allowed\s*\+=/, "do not append to the allowlist");
   assert.match(apply.run, /Join-Path \$gitRoot 'cmd\\git\.exe'/);
   assert.match(apply.run, /Join-Path \$gitRoot 'mingw64\\bin\\git\.exe'/, "exact Git worker path");
 
-  const addCommand = "Add-MpPreference -ExclusionProcess $allowed -ErrorAction Stop";
-  assert.ok(apply.run.includes(addCommand), "apply only exact executable allowlist");
-  const beforeMutation = apply.run.slice(0, apply.run.indexOf(addCommand));
+  const addCommand = /^[ \t]*Add-MpPreference -ExclusionProcess \$allowed -ErrorAction Stop$/m.exec(apply.run);
+  assert.ok(addCommand, "apply only exact executable allowlist");
+  const removeCommand = /^[ \t]*Remove-MpPreference -ExclusionProcess \$exe -ErrorAction Stop$/m;
+  assert.match(apply.run, removeCommand, "restore only owned exclusions on apply failure");
+  const beforeMutation = apply.run.slice(0, addCommand.index);
   assert.match(beforeMutation, /Get-Command node\.exe -CommandType Application -TotalCount 1/);
   assert.match(beforeMutation, /Get-Command git\.exe -CommandType Application -TotalCount 1/);
   assert.match(beforeMutation, /Get-Command python -CommandType Application -TotalCount 1/);
   assert.match(beforeMutation, /^\s*\$gitRoot = Split-Path \(Split-Path \$gitLauncher\)$/m, "derive Git root before applying exclusions");
   assert.match(beforeMutation, /\$gitLauncher -ne \$gitCommand -or\s+\$gitRoot -ne \$env:DEFENDER_GIT_ROOT/, "verify launcher and setup Git root");
+  assert.ok(beforeMutation.includes(nodeRootCheck), "verify Node root before applying exclusions");
+  assert.ok(beforeMutation.includes(pythonRootCheck), "verify Python root before applying exclusions");
   assert.match(beforeMutation, /\$python -ne \$resolvedPython\) \{\s+throw 'Hosted toolchain path could not be verified'/, "verify resolved Python before applying exclusions");
   assert.match(beforeMutation, /foreach \(\$exe in \$allowed\) \{\s+if \(-not \[System\.IO\.Path\]::IsPathFullyQualified\(\$exe\).*Test-Path -LiteralPath \$exe -PathType Leaf/,
     "require resolved executable paths before applying exclusions");
@@ -155,7 +163,7 @@ function checkDefenderContract(source, filename) {
   assert.match(beforeMutation, /"added=\$added" >> \$env:GITHUB_OUTPUT/);
   assert.equal(cleanup.env.DEFENDER_ADDED, "${{ steps.defender-test.outputs.added }}");
   assert.match(cleanup.run, /foreach \(\$exe in \$added\)/);
-  assert.match(cleanup.run, /Remove-MpPreference -ExclusionProcess \$exe/);
+  assert.match(cleanup.run, removeCommand, "remove only owned exclusions");
   assert.match(cleanup.run, /DEFENDER_CLEANUP:/);
 }
 
@@ -178,6 +186,8 @@ for (const [label, original, replacement, expected] of [
   ["broadened setup exclusion", "$env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue", "$env:GITHUB_WORKSPACE, 'C:\\' -ErrorAction SilentlyContinue", /exact setup path exclusions/],
   ["deleted toolchain verification", /            if \(\$nodeVersionPath[^\n]*\n[^\n]*\n[^\n]*\n              throw 'Hosted toolchain path could not be verified'\n            }\n/,
     "", /verify launcher and setup Git root/],
+  ["missing Node root check", nodeRootCheck + " -or ", "", /verify Node root/],
+  ["missing Python root check", pythonRootCheck + " -or", "", /verify Python root/],
   ["missing Python handoff", "AI_SKILLS_CI_PYTHON_EXE=$($py.FullName)", "UNUSED=$($py.FullName)", /Python path handoff/],
   ...defenderGates.map(([label, gate]) => ["missing " + label, gate, "$false", new RegExp(label)]),
   ["unrelated exclusion mutation", "      - run: npm run build", "      - run: Add-MpPreference -ExclusionProcess 'other.exe'", /unexpected Defender preference mutation/],

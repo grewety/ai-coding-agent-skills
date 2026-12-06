@@ -79,7 +79,6 @@ jobs:
         run: |
           $attempted = $false
           try {
-            $image = $env:DEFENDER_IMAGE | ConvertFrom-Json
             $status = Get-MpComputerStatus -ErrorAction Stop
             $prefs = Get-MpPreference -ErrorAction Stop
             if ($null -eq $status -or $null -eq $prefs) { throw 'Empty Defender readback' }
@@ -89,6 +88,7 @@ jobs:
             }
             Write-Host "DEFENDER_BEFORE: $($before | ConvertTo-Json -Compress)"
             "before=$($before | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+            $image = if ($env:DEFENDER_IMAGE) { $env:DEFENDER_IMAGE | ConvertFrom-Json }
             Write-Host "DEFENDER_STATUS: RealTimeProtectionEnabled=$($status.RealTimeProtectionEnabled), AMRunningMode=$($status.AMRunningMode)"
             if ($null -eq $image) { throw 'Missing image Defender readback' }
             if ($status.RealTimeProtectionEnabled -ne $true -or $image.RealTimeProtectionEnabled -ne $true) {
