@@ -25,8 +25,8 @@ const noNul = (value) => typeof value === "string" && !value.includes("\0");
 function privateGatePath(arg, previous) {
   const selector = arg.replace(/^--[\w-]+[=:]/, "");
   const inlineCode = previous === "-e" || previous === "--eval";
+  if (/file:\/\//i.test(arg) || /(?:^|[=:+,\s"'])file:/i.test(arg) || /^-[A-Za-z]+file:/i.test(arg)) return true;
   const networkUrl = /^(?:https?|ssh):\/\//i.test(selector);
-  if (!inlineCode && /^file:/i.test(selector)) return true;
   const nonportable = /^(?:[A-Za-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
   return !inlineCode && !networkUrl && nonportable.test(selector) ||
     /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);

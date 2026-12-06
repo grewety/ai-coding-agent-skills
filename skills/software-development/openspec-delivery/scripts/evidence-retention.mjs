@@ -420,9 +420,17 @@ function gateOutcome(record, disposition) {
   if (!disposition) {
     if (passed && stableJson(record.argv) === stableJson(["npm", "run", "test:security"])) {
       const output = utf8.decode(verifyRepresentation(record.stdout));
-      const json = output.slice(output.lastIndexOf("\n{") + 1);
+      const start = output.lastIndexOf("\n{");
+      const end = start >= 0 ? output.lastIndexOf("}") : -1;
+      const json = start >= 0 && end > start ? output.slice(start + 1, end + 1) : "";
       let report;
-      try { report = JSON.parse(json); } catch { /* Preserve historical text-only captures. */ }
+      if (json) {
+        try { report = JSON.parse(json); } catch {
+          requireThat(!/"mode"\s*:/.test(output), "Strict security gate returned unparseable mode report");
+        }
+      } else {
+        requireThat(!/"mode"\s*:\s*"parity"/.test(output), "Strict security gate returned a parity report");
+      }
       requireThat(report?.mode !== "parity", "Strict security gate returned a parity report");
     }
     return passed;

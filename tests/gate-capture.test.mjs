@@ -72,12 +72,16 @@ test('gate capture rejects private absolute paths before creating evidence', asy
   for (const arg of ['/home/alice/private/rules', '--config=C:\\Users\\Alice\\rules', '/tmp/private-rules', '/srv/private/rules', '--config=/opt/private/rules', '--config:/srv/rules', '-I/srv/rules', '../outside/rules', 'D:\\private\\rules',
     '--config=C:private/rules', '--config=//server/share/rules', 'tests/../../rules',
     '--registry=file:///private/rules', '--registry=file:///C:/private/rules',
+    '--registry=git+file:///private/rules', '-Ifile:///srv/rules',
     '--registry=https://registry.example /private/rules', '--registry=https://registry.example?path=/private/rules']) {
     const output = path.join(f.root, `rejected-${Buffer.from(arg).toString('hex')}.json`);
     await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent,
       gates: [{ argv: ['scanner', arg], timeoutMs: 5000 }], output }), /private absolute host path/);
     assert.throws(() => readFileSync(output), { code: 'ENOENT' });
   }
+  await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent,
+    gates: [{ argv: ['node', '-e', "import('file:///private/x')"], timeoutMs: 5000 }],
+    output: path.join(f.root, 'rejected-inline-file-url.json') }), /private absolute host path/);
   for (const selector of ['C:outside', '//server/share', 'tests/../../outside']) {
     const output = path.join(f.root, 'invalid-generated.json');
     await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent, gates: [spec('process.exit(0)')],
