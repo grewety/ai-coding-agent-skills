@@ -32,6 +32,8 @@ None.
 
 The four test suites, four fixture helpers and four production Git-inspection scripts in the contract are in scope. Existing CLI options, output, evidence formats and dependencies stay compatible. The Phase 1 grant ends at the local plan commit. Implementation, external measurement and publication each require applicable authority.
 
+Under `AGENTS.md`, the four bundled `openspec-delivery/scripts/` changes carry nine mechanical patch-version companions: `skills/software-development/openspec-delivery/SKILL.md`, `.claude-plugin/marketplace.json`, `README.md`, `docs/claude-installation.md`, `docs/openspec-installation.md`, `docs/openspec-workflow.md`, `docs/worker-runtime.md`, `tests/claude-packaging.test.mjs`, `tests/well-known-skills.test.mjs`. Separately authorized hosted CI measurement runs are outside the 120-minute local implementation budget.
+
 ```openspec-goal-contract
 {
   "schemaVersion": 1,
@@ -49,6 +51,15 @@ The four test suites, four fixture helpers and four production Git-inspection sc
     "skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs",
     "skills/software-development/openspec-delivery/scripts/change-guard.mjs",
     "skills/software-development/openspec-delivery/scripts/change-workspace.mjs",
+    "skills/software-development/openspec-delivery/SKILL.md",
+    ".claude-plugin/marketplace.json",
+    "README.md",
+    "docs/claude-installation.md",
+    "docs/openspec-installation.md",
+    "docs/openspec-workflow.md",
+    "docs/worker-runtime.md",
+    "tests/claude-packaging.test.mjs",
+    "tests/well-known-skills.test.mjs",
     "openspec/specs/native-delivery-portability/spec.md"
   ],
   "invariants": [
@@ -68,7 +79,7 @@ The four test suites, four fixture helpers and four production Git-inspection sc
   ],
   "acceptance": [
     "At least three matched baseline and candidate samples on the same runner class per OS show at least 5% lower median full npm test wall time on both macOS and Windows. Report spawn counts by executable for each of the seven cold-inventory fixtures, including or explicitly accounting for CLI descendants. On each OS the combined spawn count must be strictly lower than baseline and no individual fixture may increase. Report matched wall times, the five slowest suites and all seven fixture durations. A fixture spawn-count increase or unchanged, regressed or immaterial wall time on either OS blocks credit.",
-    "Full inventory, npm test -- --serial, build, strict OpenSpec validation and issue metadata gates pass. Run npm test -- --experimental-test-coverage on each baseline and candidate with identical filters and tooling, compare unrounded aggregate V8 line, branch and function ratios from retained counts and require each candidate ratio to meet or exceed its baseline. Retain the CLI smoke and positive and negative custody controls.",
+    "Full inventory, npm test -- --serial, build, strict OpenSpec validation and issue metadata gates pass. Run npm test -- --experimental-test-coverage on baseline and candidate separately on Windows, macOS and Linux with matching filters and tooling. On each host compare unrounded aggregate V8 line, branch and function ratios from retained counts and require each candidate ratio to meet or exceed that host's baseline. Retain the CLI smoke and positive and negative custody controls.",
     "Independent exact-candidate review verifies assertion parity, coverage, scope and the measured result."
   ],
   "gates": [
@@ -112,7 +123,7 @@ The four test suites, four fixture helpers and four production Git-inspection sc
     "stop": "Stop at the granted local candidate boundary, on unchanged, regressed or immaterial wall time on either host, an out-of-scope blocker, material drift, lost custody or coverage, unavailable authorized measurement, or exhausted grant. Phase 1 authorizes only the plan commit."
   },
   "budgets": {
-    "minutes": 30,
+    "minutes": 120,
     "corrections": 2
   }
 }
