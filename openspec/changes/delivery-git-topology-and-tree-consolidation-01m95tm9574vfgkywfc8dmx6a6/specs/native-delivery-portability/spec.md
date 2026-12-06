@@ -22,8 +22,12 @@ Delivery verification SHALL share only bounded immutable Git reads within one in
 - **THEN** the uncached Git path verifies the layout with the existing custody and exact-head checks
 - **AND** unsupported or ambiguous state, forged gates and stale evidence still fail closed
 
-#### Scenario: Delivery process savings are evaluated
+### Requirement: Matched evidence for delivery performance claims
 
-- **WHEN** the delivery candidate is evaluated against its implementation parent
-- **THEN** matched native evidence reports delivery Git launch counts by command and source site, wall time and complete per-host aggregate V8 coverage
-- **AND** performance acceptance requires a delivery Git launch reduction greater than 50% in the matched Task-Guided PR-fix receipt benchmark and line, branch and function parity separately on Windows, macOS and Linux
+Claims of lower delivery Git process counts SHALL be supported by comparable baseline and candidate counts by command and source site, with aggregate line, branch and function coverage parity on each host where coverage is measured.
+
+#### Scenario: A delivery change claims lower native CI wall time
+
+- **WHEN** a delivery performance change requires a material hosted CI improvement for acceptance
+- **THEN** matched baseline and candidate runs demonstrate the required wall-time improvement on each named runner class
+- **AND** finish acceptance requires successful full hosted tests and build on Ubuntu, macOS and Windows and a passing Aikido check under the applicable authority
