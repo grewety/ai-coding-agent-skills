@@ -1,11 +1,13 @@
 import { privatePath, recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine, trustedHostPath } from "./agent-configuration.mjs";
-import { chmod, lstat, mkdir, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, unlink, writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { digest, hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { charterReadOnlyBoundary } from "./orchestration-core.mjs";
+import { reviewPacketCount, reviewPacketLimit } from "./low-touch-policy.mjs";
 
 const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
   info.uid === process.getuid() && (info.mode & 0o077) === 0;
@@ -334,8 +336,8 @@ function validateReviewRequest(request) {
   need(request.receiptSchemaVersion === undefined || request.receiptSchemaVersion === 2 && request.mode === "approach",
     "Unsupported receipt schema version");
   need(request.containmentClassification === undefined || request.mode === "approach" && request.policy &&
-    request.containmentClassification === "charter-v1" && request.snapshot?.record?.charter?.boundaries?.includes(
-      "Read-only reviewer cannot execute shell commands or rehash external files"), "Unbound containment classification");
+    request.containmentClassification === "charter-v1" &&
+    request.snapshot?.record?.charter?.boundaries?.includes(charterReadOnlyBoundary), "Unbound containment classification");
   if (request.packetRetry !== undefined) {
     const retry = request.packetRetry;
     fields(retry, ["priorDirectory", "priorStatusSha256", "priorRequestPath", "priorRequestSha256", "packets"], "packet retry");
@@ -758,4 +760,49 @@ export async function preparationSource(command, options, request) {
     if (error.code !== "ENOENT") throw error;
     return process.cwd();
   }
+}
+
+export function plannedReviewCost({ spend, effective, reservations, settlements, plannedRounds, expect }) {
+  const { scope } = spend;
+  const { budget } = effective;
+  const roundsUsed = reservations.filter((entry) => !entry.recovery &&
+    entry.phase === scope.phase && entry.purpose === scope.purpose).length;
+  const reviewsUsed = reservations.filter((entry) => !entry.recovery).length;
+  const remainingRounds = Math.min(budget.maxRounds - roundsUsed, effective.maxReviews - reviewsUsed);
+  const rounds = plannedRounds ?? remainingRounds;
+  need(Number.isSafeInteger(rounds) && rounds > 0 && rounds <= remainingRounds,
+    `Review needs ${rounds} rounds with ${remainingRounds} rounds available`);
+  const packets = reviewPacketCount(scope);
+  const usedPackets = reservations.reduce((count, entry) => count + reviewPacketCount(entry), 0);
+  const cap = reviewPacketLimit(effective);
+  const minimumPackets = packets * rounds;
+  need(cap === undefined || minimumPackets <= cap - usedPackets,
+    `Review needs ${minimumPackets} packets across ${rounds} retained rounds, with ${cap - usedPackets} packets available`);
+  const spent = reservations.reduce((total, entry) =>
+    total + ((entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens), 0);
+  const remainingTokens = Math.min(budget.maxChangeTokens, spend.briefLedger?.maxChangeTokens ?? Infinity) - spent;
+  const minimumTokens = scope.upperTokens * rounds;
+  need(Number.isSafeInteger(spent) && Number.isSafeInteger(minimumTokens) && minimumTokens <= remainingTokens,
+    `Review needs ${minimumTokens} tokens with ${remainingTokens} tokens available`);
+  return { schemaVersion: 1, configurationSha256: expect.configurationSha256, requestSha256: expect.requestSha256,
+    exportSha256: expect.exportSha256, budget, packets, usedPackets, remainingRounds, plannedRounds: rounds,
+    minimumPackets, remainingPackets: cap === undefined ? null : cap - usedPackets, minimumTokens, remainingTokens };
+}
+
+export async function publishPreparedAdmission(temporary, file, costFile, control) {
+  if (!control) return link(temporary, file);
+  const costStage = path.join(path.dirname(costFile), `.cost-${randomUUID()}.tmp`);
+  await writeClosed(costStage, jsonBytes(control));
+  try {
+    const staged = await lstat(costStage, { bigint: true });
+    await link(costStage, costFile);
+    try { await link(temporary, file); }
+    catch (error) {
+      const current = await lstat(costFile, { bigint: true }).catch((failure) => {
+        if (failure.code !== "ENOENT") throw failure;
+      });
+      if (current?.ino === staged.ino && current.dev === staged.dev) await unlink(costFile);
+      throw error;
+    }
+  } finally { await unlink(costStage); }
 }

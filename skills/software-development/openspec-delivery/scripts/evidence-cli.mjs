@@ -22,10 +22,17 @@ const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(val
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const noNul = (value) => typeof value === "string" && !value.includes("\0");
 // Host-private paths are not portable gate evidence and can disclose profile state.
-const privateGatePath = (arg) => /(?:^|[=:\s"'])(?:\/+[^\s"']+|[A-Za-z]:[^\s"']+|\\[^\s"']+|\.\.(?:[\\/]|$))|^-[A-Za-z]+\/|^[^\s"']*[\\/]\.\.(?:[\\/]|$)|^(?:--[\w-]+[=:])?(?:[/\\]+|[A-Za-z]:)$/.test(arg);
+function privateGatePath(arg, previous) {
+  const selector = arg.replace(/^--[\w-]+[=:]/, "");
+  const inlineCode = previous === "-e" || previous === "--eval";
+  if (!inlineCode && /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(selector)) return false;
+  const nonportable = /^(?:[A-Za-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
+  return !inlineCode && nonportable.test(selector) ||
+    /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
+}
 function portableGateCommands(commands) {
   requireThat(commands.every(({ argv }) => Array.isArray(argv) && argv.every((arg, index) => typeof arg === "string" &&
-    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg)))),
+    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg, argv[index - 1])))),
     "Gate command contains a private absolute host path or escaping selector. Use repository-relative paths such as tests/fixture.json.");
 }
 
@@ -283,7 +290,7 @@ function snapshot(repo, head, root, index) {
 export async function captureGateBundle(request, { prepareSnapshot = snapshot } = {}) {
   const { repo, head, gates, generated = [], execution = 'parallel' } = request;
   scopedPath(repo);
-  portableGeneratedPaths(repo, generated);
+  portableGeneratedPaths(null, generated);
   need(sha(head) && ['parallel', 'sequential'].includes(execution) &&
     Array.isArray(gates) && gates.length > 0 && gates.length <= maxCommands &&
     gates.every(g => Array.isArray(g.argv) && g.argv.length && g.argv.every(a => typeof a === 'string' && !a.includes('\0')) &&

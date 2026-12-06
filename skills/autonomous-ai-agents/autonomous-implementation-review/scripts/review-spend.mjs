@@ -7,7 +7,7 @@ import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promis
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
 import { reviewAuthority, reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
 import { verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
-import { trustedJson } from "./review-preflight.mjs";
+import { plannedReviewCost, publishPreparedAdmission, trustedJson } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 
 const maximumEntries = 1024;
@@ -209,6 +209,19 @@ async function retainedReservations(directory, names, change) {
   return records;
 }
 
+async function retainedSettlements(directory, names, records) {
+  const settlements = new Map();
+  for (const name of names.filter((file) => file.startsWith("settlement-"))) {
+    const bytes = await readClosed(path.join(directory, name), settlementLimit, true);
+    const entry = parseStrictJson(bytes);
+    const record = records.find((item) => settlementName(item) === name);
+    validateSettlement(entry, record);
+    need(bytes.equals(jsonBytes(entry)) && !settlements.has(record.attempt), "Invalid retained review settlement");
+    settlements.set(record.attempt, entry);
+  }
+  return settlements;
+}
+
 async function retainedExtensions(directory, names, records, change, identity) {
   const retained = [];
   for (const name of names.filter((file) => file.startsWith("extension-"))) {
@@ -357,15 +370,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     const records = await retainedReservations(directory, names, scope.change);
     need(records.every((entry) => entry.schemaVersion === (scope.budget ? 2 : 1) &&
       entry.budget?.mode === scope.budget?.mode), "Ledger accounting mode differs from the authorized budget");
-    const settlements = new Map();
-    for (const name of names.filter((name) => name.startsWith("settlement-"))) {
-      const bytes = await readClosed(path.join(directory, name), settlementLimit, true);
-      const entry = parseStrictJson(bytes);
-      const record = records.find((item) => settlementName(item) === name);
-      validateSettlement(entry, record);
-      need(bytes.equals(jsonBytes(entry)) && !settlements.has(record.attempt), "Invalid retained review settlement");
-      settlements.set(record.attempt, entry);
-    }
+    const settlements = await retainedSettlements(directory, names, records);
     for (const record of records.filter((entry) => entry.recovery)) {
       const recovery = record.recovery;
       fields(recovery, ["kind", "priorAttempt", "diagnostic", "statusSha256", "verified"], "retained automatic recovery");
@@ -806,47 +811,33 @@ export async function writeReviewAdmission({ template, costControl, ...context }
     "Use a separate private cost-control.json");
     await protectedParent(costControl);
     const directory = path.join(spend.root, spend.scope.change);
-    let reservations = [];
+    let names = [];
     try {
       await protectedLedger(directory, ledgerExcluded);
-      const names = await readdir(directory);
-      validLedgerNames(names, spend.extension?.envelope);
-      reservations = await retainedReservations(directory, names, spend.scope.change);
+      names = await readdir(directory);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
-    const sameRound = reservations.filter((entry) => !entry.recovery &&
-      entry.phase === spend.scope.phase && entry.purpose === spend.scope.purpose);
-    const budget = spend.policy.budget;
-    const remainingRounds = budget.maxRounds - sameRound.length;
-    const rounds = plannedRounds ?? remainingRounds;
-    need(positive(rounds) && rounds <= remainingRounds, "Planned rounds exceed the remaining allowance");
-    const packets = reviewPacketCount(spend.scope);
-    const used = reservations.reduce((count, entry) => count + reviewPacketCount(entry), 0);
+    validLedgerNames(names, spend.extension?.envelope);
+    const reservations = await retainedReservations(directory, names, spend.scope.change);
+    const settlements = await retainedSettlements(directory, names, reservations);
     let effective = spend.policy;
     if (spend.extension?.publicKey) {
-      const names = await readdir(directory);
       const identity = await ledgerIdentity(directory, ledgerExcluded);
       const retained = await retainedExtensions(directory, names, reservations, spend.scope.change, identity);
       effective = extensionCaps(spend.policy, spend.extension, retained, identity, new Date().toISOString());
     }
-    const cap = reviewPacketLimit(effective);
-    const minimumPackets = packets * rounds;
-    need(cap === undefined || minimumPackets <= cap - used,
-      `Review needs ${minimumPackets} packets across ${rounds} retained rounds, with ${cap - used} packets available`);
-    control = { schemaVersion: 1, configurationSha256: expect.configurationSha256, requestSha256: expect.requestSha256,
-      exportSha256: expect.exportSha256, budget: effective.budget, packets, usedPackets: used,
-      remainingRounds, plannedRounds: rounds, minimumPackets, remainingPackets: cap === undefined ? null : cap - used };
+    control = plannedReviewCost({ spend, effective, reservations, settlements, plannedRounds, expect });
   }
   const temporary = path.join(parent, `.admission-${randomUUID()}.tmp`);
   await writeClosed(temporary, jsonBytes(admission));
   try {
     need(await ledgerIdentity(spend.root, ledgerExcluded) === spend.identityPin, "Review admission ledger identity changed before publication");
-    if (control) await writeClosed(costControl, jsonBytes(control), true);
-    await link(temporary, file);
+    await publishPreparedAdmission(temporary, file, costControl, control);
   } finally {
     await unlink(temporary);
   }
   await syncDirectory(parent);
+  if (control && path.dirname(costControl) !== parent) await syncDirectory(path.dirname(costControl));
   return control;
 }

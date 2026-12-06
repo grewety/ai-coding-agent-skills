@@ -219,13 +219,13 @@ function validateFixed(r) {
       CANDIDATE_RECORDS[b.client].roles.includes('approach-reviewer')) && text(b.model) && equal(b.permissions, ['read']), 'Unqualified review binding');
   need(Number.isSafeInteger(r.cumulativeCycles) && r.cumulativeCycles >= 0 && r.cumulativeCycles <= r.budget && Array.isArray(r.entries) && Array.isArray(r.ledger), 'Invalid continuity record');
 }
+export const charterReadOnlyBoundary = 'Read-only reviewer cannot execute shell commands or rehash external files';
 export function startConvergenceReview({ change, goal, charter, binding, passRule, budget }) {
   const record = { schemaVersion: 1, change, goal, charter: structuredClone(charter), binding, passRule, budget,
     cumulativeCycles: 0, entries: [], ledger: [] };
   validateFixed(record);
   need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(change), 'Invalid change');
-  const sandboxBoundary = 'Read-only sandbox cannot execute shell commands or rehash external files';
-  if (!record.charter.boundaries.includes(sandboxBoundary)) record.charter.boundaries.push(sandboxBoundary);
+  if (!record.charter.boundaries.includes(charterReadOnlyBoundary)) record.charter.boundaries.push(charterReadOnlyBoundary);
   return structuredClone(record);
 }
 export function convergencePacket({ record, inputs, packetHashes, authorSession, reviewerSession, correction }) {

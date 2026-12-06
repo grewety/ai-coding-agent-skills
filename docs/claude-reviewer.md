@@ -88,9 +88,11 @@ The aggregate export limit is 8 MiB. Diff packets, packet feasibility and
 native replies have separate bounds.
 
 For Codex Auto-review, use absolute paths and the standalone packaged script.
-Choose one `--prepare` form, using `--auto-detached-workspace` when the CLI
-should create the verification clone. Then run `--admit` for a new token
-admission or `--check` for an existing admission. The applicable `--mode`
+Preparation creates a missing exact detached workspace from the current
+repository. Use `--auto-detached-workspace` to select an explicit source.
+With `--prepare --template TEMPLATE`, proceed to `--check` using the derived
+admission. To prepare an export and author admission in separate steps, use
+`--prepare` followed by `--admit`. The applicable `--mode`
 command is the paid launch. It verifies the exact phase grant, claims the
 complete reservation and sends only the assigned packet inputs for inference.
 Retain the returned `statusSha256` in the independent expectation, then finish
@@ -107,8 +109,8 @@ node "$review_cli" --mode approach --request REQUEST --expect EXPECT --export EX
 node "$review_cli" --verify --request REQUEST --expect EXPECT --export EXPORT --output OUTPUT
 ```
 
-The optional second preparation form creates the request's pinned reviewer
-workspace from `SOURCE` at the exact candidate SHA, verifies the detached clone,
+Preparation creates the request's pinned reviewer workspace at the exact
+candidate SHA, verifies the detached clone,
 and copies hash-matched attachments. Every workspace must have an owner-private
 parent and be outside all source worktrees and shared Git metadata. This applies
 to both explicitly pinned cache roots and legacy workspace paths. For new

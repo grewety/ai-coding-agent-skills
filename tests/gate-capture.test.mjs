@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { captureGateBundle, verifyCheckboxInheritance } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
-import { evidenceCommand } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
+import { captureGates, evidenceCommand } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { deliveryCommand } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
 import { finishReadiness } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
 import { verifyGateBundle, verifyGateRun } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
@@ -83,11 +83,21 @@ test('gate capture rejects private absolute paths before creating evidence', asy
     assert.throws(() => readFileSync(output), { code: 'ENOENT' });
   }
   const outside = path.join(f.root, 'outside'); mkdirSync(outside);
-  symlinkSync(outside, path.join(f.repo, 'generated'), process.platform === 'win32' ? 'junction' : 'dir');
+  const checkout = path.join(f.root, 'checkout'); mkdirSync(checkout);
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  symlinkSync(outside, path.join(checkout, 'generated'), type);
   const output = path.join(f.root, 'linked-generated.json');
-  await assert.rejects(captureGateBundle({ repo: f.repo, head: f.parent, gates: [spec('process.exit(0)')],
-    generated: ['generated/report.json'], output }), /unsafe link/);
+  await assert.rejects(captureGates({ implementation: f.repo, checkout, generated: ['generated/report.json'], output }),
+    /unsafe link/);
   assert.throws(() => readFileSync(output), { code: 'ENOENT' });
+  f.write('.gitignore', 'generated/\n');
+  const head = f.commit('ignore developer output');
+  symlinkSync(outside, path.join(f.repo, 'generated'), type);
+  const gate = { argv: ['node', '-e', "const value = '\\n'; // inline comment\nprocess.stdout.write(value);",
+    '--', '--registry=https://registry.example'], timeoutMs: 5000 };
+  const captured = await captureGateBundle({ repo: f.repo, head, gates: [gate], generated: ['generated/report.json'],
+    output: path.join(f.root, 'isolated-generated.json') });
+  assert.equal(captured.ok, true);
 });
 
 test('sequential fallback runs the complete inventory in fresh snapshots', async t => {

@@ -26,6 +26,15 @@ test('complete identity and fresh session are required', () => {
   assert.throws(() => packet(result.record));
 });
 
+test('a fresh charter accepts the documented read-only containment receipt', () => {
+  const r = start(), p = packet(r);
+  const boundary = 'Read-only reviewer cannot execute shell commands or rehash external files';
+  assert.equal(accept(r, p, receipt(p, {
+    coverageLimitations: [{ class: 'containment-boundary', boundary }],
+  })).action, 'freeze-ready');
+  assert.deepEqual(charter.boundaries, ['execution']);
+});
+
 test('ledger preserves severity and requires explicit checks and dispositions', () => {
   let r = start(), p = packet(r);
   r = accept(r, p, receipt(p, { verdict: 'Verdict: Findings', findings: [finding('F1')] })).record;

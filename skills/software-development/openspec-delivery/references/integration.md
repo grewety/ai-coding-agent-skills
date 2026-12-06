@@ -20,6 +20,10 @@ decision, bounded wait, and same-head resume under the retained finish grant.
    Only the orchestrator stages/commits under separately explicit authority.
    Preserve a clean committed candidate, actual passing gate output and independent
    review bound to it. No broad staging or unreviewed incidental files.
+   When authorized native promotion creates a capability, run the
+   [promoted spec identity guard](delivery-runtime.md#promoted-spec-identity)
+   before metadata validation and the implementation commit. The pre-promotion
+   HEAD supplies the committed delta inventory.
    Use [finish readiness](delivery-runtime.md#handover-and-finish-readiness)
    to verify native outcome completion, requirement promotion and current-spec
    metadata at that SHA. A deficiency belongs in the implementation candidate
@@ -234,11 +238,7 @@ Use UTC timestamps with milliseconds.
    produced by the evidence author and cannot establish that custody.
    Reuse a completed chapter only on verified readback. An unverified merge
    outcome remains pending.
-4. Verify promoted current specs before metadata validation. If authorized
-   native promotion creates a capability before the implementation commit,
-   run the [promoted spec identity guard](delivery-runtime.md#promoted-spec-identity)
-   while the pre-promotion HEAD identifies the committed delta inventory.
-   After integrated gates pass, prepare the receipt and record-only archive.
+4. After integrated gates pass, prepare the receipt and record-only archive.
    The bound `closureCandidate` identifies the `integrated` verification SHA,
    For plans with explicit proof selection, put the finish observation's
    `reviewProof` in the receipt and retain its report reference and session
