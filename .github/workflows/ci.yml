@@ -14,8 +14,107 @@ permissions:
   contents: read
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      fast_path: ${{ steps.paths.outputs.fast_path }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: checkout
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify verification paths
+        id: paths
+        if: ${{ !cancelled() }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { appendFileSync } = require('node:fs');
+          const { EVENT_NAME, CHECKOUT_OUTCOME, BASE_SHA, HEAD_SHA, MERGE_SHA, GITHUB_OUTPUT } = process.env;
+          function fullSha(value) {
+            return value?.length === 40 && /^[0-9a-f]{40}$/.test(value);
+          }
+          const exactPaths = new Set(['README.md', 'AGENTS.md', '.github/AGENTS.md']);
+
+          function git(...args) {
+            return execFileSync('git', args, { maxBuffer: 8 * 1024 * 1024 });
+          }
+
+          function allowedPath(path) {
+            if (path.includes('\\') || path.split('/').some(part => part === '' || part === '.' || part === '..')) {
+              return false;
+            }
+            return exactPaths.has(path) || path.startsWith('openspec/') || path.startsWith('docs/');
+          }
+
+          function useFastPath() {
+            if (EVENT_NAME !== 'pull_request' || CHECKOUT_OUTCOME !== 'success') return false;
+            if (![BASE_SHA, HEAD_SHA, MERGE_SHA].every(fullSha)) return false;
+            if (git('rev-parse', '--is-shallow-repository').toString('latin1') !== 'false\n') return false;
+
+            const merge = git('rev-list', '--parents', '-n', '1', 'HEAD').toString('latin1');
+            if (merge !== `${MERGE_SHA} ${BASE_SHA} ${HEAD_SHA}\n`) return false;
+
+            const mergeBases = git('merge-base', '--all', BASE_SHA, HEAD_SHA).toString('latin1');
+            const mergeBase = mergeBases.slice(0, -1);
+            if (!mergeBases.endsWith('\n') || !fullSha(mergeBase)) return false;
+
+            const paths = git('diff', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
+              '--name-only', '-z', mergeBase, HEAD_SHA, '--');
+            if (paths.length === 0 || paths[paths.length - 1] !== 0) return false;
+
+            // Latin-1 maps each byte to a distinct code unit for exact delimiter and prefix checks.
+            return paths.subarray(0, -1).toString('latin1').split('\0').every(allowedPath);
+          }
+
+          let fastPath = false;
+          try {
+            fastPath = useFastPath();
+          } catch (error) {
+            console.error(`Path classification failed (${error.code ?? 'unknown error'})`);
+          }
+          appendFileSync(GITHUB_OUTPUT, `fast_path=${fastPath}\n`);
+          NODE
+  verify-fast:
+    name: Verify documentation and OpenSpec
+    runs-on: ubuntu-latest
+    needs: classify
+    if: ${{ github.event_name == 'pull_request' && needs.classify.result == 'success' && needs.classify.outputs.fast_path == 'true' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+      - name: Validate OpenSpec with the pinned CLI
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ci-openspec" --no-save --ignore-scripts @fission-ai/openspec@2.3.0
+          test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.3.0
+          "$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict
+      - run: npm run validate:openspec -- --require-issue
+      - run: node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs
+      - run: npm run build
   verify-native:
     name: Verify skills (${{ matrix.os }})
+    needs: classify
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -54,10 +153,23 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
-    needs: verify-native
+    needs: [classify, verify-fast, verify-native]
     if: ${{ always() }}
     timeout-minutes: 2
     steps:
-      - run: test "$NATIVE_RESULT" = success
+      - shell: bash
+        run: |
+          node <<'NODE'
+          const { CLASSIFY_RESULT, FAST_PATH, FAST_RESULT, NATIVE_RESULT } = process.env;
+          const fastPassed = FAST_PATH === 'true' && FAST_RESULT === 'success' && NATIVE_RESULT === 'skipped';
+          const nativePassed = FAST_PATH === 'false' && NATIVE_RESULT === 'success' && FAST_RESULT === 'skipped';
+          if (CLASSIFY_RESULT !== 'success' || !(fastPassed || nativePassed)) {
+            console.error('Verification requires successful classification and exactly one successful route.');
+            process.exitCode = 1;
+          }
+          NODE
         env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          FAST_PATH: ${{ needs.classify.outputs.fast_path }}
+          FAST_RESULT: ${{ needs.verify-fast.result }}
           NATIVE_RESULT: ${{ needs.verify-native.result }}

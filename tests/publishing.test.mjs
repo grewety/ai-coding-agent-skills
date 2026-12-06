@@ -59,12 +59,11 @@ test("the release workflow preserves least privilege across verification and pub
   assert.match(native.steps[0].run, /core\.autocrlf false[\s\S]*core\.longpaths true/);
   for (const command of ["npm ci", "npm test", "npm run build"]) assert.ok(native.steps.some(({ run }) => run === command));
   assert.equal(ci.jobs.verify.name, "verify");
-  assert.equal(ci.jobs.verify.needs, "verify-native");
+  assert.deepEqual(ci.jobs.verify.needs, ["classify", "verify-fast", "verify-native"]);
   assert.equal(ci.jobs.verify.if, "${{ always() }}");
   assert.equal(ci.jobs.verify.steps[0].env.NATIVE_RESULT, "${{ needs.verify-native.result }}");
-  assert.equal(ci.jobs.verify.steps[0].run, 'test "$NATIVE_RESULT" = success');
   assert.equal(await readFile(path.join(root, ".gitattributes"), "utf8"), "* text=auto eol=lf\n");
-  for (const job of [native, ci.jobs.verify]) assert.equal(job.permissions, undefined);
+  for (const job of Object.values(ci.jobs)) assert.equal(job.permissions, undefined);
   assert.equal(pages.jobs.build.permissions, undefined);
   assert.deepEqual(pages.jobs.deploy.permissions, { pages: "write", "id-token": "write" });
   const { verify, "github-release": github, "npm-oidc": oidc, "npm-token": token } = release.jobs;
