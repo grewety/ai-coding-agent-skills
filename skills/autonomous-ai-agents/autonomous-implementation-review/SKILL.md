@@ -123,15 +123,8 @@ Never split, relabel or change sessions to reset it; a second cap stops.
 Preserve identity, budget, review and native-input gates; follow
 `references/portable-core.md`. Legacy handoff approvals still apply.
 
-## Local development
-
-Run affected suites with `node --test tests/<affected>.test.mjs` during
-implementation. Keep command output bounded and use small `apply_patch` edits.
-Run the full project suite on the exact candidate after targeted iterations
-and reverify the affected checks after corrections.
-
 ## Pitfalls and verification
 
-- Conflicting checkout changes block; preserve them, never reset or pick a side.
-- Require acceptance evidence, actual gates and frozen review. Report verified
-  results, skips and blockers separately; integration/docs need separate authority.
+- Preserve conflicting checkout changes. Require exact gates and review.
+- Use targeted `node --test tests/<affected>.test.mjs`, small `apply_patch` edits
+  and bounded output. Run the full suite on the exact candidate.

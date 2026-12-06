@@ -75,8 +75,7 @@ const spendCaps = (policy) => ({ maxReviews: policy.maxReviews,
   ...(policy.budget ? policy.budget.mode === "tokens" ? { maxChangeTokens: policy.budget.maxChangeTokens } : {} :
     { maxTotalUsd: policy.maxTotalUsd }),
   ...(reviewPacketLimit(policy) === undefined ? {} : { maxPackets: reviewPacketLimit(policy) }) });
-// Historical grants did not sign a packet cap. Their existing spend and count
-// authority remains valid, but they cannot change packet authority.
+// Historical signatures cannot change packet authority.
 const signedBase = (base, grant) => {
   const { maxPackets, ...historical } = base;
   return Object.hasOwn(grant.baseCaps, "maxPackets") ? base : historical;
@@ -784,7 +783,7 @@ export async function writeReviewAdmission({ template, costControl, ...context }
     need(record && (!Object.hasOwn(record, key) || record[key] === pin), `Admission ${key} differs from retained inputs`);
     return { ...record, [key]: pin };
   };
-  need(costControl || plannedRounds === undefined, "Planned round headroom requires cost-control preparation");
+  need(costControl || plannedRounds === undefined, "Planned rounds require cost control");
   const admission = { ...bind(retained, "configurationSha256", expect.configurationSha256), budget };
   const runtimes = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
   need(Array.isArray(value.tokenQualification?.runtimes) && value.tokenQualification.runtimes.length === runtimes.length,
@@ -804,7 +803,7 @@ export async function writeReviewAdmission({ template, costControl, ...context }
   if (costControl) {
     need(path.basename(costControl) === "cost-control.json" &&
       [file, template, ...excluded].every((root) => separate(costControl, root)),
-    "Cost control requires a separate private cost-control.json destination");
+    "Use a separate private cost-control.json");
     await protectedParent(costControl);
     const directory = path.join(spend.root, spend.scope.change);
     let reservations = [];
@@ -821,7 +820,7 @@ export async function writeReviewAdmission({ template, costControl, ...context }
     const budget = spend.policy.budget;
     const remainingRounds = budget.maxRounds - sameRound.length;
     const rounds = plannedRounds ?? remainingRounds;
-    need(positive(rounds) && rounds <= remainingRounds, "Planned rounds exceed the remaining review round allowance");
+    need(positive(rounds) && rounds <= remainingRounds, "Planned rounds exceed the remaining allowance");
     const packets = reviewPacketCount(spend.scope);
     const used = reservations.reduce((count, entry) => count + reviewPacketCount(entry), 0);
     let effective = spend.policy;

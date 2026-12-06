@@ -99,6 +99,7 @@ with `--verify` to replay the sealed result offline.
 ```text
 node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST
 node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --auto-detached-workspace SOURCE
+node "$review_cli" --prepare --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --template TEMPLATE
 node "$review_cli" --check --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION
 node "$review_cli" --admit --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --template TEMPLATE --admission ADMISSION
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT

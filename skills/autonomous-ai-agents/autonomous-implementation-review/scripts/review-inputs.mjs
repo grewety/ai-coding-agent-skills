@@ -114,28 +114,6 @@ export function scanExport(name, bytes) {
     "Suspect export content");
 }
 
-export function checkExportHostPaths(prepared, protectedRoots) {
-  const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
-  const roots = protectedRoots.filter((root) => typeof root === "string")
-    .map(normalize).filter((root) => root.length > 3);
-  for (const [name, bytes] of prepared.files) {
-    const source = normalize(utf8(bytes));
-    need(roots.every((root) => !source.includes(root)), "Review export contains an operator host path");
-    // Packet patches are assembled exclusively from the verified base and
-    // target tree objects. Their individual preimages and postimages are
-    // checked below, so they cannot acquire a fixture exemption of their own.
-    if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
-    const trackedTest = /^(?:base|target)\/tests\/.+\.(?:[cm]?js|py|json|jsonl|md)$/.test(name);
-    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])((?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+)/gm)) {
-      const fixturePath = location.trimEnd();
-      const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
-        /^(?:[a-z]:)?\/(?:users|home)\/(?:alice|bob|example|fixture|synthetic|u)(?:\/|$)/.test(fixturePath) ||
-        /^(?:c:\/other|d:\/private\/rules)$/.test(fixturePath);
-      need(trackedTest && synthetic, "Review export contains an unclassified host path");
-    }
-  }
-}
-
 export function packetize(diff, entries, limit, fits = () => true) {
   const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
   need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");

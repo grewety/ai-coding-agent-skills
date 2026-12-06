@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { directRuntime, collectFallbackSession, createDirectInputLoader, createDirectPacket, createReviewCommands, reviewCli, createRuntimeSettingsValidator, pinnedFallbackRuntime, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
+import { directRuntime, collectFallbackSession, createDirectInputLoader, createDirectPacket, createReviewCommands, reviewCli, preparationSource, createRuntimeSettingsValidator, pinnedFallbackRuntime, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import { privatePath, recordsPath, resolveRecordsLayout } from "./agent-configuration.mjs";
@@ -8,13 +8,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
 import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
-import { buildExport, checkExport, checkExportHostPaths, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
+import { buildExport, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
   git, prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, utf8, uuid, validateReviewRequest } from "./review-inputs.mjs";
-import { observeDirectRuntime, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
+import { observeDirectRuntime, prepareDirectExport, reviewExportPreflight, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
-import { autoDetachedWorkspace, checkPacketTurns, mixedReviewerExecution, reviewClock, trustedJson } from "./review-preflight.mjs";
+import { autoDetachedWorkspace, mixedReviewerExecution, reviewClock, trustedJson } from "./review-preflight.mjs";
 import { tokenLaunchIdentity, checkProbeSpend, checkReviewSpend, writeReviewAdmission, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
-import { verifyHarnessSeal } from "./harness-result.mjs";
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
 import { auditVersion } from "./runtime-version.mjs";
 import { upstreamClasses } from "./review-preflight.mjs";
@@ -25,7 +24,7 @@ import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./revi
 
 import { directReviewSettings } from "./agent-role-adapters.mjs";
 import { directReviewHost, reviewerAuthHome, reviewerHelp, reviewerProvider } from "./review-direct-adapters.mjs";
-import { checkPacketInputs, checkStaticAgyPackets, directPacketPrompt, ReceiptFramingError, verifyDirectPacket } from "./review-direct-receipt.mjs";
+import { checkPacketInputs, directPacketPrompt, ReceiptFramingError, verifyDirectPacket } from "./review-direct-receipt.mjs";
 import { reviewProofLevels, usdMicros } from "./low-touch-policy.mjs";
 import { citationReview, retainedLocalFix, retainedPacketRetry } from "./review-direct-worktree.mjs";
 
@@ -619,14 +618,7 @@ async function directCommand(command, mode, options) {
   need(mode === null || request.mode === mode, "CLI mode differs from Direct-CLI request");
   const exportDirectory = options.export;
   const { workspace, change } = request.worker.identity;
-  let source = options["auto-detached-workspace"];
-  if (!source && command === "--prepare" && request.mode === "candidate") {
-    try { await lstat(workspace); }
-    catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      source = process.cwd();
-    }
-  }
+  const source = await preparationSource(command, options, request);
   const needsLayout = command !== "--verify" && (!options["host-config"] || options.project ||
     source && path.basename(workspace) === change + "-candidate");
   const project = needsLayout ? options.project ?? (source ?
@@ -699,20 +691,6 @@ async function directCommand(command, mode, options) {
     const retained = await trustedJson(options.expect, excluded.filter((root) => root !== options.expect), true);
     need(equal(retained.value, expect), "Host expectation changed during admission");
   }
-  const preflight = (prepared) => {
-    if (command === "--prepare" || request.reviewProtocol === "incremental-v1") {
-      checkExportHostPaths(prepared, [...excluded, hostFile, source, process.env.USERPROFILE, process.env.HOME]);
-    }
-    if (config.client === "claude" && proofLevel !== "receipt-only") checkPacketTurns(prepared, 128);
-    checkPacketInputs(request, prepared, config);
-    if (request.mode !== "candidate") return;
-    if (config.localHarness) {
-      const attachment = prepared.files.get("context/" + request.snapshot.harness);
-      need(request.snapshot.harness && attachment, "Missing exact local harness result before candidate review");
-      verifyHarnessSeal({ reference: expect.harness, binding: config.localHarness, configurationSha256: host.configurationSha256,
-        candidate: request.snapshot.target, attachment, excluded: [...excluded, hostFile, directory, options.admission].filter(Boolean) });
-    } else need(request.snapshot.harness === undefined && expect.harness === undefined, "Unexpected harness result without a host binding");
-  };
   const launchRoots = [...excluded, ...repositoryRoots, hostFile, directory, options.admission, options.template, options["operator-key"],
     options["budget-extension"], options["cost-control"], options["static-agy"]].filter(Boolean);
   const observed = await observeDirectRuntime(config, launchRoots);
@@ -721,54 +699,18 @@ async function directCommand(command, mode, options) {
   const runtimeReadback = { runtime: observed.runtime, ...(versioned ? {} : { maxBudgetUsd: config.maxBudgetUsd }), ...(proofLevel ? { proofLevel } : {}),
     ...(config.fallbackReviewer ? { fallbackRuntime: pinnedFallbackRuntime(observed.runtime, config.fallbackReviewer) } : {}) };
   if (expect.runtime) need(equal(expect.fallbackRuntime ?? null, runtimeReadback.fallbackRuntime ?? null), "Fallback runtime pin differs");
+
+  const preflight = (prepared) => reviewExportPreflight({ prepared, command, request, config, expect, options,
+    excluded, hostFile, source, directory, configurationSha256: host.configurationSha256 });
   if (command === "--prepare") {
-    let staticAgy;
-    if (options["static-agy"]) {
-      need(config.client === "agy" && config.proofLevel === "receipt-only",
-        "Static AgY packet checks require a pinned receipt-only AgY host");
-      const { value } = await trustedJson(options["static-agy"], [...excluded, ...repositoryRoots, hostFile], true);
-      fields(value, ["settings", "configurationSha256", "runtimeSha256", "qualification"], "Static AgY preparation");
-      need(value.configurationSha256 === host.configurationSha256 && value.runtimeSha256 === hash(jsonBytes(observed.runtime)),
-        "Static AgY qualification differs from the exact host or runtime");
-      const settings = await trustedJson(value.settings, launchRoots, true);
-      need(hash(jsonBytes(settings.value)) === value.qualification?.settingsSha256, "Static AgY settings pin differs");
-      staticAgy = value;
-    }
     if (localFix || citation) {
       const prepared = await buildExport(request);
       const bound = { ...expect, ...runtimeReadback };
       if (localFix) await retainedLocalFix(request, bound, prepared, verifyDirect);
       if (citation) await citationReview(request, bound, prepared, [], [], verifyDirect);
     }
-    const exportSha256 = await prepareExport(exportDirectory, request, expect.exportSha256, (prepared) => {
-      preflight(prepared);
-      if (staticAgy) checkStaticAgyPackets({ request, prepared, config, executable: observed.executable,
-        settings: staticAgy.settings, qualification: staticAgy.qualification });
-    });
-    let control;
-    if (options.admission) {
-      const prepared = await checkExport(exportDirectory, exportSha256, request);
-      const spendContext = { transport: "direct-cli", file: options.admission, policy, request,
-        expect: { ...expect, ...runtimeReadback, exportSha256 }, prepared, config,
-        excluded: [...excluded, ...repositoryRoots, hostFile, observed.executable, python],
-        extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
-          record: options["budget-extension"] } };
-      const checkEnvironment = (spend) => {
-        if (spend.tokenLimits) checkPacketInputs(request, prepared, config, spend.tokenLimits);
-        reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
-      };
-      if (options.template) {
-        try { await lstat(options.admission); }
-        catch (error) {
-          if (error.code !== "ENOENT") throw error;
-          control = await writeReviewAdmission({ ...spendContext, template: options.template,
-            costControl: options["cost-control"] }, checkEnvironment);
-        }
-      }
-      checkEnvironment(await checkReviewSpend(spendContext));
-    }
-    return { exportSha256, ...runtimeReadback, ...(control ? { costControl: control } : {}),
-      ...(autoWorkspace ? { autoDetachedWorkspace: autoWorkspace } : {}) };
+    return prepareDirectExport({ request, options, expect, hostFile, configurationSha256: host.configurationSha256,
+      exportDirectory, launchRoots, observed, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight });
   }
   const retry = request.packetRetry ? await retainedPacketRetry(request, expect, exportDirectory, verifyDirect) : null;
   const prepared = retry?.prepared ?? await checkExport(exportDirectory, expect.exportSha256, request);
