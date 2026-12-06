@@ -209,27 +209,23 @@ Release-train guidance SHALL distinguish the human Operator, optional external S
 
 ### Requirement: Operator wave decision
 
-The Supervisor SHALL invoke `wave-plan --json` when asked to plan the next wave or resuming with an empty now lane, and present a numbered Decision Card. With a target, option 1 SHALL show the recommendation and observation track, option 2 the top single brief, and option 3 inspection or adjustment. A digit SHALL select an available choice. Without an eligible brief, offer inspection without a dispatch target. Planning and selection SHALL NOT launch Drivers or confer phase authority.
+On request or empty-now resume, the Supervisor SHALL run `wave-plan --json` and show a numbered Decision Card. Options with a target: 1 recommendation and observation track, 2 top single brief, 3 inspect or adjust. A digit SHALL select an available choice. Planning and selection SHALL NOT launch Drivers or grant phase authority.
 
 #### Scenario: Select a recommended wave
-
-- **WHEN** the operator selects option 1
-- **THEN** the Supervisor rechecks current evidence, confirmation and applicable phase grants before any dispatch
+- **WHEN** operator chooses 1
+- **THEN** recheck live evidence, confirmation and phase grants before dispatch.
 
 #### Scenario: No safe parallel wave
-
-- **WHEN** the planner recommends the sequential fallback because no safe parallel wave can be recommended
-- **THEN** the card presents the sequential recommendation and exact blocker without presenting unsafe concurrent work as launchable
+- **WHEN** sequential work is recommended
+- **THEN** show the fallback and exact blocker, omitting unsafe launches.
 
 #### Scenario: Excluded overlap alongside a safe wave
-
-- **WHEN** briefs A and B are disjoint, brief C overlaps A, and the planner recommends A and B
-- **THEN** option 1 retains A and B and displays C's overlap blocker
+- **WHEN** A and B qualify and C overlaps A
+- **THEN** option 1 lists A, B and C's blocker.
 
 #### Scenario: No dispatch target
-
-- **WHEN** the planner returns an empty recommendation because the next lane is empty or all next briefs are blocked
-- **THEN** the card reports the reason and offers inspection without a selectable dispatch target
+- **WHEN** the next lane is empty or blocked
+- **THEN** give the reason and offer inspection only.
 
 ### Requirement: Bounded revocable Wave-Train grant
 An adopting project SHALL require an explicit valid Wave-Train grant binding max_waves, max_wall_hours, a kill-switch pause file and auto_promote_loop_improvements before automatic continuation. It SHALL track consumed waves and expiry and revalidate the grant and all applicable phase authority before each launch.
@@ -424,7 +420,6 @@ The harness SHALL require the operator to explicitly select a supported profile 
 - **WHEN** a regular run has no verified Core attachment, a selected runtime reports server_not_running, or standalone and Core hints conflict with the selected attachment
 - **THEN** the harness reports the failing preflight, creates no terminal and sends no input
 
-
 ### Requirement: Bind regular Windows Herdr agent runs to approved worktrees
 
 The Supervisor package SHALL expose explicit regular and test profiles over a shared native Windows Herdr Core lifecycle. The regular profile SHALL bind each authorized Driver or implementer run to an approved linked Git worktree and its exact owned terminal. The test profile SHALL use the separate isolated run contract.
@@ -470,7 +465,6 @@ In both regular and test profiles the harness SHALL deliver a bounded literal pr
 - **THEN** the harness preserves the approved input and observes the owned terminal under both a native timeout and an outer deadline
 - **AND** it requires attempt-bound handover or exit evidence correlated with terminal readback, and treats idle without completion evidence as incomplete
 - **AND** it retains applicable private transcript and lifecycle evidence before owned-terminal teardown
-
 
 #### Scenario: PowerShell emits diagnostic banners
 - **WHEN** diagnostics accompany a structured transport response
@@ -618,3 +612,13 @@ The Supervisor package SHALL provide discoverable efficiency guidance for Antigr
 #### Scenario: Gate the package
 - **WHEN** verifying the package
 - **THEN** check discovery, links, version pins, ≤50 files, and Hermes safe parity with zero additions
+
+### Requirement: Order wave publication
+
+For N ≥ 2, the Supervisor SHALL publish in order and reconcile one protected archive after all merges.
+
+#### Scenario: Wave closeout
+
+- **WHEN** wave candidates are ready
+- **THEN** rebase onto the verified target, renew exact-head gates and review, publish with `Refs #<issue>` and verify merge before advancing.
+- **AND** require batch authority, fresh independent read-only Direct-CLI worktree review of the exact closure SHA and per-member acceptance.
