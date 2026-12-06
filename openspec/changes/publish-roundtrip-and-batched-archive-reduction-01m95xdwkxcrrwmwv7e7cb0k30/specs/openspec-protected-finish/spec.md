@@ -29,8 +29,8 @@ An adopting project SHALL require separate batch authority after at least two Su
 - **WHEN** every wave member has verified protected integration and passing gates at the named shared base
 - **THEN** the Driver runs `openspec archive <id> --yes` for every member, verifies the authorized committed delta promotions, stamps identity on newly created specs, verifies the canonical byte-preserving archive moves and includes each member's independently pinned factual receipt.
 - **AND** the Driver verifies the exact `openspec/**`-only closure history and diff, runs `openspec validate --all --strict`, `npm run validate:openspec -- --require-issue`, `npm test` and `npm run build` on the exact closure SHA, then obtains fresh independent read-only Direct-CLI worktree review of that SHA covering every member's archive, receipt and promotion before publication.
-- **AND** the protected closure PR uses `Closes #<issue>` for each verified issue and requires exact-head `verify`, applicable Aikido and review checks, and default-branch merge readback.
-- **AND** closure acceptance requires per-member readback of matching specs, receipt, archive and issue closure after protected merge.
+- **AND** the protected closure PR uses factual `Refs #<issue>` for each verified issue, with no closing keywords in its body or commits, and requires exact-head `verify`, applicable Aikido and review checks, and default-branch merge readback.
+- **AND** after protected merge and verified readback of matching specs, archive and receipt for every member, the Driver explicitly closes each verified issue with `gh issue close` under the closure grant and reads back its closed disposition.
 
 #### Scenario: Batch proof or protection is incomplete
 
@@ -65,4 +65,5 @@ Under `finish`, delivery SHALL bound waits for exact reviewed PR head checks, re
 
 - **WHEN** verified integrated policy explicitly adopts the Supervisor route and separate authority covers a wave of at least two implementations
 - **THEN** the exact-head reviewed and gated implementation PRs may merge through protection with `Refs #<issue>`, deferring archive, spec promotion and issue closure to the separately authorized batch after all members merge.
-- **AND** require full local gates and fresh independent read-only factual Direct-CLI worktree review of the exact closure SHA, protected `verify` and Aikido checks as required, and default-branch merge readback before accepting the wave's `Closes #<issue>` actions.
+- **AND** require full local gates and fresh independent read-only factual Direct-CLI worktree review of the exact closure SHA and publish the protected closure PR with factual `Refs #<issue>` and no closing keywords in its body or commits.
+- **AND** require protected `verify` and Aikido checks as applicable, default-branch merge readback and verified per-member spec, archive and receipt readback before explicitly closing each verified issue with `gh issue close` under the closure grant and reading back its closed disposition.
