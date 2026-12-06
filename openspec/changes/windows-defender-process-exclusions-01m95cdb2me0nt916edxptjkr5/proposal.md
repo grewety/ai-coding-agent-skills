@@ -53,7 +53,7 @@ A retained candidate affects only the Windows matrix leg of `.github/workflows/c
   ],
   "adaptableAssumptions": [
     "The selected hosted image exposes verifiable absolute toolchain paths and allows the scoped preferences to be read back.",
-    "Each run can record Get-MpComputerStatus RealTimeProtectionEnabled and AMRunningMode and Get-MpPreference ExclusionPath and ExclusionProcess before exclusions are added. Inactive real-time protection or pre-existing coverage of the toolchain or workspace drives makes the experiment inconclusive and requires dropping the exclusions.",
+    "Each run can record Get-MpComputerStatus RealTimeProtectionEnabled and AMRunningMode and Get-MpPreference ExclusionPath and ExclusionProcess before exclusions are added. Proceed only with RealTimeProtectionEnabled = True and AMRunningMode = Normal. Otherwise skip adding the process exclusions and classify the experiment as inconclusive, which requires dropping the exclusions. Pre-existing coverage of the toolchain or workspace drives has the same disposition.",
     "The ordinary PR workflow can collect comparable data from fresh windows-latest VMs within its existing 40-minute timeout."
   ],
   "acceptance": [
