@@ -38,14 +38,18 @@ Extend that suite using the parsed job and step structure to require the Windows
 
 ### Same-runner evidence and decision
 
-| Historical Windows run | Tested SHA | Job (s) | Reported test harness (s) |
-| --- | --- | ---: | ---: |
-| 47646672682 | `68aa932` | 1106.0 | 1076.9 |
-| 47643712314 | `f7a8351` | 1417.0 | 1375.3 |
-| 47633702237 | `2f9de3b` | 1889.0 | 1844.4 |
-| 47610518478 | `69e2c49` | 1072.0 | 1044.7 |
-| 47633121733 | `7e4c420` | 1687.0 | 1645.7 |
-| 47640357110 | `b998839` | 1849.0 | 1801.8 |
+| Windows run | Tested SHA | Job (s) | Test harness (s) | Five slowest suites | Defender readback | Cleanup evidence |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| Baseline 47646672682 | `68aa932` | 1106.0 | 1076.9 | Archived design, Windows results for this run | Not collected | No process exclusions applied |
+| Baseline 47643712314 | `f7a8351` | 1417.0 | 1375.3 | Archived design, Windows results for this run | Not collected | No process exclusions applied |
+| Baseline 47633702237 | `2f9de3b` | 1889.0 | 1844.4 | Archived design, Windows results for this run | Not collected | No process exclusions applied |
+| Baseline 47610518478 | `69e2c49` | 1072.0 | 1044.7 | Task-Guided PR-fix receipt and forged-gate controls (231.8 s), sealed Goal-First PR-fix lineage (186.7 s), Task-Guided PR-fix readiness (153.3 s), finish advances verified closure in order (152.7 s), Task-Guided results admit a sealed isolated review (152.0 s) | Not collected | No process exclusions applied |
+| Baseline 47633121733 | `7e4c420` | 1687.0 | 1645.7 | Archived design, Windows results for this run | Not collected | No process exclusions applied |
+| Baseline 47640357110 | `b998839` | 1849.0 | 1801.8 | Archived design, Windows results for this run | Not collected | No process exclusions applied |
+| Candidate run 1 | Pending | Pending | Pending | Pending | Pending | Pending |
+| Candidate run 2, only if run 1 passes feasibility | Pending | Pending | Pending | Pending | Pending | Pending |
+
+Disposition is pending the first hosted candidate run. Task 2.1 records the keep or drop decision against the evidence in this table.
 
 The retained timings are in the archived design for `native-test-runner-concurrency-01m94yp3g6kc3q2mdc2ytbz775`. The six default-bound Windows jobs span 1072.0 to 1889.0 s with a median of 1552.0 s (middle observations 1417.0 and 1687.0 s). The reported harness median is 1510.5 s using the displayed rounded inputs. The first row is the last measured integrated implementation before the planning parent `fad6d97`. GitHub job timestamps reproduce the job totals, while its rounded step timestamps give 1079, 1379 and 1848 s. The reported harness timing uses the test log's duration and excludes step overhead.
 

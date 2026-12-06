@@ -13,5 +13,5 @@ Only the hosted Windows test job SHALL add Defender process exclusions. It SHALL
 
 #### Scenario: An exclusion escapes the hosted Windows test scope
 
-- **WHEN** offline checks encounter a broadened guard, a fifth or unapproved executable, a wildcard, a bare filename, a missing or altered Python path handoff, missing cleanup, a removed Defender status gate, a moved apply or cleanup step, or an exclusion mutation elsewhere in CI
+- **WHEN** offline checks encounter a broadened guard, a fifth or unapproved executable, a wildcard, a bare filename, a missing or altered Python path handoff, missing cleanup, a removed real-time protection, Normal mode or pre-existing coverage gate, a moved apply or cleanup step, or an exclusion mutation elsewhere in CI
 - **THEN** the workflow contract check fails

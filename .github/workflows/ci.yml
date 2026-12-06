@@ -29,6 +29,7 @@ jobs:
       - name: Expose Git for Windows fixture tools
         if: runner.os == 'Windows'
         shell: pwsh
+        id: windows-tools
         run: |
           $gitRoot = Split-Path (Split-Path (Get-Command git).Source)
           Join-Path $gitRoot 'usr/bin' >> $env:GITHUB_PATH
@@ -40,6 +41,22 @@ jobs:
           icacls $pyDir /reset | Out-Null
           icacls $py.FullName /reset | Out-Null
           $pyDir >> $env:GITHUB_PATH
+          "AI_SKILLS_CI_PYTHON_EXE=$($py.FullName)" >> $env:GITHUB_ENV
+          try {
+            $status = Get-MpComputerStatus -ErrorAction Stop
+            $prefs = Get-MpPreference -ErrorAction Stop
+            if ($null -eq $status -or $null -eq $prefs) { throw 'Empty Defender readback' }
+            $snapshot = @{
+              RealTimeProtectionEnabled = $status.RealTimeProtectionEnabled
+              AMRunningMode = $status.AMRunningMode
+              ExclusionPath = @($prefs.ExclusionPath | Where-Object { $_ })
+              ExclusionProcess = @($prefs.ExclusionProcess | Where-Object { $_ })
+            } | ConvertTo-Json -Compress
+            Write-Host "DEFENDER_IMAGE: $snapshot"
+            "snapshot=$snapshot" >> $env:GITHUB_OUTPUT
+          } catch {
+            Write-Host "DEFENDER_IMAGE_UNAVAILABLE: $_"
+          }
           Add-MpPreference -ExclusionPath $env:TEMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -49,7 +66,149 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: npm ci
+      - name: Apply Windows test process exclusions
+        id: defender-test
+        if: matrix.os == 'windows-latest' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          DEFENDER_IMAGE: ${{ steps.windows-tools.outputs.snapshot }}
+        run: |
+          $attempted = $false
+          try {
+            $image = $env:DEFENDER_IMAGE | ConvertFrom-Json
+            $status = Get-MpComputerStatus -ErrorAction Stop
+            $prefs = Get-MpPreference -ErrorAction Stop
+            if ($null -eq $status -or $null -eq $prefs) { throw 'Empty Defender readback' }
+            $before = @{
+              ExclusionPath = @($prefs.ExclusionPath | Where-Object { $_ })
+              ExclusionProcess = @($prefs.ExclusionProcess | Where-Object { $_ })
+            }
+            Write-Host "DEFENDER_BEFORE: $($before | ConvertTo-Json -Compress)"
+            "before=$($before | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+            Write-Host "DEFENDER_STATUS: RealTimeProtectionEnabled=$($status.RealTimeProtectionEnabled), AMRunningMode=$($status.AMRunningMode)"
+            if ($null -eq $image) { throw 'Missing image Defender readback' }
+            if ($status.RealTimeProtectionEnabled -ne $true -or $image.RealTimeProtectionEnabled -ne $true) {
+              throw 'Defender real-time protection is inactive'
+            }
+            if ($status.AMRunningMode -ne 'Normal' -or $image.AMRunningMode -ne 'Normal') {
+              throw 'Defender is outside Normal running mode'
+            }
+
+            $node = (Get-Command node.exe -CommandType Application).Source
+            $gitLauncher = (Get-Command git.exe -CommandType Application).Source
+            $gitRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Git'
+            $gitCommand = Join-Path $gitRoot 'cmd\git.exe'
+            $gitWorker = Join-Path $gitRoot 'mingw64\bin\git.exe'
+            $python = $env:AI_SKILLS_CI_PYTHON_EXE
+            $resolvedPython = (Get-Command python -CommandType Application).Source
+            $nodeRoot = Join-Path $env:RUNNER_TOOL_CACHE 'node'
+            $nodeVersionPath = [System.IO.Path]::GetRelativePath($nodeRoot, $node)
+            if ($nodeVersionPath -notmatch '^22\.\d+\.\d+\\x64\\node\.exe$' -or $gitLauncher -ne $gitCommand -or
+                $python -notmatch '^C:\\hostedtoolcache\\windows\\Python\\3\.[^\\]+\\x64\\python\.exe$' -or $python -ne $resolvedPython) {
+              throw 'Hosted toolchain path could not be verified'
+            }
+            $allowed = @($node, $gitCommand, $gitWorker, $python)
+            foreach ($exe in $allowed) {
+              if (-not [System.IO.Path]::IsPathFullyQualified($exe) -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+                throw "Missing or non-absolute executable: $exe"
+              }
+            }
+
+            $covered = $false
+            $targets = $allowed + $env:GITHUB_WORKSPACE
+            foreach ($entry in $image.ExclusionPath + $before.ExclusionPath) {
+              $expanded = [Environment]::ExpandEnvironmentVariables($entry).Replace('/', '\')
+              # Treat complex exclusion patterns as uncertain coverage.
+              if ($expanded -match '[*?%]|:{' -or -not [System.IO.Path]::IsPathFullyQualified($expanded)) {
+                $covered = $true
+                break
+              }
+              $expanded = [System.IO.Path]::GetFullPath($expanded).TrimEnd('\')
+              if ($entry -notin $image.ExclusionPath -and $expanded -in @($env:TEMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE)) {
+                continue
+              }
+              foreach ($target in $targets) {
+                if ($target -ieq $expanded -or $target.StartsWith("$expanded\", [StringComparison]::OrdinalIgnoreCase)) {
+                  $covered = $true
+                }
+              }
+            }
+            foreach ($entry in $image.ExclusionProcess + $before.ExclusionProcess) {
+              $pattern = [Environment]::ExpandEnvironmentVariables($entry).Replace('/', '\')
+              if ($pattern -match '[*?%]|:{') { $covered = $true; break }
+              if ([System.IO.Path]::IsPathFullyQualified($pattern)) {
+                $pattern = [System.IO.Path]::GetFullPath($pattern)
+              }
+              foreach ($exe in $allowed) {
+                if ($exe -ieq $pattern -or (Split-Path -Leaf $exe) -ieq $pattern) { $covered = $true }
+              }
+            }
+            if ($covered) { throw 'Pre-existing exclusions cover the toolchain or workspace, or coverage is uncertain' }
+
+            # Record ownership before applying so cleanup can handle a partial failure.
+            $added = ConvertTo-Json -InputObject $allowed -Compress
+            "added=$added" >> $env:GITHUB_OUTPUT
+            Write-Host "DEFENDER_ADDING: $added"
+            $attempted = $true
+            Add-MpPreference -ExclusionProcess $allowed -ErrorAction Stop
+            $after = Get-MpPreference -ErrorAction Stop
+            Write-Host "DEFENDER_APPLIED: $(ConvertTo-Json -InputObject @($after.ExclusionProcess | Where-Object { $_ }) -Compress)"
+            if (@($allowed | Where-Object { $_ -notin $after.ExclusionProcess }).Count) {
+              throw 'Defender did not report all four exclusions'
+            }
+          } catch {
+            Write-Host "DEFENDER_EXPERIMENT_SKIPPED: $_"
+            if ($attempted) {
+              foreach ($exe in $allowed) {
+                try {
+                  Remove-MpPreference -ExclusionProcess $exe -ErrorAction Stop
+                } catch {
+                  Write-Host "DEFENDER_CLEANUP_UNCERTAIN: $_"
+                }
+              }
+            }
+          }
       - run: npm test
+      - name: Restore Windows test process exclusions
+        if: always() && matrix.os == 'windows-latest' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          DEFENDER_BEFORE: ${{ steps.defender-test.outputs.before }}
+          DEFENDER_ADDED: ${{ steps.defender-test.outputs.added }}
+        run: |
+          $added = @()
+          $before = $null
+          if ($env:DEFENDER_ADDED) { $added = @($env:DEFENDER_ADDED | ConvertFrom-Json) }
+          if ($env:DEFENDER_BEFORE) { $before = $env:DEFENDER_BEFORE | ConvertFrom-Json }
+          foreach ($exe in $added) {
+            try {
+              Remove-MpPreference -ExclusionProcess $exe -ErrorAction Stop
+            } catch {
+              Write-Host "DEFENDER_CLEANUP_UNCERTAIN: $_"
+            }
+          }
+          try {
+            $prefs = Get-MpPreference -ErrorAction Stop
+            if ($null -eq $prefs) { throw 'Empty Defender readback' }
+            $after = @{
+              ExclusionPath = @($prefs.ExclusionPath | Where-Object { $_ })
+              ExclusionProcess = @($prefs.ExclusionProcess | Where-Object { $_ })
+            }
+            Write-Host "DEFENDER_CLEANUP: $($after | ConvertTo-Json -Compress)"
+          } catch {
+            Write-Host "DEFENDER_CLEANUP_UNCERTAIN: $_"
+            return
+          }
+          if ($null -ne $before) {
+            $unexpectedPaths = @($after.ExclusionPath | Where-Object { $_ -notin $before.ExclusionPath })
+            $unexpectedProcesses = @($after.ExclusionProcess | Where-Object { $_ -notin $before.ExclusionProcess -and $_ -notin $added })
+            if ($unexpectedPaths.Count -or $unexpectedProcesses.Count) {
+              throw 'Unexpected Defender exclusions outside the job-owned allowlist'
+            }
+            if (@($added | Where-Object { $_ -in $after.ExclusionProcess }).Count) {
+              Write-Host 'DEFENDER_CLEANUP_UNCERTAIN: job-owned exclusions still appear in readback'
+            }
+          }
       - run: npm run build
   verify:
     name: verify

@@ -89,6 +89,92 @@ test("all workflow files pin external references and disable checkout credential
   await checkWorkflowDirectory(fileURLToPath(new URL("../.github/workflows/", import.meta.url)));
 });
 
+const workflowDirectory = new URL("../.github/workflows/", import.meta.url);
+const windowsGuard = "matrix.os == 'windows-latest' && runner.os == 'Windows'";
+const defenderMutator = /\b(?:Add|Set|Remove)-MpPreference\b/gi;
+const defenderGates = [
+  ["real-time protection gate", "$status.RealTimeProtectionEnabled -ne $true -or $image.RealTimeProtectionEnabled -ne $true"],
+  ["Normal mode gate", "$status.AMRunningMode -ne 'Normal' -or $image.AMRunningMode -ne 'Normal'"],
+  ["pre-existing coverage gate", "if ($covered) { throw 'Pre-existing exclusions cover the toolchain or workspace, or coverage is uncertain' }"],
+];
+
+function checkDefenderContract(source, filename) {
+  const document = parseDocument(source);
+  assert.equal(document.errors.length, 0, String(document.errors[0]));
+  const { jobs } = document.toJS();
+  const steps = filename === "ci.yml" ? jobs["verify-native"].steps : [];
+  const setup = steps.find(({ id }) => id === "windows-tools");
+  const apply = steps.find(({ id }) => id === "defender-test");
+  const cleanup = steps.find(({ name }) => name === "Restore Windows test process exclusions");
+  for (const job of Object.values(jobs)) {
+    for (const step of job.steps ?? []) {
+      if ([setup, apply, cleanup].includes(step)) continue;
+      assert.equal([...(step.run ?? "").matchAll(defenderMutator)].length, 0, "unexpected Defender preference mutation");
+    }
+  }
+  if (filename !== "ci.yml") return;
+
+  assert.ok(setup && apply && cleanup, "missing Defender workflow step");
+  assert.equal(setup.if, "runner.os == 'Windows'");
+  assert.equal(apply.if, windowsGuard, "Windows-only apply guard");
+  assert.equal(cleanup.if, "always() && " + windowsGuard, "Windows-only cleanup guard");
+  assert.deepEqual([setup.shell, apply.shell, cleanup.shell], ["pwsh", "pwsh", "pwsh"]);
+  const testIndex = steps.findIndex(({ run }) => run === "npm test");
+  assert.equal(steps.indexOf(apply), steps.findIndex(({ run }) => run === "npm ci") + 1, "apply after npm ci");
+  assert.equal(steps.indexOf(apply), testIndex - 1, "apply before npm test");
+  assert.equal(steps.indexOf(cleanup), testIndex + 1, "cleanup after npm test");
+  assert.deepEqual([setup, apply, cleanup].map(({ run }) => [...run.matchAll(defenderMutator)].map(([cmdlet]) => cmdlet)),
+    [["Add-MpPreference"], ["Add-MpPreference", "Remove-MpPreference"], ["Remove-MpPreference"]]);
+  assert.match(setup.run, /Add-MpPreference -ExclusionPath \$env:TEMP, \$env:RUNNER_TEMP, \$env:GITHUB_WORKSPACE/);
+  assert.match(setup.run, /"AI_SKILLS_CI_PYTHON_EXE=\$\(\$py\.FullName\)" >> \$env:GITHUB_ENV/, "Python path handoff");
+  assert.match(apply.run, /^\s*\$python = \$env:AI_SKILLS_CI_PYTHON_EXE$/m, "Python path handoff");
+  assert.match(apply.run, /\$python -ne \$resolvedPython/, "verify resolved Python");
+  assert.match(apply.run, /^\s*\$allowed = @\(\$node, \$gitCommand, \$gitWorker, \$python\)$/m, "exact executable allowlist");
+  assert.match(apply.run, /Get-Command node\.exe -CommandType Application/);
+  assert.match(apply.run, /Join-Path \$gitRoot 'cmd\\git\.exe'/);
+  assert.match(apply.run, /Join-Path \$gitRoot 'mingw64\\bin\\git\.exe'/);
+  assert.match(apply.run, /IsPathFullyQualified\(\$exe\).*Test-Path -LiteralPath \$exe -PathType Leaf/, "require resolved executable paths");
+
+  const addCommand = "Add-MpPreference -ExclusionProcess $allowed -ErrorAction Stop";
+  assert.ok(apply.run.includes(addCommand), "apply only exact executable allowlist");
+  const beforeMutation = apply.run.slice(0, apply.run.indexOf(addCommand));
+  for (const [label, gate] of defenderGates) assert.ok(beforeMutation.includes(gate), label);
+  assert.match(beforeMutation, /\$targets = \$allowed \+ \$env:GITHUB_WORKSPACE/);
+  assert.match(beforeMutation, /\$image\.ExclusionPath \+ \$before\.ExclusionPath/);
+  assert.match(beforeMutation, /\$image\.ExclusionProcess \+ \$before\.ExclusionProcess/);
+  assert.match(beforeMutation, /"added=\$added" >> \$env:GITHUB_OUTPUT/);
+  assert.equal(cleanup.env.DEFENDER_ADDED, "${{ steps.defender-test.outputs.added }}");
+  assert.match(cleanup.run, /foreach \(\$exe in \$added\)/);
+  assert.match(cleanup.run, /Remove-MpPreference -ExclusionProcess \$exe/);
+  assert.match(cleanup.run, /DEFENDER_CLEANUP:/);
+}
+
+test("committed workflows scope Defender changes to the hosted Windows test job", async () => {
+  for (const filename of await readdir(workflowDirectory)) {
+    if (/\.ya?ml$/.test(filename)) {
+      checkDefenderContract(await readFile(new URL(filename, workflowDirectory), "utf8"), filename);
+    }
+  }
+});
+
+for (const [label, original, replacement, expected] of [
+  ["weakened apply guard", "if: " + windowsGuard, "if: runner.os == 'Windows'", /Windows-only apply guard/],
+  ["missing always cleanup", "if: always() && " + windowsGuard, "if: " + windowsGuard, /Windows-only cleanup guard/],
+  ["moved apply", "      - run: npm ci\n", "      - run: npm ci\n      - run: 'extra step'\n", /apply after npm ci/],
+  ["moved cleanup", "      - run: npm test\n", "      - run: npm test\n      - run: 'extra step'\n", /cleanup after npm test/],
+  ["bare executable", "$allowed = @($node,", "$allowed = @('node.exe',", /exact executable allowlist/],
+  ["fifth executable", "$gitWorker, $python)", "$gitWorker, $python, 'pwsh.exe')", /exact executable allowlist/],
+  ["missing Python handoff", "AI_SKILLS_CI_PYTHON_EXE=$($py.FullName)", "UNUSED=$($py.FullName)", /Python path handoff/],
+  ...defenderGates.map(([label, gate]) => ["missing " + label, gate, "$false", new RegExp(label)]),
+  ["unrelated exclusion mutation", "      - run: npm run build", "      - run: Add-MpPreference -ExclusionProcess 'other.exe'", /unexpected Defender preference mutation/],
+]) {
+  test("Defender workflow check rejects " + label, async () => {
+    const source = (await readFile(new URL("ci.yml", workflowDirectory), "utf8")).replaceAll("\r\n", "\n");
+    assert.ok(source.includes(original));
+    assert.throws(() => checkDefenderContract(source.replace(original, () => replacement), "ci.yml"), expected);
+  });
+}
+
 function checkVerifyPermissions(workflow) {
   assert.deepEqual(readKeyword(workflow, "permissions", "ci.yml"), { contents: "read" });
   for (const [name, job] of Object.entries(workflow.jobs)) {
@@ -111,6 +197,7 @@ test("verification deduplicates pull-request pushes and preserves the required r
   const { "verify-native": native, verify } = workflow.jobs;
   assert.deepEqual(Object.keys(workflow.jobs).sort(), ["verify", "verify-native"]);
   assert.equal(native["runs-on"], "${{ matrix.os }}");
+  assert.equal(native["timeout-minutes"], 40);
   assert.deepEqual(native.strategy.matrix, { os: ["ubuntu-latest", "macos-latest", "windows-latest"] });
   assert.equal(native.strategy["fail-fast"], false);
   const setupNode = native.steps.find(({ uses }) => uses?.startsWith("actions/setup-node@"));
