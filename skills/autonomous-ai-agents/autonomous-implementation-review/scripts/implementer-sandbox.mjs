@@ -188,9 +188,13 @@ export async function buildCodexLaunch(request, role, registry, captureDir, laun
   };
 }
 
+export function windowsSmokeRunner(windowsCore) {
+  return (executable, args, { cwd, env, timeoutMs }) =>
+    superviseReview(windowsCore.python.path, { executable, args, env, input: "" }, { cwd, timeoutMs });
+}
+
 export async function smokeCheck({ request, role, registry, attemptDirectory, protectedFile, controlDirectory, pilot, windowsCore,
-  protectedFiles = [protectedFile], run = windowsCore ? (executable, args, { cwd, env, timeoutMs }) =>
-    superviseReview(windowsCore.python.path, { executable, args, env, input: "" }, { cwd, timeoutMs }) : runBoundedWorker }) {
+  protectedFiles = [protectedFile], run = windowsCore ? windowsSmokeRunner(windowsCore) : runBoundedWorker }) {
   const workspace = request.identity.workspace;
   const agy = role.client === "agy";
   if (!agy) await ensureDedicatedConfiguration(role, workspace);

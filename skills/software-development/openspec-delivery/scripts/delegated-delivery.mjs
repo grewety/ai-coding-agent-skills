@@ -47,7 +47,7 @@ function historicalTransport(record) {
 }
 const tieredRuntimeSources = ["containment-tier.mjs", "containment-linux-offline.mjs", "review-grok-offline.mjs"];
 
-function verifyRuntimeInventory(selected, scripts) {
+export function verifyRuntimeInventory(selected, scripts) {
   need(digest(selected.verifierSha256) && digest(selected.runtimeSha256), "Independent implementer package pin is missing");
   // An independently pinned legacy package has none of these support files.
   // A partial newer inventory cannot fall back to the legacy runtime pin.

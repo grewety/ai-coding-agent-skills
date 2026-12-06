@@ -415,6 +415,15 @@ async function retainedContext(entry, registry) {
   return { entry, registry, repository, claimDirectory, attemptDirectory, owner, launch, grant, roles, runtimeSha256 };
 }
 
+export async function recordClaimRelease(directory, history, proof, cli) {
+  const retained = await readState(directory, "claim-release.json", true);
+  if (retained) need(equal(retained, proof), "Claim has another retained release proof");
+  for (const prior of history.filter(({ windowsCore }) => windowsCore)) {
+    await removeCoreTerminal(path.join(directory, "attempt-" + prior.attempt), prior.windowsCore, prior.nonce, cli);
+  }
+  if (!retained) await writeState(directory, "claim-release.json", proof);
+}
+
 export async function observeImplementer(entry, { registry = defaultRegistry(), action = "inspect", release = null } = {}) {
   try {
     need(["inspect", "recover", "cancel", "release-slot", "release-claim"].includes(action), "Unknown original-attempt action");
@@ -456,12 +465,7 @@ export async function observeImplementer(entry, { registry = defaultRegistry(), 
         need(released.settlementSha256 === settlementSha256 && receipt.assignmentClosed === true,
           "Assignment remains open or the role slot release was not proved");
         const proof = { settlementSha256, releaseSha256: release.sha256 };
-        const retained = await readState(claimDirectory, "claim-release.json", true);
-        if (retained) need(equal(retained, proof), "Claim has another retained release proof");
-        else await writeState(claimDirectory, "claim-release.json", proof);
-        for (const prior of history.filter(({ windowsCore }) => windowsCore)) {
-          await removeCoreTerminal(path.join(claimDirectory, "attempt-" + prior.attempt), prior.windowsCore);
-        }
+        await recordClaimRelease(claimDirectory, history, proof);
       }
       return { phase: action === "release-slot" ? "slot-released" : "claim-release-recorded", quiescent: true };
     }).then(async (result) => {

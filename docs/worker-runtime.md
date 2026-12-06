@@ -24,7 +24,9 @@ exclusive implementer authority.
 The Driver holds one worktree claim and one physical role reservation. The
 runtime opens a dedicated background Core terminal, verifies its original
 server session, terminal and physical worktree, then delivers the request
-through an owner-private file. Native Codex receives the request on stdin.
+through an owner-private file. Core binds the canonical worktree and terminal
+working directory to the server session as the workspace identity. Core has
+no separate workspace ID. Native Codex receives the request on stdin.
 Worker execution keeps nested multiplexers prohibited and uses a Windows Job
 Object to settle the worker and its descendants. Native exit and a matching
 sealed handoff are required before output admission. An uncertain original

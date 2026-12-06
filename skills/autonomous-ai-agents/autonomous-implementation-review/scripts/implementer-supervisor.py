@@ -201,9 +201,12 @@ def core_attempt(directory, digest):
                 cancel = json.loads(core_record(cancel_path, 4096))
                 if cancel == {"binding": binding}:
                     canceled.set()
-                return
+                    return
+                print("Core cancellation binding differs", file=sys.stderr)
             except FileNotFoundError:
                 continue
+            except ValueError:
+                print("Core cancellation record is invalid", file=sys.stderr)
 
     observer = threading.Thread(target=observe_cancel, daemon=True)
     observer.start()
