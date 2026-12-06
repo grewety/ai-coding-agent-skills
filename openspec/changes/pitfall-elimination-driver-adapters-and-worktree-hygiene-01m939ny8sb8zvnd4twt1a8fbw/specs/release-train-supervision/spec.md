@@ -10,7 +10,12 @@ The Supervisor SHALL preserve adapter, change, worktree and grant binding. It SH
 
 #### Scenario: Settled Orca terminal reuse
 - **WHEN** the current registration, terminal and prior dispatch settlement agree with the authorized linked worktree
-- **THEN** the reuse argument vector omits `--repo`, `--name` and `--agent`, and an uncertain or mismatched registration stops reuse
+- **THEN** the reuse argument vector selects `--terminal` and an uncertain or mismatched registration stops reuse
+
+#### Scenario: Orca launch in an existing linked worktree
+- **WHEN** the Supervisor starts a fresh terminal or reuses a settled terminal in the bound existing linked worktree
+- **THEN** the argument vector omits the worktree creation flags `--repo` and `--name`
+- **AND** fresh launch selects `--agent` and settled-terminal reuse selects `--terminal`
 
 #### Scenario: Reply and unsolicited send
 - **WHEN** a Supervisor answers worker mail or initiates a separate message
@@ -18,16 +23,21 @@ The Supervisor SHALL preserve adapter, change, worktree and grant binding. It SH
 
 ### Requirement: Guard Codex Driver startup
 
-Every qualified Codex Driver launch SHALL default to `check_for_update_on_startup=false` and preserve explicitly supplied supported overrides. Windows Codex launches SHALL reject private configuration or records attachments.
+Every qualified argv-capable Codex Driver launch SHALL default to `check_for_update_on_startup=false` and preserve explicitly supplied supported overrides. Windows Codex launches SHALL reject private configuration or records attachments. Orca 1.4.251 has no native Codex argument passthrough. The Supervisor SHALL expose this boundary and use host Codex configuration or a separately qualified argv-capable launcher for startup settings.
 
 #### Scenario: Private Windows directory attachment
 - **WHEN** a Codex launch would attach an owner-private root or a path overlapping that root
 - **THEN** admission fails before spawning the client or mutating custody
 
 #### Scenario: Startup update default on all qualified hosts
-- **WHEN** a Driver launches Codex through a qualified adapter on Windows, macOS or Linux
+- **WHEN** a Driver launches Codex through a qualified argv-capable adapter on Windows, macOS or Linux
 - **THEN** the launch supplies `-c check_for_update_on_startup=false` by default
 - **AND** an explicitly supplied supported override remains in effect
+
+#### Scenario: Orca Codex launch without native argument passthrough
+- **WHEN** a Driver launches Codex through qualified Orca 1.4.251
+- **THEN** the launch remains available and omits native Codex startup arguments
+- **AND** the Supervisor surfaces the capability boundary and identifies host Codex configuration or a qualified argv-capable launcher for startup settings
 
 ### Requirement: Preserve private Supervisor file custody
 
