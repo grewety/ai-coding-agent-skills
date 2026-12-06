@@ -32,6 +32,7 @@ function portableGateCommands(commands) {
 function portableGeneratedPaths(repo, generated) {
   requireThat(Array.isArray(generated) && generated.every(safePlanningPath) &&
     new Set(generated).size === generated.length, "Generated selectors must use repository-relative paths such as dist/report.json");
+  if (!repo) return;
   for (const relative of generated) {
     let current = repo;
     for (const part of relative.split("/")) {
@@ -558,7 +559,9 @@ export async function captureCommand({ argv, cwd, revision, scope, environmentSc
 export async function captureGates(request, { prepareSnapshot = snapshot } = {}) {
   const { implementation, head, base, plan, change, mode, target, planDigest, generated = [], bootstrap = [], gates } = request;
   scopedPath(implementation);
-  portableGeneratedPaths(implementation, generated);
+  // Generated selectors refer to the gate checkout. The implementation may
+  // have unrelated ignored developer dependencies linked outside its tree.
+  portableGeneratedPaths(request.checkout ? scopedPath(request.checkout) : null, generated);
   requireThat(Array.isArray(bootstrap) && Array.isArray(gates) && gates.length > 0 &&
     bootstrap.length + gates.length <= maxCommands, "Invalid gate run request");
   [...bootstrap, ...gates].forEach(commandSpec);
