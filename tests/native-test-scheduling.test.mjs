@@ -94,6 +94,19 @@ test("native scratch nomination falls through safely and deduplicates normalized
   assert.deepEqual(selectNativeScratch({ ...options, probe() { throw new Error("unavailable"); } }), { root: "st-fallback" });
   assert.deepEqual(selectNativeScratch({ ...options, env: { RUNNER_TEMP: "relative" }, probe: assert.fail }), { root: "st-fallback" });
   assert.deepEqual(selectNativeScratch({ ...options, probe: () => null, allocate: assert.fail }), { root: "st-fallback" });
+  const diagnostics = [];
+  assert.deepEqual(selectNativeScratch({
+    ...options,
+    probe(_platform, _file, { reject }) {
+      reject("untrusted owner");
+      return null;
+    },
+    diagnose: (source, reason) => diagnostics.push([source, reason]),
+  }), { root: "st-fallback" });
+  assert.deepEqual(diagnostics, [
+    ["AI_SKILLS_TEST_SCRATCH_ROOT", "untrusted owner"],
+    ["RUNNER_TEMP", "untrusted owner"],
+  ]);
   assert.throws(() => selectNativeScratch({ ...options, allocate() { throw new Error("teardown failed"); } }), /teardown failed/);
   assert.deepEqual(selectNativeScratch({ ...options, allocate: () => ({ root: "explicit" }) }),
     { root: "explicit", source: "AI_SKILLS_TEST_SCRATCH_ROOT" });
@@ -132,6 +145,13 @@ test("Windows scratch probe rejects aliases, ambient markers, profiles, same vol
   ]) {
     assert.equal(nativeScratchProbe("win32", candidate, { ...options, ...unusable }), null);
   }
+  const rejections = [];
+  assert.equal(nativeScratchProbe("win32", candidate, {
+    ...options,
+    windows: () => ({ rejected: "drive root at depth 0: unsupported ACE" }),
+    reject: reason => rejections.push(reason),
+  }), null);
+  assert.deepEqual(rejections, ["drive root at depth 0: unsupported ACE"]);
 });
 
 test("macOS scratch probe requires ownership, local HFS/APFS and distinct physical disks", () => {
@@ -248,8 +268,9 @@ test("native scratch allocation verifies and deletes owned entries", { skip: !["
   const ancestor = path.join(ownerRoot, "ancestor");
   const parent = path.join(ancestor, "parent");
   mkdirSync(parent, { recursive: true, mode: 0o700 });
-  const components = [parent];
-  while (components[0] !== path.dirname(components[0])) components.unshift(path.dirname(components[0]));
+  // Use the fixture-owned boundary for this ACL test. The production probe
+  // independently constructs and verifies the entire chain from the drive root.
+  const components = [ownerRoot, ancestor, parent];
   const entry = { parent, components, identity: lstatSync(parent, { bigint: true }) };
   const grant = (file, right) => {
     const result = spawnSync(path.join(process.env.SystemRoot, "System32", "icacls.exe"),
@@ -270,9 +291,12 @@ test("native scratch allocation verifies and deletes owned entries", { skip: !["
     }
     grant(ancestor, "AD");
     grant(parent, "AD");
-    assert.equal(allocateNativeScratch("win32", entry), null, "untrusted immediate-parent create");
+    const rejections = [];
+    assert.equal(allocateNativeScratch("win32", entry, { reject: reason => rejections.push(reason) }), null);
+    assert.deepEqual(rejections, ["scratch parent at depth 2: untrusted write or replacement rights"]);
     const unavailable = { ...entry, components: [...components, path.join(parent, "unavailable")] };
-    assert.equal(allocateNativeScratch("win32", unavailable), null, "native probe failure");
+    assert.equal(allocateNativeScratch("win32", unavailable, { reject: reason => rejections.push(reason) }), null);
+    assert.equal(rejections.at(-1), "scratch parent at depth 3: directory or ACL readback failed");
   }
   const link = path.join(ownerRoot, "link");
   symlinkSync(parent, link, process.platform === "win32" ? "junction" : "dir");

@@ -207,8 +207,7 @@ $ErrorActionPreference = 'Stop'
 $request = ConvertFrom-Json ([Console]::In.ReadToEnd())
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User
-$trusted = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
-$systemTrusted = $trusted + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+$trusted = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 function Get-DirectoryDescriptor($entry) {
   $attributes = [IO.File]::GetAttributes($entry)
   if (($attributes -band [IO.FileAttributes]::Directory) -eq 0 -or
@@ -216,57 +215,63 @@ function Get-DirectoryDescriptor($entry) {
   $acl = [IO.Directory]::GetAccessControl($entry)
   return [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
 }
-function Test-Directory($entry, $mask, $owners) {
+function Get-DirectoryRejection($entry, $mask) {
   $descriptor = Get-DirectoryDescriptor $entry
-  if ($null -eq $descriptor.DiscretionaryAcl -or $descriptor.Owner.Value -notin $owners) { return $false }
+  if ($null -eq $descriptor.DiscretionaryAcl) { return 'missing DACL' }
+  if ($descriptor.Owner.Value -notin $trusted) { return 'untrusted owner' }
   foreach ($ace in $descriptor.DiscretionaryAcl) {
     if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback -or
-        $ace.AceQualifier -notin @('AccessAllowed', 'AccessDenied')) { return $false }
+        $ace.AceQualifier -notin @('AccessAllowed', 'AccessDenied')) { return 'unsupported ACE' }
     if (([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }
-    if ($ace.AceQualifier -eq 'AccessAllowed' -and $ace.SecurityIdentifier.Value -notin $owners -and
-        ($ace.AccessMask -band ($mask -bor 0x50000000)) -ne 0) { return $false }
+    if ($ace.AceQualifier -eq 'AccessAllowed' -and $ace.SecurityIdentifier.Value -notin $trusted -and
+        ($ace.AccessMask -band ($mask -bor 0x50000000)) -ne 0) { return 'untrusted write or replacement rights' }
   }
-  return $true
 }
-function Test-Ancestry {
+function Get-AncestryRejection {
   for ($i = 0; $i -lt $request.components.Count; $i++) {
     # DELETE, WRITE_DAC, WRITE_OWNER, DELETE_CHILD and WRITE_ATTRIBUTES.
     # Ordinary ancestor grants to add unrelated siblings do not replace the next component.
     $mask = if ($i -eq $request.components.Count - 1) { 0x0d0156 } else { 0x0d0140 }
-    # Windows commonly assigns TrustedInstaller as owner of the system drive root.
-    $owners = if ($i -eq 0) { $systemTrusted } else { $trusted }
-    if (!(Test-Directory $request.components[$i] $mask $owners)) { return $false }
+    $role = if ($i -eq $request.components.Count - 1) { 'scratch parent' } elseif ($i -eq 0) { 'drive root' } else { 'intermediate ancestor' }
+    try { $reason = Get-DirectoryRejection $request.components[$i] $mask }
+    catch { $reason = 'directory or ACL readback failed' }
+    if ($reason) { return "$role at depth $($i): $reason" }
   }
-  return $true
 }
 function Test-DefaultParent($entry) {
   # Match the shared allocator's non-private parent check for the reference.
   $descriptor = Get-DirectoryDescriptor $entry
-  if ($null -eq $descriptor.DiscretionaryAcl -or $descriptor.Owner.Value -notin $systemTrusted) { return $false }
+  if ($null -eq $descriptor.DiscretionaryAcl -or $descriptor.Owner.Value -notin $trusted) { return $false }
   $acl = [IO.Directory]::GetAccessControl($entry)
   foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $systemTrusted -and
+    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and
         ([int]$rule.FileSystemRights -band 0x0d0156) -ne 0) { return $false }
   }
   return $true
 }
-if (!(Test-Ancestry)) { 'null'; exit }
+function Refuse($reason) {
+  @{ rejected = $reason } | ConvertTo-Json -Compress
+}
+$rejection = Get-AncestryRejection
+if ($rejection) { Refuse $rejection; exit }
 if ($request.operation -eq 'probe') {
   $baseline = $request.defaultTemp
   try { $defaultTrusted = Test-DefaultParent $baseline }
   catch { $defaultTrusted = $false }
   if (!$defaultTrusted) {
     $baseline = $request.localTemp
-    if (!(Test-DefaultParent $baseline)) { 'null'; exit }
+    if (!$baseline -or !(Test-DefaultParent $baseline)) { Refuse 'default temp reference unavailable'; exit }
   }
-  $volumes = @(Get-CimInstance Win32_Volume -Filter 'DriveType = 3')
-  $candidateDrive = [IO.Path]::GetPathRoot($request.parent).Substring(0, 2)
-  $defaultDrive = [IO.Path]::GetPathRoot($baseline).Substring(0, 2)
+  # The Storage provider exposes the filesystem and stable ID for ReFS volumes.
+  try { $volumes = @(Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_Volume -Filter 'DriveType = 3') }
+  catch { Refuse 'fixed-volume query failed'; exit }
+  $candidateDrive = [IO.Path]::GetPathRoot($request.parent).TrimEnd('\', ':')
+  $defaultDrive = [IO.Path]::GetPathRoot($baseline).TrimEnd('\', ':')
   $candidate = @($volumes | Where-Object DriveLetter -eq $candidateDrive)
   $default = @($volumes | Where-Object DriveLetter -eq $defaultDrive)
   if ($candidate.Count -ne 1 -or $default.Count -ne 1 -or
-      $candidate[0].FileSystem -notin @('NTFS', 'ReFS')) { 'null'; exit }
-  @{ candidate = $candidate[0].DeviceID; baseline = $default[0].DeviceID } | ConvertTo-Json -Compress
+      $candidate[0].FileSystem -notin @('NTFS', 'ReFS')) { Refuse 'fixed NTFS/ReFS volume identity unavailable'; exit }
+  @{ candidate = $candidate[0].UniqueId; baseline = $default[0].UniqueId } | ConvertTo-Json -Compress
   exit
 }
 Add-Type -TypeDefinition @'
@@ -303,7 +308,7 @@ $acl.SetAccessRuleProtection($true, $false)
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
     $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
 $created = [FixtureDirectory]::Create($request.child, $acl.GetSecurityDescriptorBinaryForm())
-if ($created -ne 0) { 'null'; exit }
+if ($created -ne 0) { Refuse "private directory creation failed (Win32 $created)"; exit }
 try {
   $descriptor = Get-DirectoryDescriptor $request.child
   $rules = $descriptor.DiscretionaryAcl
@@ -374,19 +379,29 @@ export function nativeScratchProbe(platform, file, {
   stat = scratchStat, canonical = realpathSync.native, space = statfsSync,
   defaultTemp = tmpdir(), profile = userInfo().homedir, environmentProfile = process.env.USERPROFILE,
   uid = process.getuid?.(), windows = windowsScratchCommand, command = nativeScratchCommand,
+  reject = () => {},
 } = {}) {
   const entry = scratchAncestry(platform, file, { stat, canonical });
-  if (!entry) return null;
+  if (!entry) {
+    reject("unsafe or noncanonical path");
+    return null;
+  }
   const { parent, components, identity } = entry;
   if (platform === "win32") {
     const profiles = [profile, environmentProfile].filter(Boolean);
     if (profiles.some(profile => !path.win32.isAbsolute(profile))) return null;
     if (withinWindowsProfile(parent, profiles) || withinWindowsProfile(parent, profiles.map(profile => canonical(profile)))) return null;
+    let localTemp;
+    try { localTemp = canonical(path.win32.join(profile, "AppData", "Local")); }
+    catch { /* the shared allocator's primary temp can still qualify as a reference */ }
     const volumes = windows({
       operation: "probe", parent, components, defaultTemp: canonical(defaultTemp),
-      localTemp: canonical(path.win32.join(profile, "AppData", "Local")),
+      localTemp,
     });
-    if (!volumes?.candidate || !volumes.baseline || volumes.candidate.toLowerCase() === volumes.baseline.toLowerCase()) return null;
+    if (!volumes?.candidate || !volumes.baseline || volumes.candidate.toLowerCase() === volumes.baseline.toLowerCase()) {
+      reject(volumes?.rejected ?? "same or unidentified temp volume");
+      return null;
+    }
   } else {
     const baseline = canonical(defaultTemp);
     if (identity.dev === stat(baseline).dev) return null;
@@ -400,12 +415,14 @@ export function nativeScratchProbe(platform, file, {
     if (!baselineDisks || candidateDisks.some(disk => baselineDisks.includes(disk))) return null;
   }
   const { bavail, bsize } = space(parent, { bigint: true });
-  return bavail * bsize >= minimumScratchBytes ? entry : null;
+  if (bavail * bsize >= minimumScratchBytes) return entry;
+  reject("less than 1 GiB available");
+  return null;
 }
 
 export function allocateNativeScratch(platform, entry, {
   windows = windowsScratchCommand, command = nativeScratchCommand, stat = scratchStat, makeTemp = mkdtempSync,
-  uid = process.getuid?.(),
+  uid = process.getuid?.(), reject = () => {},
 } = {}) {
   const { parent, components, identity } = entry;
   const canonical = () => scratchPathKey(platform, realpathSync.native(parent)) === scratchPathKey(platform, parent);
@@ -419,6 +436,10 @@ export function allocateNativeScratch(platform, entry, {
     try {
       const result = windows({ operation: "create", parent, components, child: root });
       if (result === null) return null;
+      if (result?.rejected) {
+        reject(result.rejected);
+        return null;
+      }
       if (typeof result?.private !== "boolean") throw new Error("Missing allocation readback");
       privateAcl = result.private;
     } catch (error) {
@@ -427,6 +448,7 @@ export function allocateNativeScratch(platform, entry, {
       if (!parentMatches() || stat(root, true)) {
         throw new Error("Windows fixture scratch ownership is ambiguous", { cause: error });
       }
+      reject("native directory creation probe failed");
       return null;
     }
   } else {
@@ -456,6 +478,7 @@ export function allocateNativeScratch(platform, entry, {
     assertOwned();
     rmdirSync(root);
     if (stat(root, true)) throw new Error("Rejected fixture scratch directory still exists after cleanup");
+    reject("created directory failed privacy verification");
     return null;
   }
   assertOwned();
@@ -464,6 +487,7 @@ export function allocateNativeScratch(platform, entry, {
 
 export function selectNativeScratch({ sharded, platform = process.platform, env = process.env,
   probe = nativeScratchProbe, allocate = allocateNativeScratch, fallback = privateTemporaryDirectory,
+  diagnose = () => {},
 } = {}) {
   if (sharded && ["win32", "darwin"].includes(platform)) {
     const seen = new Set();
@@ -476,15 +500,17 @@ export function selectNativeScratch({ sharded, platform = process.platform, env 
       const key = scratchPathKey(platform, parent);
       if (seen.has(key)) continue;
       seen.add(key);
+      const reject = reason => diagnose(source, reason);
       let entry;
       try {
-        entry = probe(platform, candidate);
+        entry = probe(platform, candidate, { reject });
       } catch {
         // A read-only probe failure makes this candidate unavailable.
+        reject("native scratch probe failed");
         continue;
       }
       if (!entry) continue;
-      const scratch = allocate(platform, entry);
+      const scratch = allocate(platform, entry, { reject });
       if (scratch) return { ...scratch, source };
     }
   }
@@ -578,7 +604,14 @@ function unlockDirectory(dir) {
 export async function runNativeFixtures(filenames, args, { serial = false, sharded = false,
   selectScratch = selectNativeScratch, run = runTests,
 } = {}) {
-  const { root, assertOwned, source } = selectScratch({ sharded });
+  const { root, assertOwned, source } = selectScratch({
+    sharded,
+    diagnose(source, reason) {
+      if (process.platform === "win32" && process.env.GITHUB_ACTIONS === "true") {
+        process.stdout.write(`Native fixture scratch rejected ${source}: ${reason}\n`);
+      }
+    },
+  });
   try {
     if (sharded && ["win32", "darwin"].includes(process.platform)) {
       process.stdout.write(`Native fixture scratch: ${source ?? "private temporary fallback"}\n`);
