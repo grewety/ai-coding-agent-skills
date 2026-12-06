@@ -2,12 +2,12 @@
 
 ### Requirement: Review an implementation candidate before publication
 
-Protected finish SHALL require passing local gates and independent read-only review of the exact implementation SHA before the first push or PR. The Driver SHALL settle locally fixable findings and repeat affected gates and independent review for a changed head before publishing it.
+Protected integration SHALL require passing local gates and independent read-only review of the exact implementation SHA before the first push or PR. The Driver SHALL settle locally fixable findings and renew exact-head gates and independent review for a changed head before publishing it.
 
 #### Scenario: An unpublished candidate changes
 
 - **WHEN** a finding, target rebase or companion reconciliation changes the candidate SHA before publication
-- **THEN** the Driver renews exact-candidate gates, independent review and finish-readiness evidence before publication.
+- **THEN** the Driver renews exact-candidate gates, independent review and the applicable readiness evidence before publication.
 
 #### Scenario: Cosmetic follow-up after publication
 
@@ -22,13 +22,13 @@ Protected finish SHALL require passing local gates and independent read-only rev
 
 ### Requirement: Verify one protected closure for an authorized wave
 
-An adopting project SHALL require separate batch authority after all authorized wave implementation PRs merge. The batch SHALL preserve each member's exact implementation and integrated gate evidence, receipt, spec promotion, archive and issue acceptance. The closure SHALL contain only verified OpenSpec records and committed delta promotions.
+An adopting project SHALL require separate batch authority after at least two Supervisor-coordinated implementation PRs have merged to `main`. The batch SHALL preserve each member's exact implementation and integrated gate evidence, receipt, spec promotion, archive and issue acceptance. The closure SHALL contain only verified OpenSpec records and committed delta promotions.
 
 #### Scenario: Wave members qualify for one closure
 
 - **WHEN** every wave member has verified protected integration and passing gates at the named shared base
-- **THEN** one closure reconciles the authorized committed deltas, verifies already-correct current specs, stamps identity on newly created specs, moves each complete native change unchanged to its dated archive, and includes each member's independently pinned factual receipt.
-- **AND** the Driver verifies the exact closure history and diff, runs strict spec and metadata validation and full local closure gates, and obtains fresh independent factual review of the exact closure SHA covering every member before publication.
+- **THEN** the Driver runs `openspec archive <id> --yes` for every member, verifies the authorized committed delta promotions, stamps identity on newly created specs, verifies the canonical byte-preserving archive moves and includes each member's independently pinned factual receipt.
+- **AND** the Driver verifies the exact `openspec/**`-only closure history and diff, runs `openspec validate --all --strict`, `npm run validate:openspec -- --require-issue`, `npm test` and `npm run build` on the exact closure SHA, then obtains fresh independent read-only Direct-CLI worktree review of that SHA covering every member's archive, receipt and promotion before publication.
 - **AND** the protected closure PR uses `Closes #<issue>` for each verified issue and requires exact-head `verify`, applicable Aikido and review checks, and default-branch merge readback.
 - **AND** closure acceptance requires per-member readback of matching specs, receipt, archive and issue closure after protected merge.
 
@@ -36,21 +36,33 @@ An adopting project SHALL require separate batch authority after all authorized 
 
 - **WHEN** authority, member identity, merge and integrated-gate evidence, a receipt, archive move, expected promotion, exact closure evidence or protection is missing, mismatched or uncertain
 - **THEN** finish stops at the affected boundary, retains the known evidence and reconciles the existing batch before retrying.
-- **AND** legacy single-change proof and receipt replay retain their original scope, and the deterministic single-change proof cannot substitute for factual wave review.
+- **AND** the two-PR single-change route and historical replay retain their existing `finish-readiness.mjs`, `change-guard.mjs`, `protected-finish.mjs` and `review-candidate.mjs` `relocatedPlan` behavior.
 
 ## MODIFIED Requirements
 
-### Requirement: Finish readiness for current specs
+### Requirement: Bounded protected closeout resume
 
-Before finish readiness, the orchestrator SHALL verify promotion of the candidate's native delta requirements into current specs with valid identity metadata. Under explicit integrated adoption and authorized wave membership, readiness SHALL validate the exact proposed promotion in isolation from the candidate's committed deltas and retain its evidence for later reconciliation on the shared integrated closure base.
+Under `finish`, delivery SHALL bound waits for exact reviewed PR head checks, reuse PRs and advance eligible chapters once. `continue` reuses the grant and verified remote state.
 
-#### Scenario: Missing or mismatched promotion
+#### Scenario: Same-head checks complete
 
-- **WHEN** a required promotion in the implementation candidate or the authorized wave preview is missing, semantically mismatched or has invalid identity metadata
-- **THEN** readiness reports the exact deficiency and blocks terminal delivery until the candidate or proposed promotion is corrected and reverified.
-- **AND** the single-change closure preserves product and current-spec content.
+- **WHEN** authorized checks and reviews pass on the reviewed SHA
+- **THEN** perform protected merge, integrated gates, scope-bound spec promotion, record-only archive, acceptance-bound issue closure and cleanup, skipping completed merges.
+- **AND** run full tests and exact closure gates before archive publication and require fresh exact-closure review unless the integrated policy admits the verified schema-2 deterministic record-only proof.
 
-#### Scenario: Reconcile a verified wave preview
+#### Scenario: Wait stops
 
-- **WHEN** the final shared integration base is available for an authorized wave
-- **THEN** verify the final exact promotion against the base and committed member deltas, preserve unrelated requirements and require fresh closure gates and review before publishing.
+- **WHEN** required checks or deploy gates fail, human action is needed, the head changes or time expires
+- **THEN** pause with exact head, evidence, reason and protection or ruleset checks, and seek bounded disposition for optional queues without requiring or rerunning them.
+
+#### Scenario: External verification and preview
+
+- **WHEN** a push could trigger external automation, external or paid tests are requested, or a preview needs review
+- **THEN** require a per-run grant before activation with target, cases, built-artifact-only exposure and cost or credits, show the preview URL and honor human pauses.
+- **AND** use loopback, tear down tunnels immediately and separately authorize retries.
+
+#### Scenario: Supervisor-coordinated wave closeout
+
+- **WHEN** verified integrated policy explicitly adopts the Supervisor route and separate authority covers a wave of at least two implementations
+- **THEN** the exact-head reviewed and gated implementation PRs may merge through protection with `Refs #<issue>`, deferring archive, spec promotion and issue closure to the separately authorized batch after all members merge.
+- **AND** require full local gates and fresh independent read-only factual Direct-CLI worktree review of the exact closure SHA, protected `verify` and Aikido checks as required, and default-branch merge readback before accepting the wave's `Closes #<issue>` actions.

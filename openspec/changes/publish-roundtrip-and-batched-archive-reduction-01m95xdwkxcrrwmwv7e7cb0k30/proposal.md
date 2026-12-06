@@ -14,8 +14,12 @@ Repeated pushes for changes that could converge locally and a separate archive P
 
 - Complete the exact-candidate local gates, independent read-only review and in-scope corrections before the first implementation push or PR. Hold cosmetic follow-ups that add no runtime verification signal. Admit hosted-only measurements only under explicit, bounded authority.
 - Prepare wave changes in parallel and serialize implementation publication on the latest verified target. Use `Refs #<issue>` on implementation PRs. When the base changes, reconcile locally and renew exact-candidate evidence before publishing.
-- After every implementation PR in the wave has merged and its integrated gates pass, use one separately authorized protected closure PR for the wave's native spec reconciliation, archive moves, factual per-change receipts and explicit `Closes #<issue>` lines. Read back the merge and each issue's disposition before calling the wave closed.
-- Preserve the existing single-change route and historical replay. Batch admission requires an adopting project, separate finish and closure grants, and exact evidence for every member. A missing member or a failed check stops the batch.
+- After at least two implementation PRs in an explicitly adopted Supervisor wave have merged to `main` and passed integrated gates, use one separately authorized protected closure PR. Run native archive and spec promotion, stamp newly created current specs, record a factual receipt for each change, and use explicit `Closes #<issue>` lines. After strict spec and metadata validation, full local tests and build, and confirmation of an `openspec/**`-only diff, require fresh independent read-only Direct-CLI worktree review of the exact closure SHA covering every archive and promotion. Read back protected merge and each issue's disposition.
+- Keep the existing two-PR route for one change, with its single-change `finish-readiness.mjs`, `change-guard.mjs`, `protected-finish.mjs` and `review-candidate.mjs` `relocatedPlan` behavior and historical replay. The Supervisor route uses separate implementation and batch authority and stops on missing evidence or a failed check.
+
+## Single-PR closeout audit
+
+Archiving inside each implementation PR was evaluated and rejected for parallel waves. Concurrent edits under `openspec/specs/**` can conflict, implementation PRs still need the full 20–30 minute three-OS verification, and post-merge archival preserves the actual integration evidence required by `propose-to-finish-ready`. A single batch archive for two or more merged PRs uses #242's estimated 1–2 minute PR fast path. For one change, retain the two-PR route.
 
 ## Capabilities
 
@@ -30,6 +34,6 @@ None.
 
 ## Impact
 
-The two skill packages, their phase references, the adopting contributor contracts, the installation and workflow guides, the marketplace and the targeted verification inventory change together. Existing read-only guards receive only the bounded additions needed to validate a governed wave closure. Delivery and Supervisor keep their current package inventories.
+Phase 2 is limited to the brief's two skill entry points and existing references, `docs/delivery-operations.md`, `docs/openspec-workflow.md`, `tests/documentation.test.mjs`, `tests/delivery-operations.test.mjs` and the mechanical version companions listed in the design. Delivery and Supervisor keep their current package inventories.
 
 The normal target is one implementation push per change and one fast-path closure PR per wave. Actual CI times and any exceptional reruns are measured observations. Required branch protection, Aikido, exact-head evidence, full local closure gates, factual receipt replay and issue acceptance remain mandatory. CI configuration, third-party packages, installed profiles and runtime runner changes are outside scope. This proposal grants no implementation or publication authority.
