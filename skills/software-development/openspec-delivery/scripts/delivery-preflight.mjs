@@ -495,7 +495,7 @@ function planningBlob(repo, oid, size, file) {
   requireThat(bytes.length === size, `Incomplete planning input: ${file}`);
   return bytes;
 }
-function planningObjects(repo, ref, tree, layout, budget, custom) {
+function planningObjects(repo, ref, tree, layout, budget, custom, checkpoint) {
   const blobs = [...tree].filter(([file, entry]) => layout.includes(file) && entry.type === "blob");
   requireThat(blobs.length <= planningLimits.files, "Planning inventory file limit exceeded");
   const sizes = new Map();
@@ -515,7 +515,7 @@ function planningObjects(repo, ref, tree, layout, budget, custom) {
   };
   const ids = [...new Set(blobs.map(([, entry]) => entry.oid))];
   if (ids.length > 1 && !inspectImmutableStore(repo, childEnv())) {
-    const read = readPlanningBatch(repo, ref, ids, metadata => account(oid => metadata.get(oid)));
+    const read = readPlanningBatch(repo, ref, ids, metadata => account(oid => metadata.get(oid)), checkpoint);
     if (read) return { sizes, read: file => read(tree.get(file).oid) };
   }
   prefetchSizes(repo, blobs.map(([, entry]) => entry), planningLimits.files);
@@ -531,6 +531,14 @@ function contributorContracts(repo, ref, tree) {
     requireThat(entry.type === "blob" && ["100644", "100755"].includes(entry.mode), "Contributor contract must be a regular file: " + file);
   }
   const ids = [...new Set(contracts.map(([, entry]) => entry.oid))];
+  const fast = inspectImmutableStore(repo, childEnv());
+  if (fast) {
+    prefetchSizes(repo, contracts.map(([, entry]) => entry), planningLimits.files);
+    const sizes = new Map(ids.map(oid => [oid, blobSize(repo, oid)]));
+    for (const [file, entry] of contracts) budget.add(file, sizes.get(entry.oid));
+    prefetchBlobs(repo, ids, sizes, planningLimits.bytes);
+    return contracts.map(([file, entry]) => [file, planningBlob(repo, entry.oid, sizes.get(entry.oid), file)]);
+  }
   const read = ids.length > 1 && ids.length <= planningLimits.files && readPlanningBatch(repo, ref, ids, metadata => {
     for (const [file, entry] of contracts) budget.add(file, metadata.get(entry.oid));
   });

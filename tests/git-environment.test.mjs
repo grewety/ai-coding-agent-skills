@@ -1,7 +1,7 @@
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -263,7 +263,7 @@ for (const helper of ["change-guard.mjs", "change-workspace.mjs"]) {
   });
 }
 
-test("planning rejects corrupted batch blobs and avoids caching when topology changes", { skip: process.platform !== "linux" }, async (t) => {
+test("planning rejects corrupted batch blobs and topology changes on native Git", async (t) => {
   const f = await fixture(t);
   const module = pathToFileURL(path.join(scripts, "change-guard.mjs")).href;
   const probe = `
@@ -284,12 +284,224 @@ test("planning rejects corrupted batch blobs and avoids caching when topology ch
     try { planning(process.argv[1], process.argv[2], "example"); }
     catch (error) { console.error(error.message); process.exit(1); }
   `;
-  const env = { ...f.env, PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const env = f.env;
   const corrupt = spawnSync(process.execPath, ["--input-type=module", "-e", probe, f.repo, f.base, "corrupt"], { env, encoding: "utf8" });
   assert.equal(corrupt.status, 1, corrupt.stderr);
   assert.match(corrupt.stderr, /batch object content differs/);
   const changed = spawnSync(process.execPath, ["--input-type=module", "-e", probe, f.repo, f.base, "topology"], { env, encoding: "utf8" });
-  assert.equal(changed.status, 0, changed.stderr);
+  assert.equal(changed.status, 1, changed.stderr);
+  assert.match(changed.stderr, /topology|graft|object store/i);
   const { inspectImmutableStore } = await environmentModule();
   assert.equal(inspectImmutableStore(f.repo, env), null);
+});
+
+test("nested synchronous snapshots close before detached work can read or repopulate them", async () => {
+  const { immutableReads, rememberImmutable, withGitSnapshot } = await environmentModule();
+  let detached;
+  const result = withGitSnapshot(() => {
+    rememberImmutable("proof", Buffer.from("sealed"));
+    detached = new Promise((resolve, reject) => {
+      setImmediate(() => {
+        try {
+          withGitSnapshot(() => {
+            assert.equal(immutableReads.has("proof"), false);
+            rememberImmutable("proof", Buffer.from("late"));
+            assert.equal(immutableReads.get("proof"), undefined);
+          });
+          resolve();
+        } catch (error) { reject(error); }
+      });
+    });
+    return withGitSnapshot(() => {
+      const bytes = immutableReads.get("proof");
+      bytes.fill(0);
+      return immutableReads.get("proof").toString();
+    });
+  });
+  assert.equal(result, "sealed");
+  await detached;
+  await withGitSnapshot(async () => {
+    assert.equal(immutableReads.get("proof"), undefined);
+    rememberImmutable("proof", Buffer.from("new"));
+    await Promise.resolve();
+    assert.equal(immutableReads.get("proof").toString(), "new");
+  });
+  assert.equal(immutableReads.get("proof"), undefined);
+});
+
+function runSnapshotProbe(f, source, ...args) {
+  const file = pathToFileURL(path.join(scripts, "git-environment.mjs")).href;
+  const code = `
+    import assert from "node:assert/strict";
+    import fs from "node:fs";
+    import path from "node:path";
+    import cp from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const [repo, head, ...extra] = process.argv.slice(1);
+    const calls = [];
+    const original = cp.execFileSync;
+    cp.execFileSync = (exe, args, options) => {
+      calls.push(args.slice(5));
+      return original(exe, args, options);
+    };
+    syncBuiltinESMExports();
+    const { childEnv, inspectImmutableStore, repositoryTopology, runGit, verifyCommit, withGitSnapshot } =
+      await import(${JSON.stringify(file)});
+    ${source}
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", code, f.repo, f.base, ...args],
+    { env: f.env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+test("verified snapshots preserve NUL tree bytes and bounds across regular and linked checkouts", async (t) => {
+  const f = await fixture(t);
+  const linked = path.join(f.scratch, "linked");
+  f.git("worktree", "add", "--detach", linked, f.base);
+  f.git("config", "core.precomposeunicode", "true");
+  f.git("config", "core.ignorecase", "true");
+  f.git("config", "core.symlinks", "false");
+  runSnapshotProbe(f, `
+    const args = ["ls-tree", "-r", "-t", "-z", "--full-tree", head, "--", "openspec"];
+    const baseline = runGit(repo, 65536, args);
+    assert.ok(baseline.includes(0));
+    for (const root of [repo, extra[0]]) {
+      withGitSnapshot(() => {
+        repositoryTopology(root);
+        const before = calls.length;
+        assert.deepEqual(runGit(root, 65536, args), baseline);
+        assert.deepEqual(runGit(root, 65536, args), baseline);
+        assert.equal(calls.length - before, inspectImmutableStore(root, childEnv()) ? 1 : 2);
+        assert.throws(() => runGit(root, 2, args), {code: "ENOBUFS"});
+      });
+    }
+  `, linked);
+});
+
+test("fresh checkpoints reject config edits with both ordinary and linked object stores", async t => {
+  const f = await fixture(t);
+  const config = path.join(f.repo, ".git", "config");
+  const before = await readFile(config);
+  const mutation = `
+    assert.throws(() => withGitSnapshot(() => {
+      repositoryTopology(repo);
+      assert.equal(verifyCommit(repo, head), head);
+      fs.appendFileSync(path.join(repo, ".git", "config"), "\\n# config mutation\\n");
+      assert.throws(() => repositoryTopology(repo), /topology or configuration changed/);
+    }), /topology or configuration changed/);
+  `;
+  runSnapshotProbe(f, mutation);
+  await writeFile(config, before);
+  const objects = path.join(f.repo, ".git", "objects");
+  const target = path.join(f.scratch, "objects");
+  await rename(objects, target);
+  await symlink(target, objects, process.platform === "win32" ? "junction" : "dir");
+  runSnapshotProbe(f, `
+    assert.equal(inspectImmutableStore(repo, childEnv()), null);
+    assert.equal(verifyCommit(repo, head), head);
+    const args = ["ls-tree", "-r", "-z", "--full-tree", head];
+    withGitSnapshot(() => {
+      repositoryTopology(repo);
+      const before = calls.length;
+      assert.deepEqual(runGit(repo, 65536, args), runGit(repo, 65536, args));
+      assert.equal(calls.length - before, 2);
+    });
+    ${mutation}
+  `);
+});
+
+test("packed replacement refs are refused and alternate or shallow stores stay uncached", async t => {
+  const f = await fixture(t);
+  const objects = path.join(f.repo, ".git", "objects");
+  const alternate = path.join(f.scratch, "alternate");
+  await mkdir(alternate);
+  const alternates = path.join(objects, "info", "alternates");
+  await writeFile(alternates, alternate.replaceAll("\\", "/") + "\n");
+  runSnapshotProbe(f, `
+    assert.equal(inspectImmutableStore(repo, childEnv()), null);
+    withGitSnapshot(() => {
+      repositoryTopology(repo);
+      assert.equal(verifyCommit(repo, head), head);
+    });
+  `);
+  await rm(alternates);
+  const shallow = path.join(f.repo, ".git", "shallow");
+  await writeFile(shallow, f.base + "\n");
+  runSnapshotProbe(f, `
+    assert.equal(inspectImmutableStore(repo, childEnv()), null);
+    assert.equal(verifyCommit(repo, head), head);
+  `);
+  await rm(shallow);
+  const replacement = f.git("commit-tree", `${f.base}^{tree}`, "-m", "Orphan replacement");
+  f.git("update-ref", `refs/replace/${f.base}`, replacement);
+  f.git("pack-refs", "--all");
+  assert.match(await readFile(path.join(f.repo, ".git", "packed-refs"), "utf8"), /refs\/replace\//);
+  runSnapshotProbe(f, `assert.throws(() => repositoryTopology(repo), /replace refs/);`);
+});
+
+test("object store replacement invalidates an open snapshot even when its objects are identical", async t => {
+  const f = await fixture(t);
+  runSnapshotProbe(f, `
+    assert.throws(() => withGitSnapshot(() => {
+      repositoryTopology(repo);
+      assert.equal(verifyCommit(repo, head), head);
+      const store = path.join(repo, ".git", "objects");
+      fs.renameSync(store, store + "-old");
+      fs.cpSync(store + "-old", store, {recursive: true});
+      repositoryTopology(repo);
+    }), /topology or configuration changed/);
+  `);
+});
+
+test("separate Git topology selectors retain contributor contract bytes on the fallback path", async t => {
+  const f = await fixture(t);
+  f.git("config", "core.fsync", "none");
+  await mkdir(path.join(f.repo, "nested"));
+  await writeFile(path.join(f.repo, "AGENTS.md"), "# Root contract\n");
+  await writeFile(path.join(f.repo, "nested", "CLAUDE.md"), "# Nested contract\n");
+  f.git("add", ".");
+  f.git("commit", "-m", "Nested contributor contracts");
+  f.base = f.git("rev-parse", "HEAD");
+  const guard = pathToFileURL(path.join(scripts, "change-guard.mjs")).href;
+  runSnapshotProbe(f, `
+    const observed = cp.execFileSync;
+    cp.execFileSync = (exe, args, options) => {
+      const output = observed(exe, args, options);
+      return args.includes("--show-toplevel") && args.includes("--git-common-dir")
+        ? Buffer.concat([output, Buffer.from("ambiguous combined framing\\n")]) : output;
+    };
+    syncBuiltinESMExports();
+    const { createHash } = await import("node:crypto");
+    const { integratedPolicyContext } = await import(${JSON.stringify(guard)});
+    const context = integratedPolicyContext(repo, head, head);
+    const digest = source => createHash("sha256").update(source).digest("hex");
+    assert.deepEqual(context.contractInputs, {
+      "AGENTS.md": digest("# Root contract\\n"),
+      "nested/CLAUDE.md": digest("# Nested contract\\n"),
+    });
+    assert.ok(calls.some(args => args.join(" ") === "rev-parse --path-format=absolute --git-common-dir"));
+    assert.ok(calls.some(args => args.includes("--batch")));
+  `);
+});
+
+test("SHA-256 repositories retain Git commit and exact tree semantics", async t => {
+  const f = await fixture(t);
+  const repo = path.join(f.scratch, "sha256");
+  const git = (...args) => {
+    const result = spawnSync("git", ["-C", repo, ...args], { env: f.env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  await mkdir(repo);
+  git("init", "--object-format=sha256");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "SHA-256");
+  const head = git("rev-parse", "HEAD");
+  runSnapshotProbe({ ...f, repo, base: head }, `
+    assert.equal(head.length, 64);
+    withGitSnapshot(() => {
+      repositoryTopology(repo);
+      assert.equal(verifyCommit(repo, head), head);
+      assert.equal(runGit(repo, 65536, ["ls-tree", "-r", "-z", "--full-tree", head]).length, 0);
+    });
+  `);
 });

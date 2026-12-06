@@ -8,8 +8,8 @@ change: delivery-git-topology-and-tree-consolidation-01m95tm9574vfgkywfc8dmx6a6
 
 ## 1. Local delivery verification and package compatibility
 
-- [ ] 1.1 Consolidate fresh topology probes and bounded immutable tree, planning and history reads within one verification invocation across the four in-scope scripts. Preserve uncached Git compatibility, exact evidence and custody behavior. Exercise the new paths with focused regression controls and preserve existing controls and smoke pairs.
-- [ ] 1.2 Verify the canonical package stays at 49 files, the guard stays at or below 50,000 bytes, and all other delivery scripts stay at or below 55,000 bytes. Advance delivery and its affected marketplace bundle to 1.23.5, synchronize declared companions and verify package tests, build, strict OpenSpec validation, metadata and references.
+- [x] 1.1 Consolidate fresh topology probes and bounded immutable tree, planning and history reads within one verification invocation across the four in-scope scripts. Preserve uncached Git compatibility, exact evidence and custody behavior. Exercise the new paths with focused regression controls and preserve existing controls and smoke pairs.
+- [x] 1.2 Verify the canonical package stays at 49 files, the guard stays at or below 50,000 bytes, and all other delivery scripts stay at or below 55,000 bytes. Advance delivery and its affected marketplace bundle to 1.23.5, synchronize declared companions and verify package tests, build, strict OpenSpec validation, metadata and references.
 
 ## 2. Matched native acceptance evidence
 

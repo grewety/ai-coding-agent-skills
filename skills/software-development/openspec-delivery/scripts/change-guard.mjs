@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, opendirSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { childEnv, fullOid, git, gitReportedPath, immutableReads, inspectAttributeFree, inspectImmutableStore, inspectSimpleRoot,
-  rememberImmutable, repositoryPaths, runGit, verifyCommit as commit } from "./git-environment.mjs";
+import { childEnv, fullOid, git, gitReportedPath, immutableReads, inspectAttributeFree, inspectImmutableStore,
+  rememberImmutable, repositoryTopology, runGit, scopedGit, verifyCommit as commit } from "./git-environment.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { planningBudget, planningLayout, planningLimits, safePlanningPath, intentAdrAdopted } from "./planning-inventory.mjs";
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
@@ -29,14 +29,6 @@ const MAX_EVIDENCE_BYTES = 1024 * 1024;
 const MAX_CLOSURE_COMMITS = 200;
 
 export { commit };
-function topology(repo, graftPath) {
-  requireThat(!git(repo, "for-each-ref", "--format=%(refname)", "refs/replace/").trim(), "Git replace refs are unsupported; preserve work and use an unmodified object graph");
-  const grafts = path.resolve(repo, graftPath ?? git(repo, "rev-parse", "--git-path", "info/grafts").trim());
-  let bytes;
-  try { bytes = readFileSync(grafts); }
-  catch (error) { requireThat(error.code === "ENOENT", "Git graft file is unreadable"); }
-  requireThat(!bytes || !bytes.toString("utf8").trim(), "Git graft files are unsupported; preserve work and use an unmodified object graph");
-}
 export function ancestor(repo, older, newer) {
   try { git(repo, "merge-base", "--is-ancestor", older, newer); }
   catch { throw new Error("Required commit ancestry is absent; preserve work"); }
@@ -70,14 +62,16 @@ function root(change) {
 function archivePattern(change) {
   return new RegExp(`^openspec/changes/archive/\\d{4}-\\d{2}-\\d{2}-${change}/`);
 }
-export function planning(repo, ref, change, custom = false) {
+export const planning = scopedGit(planningImpl);
+function planningImpl(repo, ref, change, custom = false) {
+  const checkpoint = repository(repo);
   const layout = planningLayout(change, custom);
   const taskPath = `${layout.directory}/tasks.md`;
   const budget = planningBudget(custom);
   const tree = custom ? customPlanningTree(repo, ref, layout, budget) :
     entries(repo, ref, [...layout.required, layout.design, layout.specs]);
   for (const file of layout.required) requireThat(tree.has(file), `Missing planning file: ${file}`);
-  const { sizes, read } = planningObjects(repo, ref, tree, layout, budget, custom);
+  const { sizes, read } = planningObjects(repo, ref, tree, layout, budget, custom, checkpoint);
   const hash = createHash("sha256");
   const inputs = {};
   const modes = {};
@@ -97,18 +91,13 @@ export function planning(repo, ref, change, custom = false) {
     hash.update(bytes);
     hash.update(Buffer.from([0]));
   }
+  repository(repo);
   return { digest: hash.digest("hex"), complete: tasks.complete, taskCount: tasks.count, taskStates: tasks.states.map(({ id, checked }) => ({ id, checked })),
     normalizedTasksSha256: createHash("sha256").update(tasks.normalized).digest("hex"), inputs, inventory: budget.totals(), ...(custom ? { customPlanning: true, modes } : {}) };
 }
 
 export function repository(repo) {
-  if (inspectSimpleRoot(repo, childEnv())) return;
-  requireThat(path.isAbsolute(repo) && realpathSync(repo) === repo, "Expected an absolute canonical repository-root path");
-  const observed = repositoryPaths(repo);
-  requireThat(repo === realpathSync(observed?.root ?? git(repo, "rev-parse", "--show-toplevel").trim()),
-    "Expected an absolute canonical repository-root path");
-  if (inspectImmutableStore(repo, childEnv())) return;
-  topology(repo, observed?.grafts.trim());
+  return repositoryTopology(repo);
 }
 function ignoredOutputs(repo, generated, draft = []) {
   requireThat(Array.isArray(generated) && generated.every(safePlanningPath), "Invalid generated output paths");
@@ -128,7 +117,8 @@ function ignoredOutputs(repo, generated, draft = []) {
   }
   return ignoredGenerated.sort();
 }
-export function checkoutObservation(repo, head, { detached = false, generated = [] } = {}) {
+export const checkoutObservation = scopedGit(checkoutObservationImpl);
+function checkoutObservationImpl(repo, head, { detached = false, generated = [] } = {}) {
   repository(repo);
   commit(repo, head);
   requireThat(git(repo, "rev-parse", "HEAD").trim() === head, "Checkout HEAD changed");
@@ -140,7 +130,8 @@ export function checkoutObservation(repo, head, { detached = false, generated = 
   return { head, tree: git(repo, "rev-parse", `${head}^{tree}`).trim(), ignoredGenerated };
 }
 
-export function standaloneCheckoutObservation(repo, head) {
+export const standaloneCheckoutObservation = scopedGit(standaloneCheckoutObservationImpl);
+function standaloneCheckoutObservationImpl(repo, head) {
   const metadata = path.join(repo, ".git");
   const root = lstatSync(repo);
   const gitDir = lstatSync(metadata, { throwIfNoEntry: false });
@@ -165,7 +156,8 @@ function clean(repo, head, requireBranch = true) {
   const detached = !requireBranch && git(repo, "rev-parse", "--symbolic-full-name", "HEAD").trim() === "HEAD";
   checkoutObservation(repo, head, { detached: !requireBranch && detached });
 }
-export function goalSnapshot(repo, ref, change, policyRevision, snapshot = planning(repo, ref, change, Boolean(integratedPolicyContext(repo, policyRevision, policyRevision).lowTouch))) {
+export const goalSnapshot = scopedGit(goalSnapshotImpl);
+function goalSnapshotImpl(repo, ref, change, policyRevision, snapshot = planning(repo, ref, change, Boolean(integratedPolicyContext(repo, policyRevision, policyRevision).lowTouch))) {
   const proposal = `${root(change)}proposal.md`;
   const contract = readGoalContract(committedDocument(repo, ref, proposal));
   const { inputs: hashes, taskCount, customPlanning, modes, normalizedTasksSha256 } = snapshot;
@@ -174,7 +166,8 @@ export function goalSnapshot(repo, ref, change, policyRevision, snapshot = plann
 }
 
 // This digest does not change existing approval or evidence bindings.
-export function goalContractContentDigest(repo, ref, change, policyRevision, target) {
+export const goalContractContentDigest = scopedGit(goalContractContentDigestImpl);
+function goalContractContentDigestImpl(repo, ref, change, policyRevision, target) {
   const policy = integratedPolicyContext(repo, policyRevision, target);
   requireThat(policy.ok && policy.goalFirstOptIn, "Content identity requires verified integrated Goal-First policy");
   ancestor(repo, policyRevision, ref);
@@ -204,9 +197,10 @@ export function changedFiles(repo, before, after) {
   return git(repo, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", before, after).split("\0").filter(Boolean).sort();
 }
 
-export const prFixRange = createPrFixRange({ repository, commit, ancestor, git, commitParents, changedFiles, fullOid, inspectImmutableStore, childEnv, entries, inspectAttributeFree, immutableReads, runGit, rememberImmutable, decode, committedPostimages });
+export const prFixRange = scopedGit(createPrFixRange({ repository, commit, ancestor, git, commitParents, changedFiles, fullOid, inspectImmutableStore, childEnv, entries, inspectAttributeFree, immutableReads, runGit, rememberImmutable, decode, committedPostimages: committedPostimagesImpl }));
 
-export function committedPostimages(repo, head, paths) {
+export const committedPostimages = scopedGit(committedPostimagesImpl);
+function committedPostimagesImpl(repo, head, paths) {
   requireThat(paths.length <= 512 && paths.every(safePlanningPath), "Unsafe postimage inventory");
   if (!paths.length) return {};
   const tree = entries(repo, head, paths.map((file) => `:(literal)${file}`));
@@ -217,7 +211,8 @@ export function committedPostimages(repo, head, paths) {
   }));
 }
 
-export function committedOutputHashes(repo, ref, paths, maxBytes) {
+export const committedOutputHashes = scopedGit(committedOutputHashesImpl);
+function committedOutputHashesImpl(repo, ref, paths, maxBytes) {
   if (!paths.length) return {};
   requireThat(paths.every(safePlanningPath), "Unsafe committed output path");
   const tree = entries(repo, ref, paths);
@@ -229,7 +224,8 @@ export function committedOutputHashes(repo, ref, paths, maxBytes) {
   }));
 }
 
-export function candidate(o, requireCheckout = true) {
+export const candidate = scopedGit(candidateImpl);
+function candidateImpl(o, requireCheckout = true) {
   repository(o.repo);
   const base = commit(o.repo, o.base);
   const head = commit(o.repo, o.head);
@@ -283,7 +279,8 @@ export function candidate(o, requireCheckout = true) {
   if (requireCheckout) clean(o.repo, head);
   return { base, head, plan, planDigest, tree, ...(context?.intentDriven ? { intentAdr: true } : {}), tasksComplete: current.complete, ...(custom ? { customPlanning: true } : {}) };
 }
-export function proveTaskCompletion(input, reviewedParent, acceptedTaskIds) {
+export const proveTaskCompletion = scopedGit(proveTaskCompletionImpl);
+function proveTaskCompletionImpl(input, reviewedParent, acceptedTaskIds) {
   const { repo, head, change } = input;
   const child = candidate(input, false);
   const parent = candidate({ ...input, head: reviewedParent, "gate-run": undefined, "gate-run-sha256": undefined }, false);
@@ -412,7 +409,8 @@ function fresh(repo, verified, target, change, limit) {
   requireThat(archives.length <= 1, "Duplicate canonical change archives");
   if (archives.length) requireThat(![...after.keys()].some((file) => file.startsWith(root(change))), "Both active and archived canonical change exist");
 }
-export async function verifyArchive({ repo, change, verified, head, archive, receiptSha256, receiptFile, committedReceiptPath,
+export const verifyArchive = scopedGit(verifyArchiveImpl);
+async function verifyArchiveImpl({ repo, change, verified, head, archive, receiptSha256, receiptFile, committedReceiptPath,
   issue, policyTarget, integrationReference, prFixLineage, verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }) {
   repository(repo);
   root(change);
@@ -429,7 +427,8 @@ export async function verifyArchive({ repo, change, verified, head, archive, rec
     "receipt-path": committedReceiptPath, limit: MAX_CLOSURE_COMMITS, policyTarget, integrationReference, prFixLineage,
     verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }, false);
 }
-export function exactTree(repo, head) {
+export const exactTree = scopedGit(exactTreeImpl);
+function exactTreeImpl(repo, head) {
   repository(repo);
   return git(repo, "rev-parse", `${commit(repo, head)}^{tree}`).trim();
 }
@@ -579,13 +578,15 @@ async function receipt(o, requireCheckout = true) {
   // Integrated verification may run detached at this exact target SHA. Candidate
   // and review checks still require an attached implementation branch.
   if (requireCheckout) clean(o.repo, target, false);
+  else repository(o.repo);
   return { ...snapshot, integrated, verified, target, receiptSha256: record.sha256, ...(reviewProof ? { reviewProof } : {}),
     ...(waived ? { ...waived, deterministicClosureEligible: false } : {}),
     ...(closureReviewProof ? { closureReviewProof } : {}), ...(completion ? { taskCompletion: completion } : {}), ...(fix ? { prFixLineage: fix } : {}) };
 }
-export { receipt as verifyReceiptEvidence };
+export const verifyReceiptEvidence = scopedGit(receipt);
 
-export function integratedPolicyContext(repo, parent, target, allowUnintegratedParent = false) {
+export const integratedPolicyContext = scopedGit(integratedPolicyContextImpl);
+function integratedPolicyContextImpl(repo, parent, target, allowUnintegratedParent = false) {
   repository(repo);
   commit(repo, parent);
   commit(repo, target);
@@ -628,7 +629,8 @@ function commitParents(repo, ref) {
   return git(repo, "rev-list", "--parents", "-n", "1", ref).trim().split(/\s+/).slice(1);
 }
 
-export function policyContext(o, { allowUnintegratedParent = false } = {}) {
+export const policyContext = scopedGit(policyContextImpl);
+function policyContextImpl(o, { allowUnintegratedParent = false } = {}) {
   repository(o.repo);
   const plan = commit(o.repo, o.plan);
   const parents = commitParents(o.repo, plan);
@@ -640,7 +642,8 @@ export function policyContext(o, { allowUnintegratedParent = false } = {}) {
   return { ...context, ...(intentDriven ? { intentDriven } : {}), change: o.change, plan, planDigest: result.digest, inputs: result.inputs, ...(context.lowTouch ? { modes: result.modes } : {}),
     inventory: result.inventory, changedPaths };
 }
-export function draftPolicyContext(o) {
+export const draftPolicyContext = scopedGit(draftPolicyContextImpl);
+function draftPolicyContextImpl(o) {
   const context = integratedPolicyContext(o.repo, o.parent, o.target);
   const draftHead = o.draftHead ?? context.parent;
   requireThat(git(o.repo, "rev-parse", "HEAD").trim() === draftHead, "Draft checkout is not at the declared integrated parent or predecessor");
@@ -716,5 +719,5 @@ function isMain() {
   catch { return false; }
 }
 if (isMain()) {
-  main().catch((error) => { writeFileSync(1, `${JSON.stringify({ ok: false, error: error.message })}\n`); process.exitCode = 1; });
+  scopedGit(main)().catch((error) => { writeFileSync(1, `${JSON.stringify({ ok: false, error: error.message })}\n`); process.exitCode = 1; });
 }
