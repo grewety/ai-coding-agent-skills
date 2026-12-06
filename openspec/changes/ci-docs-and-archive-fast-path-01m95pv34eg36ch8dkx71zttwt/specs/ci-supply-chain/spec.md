@@ -20,6 +20,11 @@ The workflow SHALL select fast verification only for a successfully classified, 
 - **THEN** a recoverable error produces `false` and selects native verification
 - **AND** an unsuccessful classifier job or missing output cannot make the aggregate check succeed
 
+#### Scenario: A superseded pull-request run is cancelled during classification
+
+- **WHEN** a pull-request run is cancelled before verification starts and its classifier is cancelled
+- **THEN** the cancelled run starts neither fast nor native verification
+
 #### Scenario: A path contains special characters
 
 - **WHEN** a changed Git path includes a newline, whitespace or non-ASCII bytes

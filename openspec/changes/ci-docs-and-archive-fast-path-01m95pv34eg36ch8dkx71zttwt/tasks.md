@@ -9,7 +9,7 @@ Implementation starts after Supervisor approval following charter-v1 review. The
 
 ## 1. Deliver the verification routing
 
-- [ ] 1.1 Implement the exact-event classifier, Ubuntu fast job, native fallback and required aggregate in `.github/workflows/ci.yml`. Preserve the native matrix, event/concurrency behavior and supply-chain controls. Update `.github/AGENTS.md` and add offline regression coverage in `tests/ci-supply-chain.test.mjs` for the actual classifier and gate, the job graph and action settings.
+- [ ] 1.1 Implement the exact-event classifier, Ubuntu fast job, native fallback and required aggregate in `.github/workflows/ci.yml`. Preserve the native matrix, event/concurrency behavior and supply-chain controls. In `.github/AGENTS.md`, document that fast-path `verify` certifies the focused allowlist checks, and that every push to `main` runs the full three-OS suite, including documentation assertions in the Claude packaging, operator workflow and low-touch review suites. Add offline regression coverage in `tests/ci-supply-chain.test.mjs` for the classifier, aggregate gate, job graph and action settings, including the exact `verify-native` condition with `!cancelled()`.
 
 ## 2. Verify the implementation candidate
 
