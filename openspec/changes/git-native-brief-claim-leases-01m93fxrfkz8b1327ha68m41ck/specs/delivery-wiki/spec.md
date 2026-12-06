@@ -2,7 +2,12 @@
 
 ### Requirement: Protected brief claim leases
 
-The wiki SHALL keep claims on the canonical wiki remote's protected `refs/heads/claims`, using immutable `claims/<change_id>/<epoch>-<nonce>-<seq>.json` events and the highest `(epoch, seq)` at the tip. It SHALL verify active deletion and non-fast-forward protection without bypass, required checks or PRs. Lease records and commit authors and committers SHALL use public identity.
+The wiki SHALL store claim events on the canonical wiki remote's `refs/heads/claims` at `claims/<change_id>/<epoch>-<nonce>-<seq>.json`. Highest `(epoch, seq)` wins. Records, authors and committers use public identity.
+
+#### Scenario: Verify protection
+- **WHEN** preparing a claim write or checking protection online
+- **THEN** verify `protected: true` and use the GitHub rulesets API via `gh api` to require `target: branch`, `enforcement: active`, matching `conditions.ref_name.include/exclude`, effective `deletion` and `non_fast_forward`, no required checks or PRs, `bypass_actors: []` and `current_user_can_bypass: never`
+- **AND** return `pending-unverifiable` for non-GitHub remotes or incomplete evidence
 
 #### Scenario: An append competes for the ledger tip
 - **WHEN** acquire, renew, steal, revoke, release or GC loses the server's append CAS
@@ -10,31 +15,31 @@ The wiki SHALL keep claims on the canonical wiki remote's protected `refs/heads/
 - **AND** preserve every record, including terminal events
 
 #### Scenario: A holder resumes after a lost acknowledgment
-- **WHEN** a caller has an exact nonce and epoch and a private persisted checkpoint under the Git common directory
+- **WHEN** a holder replays its private Git common-directory checkpoint and exact nonce and epoch
 - **THEN** adopt an uncertain push only when the observed tip equals the pending target OID
 - **AND** audit intervening commits on the change path, reporting a foreign append, rewrite or disappeared held record as `claim-lost`
 
 #### Scenario: A lease is observed or renewed
 - **WHEN** validating a record or renewing a renewable state against unchanged custody
-- **THEN** enforce schema, timestamp order and independent versioned TTL ceilings, with 2h working and publication leases and up to 24h for blocked leases
+- **THEN** enforce schema, ordered timestamps and versioned policy TTLs of 2h for working or publication and up to 24h when blocked
 - **AND** use an independent remote clock with 15min skew tolerance and require an explicit override when that clock is unavailable
 - **AND** the Supervisor checks on a timer at least every 30min and treats a failed renewal as at risk until expiry
 
 #### Scenario: A claim needs recovery
 - **WHEN** a claim expires in Now, expires after an unpublished shipment, is revoked, or terminates in Now with pushed work or an open PR
-- **THEN** require an operator card bound to the observed OID, intended successor and current branch and PR evidence
-- **AND** record a unique log note and recover from pushed state, reusing an open PR and re-establishing local evidence
-- **AND** permit automatic replacement only for an expired Parked, Later or Next claim with no work in flight, with a log note
+- **THEN** require an operator card bound to the observed OID, successor, branch and PR evidence
+- **AND** log the event and recover from pushed state, reusing open PRs and rebuilding local evidence
+- **AND** allow automatic replacement only for expired Parked, Later or Next leases with no work in flight, with a log note
 
 ### Requirement: Roster-backed custody and publication
 
-The wiki SHALL verify public handles against the operator-controlled roster and brief owner on the canonical shared default branch. The Supervisor renews for the holder. A Driver has no claim authority.
+The wiki SHALL verify handles against the roster and brief owner on the canonical default branch. The Supervisor renews for the holder. A Driver has no claim authority.
 
 #### Scenario: Ownership or lane changes
 - **WHEN** a brief is created, moved in any direction, shipped, or has its owner changed
 - **THEN** validate new owners against the roster, close direct creation in Next and Now, and gate moves and shipment on live matching custody and existing local CAS
-- **AND** require resumable operator-confirmed bootstrap or reassignment against a verified shared revision
-- **AND** check owners in active briefs, exempting shipped and legacy unowned Later briefs
+- **AND** exempt shipped and all unowned Later briefs from owner validation, requiring operator-confirmed bootstrap before leaving Later
+- **AND** have `wiki-check`, including via pre-commit, compare staged and working owner edits with `git show <shared-ref>:<path>` and require verified matching custody or a bound operator card
 
 #### Scenario: Dependencies and publication change
 - **WHEN** evaluating claim admission, promotion, shipment or dependent dispatch
@@ -43,8 +48,8 @@ The wiki SHALL verify public handles against the operator-controlled roster and 
 - **AND** retain `publication-pending` custody until publication is verified, and refuse new claims for published work
 
 #### Scenario: An authorized publication is imminent
-- **WHEN** the operator is about to push to the wiki or product or merge a PR
-- **THEN** refresh custody and prerequisite evidence online immediately before the action and refuse on lost or unverifiable custody
+- **WHEN** a wiki push, product push or PR merge is imminent
+- **THEN** recheck custody and dependencies online immediately and refuse lost or unverifiable custody
 
 ### Requirement: Claim observations and refusals
 
@@ -57,7 +62,7 @@ The wiki SHALL expose `brief-claim` and use a canonical-remote single-branch mir
 
 #### Scenario: A command refuses
 - **WHEN** ordered admission or CAS-loss readback refuses the requested operation
-- **THEN** return the stable code `claimed` 2, `foreign-claim` 3, `owner-mismatch` 4, `pending-unverifiable` 5, `dependency-blocked` 6, `ttl-invalid` 7, `cas-conflict` 8, `claim-lost` 9 or `needs-operator-card` 10
+- **THEN** return `already-published` 1 before claim admission on verified published work, or the applicable custody code `claimed` 2, `foreign-claim` 3, `owner-mismatch` 4, `pending-unverifiable` 5, `dependency-blocked` 6, `ttl-invalid` 7, `cas-conflict` 8, `claim-lost` 9 or `needs-operator-card` 10
 - **AND** leave briefs, commits and ledger unchanged
 
 ## MODIFIED Requirements

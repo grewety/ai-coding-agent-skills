@@ -29,6 +29,8 @@ None.
 
 ## Impact
 
-`wiki-delivery-sync` and `@grewety/delivery-wiki` move from 1.8.1 to 1.9.0. The optional `delivery-operations` bundle moves from 1.12.1 to 1.13.0. Existing shipped briefs and unowned legacy Later briefs remain readable. Owners of active briefs need explicit roster and ownership bootstrap against shared `main` before using the gated workflow.
+`wiki-delivery-sync` and `@grewety/delivery-wiki` move from 1.8.1 to 1.9.0. The optional `delivery-operations` bundle moves from 1.12.1 to 1.13.0. Shipped briefs and all unowned Later briefs, including recap output, remain readable. Promoting an unowned Later brief requires operator-confirmed ownership bootstrap against shared `main`.
+
+Synchronize the root and delivery-operations `AGENTS.md` contracts and the wiki runtime provenance reference. The Supervisor retains local wave dispatch and worktree custody. The wiki ledger owns cross-machine brief leases and roster-backed ownership.
 
 The claim ledger carries public handles and lease records. OpenSpec `tasks.md` remains the sole task authority. Per-change claim refs, issue-based claims, a central service, unattended takeover, remote Driver dispatch, host-private evidence transfer, and a second claim remote are outside scope. Wiki-repository rollout and protection changes require separate authority. This planning candidate is for charter review. Implementation and publication each require their own grants.
