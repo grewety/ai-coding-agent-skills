@@ -2,9 +2,10 @@ import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildExport, changedEntries, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { readReviewBlobBatch, reviewGitRoots, withReviewGitSnapshot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { directFixture, session } from "./review-direct-fixture.mjs";
 import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
@@ -38,7 +39,7 @@ test("repeated review export rejects new replace refs, grafts and alternates", a
   assert.deepEqual((await buildExport(f.request)).manifest, before.manifest);
 });
 
-test("review export rejects corrupted batched blob content", { skip: process.platform !== "linux" }, async (t) => {
+test("review export rejects corrupted batched blob content", async (t) => {
   const f = await directFixture(t);
   const module = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs", import.meta.url).href;
   const script = `
@@ -55,9 +56,90 @@ test("review export rejects corrupted batched blob content", { skip: process.pla
     try { await buildExport(JSON.parse(process.argv[1])); }
     catch (error) { console.error(error.message); process.exit(1); }
   `;
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(f.request)], { env: f.env, encoding: "utf8", timeout: 10000 });
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(f.request)], { env: f.env, encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /batch object content differs/);
+});
+
+test("review snapshots detect topology changes between exports", async (t) => {
+  const f = await directFixture(t);
+  f.git("config", "--local", "core.precomposeunicode", "true");
+  const config = path.join(f.workspace, ".git/config");
+  for (const simple of [true, false]) {
+    if (!simple) f.git("config", "--local", "core.abbrev", "12");
+    const original = await readFile(config);
+    await withReviewGitSnapshot(async () => {
+      await buildExport(f.request);
+      assert.equal(Boolean(reviewGitRoots().get(f.workspace).simple), simple);
+      try {
+        f.git("config", "--local", "user.name", "Synthetic Snapshot Change");
+        await assert.rejects(buildExport(f.request), /Git object topology changed/);
+      } finally { await writeFile(config, original); }
+    });
+    assert.ok((await buildExport(f.request)).manifest);
+  }
+});
+
+test("review export verifies Git stores reached through a directory link", async (t) => {
+  const f = await directFixture(t);
+  const expected = await buildExport(f.request);
+  const objects = path.join(f.workspace, ".git", "objects");
+  const destination = objects + "-fixture";
+  await rename(objects, destination);
+  try {
+    await symlink(destination, objects, process.platform === "win32" ? "junction" : "dir");
+    assert.deepEqual(await buildExport(f.request), expected);
+  } finally {
+    await rm(objects, { force: true });
+    await rename(destination, objects);
+  }
+});
+
+test("review Git batches admit only exact metadata, framing and object bytes", () => {
+  for (const format of ["sha1", "sha256"]) {
+    const bytes = Buffer.from([0, 10, 255]);
+    const oid = createHash(format).update("blob 3\0").update(bytes).digest("hex");
+    const header = Buffer.from(`${oid} blob 3\n`);
+    const body = Buffer.concat([header, bytes, Buffer.from("\n")]);
+    const read = (check, data) => readReviewBlobBatch(new Map([[oid, 3]]), format, (command, input) => {
+      assert.equal(input.toString(), oid + "\n");
+      return command === "--batch-check" ? check : data;
+    }, () => {}, 8);
+    assert.deepEqual(read(header, body).get(oid), bytes);
+    const other = createHash(format).update("blob 3\0").update("abc").digest("hex");
+    const otherHeader = Buffer.from(`${other} blob 3\n`);
+    for (const line of [`${oid} missing\n`, `${oid} tree 3\n`, `${oid} blob 4\n`, `${oid} blob 3\r\n`, otherHeader.toString(),
+      `${oid} blob 3`, `${oid} blob 9007199254740993\n`, header.toString().repeat(2)]) {
+      assert.throws(() => read(Buffer.from(line), body), /batch|limit/i);
+    }
+    for (const malformed of [body.subarray(0, -1), Buffer.concat([body, Buffer.from("\n")]),
+      Buffer.concat([header, Buffer.from([0, 10, 254, 10])])]) {
+      assert.throws(() => read(header, malformed), /batch/i);
+    }
+    const highBit = Buffer.from(header);
+    highBit[0] |= 128;
+    assert.throws(() => read(highBit, body), /batch/i);
+
+    const requests = new Map([[oid, 3], [other, 3]]);
+    const metadata = (headers, command) => {
+      assert.equal(command, "--batch-check");
+      return Buffer.concat(headers);
+    };
+    assert.throws(() => readReviewBlobBatch(requests, format,
+      command => metadata([otherHeader, header], command), () => {}, 8), /Invalid Git batch object/);
+    assert.throws(() => readReviewBlobBatch(requests, format,
+      command => metadata([header, otherHeader], command), () => {}, 5), /Export byte or file limit exceeded/);
+    let checks = 0;
+    let metadataRead = false;
+    assert.throws(() => readReviewBlobBatch(requests, format, command => {
+      metadataRead = true;
+      return metadata([header, otherHeader], command);
+    }, () => {
+      if (++checks === 2) throw new Error("Synthetic topology change");
+    }, 8), /Synthetic topology change/);
+    assert.equal(checks, 2);
+    assert.equal(metadataRead, true);
+  }
 });
 
 test("cached PR-fix patches recheck nested and repository Git attributes", async (t) => {
