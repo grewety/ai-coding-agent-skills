@@ -24,7 +24,7 @@ None.
 
 ### Modified Capabilities
 
-- `ci-supply-chain` gains a conditional requirement for the scope and verification of Defender process exclusions.
+- A retained candidate adds a `ci-supply-chain` requirement for the scope and verification of Defender process exclusions.
 
 ## Impact
 
@@ -33,7 +33,7 @@ A retained candidate affects only the Windows matrix leg of `.github/workflows/c
 ```openspec-goal-contract
 {
   "schemaVersion": 1,
-  "outcome": "Determine whether exact toolchain Defender process exclusions materially reduce hosted Windows native verification time and retain them only with passing controls and paired evidence.",
+  "outcome": "Determine whether exact toolchain Defender process exclusions materially reduce hosted Windows native verification time and retain them only with passing controls and comparable hosted evidence.",
   "scope": [
     ".github/workflows/ci.yml",
     ".github/AGENTS.md",
@@ -53,11 +53,12 @@ A retained candidate affects only the Windows matrix leg of `.github/workflows/c
   ],
   "adaptableAssumptions": [
     "The selected hosted image exposes verifiable absolute toolchain paths and allows the scoped preferences to be read back.",
+    "Each run can record Get-MpComputerStatus RealTimeProtectionEnabled and AMRunningMode and Get-MpPreference ExclusionPath and ExclusionProcess before exclusions are added. Inactive real-time protection or pre-existing coverage of the toolchain or workspace drives makes the experiment inconclusive and requires dropping the exclusions.",
     "The ordinary PR workflow can collect comparable data from fresh windows-latest VMs within its existing 40-minute timeout."
   ],
   "acceptance": [
     "The offline check enforces the exact Windows-only exclusion contract and existing supply-chain checks pass.",
-    "At least two separately authorized candidate PR runs on fresh windows-latest VMs clear the predeclared thresholds against the retained default-bound baseline series, with the five slowest suites recorded per run and Defender and suite parity verified.",
+    "Measure at least two separately authorized candidate PR runs on fresh windows-latest VMs. Every measured run must achieve job wall at or below 964.8 seconds and npm test harness wall at or below 940.2 seconds against the retained default-bound minima, with zero new failures, timeouts or flakes, the five slowest suites recorded per run and Defender and suite parity verified.",
     "Add one runner-contract sentence to .github/AGENTS.md only for a retained candidate.",
     "If the experiment fails or is inconclusive, record the disposition and drop the proposed exclusions, their implementation-specific assertions and the unpromoted delta, with .github/AGENTS.md unchanged."
   ],
