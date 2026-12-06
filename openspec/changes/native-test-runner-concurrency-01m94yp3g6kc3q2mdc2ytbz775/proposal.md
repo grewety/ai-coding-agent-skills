@@ -13,10 +13,12 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/227
 (for example, baseline `main` at `2f9de3b`, CI run `47633702237`, took `1267.0 s`
 job / `1248.2 s` `npm test` on `macos-latest` and `1889.0 s` job / `1844.4 s`
 `npm test` on `windows-latest` against `115.0 s` job / `108.2 s` `npm test` on
-`ubuntu-latest`, with hosted runner variance spanning roughly 18 to 31 minutes on
-Windows). The native fixture path clamps process concurrency to the CPU count
-while the weighted Linux path oversubscribes four-fold, so the native scheduling
-policy needed to be measured rather than assumed.
+`ubuntu-latest`, while default-bound `69e2c49`, CI run `47610518478`, took
+`1072.0 s` job / `1044.7 s` `npm test` on `windows-latest`). The native fixture
+path clamps process concurrency to the CPU count while the weighted Linux path
+uses four times the parallelism on hosts with up to four CPUs (as on hosted
+`ubuntu-latest`) and `min(20, parallelism)` on larger hosts, so the native
+scheduling policy needed to be measured rather than assumed.
 
 ## What Changes
 
@@ -66,7 +68,7 @@ require their own grants.
     "Keep `AI_SKILLS_TEST_CONCURRENCY` bounded to 1 through 32 and never able to override `--serial`."
   ],
   "nonGoals": [
-    "Raising the default native concurrency; the measured candidate timed out deadline-sensitive Direct-CLI fixtures on macOS and gained no wall time on Windows.",
+    "Raising the default native concurrency; the measured oversubscribed candidate (`f09a55a`, CI run `47627658826`) timed out 17 Direct-CLI fixtures on macOS and failed a fixture on Windows without reliable wall-time reduction across observed default Windows variance (`1072.0 s` to `1889.0 s`).",
     "Splitting the heaviest indivisible fixtures, reducing per-spawn cost through Windows Defender process exclusions or fewer fixture subprocesses, or selecting a runner provider.",
     "Depending on or modifying the manual runner benchmark workflow, `.github/workflows/ci.yml`, the test inventory, or any publication, integration, issue-closure or finish activity under this change's authority."
   ],

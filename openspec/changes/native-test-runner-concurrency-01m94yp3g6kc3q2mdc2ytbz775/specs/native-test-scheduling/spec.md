@@ -38,12 +38,11 @@ schedule fewer than one process.
 
 ### Requirement: Unchanged serial and unsharded paths
 
-The runner SHALL keep `--serial` at exactly one fixture process and SHALL keep
-unsharded native runs at the smaller of four processes and the available
-parallelism without applying the environment concurrency override. Configured
-shard counts in `tests/fixture-shards.json`, job ordering and fixture isolation
-SHALL remain unchanged relative to the baseline (effective per-file shards stay
-`min(configured count, effective concurrency)`).
+The runner SHALL keep `--serial` at one fixture process and unsharded native
+runs at the smaller of four processes and available parallelism, ignoring any
+environment concurrency override. Configured shard counts, duration estimates,
+job ordering and fixture isolation SHALL remain unchanged from baseline, with
+effective per-file shards bounded by effective concurrency.
 
 #### Scenario: Serial inventory
 
@@ -69,11 +68,16 @@ unsharded paths.
 - **WHEN** a sharded native run starts with an override of 6
 - **THEN** the runner schedules at most six concurrent fixture processes
 
-#### Scenario: Malformed or excessive override
+#### Scenario: Malformed or non-positive override
 
-- **WHEN** a sharded native run starts with a non-numeric, zero, negative, fractional or larger-than-32 override
-- **THEN** the runner ignores it or clamps it to 32 processes
-- **AND** the computed bound applies when the value is ignored
+- **WHEN** a sharded native run starts with a non-numeric, zero, negative or fractional override
+- **THEN** the runner ignores the override
+- **AND** the computed bound applies
+
+#### Scenario: Excessive override
+
+- **WHEN** a sharded native run starts with an integer override larger than 32
+- **THEN** the runner clamps the override to 32 processes
 
 ### Requirement: Same-runner performance evidence
 

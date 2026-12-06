@@ -42,4 +42,6 @@ test("the override is bounded and malformed values fall back to the computed bou
     assert.equal(sharded({ platform: "darwin", parallelism: 3, override }), 3,
       `override ${JSON.stringify(override)}`);
   }
+  assert.equal(sharded({ platform: "win32", parallelism: 16, override: "abc" }), 8);
+  assert.equal(sharded({ platform: "win32", parallelism: 16, override: "0" }), 8);
 });

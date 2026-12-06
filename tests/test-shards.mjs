@@ -10,8 +10,9 @@ const directory = path.dirname(fileURLToPath(import.meta.url));
 
 // Native fixture scheduling keeps the platform process limit bounded by the CPU
 // count. Measured on the hosted runners, oversubscribing this bound timed out
-// deadline-sensitive Direct-CLI fixtures on macOS and gained no wall time on
-// Windows, so the higher concurrency stays an explicit per-run override.
+// deadline-sensitive Direct-CLI fixtures on macOS and failed a fixture on
+// Windows without reliable wall-time reduction across observed hosted variance,
+// so the higher concurrency stays an explicit per-run override.
 export function nativeFixtureConcurrency({ sharded = false, serial = false, parallelism = availableParallelism(),
   platform = process.platform, override } = {}) {
   if (serial) return 1;

@@ -9,33 +9,36 @@ change: native-test-runner-concurrency-01m94yp3g6kc3q2mdc2ytbz775
 ## Context
 
 `tests/test-shards.mjs` has two scheduling paths. On Linux it builds weighted
-shard wrappers and runs them with `--test-concurrency` of four times the
-parallelism (capped at twenty). On macOS and Windows `runNativeFixtures` clamps
-concurrency to `min(4 on macOS | 8 on Windows, availableParallelism())`.
+shard wrappers and runs them with `--test-concurrency` set to four times the
+parallelism on hosts with up to four CPUs (as on hosted `ubuntu-latest`),
+otherwise `min(20, parallelism)`. On macOS and Windows `runNativeFixtures`
+clamps concurrency to `min(4 on macOS | 8 on Windows, availableParallelism())`.
 
-An earlier pre-PR baseline probe on `main` measured summed top-level test
-durations of 5613 s on Windows, 3033 s on macOS and 1264 s on Ubuntu against
-`npm test` wall times of 1424 s, 1178 s and 99 s (effective parallelism 3.9x,
-2.6x and 12.8x), with peak resident memory of 100-140 MB per test process.
+As unretained pre-PR exploratory background context (not relied upon for the
+keep-or-drop decision below), an earlier informal probe on `main` observed
+summed top-level test durations of 5613 s on Windows, 3033 s on macOS and
+1264 s on Ubuntu against `npm test` wall times of 1424 s, 1178 s and 99 s, with
+peak resident memory of 100-140 MB per test process.
 
 ## Measured candidate and decision
 
-An oversubscribing candidate — `min(20, 4 x parallelism, host memory / 512 MiB)`
-— was implemented at commit `f09a55a` and measured on hosted GitHub Actions
-runners (`run 47627658826`) against default-bound runs on the same runner classes
-(`main` at `2f9de3b`, `run 47633702237`, and the delivered default-bound candidate
-`7e4c420`, `run 47633121733`):
+The scheduling decision rests exclusively on the retained hosted GitHub Actions
+runs tabulated below. An oversubscribing candidate — `min(20, 4 x parallelism,
+host memory / 512 MiB)` — was implemented at commit `f09a55a` (`run 47627658826`)
+and compared against default-bound runs on the same runner classes (`69e2c49`,
+`run 47610518478`; `main` at `2f9de3b`, `run 47633702237`; and delivered
+default-bound `7e4c420`, `run 47633121733`):
 
 - `macos-latest` (oversubscribed `f09a55a`, `run 47627658826`): job wall `888.0 s`
-  (`npm test` `878.6 s`) versus `1267.0 s` job / `1248.2 s` `npm test` on `main`
-  `2f9de3b` (`run 47633702237`) and `1173.0 s` job / `1158.2 s` `npm test` on
-  `7e4c420` (`run 47633121733`), but **17 tests failed**, all Direct-CLI review
-  fixtures reporting `{"phase":"timeout"}` where `complete` was expected.
+  (`npm test` `878.6 s`) versus default runs of `1100.0 s` (`47610518478`),
+  `1173.0 s` (`47633121733`) and `1267.0 s` (`47633702237`), but **17 tests
+  failed**, all Direct-CLI review fixtures reporting `{"phase":"timeout"}` where
+  `complete` was expected.
 - `windows-latest` (oversubscribed `f09a55a`, `run 47627658826`): job wall
-  `1140.0 s` (`npm test` `1111.8 s`) with **1 failure** in the same fixture family,
-  showing no reliable wall-time improvement over observed default Windows runs
-  (which vary between `1110 s` and `1889 s` across unchanged code on hosted
-  runners).
+  `1140.0 s` (`npm test` `1111.8 s`) with **1 failure** in the same fixture
+  family, slower than default-bound `69e2c49` (`run 47610518478`, `1072.0 s`
+  job / `1044.7 s` `npm test`, pass) and inside unexplained hosted Windows
+  variance (`1072.0 s` to `1889.0 s`), so not creditable.
 
 The abort condition in the evidence requirement therefore applies: the default
 bound is retained and the higher concurrency stays an explicit per-run override.
@@ -47,13 +50,15 @@ deadlines.
 
 | Revision | CI Run ID | Runner Class | Outcome | Job Wall | `npm test` Wall |
 | --- | --- | --- | --- | --- | --- |
+| Default `69e2c49` | `47610518478` | `macos-latest` | pass | 1100.0 s | 1087.1 s |
+| Default `69e2c49` | `47610518478` | `windows-latest` | pass | 1072.0 s | 1044.7 s |
 | Baseline `2f9de3b` | `47633702237` | `ubuntu-latest` | pass | 115.0 s | 108.2 s |
 | Baseline `2f9de3b` | `47633702237` | `macos-latest` | pass | 1267.0 s | 1248.2 s |
 | Baseline `2f9de3b` | `47633702237` | `windows-latest` | pass | 1889.0 s | 1844.4 s |
 | Oversubscribed `f09a55a` | `47627658826` | `ubuntu-latest` | pass | 95.0 s | 88.9 s |
 | Oversubscribed `f09a55a` | `47627658826` | `macos-latest` | fail (17 timeouts) | 888.0 s | 878.6 s |
 | Oversubscribed `f09a55a` | `47627658826` | `windows-latest` | fail (1 failure) | 1140.0 s | 1111.8 s |
-| Delivered `7e4c420` | `47633121733` | `ubuntu-latest` | pass | 102.0 s | — |
+| Delivered `7e4c420` | `47633121733` | `ubuntu-latest` | pass | 102.0 s | 90.4 s |
 | Delivered `7e4c420` | `47633121733` | `macos-latest` | pass | 1173.0 s | 1158.2 s |
 | Delivered `7e4c420` | `47633121733` | `windows-latest` | pass | 1687.0 s | 1645.7 s |
 
@@ -82,7 +87,9 @@ deadlines.
    sharded native runs, is clamped to 1-32, is ignored when malformed,
    fractional or non-positive, and never overrides the serial or unsharded
    paths.
-4. **No inventory, isolation or workflow change.** Configured shard counts in
+4. **No inventory, isolation or workflow change.** Configured shard counts
+   (`shardCounts` in `tests/test-shards.mjs` and the Windows
+   `agent-setup.test.mjs` count), the duration estimates in
    `tests/fixture-shards.json`, job ordering, per-fixture private paths,
    platform skip guards and `.github/workflows/ci.yml` stay untouched
    (effective per-file shards stay `min(configured count, effective concurrency)`).
@@ -92,8 +99,10 @@ deadlines.
 
 ## Rejected alternatives
 
-- **Raising the default native concurrency.** Measured: macOS deadline failures
-  and no Windows gain; retained as an override only.
+- **Raising the default native concurrency.** Measured (`f09a55a`,
+  `run 47627658826`): 17 macOS deadline failures and 1 Windows fixture failure
+  without reliable wall-time reduction across observed default Windows variance
+  (`1072.0 s` to `1889.0 s`); retained as an override only.
 - **Split the three longest indivisible fixtures.** Measured in a scratch copy:
   combined 21.0 s versus split 18.9 s + 12.9 s, because the shared prefix
   dominates and each half re-pays it; the scheduling model predicts a worse
@@ -105,5 +114,6 @@ deadlines.
 ## Verification and rollout
 
 Local gates are `npm test`, `npm run build`, `openspec validate --all --strict`
-and `npm run validate:openspec -- --require-issue`. The candidate's own CI run
-supplies the per-runner-class timings retained with this change.
+and `npm run validate:openspec -- --require-issue`. The final merged candidate's
+exact CI run ID, timings, and top-5 slowest tests are recorded in the factual
+closure receipt alongside archive promotion.
