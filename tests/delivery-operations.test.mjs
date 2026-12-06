@@ -26,6 +26,24 @@ const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", ski
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
+test("the Supervisor CLI playbooks use portable examples and external model selection", async () => {
+  const reference = await readFile(new URL("release-train-supervisor/references/cli-efficiency.md", skills), "utf8");
+  const modelAlias = /\b(?:claude-(?:opus|sonnet|haiku)|gpt|gemini|grok)[-\w.]*-?\d+(?:[-.][\w]+)*\b|\b(?:opus|sonnet|haiku|o[34](?:-mini)?|(?:gpt|gemini|grok)-latest)\b/i;
+  const localIdentity = /\b[a-z]:(?:\\|\/(?!\/))|\\\\\w[\w.-]*\\|\/(?:home|Users)\/[^\s/]+|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;
+  for (const [pattern, fixtures] of [
+    [modelAlias, ["claude-opus-9-9", "gpt-99-preview", "grok-latest", "opus", "sonnet", "haiku", "o3", "o4-mini"]],
+    [localIdentity, ["Q:\\Users\\example\\state", "/home/example/state", "example-user@example.test"]],
+  ]) {
+    for (const fixture of fixtures) assert.match(fixture, pattern);
+    assert.doesNotMatch(reference, pattern);
+  }
+  for (const heading of [/^## Antigravity CLI \(`agy`\)\r?$/m, /^## Codex CLI\r?$/m,
+    /^## Claude Code CLI\r?$/m, /^## Grok CLI\r?$/m]) {
+    assert.match(reference, heading);
+  }
+  assert.match(reference, /500 characters or the\s+tighter qualified transport limit/);
+});
+
 test("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {
   const { prepareDriverPrompt } = await loadSupervisor("driver-prompt");
   const root = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "brief-$'")));

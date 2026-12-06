@@ -1,5 +1,7 @@
 # OpenSpec operator runbook
 
+The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
+
 See [external AI roles and backend setup](configurable-backends.md) for explicit role settings and route dispositions.
 Confirm setup's exact external bytes separately from any profile update.
 Match qualification to the current runtime bytes before admitting a pilot.

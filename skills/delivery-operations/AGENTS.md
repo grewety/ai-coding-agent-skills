@@ -15,6 +15,7 @@ The Supervisor package owns the opt-in Core agent profiles. Regular runs bind to
 - The wiki package owns local owner and change scoping, readiness lint and opt-in immutable GitHub overlap evidence. Preserve primary safety and the complete shared claims inventory. The Supervisor owns per-change worktree custody, atomic claims and checkpoints across all three operating systems.
 - Keep doctor Git inspection local and report skipped GitHub authentication as a distinct status. Readiness lint groups skill directories and preserves capability overlap reporting when briefs share a category contract file.
 - Keep support files package-relative and verify exact package inventories, mocked terminal and scheduler behavior, and temporary vault scenarios. Keep live vaults and installed profiles outside these tests.
+- The Supervisor owns the [CLI efficiency playbooks](release-train-supervisor/references/cli-efficiency.md) for phase brief structure and targeted verification. Preserve qualified transport, host pins, and stricter grant ceilings.
 - The Supervisor owns qualified private brief transport, explicit terminal reuse, ordered retirement, exact-head closeout readback and companion preflight. Read the Supervisor's Driver safeguards before editing those entry points.
 
 Parent contract: [skills/AGENTS.md](../AGENTS.md).
