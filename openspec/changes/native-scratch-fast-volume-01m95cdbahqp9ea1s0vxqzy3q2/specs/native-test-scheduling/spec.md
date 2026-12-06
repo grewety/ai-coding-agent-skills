@@ -2,7 +2,7 @@
 
 ### Requirement: Qualified private storage for native fixture shards
 
-The runner SHALL use the first qualified alternate scratch root for default sharded Windows and macOS runs, considering the explicit scratch root before the runner temp directory. A candidate SHALL be on an identifiable local volume distinct from the default, with at least 1 GiB available. The runner SHALL reject links, Windows reparse points and UNC paths, and ancestry that permits untrusted mutation or exposes ambient configuration. A Windows alternate SHALL be outside the host user profile.
+The runner SHALL use the first qualified alternate scratch root for default sharded Windows and macOS runs, considering the explicit scratch root before runner temp. Qualification SHALL require an identifiable distinct local volume with at least 1 GiB available, safe ancestry, and verified private creation. The existing private temporary directory allocator SHALL apply when no alternate qualifies.
 
 #### Scenario: An alternate qualifies
 
@@ -17,6 +17,17 @@ The runner SHALL use the first qualified alternate scratch root for default shar
 - **THEN** the runner removes any owned failed allocation and tries the next candidate
 - **AND** it uses the existing private temporary directory allocator when the candidates are exhausted
 
+#### Scenario: An alternate path is unsafe
+
+- **WHEN** a candidate has a link or reparse component, is a Windows UNC path or lies under the Windows user profile, or its ancestors allow untrusted mutation of the scratch path or expose ambient configuration
+- **THEN** the runner rejects the candidate
+
+#### Scenario: An attempted allocation cannot be settled safely
+
+- **WHEN** cleanup fails or the runner cannot establish ownership or teardown of an attempted allocation
+- **THEN** the runner reports a visible error and exits nonzero
+- **AND** no further candidate or fallback is attempted
+
 #### Scenario: The run or setup exits
 
 - **WHEN** wrapper setup fails or the test runner settles after success, failed launch or nonzero exit
@@ -27,16 +38,32 @@ The runner SHALL use the first qualified alternate scratch root for default shar
 - **WHEN** Linux, serial, portable or unsharded execution begins
 - **THEN** the existing scratch selection and scheduling for that mode apply
 
-### Requirement: Hosted evidence for scratch selection
+## MODIFIED Requirements
 
-The project SHALL evaluate alternate scratch storage independently on comparable hosted Windows and macOS runners and require unchanged fixture outcomes, isolation, skip rules and per-host V8 line, branch and function coverage parity. A platform selector SHALL be retained only when paired end-to-end timings show at least 5% median improvement, at least 80% of qualifying pairs improve, and matched filesystem timings corroborate the improvement.
+### Requirement: Same-runner performance evidence
 
-#### Scenario: A platform qualifies
+The project SHALL retain baseline and candidate wall timings for the macOS and Windows verification jobs for each measured runner class, together with the five slowest suites, before crediting any performance target for native scheduling. Material slowdown, new timeouts, out-of-memory failures or new fixture flakes SHALL be treated as abort conditions for the candidate.
 
-- **WHEN** at least five comparable pairs exercise the alternate root and meet the performance and parity gates
-- **THEN** retain baseline and candidate root and runner evidence, job and suite timings, and coverage counts for that platform
+#### Scenario: Candidate is credited
 
-#### Scenario: Evidence fails or is incomplete
+- **WHEN** a candidate changes the native concurrency bound
+- **THEN** baseline and candidate wall timings for each measured runner class are retained with the five slowest suites
+- **AND** the candidate is credited only when the inventory, isolation and gates are unchanged
 
-- **WHEN** selection never exercises a distinct alternate, gains are below threshold, evidence is unavailable, or coverage, fixture stability or cleanup regresses
-- **THEN** no speedup is credited for that platform and its selector is excluded from integration
+#### Scenario: Oversubscribed candidate is refused
+
+- **WHEN** a candidate raises the default native concurrency and the same-runner measurement shows new fixture timeouts or no material wall-time reduction
+- **THEN** the candidate is not credited and the default bound is retained or the override is lowered
+
+#### Scenario: An alternate volume is evaluated
+
+- **WHEN** scratch selection is evaluated on comparable baseline and candidate hosted jobs within a runner class
+- **THEN** retain job and suite timings and the observed selection or fallback outcome
+- **AND** credit improvement only where the alternate was used and fixture isolation, test parity and cleanup were preserved
+- **AND** Windows scratch-selection changes demonstrate local Windows V8 line, branch and function coverage parity
+
+#### Scenario: Single-store macOS compatibility
+
+- **WHEN** hosted macOS exposes no qualified alternate
+- **THEN** full macOS verification exercises the private fallback
+- **AND** the result records compatibility without a macOS performance claim
