@@ -262,53 +262,51 @@ if ($request.operation -eq 'probe') {
     $baseline = $request.localTemp
     if (!$baseline -or !(Test-DefaultParent $baseline)) { Refuse 'default temp reference unavailable'; exit }
   }
-  # The Storage provider exposes the filesystem and stable ID for ReFS volumes.
-  try { $volumes = @(Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_Volume -Filter 'DriveType = 3') }
-  catch { Refuse 'fixed-volume query failed'; exit }
   $candidateDrive = [IO.Path]::GetPathRoot($request.parent).TrimEnd('\', ':')
   $defaultDrive = [IO.Path]::GetPathRoot($baseline).TrimEnd('\', ':')
-  $candidate = @($volumes | Where-Object DriveLetter -eq $candidateDrive)
-  $default = @($volumes | Where-Object DriveLetter -eq $defaultDrive)
-  if ($candidate.Count -ne 1 -or $default.Count -ne 1 -or
-      $candidate[0].FileSystem -notin @('NTFS', 'ReFS')) { Refuse 'fixed NTFS/ReFS volume identity unavailable'; exit }
-  @{ candidate = $candidate[0].UniqueId; baseline = $default[0].UniqueId } | ConvertTo-Json -Compress
+  try {
+    $candidateInfo = [IO.DriveInfo]::new($candidateDrive)
+    $defaultInfo = [IO.DriveInfo]::new($defaultDrive)
+    if ($candidateInfo.DriveType -ne [IO.DriveType]::Fixed -or
+        $defaultInfo.DriveType -ne [IO.DriveType]::Fixed -or
+        $candidateInfo.DriveFormat -notin @('NTFS', 'ReFS')) { Refuse 'fixed NTFS/ReFS volume identity unavailable'; exit }
+  } catch { Refuse 'fixed NTFS/ReFS volume identity unavailable'; exit }
+  $mountvol = Join-Path $env:SystemRoot 'System32\mountvol.exe'
+  function Get-MountvolId($letter) {
+    try {
+      $raw = & $mountvol "$($letter):\" /L 2>$null
+      if ($LASTEXITCODE -ne 0 -or $null -eq $raw) { return $null }
+      $id = (@($raw) -join '').Trim()
+      if ($id -match '^\\\\\?\\Volume\{[0-9a-fA-F-]+\}\\$') { return $id }
+    } catch {}
+    return $null
+  }
+  $candidateId = Get-MountvolId $candidateDrive
+  $defaultId = Get-MountvolId $defaultDrive
+  if (!$candidateId -or !$defaultId) {
+    # Fall back to the ReFS-aware Storage CIM provider when non-elevated mountvol cannot query volume GUIDs.
+    try { $volumes = @(Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_Volume -Filter 'DriveType = 3') }
+    catch { Refuse 'fixed-volume query failed'; exit }
+    $candidate = @($volumes | Where-Object DriveLetter -eq $candidateDrive)
+    $default = @($volumes | Where-Object DriveLetter -eq $defaultDrive)
+    if ($candidate.Count -ne 1 -or $default.Count -ne 1 -or
+        $candidate[0].FileSystem -notin @('NTFS', 'ReFS')) { Refuse 'fixed NTFS/ReFS volume identity unavailable'; exit }
+    $candidateId = $candidate[0].UniqueId
+    $defaultId = $default[0].UniqueId
+  }
+  @{ candidate = $candidateId; baseline = $defaultId } | ConvertTo-Json -Compress
   exit
 }
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class FixtureDirectory {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SecurityAttributes {
-        public int Length;
-        public IntPtr Descriptor;
-        public int InheritHandle;
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    private static extern bool CreateDirectoryW(string path, ref SecurityAttributes attributes);
-
-    public static int Create(string path, byte[] descriptor) {
-        var buffer = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
-        try {
-            var attributes = new SecurityAttributes {
-                Length = Marshal.SizeOf(typeof(SecurityAttributes)),
-                Descriptor = buffer.AddrOfPinnedObject()
-            };
-            return CreateDirectoryW(path, ref attributes) ? 0 : Marshal.GetLastWin32Error();
-        } finally {
-            buffer.Free();
-        }
-    }
+if ([IO.Directory]::Exists($request.child) -or [IO.File]::Exists($request.child)) {
+  Refuse 'scratch directory already exists'; exit
 }
-'@
 $acl = [Security.AccessControl.DirectorySecurity]::new()
 $acl.SetOwner($sid)
 $acl.SetAccessRuleProtection($true, $false)
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
     $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-$created = [FixtureDirectory]::Create($request.child, $acl.GetSecurityDescriptorBinaryForm())
-if ($created -ne 0) { Refuse "private directory creation failed (Win32 $created)"; exit }
+try { $null = [IO.Directory]::CreateDirectory($request.child, $acl) }
+catch { Refuse 'private directory creation failed'; exit }
 try {
   $descriptor = Get-DirectoryDescriptor $request.child
   $rules = $descriptor.DiscretionaryAcl
@@ -324,7 +322,11 @@ try {
 
 function nativeScratchCommand(file, args, options) {
   const result = spawnSync(file, args, { encoding: "utf8", timeout: 15_000, windowsHide: true, ...options });
-  if (result.error || result.status !== 0) throw new Error("Native scratch probe failed", { cause: result.error });
+  if (result.error || result.status !== 0) {
+    const error = new Error("Native scratch probe failed", { cause: result.error });
+    error.diagnostic = result.error?.code === "ETIMEDOUT" ? "timeout" : `exit ${result.status ?? "error"}`;
+    throw error;
+  }
   return result.stdout.trim();
 }
 
@@ -334,6 +336,7 @@ function windowsScratchCommand(request) {
   const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0");
   return JSON.parse(nativeScratchCommand(path.join(powershell, "powershell.exe"),
     ["-NoProfile", "-NonInteractive", "-Command", windowsScratchScript], {
+      timeout: 30_000,
       input: JSON.stringify(request).replace(/[^\x00-\x7f]/g, character =>
         "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0")),
       env: { SystemRoot: system, WINDIR: system, PSModulePath: path.join(powershell, "Modules") },
@@ -504,9 +507,9 @@ export function selectNativeScratch({ sharded, platform = process.platform, env 
       let entry;
       try {
         entry = probe(platform, candidate, { reject });
-      } catch {
+      } catch (error) {
         // A read-only probe failure makes this candidate unavailable.
-        reject("native scratch probe failed");
+        reject(error?.diagnostic ? `native scratch probe failed (${error.diagnostic})` : "native scratch probe failed");
         continue;
       }
       if (!entry) continue;
