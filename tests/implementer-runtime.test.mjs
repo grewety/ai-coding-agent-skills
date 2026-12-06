@@ -6,16 +6,22 @@ import fsPromises from "node:fs/promises";
 import { chmod, lstat, readFile, unlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { change, explicitHost, fixture, repository, startupWarning } from "./implementer-runtime-fixtures.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
-import { checkCheckout, checkoutStatus } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
+import { checkCheckout, checkoutStatus, loadAuthority, privateCheckoutIdentity, validateInvocation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
 import { claimPath, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
-import { observeImplementer, runImplementers } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
-import { readState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
-import { operationProcess } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
+import { observeImplementer, recordClaimRelease, runImplementers, runtimeIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
+import { readState, writeState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
+import { bindWindowsCore, cancelCoreSupervisor, coreSupervisorState, operationProcess } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
+import { resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+
+import { privatePath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
+import { windowsSmokeRunner } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-sandbox.mjs";
+import { verifyRuntimeInventory } from "../skills/software-development/openspec-delivery/scripts/delegated-delivery.mjs";
 
 const linuxOnly = { skip: process.platform !== "linux" && "implementer-runtime requires Linux" };
 const probe = async () => ({ proof: [{ mode: "read-only", quiescent: true }, { mode: "workspace-write", quiescent: true }] });
@@ -50,6 +56,244 @@ test("foreground implementer refuses darwin and win32 before creating worker sta
     assert.equal(f.git(f.workspace, "status", "--porcelain", "--untracked-files=all"), checkout);
   }
 });
+
+for (const outcome of ["valid", "multiplexer", "binding", "digest"]) {
+  test("Windows Core private request " + outcome,
+    { skip: process.platform !== "win32" && "Windows Job Objects require Windows" }, async (t) => {
+      const f = await fixture(t, "core-private-request");
+      const python = resolveNativePython();
+      const directory = f.dir(outcome);
+      await fsPromises.mkdir(directory, { mode: 0o700 });
+      const input = Buffer.from("synthetic-worker-input");
+      const binding = { requestSha256: hash(input), nonce: randomUUID() };
+      const environment = { SystemRoot: process.env.SystemRoot };
+      const spec = { binding, argv: [python, "-I", "-B", "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+        cwd: directory, env: environment, timeoutMs: 10000, stdoutLimit: 256, stderrLimit: 1024,
+        deadlineMs: Date.now() + 10000 };
+      const spawnBytes = jsonBytes(spec);
+      await writeFile(path.join(directory, "core-spawn.json"), spawnBytes, { mode: 0o400 });
+      const supervisor = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.py", import.meta.url));
+      const child = spawn(python, ["-I", "-B", supervisor, "--windows-core", directory, hash(spawnBytes)], {
+        env: environment, stdio: "ignore", windowsHide: true,
+      });
+      const exited = once(child, "exit");
+      await assert.rejects(lstat(path.join(directory, "core-settlement.json")), { code: "ENOENT" });
+      const temporary = path.join(directory, "request-stage");
+      const request = { binding, input: input.toString("base64"), prohibitMultiplexers: true };
+      if (outcome === "multiplexer") request.prohibitMultiplexers = false;
+      if (outcome === "binding") request.binding = { ...binding, nonce: randomUUID() };
+      if (outcome === "digest") request.input = Buffer.from("different input").toString("base64");
+      await writeFile(temporary, jsonBytes(request), { mode: 0o400 });
+      await fsPromises.rename(temporary, path.join(directory, "core-request.json"));
+      assert.deepEqual(await exited, [outcome === "valid" ? 0 : 1, null]);
+      if (outcome !== "valid") {
+        await assert.rejects(lstat(path.join(directory, "core-settlement.json")), { code: "ENOENT" });
+        return;
+      }
+    });
+}
+
+test("Windows Core selector refuses mismatched authority and unsupported batches", async (t) => {
+  const f = await fixture(t, "core-selector");
+  const original = await f.assignment("core");
+  const entry = { ...original, windowsCore: { path: f.dir("qualification"), sha256: "a".repeat(64) } };
+  validateInvocation(entry);
+  assert.throws(() => validateInvocation({ ...entry, implementer: "agy" }), /separately pinned Codex/);
+  for (const root of [f.workspace, ...entry.request.evidenceRoots, entry.grant.path]) {
+    assert.throws(() => validateInvocation({ ...entry, windowsCore: { ...entry.windowsCore, path: root } }),
+      /separately pinned Codex/);
+  }
+  await assert.rejects(loadAuthority(entry, repository), /matching exact approval and bounded local grant/);
+  const qualified = await f.assignment("qualified-core", "valid", { grant: { windowsCoreSha256: entry.windowsCore.sha256 } });
+  assert.equal((await loadAuthority({ ...qualified, windowsCore: entry.windowsCore }, repository)).grant.windowsCoreSha256,
+    entry.windowsCore.sha256);
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  try {
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+    await assert.rejects(run(f, [entry]), /Unsupported host or invalid foreground batch bound/);
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    await assert.rejects(run(f, [entry, entry]), /Unsupported host or invalid foreground batch bound/);
+  } finally { Object.defineProperty(process, "platform", platform); }
+  await assert.rejects(lstat(f.registry), { code: "ENOENT" });
+});
+
+test("Windows Core binding requires exact native pins and a linked worktree", async (t) => {
+  const f = await fixture(t, "core-binding");
+  const root = f.dir("windows");
+  const powershell = path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const worker = { executable: { path: f.dir("codex.exe") }, home: f.dir("home"), xdg: f.dir("xdg"),
+    codexHome: f.dir("codex-home"), client: "codex" };
+  const roles = { pair: { implementer: worker }, roleAudit: { implementer: { qualificationSha256: "q" } } };
+  const entry = { ...await f.assignment("core"), windowsCore: { path: f.dir("qualification") } };
+  const core = { schemaVersion: 1, kind: "windows-core-implementer-qualification", runtimeSha256: "r",
+    workspace: f.workspace, worker: worker.executable, qualification: "q", executable: { path: f.dir("hc.exe") },
+    powershell: { path: powershell }, python: { path: f.dir("python.exe") }, version: "0.1.100",
+    coreId: "a".repeat(32), sandboxBackend: "elevated", supervisor: "separate-supervisor" };
+  const status = { core: { id: core.coreId }, version: core.version, pid: 321, holder: { instance: "b".repeat(32) } };
+  const env = { SystemRoot: root, LOCALAPPDATA: f.dir("local-data"), HC_SCOPE: "untrusted-hint" };
+  const deps = { platform: "win32", env, trustedPath: (location) => location, readQualification: () => core,
+    readGit: () => f.dir("common", "worktrees", "one") + "\n" + f.dir("common"), verifyPin: () => {},
+    run: (client, [verb]) => {
+      assert.deepEqual(client.environment, { SystemRoot: root, WINDIR: root, LOCALAPPDATA: env.LOCALAPPDATA });
+      return verb === "--version" ? "hc " + core.version : jsonBytes(status);
+    } };
+  const bind = (overrides) => bindWindowsCore(entry, roles, "r", f.registry, { ...deps, ...overrides });
+  const bound = await bind();
+  assert.equal(bound.holder, status.holder.instance);
+  assert.equal(bound.executable.path, core.executable.path);
+  assert.deepEqual(bound.environment, { SystemRoot: root, WINDIR: root, LOCALAPPDATA: env.LOCALAPPDATA });
+  // Exercise default trustedPath = trustedHostPath without ReferenceError.
+  await assert.rejects(
+    bindWindowsCore(entry, roles, "r", f.registry, { ...deps, trustedPath: undefined,
+      env: { SystemRoot: root, LOCALAPPDATA: path.join(root, "nonexistent-trusted-check") } }),
+    (error) => !(error instanceof ReferenceError)
+  );
+  await assert.rejects(bind({ readQualification: () => ({ ...core, version: "0.1.22" }) }), /qualification differs/);
+  await assert.rejects(bind({ readGit: () => [f.dir("common"), f.dir("common")].join("\n") }), /linked Git worktree/);
+  await assert.rejects(bind({ readQualification: () => ({ ...core, powershell: { path: f.dir("powershell.exe") } }) }),
+    /did not select Windows PowerShell/);
+  for (const SystemRoot of [undefined, "relative"]) {
+    await assert.rejects(bind({ env: { ...env, SystemRoot } }), /system directory/);
+  }
+  for (const drift of [{ core: { id: "c".repeat(32) } }, { holder: { instance: "wrong" } }]) {
+    await assert.rejects(bind({ run: (_, [verb]) => verb === "--version" ? "hc " + core.version :
+      jsonBytes({ ...status, ...drift }) }), /live Core server session unavailable/);
+  }
+});
+
+test("Core claim release handles owned, missing and already removed terminals and refuses drift", async (t) => {
+  const f = await fixture(t, "core-release");
+  const binding = { nonce: "attempt-nonce", requestSha256: "a".repeat(64) };
+  const terminal = { coreId: "a".repeat(32), coreVersion: "0.1.23", serverPid: 123, holder: "b".repeat(32),
+    address: "t5", createdMs: 456, pid: 789, name: "worker-attempt", workspace: path.win32.join("C:" + path.win32.sep, "worktree"),
+    directoryId: "1:2", owner: binding.nonce, terminalIdentity: "terminal" };
+  const status = { core: { id: terminal.coreId }, version: terminal.coreVersion, pid: terminal.serverPid,
+    holder: { instance: terminal.holder } };
+  const row = { address: terminal.address, created_ms: terminal.createdMs, pid: terminal.pid, name: terminal.name,
+    cwd: terminal.workspace, labels: { "openspec-attempt": terminal.owner }, state: "finished", keep: false,
+    parent: null, identity: terminal.terminalIdentity, exit_code: 0, reason: "exited" };
+  const boundCore = {
+    executable: { path: f.dir("hc.exe") },
+    environment: { SystemRoot: f.dir("windows"), WINDIR: f.dir("windows"), LOCALAPPDATA: f.dir("local") },
+    serverPid: terminal.serverPid,
+    holder: terminal.holder,
+  };
+  for (const scenario of ["owned", "missing", "removed", "mismatch", "wrong-owner", "live-release", "removed-drift", "retry", "stale", "cancel"]) {
+    const directory = f.dir(scenario);
+    const attempt = path.join(directory, "attempt-core");
+    await fsPromises.mkdir(directory, { mode: 0o700 });
+    await fsPromises.mkdir(attempt, { mode: 0o700 });
+    if (scenario !== "missing") await writeState(attempt, "core-terminal.json", terminal);
+    if (scenario === "removed-drift") await writeState(attempt, "core-removed.json", { terminal, removed: "t99" });
+    let absent = scenario === "removed";
+    let removes = 0;
+    const cli = { identify: () => ({ path: terminal.workspace, id: terminal.directoryId }), verifyPath: () => {},
+      run: (coreArg, [verb]) => {
+        assert.equal(coreArg.executable.path, boundCore.executable.path);
+        assert.deepEqual(coreArg.environment, boundCore.environment);
+        if (verb === "server") return jsonBytes(scenario === "stale" ? { ...status, pid: 999 } : status);
+        if (verb === "get") {
+          if (absent) throw Object.assign(new Error("not found"), { status: 3, stderr: jsonBytes({ error: { kind: "not_found" } }) });
+          if (scenario === "mismatch") return jsonBytes({ ...row, labels: {} });
+          return jsonBytes(["cancel", "live-release"].includes(scenario) ? { ...row, state: "live" } : row);
+        }
+        assert.equal(verb, "rm");
+        removes++;
+        absent = true;
+        if (scenario === "retry") throw new Error("transport lost after removal");
+        return jsonBytes({ removed: terminal.address });
+      } };
+    const history = [{ attempt: "core", nonce: scenario === "wrong-owner" ? "other-owner" : terminal.owner, windowsCore: boundCore }];
+    const release = (proof = { proof: true }) => recordClaimRelease(directory, history, proof, cli);
+    if (scenario === "cancel") {
+      await cancelCoreSupervisor(attempt, boundCore, binding, cli);
+      assert.deepEqual(await readState(attempt, "core-cancel.json"), { binding });
+      continue;
+    }
+    if (scenario === "wrong-owner") {
+      await assert.rejects(release(), /Original Core cleanup ownership changed/);
+      assert.equal(await readState(directory, "claim-release.json", true), null);
+      assert.equal(removes, 0);
+      continue;
+    }
+    if (scenario === "live-release") {
+      await assert.rejects(release(), /Core cleanup requires original native exit/);
+      assert.equal(await readState(directory, "claim-release.json", true), null);
+      assert.equal(removes, 0);
+      continue;
+    }
+    if (scenario === "removed-drift") {
+      await assert.rejects(release(), /Retained Core removal differs/);
+      assert.equal(await readState(directory, "claim-release.json", true), null);
+      assert.equal(removes, 0);
+      continue;
+    }
+    if (scenario === "stale" || scenario === "mismatch") {
+      assert.equal((await coreSupervisorState(attempt, binding, boundCore, cli)).phase, "unknown");
+      await assert.rejects(release(), /identity changed/);
+      assert.equal(await readState(directory, "claim-release.json", true), null);
+      assert.equal(removes, 0);
+      continue;
+    }
+    if (scenario === "retry") {
+      const settlement = { binding, requestSha256: binding.requestSha256, elapsedMs: 5, workerPid: 42,
+        result: { stdout: "", quiescent: true } };
+      await writeState(attempt, "core-settlement.json", settlement);
+      await assert.rejects(release(), /transport lost/);
+      assert.equal((await coreSupervisorState(attempt, binding, boundCore, cli)).phase, "unknown");
+      await writeState(attempt, "slot-release.json", { settlementSha256: hash(jsonBytes(settlement)) });
+      assert.equal(await readState(directory, "claim-release.json", true), null);
+      assert.equal((await coreSupervisorState(attempt, binding, boundCore, cli)).phase, "settled");
+    }
+    await release();
+    await release();
+    if (scenario === "owned") {
+      await assert.rejects(release({ proof: false }), /Claim has another retained release proof/);
+    }
+    assert.deepEqual(await readState(directory, "claim-release.json"), { proof: true });
+    assert.equal((await readState(attempt, "core-removed.json", true))?.removed, scenario === "missing" ? undefined : "t5");
+    assert.equal(removes, ["owned", "retry"].includes(scenario) ? 1 : 0);
+  }
+});
+
+test("delivery verifies historical Direct-CLI and current Core runtime inventories", async () => {
+  const scripts = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts", import.meta.url));
+  const pin = { verifierSha256: hash(await readFile(path.join(scripts, "run-implementer.mjs"))),
+    runtimeSha256: await runtimeIdentity() };
+  const inventory = verifyRuntimeInventory(pin, scripts);
+  for (const helper of ["herdr-pane-state.mjs", "review-direct-supervisor.mjs", "review-direct-supervisor.py"]) {
+    assert.equal(inventory[helper], hash(await readFile(path.join(scripts, helper))));
+  }
+  const { "herdr-pane-state.mjs": _, ...historical } = inventory;
+  assert.deepEqual(verifyRuntimeInventory({ ...pin, runtimeSha256: hash(jsonBytes(historical)) }, scripts), historical);
+  assert.throws(() => verifyRuntimeInventory({ ...pin, runtimeSha256: "f".repeat(64) }, scripts), /inventory changed/);
+});
+
+test("Windows Core ACL denies a private directory reached through a reparse point",
+  { skip: process.platform !== "win32" && "Windows reparse points require Windows" }, async (t) => {
+    const f = await fixture(t, "core-acl");
+    const junction = f.dir("junction");
+    await fsPromises.symlink(f.workspace, junction, "junction");
+    assert.equal(privatePath(f.workspace), true);
+    const stat = await lstat(f.workspace, { bigint: true });
+    assert.deepEqual(await privateCheckoutIdentity(f.workspace), { device: String(stat.dev), inode: String(stat.ino) });
+    assert.equal(privatePath(junction), false);
+    // Exercise the native ACL check even if the caller has already checked link type.
+    assert.equal(privatePath(junction, { isSymbolicLink: () => false }), false);
+  });
+
+test("Windows smoke adapter returns the bounded worker result shape",
+  { skip: process.platform !== "win32" && "Windows Job Objects require Windows" }, async (t) => {
+    const f = await fixture(t, "core-smoke-adapter");
+    const python = resolveNativePython();
+    const env = { SystemRoot: process.env.SystemRoot };
+    const run = windowsSmokeRunner({ python: { path: python } });
+    const result = await run(python, ["-I", "-B", "-c", "import sys; print('probe'); sys.stderr.write('control')"],
+      { cwd: f.workspace, env, timeoutMs: 10000, stdoutLimit: 4096, stderrLimit: 4096 });
+    assert.deepEqual({ ...result, stdout: result.stdout.toString().trim() }, {
+      outcome: "exit", quiescent: true, code: 0, signal: null, stdout: "probe", stderr: Buffer.from("control"),
+    });
+  });
 
 test("explicit pair launches the same sealed native Codex route for standalone Goal-First and exclusive assignments", linuxOnly, async (t) => {
   for (const [mode, standalone] of [["goal-first", true], ["task-guided", false]]) {

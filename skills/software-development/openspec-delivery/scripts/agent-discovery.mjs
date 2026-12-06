@@ -127,7 +127,7 @@ def start_worker(spec, *, batch=False, **kwargs):
                  stdin=PIPE, stdout=PIPE, stderr=PIPE, **kwargs)
 
 
-def windows_run(spec, canceled, *, batch=False):
+def windows_run(spec, canceled, *, batch=False, on_start=None):
     import _winapi
     from ctypes import wintypes
 
@@ -183,6 +183,8 @@ def windows_run(spec, canceled, *, batch=False):
             process, thread, pid, tid = create_process(*args)
             try:
                 check(assign(job, process))
+                if on_start is not None:
+                    on_start(pid)
                 check(resume(thread) != 0xffffffff)
                 return process, thread, pid, tid
             except BaseException:

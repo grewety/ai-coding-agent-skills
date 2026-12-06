@@ -14,6 +14,15 @@ import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
+test("Windows Core documentation keeps implementer qualification independent of Supervisor transport", async () => {
+  const runtime = await readFile(new URL("../docs/worker-runtime.md", import.meta.url), "utf8");
+  const operations = await readFile(new URL("../docs/delivery-operations.md", import.meta.url), "utf8");
+  assert.match(runtime, /## Windows Core implementer/);
+  assert.match(runtime, /windowsCoreSha256/);
+  assert.match(runtime, /Windows Job\s+Object/);
+  assert.match(operations, /worker-runtime\.md#windows-core-implementer/);
+});
+
 function withoutLocalInstaller(source) {
   return source.replace(/### Copy every local package to global agent profiles\n[\s\S]*?(?=### Run the autonomous implementation-review goal)/, "");
 }

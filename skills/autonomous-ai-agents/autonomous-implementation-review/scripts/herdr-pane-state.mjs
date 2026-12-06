@@ -91,6 +91,24 @@ const directoryFileId = directory => {
   return `${info.dev}:${info.ino}`;
 };
 
+export function verifyExclusiveCoreTerminal(binding, status, row, directory, state = "live") {
+  if (status?.core?.id !== binding.coreId || status.version !== binding.coreVersion ||
+      status.pid !== binding.serverPid || status.holder?.instance !== binding.holder) {
+    throw new Error("Original Core session identity changed");
+  }
+  if (row?.address !== binding.address || row.created_ms !== binding.createdMs || row.pid !== binding.pid ||
+      row.name !== binding.name || row.labels?.["openspec-attempt"] !== binding.owner ||
+      row.identity !== binding.terminalIdentity ||
+      row.state !== state || row.keep !== false || row.parent !== null || !qualifiedWindowsPath(row.cwd)) {
+    throw new Error("Original Core terminal identity changed");
+  }
+  const resolved = directory(row.cwd);
+  if (resolved.path !== binding.workspace || resolved.id !== binding.directoryId) {
+    throw new Error("Original Core terminal identity or worktree changed");
+  }
+  return row;
+}
+
 export function resolveWindowsHerdr(adapter, env, executable = file => {
   accessSync(file, constants.X_OK);
   return statSync(file).isFile();

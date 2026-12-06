@@ -1,10 +1,12 @@
 """Persist the original bounded supervisor's identities and settlement outside the worker."""
 import hashlib
+import base64
 import importlib.util
 import json
 import os
 import stat
 import sys
+import threading
 import time
 import uuid
 
@@ -143,8 +145,102 @@ class Attempt:
                                       "elapsedMs": round((time.monotonic() - self.started) * 1000)})
 
 
+def core_record(filename, limit):
+    observed = os.lstat(filename)
+    if (not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1
+            or observed.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or observed.st_mode & 0o222 or observed.st_size > limit):
+        raise ValueError("unsealed Core control record")
+    with open(filename, "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not os.path.samestat(observed, opened):
+            raise ValueError("Core control record identity changed")
+        raw = source.read(limit + 1)
+        if len(raw) != opened.st_size or opened.st_mtime_ns != os.fstat(source.fileno()).st_mtime_ns:
+            raise ValueError("Core control record changed during read")
+        return raw
+
+
+def core_attempt(directory, digest):
+    if sys.platform != "win32" or os.path.realpath(directory, strict=True) != directory:
+        raise ValueError("unverified Windows supervisor directory")
+    armed_at = time.monotonic()
+    raw = core_record(os.path.join(directory, "core-spawn.json"), 1024 * 1024)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Core spawn intent changed")
+    spec = json.loads(raw)
+    binding = spec.pop("binding")
+    deadline = spec.pop("deadlineMs")
+    request_path = os.path.join(directory, "core-request.json")
+    while True:
+        remaining = min(deadline - time.time_ns() // 1_000_000, spec["timeoutMs"])
+        if remaining <= 0:
+            raise TimeoutError("Core prompt was never delivered")
+        try:
+            request = json.loads(core_record(request_path, 256 * 1024))
+            break
+        except FileNotFoundError:
+            time.sleep(0.05)
+    request_hash = hashlib.sha256(base64.b64decode(request["input"], validate=True)).hexdigest()
+    if (request["binding"] != binding or request["prohibitMultiplexers"] is not True
+            or request_hash != binding["requestSha256"]):
+        raise ValueError("Core prompt identity changed")
+    spec["input"] = request["input"]
+    spec["timeoutMs"] = remaining
+    win_helper = os.path.join(os.path.dirname(helper), "review-direct-supervisor.py")
+    runtime = importlib.util.spec_from_file_location("windows_supervisor", win_helper)
+    native = importlib.util.module_from_spec(runtime)
+    runtime.loader.exec_module(native)
+    canceled = threading.Event()
+    done = threading.Event()
+    cancel_path = os.path.join(directory, "core-cancel.json")
+
+    def observe_cancel():
+        warned = False
+        while not done.wait(0.1):
+            try:
+                cancel = json.loads(core_record(cancel_path, 4096))
+                if cancel == {"binding": binding}:
+                    canceled.set()
+                    return
+                if not warned:
+                    print("Core cancellation binding differs", file=sys.stderr)
+                    warned = True
+            except FileNotFoundError:
+                continue
+            except (ValueError, OSError):
+                if not warned:
+                    print("Core cancellation record is invalid or busy", file=sys.stderr)
+                    warned = True
+
+    observer = threading.Thread(target=observe_cancel, daemon=True)
+    observer.start()
+    pids = []
+    try:
+        result = native.windows_run(spec, canceled, on_start=pids.append)
+    finally:
+        done.set()
+        observer.join()
+    if not result["quiescent"] or len(pids) != 1:
+        raise RuntimeError("Core process tree has no verified settlement")
+    if result["outcome"] == "canceled":
+        result["outcome"] = "cancelled"
+    record = {"binding": binding, "requestSha256": request_hash, "result": result,
+              "elapsedMs": round((time.monotonic() - armed_at) * 1000), "workerPid": pids[0]}
+    temporary = os.path.join(directory, ".core-settlement-" + str(uuid.uuid4()))
+    with open(temporary, "xb") as output:
+        output.write((json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
+        output.flush()
+        os.fsync(output.fileno())
+    os.chmod(temporary, 0o400)
+    os.rename(temporary, os.path.join(directory, "core-settlement.json"))
+
+
 if __name__ == "__main__":
     try:
-        Attempt(sys.argv[1], sys.argv[2]).run()
+        if sys.argv[1:2] == ["--windows-core"]:
+            core_attempt(sys.argv[2], sys.argv[3])
+        else:
+            Attempt(sys.argv[1], sys.argv[2]).run()
     except (OSError, ValueError, RuntimeError, RecursionError):
         sys.exit(1)

@@ -23,11 +23,18 @@ function locator(value) {
 }
 
 export function validateInvocation(entry) {
-  fields(entry, ["request", "approval", "grant", "host"], "runtime invocation", ["implementer"]);
+  fields(entry, ["request", "approval", "grant", "host"], "runtime invocation", ["implementer", "windowsCore"]);
   need(!Object.hasOwn(entry, "implementer") || ["codex", "agy"].includes(entry.implementer),
     "Unsupported implementer selector");
   const r = entry.request;
   validateRequest(r);
+  if (Object.hasOwn(entry, "windowsCore")) {
+    locator(entry.windowsCore);
+    need((entry.implementer ?? "codex") === "codex" &&
+      [r.identity.workspace, ...r.evidenceRoots, ...requiredPins.map((name) => entry[name]?.path)]
+        .every((root) => absolute(root) && separate(root, entry.windowsCore.path)),
+    "Windows Core requires a separately pinned Codex qualification");
+  }
   need(r.identity.role === "implementer" && identifier(r.identity.attempt) &&
     (r.identity.predecessor === null || identifier(r.identity.predecessor)) && identifier(r.identity.change) &&
     taskId(r.identity.task) && r.evidenceRoots.length === 1 && r.mutablePaths.length > 0 &&
@@ -256,13 +263,14 @@ export async function loadAuthority(entry, repository) {
   fields(approval, [...authorityFields, "approved", "approvedAt"], "exact approval");
   fields(grant, [...authorityFields, "localOnly", "stop", "checkoutIdentity", "head", "eligibleTasks", "accepted", "knownWorkspaces",
     "mutablePaths", "restrictions", "limits", "issuedAt", "expiresAt", "approvalSha256", "hostSha256", "requestSha256",
-    "overrideSha256", "continuation", "inference"], "bounded local execution grant", ["normalizedPlanDigest", "commits"]);
+    "overrideSha256", "continuation", "inference"], "bounded local execution grant", ["normalizedPlanDigest", "commits", "windowsCoreSha256"]);
   for (const record of [approval, grant]) need(record.schemaVersion === 1 &&
     Object.entries(identity).every(([name, value]) => record[name] === value), "Exact approved assignment identity differs");
   need(["task-guided", "goal-first"].includes(grant.mode) && approval.mode === grant.mode &&
     approval.kind === (grant.mode === "goal-first" ? "exact-goal-approval" : "exact-plan-approval") && approval.approved === true &&
     grant.kind === "local-execution-grant" && grant.approvalSha256 === entry.approval.sha256 &&
     grant.hostSha256 === entry.host.sha256 && grant.requestSha256 === hash(requestBytes(r)) &&
+    grant.windowsCoreSha256 === entry.windowsCore?.sha256 &&
     grant.localOnly === true && (!Object.hasOwn(grant, "commits") || typeof grant.commits === "boolean") &&
     grant.stop === r.stop && sha(grant.policyRevision) && grant.policyRevision === approval.policyRevision &&
     sha(grant.head) && typeof grant.branch === "string" && grant.branch === approval.branch &&

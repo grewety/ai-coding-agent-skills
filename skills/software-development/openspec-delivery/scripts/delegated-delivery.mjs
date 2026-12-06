@@ -47,7 +47,7 @@ function historicalTransport(record) {
 }
 const tieredRuntimeSources = ["containment-tier.mjs", "containment-linux-offline.mjs", "review-grok-offline.mjs"];
 
-function verifyRuntimeInventory(selected, scripts) {
+export function verifyRuntimeInventory(selected, scripts) {
   need(digest(selected.verifierSha256) && digest(selected.runtimeSha256), "Independent implementer package pin is missing");
   // An independently pinned legacy package has none of these support files.
   // A partial newer inventory cannot fall back to the legacy runtime pin.
@@ -66,12 +66,15 @@ function verifyRuntimeInventory(selected, scripts) {
     return [name, sha256(readBounded(filename, 64 * 1024))];
   }));
   need(inventory["run-implementer.mjs"] === selected.verifierSha256, "Independent implementer launcher pin changed");
+  if (sha256(stableJson(inventory) + "\n") !== selected.runtimeSha256 && direct) {
+    inventory["herdr-pane-state.mjs"] = sha256(readBounded(path.join(scripts, "herdr-pane-state.mjs"), 64 * 1024));
+  }
   need(sha256(stableJson(inventory) + "\n") === selected.runtimeSha256, "Exclusive runtime inventory changed");
   return inventory;
 }
 
 export async function readDelegation(input, { context, policy, identity, implementation, goal, shortAuthority }, registryOverride) {
-  need(process.platform === "linux", "Exclusive runtime requires a qualified Linux host");
+  need(["linux", "win32"].includes(process.platform), "Exclusive runtime requires a qualified native host");
   const selected = input.delegation;
   need(selected, "Selected exclusive runtime requires a pinned assignment and companion");
   const verifier = scopedPath(selected?.verifier);
@@ -92,6 +95,8 @@ export async function readDelegation(input, { context, policy, identity, impleme
     "Delivery requires one independently retained assignment");
   const assignment = entry.assignments[0];
   worker.validateInvocation(assignment);
+  need(process.platform === "win32" ? assignment.windowsCore && inventory["herdr-pane-state.mjs"] : !assignment.windowsCore,
+    "Exclusive runtime assignment does not select the supported host route");
   const request = assignment.request;
   const id = request.identity;
   const repository = state.repositoryIdentity(identity.workspace);
@@ -119,6 +124,10 @@ export async function readDelegation(input, { context, policy, identity, impleme
   need(groupRestrictions.length <= 1 && (!groupRestrictions.length ||
     groupRestrictions[0] === `group:${input.restrictions?.group}`), "Retained delegated group restriction differs");
   const roles = await bindings.bindPair(assignment, grant, selected.runtimeSha256, registry, prospective);
+  if (assignment.windowsCore) {
+    const supervisor = await load("implementer-supervisor");
+    await supervisor.bindWindowsCore(assignment, roles, selected.runtimeSha256, registry);
+  }
   if (shortAuthority) {
     need(["implementer", "reviewer"].every((role) => shortAuthority.roles[role].route === roles.pair[role].route &&
       shortAuthority.roles[role].runtimeBindingSha256 === bindings.roleQualificationBinding(roles.pair[role], roles.roleAudit?.[role])),
@@ -240,7 +249,7 @@ export async function readDelegation(input, { context, policy, identity, impleme
       await state.readState(attemptDirectory, "timeout-progress.json", true) : null,
     progressSha256: publication.nativeSha256, launch, process: view.state.worker.process, release,
     checkWorkingOutputs: async () => observations.verifyPostWorker(request, grant,
-      await state.readState(attemptDirectory, "git-state.json"), { verifyPhysicalRoot: agy }) };
+      await state.readState(attemptDirectory, "git-state.json"), { verifyPhysicalRoot: agy || Boolean(launch.windowsCore) }) };
 }
 
 export async function verifyWorkerScope(delegation, snapshot, implementation, reviewedParent) {

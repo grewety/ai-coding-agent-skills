@@ -116,6 +116,11 @@ with a scratch clone and isolated client state. Keep the validation record
 private and check the exact native combination in the qualification matrix
 before relying on its lifecycle. [Windows Core agent profiles](../skills/delivery-operations/release-train-supervisor/references/herdr.md#windows-core-agent-profiles).
 
+Drivers can select a separately qualified Windows Core route for exclusive
+Codex implementation. The Driver retains assignment custody and admits output
+only after the original Windows worker process tree settles. [Windows Core
+implementer](worker-runtime.md#windows-core-implementer).
+
 For adopting downstream Intent-Driven projects, relay an interactive proposal
 rule stop to the operator. During later phase readback, use the frozen
 manifest and the matched numbered output from ordinary delivery evidence.

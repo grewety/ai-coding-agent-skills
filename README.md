@@ -889,9 +889,9 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.23.2 and its affected
-`openspec-development` plugin 1.23.2; `openspec-next` is 0.11.0 and
-`autonomous-orchestration` is 1.27.3 (core skill 0.37.2). The `delivery-operations`
+Current source versions are delivery 1.23.3 and its affected
+`openspec-development` plugin 1.23.3; `openspec-next` is 0.11.0 and
+`autonomous-orchestration` is 1.27.4 (core skill 0.37.3). The `delivery-operations`
 bundle is 1.12.0, wiki sync is 1.8.1, and Supervisor is 1.8.0. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
