@@ -364,8 +364,7 @@ function gitRoot(workspace, allowSimple = true) {
   for (const local of [grafts, alternates, httpAlternates]) {
     need(!lstatSync(local, { throwIfNoEntry: false }), "Unsupported Git graft or alternate object store");
   }
-  const stat = lstatSync(objects, { bigint: true });
-  need(stat.isDirectory() && realpathSync(path.normalize(objects)) === path.normalize(objects), "Invalid Git object store");
+  const stat = statSync(objects, { bigint: true });
   return { identity: JSON.stringify([root, gitDir, common, objects, String(stat.dev), String(stat.ino), format]), format };
 }
 
@@ -424,7 +423,8 @@ export function tree(workspace, ref, paths = []) {
 function blob(workspace, entry, name, inventory) {
   need(entry && ["100644", "100755"].includes(entry.mode), "Expected regular Git export file");
   const bytes = (inventory ?? reviewBlobs(workspace, [entry])).get(entry.oid);
-  need(bytes && bytes.length <= fileLimit, "Whole-file export limit exceeded");
+  need(bytes, "Missing verified Git blob for export path");
+  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
   scanExport(name, bytes);
   return bytes;
 }
@@ -778,8 +778,10 @@ async function buildReviewExport(request) {
       ...entries.flatMap(entry => entry.paths.map(name => (name.startsWith("base/") ? oldTree : newTree).get(name.slice(name.indexOf("/") + 1)))),
       ...(s.prFix?.impacted ?? s.localFix?.impacted ?? []).map(name => newTree.get(name))];
     const inventory = reviewBlobs(workspace, needed);
-    if (policy?.intentAdr) verifyAdrInventory(layout, [...frozenTree.keys()],
-      (name) => utf8(blob(workspace, frozenTree.get(name), name, inventory)));
+    if (policy?.intentAdr) verifyAdrInventory(layout, [...frozenTree.keys()], name => {
+      const entry = frozenTree.get(name);
+      return utf8(blob(workspace, entry, name, inventory.has(entry?.oid) ? inventory : undefined));
+    });
     if (!request.standalone) addCandidatePlan({ request, workspace, change, w, s, frozenTree, newTree, oldTree, common, remember, custom });
     need(hash(diff) === s.diffSha256, "Approved diff hash mismatch");
     if (s.prFix?.acceptance) {

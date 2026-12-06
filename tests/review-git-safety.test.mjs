@@ -2,10 +2,10 @@ import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildExport, changedEntries, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
-import { readReviewBlobBatch } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import { readReviewBlobBatch, withReviewGitSnapshot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { directFixture, session } from "./review-direct-fixture.mjs";
 import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
@@ -61,6 +61,35 @@ test("review export rejects corrupted batched blob content", async (t) => {
   assert.match(result.stderr, /batch object content differs/);
 });
 
+test("review snapshots detect topology changes between exports", async (t) => {
+  const f = await directFixture(t);
+  const config = path.join(f.workspace, ".git/config");
+  const original = await readFile(config);
+  await withReviewGitSnapshot(async () => {
+    await buildExport(f.request);
+    try {
+      await writeFile(config, Buffer.concat([original, Buffer.from("\n[user]\n  name = Synthetic Snapshot Change\n")]));
+      await assert.rejects(buildExport(f.request), /Git object topology changed/);
+    } finally { await writeFile(config, original); }
+  });
+  assert.ok((await buildExport(f.request)).manifest);
+});
+
+test("review export verifies Git stores reached through a directory link", async (t) => {
+  const f = await directFixture(t);
+  const expected = await buildExport(f.request);
+  const objects = path.join(f.workspace, ".git", "objects");
+  const destination = objects + "-fixture";
+  await rename(objects, destination);
+  try {
+    await symlink(destination, objects, process.platform === "win32" ? "junction" : "dir");
+    assert.deepEqual(await buildExport(f.request), expected);
+  } finally {
+    await rm(objects, { force: true });
+    await rename(destination, objects);
+  }
+});
+
 test("review Git batches admit only exact metadata, framing and object bytes", () => {
   for (const format of ["sha1", "sha256"]) {
     const bytes = Buffer.from([0, 10, 255]);
@@ -72,7 +101,9 @@ test("review Git batches admit only exact metadata, framing and object bytes", (
       return command === "--batch-check" ? check : data;
     }, () => {}, 8);
     assert.deepEqual(read(header, body).get(oid), bytes);
-    for (const line of [`${oid} missing\n`, `${oid} tree 3\n`, `${oid} blob 4\n`, `${oid} blob 3\r\n`,
+    const other = createHash(format).update("blob 3\0").update("abc").digest("hex");
+    const otherHeader = Buffer.from(`${other} blob 3\n`);
+    for (const line of [`${oid} missing\n`, `${oid} tree 3\n`, `${oid} blob 4\n`, `${oid} blob 3\r\n`, otherHeader.toString(),
       `${oid} blob 3`, `${oid} blob 9007199254740993\n`, header.toString().repeat(2)]) {
       assert.throws(() => read(Buffer.from(line), body), /batch|limit/i);
     }
@@ -83,6 +114,26 @@ test("review Git batches admit only exact metadata, framing and object bytes", (
     const highBit = Buffer.from(header);
     highBit[0] |= 128;
     assert.throws(() => read(highBit, body), /batch/i);
+
+    const requests = new Map([[oid, 3], [other, 3]]);
+    const metadata = (headers, command) => {
+      assert.equal(command, "--batch-check");
+      return Buffer.concat(headers);
+    };
+    assert.throws(() => readReviewBlobBatch(requests, format,
+      command => metadata([otherHeader, header], command), () => {}, 8), /Invalid Git batch object/);
+    assert.throws(() => readReviewBlobBatch(requests, format,
+      command => metadata([header, otherHeader], command), () => {}, 5), /Export byte or file limit exceeded/);
+    let checks = 0;
+    let metadataRead = false;
+    assert.throws(() => readReviewBlobBatch(requests, format, command => {
+      metadataRead = true;
+      return metadata([header, otherHeader], command);
+    }, () => {
+      if (++checks === 2) throw new Error("Synthetic topology change");
+    }, 8), /Synthetic topology change/);
+    assert.equal(checks, 2);
+    assert.equal(metadataRead, true);
   }
 });
 
