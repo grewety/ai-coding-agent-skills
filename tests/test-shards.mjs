@@ -1,12 +1,28 @@
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { availableParallelism, tmpdir, totalmem } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
+
+// Native fixtures spend their wall time waiting on spawned Git, Node and Python
+// children rather than burning CPU, so sharded native runs oversubscribe the CPU
+// count the way the weighted Linux path already does. The bound stays independent
+// of the runner provider and is capped by an absolute ceiling and by host memory.
+export function nativeFixtureConcurrency({ sharded = false, serial = false, parallelism = availableParallelism(),
+  totalMemoryBytes = totalmem(), override } = {}) {
+  if (serial) return 1;
+  const trimmed = typeof override === "string" ? override.trim() : "";
+  const requested = typeof override === "number" ? override : /^[0-9]+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
+  if (Number.isInteger(requested) && requested > 0) return Math.min(requested, 32);
+  if (!sharded) return Math.max(1, Math.min(4, parallelism));
+  const memoryLimit = Math.max(1, Math.floor(totalMemoryBytes / (512 * 1024 * 1024)));
+  return Math.max(1, Math.min(20, parallelism * 4, memoryLimit));
+}
+
 const PORTABLE_TEST_FILES = [
   "change-guard.test.mjs",
   "ci-supply-chain.test.mjs",
@@ -229,8 +245,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     const templates = path.join(root, "templates");
     writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
     mkdirSync(templates);
-    const parallelLimit = sharded && process.platform === "win32" ? 8 : 4;
-    const concurrency = serial ? 1 : Math.max(1, Math.min(parallelLimit, availableParallelism()));
+    const concurrency = nativeFixtureConcurrency({ sharded, serial, override: process.env.AI_SKILLS_TEST_CONCURRENCY });
     const jobs = filenames.flatMap(name => {
       const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
       const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;
