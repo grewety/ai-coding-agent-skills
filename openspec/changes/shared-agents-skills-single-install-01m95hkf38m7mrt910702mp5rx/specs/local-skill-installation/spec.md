@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: User-scoped native client installation
-The local installer SHALL use an evidence-backed capability table to route each selected native client's eligible portable packages to a shared user directory or a dedicated user directory. Clients without verified shared discovery SHALL use dedicated routes. The installer SHALL NOT use the current project directory as an installation destination.
+The local installer SHALL route each selected native client's eligible portable packages using verified user-global discovery paths. A client without verified shared discovery SHALL receive its dedicated route, or a verified compatible copy already planned for the same package. The installer SHALL NOT use the current project directory as an installation destination.
 
 #### Scenario: Existing Claude Code configuration
 - **WHEN** the user's `.claude` configuration directory exists and Claude Code is selected by default or explicitly
@@ -11,14 +11,28 @@ The local installer SHALL use an evidence-backed capability table to route each 
 - **AND** no `.claude/skills` directory is created below the checkout
 
 #### Scenario: Existing Codex configuration
-- **WHEN** the user's `.codex` or `.agents` configuration directory exists and Codex is selected by default or explicitly
+- **WHEN** the user's `.codex` configuration directory exists and Codex is selected by default or explicitly
 - **THEN** each eligible portable package is installed at `~/.agents/skills/<skill-name>/`
 - **AND** no `.agents/skills` directory is created below the checkout
 
-#### Scenario: Existing Antigravity and Grok configurations
-- **WHEN** the user's `.gemini` and `.grok` configurations exist and Antigravity and Grok are explicitly selected for the supported client baseline
-- **THEN** their portable package destinations are `~/.agents/skills/<skill-name>/` for Antigravity and `~/.grok/skills/<skill-name>/` for Grok
-- **AND** the installer adds no portable package to `~/.gemini/config/skills/`
+#### Scenario: Antigravity meets the shared discovery threshold
+- **WHEN** Antigravity is explicitly selected, `~/.gemini` exists, and a noninteractive version query verifies the installed release is at least 1.5.20
+- **THEN** Antigravity uses `~/.agents/skills/<skill-name>/` for portable packages
+- **AND** both preview and live plan output report the verified version, minimum version, and selected route
+
+#### Scenario: Antigravity is older or cannot be verified
+- **WHEN** the selected Antigravity release is below 1.5.20, or its executable or version is missing, unreadable, or unverified
+- **THEN** Antigravity uses `~/.gemini/config/skills/<skill-name>/` for portable packages
+- **AND** both preview and live plan output report the version or verification failure, minimum version, and fallback route
+
+#### Scenario: Antigravity-only home after shared installation
+- **WHEN** a qualified Antigravity install creates `~/.agents` in a home with `~/.gemini` and no `~/.codex`
+- **THEN** a subsequent default run omits Codex, and explicit Codex selection fails detection
+- **AND** the installer does not create `~/.codex`
+
+#### Scenario: Grok with no planned Claude Code copy
+- **WHEN** Grok is explicitly selected and a portable package has no planned Claude Code copy
+- **THEN** Grok uses `~/.grok/skills/<skill-name>/` for that package
 
 #### Scenario: Absent native client
 - **WHEN** a supported native client has no existing user configuration
@@ -75,12 +89,17 @@ A package without a native-client declaration SHALL use the portable route. An e
 - **AND** eligible portable packages still use `~/.agents/skills/`
 - **AND** a selected Hermes profile still receives its normal categorized copy
 
+#### Scenario: Dedicated Claude Code and Grok declarations
+- **WHEN** both Claude Code and Grok are selected and a synthetic package declares `local-install-client: claude-code`
+- **THEN** the plan credits only Claude Code and installs the package at `~/.claude/skills/<skill-name>/`, even though Grok can discover that path at runtime
+- **AND** a separate synthetic package declaring `local-install-client: grok` is credited only to Grok and installed at `~/.grok/skills/<skill-name>/`
+
 #### Scenario: Invalid native-client declaration
 - **WHEN** a declaration is empty, has a wrong type, or names an unsupported native installation selector
 - **THEN** the installer refuses before any writes to selected targets
 
 ### Requirement: Duplicate discovery preflight
-The installer SHALL report existing and planned same-package conflicts on known user-global discovery paths. A stale off-route copy of a selected shared client's eligible package SHALL require explicit update to proceed. Off-route copies SHALL remain untouched by the current-package install or update. Conflicts caused by required destinations SHALL be reported without suppressing a required copy.
+The installer SHALL report same-package conflicts on known user-global discovery paths. A stale off-route copy for a selected client switching to a shared, reused, or explicitly dedicated route SHALL require explicit update to proceed. Off-route copies SHALL remain untouched by the current-package install or update. A clean plan SHALL create at most one discoverable copy per targeted agent for each eligible package under its verified discovery routes.
 
 #### Scenario: Stale copy in an old client directory
 - **WHEN** a selected Antigravity or Codex client has a portable package in its former or secondary dedicated directory and the shared copy is planned or present
@@ -93,10 +112,16 @@ The installer SHALL report existing and planned same-package conflicts on known 
 - **THEN** the preview and live run apply the same stale off-route rules to that shared copy
 
 #### Scenario: Mixed-client discovery after a clean install
-- **WHEN** a clean plan includes Codex, Antigravity, Claude Code, and Grok
-- **THEN** portable packages are scheduled once in the shared directory and once in each required Claude Code and Grok directory
-- **AND** the installer warns that Grok can also discover Claude Code's copy without omitting either required destination
+- **WHEN** a clean plan includes Codex, Antigravity verified at 1.5.20 or later, Claude Code, and Grok
+- **THEN** each portable package is scheduled once under `~/.agents/skills` for Codex and Antigravity and once under `~/.claude/skills` for Claude Code and Grok
+- **AND** no portable copy is scheduled under `~/.grok/skills`, regardless of selector order
 - **AND** when OpenCode is detected, it also warns that the shared and Claude Code copies can conflict for OpenCode
+
+#### Scenario: Stale Grok copy in a combined plan
+- **WHEN** the combined plan credits Grok to the planned Claude Code copy and a matching copy already exists under `~/.grok/skills`
+- **THEN** the preview names the conflicting paths and the update requirement without writing
+- **AND** a live installation without update refuses all selected targets before writes
+- **AND** an explicit update can use the Claude Code route while reporting and preserving the off-route Grok copy
 
 #### Scenario: Existing secondary-only conflict
 - **WHEN** a selected Grok client already sees a matching package under `~/.claude/skills/` and its own dedicated copy is planned
