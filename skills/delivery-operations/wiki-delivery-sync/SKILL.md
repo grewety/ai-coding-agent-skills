@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.9.0
+version: 1.10.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -142,3 +142,20 @@ From the vault, use the selected project entry to locate the checkout and read i
 ## 5. Distil shipping history
 
 Use the [closeout procedure](references/closeout.md) only with verified integrated and archived evidence and authorized vault writes. Preserve history, keep proposal/implementation/closure evidence in OpenSpec, and report the verified change and any pending repair or decision.
+
+## Keep checkout state available
+
+Keep the wiki primary checkout clean on `main` and select a linked checkout
+with `--root` for authorized writes. Before claiming or dispatching a wave,
+resolve dirty primary checkout or stale worktree diagnostics from `reconcile`
+and `wave-plan`.
+
+Pass `--commit` for a local path-scoped commit with `brief-new`, `brief-move`,
+`brief-ship` or `log-new`. Provide `--shipped-commit <product-sha>` for shipping
+and optionally set the local commit message with `--message`. Retain custody,
+verification and compare-and-swap guards.
+
+Pass a complete JSON observation through standard input to `runtime-state`
+with `--project`, `--change-id` and a private `RECORDS_ROOT`. Read it via `view`
+or `reconcile` with the same records root. Keep intermediate PR, CI, worktree
+and run state in this private record.

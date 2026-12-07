@@ -35,14 +35,16 @@ test("Pages artifact includes the hidden endpoint and Claude downloads", async (
   assert.match(inventory, /\.well-known\/skills\/release-train-supervisor\/scripts\/handover-write\.mjs/);
   assert.match(inventory, /\.well-known\/skills\/wiki-delivery-sync\/references\/closeout\.md/);
   assert.match(inventory, /\.well-known\/skills\/wiki-delivery-sync\/templates\/log\.md/);
-  for (const script of ["lib", "scaffold", "wiki", "wiki-check", "wiki-claims", "wiki-overlap"]) {
+  for (const script of ["lib", "record-io", "scaffold", "wiki", "wiki-check", "wiki-claims",
+    "wiki-help", "wiki-overlap", "wiki-runtime", "wiki-transition"]) {
     assert.ok(inventory.includes(`.well-known/skills/wiki-delivery-sync/scripts/${script}.mjs`));
   }
   assert.match(inventory, /downloads\/openspec-delivery\.zip/);
   assert.match(inventory, /downloads\/index\.html/);
   assert.match(inventory, /(?:^|\/)downloads\/index\.json$/m);
+  const entries = new Set(inventory.split(/\r?\n/).map((entry) => entry.replace(/^\.\//, "")));
   for (const asset of ["install.sh", "install.ps1", "SHA256SUMS.txt", "checksums.json"]) {
-    assert.ok(inventory.split("\n").includes(`./${asset}`), asset);
+    assert.ok(entries.has(asset), asset);
   }
   assert.doesNotMatch(inventory, /(?:^|\/)AGENTS\.md$/m);
 });

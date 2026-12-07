@@ -7,6 +7,26 @@
 - Automate promotion detection and current-spec identity stamping in
   `openspec-delivery` 1.24.0 (`openspec-development` 1.24.0).
 
+## v1.10.0
+
+### Features
+
+- Commit durable wiki brief and log transitions with exact path scope.
+- Record intermediate delivery observations in private runtime records.
+
+### Fixes
+
+- Recognize linked wiki worktrees and refuse wave startup when either primary checkout is dirty or a worktree registration is stale.
+- Isolate private Windows test directories from inherited temporary-directory ACLs.
+
+### Documentation
+
+- Describe the linked wiki checkout, local commit and runtime observation workflow.
+
+### Operations and governance
+
+- Require clean primary checkouts before wave planning.
+
 ## v1.9.0
 
 ### Features

@@ -98,7 +98,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.9\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.10\.0\s*$/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*doctor.*reconcile.*view.*brief-claim/);
   assert.match((await cli("brief-claim", "--help")).stdout, /already-published.*lifecycle refusal/);
   const reference = await referenceVault(path.join(scratch, "canonical"), env);
@@ -242,7 +242,7 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
   const claims = "scripts/wiki-claims.mjs";
   const runtime = "scripts/runtime-manifest.json";
   const owned = JSON.parse(files[runtime]);
-  for (const newer of [bootstrap, claims]) {
+  for (const newer of [bootstrap, claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs"]) {
     delete owned[newer];
     delete files[newer];
   }

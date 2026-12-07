@@ -11,17 +11,19 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const scriptsV16 = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
 const claimsPath = "scripts/wiki-claims.mjs";
-const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs"];
+const hygieneScripts = ["record-io.mjs", "wiki-help.mjs", "wiki-runtime.mjs", "wiki-transition.mjs"];
+const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts];
 const bootstrapPath = "scripts/bootstrap.mjs";
 const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
 const runtimePreClaims = [...runtimeV16, bootstrapPath];
-const runtimeNames = [...runtimePreClaims, claimsPath];
+const runtimePreHygiene = [...runtimePreClaims, claimsPath];
+const runtimeNames = [...runtimePreHygiene, ...hygieneScripts.map((name) => `scripts/${name}`)];
 const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
 const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
 const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.9.0";
+const skillVersion = "1.10.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hexHash = /^[a-f0-9]{64}$/;
 const portablePath = (name) => typeof name === "string" &&
@@ -210,7 +212,8 @@ function baselineHistory(root) {
         !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
           !manifest.some(({ path }) => path === entry.path) ||
           (record.skill_version === "1.6.0" ? runtimeV16 :
-            manifest.some(({ path }) => path === claimsPath) ? runtimeNames : runtimePreClaims).includes(entry.path) ||
+            manifest.some(({ path }) => path === "scripts/wiki-runtime.mjs") ? runtimeNames :
+              manifest.some(({ path }) => path === claimsPath) ? runtimePreHygiene : runtimePreClaims).includes(entry.path) ||
           !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
           (entry.sha256 !== undefined && (entry.status !== "differs" ||
             typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
@@ -601,7 +604,7 @@ function runtimeOwnership(root, recorded) {
     const sorted = [...inventory].sort();
     return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
   };
-  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimeNames];
+  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimeNames];
   // A reconciled vault can retain its baseline-verified bootstrap while restoring
   // a pre-wave or pre-recap runtime. Historical manifests never claim it.
   if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {

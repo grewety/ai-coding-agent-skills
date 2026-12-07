@@ -784,7 +784,7 @@ function ownerFields(root, revision, file) {
   return text === null ? {} : parseFrontmatter(text + "\n").data;
 }
 
-export function checkOwnerEdits(root, projectName, files, fixture) {
+export function checkOwnerEdits(root, projectName, files, fixture, operator = process.env.WIKI_OPERATOR) {
   const prefix = "projects/" + projectName;
   const projectPath = prefix + "/PROJECT.md";
   const profile = safeVaultPath(root, projectPath);
@@ -864,7 +864,6 @@ export function checkOwnerEdits(root, projectName, files, fixture) {
           requireEvidence(["later", "parked"].includes(lane), "New briefs must enter Later or Parked");
           continue;
         }
-        const operator = process.env.WIKI_OPERATOR;
         const card = readPrivate(ledger.directory, "owner-" + id + ".json");
         if (!sameOwner && card?.operation === "owner" && card.project === projectName && card.change_id === id &&
             card.shared_oid === snapshot.sharedOid && card.ledger_oid === snapshot.oid && card.brief_sha256 === original.digest &&

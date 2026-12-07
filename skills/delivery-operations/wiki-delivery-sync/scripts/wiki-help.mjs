@@ -1,0 +1,186 @@
+export const help = `Usage:
+  node scripts/wiki.mjs <command> [options]
+
+Commands:
+  init        Preview or initialize a selected Git vault
+  project-add Preview or register a project without modifying its repository
+  upgrade     Preview runtime and baseline changes, or record verified provenance
+  brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
+  brief-claim Verify or update protected brief custody
+  brief-move  Move an active brief between lanes
+  brief-ship  Stamp and archive a brief into briefs/shipped/YYYY-MM/
+  log-new     Create a monthly non-release log entry under logs/YYYY-MM/
+  runtime-state  Store private JSON observations from standard input
+  view        Render a terminal summary of release-train lanes
+  recap       Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls
+  reconcile   Compare briefs/now/ against local Git; use --online for GitHub
+  overlap-check  Verify candidate scopes, dependencies and optional remote overlap evidence
+  wave-plan   Recommend a read-only Driver wave and list wiki observations
+  wave-recap  Audit retained wave verification and friction evidence
+  doctor      Run local preflight; use --online to check GitHub authentication
+
+Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
+`;
+
+export const subcommandHelp = {
+  init: `Usage:
+  node scripts/wiki.mjs init --root <git-vault> --dry-run
+  node scripts/wiki.mjs init --root <git-vault> --confirm --preview-id <id>
+
+Preview initialization before writing. Existing conflicting files require reconciliation.`,
+  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
+  upgrade: `Usage:
+  node scripts/wiki.mjs upgrade --root <git-vault> --dry-run [--establish-baseline]
+  node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --confirm
+  node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --establish-baseline --confirm-establishment [--acknowledge-customizations]
+
+Preview offline. Reconcile replacements manually, then preview again.
+Establishing a legacy baseline requires its own preview and confirmation.`,
+  "brief-new": `Usage:
+  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked> [--owner <handle>] [--commit [--message <text>]] [--root <dir>]
+
+Description:
+  Mint a new brief with an invariant <slug>-<ulid> filename in briefs/<lane>/.
+
+Example:
+  node scripts/wiki.mjs brief-new --project wiki --slug cache-tuning --title "Cache tuning" --lane later`,
+
+  "brief-claim": `Usage:
+  node scripts/wiki.mjs brief-claim <acquire|renew|steal|revoke|release|gc|verify|inspect|settle|card|owner|watch>
+    --project <name> --change-id <id> [--owner <handle>] [--state <lease-class>] [--ttl <90m|6h>]
+    [--operation <action>] [--new-owner <handle>] [--card <file> --confirm] [--clock-override] [--root <dir>]
+  node scripts/wiki.mjs brief-claim card --project <name> --operation roster --owners <handles> [--owner <handle>]
+  node scripts/wiki.mjs brief-claim roster --project <name> --owners <handles> --card <file> --confirm [--owner <handle>]
+  node scripts/wiki.mjs brief-claim verify --project <name> --operation roster --card <file> --confirm [--owner <handle>]
+
+Claims use the protected canonical ledger. inspect reads holder status and refreshes
+private evidence. settle uses a fresh observation to resolve an uncertain append or
+retire a superseded local checkpoint. Neither appends to the ledger.
+watch runs timer-driven renewals. card prints JSON for operator review before a
+confirmed ownership or roster edit, takeover or revocation. Include the confirming
+operator in the first roster and use the exact same card to apply and verify it.
+Exit 1 with already-published marks a lifecycle refusal. Custody codes are claimed (2),
+foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-blocked (6),
+ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
+
+  "brief-move": `Usage:
+  node scripts/wiki.mjs brief-move --project <name> --change-id <id> --lane <lane> [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>]
+
+Description:
+  Move an active brief across now/next/later/parked via git mv without renaming.
+
+Options:
+  --dry-run                Preview the move without modifying files or acquiring the lock
+  --expected-sha <sha256>  Compare-and-swap guard against concurrent edits (64-char SHA-256 of source file)
+  --expected-head <oid>   Require the current wiki HEAD to match the verified commit
+  --upstream-ref <ref>   Read a refreshed refs/remotes/... ref for --expected-upstream
+  --expected-upstream <oid>  Require the tracking ref to match the verified shared commit
+
+Example:
+  node scripts/wiki.mjs brief-move --project wiki --change-id my-brief-01... --lane now --dry-run`,
+
+  "brief-ship": `Usage:
+  node scripts/wiki.mjs brief-ship --project <name> --change-id <id> --summary <text> --shipped-commit <sha> [--receipt <sha>] [--issue <n>] [--prs <n,n>] [--date YYYY-MM-DD] [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>]
+
+Description:
+  Stamp shipping metadata onto an active brief and move it to briefs/shipped/YYYY-MM/<change_id>.md. Legacy --commit <sha> still selects the shipped product revision.
+
+Options:
+  --dry-run                Preview the closeout move without modifying files or acquiring the lock
+  --expected-sha <sha256>  Compare-and-swap guard against concurrent edits (64-char SHA-256 of source file)
+  --expected-head <oid>   Require the current wiki HEAD to match the verified commit
+  --upstream-ref <ref>   Read a refreshed refs/remotes/... ref for --expected-upstream
+  --expected-upstream <oid>  Require the tracking ref to match the verified shared commit
+
+Example:
+  node scripts/wiki.mjs brief-ship --project wiki --change-id my-brief-01... --summary "Hardened validator" --commit abc1234 --dry-run`,
+
+  "log-new": `Usage:
+  node scripts/wiki.mjs log-new --project <name> --slug <slug> --summary <text> [--title <title>] [--date YYYY-MM-DD] [--commit [--message <text>]] [--root <dir>]
+
+Description:
+  Create a non-release activity note under logs/YYYY-MM/YYYY-MM-DD-<slug>.md.
+
+Example:
+  node scripts/wiki.mjs log-new --project wiki --slug audit --summary "Completed quarterly audit"`,
+
+  "runtime-state": `Usage:
+  node scripts/wiki.mjs runtime-state --project <name> --change-id <id> [--records-root <dir>] [--root <dir>]
+
+Read a JSON object from standard input and replace the selected private runtime record.
+Set RECORDS_ROOT or pass --records-root. Supported keys are worktree_head, prs,
+checks, orca_run, herdr_run and next_action. Values are single-line strings.`,
+
+  view: `Usage:
+  node scripts/wiki.mjs view [--project <name>] [--records-root <dir>] [--root <dir>]
+
+Description:
+  Render a terminal summary of all release-train lanes and recent shipped briefs.
+
+Example:
+  node scripts/wiki.mjs view --project wiki`,
+
+  recap: `Usage:
+  node scripts/wiki.mjs recap [--project <name>] [--max-chars <n>] [--online] [--root <dir>]
+
+Description:
+  Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls, wrapped in untrusted-data framing comments.
+
+Options:
+  --project <name>   Limit active briefs to a single project (default: all projects)
+  --max-chars <n>    Maximum output length in characters (default: 2400, minimum: 200)
+
+Example:
+  node scripts/wiki.mjs recap --project wiki --max-chars 1800`,
+
+  reconcile: `Usage:
+  node scripts/wiki.mjs reconcile [--root <dir>] [--change-id <id> | --owner <handle>] [--records-root <dir>] [--online]
+
+Description:
+  Compare active briefs in briefs/now/ against Git custody. WIKI_OPERATOR selects
+  a public owner when no explicit selector is provided. --online verifies declared
+  GitHub issues and PRs and finds unlinked PRs on claimed branches. Resolve dirty
+  primary checkouts and stale worktree registrations before wave startup.
+
+Example:
+  node scripts/wiki.mjs reconcile`,
+
+  "overlap-check": `Usage:
+  node scripts/wiki.mjs overlap-check --project <name> <change_id> [...] [--changes <ids>] [--online] [--json] [--root <dir>]
+
+Description:
+  Verify that 2 or more active briefs have disjoint scope and satisfied dependencies.
+  With --online, one or more briefs can be checked against immutable open PR comparisons.
+
+Options:
+  --project <name>   Target project under projects/<name> (required)
+  --changes <ids>    Comma-separated <change_id> list (alternative to positional IDs)
+  --json             Emit structured JSON output
+
+Example:
+  node scripts/wiki.mjs overlap-check --project ai-coding-agent-skills brief-a-01... brief-b-01...`,
+
+  "wave-plan": `Usage:
+  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
+
+Plan from open next briefs after verifying clean primary checkouts. The default driver limit is 3. Use --emit-prompt
+for an advisory Decision Card, or combine it with --json to include the card
+in the JSON result. Use --emit-handover for compact advisory JSON. Provide
+--project, --evidence-root and --wave-record to include audited friction hints.
+Online planning refreshes private evidence. Planning performs no authoritative writes or launches.`,
+
+  "wave-recap": `Usage:
+  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--write-recap] [--write-briefs] [--root <dir>]
+
+Emit a JSON audit. The write flags separately persist the recap and later briefs.`,
+
+  doctor: `Usage:
+  node scripts/wiki.mjs doctor [--root <dir>] [--json] [--readiness-lint] [--online]
+
+Description:
+  Run a read-only preflight checking runtime ownership, baseline drift, Node version, core.hooksPath, private bindings, adapter files, and wiki-check.
+  --json includes the full baseline manifests. --online separately checks gh auth status.
+
+Example:
+  node scripts/wiki.mjs doctor`,
+};

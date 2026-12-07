@@ -2,9 +2,9 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
-import { boundRepositoryState, privateSafe, readBindings } from "./scaffold.mjs";
+import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
-import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
+import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, localWikiBindings, projectFile, requireProject } from "./wiki.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
   "win32",
@@ -511,12 +511,7 @@ function loadProjectRepoContext(root, project) {
   if (!existsSync(projFile) || !lstatSync(projFile).isFile()) throw new Error("Missing or invalid PROJECT.md for overlap-check");
   const projData = parseFrontmatter(readText(projFile)).data;
   const repository = projectRepository(projData, project);
-  const localFile = safeVaultPath(root, "_meta/local.md");
-  let binding;
-  if (existsSync(localFile)) {
-    privateSafe(root);
-    binding = readBindings(readText(localFile)).find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
-  }
+  const binding = readBindings(localWikiBindings(root)).find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   if (binding && (binding.project_key !== project || binding.repository !== repository)) throw new Error("PROJECT.md disagrees with private binding");
   let repoRoot = project === "wiki" && !repository ? root : null;
   const host = binding?.repository_host ?? "github.com";

@@ -28,6 +28,32 @@ const gitIn = (root, ...args) => run("git", ["-C", root, ...args]);
 const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
 const read = (root, file) => readFile(path.join(root, file), "utf8");
 const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
+export function privateFixtureDirectory(directory) {
+  if (process.platform !== "win32") return directory;
+  const system = process.env.SystemRoot;
+  const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  run(powershell, ["-NoProfile", "-NonInteractive", "-Command", String.raw`
+$ErrorActionPreference = 'Stop'
+$directory = [IO.DirectoryInfo]::new($env:WIKI_TEST_PRIVATE_DIRECTORY)
+$acl = $directory.GetAccessControl()
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($rule in $acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
+  $acl.RemoveAccessRuleSpecific($rule)
+}
+foreach ($sid in @($identity.User.Value, 'S-1-5-18', 'S-1-5-32-544') | Select-Object -Unique) {
+  $principal = [Security.Principal.SecurityIdentifier]::new($sid)
+  $permission = [Security.AccessControl.FileSystemAccessRule]::new($principal, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+  $acl.AddAccessRule($permission)
+}
+$directory.SetAccessControl($acl)
+`], {
+    env: { ...process.env, WIKI_TEST_PRIVATE_DIRECTORY: directory },
+    timeout: 15000,
+  });
+  return directory;
+}
+
 async function scratch(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "delivery-operations-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -37,6 +37,9 @@ npx @grewety/delivery-wiki init ~/delivery-wiki \
 | `reconcile` | Compare active `briefs/now/` against live Git (and GitHub with `--online`) |
 | `view` | Render a terminal summary of release-train lanes |
 | `brief-claim` | Verify or update protected roster-backed custody of a wiki brief |
+| `brief-new`, `brief-move`, `brief-ship`, `log-new` | Record durable transitions with optional path-scoped `--commit` |
+| `runtime-state` | Store a complete observation from JSON on standard input in the selected private `RECORDS_ROOT` |
+| `wave-plan` | Verify clean primary checkouts and recommend a wave from the next lane |
 | `--version` / `--help` | Print CLI version or command usage |
 
 Example day-2 commands:
