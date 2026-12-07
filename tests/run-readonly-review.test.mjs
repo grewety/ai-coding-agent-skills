@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { parseVerdict, runReview, superviseExtendedReview } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { resolveInstalledExecutable }
+  from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 
 const cli = fileURLToPath(new URL("../scripts/run-readonly-review.mjs", import.meta.url));
 const target = "a".repeat(40);
@@ -190,18 +192,18 @@ test("review transport uses the read-only adapters and validates mock subprocess
       },
     }), vote);
   }
-  const nativeNode = await realpath(process.execPath);
-  assert.deepEqual(await runReview([...args, "--executable", nativeNode, "--timeout-ms", "1800000"], {
+  const nativeOverride = resolveInstalledExecutable("git");
+  assert.deepEqual(await runReview([...args, "--executable", nativeOverride, "--timeout-ms", "1800000"], {
     async launch(request, { resolveExecutable, supervise }) {
       assert.equal(request.settings.timeoutMs, 600000);
       const executable = resolveExecutable(request.settings.client, { excluded: [request.workspace] });
-      assert.equal(executable.toLowerCase(), nativeNode.toLowerCase());
+      assert.equal(executable.toLowerCase(), nativeOverride.toLowerCase());
       await supervise("python", { executable }, { cwd: root, timeoutMs: request.settings.timeoutMs });
-      return mock(request, executable);
+      return mock(request, process.execPath);
     },
     superviseExtended(python, { executable }, { cwd, timeoutMs }) {
       assert.equal(python, "python");
-      assert.equal(executable.toLowerCase(), nativeNode.toLowerCase());
+      assert.equal(executable.toLowerCase(), nativeOverride.toLowerCase());
       assert.equal(cwd, root);
       assert.equal(timeoutMs, 1800000);
     },
