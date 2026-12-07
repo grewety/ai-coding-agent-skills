@@ -50,22 +50,47 @@ test("package checks enforce file, character and byte boundaries and resolve tra
   const clean = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), clean);
   assert.deepEqual(clean.failures, []);
-  for (const expected of [/46\/50 files/, /5800\/6499 characters/, /herdr.*6499\/6499 characters/, /49500\/54999 bytes/]) {
+  for (const expected of [/46\/50 files/, /5800\/6499 characters/, /herdr.*6499\/6499 characters/, /49500\/55000 bytes/]) {
     assert.ok(clean.warnings.some(warning => expected.test(warning)), String(expected));
   }
 
   for (let index = 40; index < 45; index++) await put(reviewer + `/assets/file-${index}.txt`, "fixture");
   await put(reviewer + "/SKILL.md", skill("autonomous-implementation-review", 6500));
   await put(reviewer + "/references/terminal-adapters.md", adapters(6500) + "\nSee [missing](../scripts/missing-guide.mjs).");
-  await put(reviewer + "/scripts/leaf.mjs", " ".repeat(55000));
+  await put(reviewer + "/scripts/leaf.mjs", " ".repeat(55001));
   await put(reviewer + "/scripts/middle.mjs", 'export{missing}from"./missing-dep.mjs";\n');
   await put(companion + "/scripts/record-io.mjs", "export {};\r\n");
   const broken = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), broken);
-  for (const expected of [/51\/50 files/, /SKILL.md: 6500\//, /herdr: 6500\//, /55000\/54999 bytes/,
+  for (const expected of [/51\/50 files/, /SKILL.md: 6500\//, /herdr: 6500\//, /55001\/55000 bytes/,
     /missing-guide\.mjs/, /missing-dep\.mjs/, /differs byte-for-byte/]) {
     assert.ok(broken.failures.some(failure => expected.test(failure)), String(expected));
   }
+});
+
+test("Delivery preflight limits include unpublished regular files and all script types", async t => {
+  const { repo, put } = await fixture(t);
+  const delivery = "skills/workflows/openspec-delivery";
+  await put(delivery + "/SKILL.md", "---\nname: openspec-delivery\ndescription: Delivery fixture.\nversion: 1.0.0\n---\n\nDelivery fixture.\n");
+  await put(delivery + "/scripts/change-guard.mjs", " ".repeat(50_000));
+  await put(delivery + "/scripts/probe.py", " ".repeat(55_000));
+  for (let index = 0; index < 46; index++) await put(delivery + `/assets/file-${index}.txt`, "fixture");
+
+  const clean = report();
+  await inspectPackages(repo, await discoverSkillPackages({ root: repo }), clean);
+  assert.deepEqual(clean.failures, []);
+  assert.ok(clean.warnings.some(warning => warning.endsWith("49/49 files")));
+
+  await put(delivery + "/AGENTS.md", "Repository instructions.");
+  await put(delivery + "/scripts/change-guard.mjs", " ".repeat(50_001));
+  await put(delivery + "/scripts/probe.py", " ".repeat(55_001));
+  const broken = report();
+  await inspectPackages(repo, await discoverSkillPackages({ root: repo }), broken);
+  assert.deepEqual(broken.failures, [
+    `${delivery}: 50/49 files`,
+    `${delivery}/scripts/change-guard.mjs: 50001/50000 bytes`,
+    `${delivery}/scripts/probe.py: 55001/55000 bytes`,
+  ]);
 });
 
 test("spec byte headroom includes its threshold and admits the exact cap", async t => {
