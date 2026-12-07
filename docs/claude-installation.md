@@ -108,6 +108,12 @@ Avoid enabling an individual upload, a plugin copy, and a manually copied local
 skill for the same workflow at once. Preserve any local customizations before
 changing installation routes.
 
+For a reviewed local checkout, the [local installer](../README.md#copy-every-local-package-to-global-agent-profiles)
+uses `~/.claude/skills` for Claude Code. With both Claude Code and Grok selected,
+Grok can reuse the planned portable copies there. Preview first if Grok has an
+older dedicated copy. The preview identifies the conflict, and an authorized
+update preserves the off-route copy for separate review.
+
 ## Installation is not execution compatibility
 
 | Surface | What installation provides | Remaining requirements |

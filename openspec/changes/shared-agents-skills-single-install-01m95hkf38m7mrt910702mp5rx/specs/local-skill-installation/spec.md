@@ -1,0 +1,128 @@
+# Local skill installation delta
+
+## MODIFIED Requirements
+
+### Requirement: User-scoped native client installation
+The local installer SHALL route each selected native client's eligible portable packages using verified user-global discovery paths. A client without verified shared discovery SHALL receive its dedicated route, or a verified compatible copy already planned for the same package. The installer SHALL NOT use the current project directory as an installation destination.
+
+#### Scenario: Existing Claude Code configuration
+- **WHEN** the user's `.claude` configuration directory exists and Claude Code is selected by default or explicitly
+- **THEN** each eligible portable package is installed at `~/.claude/skills/<skill-name>/`
+- **AND** no `.claude/skills` directory is created below the checkout
+
+#### Scenario: Existing Codex configuration
+- **WHEN** the user's `.codex` configuration directory exists and Codex is selected by default or explicitly
+- **THEN** each eligible portable package is installed at `~/.agents/skills/<skill-name>/`
+- **AND** no `.agents/skills` directory is created below the checkout
+
+#### Scenario: Antigravity meets the shared discovery threshold
+- **WHEN** Antigravity is explicitly selected, `~/.gemini` exists, and a noninteractive version query verifies the installed release is at least 1.5.20
+- **THEN** Antigravity uses `~/.agents/skills/<skill-name>/` for portable packages
+- **AND** both preview and live plan output report the verified version, minimum version, and selected route
+
+#### Scenario: Antigravity is older or cannot be verified
+- **WHEN** the selected Antigravity release is below 1.5.20, or its executable or version is missing, unreadable, or unverified
+- **THEN** Antigravity uses `~/.gemini/config/skills/<skill-name>/` for portable packages
+- **AND** both preview and live plan output report the version or verification failure, minimum version, and fallback route
+
+#### Scenario: Antigravity-only home after shared installation
+- **WHEN** a qualified Antigravity install creates `~/.agents` in a home with `~/.gemini` and no `~/.codex`
+- **THEN** a subsequent default run omits Codex, and explicit Codex selection fails detection
+- **AND** the installer does not create `~/.codex`
+
+#### Scenario: Grok with no planned Claude Code copy
+- **WHEN** Grok is explicitly selected and a portable package has no planned Claude Code copy
+- **THEN** Grok uses `~/.grok/skills/<skill-name>/` for that package
+
+#### Scenario: Absent native client
+- **WHEN** a supported native client has no existing user configuration
+- **THEN** the installer omits that client without creating its configuration or skill directory
+
+#### Scenario: Unverified shared support
+- **WHEN** shared discovery is unverified for a client such as Kilo
+- **THEN** installation guidance uses its dedicated client directory
+- **AND** recording OpenCode, Pi, or Kilo capabilities introduces no new installer selector or default target
+
+### Requirement: Native client installation preserves package safety
+The installer SHALL copy each complete canonical package once per eligible canonical destination. It SHALL preflight collisions across all selected targets, require explicit update authority to replace an existing package, preserve a replaced package outside skill discovery, and make no writes in dry-run mode.
+
+#### Scenario: Complete package copy
+- **WHEN** a package contains supported reference, script, template, or asset files
+- **THEN** a native client installation contains the same complete package bytes under its flat skill-name directory
+
+#### Scenario: Two selected clients share one canonical destination
+- **WHEN** Codex and Antigravity select the same portable package in the same canonical shared directory
+- **THEN** the plan and execution contain one physical operation for the package with both clients attributed
+- **AND** dry-run reports the shared destination and both clients without creating files, staging directories, or backups
+
+#### Scenario: Collision before copy
+- **WHEN** any selected native client package destination already exists without explicit update authority
+- **THEN** a live installation refuses before copying or replacing a package in any selected target
+- **AND** a dry-run shows the collision and that execution would require update
+
+#### Scenario: Explicit native update
+- **WHEN** explicit update authority selects an existing native client package
+- **THEN** the installer moves the complete previous package to that destination's `.skills-backups/<batch>/` before activating the replacement
+- **AND** a shared destination yields one replacement and one backup per package
+
+#### Scenario: Unsafe or changed paths
+- **WHEN** an install destination or its parent is a symlink, overlaps canonical source, or resolves into the project checkout
+- **THEN** the installer rejects the plan before any package is activated
+- **AND** activation retains path and changed-destination checks after staging
+
+#### Scenario: Activation stops after an earlier success
+- **WHEN** activation fails after an earlier package operation completed
+- **THEN** the installer reports partial progress and preserved backups without claiming the run was rolled back as a whole
+
+## ADDED Requirements
+
+### Requirement: Explicit native-client package routing
+A package without a native-client declaration SHALL use the portable route. An explicit valid single-client declaration SHALL route the package only to that selected native client's dedicated user directory. Invalid declarations SHALL fail preflight. Existing Hermes package selection SHALL remain unchanged.
+
+#### Scenario: Portable catalog
+- **WHEN** a selected shared-capable client installs the current catalog
+- **THEN** all nine packages use its shared route with no dedicated copy scheduled
+
+#### Scenario: Targeted package with multiple clients selected
+- **WHEN** a synthetic package declares Codex as its native client and Codex and Antigravity are both selected
+- **THEN** the package is installed only at `~/.codex/skills/<skill-name>/` for native clients
+- **AND** eligible portable packages still use `~/.agents/skills/`
+- **AND** a selected Hermes profile still receives its normal categorized copy
+
+#### Scenario: Dedicated Claude Code and Grok declarations
+- **WHEN** both Claude Code and Grok are selected and a synthetic package declares `local-install-client: claude-code`
+- **THEN** the plan credits only Claude Code and installs the package at `~/.claude/skills/<skill-name>/`, even though Grok can discover that path at runtime
+- **AND** a separate synthetic package declaring `local-install-client: grok` is credited only to Grok and installed at `~/.grok/skills/<skill-name>/`
+
+#### Scenario: Invalid native-client declaration
+- **WHEN** a declaration is empty, has a wrong type, or names an unsupported native installation selector
+- **THEN** the installer refuses before any writes to selected targets
+
+### Requirement: Duplicate discovery preflight
+The installer SHALL report same-package conflicts on known user-global discovery paths. A stale off-route copy for a selected client switching to a shared, reused, or explicitly dedicated route SHALL require explicit update to proceed. Off-route copies SHALL remain untouched by the current-package install or update. A clean plan SHALL create at most one discoverable copy per targeted agent for each eligible package under its verified discovery routes.
+
+#### Scenario: Stale copy in an old client directory
+- **WHEN** a selected Antigravity or Codex client has a portable package in its former or secondary dedicated directory and the shared copy is planned or present
+- **THEN** dry-run identifies the client, package, both paths, and update requirement without writing
+- **AND** a live run without update refuses all selected targets before writes
+- **AND** an explicit update may proceed with a warning and leaves the stale copy intact for operator review
+
+#### Scenario: Existing shared copy conflicts with an explicit dedicated route
+- **WHEN** a selected shared-capable client has a name-matched shared copy for a package now declared for its dedicated route
+- **THEN** the preview and live run apply the same stale off-route rules to that shared copy
+
+#### Scenario: Mixed-client discovery after a clean install
+- **WHEN** a clean plan includes Codex, Antigravity verified at 1.5.20 or later, Claude Code, and Grok
+- **THEN** each portable package is scheduled once under `~/.agents/skills` for Codex and Antigravity and once under `~/.claude/skills` for Claude Code and Grok
+- **AND** no portable copy is scheduled under `~/.grok/skills`, regardless of selector order
+- **AND** when OpenCode is detected, it also warns that the shared and Claude Code copies can conflict for OpenCode
+
+#### Scenario: Stale Grok copy in a combined plan
+- **WHEN** the combined plan credits Grok to the planned Claude Code copy and a matching copy already exists under `~/.grok/skills`
+- **THEN** the preview names the conflicting paths and the update requirement without writing
+- **AND** a live installation without update refuses all selected targets before writes
+- **AND** an explicit update can use the Claude Code route while reporting and preserving the off-route Grok copy
+
+#### Scenario: Existing secondary-only conflict
+- **WHEN** a selected Grok client already sees a matching package under `~/.claude/skills/` and its own dedicated copy is planned
+- **THEN** the installer warns about both discovery paths and leaves the Claude Code copy untouched

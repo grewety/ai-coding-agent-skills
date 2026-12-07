@@ -5,23 +5,37 @@
  * Usage:
  *   node scripts/install-local-skills.mjs [--profile <name>]... [--client <name>]... [--update] [--dry-run]
  */
-import { cp, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { access, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { parse } from "yaml";
 import { discoverSkillPackages } from "./build-well-known-skills.mjs";
 import { checkRegistration, loadHubLock, recordLocalInstall, removeRegistration } from "./hermes-skill-provenance.mjs";
 
 const scriptRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const identityFiles = new Set(["config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db"]);
 const profileNamePattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const sharedStorage = ".agents";
+const runFile = promisify(execFile);
 const clientDefinitions = [
-  { name: "claude-code", detectionDirectories: [".claude"], storageDirectory: ".claude" },
-  { name: "codex", detectionDirectories: [".codex", ".agents"], storageDirectory: ".agents" },
-  { name: "agy", detectionDirectories: [".gemini"], storageDirectory: path.join(".gemini", "config"), explicit: true },
-  { name: "grok", detectionDirectories: [".grok"], storageDirectory: ".grok", explicit: true },
+  { name: "claude-code", detectionDirectories: [".claude"], dedicatedStorage: ".claude", supportsSharedAgentsSkills: false },
+  { name: "codex", detectionDirectories: [".codex"], dedicatedStorage: ".codex", supportsSharedAgentsSkills: true },
+  { name: "agy", detectionDirectories: [".gemini"], dedicatedStorage: path.join(".gemini", "config"),
+    supportsSharedAgentsSkills: true, minimumSharedVersion: "1.5.20", explicit: true },
+  { name: "grok", detectionDirectories: [".grok"], dedicatedStorage: ".grok",
+    supportsSharedAgentsSkills: false, secondaryStorage: [".claude"], reusePortableFrom: "claude-code", explicit: true },
+  { name: "opencode", detectionDirectories: [".opencode", path.join(".config", "opencode")],
+    dedicatedStorage: path.join(".config", "opencode"), secondaryStorage: [".claude"], supportsSharedAgentsSkills: true, observeOnly: true },
+  { name: "pi", detectionDirectories: [".pi"], dedicatedStorage: path.join(".pi", "agent"), supportsSharedAgentsSkills: true, observeOnly: true },
+  { name: "kilo", detectionDirectories: [".kilo", ".kilocode"], dedicatedStorage: ".kilo", legacyStorage: ".kilocode",
+    supportsSharedAgentsSkills: false, observeOnly: true },
 ];
+const installClients = new Map(clientDefinitions.filter(({ observeOnly }) => !observeOnly).map((definition) => [definition.name, definition]));
 const retiredPackages = [
   "application-records",
   "phased-plan-closeout",
@@ -88,22 +102,73 @@ async function profilesAt(hermesHome, requestedProfiles) {
   return profiles;
 }
 
-async function clientsAt(userHome, requestedClients) {
-  const definitions = new Map(clientDefinitions.map((definition) => [definition.name, definition]));
-  const names = requestedClients?.length ? [...new Set(requestedClients)] : clientDefinitions.filter(({ explicit }) => !explicit).map(({ name }) => name);
+async function detectedClient(userHome, definition) {
+  for (const relative of definition.detectionDirectories) {
+    const directory = path.join(userHome, relative);
+    await assertDirectoryChain(userHome, directory);
+    if (await directoryExists(directory)) return true;
+  }
+  return false;
+}
+
+async function probeClientVersion(name, checkout) {
+  const executable = process.platform === "win32" ? `${name}.exe` : name;
+  for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!path.isAbsolute(directory)) continue;
+    const candidate = path.join(directory, executable);
+    const resolved = await realpath(candidate).catch((error) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+      throw error;
+    });
+    if (!resolved || within(checkout, resolved)) continue;
+    await access(resolved, constants.X_OK);
+    const { stdout } = await runFile(resolved, ["--version"], {
+      cwd: path.dirname(resolved), timeout: 3000, maxBuffer: 4096, windowsHide: true,
+    });
+    return stdout;
+  }
+  return null;
+}
+
+async function checkClientVersion(definition, resolveClientVersion) {
+  const minimum = definition.minimumSharedVersion;
+  try {
+    const value = await resolveClientVersion(definition.name);
+    const match = typeof value === "string" && /^(?:(?:agy|antigravity)(?:\s+version)?\s+)?v?(\d+\.\d+\.\d+)(?:\+[\w.-]+)?$/i.exec(value.trim());
+    if (!match) return { minimum, qualified: false, reason: value == null ? "executable missing" : "unverified version output" };
+    const version = match[1];
+    const parts = version.split(".").map(Number);
+    if (!parts.every(Number.isSafeInteger)) return { minimum, qualified: false, reason: "unverified version output" };
+    const baseline = minimum.split(".").map(Number);
+    const difference = parts.map((part, index) => part - baseline[index]).find((part) => part !== 0) ?? 0;
+    return { minimum, version, qualified: difference >= 0 };
+  } catch {
+    return { minimum, qualified: false, reason: "version query failed" };
+  }
+}
+
+async function clientsAt(userHome, requestedClients, resolveClientVersion) {
+  const names = requestedClients?.length ? [...new Set(requestedClients)] :
+    [...installClients.values()].filter(({ explicit }) => !explicit).map(({ name }) => name);
   const clients = [];
   for (const name of names) {
-    const definition = definitions.get(name);
+    const definition = installClients.get(name);
     if (!definition) throw new Error(`Unknown client: ${name}`);
-    const detected = (await Promise.all(definition.detectionDirectories.map((directory) => directoryExists(path.join(userHome, directory))))).some(Boolean);
-    if (!detected) {
+    if (!(await detectedClient(userHome, definition))) {
       if (requestedClients?.length) throw new Error(`Client '${name}' is not detected under ${userHome}`);
       continue;
     }
-    const storageDirectory = path.join(userHome, definition.storageDirectory);
+    const versionCheck = definition.minimumSharedVersion ? await checkClientVersion(definition, resolveClientVersion) : null;
+    const supportsSharedAgentsSkills = definition.supportsSharedAgentsSkills && (versionCheck?.qualified ?? true);
+    const portableStorage = supportsSharedAgentsSkills ? sharedStorage : definition.dedicatedStorage;
+    const storageDirectory = path.join(userHome, portableStorage);
     clients.push({
+      ...definition,
       name,
       home: userHome,
+      supportsSharedAgentsSkills,
+      portableStorage,
+      versionCheck,
       storageDirectory,
       skillsDirectory: path.join(storageDirectory, "skills"),
       backupDirectory: path.join(storageDirectory, ".skills-backups"),
@@ -123,22 +188,138 @@ async function assertDirectoryChain(base, destination) {
   const relative = path.relative(base, destination);
   if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error(`Destination escapes installation root: ${destination}`);
   let current = base;
+  let lastDirectory = path.dirname(base);
   for (const part of ["", ...relative.split(path.sep).filter(Boolean)]) {
     current = path.join(current, part);
     const info = await lstat(current).catch((error) => {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-    if (!info) return;
+    if (!info) break;
     if (info.isSymbolicLink()) throw new Error(`Refusing symlink destination: ${current}`);
     if (!info.isDirectory()) throw new Error(`Destination must be a directory: ${current}`);
+    lastDirectory = current;
   }
+  return lastDirectory;
+}
+
+function within(base, destination) {
+  const relative = path.relative(base, destination);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function pathKey(destination) {
+  return process.platform === "win32" ? destination.toLowerCase() : destination;
+}
+
+async function canonicalDestination(base, destination) {
+  const ancestor = await assertDirectoryChain(base, destination);
+  return path.join(await realpath(ancestor), path.relative(ancestor, destination));
+}
+
+async function declaredClient(skill) {
+  const source = await readFile(path.join(skill.directory, "SKILL.md"), "utf8");
+  // Canonical discovery has already checked the frontmatter envelope.
+  const fields = parse(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(source)[1]);
+  const metadata = fields.metadata;
+  if (!metadata || !Object.hasOwn(metadata, "local-install-client")) return undefined;
+  const client = metadata["local-install-client"];
+  if (typeof client !== "string" || !installClients.has(client)) {
+    throw new Error(`Invalid metadata.local-install-client for ${skill.name}: expected a supported native client name`);
+  }
+  return client;
+}
+
+function nativeTarget(client, storage, userHome) {
+  const directory = path.join(userHome, storage);
+  return {
+    kind: "client",
+    name: client.name,
+    client,
+    base: userHome,
+    skillsDirectory: path.join(directory, "skills"),
+    backupDirectory: path.join(directory, ".skills-backups"),
+    stagingDirectory: directory,
+  };
+}
+
+function addOperation(operations, entry) {
+  const { target } = entry;
+  const key = pathKey(entry.canonical);
+  const prior = operations.get(key);
+  if (!prior) {
+    operations.set(key, entry);
+    return;
+  }
+  if (target.profile || prior.profile || target.key !== prior.target.key || entry.backup !== prior.backup ||
+      (entry.skill ?? entry.legacy).name !== (prior.skill ?? prior.legacy).name) {
+    throw new Error(`Incompatible install targets share a destination: ${entry.destination}`);
+  }
+  if (!prior.clients.some(({ name }) => name === target.client.name)) prior.clients.push(target.client);
+}
+
+function staleStorage(client, selectedStorage) {
+  if (selectedStorage === sharedStorage) return client.dedicatedStorage;
+  if (client.reusePortableFrom && selectedStorage !== client.dedicatedStorage) return client.dedicatedStorage;
+  if (client.supportsSharedAgentsSkills || client.minimumSharedVersion) return sharedStorage;
+  return null;
+}
+
+async function discoveryConflicts(plan, userHome, update) {
+  const warnings = [];
+  const blockers = [];
+  const nativePlan = plan.filter(({ client }) => client);
+  if (!nativePlan.length) return { warnings, blockers };
+  const projected = new Set(nativePlan.map(({ canonical }) => pathKey(canonical)));
+  const available = async (directory) => {
+    const canonical = await canonicalDestination(userHome, directory);
+    return projected.has(pathKey(canonical)) || await existing(directory);
+  };
+  for (const { clients, skill, target, destination } of nativePlan) {
+    for (const client of clients) {
+      const selectedStorage = path.relative(userHome, target.stagingDirectory);
+      const offRoute = staleStorage(client, selectedStorage);
+      if (offRoute && offRoute !== selectedStorage) {
+        const competing = path.join(userHome, offRoute, "skills", skill.name);
+        const canonical = await canonicalDestination(userHome, competing);
+        if (await existing(competing)) {
+          const message = `${client.name}: stale off-route copy of ${skill.name} at ${competing}; planned destination: ${destination}`;
+          if (!update && !projected.has(pathKey(canonical))) blockers.push(`${message} (requires --update; off-route copy is preserved)`);
+          else warnings.push(message);
+        }
+      }
+      for (const storage of client.secondaryStorage ?? []) {
+        if (storage === selectedStorage) continue;
+        const competing = path.join(userHome, storage, "skills", skill.name);
+        try {
+          if (await available(competing)) warnings.push(`${client.name}: duplicate discovery of ${skill.name} at ${destination} and ${competing}`);
+        } catch (error) {
+          warnings.push(`${client.name}: could not inspect secondary discovery path ${competing}: ${error.message}`);
+        }
+      }
+    }
+  }
+  const packages = [...new Set(nativePlan.map(({ skill }) => skill.name))];
+  for (const observer of clientDefinitions.filter(({ observeOnly, supportsSharedAgentsSkills }) => observeOnly && supportsSharedAgentsSkills)) {
+    try {
+      if (!(await detectedClient(userHome, observer))) continue;
+      for (const name of packages) {
+        const paths = [];
+        for (const storage of [sharedStorage, observer.dedicatedStorage, ...(observer.secondaryStorage ?? [])]) {
+          const directory = path.join(userHome, storage, "skills", name);
+          if (await available(directory)) paths.push(directory);
+        }
+        if (paths.length > 1) warnings.push(`${observer.name}: duplicate discovery of ${name} at ${paths.join(" and ")}`);
+      }
+    } catch (error) {
+      warnings.push(`${observer.name}: could not inspect secondary discovery: ${error.message}`);
+    }
+  }
+  return { warnings, blockers };
 }
 
 /**
- * Install every validated package; explicit updates preserve old packages as backups.
- *
- * @param {{root?: string, hermesHome?: string, userHome?: string, profiles?: string[], clients?: string[], dryRun?: boolean, update?: boolean, purge?: boolean}} options
+ * Resolve the platform's default Hermes profile root.
  */
 export async function resolveHermesHome({ hermesHome, platform = process.platform, localAppData = process.env.LOCALAPPDATA, home = os.homedir() } = {}) {
   if (hermesHome !== undefined) return path.resolve(hermesHome);
@@ -158,103 +339,132 @@ export async function installLocalSkills({
   dryRun = false,
   update = false,
   purge = false,
+  resolveClientVersion,
+  reportPlan,
 } = {}) {
   const packages = await discoverSkillPackages({ root });
+  const checkout = await realpath(root);
+  const source = await realpath(path.join(root, "skills"));
+  const packageClients = new Map();
+  for (const skill of packages) packageClients.set(skill.name, await declaredClient(skill));
   const user = path.resolve(userHome === undefined ? os.homedir() : userHome);
   const hasSelectors = requestedProfiles?.length || requestedClients?.length;
   const selectProfiles = hasSelectors ? requestedProfiles?.length : hermesHome !== undefined || userHome === undefined;
   const selectClients = hasSelectors ? requestedClients?.length : userHome !== undefined || hermesHome === undefined;
   const home = selectProfiles ? await resolveHermesHome({ hermesHome }) : null;
   const profiles = selectProfiles ? await profilesAt(home, requestedProfiles) : [];
-  const clients = selectClients ? await clientsAt(user, requestedClients) : [];
+  const clients = selectClients ? await clientsAt(user, requestedClients, resolveClientVersion ?? ((name) => probeClientVersion(name, checkout))) : [];
   if (!profiles.length && !clients.length) {
     const roots = [home, selectClients && user].filter(Boolean).join(" and ");
     throw new Error(`No local Hermes profiles or supported client configurations found under ${roots}`);
   }
-  const canonicalHome = profiles.length ? await realpath(home) : null;
-  const canonicalUserHome = clients.length ? await realpath(user) : null;
-  const source = await realpath(path.join(root, "skills"));
   const collisions = [];
-  const plan = [];
+  const installs = new Map();
+  const retirements = new Map();
   const batch = randomUUID();
   const locks = new Map();
 
-  const targets = [
-    ...profiles.map((profile) => ({
+  const profileTargets = profiles.map((profile) => ({
       key: `profile:${profile.name}`,
       kind: "hermes",
       name: profile.name,
       profile,
       home: profile.home,
       base: home,
-      canonicalBase: canonicalHome,
       skillsDirectory: path.join(profile.home, "skills"),
       backupDirectory: path.join(profile.home, ".skills-backups"),
       stagingDirectory: profile.home,
-    })),
-    ...clients.map((client) => ({
-      key: `client:${client.name}`,
-      kind: "client",
-      name: client.name,
-      client,
-      home: client.home,
-      base: user,
-      canonicalBase: canonicalUserHome,
-      skillsDirectory: client.skillsDirectory,
-      backupDirectory: client.backupDirectory,
-      stagingDirectory: client.storageDirectory,
-    })),
-  ];
+  }));
+  async function checkedPath(target, destination, operation) {
+    const canonical = await canonicalDestination(target.base, destination);
+    if (within(source, canonical) || within(canonical, source)) {
+      throw new Error(`${operation} destination must not overlap canonical skill source: ${destination}`);
+    }
+    if (within(checkout, canonical)) throw new Error(`${operation} destination must not be inside project checkout: ${destination}`);
+    return canonical;
+  }
+
+  async function addInstall(target, skill) {
+    const lock = target.profile && locks.get(target.profile.name);
+    if (lock) checkRegistration(lock, skill, { allowLegacy: update });
+    const relativePath = target.profile ? skill.relativePath : skill.name;
+    const destination = path.join(target.skillsDirectory, relativePath);
+    const canonical = await checkedPath(target, destination, "Installation");
+    const present = await existing(destination);
+    const backup = present ? path.join(target.backupDirectory, batch, relativePath) : null;
+    if (backup && update) await checkedPath(target, backup, "Backup");
+    const client = target.client;
+    addOperation(installs, { target, profile: target.profile, client, clients: client ? [client] : [],
+      skill, relativePath, destination, canonical, action: present ? "update" : "install", backup });
+  }
 
   for (const profile of profiles) {
     await assertDirectoryChain(home, path.join(profile.home, "skills", ".hub"));
     const lock = await loadHubLock(profile.home);
     locks.set(profile.name, lock);
   }
-  for (const target of targets) {
-    const lock = target.profile ? locks.get(target.profile.name) : null;
+  for (const target of profileTargets) {
+    for (const skill of packages) await addInstall(target, skill);
+  }
+  const selectedClients = new Map(clients.map((client) => [client.name, client]));
+  for (const client of clients) {
+    const compatible = selectedClients.get(client.reusePortableFrom);
     for (const skill of packages) {
-      if (lock) checkRegistration(lock, skill, { allowLegacy: update });
-      const relativePath = target.kind === "hermes" ? skill.relativePath : skill.name;
-      const destination = path.join(target.skillsDirectory, relativePath);
-      await assertDirectoryChain(target.base, destination);
-      const canonicalDestination = path.join(target.canonicalBase, path.relative(target.base, destination));
-      if (source === canonicalDestination || source.startsWith(`${canonicalDestination}${path.sep}`) || canonicalDestination.startsWith(`${source}${path.sep}`)) {
-        throw new Error("Installation destination must not overlap canonical skill source");
-      }
-      const present = await existing(destination);
-      if (present && update) await assertDirectoryChain(target.base, target.backupDirectory);
-      if (present && !update) collisions.push(`${target.name}: ${relativePath.split(path.sep).join("/")}`);
-      plan.push({ target, profile: target.profile, client: target.client, skill, relativePath, destination, action: present ? "update" : "install",
-        backup: present ? path.join(target.backupDirectory, batch, relativePath) : null });
+      const declared = packageClients.get(skill.name);
+      if (declared && declared !== client.name) continue;
+      const storage = declared ? client.dedicatedStorage : compatible?.portableStorage ?? client.portableStorage;
+      const target = nativeTarget(client, storage, user);
+      const canonicalStorage = await checkedPath(target, target.stagingDirectory, "Staging");
+      target.key = `client:${pathKey(canonicalStorage)}`;
+      await addInstall(target, skill);
     }
   }
-  const purgePlan = [];
+  const plan = [...installs.values()];
+  if (!update) {
+    for (const { target, clients: attributed, relativePath, action, destination } of plan) {
+      if (action !== "update") continue;
+      const label = attributed.length ? attributed.map(({ name }) => name).join(", ") : target.name;
+      collisions.push(`${label}: ${relativePath.split(path.sep).join("/")} at ${destination}`);
+    }
+  }
+  const { warnings, blockers } = await discoveryConflicts(plan, user, update);
+  collisions.push(...blockers);
   if (purge) {
+    const targets = [...profileTargets];
+    for (const client of clients) {
+      const storage = new Set([client.portableStorage]);
+      if (client.minimumSharedVersion) storage.add(client.dedicatedStorage);
+      for (const directory of storage) {
+        const target = nativeTarget(client, directory, user);
+        target.key = `client:${pathKey(await canonicalDestination(user, target.stagingDirectory))}`;
+        targets.push(target);
+      }
+    }
     for (const target of targets) {
       const lock = target.profile ? locks.get(target.profile.name) : null;
       for (const legacy of retiredPackages) {
         const relativePath = target.kind === "hermes" ? legacy.relativePath : legacy.name;
         const destination = path.join(target.skillsDirectory, relativePath);
-        await assertDirectoryChain(target.base, destination);
-        const canonicalDestination = path.join(target.canonicalBase, path.relative(target.base, destination));
-        if (source === canonicalDestination || source.startsWith(`${canonicalDestination}${path.sep}`) || canonicalDestination.startsWith(`${source}${path.sep}`)) {
-          throw new Error("Retirement destination must not overlap canonical skill source");
-        }
+        const canonical = await checkedPath(target, destination, "Retirement");
         if (!(await existing(destination))) continue;
         const registration = lock?.data.installed[legacy.name];
         if (registration) checkRegistration(lock, legacy, { allowLegacy: true });
-        await assertDirectoryChain(target.base, target.backupDirectory);
         const backup = path.join(target.backupDirectory, batch, relativePath);
+        await checkedPath(target, backup, "Backup");
         const registrationBackup = registration
           ? path.join(target.backupDirectory, batch, "retired-hermes-registrations", `${relativePath}.json`)
           : null;
-        if (registrationBackup) await assertDirectoryChain(target.base, path.dirname(registrationBackup));
-        purgePlan.push({ target, profile: target.profile, client: target.client, legacy, relativePath, destination, backup, registration, registrationBackup });
+        if (registrationBackup) await checkedPath(target, path.dirname(registrationBackup), "Registration backup");
+        if (installs.has(pathKey(canonical))) throw new Error(`Installation and retirement share a destination: ${destination}`);
+        const client = target.client;
+        addOperation(retirements, { target, profile: target.profile, client, clients: client ? [client] : [],
+          legacy, relativePath, destination, canonical, backup, registration, registrationBackup });
       }
     }
   }
-  if (collisions.length) {
+  const purgePlan = [...retirements.values()];
+  reportPlan?.({ clients, plan, collisions, warnings });
+  if (!dryRun && collisions.length) {
     throw new Error(`Refusing to overwrite existing skill packages:\n${collisions.map((entry) => `- ${entry}`).join("\n")}\nUse --update to back up and replace eligible local copies.`);
   }
 
@@ -267,7 +477,8 @@ export async function installLocalSkills({
     try {
       // Same-filesystem staging allows package-directory renames. Finish copying
       // every package before touching any installed package.
-      for (const target of targets) {
+      for (const target of new Map(plan.map(({ target }) => [target.key, target])).values()) {
+        await assertDirectoryChain(target.base, target.stagingDirectory);
         await mkdir(target.stagingDirectory, { recursive: true });
         await assertDirectoryChain(target.base, target.stagingDirectory);
         staging.set(target.key, await mkdtemp(path.join(target.stagingDirectory, ".skills-staging-")));
@@ -288,7 +499,8 @@ export async function installLocalSkills({
         if (backup) {
           await mkdir(path.dirname(backup), { recursive: true, mode: 0o700 });
           await rename(destination, backup);
-          backups.push({ target: target.name, profile: profile?.name, client: client?.name, skill: skill.name, path: backup });
+          backups.push({ target: target.name, profile: profile?.name, client: client?.name,
+            clients: entry.clients.map(({ name }) => name), skill: skill.name, path: backup });
         }
         const staged = path.join(staging.get(target.key), relativePath);
         let activated = false;
@@ -318,7 +530,8 @@ export async function installLocalSkills({
         await mkdir(path.dirname(backup), { recursive: true, mode: 0o700 });
         await rename(destination, backup);
         const packageBackupIndex = backups.length;
-        backups.push({ kind: "retired-package", target: target.name, profile: profile?.name, client: client?.name, skill: legacy.name, path: backup });
+        backups.push({ kind: "retired-package", target: target.name, profile: profile?.name, client: client?.name,
+          clients: entry.clients.map(({ name }) => name), skill: legacy.name, path: backup });
         try {
           if (registration) {
             await mkdir(path.dirname(registrationBackup), { recursive: true, mode: 0o700 });
@@ -342,14 +555,14 @@ export async function installLocalSkills({
     }
   }
 
-  return { packages, profiles, clients, plan, purgePlan, backups, installed, updated, purged, copied: installed + updated };
+  return { packages, profiles, clients, plan, purgePlan, backups, warnings, collisions, installed, updated, purged, copied: installed + updated };
 }
 
 function usage() {
   return `Usage: node scripts/install-local-skills.mjs [options]
 
-Copies every complete package in this checkout into local Hermes profiles and
-user-global agent skill directories.
+Copies eligible complete packages from this checkout into local Hermes profiles
+and user-global agent skill directories.
 
 Options:
   --profile <name>      Install only this profile; repeat for multiple profiles.
@@ -364,6 +577,10 @@ Options:
 
 With no selectors or home overrides, detected Hermes, Claude Code and Codex
 targets are selected. Antigravity and Grok require explicit --client selection.
+Codex detection requires .codex. Portable Codex and Antigravity packages share
+.agents/skills when Antigravity verifies at 1.5.20 or newer. An older or
+unverified Antigravity uses .gemini/config/skills. Grok reuses Claude Code's
+planned portable copies when both clients are selected.
 On Windows, an existing LOCALAPPDATA/Hermes takes precedence over ~/.hermes.
 With no selectors, --hermes-home alone selects only Hermes profiles, and
 --user-home alone selects only native clients; both roots enable both families.
@@ -372,7 +589,8 @@ With no selectors, --hermes-home alone selects only Hermes profiles, and
 to opt in to the other family. An omitted root then uses its normal user-home
 default: --user-home does not rebase Hermes, and HERMES_HOME is not used.
 
-Without --update, existing packages are refused. Updates replace entire packages,
+Without --update, existing destinations and stale off-route copies block
+installation. Updates leave off-route copies in place and replace entire packages,
 including stale support files; old packages remain under each target's
 .skills-backups/<batch>/ path. Unrelated skills are untouched. Stop affected
 agents before updating. Do not run concurrent installers. This local copy does
@@ -432,35 +650,42 @@ async function main() {
     console.log(usage());
     return;
   }
-  const result = await installLocalSkills(options);
+  const result = await installLocalSkills({
+    ...options,
+    reportPlan({ clients, warnings }) {
+      for (const client of clients) {
+        const check = client.versionCheck;
+        if (!check) continue;
+        const observed = check.version ?? check.reason;
+        console.log(`agy version check: ${observed}, minimum ${check.minimum}, portable route ${client.skillsDirectory}`);
+      }
+      for (const warning of warnings) console.warn(`Warning: ${warning}`);
+    },
+  });
   const action = options.dryRun ? "Would install" : "Installed";
-  for (const profile of result.profiles) {
-    if (options.update) {
-      const entries = result.plan.filter((entry) => entry.profile?.name === profile.name);
-      const installs = entries.filter((entry) => entry.action === "install").length;
-      console.log(`${action} ${installs} and ${options.dryRun ? "update" : "updated"} ${entries.length - installs} skill packages in ${profile.name}.`);
+  for (const entries of Map.groupBy(result.plan, ({ target }) => target.key).values()) {
+    const { target } = entries[0];
+    const clients = [...new Set(entries.flatMap((entry) => entry.clients.map(({ name }) => name)))];
+    const label = clients.length ? clients.join(", ") : target.name;
+    const installs = entries.filter((entry) => entry.action === "install").length;
+    if (options.update || installs !== entries.length) {
+      console.log(`${action} ${installs} and ${options.dryRun ? "update" : "updated"} ${entries.length - installs} skill packages in ${label}.`);
     } else {
-      console.log(`${action} ${result.packages.length} skill package${result.packages.length === 1 ? "" : "s"} into ${profile.name}.`);
+      console.log(`${action} ${installs} skill package${installs === 1 ? "" : "s"} into ${label}.`);
     }
+    console.log(`Destination: ${target.skillsDirectory}`);
   }
-  for (const client of result.clients) {
-    if (options.update) {
-      const entries = result.plan.filter((entry) => entry.client?.name === client.name);
-      const installs = entries.filter((entry) => entry.action === "install").length;
-      console.log(`${action} ${installs} and ${options.dryRun ? "update" : "updated"} ${entries.length - installs} skill packages in ${client.name}.`);
-    } else {
-      console.log(`${action} ${result.packages.length} skill package${result.packages.length === 1 ? "" : "s"} into ${client.name}.`);
-    }
+  if (options.dryRun && result.collisions.length) {
+    for (const collision of result.collisions) console.error(`Blocked: ${collision}`);
+    console.error("Use --update to back up and replace eligible local copies.");
+    process.exitCode = 1;
   }
   if (options.purge) {
     const verb = options.dryRun ? "Would purge" : "Purged";
-    for (const profile of result.profiles) {
-      const count = result.purgePlan.filter((entry) => entry.profile?.name === profile.name).length;
-      if (count) console.log(`${verb} ${count} historical skill package${count === 1 ? "" : "s"} from ${profile.name}.`);
-    }
-    for (const client of result.clients) {
-      const count = result.purgePlan.filter((entry) => entry.client?.name === client.name).length;
-      if (count) console.log(`${verb} ${count} historical skill package${count === 1 ? "" : "s"} from ${client.name}.`);
+    for (const entries of Map.groupBy(result.purgePlan, ({ target }) => target.key).values()) {
+      const { target } = entries[0];
+      const clients = [...new Set(entries.flatMap((entry) => entry.clients.map(({ name }) => name)))];
+      console.log(`${verb} ${entries.length} historical skill package${entries.length === 1 ? "" : "s"} from ${clients.join(", ") || target.name}: ${target.skillsDirectory}`);
     }
   }
   for (const backup of result.backups) console.log(`Backup: ${backup.path}`);

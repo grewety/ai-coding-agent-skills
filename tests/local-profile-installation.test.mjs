@@ -63,7 +63,7 @@ test("native Hermes discovery and explicit Antigravity and Grok copies", async (
   await mkdir(path.join(f.userHome, ".grok"));
   const defaultClients = await installLocalSkills({ root: f.root, userHome: f.userHome, dryRun: true });
   assert.deepEqual(defaultClients.clients.map(({ name }) => name), ["claude-code", "codex"]);
-  const options = { root: f.root, userHome: f.userHome, clients: ["agy", "grok"] };
+  const options = { root: f.root, userHome: f.userHome, clients: ["agy", "grok"], resolveClientVersion: () => null };
   await installLocalSkills(options);
   await sourceAndDestinationMatch(f.source, path.join(f.userHome, ".gemini", "config", "skills", "demo"));
   const grok = path.join(f.userHome, ".grok", "skills", "demo");
@@ -78,6 +78,226 @@ test("native Hermes discovery and explicit Antigravity and Grok copies", async (
   assert.equal(await readFile(path.join(backup.path,"local.md"),"utf8"), "Preserve via backup\n");
   await assert.rejects(fs.lstat(path.join(grok,"local.md")), {code:"ENOENT"});
   await sourceAndDestinationMatch(f.source, grok);
+});
+
+test("the four-client plan stages and writes one shared and one Claude copy per portable package", async (t) => {
+  const selections = ["codex", "agy", "claude-code", "grok"];
+  for (const names of [selections, [...selections].reverse()]) await t.test(names.join(", "), async (t) => {
+    const f = await fixture(t);
+    for (const directory of [".codex", ".gemini", ".claude", ".grok", ".config/opencode"]) {
+      await mkdir(path.join(f.userHome, directory), { recursive: true });
+    }
+    const options = { root: f.root, userHome: f.userHome, clients: names, resolveClientVersion: () => "agy 1.5.20\n" };
+    const shared = path.join(f.userHome, ".agents", "skills", "demo");
+    const claude = path.join(f.userHome, ".claude", "skills", "demo");
+    const preview = await installLocalSkills({ ...options, dryRun: true });
+    assert.equal(preview.copied, 0);
+    assert.deepEqual(new Map(preview.plan.map(({ destination, clients }) => [destination, clients.map(({ name }) => name).sort()])),
+      new Map([[shared, ["agy", "codex"]], [claude, ["claude-code", "grok"]]]));
+    assert.match(preview.warnings.join("\n"), /opencode: duplicate discovery of demo/);
+    assert.doesNotMatch(preview.warnings.join("\n"), /grok: duplicate discovery/);
+    await assert.rejects(stat(path.join(f.userHome, ".agents")), { code: "ENOENT" });
+
+    const stage = t.mock.method(fs, "mkdtemp");
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    const result = await installLocalSkills(options);
+    assert.equal(stage.mock.callCount(), 2);
+    assert.equal(result.installed, 2);
+    for (const destination of [shared, claude]) await sourceAndDestinationMatch(f.source, destination);
+    for (const directory of [".codex", ".gemini/config", ".grok", ".config/opencode"]) {
+      await assert.rejects(stat(path.join(f.userHome, directory, "skills")), { code: "ENOENT" });
+    }
+    await writeFile(path.join(shared, "local.md"), "Shared local edits.");
+    const refreshed = await installLocalSkills({ ...options, update: true });
+    assert.equal(refreshed.updated, 2);
+    assert.equal(refreshed.backups.length, 2);
+    const backup = refreshed.backups.find(({ clients }) => clients.includes("codex"));
+    assert.deepEqual([...backup.clients].sort(), ["agy", "codex"]);
+    assert.equal(await readFile(path.join(backup.path, "local.md"), "utf8"), "Shared local edits.");
+  });
+});
+
+test("Antigravity verifies its release before sharing and never creates Codex detection", async (t) => {
+  const cases = [
+    { version: "v1.5.25", route: ".agents", observed: "1.5.25" },
+    { version: "1.5.9", route: ".gemini/config", observed: "1.5.9" },
+    { version: null, route: ".gemini/config", reason: "executable missing" },
+    { version: "1.5.20-rc.1", route: ".gemini/config", reason: "unverified version output" },
+    { version: "unexpected", route: ".gemini/config", reason: "unverified version output" },
+    { version: new Error("could not read binary"), route: ".gemini/config", reason: "version query failed" },
+  ];
+  for (const { version, route, observed, reason } of cases) await t.test(String(version), async (t) => {
+    const f = await fixture(t);
+    await mkdir(path.join(f.userHome, ".gemini"));
+    const base = { root: f.root, userHome: f.userHome };
+    const options = { ...base, clients: ["agy"], resolveClientVersion(name) {
+      assert.equal(name, "agy");
+      if (version instanceof Error) throw version;
+      return version;
+    } };
+    const destination = path.join(f.userHome, route, "skills", "demo");
+    for (const dryRun of [true, false]) {
+      const { clients: [agy], plan } = await installLocalSkills({ ...options, dryRun });
+      assert.equal(plan[0].destination, destination);
+      assert.equal(agy.versionCheck.minimum, "1.5.20");
+      assert.equal(agy.versionCheck.version, observed);
+      assert.equal(agy.versionCheck.reason, reason);
+      if (dryRun) await assert.rejects(stat(destination), { code: "ENOENT" });
+    }
+    await sourceAndDestinationMatch(f.source, destination);
+    await assert.rejects(installLocalSkills(base), /No local Hermes profiles or supported client configurations/);
+    await assert.rejects(installLocalSkills({ ...base, clients: ["codex"] }), /Client 'codex' is not detected/);
+    await assert.rejects(stat(path.join(f.userHome, ".codex")), { code: "ENOENT" });
+  });
+});
+
+test("the CLI reports Antigravity's missing version and fallback in preview and live output", async (t) => {
+  const f = await fixture(t);
+  await mkdir(path.join(f.userHome, ".gemini"));
+  const env = { ...process.env, PATH: f.userHome };
+  const args = [script, "--user-home", f.userHome, "--client", "agy"];
+  for (const mode of [["--dry-run"], []]) {
+    const output = execFixtureSync(process.execPath, [...args, ...mode], { cwd: f.root, env, encoding: "utf8" });
+    assert.match(output, /agy version check: executable missing, minimum 1\.5\.20, portable route .*\.gemini[\\/]config[\\/]skills/);
+  }
+});
+
+test("stale Grok, Antigravity and shared copies block live writes and survive authorized update", async (t) => {
+  for (const fixtureCase of [
+    { clients: ["grok", "claude-code"], config: [".grok", ".claude"], stale: ".grok", planned: ".claude", name: "grok" },
+    { clients: ["agy"], config: [".gemini"], stale: ".gemini/config", planned: ".agents", name: "agy", version: "1.5.25" },
+    { clients: ["codex"], config: [".codex"], stale: ".agents", planned: ".codex", name: "codex", declared: "codex" },
+  ]) await t.test(fixtureCase.stale, async (t) => {
+    const f = await fixture(t);
+    for (const config of fixtureCase.config) await mkdir(path.join(f.userHome, config));
+    if (fixtureCase.declared) {
+      const file = path.join(f.source, "SKILL.md");
+      await writeFile(file, (await readFile(file, "utf8")).replace("version:", `metadata:\n  local-install-client: ${fixtureCase.declared}\nversion:`));
+    }
+    const stale = path.join(f.userHome, fixtureCase.stale, "skills", "demo");
+    const planned = path.join(f.userHome, fixtureCase.planned, "skills", "demo");
+    await mkdir(stale, { recursive: true });
+    await writeFile(path.join(stale, "SKILL.md"), "Stale local edits.");
+    const options = installOptions(f, { clients: fixtureCase.clients, profiles: ["default"], resolveClientVersion: () => fixtureCase.version });
+    const preview = await installLocalSkills({ ...options, dryRun: true });
+    assert.equal(preview.collisions.length, 1);
+    for (const part of [fixtureCase.name, stale, planned, "requires --update"]) assert.ok(preview.collisions[0].includes(part));
+    await assert.rejects(installLocalSkills(options), /stale off-route copy/);
+    await assert.rejects(stat(planned), { code: "ENOENT" });
+    await assert.rejects(stat(path.join(f.hermesHome, "skills")), { code: "ENOENT" });
+    const updated = await installLocalSkills({ ...options, update: true });
+    assert.equal(updated.backups.length, 0);
+    assert.ok(updated.warnings.some((warning) => warning.includes(stale)));
+    await sourceAndDestinationMatch(f.source, planned);
+    assert.equal(await readFile(path.join(stale, "SKILL.md"), "utf8"), "Stale local edits.");
+  });
+});
+
+test("explicit Claude and Grok declarations bypass portable reuse and preserve Hermes routing", async (t) => {
+  const f = await fixture(t);
+  for (const [name, client] of [["claude-only", "claude-code"], ["grok-only", "grok"]]) {
+    const directory = path.join(path.dirname(f.source), name);
+    await mkdir(directory);
+    await writeFile(path.join(directory, "SKILL.md"), `---\nname: ${name}\ndescription: A dedicated skill.\nversion: 1.0.0\nmetadata:\n  local-install-client: ${client}\n---\n# Skill\n`);
+  }
+  for (const config of [".claude", ".grok"]) await mkdir(path.join(f.userHome, config));
+  const result = await installLocalSkills(installOptions(f, { clients: ["grok", "claude-code"], profiles: ["default"] }));
+  for (const [name, target, client] of [["claude-only", ".claude", "claude-code"], ["grok-only", ".grok", "grok"]]) {
+    const [entry] = result.plan.filter((candidate) => candidate.client && candidate.skill.name === name);
+    assert.equal(result.plan.filter((candidate) => candidate.client && candidate.skill.name === name).length, 1);
+    assert.deepEqual(entry.clients.map(({ name }) => name), [client]);
+    assert.equal(entry.destination, path.join(f.userHome, target, "skills", name));
+    assert.ok((await stat(entry.destination)).isDirectory());
+    assert.ok((await stat(path.join(f.hermesHome, "skills", "software-development", name))).isDirectory());
+  }
+  assert.deepEqual(await readdir(path.join(f.userHome, ".grok", "skills")), ["grok-only"]);
+});
+
+test("invalid native declarations stop preflight across all targets", async (t) => {
+  for (const value of ["null", '""', '["codex"]', "opencode"]) await t.test(value, async (t) => {
+    const f = await fixture(t);
+    const file = path.join(f.source, "SKILL.md");
+    await writeFile(file, (await readFile(file, "utf8")).replace("version:", `metadata:\n  local-install-client: ${value}\nversion:`));
+    await mkdir(path.join(f.userHome, ".codex"));
+    await assert.rejects(installLocalSkills(installOptions(f)), /Invalid metadata.local-install-client/);
+    await assert.rejects(stat(path.join(f.userHome, ".agents")), { code: "ENOENT" });
+    await assert.rejects(stat(path.join(f.hermesHome, "skills")), { code: "ENOENT" });
+  });
+});
+
+test("secondary Claude discovery is advisory for standalone Grok", async (t) => {
+  const f = await fixture(t);
+  await mkdir(path.join(f.userHome, ".grok"));
+  const claude = path.join(f.userHome, ".claude", "skills", "demo");
+  await mkdir(claude, { recursive: true });
+  await writeFile(path.join(claude, "SKILL.md"), "Existing Claude copy.");
+  const result = await installLocalSkills(installOptions(f, { clients: ["grok"] }));
+  assert.equal(result.installed, 1);
+  assert.match(result.warnings[0], /grok: duplicate discovery of demo/);
+  assert.equal(await readFile(path.join(claude, "SKILL.md"), "utf8"), "Existing Claude copy.");
+});
+
+test("shared routing refuses symlink chains, including stale paths, and checkout destinations", async (t) => {
+  for (const relative of [".agents", ".codex/skills"]) await t.test(relative, async (t) => {
+    const f = await fixture(t);
+    const outside = path.join(f.directory, "outside");
+    await mkdir(outside);
+    await mkdir(path.join(f.userHome, ".codex"));
+    await symlink(outside, path.join(f.userHome, relative), "junction");
+    await assert.rejects(installLocalSkills(installOptions(f, { clients: ["codex"], profiles: ["default"] })), /symlink/);
+    assert.deepEqual(await readdir(outside), []);
+    await assert.rejects(stat(path.join(f.hermesHome, "skills")), { code: "ENOENT" });
+  });
+  const f = await fixture(t);
+  await mkdir(path.join(f.root, ".codex"));
+  await assert.rejects(installLocalSkills({ root: f.root, userHome: f.root, clients: ["codex"] }), /inside project checkout/);
+  await assert.rejects(stat(path.join(f.root, ".agents")), { code: "ENOENT" });
+});
+
+test("qualified Antigravity purge keeps its historic destination and deduplicates shared retirement", async (t) => {
+  const f = await fixture(t);
+  for (const config of [".gemini", ".codex"]) await mkdir(path.join(f.userHome, config));
+  const historic = [".agents", ".gemini/config"].map((directory) => path.join(f.userHome, directory, "skills", "phased-plan-next"));
+  for (const directory of historic) {
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, "SKILL.md"), "Historical local copy.");
+  }
+  const result = await installLocalSkills(installOptions(f, { clients: ["agy", "codex"], resolveClientVersion: () => "1.5.25", purge: true }));
+  assert.equal(result.purged, 2);
+  assert.equal(result.backups.length, 2);
+  for (const backup of result.backups) assert.equal(await readFile(path.join(backup.path, "SKILL.md"), "utf8"), "Historical local copy.");
+  for (const directory of historic) await assert.rejects(stat(directory), { code: "ENOENT" });
+});
+
+test("a failed native activation restores its package and reports earlier shared progress", async (t) => {
+  const f = await fixture(t);
+  for (const config of [".codex", ".gemini", ".claude"]) await mkdir(path.join(f.userHome, config));
+  const options = installOptions(f, { clients: ["codex", "agy", "claude-code"], resolveClientVersion: () => "1.5.25" });
+  await installLocalSkills(options);
+  const shared = path.join(f.userHome, ".agents", "skills", "demo");
+  const claude = path.join(f.userHome, ".claude", "skills", "demo");
+  await writeFile(path.join(shared, "SKILL.md"), "Shared local copy.");
+  await writeFile(path.join(claude, "SKILL.md"), "Claude local copy.");
+  const rename = fs.rename;
+  t.mock.method(fs, "rename", async (from, to) => {
+    if (to === claude && path.basename(path.dirname(from)).startsWith(".skills-staging-")) {
+      throw new Error("Injected native activation failure");
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  await assert.rejects(installLocalSkills({ ...options, update: true }), (error) => {
+    assert.match(error.message, /Injected native activation failure.*Earlier packages may already be installed, updated, or purged/);
+    const backup = error.message.split("Preserved backup locations: ")[1];
+    assert.ok(backup.startsWith(path.join(f.userHome, ".agents", ".skills-backups")));
+    assert.doesNotMatch(backup, /, /);
+    assert.equal(path.basename(backup), "demo");
+    return true;
+  });
+  await sourceAndDestinationMatch(f.source, shared);
+  assert.equal(await readFile(path.join(claude, "SKILL.md"), "utf8"), "Claude local copy.");
 });
 
 test("Windows client-only install never probes ambient Hermes storage", async (t) => {
@@ -143,7 +363,8 @@ test("CLI home-root isolation applies to --all and explicit selectors opt in to 
   ];
   for (const [args, expected] of cases) await t.test(args.join(" ") || "default roots", () => {
     const output = execFixtureSync(process.execPath, [script, ...args, "--dry-run"], {
-      cwd: f.root, encoding: "utf8", env: { ...process.env, HOME: f.ambientHome, USERPROFILE: f.ambientHome },
+      cwd: f.root, encoding: "utf8",
+      env: { ...process.env, HOME: f.ambientHome, USERPROFILE: f.ambientHome, LOCALAPPDATA: path.join(f.ambientHome, "appdata") },
     });
     assert.deepEqual([...output.matchAll(/Would install 9 skill packages into ([\w-]+)\./g)].map((match) => match[1]), expected);
   });

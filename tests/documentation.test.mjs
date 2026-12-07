@@ -305,6 +305,12 @@ test("local installation docs distinguish source, migration, profile scope, and 
   assert.match(section, /~\/\.claude\/skills/);
   assert.match(section, /~\/\.agents\/skills/);
   assert.match(section, /--client claude-code/);
+  assert.match(section, /detects Codex from `~\/\.codex` alone/);
+  assert.match(section, /1\.5\.20[\s\S]*unverified version uses `~\/\.gemini\/config\/skills`/);
+  assert.match(section, /Grok reuses each planned portable Claude Code copy/);
+  assert.match(section, /metadata\.local-install-client/);
+  assert.match(section, /stale off-route[\s\S]*preserves off-route copies/);
+  assert.match(section, /physical install and update[\s\S]*duplicate discovery warnings/);
   assert.match(section, /never writes a project skill directory/i);
   assert.match(section, /--hermes-home/);
   assert.match(section, /--user-home/);

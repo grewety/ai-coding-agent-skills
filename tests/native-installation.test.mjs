@@ -32,15 +32,17 @@ async function setup(t) {
   return { readme, helper, scratch, home, env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: "" } };
 }
 
-test("documented recipes copy nine complete packages to all four native user locations", async (t) => {
+test("documented recipes copy nine complete packages to each native user location", async (t) => {
   const f = await setup(t);
-  for (const [heading, directory] of [["Claude Code", ".claude/skills"], ["Codex", ".agents/skills"], ["Kilo", ".kilo/skills"], ["Pi", ".pi/agent/skills"]]) {
+  for (const [heading, directory] of [["Claude Code", ".claude/skills"], ["Codex", ".agents/skills"], ["Kilo", ".kilo/skills"], ["Pi", ".agents/skills"]]) {
     const section = f.readme.split(`### ${heading}\n`)[1]?.split(/\n### |\n## /)[0];
     assert.ok(section, `missing ${heading} installation section`);
     const command = section.match(/```sh\n([\s\S]*?)\n```/)?.[1];
     assert.ok(command, `missing ${heading} executable recipe`);
-    execFixtureSync("sh", ["-c", f.helper + "\n" + command], { cwd: f.scratch, env: f.env });
-    const destination = path.join(f.home, directory);
+    const home = path.join(f.home, heading);
+    await mkdir(home);
+    execFixtureSync("sh", ["-c", f.helper + "\n" + command], { cwd: f.scratch, env: { ...f.env, HOME: home } });
+    const destination = path.join(home, directory);
     assert.deepEqual((await readdir(destination)).sort(), [...names].sort());
     for (const name of names) {
       assert.deepEqual(await readFile(path.join(destination, name, "SKILL.md")), await readFile(path.join(root, "skills", packages[name], "SKILL.md")));
@@ -74,6 +76,18 @@ test("documented recipes copy nine complete packages to all four native user loc
       assert.deepEqual(await readFile(path.join(destination, "openspec-delivery", file)), await readFile(path.join(root, "skills", packages["openspec-delivery"], file)));
     }
   }
+});
+
+test("the documented Pi-specific recipe respects an isolated configured directory", async (t) => {
+  const f = await setup(t);
+  const section = f.readme.split("### Pi\n")[1]?.split(/\n### |\n## /)[0];
+  assert.ok(section);
+  const [, dedicated] = [...section.matchAll(/```sh\n([\s\S]*?)\n```/g)];
+  assert.ok(dedicated);
+  const pi = path.join(f.home, "custom-pi");
+  execFixtureSync("sh", ["-c", f.helper + "\n" + dedicated[1]], { cwd: f.scratch, env: { ...f.env, PI_CODING_AGENT_DIR: pi } });
+  assert.deepEqual((await readdir(path.join(pi, "skills"))).sort(), [...names].sort());
+  assert.deepEqual(await readdir(f.home), ["custom-pi"]);
 });
 
 test("native helper refuses collisions before copying any other skill", async (t) => {

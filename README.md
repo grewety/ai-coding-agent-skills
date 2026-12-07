@@ -291,7 +291,7 @@ authorization; it does not bypass scanning or resolve existing-copy conflicts.
 Fresh installs register the current `grewety.github.io` well-known source and refuse an orphaned legacy `forgegod.github.io` lock entry without `--update`. Explicit `--update` transitions an exact legacy registration at its managed path to `grewety.github.io`; explicit `--purge` recognizes legacy-registered retired historical packages. Other source or install-path mismatches are refused before any selected profile changes.
 
 Run these commands from the reviewed repository checkout. Local installation
-copies this checkout's bytes to every selected target. Only selected Hermes
+copies this checkout's bytes to each eligible destination. Only selected Hermes
 profiles register the public source for future Hermes updates; local installation
 does not download the published version or start a skill workflow.
 
@@ -305,18 +305,28 @@ does not download the published version or start a skill workflow.
 
 The local commands default to all recognized profiles, not just the active profile,
 plus detected user-global Claude Code and Codex installations. An existing
-`~/.claude` receives packages under `~/.claude/skills/<skill-name>/`; an existing
-`~/.codex` or `~/.agents` receives them under `~/.agents/skills/<skill-name>/`.
+`~/.claude` receives packages under `~/.claude/skills/<skill-name>/`. The installer
+detects Codex from `~/.codex` alone and puts its portable packages in
+`~/.agents/skills/<skill-name>/`.
 An absent client is left untouched. The installer never writes a project skill directory.
 Project paths such as `$PWD/.claude/skills` and `$PWD/.agents/skills` stay untouched.
 
 Use `--profile <name>` to limit the run to Hermes profiles, or `--client
 claude-code` / `--client codex` to limit it to detected global native clients.
 Use explicit `--client agy` or `--client grok` for installations under the
-detected `~/.gemini` or `~/.grok` configurations. Antigravity receives packages
-in `~/.gemini/config/skills`. Grok receives packages in `~/.grok/skills` and also
-discovers existing Claude skills from `~/.claude/skills`. Select one destination
-for Grok to avoid duplicate discovery. See [Antigravity skill discovery](https://antigravity.google/docs/skills).
+detected `~/.gemini` or `~/.grok` configurations. Antigravity shares
+`~/.agents/skills` with Codex when its installed version verifies at 1.5.20
+or later. An older or unverified version uses `~/.gemini/config/skills`.
+Grok reuses each planned portable Claude Code copy in `~/.claude/skills`
+when both clients are selected. A standalone Grok selection uses `~/.grok/skills`.
+See [Antigravity skill discovery](https://antigravity.google/docs/skills).
+
+All nine packages are portable. An optional `metadata.local-install-client`
+string in a package's `SKILL.md` restricts its native install to that client's
+dedicated directory. A Claude Code declaration credits Claude Code alone,
+although Grok can discover the Claude directory at runtime. A Grok declaration
+installs only into Grok's dedicated directory. Hermes still gets its usual copy
+when selected.
 Selectors may be combined; `--all` selects every recognized target within the
 home-root scope below and cannot be combined with either selector.
 `--hermes-home <path>` selects an alternate base containing the default profile
@@ -364,14 +374,14 @@ npm run install:local -- --client claude-code
 npm run install:local -- --client codex
 ```
 
-Preview a targeted Antigravity or Grok installation:
+Preview all four native clients together to see both shared destinations and
+the Antigravity version check:
 
 ```sh
-npm run install:local -- --client agy --dry-run
-npm run install:local -- --client grok --dry-run
+npm run install:local -- --client codex --client agy --client claude-code --client grok --dry-run
 ```
 
-Apply the selected installation by rerunning its command without `--dry-run`:
+Use these commands when installing only Antigravity or only Grok:
 
 ```sh
 npm run install:local -- --client agy
@@ -387,8 +397,11 @@ npm run install:local -- --update
 ```
 
 Use `--profile <name>` or `--client <name>` (both repeatable) to limit updates,
-just as for installation. Without `--update`, existing package destinations are
-refused. Hermes copies preserve canonical category/package paths; native clients
+just as for installation. Existing package destinations and stale off-route
+copies block a live run without `--update`. For example, a former Grok copy in
+`~/.grok/skills` is stale when the plan credits Grok to Claude Code. An update
+permits the plan to proceed and preserves off-route copies for separate review.
+Hermes copies preserve canonical category/package paths; native clients
 use their global flat `<skill-name>/` directory. Bare Hermes directories and absent
 native client configurations are ignored.
 
@@ -422,8 +435,12 @@ Source validation and destination preflight cover all selected targets; symlink
 destinations/parents and source overlap are refused. All copies are staged before
 replacing installed packages. This is not an all-targets transaction: a runtime
 failure can leave earlier packages installed, updated, or purged; inspect the
-error and backups before retrying. `--dry-run` previews install/update counts without creating copies or
-backups. Stop agents using the selected targets and avoid concurrent installers
+error and backups before retrying. `--dry-run` shows physical install and update
+counts by destination, client attribution, and duplicate discovery warnings
+without writing. An observed OpenCode configuration can discover both the shared
+and Claude directories. Grok can discover a pre-existing Claude copy in a
+standalone Grok run. The installer reports these overlaps without editing either
+client's configuration. Stop agents using the selected targets and avoid concurrent installers
 or source edits during updates; start fresh sessions afterwards.
 
 This is a direct local copy for a checkout you have reviewed; it does **not** run
@@ -727,14 +744,16 @@ install_reviewed_skills "$HOME/.agents/skills"
 For project-only installation, use `install_reviewed_skills "$PWD/.agents/skills"`
 from the target repository. Open `/skills` or mention `$openspec-delivery` in
 Codex CLI/the IDE extension. Codex detects skill changes automatically; restart
-if the new entries do not appear. `.agents/skills` is also consumed by some other
-agents, so this location is shared rather than Codex-exclusive.
+if the new entries do not appear. Reuse an existing portable copy in
+`~/.agents/skills` from another compatible client. Codex can also discover
+`~/.codex/skills`, so review same-name copies before switching routes.
 
 Reference: [OpenAI local skill discovery](https://learn.chatgpt.com/docs/build-skills).
 
 ### Kilo
 
-Current Kilo CLI and the current VS Code platform use `.kilo`:
+Use the dedicated `.kilo` route for the current Kilo CLI and VS Code platform
+while shared user-directory discovery remains unverified for this setup:
 
 ```sh
 install_reviewed_skills "$HOME/.kilo/skills"
@@ -757,8 +776,17 @@ and [legacy Kilo skills](https://github.com/Kilo-Org/kilocode-legacy/blob/main/d
 
 ### Pi
 
-Personal installation for the Pi coding agent defaults to `~/.pi/agent/skills/`.
-The command also honors an explicitly configured `PI_CODING_AGENT_DIR`:
+Use the shared `~/.agents/skills/` directory for portable packages on Pi.
+If another compatible client already installed the packages there, Pi can reuse
+that copy.
+
+```sh
+install_reviewed_skills "$HOME/.agents/skills"
+```
+
+For a Pi-specific installation, use its dedicated directory instead. The
+default is `~/.pi/agent/skills`, and this command honors an explicitly
+configured `PI_CODING_AGENT_DIR`:
 
 ```sh
 install_reviewed_skills "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/skills"
@@ -766,8 +794,8 @@ install_reviewed_skills "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/skills"
 
 For project-only installation, use `install_reviewed_skills "$PWD/.pi/skills"`
 from the target project and review its project-trust prompt. Start a new session
-or run `/reload`, then invoke `/skill:openspec-delivery`. Pi also discovers
-`.agents/skills`; avoid copying the same skill into both locations.
+or run `/reload`, then invoke `/skill:openspec-delivery`. Keep one user-level
+copy of each portable package across the shared and Pi-specific directories.
 
 References: [Pi skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)
 and [Pi agent/project directories](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md).
