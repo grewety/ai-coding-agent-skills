@@ -326,6 +326,16 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
   const stolen = runClaim(two, opts("steal", first, { card: cardFile, confirm: true }), fixture);
   assert.equal(stolen.record.epoch, revoked.record.epoch + 1);
   assert.equal(runClaim(two, opts("release", first), fixture).record.state, "released");
+  assert.throws(() => runClaim(one, opts("acquire", first), fixture), { result: "claim-lost", message: /brief-claim settle/ });
+  assert.throws(() => runClaim(one, opts("inspect", first), fixture), { result: "claim-lost" });
+  const beforeRetirement = protectedRefs();
+  const retired = runClaim(one, opts("settle", first), fixture);
+  assert.equal(retired.result, "superseded-checkpoint-retired");
+  assert.equal(retired.record.state, "released");
+  assert.equal(protectedRefs(), beforeRetirement);
+  assert.equal(await exists(path.join(ledger.directory, first + ".json")), false);
+  assert.equal(runClaim(one, opts("acquire", first), fixture).record.epoch, stolen.record.epoch + 1);
+  runClaim(one, opts("release", first), fixture);
   assert.equal(runClaim(two, opts("gc", first), fixture).record.state, "gc");
 
   const foreign = path.join(root, "foreign");
@@ -337,10 +347,89 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
   commitFixture(foreign);
   gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
   assert.throws(() => runClaim(two, opts("renew", third), fixture), { result: "claim-lost" });
+  assert.throws(() => runClaim(two, opts("settle", third), fixture), { result: "claim-lost" });
+  const closed = { ...forged, seq: forged.seq + 1, state: "released", expires_at: forged.renewed_at };
+  await write(foreign, prefix + "/" + closed.epoch + "-" + closed.nonce + "-" + closed.seq + ".json", JSON.stringify(closed) + "\n");
+  gitIn(foreign, "add", "--", prefix);
+  commitFixture(foreign);
+  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
+  assert.equal(runClaim(two, opts("settle", third), fixture).result, "superseded-checkpoint-retired");
   gitIn(foreign, "rm", "-r", "--", prefix);
   commitFixture(foreign);
   gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
   assert.throws(() => runClaim(one, opts("acquire", third), fixture), { result: "claim-lost" });
+});
+
+test("first shared roster requires its exact confirmed card with or without a shared profile", async (t) => {
+  const root = await scratch(t);
+  const source = path.join(root, "seed");
+  gitIn(root, "init", "-qb", "main", source);
+  const original = (project) => markdown({
+    data: { type: "project", project_key: project, repository: "fixture/product" },
+    body: "# Profile\n\nowners: This text belongs to the body.\n",
+  });
+  const register = async (target, project) => {
+    await mkdir(path.join(target, "projects", project), { recursive: true });
+    await write(target, "projects/" + project + "/PROJECT.md", original(project));
+  };
+  await register(source, "existing");
+  gitIn(source, "add", ".");
+  commitFixture(source);
+  gitIn(source, "branch", "claims");
+  const remote = path.join(root, "protected.git");
+  gitIn(root, "clone", "--bare", source, remote);
+  await protectClaimFixture(remote);
+  const fixture = claimFixtureProvider(remote);
+  const { runClaim, claimSnapshot } = await loadWiki("wiki-claims");
+  const { checkVault } = await loadWiki("wiki-check");
+  const previousOperator = process.env.WIKI_OPERATOR;
+  try {
+    delete process.env.WIKI_OPERATOR;
+    for (const project of ["existing", "new"]) {
+      const vault = path.join(root, project);
+      const file = "projects/" + project + "/PROJECT.md";
+      gitIn(root, "clone", remote, vault);
+      if (project === "new") await register(vault, project);
+      const { snapshot } = claimSnapshot(vault, { online: true }, fixture);
+      const options = { project, operation: "roster", owner: "alice", owners: "alice,bob" };
+      const rosterFile = path.join(root, project + "-card.json");
+      const checkRoster = () => checkVault(vault, { claimFixture: fixture })
+        .filter((finding) => finding.file === file && finding.rule === "claim-owner");
+      const edited = original(project).replace("\n---\n", '\nowners: "alice,bob"\n---\n');
+      await write(vault, file, edited.replace('"alice,bob"', "null"));
+      gitIn(vault, "add", "--", file);
+      assert.equal(checkRoster().length, 2);
+      await write(vault, file, edited);
+      gitIn(vault, "add", "--", file);
+      assert.equal(checkRoster().length, 2);
+      assert.throws(() => runClaim(vault, { ...options, action: "card", owner: "carol" }, fixture), { result: "owner-mismatch" });
+      const card = runClaim(vault, { ...options, action: "card" }, fixture);
+      assert.equal(card.ledger_oid, snapshot.oid);
+      assert.equal(card.shared_oid, snapshot.sharedOid);
+      assert.equal(card.profile_sha256, project === "new" ? "absent" : createHash("sha256").update(original(project)).digest("hex"));
+      await writeFile(rosterFile, JSON.stringify(card));
+      assert.equal(checkRoster().length, 2);
+      const apply = { ...options, action: "roster", card: rosterFile, confirm: true };
+      assert.throws(() => runClaim(vault, { ...apply, owners: "alice,carol" }, fixture), { result: "needs-operator-card" });
+      assert.equal(runClaim(vault, apply, fixture).result, "roster");
+      assert.equal(await read(vault, file), edited);
+      assert.deepEqual(checkRoster(), []);
+      await write(vault, file, edited + "Changed staged content.\n");
+      gitIn(vault, "add", "--", file);
+      await write(vault, file, edited);
+      assert.match(checkRoster()[0].message, /staged roster/);
+      gitIn(vault, "add", "--", file);
+      assert.deepEqual(checkRoster(), []);
+      commitFixture(vault);
+      const verify = { ...apply, action: "verify" };
+      assert.throws(() => runClaim(vault, { ...verify, confirm: false }, fixture), { result: "needs-operator-card" });
+      assert.equal(runClaim(vault, verify, fixture).result, "verified-roster-publication");
+      assert.equal(gitIn(remote, "rev-parse", "refs/heads/claims"), snapshot.oid);
+    }
+  } finally {
+    if (previousOperator === undefined) delete process.env.WIKI_OPERATOR;
+    else process.env.WIKI_OPERATOR = previousOperator;
+  }
 });
 
 test("foreground lease monitor renews on its own timer and stops on lost custody", async () => {

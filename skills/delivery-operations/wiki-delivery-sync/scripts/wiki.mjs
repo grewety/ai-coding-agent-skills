@@ -95,13 +95,16 @@ Example:
   node scripts/wiki.mjs brief-claim <acquire|renew|steal|revoke|release|gc|verify|inspect|settle|card|owner|watch>
     --project <name> --change-id <id> [--owner <handle>] [--state <lease-class>] [--ttl <90m|6h>]
     [--operation <action>] [--new-owner <handle>] [--card <file> --confirm] [--clock-override] [--root <dir>]
-  node scripts/wiki.mjs brief-claim <card|roster|verify> --project <name> --operation roster [--owners <handles>] [--card <file> --confirm]
+  node scripts/wiki.mjs brief-claim card --project <name> --operation roster --owners <handles> [--owner <handle>]
+  node scripts/wiki.mjs brief-claim roster --project <name> --owners <handles> --card <file> --confirm [--owner <handle>]
+  node scripts/wiki.mjs brief-claim verify --project <name> --operation roster --card <file> --confirm [--owner <handle>]
 
 Claims use the protected canonical ledger. inspect reads holder status and refreshes
-private evidence. settle resolves an uncertain append using a fresh observation and
-updates local records. Neither appends to the ledger. watch runs timer-driven renewals.
-card prints JSON for operator review before a confirmed ownership or roster edit,
-takeover or revocation.
+private evidence. settle uses a fresh observation to resolve an uncertain append or
+retire a superseded local checkpoint. Neither appends to the ledger.
+watch runs timer-driven renewals. card prints JSON for operator review before a
+confirmed ownership or roster edit, takeover or revocation. Include the confirming
+operator in the first roster and use the exact same card to apply and verify it.
 Exit 1 with already-published marks a lifecycle refusal. Custody codes are claimed (2),
 foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-blocked (6),
 ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,

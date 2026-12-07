@@ -1,25 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import {
-  assertUnlinkedPath, atomicWrite, claimSnapshot, fileSnapshot, git, gitValue, githubIdentity, isAncestor,
-  lanes, localGitEnv, matchesBriefIdentity, refuse, requireEvidence, wikiGitHubHost, wikiGitObjectId,
-  observeProtection, onlineSnapshot, openLedger, parseFrontmatter, privateFile, projectRepository,
-  readPrivate, readSnapshot, runGit, safeVaultPath, savePrivate, sha256Hex, sleepSync, treeEntries,
+  atomicWrite, claimSnapshot, fileSnapshot, git, gitValue, githubIdentity, isAncestor,
+  lanes, localGitEnv, matchesBriefIdentity, operatorHandle, refuse, requireCard, requireEvidence, wikiGitObjectId,
+  observeProtection, onlineSnapshot, openLedger, parseFrontmatter, privateFile,
+  readPrivate, readSnapshot, rosterEdit, runGit, runRosterAction, safeVaultPath, savePrivate,
+  selectedOperator, sha256Hex, sleepSync, targetProject, treeEntries,
   upsertField, validCalendarDate, validChangeId, wikiClaimBranch as claimBranch,
   wikiClaimFreshness as freshness, withLedgerLock,
 } from "./lib.mjs";
 
-export { ClaimRefusal, claimSnapshot, githubClaimProtection } from "./lib.mjs";
+export { ClaimRefusal, claimSnapshot, githubClaimProtection, operatorHandle } from "./lib.mjs";
 
 const minute = 60_000;
 const workingTtl = 120 * minute;
 const maxTtl = 24 * 60 * minute;
 const objectId = wikiGitObjectId;
 const digest = /^[a-f0-9]{64}$/;
-export const operatorHandle = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-const repositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const hostName = wikiGitHubHost;
 const blocked = new Set(["awaiting-operator", "awaiting-ci", "awaiting-review"]);
 const renewable = new Set(["working", "publication-pending", ...blocked]);
 const terminal = new Set(["released", "revoked", "gc"]);
@@ -131,51 +129,23 @@ function verifyHolder(ledger, snapshot, id, record) {
   }
   if (!record || record.nonce !== checkpoint.nonce || record.epoch !== checkpoint.epoch ||
       !pathUnchanged(ledger.root, checkpoint.expected_oid, snapshot.oid, id)) {
-    refuse("claim-lost", "Claim path changed or previously held claim disappeared");
+    refuse("claim-lost", "Claim path changed or previously held claim disappeared. Run brief-claim settle to check for a superseded checkpoint.");
   }
   return true;
 }
 
+function retireCheckpoint(ledger, id) {
+  const file = privateFile(ledger.directory, id + ".json");
+  if (existsSync(file)) unlinkSync(file);
+}
+
 function finishCheckpoint(ledger, id, oid, record) {
-  if (terminal.has(record.state)) {
-    const file = privateFile(ledger.directory, id + ".json");
-    if (existsSync(file)) unlinkSync(file);
-    return;
-  }
+  if (terminal.has(record.state)) return retireCheckpoint(ledger, id);
   savePrivate(ledger.directory, id + ".json", {
     schema: 1, expected_oid: oid, pending_target_oid: null, pending_op: null,
     pending_seq: null, pending_nonce: null, pending_started_at: null,
     nonce: record.nonce, epoch: record.epoch,
   });
-}
-
-function targetProject(ledger, snapshot, project) {
-  requireEvidence(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(project ?? ""), "Invalid project");
-  const prefix = "projects/" + project;
-  const profilePath = prefix + "/PROJECT.md";
-  const profileFile = treeEntries(ledger.root, snapshot.sharedOid, profilePath);
-  requireEvidence(profileFile.length === 1 && profileFile[0].file === profilePath && profileFile[0].mode === "100644",
-    "Canonical project profile is unverified");
-  const text = git(ledger.root, ["show", snapshot.sharedOid + ":" + profilePath]).stdout;
-  const { data } = parseFrontmatter(text);
-  requireEvidence(data.project_key === undefined || data.project_key === project, "Wrong shared project identity");
-  const repository = projectRepository(data, project);
-  const host = data.repository_host ?? "github.com";
-  requireEvidence(repositoryName.test(repository ?? "") && hostName.test(host), "Target repository identity is unverified");
-  return { prefix, repository, host, project, roster: parseRoster(data.owners) };
-}
-
-function parseRoster(value) {
-  const handles = String(value ?? "").split(",").map((handle) => handle.trim());
-  requireEvidence(handles.every((handle) => operatorHandle.test(handle)) &&
-    handles.length === new Set(handles.map((handle) => handle.toLowerCase())).size, "Shared owner roster is missing or malformed");
-  return new Set(handles);
-}
-
-function selectedOperator(project, options) {
-  const owner = options.owner ?? process.env.WIKI_OPERATOR;
-  if (!project.roster.has(owner)) refuse("owner-mismatch", "Operator must match a handle on the shared roster");
-  return owner;
 }
 
 function sharedBriefs(ledger, snapshot, project) {
@@ -377,7 +347,7 @@ function preflight(root, options, fixture, callback, { projectOnly = false } = {
   const work = () => {
     const context = evidenceRead(() => {
       const snapshot = options.online ? onlineSnapshot(ledger, options) : readSnapshot(ledger);
-      const project = targetProject(ledger, snapshot, options.project);
+      const project = targetProject(ledger, snapshot, options.project, { allowFirstRoster: projectOnly });
       if (projectOnly) return { ledger, snapshot, project };
       const briefs = sharedBriefs(ledger, snapshot, project);
       const id = options["change-id"];
@@ -428,21 +398,6 @@ function claimCard(context, operation, successor, owner, state, evidence, public
     publication: { published: publication.published, branch: publication.branch ?? null, head: publication.head ?? null },
     dependents,
   };
-}
-
-function requireCard(options, expected) {
-  if (options.confirm !== true || !options.card) refuse("needs-operator-card", "Generate and explicitly confirm a current operator card");
-  const file = path.resolve(options.card);
-  assertUnlinkedPath(file);
-  const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.size > 64 * 1024) refuse("needs-operator-card", "Operator card is missing or invalid");
-  let card;
-  try {
-    card = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    refuse("needs-operator-card", "Operator card is unreadable");
-  }
-  if (JSON.stringify(card) !== JSON.stringify(expected)) refuse("needs-operator-card", "Operator card is stale or mismatched");
 }
 
 function leaseTtl(options, state, prior, now) {
@@ -559,7 +514,19 @@ function settleAppend(context, action, record, oid, observedOid, needsLog) {
 function settlePending(context, checkpoint, options) {
   const { ledger, snapshot, id, project } = context;
   if (!checkpoint?.pending_target_oid) {
-    const current = leaseStatus(context);
+    const record = ledgerRecord(ledger.root, snapshot.oid, id);
+    if (checkpoint && record && snapshot.oid !== checkpoint.expected_oid &&
+        isAncestor(ledger.root, checkpoint.expected_oid, snapshot.oid)) {
+      const prior = ledgerRecord(ledger.root, checkpoint.expected_oid, id);
+      if (prior?.epoch === checkpoint.epoch && prior.nonce === checkpoint.nonce &&
+          ((record.epoch > prior.epoch && record.nonce !== prior.nonce) ||
+            (record.epoch === prior.epoch && record.seq > prior.seq && terminal.has(record.state)))) {
+        selectedOperator(project, options);
+        retireCheckpoint(ledger, id);
+        return { result: "superseded-checkpoint-retired", record, observedOid: snapshot.oid };
+      }
+    }
+    const current = leaseStatus(context, { record });
     selectedOperator(project, options);
     return { result: "no-pending-append", ...current };
   }
@@ -666,49 +633,6 @@ function applyOwnerCard(context, options, actor, current, publication, evidence)
     });
   }
   return { result: "owner", owner: successor, sharedOid: snapshot.sharedOid, brief: item.file };
-}
-
-function rosterCard(context, operator, owners) {
-  const { ledger, snapshot, project } = context;
-  const file = project.prefix + "/PROJECT.md";
-  const base = git(ledger.root, ["show", snapshot.sharedOid + ":" + file]).stdout;
-  return {
-    schema: 1, operation: "roster", project: project.project, operator,
-    ledger_oid: snapshot.oid, shared_oid: snapshot.sharedOid,
-    profile_sha256: sha256Hex(base), owners: [...parseRoster(owners)].join(","),
-  };
-}
-
-function runRosterAction(context, action, options) {
-  const { ledger, snapshot, project } = context;
-  const operator = selectedOperator(project, options);
-  const cardFile = "roster-" + project.project + ".json";
-  const stored = action === "verify" ? readPrivate(ledger.directory, cardFile) : null;
-  if (action === "verify" && !stored) refuse("needs-operator-card", "Roster publication requires a confirmed roster card");
-  const card = rosterCard(context, operator, stored?.owners ?? options.owners);
-  if (action === "card") return card;
-  const file = project.prefix + "/PROJECT.md";
-  const shared = git(ledger.root, ["show", snapshot.sharedOid + ":" + file]).stdout;
-  const text = upsertField(shared, "owners", card.owners);
-  if (action === "verify") {
-    if (JSON.stringify(stored) !== JSON.stringify(card)) refuse("needs-operator-card", "Roster card is stale");
-    const head = gitValue(ledger.root, ["rev-parse", "HEAD"]);
-    if (!head || !isAncestor(ledger.root, snapshot.sharedOid, head) ||
-        gitValue(ledger.root, ["show", head + ":" + file])?.replace(/\r\n/g, "\n") !== text.trim()) {
-      refuse("cas-conflict", "Commit the exact roster edit against the verified shared profile before publication");
-    }
-    return { result: "verified-roster-publication", sharedOid: snapshot.sharedOid, file };
-  }
-  requireCard(options, card);
-  const target = safeVaultPath(ledger.root, file);
-  const original = fileSnapshot(target);
-  requireEvidence([shared.replace(/\r\n/g, "\n"), text].includes(original.bytes.toString("utf8").replace(/\r\n/g, "\n")),
-    "Working project profile differs from the verified roster edit");
-  savePrivate(ledger.directory, cardFile, card);
-  atomicWrite(target, text, { beforeAttempt() {
-    requireEvidence(fileSnapshot(target).digest === original.digest, "Project profile changed during roster assignment");
-  } });
-  return { result: "roster", file, sharedOid: snapshot.sharedOid };
 }
 
 function executeClaim(context, action, options) {
@@ -864,8 +788,11 @@ export function checkOwnerEdits(root, projectName, files, fixture) {
   const prefix = "projects/" + projectName;
   const projectPath = prefix + "/PROJECT.md";
   const profile = safeVaultPath(root, projectPath);
-  const working = existsSync(profile) ? parseFrontmatter(readFileSync(profile, "utf8")).data : {};
-  const staged = ownerFields(root, "", projectPath);
+  const workingText = existsSync(profile) ? readFileSync(profile, "utf8") : null;
+  const stagedBlob = git(root, ["show", ":" + projectPath], { allowFailure: true });
+  const stagedText = stagedBlob.status === 0 ? stagedBlob.stdout : null;
+  const working = workingText === null ? {} : parseFrontmatter(workingText).data;
+  const staged = stagedText === null ? {} : parseFrontmatter(stagedText).data;
   const head = ownerFields(root, "HEAD", projectPath);
   if (!claimProjectConfigured(root, projectName) && staged.owners === undefined && head.owners === undefined) return [];
 
@@ -892,19 +819,24 @@ export function checkOwnerEdits(root, projectName, files, fixture) {
     if (checked) return checked;
     const snapshot = readSnapshot(ledger);
     requireEvidence(snapshot.sharedOid === baseline, "Shared brief evidence changed during owner checks");
-    const project = targetProject(ledger, snapshot, projectName);
+    const project = targetProject(ledger, snapshot, projectName, { allowFirstRoster: true });
     return (checked = { ledger, snapshot, project });
   };
   const findings = [];
-  for (const [source, profile] of [["working", working], ["staged", staged]]) {
-    if ((profile.owners ?? null) === (sharedRoster ?? null)) continue;
+  for (const [source, profile, text] of [["working", working, workingText], ["staged", staged, stagedText]]) {
+    if (profile.owners === sharedRoster) continue;
     try {
       const context = freshContext();
-      const operator = selectedOperator(context.project, {});
       const stored = readPrivate(ledger.directory, "roster-" + projectName + ".json");
-      const expected = rosterCard(context, operator, profile.owners);
-      if (profile.owners !== expected.owners || JSON.stringify(stored) !== JSON.stringify(expected)) {
+      if (!stored) refuse("needs-operator-card", "Roster changes require an exact confirmed operator card");
+      const { card, proposed } = rosterEdit(context, {}, profile.owners, stored);
+      if (profile.owners !== card.owners || JSON.stringify(stored) !== JSON.stringify(card) ||
+          (!context.project.roster && text?.replace(/\r\n/g, "\n") !== proposed)) {
         refuse("needs-operator-card", "Roster changes require an exact confirmed operator card");
+      }
+      if (!context.project.roster && source === "staged") {
+        const entry = gitValue(root, ["ls-files", "--stage", "--", projectPath]);
+        requireEvidence(/^100644 [a-f0-9]+ 0\t[^\r\n]+$/.test(entry ?? ""), "Staged project profile is not a regular file");
       }
     } catch (error) {
       findings.push({ file: projectPath, detail: source + " roster: " + error.message });
@@ -925,7 +857,7 @@ export function checkOwnerEdits(root, projectName, files, fixture) {
         if (original?.lane === lane && sameOwner) continue;
         if (!original && lane === "later" && !data.owner) continue;
         const { snapshot, project } = freshContext();
-        if (!(lane === "shipped" || (lane === "later" && !data.owner)) && !project.roster.has(data.owner)) {
+        if (!(lane === "shipped" || (lane === "later" && !data.owner)) && !project.roster?.has(data.owner)) {
           refuse("owner-mismatch", "Brief owner is absent from the shared roster");
         }
         if (!original) {
@@ -936,7 +868,7 @@ export function checkOwnerEdits(root, projectName, files, fixture) {
         const card = readPrivate(ledger.directory, "owner-" + id + ".json");
         if (!sameOwner && card?.operation === "owner" && card.project === projectName && card.change_id === id &&
             card.shared_oid === snapshot.sharedOid && card.ledger_oid === snapshot.oid && card.brief_sha256 === original.digest &&
-            card.successor === data.owner && card.operator === operator && project.roster.has(operator) && lane === original.lane) continue;
+            card.successor === data.owner && card.operator === operator && project.roster?.has(operator) && lane === original.lane) continue;
         requireCustody({ ledger, snapshot, id, project, item: original }, { owner: operator });
         if (!sameOwner) refuse("needs-operator-card", "Changing custody requires an operator reassignment card");
       } catch (error) {

@@ -293,9 +293,9 @@ access still cooperate on per-brief custody. The Supervisor's local wave
 dispatch claim and OpenSpec phase authorization are separate records.
 
 Select the verified wiki remote in local Git configuration with
-`wiki.claimRemote` when it differs from `origin`. After separately authorized
-roster setup on the shared default branch, run `node scripts/wiki.mjs doctor --online`
-to verify and mirror the ledger. Unowned Later briefs, including recap
+`wiki.claimRemote` when it differs from `origin`. Run `node scripts/wiki.mjs doctor --online`
+to verify and mirror the protected ledger before preparing the first project roster.
+Unowned Later briefs, including recap
 candidates, can remain in Later. Before promotion an operator reviews a
 `brief-claim card --operation owner --new-owner <handle>`, then applies it
 with `brief-claim owner --new-owner <handle> --card <file> --confirm`.
@@ -313,14 +313,22 @@ observation. It requires fresh custody evidence for ownership and lane
 changes or owned intake. Unrelated commits can proceed with a stale mirror.
 `brief-new` requires a roster owner and admits only Later or Parked.
 
-A rostered operator can prepare a roster edit with `brief-claim card
---operation roster --project <project> --owners <comma-separated-handles>`.
-Review the card, then apply it locally with `brief-claim roster --project
-<project> --owners <comma-separated-handles> --card <file> --confirm`.
-Commit the exact profile edit and run `brief-claim verify --operation roster
---project <project>` immediately before separately authorized publication.
-The card binds the current shared profile, ledger tip and operator. A local
-roster edit or removal leaves the shared roster and its checks in force.
+Prepare the first roster for a registered project with `brief-claim card
+--project <project> --operation roster --owners <comma-separated-handles>
+--owner <handle>` and save the JSON as a card file. Include the confirming
+operator in the proposed roster. For an existing roster, select an operator
+from the shared roster. The card binds the exact list, operator, protected
+ledger tip and shared default-branch revision. It also binds the shared
+profile digest or, for a newly registered project, the absence of the shared
+profile and the digest of the proposed profile.
+
+Review the card, then apply the edit locally with `brief-claim roster --project
+<project> --owners <comma-separated-handles> --owner <handle> --card <file> --confirm`.
+Stage and commit the exact profile. The pre-commit hook uses the confirmed card
+and fresh mirror to check the staged and working first roster. Before separately
+authorized publication, run `brief-claim verify --project <project> --operation roster
+--owner <handle> --card <file> --confirm`. Read the roster back on the shared branch
+before making claims.
 
 `node scripts/wiki.mjs brief-claim acquire --project <project> --change-id <id>`
 may append one lease to the ledger. `renew`, `release`, and eligible `gc` also
@@ -340,7 +348,11 @@ operator. It verifies the exact pending commit in the current ledger history
 and checks for later changes to that brief. If the commit did not land and the
 brief's claim path is unchanged, it restores the prior checkpoint or clears
 an unpublished first acquisition. Settlement makes no ledger writes. If the
-claim path changed independently, it returns `claim-lost`.
+claim path changed independently during an uncertain append, it returns
+`claim-lost`. With no pending append, settle retires a superseded local
+checkpoint once the protected ledger shows a successor epoch or a later
+terminal record in the same epoch. After settlement, retry acquisition when
+the brief is eligible.
 
 The Supervisor runs `brief-claim watch` in the foreground as the holder or
 arms an independent renewal timer no more than 30 minutes ahead. Working

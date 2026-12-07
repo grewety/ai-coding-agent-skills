@@ -748,3 +748,113 @@ export function treeEntries(root, oid, prefix) {
     return { mode: match[1], oid: match[3], file: match[4] };
   });
 }
+
+export const operatorHandle = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const repositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function parseRoster(value) {
+  const handles = String(value ?? "").split(",").map((handle) => handle.trim());
+  requireEvidence(handles.every((handle) => operatorHandle.test(handle)) &&
+    handles.length === new Set(handles.map((handle) => handle.toLowerCase())).size, "Shared owner roster is missing or malformed");
+  return new Set(handles);
+}
+
+export function requireCard(options, expected) {
+  if (options.confirm !== true || !options.card) refuse("needs-operator-card", "Generate and explicitly confirm a current operator card");
+  const file = path.resolve(options.card);
+  assertUnlinkedPath(file);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.size > 64 * 1024) refuse("needs-operator-card", "Operator card is missing or invalid");
+  let card;
+  try {
+    card = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    refuse("needs-operator-card", "Operator card is unreadable");
+  }
+  if (JSON.stringify(card) !== JSON.stringify(expected)) refuse("needs-operator-card", "Operator card is stale or mismatched");
+}
+
+
+export function targetProject(ledger, snapshot, project, { allowFirstRoster = false } = {}) {
+  requireEvidence(slugPattern.test(project ?? ""), "Invalid project");
+  const prefix = "projects/" + project;
+  const file = prefix + "/PROJECT.md";
+  const entries = treeEntries(ledger.root, snapshot.sharedOid, file);
+  let sharedProfile = null;
+  if (entries.length || !allowFirstRoster) {
+    requireEvidence(entries.length === 1 && entries[0].file === file && entries[0].mode === "100644",
+      "Canonical project profile is unverified");
+    sharedProfile = git(ledger.root, ["cat-file", "blob", entries[0].oid]).stdout;
+  }
+  const base = sharedProfile ?? fileSnapshot(safeVaultPath(ledger.root, file)).bytes.toString("utf8");
+  const { data } = parseFrontmatter(base);
+  requireEvidence(data.project_key === undefined || data.project_key === project, "Wrong project identity");
+  const repository = projectRepository(data, project);
+  const host = data.repository_host ?? "github.com";
+  requireEvidence(repositoryName.test(repository ?? "") && wikiGitHubHost.test(host), "Target repository identity is unverified");
+  const roster = allowFirstRoster && (sharedProfile === null || !Object.hasOwn(data, "owners"))
+    ? null : parseRoster(data.owners);
+  return { prefix, repository, host, project, roster, file, sharedProfile, base };
+}
+
+export function selectedOperator(project, options) {
+  const owner = options.owner ?? process.env.WIKI_OPERATOR;
+  if (!project.roster?.has(owner)) refuse("owner-mismatch", "Operator must match a handle on the shared roster");
+  return owner;
+}
+
+export function rosterEdit({ snapshot, project }, options, owners, confirmed) {
+  const proposedRoster = parseRoster(owners);
+  const operator = project.roster ? selectedOperator(project, options) :
+    options.owner ?? process.env.WIKI_OPERATOR ?? confirmed?.operator;
+  if (!project.roster && !proposedRoster.has(operator)) {
+    refuse("owner-mismatch", "The first roster must include the confirming operator");
+  }
+  const normalized = project.base.replace(/\r\n/g, "\n");
+  const end = normalized.indexOf("\n---\n", 4) + 5;
+  requireEvidence(normalized.startsWith("---\n") && end > 4, "Project profile frontmatter is missing");
+  const listedOwners = [...proposedRoster].join(",");
+  const proposed = upsertField(normalized.slice(0, end), "owners", listedOwners) + normalized.slice(end);
+  const card = {
+    schema: 1, operation: "roster", project: project.project, operator,
+    ledger_oid: snapshot.oid, shared_oid: snapshot.sharedOid,
+    profile_sha256: project.sharedProfile === null ? "absent" : sha256Hex(project.sharedProfile),
+    owners: listedOwners,
+  };
+  if (project.sharedProfile === null) card.proposed_profile_sha256 = sha256Hex(proposed);
+  return { card, proposed };
+}
+
+export function runRosterAction(context, action, options) {
+  const { ledger, snapshot, project } = context;
+  const { file, sharedProfile } = project;
+  const cardFile = "roster-" + project.project + ".json";
+  const stored = action === "verify" ? readPrivate(ledger.directory, cardFile) : null;
+  if (action === "verify" && !stored) refuse("needs-operator-card", "Roster publication requires a confirmed roster card");
+  const { card, proposed } = rosterEdit(context, options, stored?.owners ?? options.owners, stored);
+  if (action === "card") return card;
+  if (action === "verify") {
+    if (!project.roster || options.card || options.confirm) requireCard(options, card);
+    if (JSON.stringify(stored) !== JSON.stringify(card)) refuse("needs-operator-card", "Roster card is stale");
+    const head = gitValue(ledger.root, ["rev-parse", "HEAD"]);
+    const entries = head ? treeEntries(ledger.root, head, file) : [];
+    if (entries.length !== 1 || entries[0].file !== file || entries[0].mode !== "100644" ||
+        !isAncestor(ledger.root, snapshot.sharedOid, head) ||
+        git(ledger.root, ["cat-file", "blob", entries[0].oid]).stdout.replace(/\r\n/g, "\n") !== proposed) {
+      refuse("cas-conflict", "Commit the exact roster edit against the verified shared profile before publication");
+    }
+    return { result: "verified-roster-publication", sharedOid: snapshot.sharedOid, file };
+  }
+  requireCard(options, card);
+  const target = safeVaultPath(ledger.root, file);
+  const original = fileSnapshot(target);
+  const originalText = original.bytes.toString("utf8");
+  requireEvidence(sharedProfile === null ? originalText === project.base :
+    [sharedProfile.replace(/\r\n/g, "\n"), proposed].includes(originalText.replace(/\r\n/g, "\n")),
+  "Working project profile differs from the verified roster edit");
+  savePrivate(ledger.directory, cardFile, card);
+  atomicWrite(target, proposed, { beforeAttempt() {
+    assertFileSnapshot(target, original);
+  } });
+  return { result: "roster", file, sharedOid: snapshot.sharedOid };
+}

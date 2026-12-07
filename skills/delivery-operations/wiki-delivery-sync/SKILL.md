@@ -15,9 +15,11 @@ Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md)
 Shared brief writers need an operator-confirmed `owner:` on the shared
 project roster and a live protected lease. Run `node scripts/wiki.mjs brief-claim --help`
 for acquire, renew, release, inspect, settle, card and publication verification
-options. Inspect refreshes observations. Settle resolves an uncertain append
-before the operator retries. Confirm roster edits against the shared profile
-using an operator card.
+options. Inspect refreshes observations. Settle can resolve an uncertain append
+or retire a superseded checkpoint before the operator retries. Confirm roster
+edits using a card bound to the shared branch and protected ledger. For the
+first roster, include the confirming operator in the proposed list and pass
+the same card and `--confirm` to roster verification.
 Keep the Supervisor's foreground `brief-claim watch` or its independent
 timer active while the lease is held. Recheck custody and dependencies online
 immediately before each authorized publication. View and recap expose the
