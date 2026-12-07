@@ -85,24 +85,36 @@ test("spec byte headroom includes its threshold and admits the exact cap", async
 test("version checks compare canonical skills, catalog, test assertions, and guides", async t => {
   const { repo, put } = await fixture(t);
   for (const file of [".claude-plugin/marketplace.json", "README.md", "docs", "tests/claude-packaging.test.mjs",
-    "tests/well-known-skills.test.mjs"]) {
+    "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
   }
-  const packages = await Promise.all((await discoverSkillPackages({ root })).map(async ({ name, relativePath }) => {
+  const packages = await Promise.all((await discoverSkillPackages({ root })).map(async ({ name, relativePath, files }) => {
     const file = `skills/${relativePath.split(path.sep).join("/")}/SKILL.md`;
     await put(file, await readFile(path.join(root, file), "utf8"));
-    return { name, directory: path.dirname(path.join(repo, file)) };
+    return { name, directory: path.dirname(path.join(repo, file)), files };
   }));
   const clean = report();
   await checkVersions(repo, packages, clean.fail);
   assert.deepEqual(clean.failures, []);
   const file = "skills/software-development/openspec-delivery/SKILL.md";
-  await put(file, (await readFile(path.join(repo, file), "utf8")).replace(/^version: .+$/m, "version: 9.9.9"));
+  const original = await readFile(path.join(repo, file), "utf8");
+  await put(file, original.replace(/^version: .+$/m, "version: 9.9.9"));
   const broken = report();
   await checkVersions(repo, packages, broken.fail);
-  for (const file of ["tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "docs/openspec-workflow.md"]) {
+  for (const file of ["tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs",
+    "docs/openspec-workflow.md"]) {
     assert.ok(broken.failures.some(failure => failure.startsWith(file)), file);
   }
+
+  await put(file, original);
+  const notes = "tests/release-notes.test.mjs";
+  const source = await readFile(path.join(repo, notes), "utf8");
+  const count = packages.find(({ name }) => name === "openspec-delivery").files.length;
+  await put(notes, source.replace(/(openspec-delivery [^\n]+? \\\| )(\d+)( \\\|)/,
+    (_, prefix, pinned, suffix) => prefix + (Number(pinned) - 1) + suffix));
+  const staleCount = report();
+  await checkVersions(repo, packages, staleCount.fail);
+  assert.deepEqual(staleCount.failures, [`${notes} pins openspec-delivery to ${count - 1} files, expected ${count}`]);
 });
 
 test("export smoke admits tracked test fixtures and rejects private paths on either temp root", () => {
@@ -125,7 +137,7 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   const put = (name, value) => putFixture(`worktree/${name}`, value);
   const git = (...args) => execFileSync("git", args, { cwd: repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
   for (const file of ["skills", "docs", "scripts", "README.md", ".claude-plugin", "openspec/specs",
-    "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs"]) {
+    "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
   }
   await mkdir(outputRoot);

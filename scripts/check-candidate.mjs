@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
-  accessSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
-  readdirSync, realpathSync, rmSync, writeFileSync,
+  constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
+  readdirSync, realpathSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,9 +31,10 @@ const endpointPath = path.join(".well-known", "skills");
 const posix = (file) => file.split(path.sep).join("/");
 const list = (output) => output.toString("utf8").split("\0").filter(Boolean);
 
-function run(command, args, { cwd, env = process.env, optional = false, input } = {}) {
-  const result = spawnSync(command, args, { cwd, env, input, windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 14_000 });
+function run(command, args, { cwd, env = process.env, optional = false, input, timeout = 20_000 } = {}) {
+  const result = spawnSync(command, args, { cwd, env, input, windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout });
   if (optional && result.error?.code === "ENOENT") return null;
+  if (result.error?.code === "ETIMEDOUT") throw new Error(`${path.basename(command)} timed out after ${timeout} ms`);
   if (result.error) throw new Error(`${path.basename(command)}: ${result.error.code}`);
   if (result.status !== 0) {
     const output = (result.stderr.length ? result.stderr : result.stdout).toString("utf8").trim();
@@ -42,8 +43,8 @@ function run(command, args, { cwd, env = process.env, optional = false, input } 
   return result.stdout;
 }
 
-function git(repo, ...args) {
-  return run("git", args, { cwd: repo, env: gitEnvironment(process.env) });
+function git(repo, args, timeout) {
+  return run("git", args, { cwd: repo, env: gitEnvironment(process.env), timeout });
 }
 
 function inside(root, target) {
@@ -160,6 +161,16 @@ export async function checkVersions(repo, packages, fail) {
     const assertion = variable ? `frontmatterField\\(${variable}` : `if \\(skill.name === "${name}"\\) assert.equal\\(frontmatterField\\(source`;
     pin(wellKnown, name, new RegExp(`${assertion}, "version"\\), "${version}"\\)`).exec(wellKnownSource)?.[1]);
   }
+  const releaseNotes = "tests/release-notes.test.mjs";
+  const releaseRows = read(repo, releaseNotes).replaceAll("\\|", "|").replaceAll("\\.", ".");
+  const fileCounts = new Map(packages.map(({ name, files }) => [name, files.length]));
+  for (const name of ["wiki-delivery-sync", "openspec-delivery", reviewer]) {
+    const row = new RegExp(`\\| ${name} \\| ${version} \\| (\\d+) \\|`).exec(releaseRows);
+    pin(releaseNotes, name, row?.[1]);
+    if (Number(row?.[2]) !== fileCounts.get(name)) {
+      fail(`${releaseNotes} pins ${name} to ${row?.[2] ?? "no count"} files, expected ${fileCounts.get(name)}`);
+    }
+  }
   const observe = (file, patterns) => {
     const source = read(repo, file).replaceAll("`", "");
     for (const [name, pattern] of Object.entries(patterns)) {
@@ -186,18 +197,18 @@ export async function checkVersions(repo, packages, fail) {
   });
 }
 
-function resolveBase(repo, base) {
+function resolveBase(repo, base, timeout) {
   const selected = base ?? "origin/main";
   if (!selected || selected.startsWith("-") || /[\x00-\x1f]/u.test(selected)) throw new Error("Invalid base ref");
-  const sha = git(repo, "rev-parse", "--verify", "--end-of-options", `${selected}^{commit}`).toString().trim();
+  const sha = git(repo, ["rev-parse", "--verify", "--end-of-options", `${selected}^{commit}`], timeout).toString().trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw new Error("Invalid base commit");
   return sha;
 }
 
-export function collectExportFiles(repo, base) {
-  const changed = list(git(repo, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"));
-  const tracked = new Set(list(git(repo, "ls-files", "-z", "--", "tests")));
-  const untracked = list(git(repo, "ls-files", "--others", "--exclude-standard", "-z"));
+export function collectExportFiles(repo, base, timeout) {
+  const changed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"], timeout));
+  const tracked = new Set(list(git(repo, ["ls-files", "-z", "--", "tests"], timeout)));
+  const untracked = list(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], timeout));
   const files = new Map();
   for (const name of [...new Set([...changed, ...tracked, ...untracked])].sort()) {
     const file = safePath(repo, name);
@@ -219,7 +230,7 @@ export function probeHostPaths(files, repo) {
   return failures;
 }
 
-export function checkHostPaths(files, repo) {
+export function checkHostPaths(files, repo, timeout) {
   const native = probeHostPaths(files, repo);
   // Set the child temp selectors before Node starts. Keep the actual operator
   // identity and private roots in the second pass.
@@ -236,36 +247,37 @@ export function checkHostPaths(files, repo) {
   const simulated = JSON.parse(run(process.execPath, ["--input-type=module", "--eval", source, "--", import.meta.url], {
     env: { ...env, TEMP: "/tmp", TMP: "/tmp", TMPDIR: "/tmp" },
     input: JSON.stringify({ repo, entries: [...files].map(([name, bytes]) => [name, bytes.toString("base64")]) }),
+    timeout,
   }));
   return [...new Set([...native, ...simulated])];
 }
 
-function runOpenSpec(repo) {
+function runOpenSpec(repo, timeout) {
   const args = ["validate", "--all", "--strict"];
-  const opts = { cwd: repo, env: { ...process.env, OPENSPEC_TELEMETRY: "0" }, optional: true };
+  const opts = { cwd: repo, env: { ...process.env, OPENSPEC_TELEMETRY: "0" }, optional: true, timeout };
   if (process.platform !== "win32") return run("openspec", args, opts);
   return runWindowsTool("openspec", "node_modules/@fission-ai/openspec/bin/openspec.js", args, opts);
 }
 
 function runWindowsTool(name, entry, args, opts) {
   // npm-generated Windows shims need a shell. Run their Node entry point directly.
+  const isFile = (file) => statSync(file, { throwIfNoEntry: false })?.isFile();
   for (const directory of (process.env.PATH ?? "").split(path.delimiter).filter(path.isAbsolute)) {
     const executable = path.join(directory, `${name}.exe`);
-    if (lstatSync(executable, { throwIfNoEntry: false })) return run(executable, args, opts);
-    const shim = path.join(directory, `${name}.cmd`);
-    if (!lstatSync(shim, { throwIfNoEntry: false })) continue;
+    if (isFile(executable)) return run(executable, args, opts);
+    if (![".cmd", ".ps1"].some(ext => isFile(path.join(directory, name + ext)))) continue;
     const script = path.basename(directory).toLowerCase() === ".bin"
       ? path.join(path.dirname(directory), entry.slice("node_modules/".length))
       : path.join(directory, entry);
-    accessSync(script, constants.R_OK);
-    return run(process.execPath, [script, ...args], opts);
+    if (isFile(script)) return run(process.execPath, [script, ...args], opts);
+    // Unknown shims may invoke arbitrary shell code or point outside the npm layout.
   }
   return null;
 }
 
-async function buildBaseline(repo, base, scratch) {
+async function buildBaseline(repo, base, scratch, timeout) {
   const baseline = path.join(scratch, "baseline-source");
-  const archive = unzipSync(git(repo, "archive", "--format=zip", base, "skills"));
+  const archive = unzipSync(git(repo, ["archive", "--format=zip", base, "skills"], timeout));
   for (const [name, bytes] of Object.entries(archive)) {
     if (name.endsWith("/")) continue;
     if (!name.startsWith("skills/")) throw new Error("Unexpected baseline archive entry");
@@ -276,29 +288,29 @@ async function buildBaseline(repo, base, scratch) {
   return (await buildWellKnownSkills({ root: baseline, output: path.join(scratch, "baseline") })).endpoint;
 }
 
-async function checkHermes(repo, base, scratch, output, built) {
+async function checkHermes(repo, base, scratch, output, built, timeout) {
   const scanner = "scripts/check-skill-security.py";
   const localScanner = lstatSync(path.join(repo, scanner), { throwIfNoEntry: false });
   const parityScript = JSON.parse(read(repo, "package.json")).scripts?.["test:hermes:parity"];
   if (!localScanner && !parityScript) return { status: "skipped", reason: "No Hermes parity runner configured" };
-  const baseline = await buildBaseline(repo, base, scratch);
+  const baseline = await buildBaseline(repo, base, scratch, timeout);
   const candidate = built ? path.join(output, endpointPath) : (await buildWellKnownSkills({ root: repo, output })).endpoint;
-  const env = { ...process.env, HERMES_SOURCE: realpathSync(path.resolve(repo, process.env.HERMES_SOURCE)) };
+  const env = { ...process.env, HERMES_SOURCE: realpathSync(path.resolve(process.env.HERMES_SOURCE)) };
   let report;
   if (localScanner) {
     if (!localScanner.isFile() || !inside(repo, realpathSync(path.join(repo, scanner)))) {
       throw new Error("Hermes scanner entry must be a regular repository file");
     }
     const args = ["-B", path.join(repo, scanner), "--baseline-endpoint", baseline, "--endpoint", candidate];
-    const opts = { cwd: scratch, env, optional: true };
-    // Execute the repository scanner with both endpoints explicitly confined to scratch.
+    const opts = { cwd: scratch, env, optional: true, timeout: timeout ?? 120_000 };
+    // Execute the candidate repository's scanner with the trusted Hermes source and scratch endpoints.
     const python = process.platform === "win32" ? ["python", "python3"] : ["python3", "python"];
     const stdout = run(python[0], args, opts) ?? run(python[1], args, opts);
     if (!stdout) throw new Error("Hermes parity requires Python");
     report = JSON.parse(stdout.toString("utf8"));
   } else {
     const cwd = path.join(scratch, "parity-runner");
-    for (const name of new Set(list(git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")))) {
+    for (const name of new Set(list(git(repo, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], timeout)))) {
       const source = safePath(repo, name);
       const info = lstatSync(source, { throwIfNoEntry: false });
       if (!info) continue;
@@ -307,7 +319,8 @@ async function checkHermes(repo, base, scratch, output, built) {
       mkdirSync(path.dirname(target), { recursive: true });
       copyFileSync(source, target, constants.COPYFILE_EXCL);
     }
-    const opts = { cwd, env: { ...env, npm_config_cache: path.join(scratch, "npm-cache"), npm_config_offline: "true" } };
+    const opts = { cwd, env: { ...env, npm_config_cache: path.join(scratch, "npm-cache"), npm_config_offline: "true" },
+      timeout: timeout ?? 120_000 };
     const args = ["--silent", "run", "test:hermes:parity", "--", "--baseline-endpoint", baseline, "--endpoint", candidate];
     const stdout = process.platform === "win32" ? runWindowsTool("npm", "node_modules/npm/bin/npm-cli.js", args, opts) : run("npm", args, opts);
     if (!stdout) throw new Error("Hermes parity runner requires npm");
@@ -332,7 +345,7 @@ export function checkByteCaps(repo, { fail, warn }) {
 }
 
 export async function checkCandidate({
-  repo = process.cwd(), base, skipBuild = false, skipOpenspec = false, skipHermes = false,
+  repo = process.cwd(), base, skipBuild = false, skipOpenspec = false, skipHermes = false, timeoutMs,
 } = {}) {
   const start = performance.now();
   const checks = [];
@@ -355,11 +368,14 @@ export async function checkCandidate({
   const skip = reason => ({ status: "skipped", reason });
   let revision;
   await check("repository", () => {
+    if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)) {
+      throw new Error("--timeout-ms must be an integer from 1 to 2147483647");
+    }
     repo = realpathSync(repo);
-    if (path.relative(repo, realpathSync(git(repo, "rev-parse", "--show-toplevel").toString().trim()))) {
+    if (path.relative(repo, realpathSync(git(repo, ["rev-parse", "--show-toplevel"], timeoutMs).toString().trim()))) {
       throw new Error("--repo must name a Git worktree root");
     }
-    revision = resolveBase(repo, base);
+    revision = resolveBase(repo, base, timeoutMs);
     return { base: revision };
   });
   if (revision) {
@@ -371,15 +387,20 @@ export async function checkCandidate({
     if (packages) await check("versions", ({ fail }) => checkVersions(repo, packages, fail));
     await check("byte_caps", report => checkByteCaps(repo, report));
     await check("export_host_paths", ({ fail }) => {
-      const files = collectExportFiles(repo, revision);
-      checkHostPaths(files, repo).forEach(fail);
+      const files = collectExportFiles(repo, revision, timeoutMs);
+      checkHostPaths(files, repo, timeoutMs).forEach(fail);
       return { files: files.size, hosts: ["native", "linux-tmp"] };
     });
-    await check("openspec", () => skipOpenspec ? skip("--skip-openspec") :
-      runOpenSpec(repo) === null ? skip("OpenSpec CLI unavailable on PATH") : {});
+    await check("openspec", ({ warn }) => {
+      if (skipOpenspec) return skip("--skip-openspec");
+      if (runOpenSpec(repo, timeoutMs) !== null) return;
+      const reason = "OpenSpec CLI unavailable on PATH. Strict validation was skipped.";
+      warn(reason);
+      return skip(reason);
+    });
     await check("openspec_metadata", () => {
       if (skipOpenspec) return skip("--skip-openspec");
-      run(process.execPath, ["scripts/validate-openspec-metadata.mjs", "--require-issue"], { cwd: repo });
+      run(process.execPath, ["scripts/validate-openspec-metadata.mjs", "--require-issue"], { cwd: repo, timeout: timeoutMs });
     });
     const hermesReason = skipHermes ? "--skip-hermes" : !process.env.HERMES_SOURCE ? "HERMES_SOURCE is unset" : null;
     let scratch;
@@ -395,12 +416,12 @@ export async function checkCandidate({
       await check("build", () => {
         if (skipBuild) return skip("--skip-build");
         if (!output) return skip("Scratch directory unavailable");
-        run(process.execPath, ["scripts/build-distribution.mjs", "--out", output], { cwd: repo });
+        run(process.execPath, ["scripts/build-distribution.mjs", "--out", output], { cwd: repo, timeout: timeoutMs ?? 60_000 });
         built = true;
       });
       await check("hermes_parity", () => hermesReason || !output
         ? skip(hermesReason ?? "Scratch directory unavailable")
-        : checkHermes(repo, revision, scratch, output, built));
+        : checkHermes(repo, revision, scratch, output, built, timeoutMs));
     } finally {
       if (scratch) await check("scratch_cleanup", () => rmSync(scratch, { recursive: true, force: true }));
     }
@@ -410,12 +431,13 @@ export async function checkCandidate({
 
 async function main() {
   const { values } = parseArgs({ options: {
-    json: { type: "boolean" }, repo: { type: "string" }, base: { type: "string" },
+    json: { type: "boolean" }, repo: { type: "string" }, base: { type: "string" }, "timeout-ms": { type: "string" },
     "skip-build": { type: "boolean" }, "skip-openspec": { type: "boolean" }, "skip-hermes": { type: "boolean" },
   } });
   const result = await checkCandidate({
     repo: values.repo, base: values.base, skipBuild: values["skip-build"],
     skipOpenspec: values["skip-openspec"], skipHermes: values["skip-hermes"],
+    timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
   });
   if (values.json) console.log(JSON.stringify(result, null, 2));
   else {

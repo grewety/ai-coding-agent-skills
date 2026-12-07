@@ -50,7 +50,7 @@ claim and does not deliver the implementation request.
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.24.1 and next 0.11.0 packages from the
+   complete delivery 1.24.2 and next 0.11.0 packages from the
    `openspec-development` 1.24.2 bundle and the separately selected
    orchestration 0.38.2 package from `autonomous-orchestration` 1.28.2.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add the local pre-review candidate self-gate (`scripts/check-candidate.mjs`,
+  `npm run check:candidate`) with `openspec-delivery` 1.24.2 in
+  `openspec-development` 1.24.2.
 - Allow recognized synthetic paths in tracked review fixtures while rejecting
   operator paths and identifiers in `autonomous-implementation-review` 0.38.2
   (`autonomous-orchestration` 1.28.2).
