@@ -36,7 +36,7 @@ import {
 } from "./lib.mjs";
 import { doctor } from "./wiki-check.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
-import { checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
+import { canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
 import { checkLaneCustody, claimProjectConfigured, claimProjection, requireIntakeOwner, runClaim } from "./wiki-claims.mjs";
 export { doctor } from "./wiki-check.mjs";
 import { overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
@@ -49,73 +49,78 @@ import { addProject, boundRepositoryState, initVault, privateSafe, readBindings,
 
 import { help, subcommandHelp } from "./wiki-help.mjs";
 
-function main() {
-  const args = process.argv.slice(2);
-  if (args.includes("brief-ship")) {
-    // The historical shipment SHA also used --commit.
-    for (let index = 1; index < args.length; index += 1) {
-      if (args[index].startsWith("--commit=")) args[index] = args[index].replace(/^--commit=/, "--shipped-commit=");
-      else if (args[index] === "--commit" && /^[a-f0-9]{7,64}$/i.test(args[index + 1] ?? "")) args[index] = "--shipped-commit";
+function parseWikiArgs(args) {
+  const config = {
+    args,
+    allowPositionals: true,
+    tokens: true,
+    options: {
+      root: { type: "string" },
+      project: { type: "string" },
+      repository: { type: "string" },
+      "repository-root": { type: "string" },
+      "repository-host": { type: "string" },
+      confirm: { type: "boolean", default: false },
+      online: { type: "boolean", default: false },
+      slug: { type: "string" },
+      title: { type: "string" },
+      lane: { type: "string" },
+      "change-id": { type: "string" },
+      summary: { type: "string" },
+      commit: { type: "boolean" },
+      "shipped-commit": { type: "string" },
+      "records-root": { type: "string" },
+      message: { type: "string" },
+      receipt: { type: "string", default: "none" },
+      issue: { type: "string" },
+      prs: { type: "string" },
+      date: { type: "string" },
+      "dry-run": { type: "boolean", default: false },
+      "preview-id": { type: "string" },
+      "establish-baseline": { type: "boolean" },
+      "confirm-establishment": { type: "boolean" },
+      "acknowledge-customizations": { type: "boolean" },
+      "expected-sha": { type: "string" },
+      "expected-head": { type: "string" },
+      "upstream-ref": { type: "string" },
+      "expected-upstream": { type: "string" },
+      "max-chars": { type: "string" },
+      "max-drivers": { type: "string" },
+      "emit-prompt": { type: "boolean", default: false },
+      "emit-handover": { type: "boolean" },
+      "evidence-root": { type: "string" },
+      "wave-record": { type: "string" },
+      "write-recap": { type: "boolean" },
+      "write-briefs": { type: "boolean" },
+      changes: { type: "string" },
+      owner: { type: "string" },
+      "new-owner": { type: "string" },
+      owners: { type: "string" },
+      "clock-override": { type: "boolean" },
+      card: { type: "string" },
+      operation: { type: "string" },
+      state: { type: "string" },
+      ttl: { type: "string" },
+      "readiness-lint": { type: "boolean" },
+      json: { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  };
+  const preliminary = parseArgs({ ...config, strict: false });
+  if (preliminary.positionals[0] === "brief-ship") {
+    for (const token of preliminary.tokens) {
+      if (token.kind !== "option" || token.name !== "commit") continue;
+      if (token.inlineValue) args[token.index] = `--shipped-commit=${token.value}`;
+      else if (/^[a-f0-9]{7,64}$/i.test(args[token.index + 1] ?? "")) args[token.index] = "--shipped-commit";
     }
   }
+  return parseArgs(config);
+}
+
+function main() {
   let parsed;
   try {
-    parsed = parseArgs({
-      args,
-      allowPositionals: true,
-      tokens: true,
-      options: {
-        root: { type: "string" },
-        project: { type: "string" },
-        repository: { type: "string" },
-        "repository-root": { type: "string" },
-        "repository-host": { type: "string" },
-        confirm: { type: "boolean", default: false },
-        online: { type: "boolean", default: false },
-        slug: { type: "string" },
-        title: { type: "string" },
-        lane: { type: "string" },
-        "change-id": { type: "string" },
-        summary: { type: "string" },
-        commit: { type: "boolean" },
-        "shipped-commit": { type: "string" },
-        "records-root": { type: "string" },
-        message: { type: "string" },
-        receipt: { type: "string", default: "none" },
-        issue: { type: "string" },
-        prs: { type: "string" },
-        date: { type: "string" },
-        "dry-run": { type: "boolean", default: false },
-        "preview-id": { type: "string" },
-        "establish-baseline": { type: "boolean" },
-        "confirm-establishment": { type: "boolean" },
-        "acknowledge-customizations": { type: "boolean" },
-        "expected-sha": { type: "string" },
-        "expected-head": { type: "string" },
-        "upstream-ref": { type: "string" },
-        "expected-upstream": { type: "string" },
-        "max-chars": { type: "string" },
-        "max-drivers": { type: "string" },
-        "emit-prompt": { type: "boolean", default: false },
-        "emit-handover": { type: "boolean" },
-        "evidence-root": { type: "string" },
-        "wave-record": { type: "string" },
-        "write-recap": { type: "boolean" },
-        "write-briefs": { type: "boolean" },
-        changes: { type: "string" },
-        owner: { type: "string" },
-        "new-owner": { type: "string" },
-        owners: { type: "string" },
-        "clock-override": { type: "boolean" },
-        card: { type: "string" },
-        operation: { type: "string" },
-        state: { type: "string" },
-        ttl: { type: "string" },
-        "readiness-lint": { type: "boolean" },
-        json: { type: "boolean", default: false },
-        help: { type: "boolean", short: "h", default: false },
-      },
-    });
+    parsed = parseWikiArgs(process.argv.slice(2));
   } catch (error) {
     console.error(`${error.message}\nHint: run "node scripts/wiki.mjs --help" for usage.`);
     process.exitCode = 1;
@@ -171,8 +176,9 @@ function main() {
     return;
   }
 
-  const root = path.resolve(values.root ?? vaultRoot());
   try {
+    const selectedRoot = path.resolve(values.root ?? vaultRoot());
+    const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
     if (values["records-root"] !== undefined && !["runtime-state", "view", "reconcile"].includes(command)) {
       throw new Error("--records-root requires runtime-state, view or reconcile");
     }
@@ -361,7 +367,7 @@ function main() {
   }
 }
 
-export function briefNew(root, values, { fixture } = {}) {
+export function briefNew(root, values, { fixture, mint = generateChangeId } = {}) {
   const project = requireProject(root, values.project, "brief-new");
   const lane = requireLane(values.lane, "brief-new");
   if (!["later", "parked"].includes(lane)) throw new Error("New briefs must enter Later or Parked");
@@ -370,7 +376,7 @@ export function briefNew(root, values, { fixture } = {}) {
   if (!values.slug) {
     throw new Error('Missing --slug.\nHint: run "node scripts/wiki.mjs brief-new --help" for an example.');
   }
-  const changeId = generateChangeId(values.slug);
+  const changeId = mint(values.slug);
   const destination = activeBriefPath(root, project, lane, changeId);
   if (existsSync(destination)) throw new Error(`Brief already exists: ${changeId}`);
   const commit = prepareTransition(root, values, [destination], `wiki: create ${changeId}`, null, fixture);
@@ -634,7 +640,7 @@ function assertWaveCheckouts(root, selectedProject) {
     const bound = findLocalBinding(local, "Target Repository", project, targets.length === 1 ? "$REPO_ROOT" : null, repo);
     const host = bindings.find(({ project_key }) => project_key === project)?.repository_host;
     if (!bound || boundRepositoryState(bound, repo, host) !== "verified") throw new Error(`${project} primary checkout binding is missing or unverified`);
-    const issues = primaryCheckoutProblems(checkoutInventory(bound), project);
+    const issues = primaryCheckoutProblems(checkoutInventory(bound), project, { product: true });
     if (issues.length) throw new Error(issues.join("\n"));
   }
 }
@@ -649,6 +655,7 @@ export function reconcile(root, options = {}) {
     owner === undefined || item.data.owner?.toLowerCase() === owner.toLowerCase();
   const scoped = changeId !== undefined || owner !== undefined;
   const wikiInventory = checkoutInventory(root);
+  root = wikiInventory.root;
   const local = localWikiBindings(root, wikiInventory);
   const hasLocal = Boolean(local);
   const bindings = hasLocal ? readBindings(local) : [];
@@ -733,6 +740,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   let drift = false;
   let pending = false;
   let head = null;
+  let primaryBranch = "main";
   let verifiedCheckout = false;
   const host = options.bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com";
 
@@ -746,11 +754,12 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     messages.push(`${project} reciprocal private pointer verification pending`);
     const inventory = options.requireWikiPrimary ? checkoutInventory(repoRoot) : null;
     const primary = inventory?.worktrees.find(({ isPrimary }) => isPrimary);
+    if (primary?.branch) primaryBranch = primary.branch;
     const headResult = git(primary?.path ?? repoRoot, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
     if (headResult.status === 0) head = headResult.stdout.trim();
     else messages.push(`${project} checkout has no commits`);
     if (inventory) {
-      const problems = primaryCheckoutProblems(inventory, project);
+      const problems = primaryCheckoutProblems(inventory, project, { product: true });
       messages.push(...problems);
       drift ||= problems.length > 0;
     }
@@ -909,7 +918,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
 
   if (!drift) {
     const status = options.online && online !== "verified" ? "local reconcile ok" : "reconcile ok";
-    messages.push(`${status} (${project} main ${head ? head.slice(0, 8) : "unborn"}; active ${active.length})`);
+    messages.push(`${status} (${project} ${primaryBranch} ${head ? head.slice(0, 8) : "unborn"}; active ${active.length})`);
   }
   return { drift, pending, messages, online };
 }

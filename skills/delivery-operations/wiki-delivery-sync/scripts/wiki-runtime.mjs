@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readSync } from "node:fs";
+import { lstatSync, mkdirSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { discoverWorktrees, git, gitAbsolutePath, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
@@ -22,10 +22,14 @@ function validate(state) {
 function recordPath(recordsRoot, id, write) {
   if (!recordsRoot) return null;
   if (!validChangeId(id)) throw new Error("Invalid runtime change ID");
+  if (!path.isAbsolute(recordsRoot)) throw new Error("Runtime records root must be an absolute path");
   const root = path.normalize(recordsRoot);
+  if (!sameNativePath(root, realpathSync.native(root))) throw new Error("Runtime records root must use its canonical path");
   verifyPrivateDirectory(root);
-  const parentGit = git(root, ["rev-parse", "--show-toplevel"], { allowFailure: true });
-  if (parentGit.status === 0 || !/not a git repository/i.test(parentGit.stderr)) {
+  const parentGit = git(root, ["rev-parse", "--show-toplevel"], {
+    allowFailure: true, env: { LC_ALL: "C", LANGUAGE: "" },
+  });
+  if (parentGit.status !== 128 || !/not a git repository/i.test(parentGit.stderr)) {
     throw new Error("Runtime records root must be outside Git worktrees");
   }
   let directory = root;
@@ -78,20 +82,39 @@ export function storeRuntime(recordsRoot, project, id) {
   });
 }
 
+export function canonicalCheckoutRoot(root) {
+  if (lstatSync(path.resolve(root)).isSymbolicLink()) throw new Error("Symbolic link or junction in checkout root");
+  return realpathSync.native(root);
+}
+
 export function checkoutInventory(root) {
+  root = canonicalCheckoutRoot(root);
   const common = gitAbsolutePath(root, "--git-common-dir");
   if (!common || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root)) throw new Error("Select an exact Git checkout root");
   const worktrees = discoverWorktrees(root);
   const selected = worktrees.find(({ path: entry }) => sameNativePath(entry, root));
   if (!selected || !verifyRegisteredWorktree(selected, common)) throw new Error("Selected worktree registration is stale or unverified");
-  return { common, worktrees };
+  return { root, common, worktrees };
 }
 
-export function primaryCheckoutProblems({ common, worktrees }, label) {
+export function primaryCheckoutProblems({ common, worktrees }, label, { product = false } = {}) {
   const problems = [];
   const primary = worktrees.find(({ isPrimary }) => isPrimary);
-  if (!primary || primary.branch !== "main" || !primary.head) {
-    problems.push(`${label} primary checkout must be on main with a commit`);
+  let branch = "main";
+  if (product && primary) {
+    const ref = git(primary.path, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], { allowFailure: true });
+    const target = ref.stdout.trim();
+    const prefix = "refs/remotes/origin/";
+    if (ref.status === 0 && target.startsWith(prefix) && target !== prefix + "HEAD" &&
+        git(primary.path, ["rev-parse", "--verify", "--quiet", `${target}^{commit}`], { allowFailure: true }).status === 0) {
+      branch = target.slice(prefix.length);
+    } else if (ref.status !== 1 ||
+        git(primary.path, ["show-ref", "--verify", "--quiet", "refs/remotes/origin/HEAD"], { allowFailure: true }).status !== 1) {
+      problems.push(`${label} origin/HEAD does not resolve to a verified remote-tracking branch`);
+    }
+  }
+  if (!primary || primary.branch !== branch || !primary.head) {
+    problems.push(`${label} primary checkout must be on ${branch} with a commit`);
   }
   for (const worktree of worktrees) {
     if (!verifyRegisteredWorktree(worktree, common)) {

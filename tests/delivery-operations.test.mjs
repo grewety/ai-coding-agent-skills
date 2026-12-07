@@ -522,19 +522,52 @@ test("publication-pending custody survives transitive prerequisite regression", 
   assert.throws(() => action("acquire", { "change-id": windowsHerdr, owner: undefined }), { result: "already-published", exitCode: 1 });
   gitIn(local, "config", "user.name", "Wiki Fixture");
   gitIn(local, "config", "user.email", "wiki@example.com");
-  const minted = briefNew(local, { project: "demo", owner: "alice", slug: "atomic-intake", title: "Atomic intake",
-    lane: "later", commitTransition: true }, { fixture });
+  const { generateChangeId } = await loadWiki("lib");
+  const mint = (slug) => generateChangeId(slug, 0, Buffer.alloc(10));
+  const intakePath = `projects/demo/briefs/later/${mint("atomic-intake")}.md`;
+  await mkdir(path.dirname(path.join(local, intakePath)));
+  await write(local, intakePath, "# Already staged\n");
+  gitIn(local, "add", "--", intakePath);
+  await rm(path.join(local, intakePath));
+  const newBrief = () => briefNew(local, { project: "demo", owner: "alice", slug: "atomic-intake", title: "Atomic intake",
+    lane: "later", commitTransition: true }, { fixture, mint });
+  assert.throws(newBrief, /existing staged, unstaged/);
+  assert.equal(gitIn(local, "show", `:${intakePath}`), "# Already staged");
+  gitIn(local, "reset", "--quiet", "HEAD", "--", intakePath);
+  const minted = newBrief();
   assert.equal(gitIn(local, "show", "--format=", "--name-only", "HEAD"), `projects/demo/briefs/later/${minted}.md`);
   const nextPath = `projects/demo/briefs/next/${dependent}.md`;
   const nextBytes = await read(local, nextPath);
   await write(local, nextPath, nextBytes + "\nPending edit\n");
   const move = () => briefMove(local, { ...options, lane: "now", commitTransition: true }, { fixture });
   assert.throws(move, /existing staged, unstaged/);
+  gitIn(local, "add", "--", nextPath);
+  assert.throws(move, /existing staged, unstaged/);
+  gitIn(local, "reset", "--quiet", "HEAD", "--", nextPath);
   await write(local, nextPath, nextBytes);
+  const hooks = path.join(root, "reject-commit");
+  await mkdir(hooks);
+  await writeFile(path.join(hooks, "pre-commit"), "#!/bin/sh\necho 'fixture refused commit' >&2\nexit 1\n", { mode: 0o755 });
+  gitIn(local, "config", "core.hooksPath", hooks);
+  const priorIndex = gitIn(local, "ls-files", "--stage");
+  assert.throws(move, /fixture refused commit/);
+  assert.equal(await read(local, nextPath), nextBytes);
+  assert.equal(gitIn(local, "ls-files", "--stage"), priorIndex);
+  assert.equal(gitIn(local, "status", "--porcelain"), "");
+  gitIn(local, "config", "--unset", "core.hooksPath");
   assert.equal(move(), "brief-move ok");
   assert.deepEqual(gitIn(local, "show", "--format=", "--name-only", "--no-renames", "HEAD").split("\n"),
     [nextPath, `projects/demo/briefs/now/${dependent}.md`]);
-  assert.match(briefShip(local, { ...options, commit: tip, commitTransition: true, date: "2026-03-01", summary: "Pending publication" }, { fixture }), /brief-ship ok/);
+  const nowPath = `projects/demo/briefs/now/${dependent}.md`;
+  const nowBytes = await read(local, nowPath);
+  const ship = () => briefShip(local, { ...options, commit: tip, commitTransition: true, date: "2026-03-01", summary: "Pending publication" }, { fixture });
+  await write(local, nowPath, nowBytes + "\nPending edit\n");
+  gitIn(local, "add", "--", nowPath);
+  assert.throws(ship, /existing staged, unstaged/);
+  assert.equal(action("verify").record.state, "working");
+  gitIn(local, "reset", "--quiet", "HEAD", "--", nowPath);
+  await write(local, nowPath, nowBytes);
+  assert.match(ship(), /brief-ship ok/);
   assert.equal(gitIn(local, "status", "--porcelain"), "");
   regressed = true;
   assert.throws(() => action("verify"), { result: "dependency-blocked", exitCode: 6 });
@@ -2091,6 +2124,25 @@ async function waveFixture(t) {
 const recommendedIds = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
 const blockersFor = (plan, changeId) => plan.excluded.find(({ brief }) => brief.changeId === changeId)?.blockers ?? [];
 
+test("wiki and Supervisor ship identical private record I/O", async () => {
+  const scripts = ["wiki-delivery-sync", "release-train-supervisor"].map((name) =>
+    readFile(new URL(`${name}/scripts/record-io.mjs`, skills)));
+  const [wikiBytes, supervisorBytes] = await Promise.all(scripts);
+  assert.deepEqual(wikiBytes, supervisorBytes);
+});
+
+test("wiki CLI recognizes both shipment SHA forms with a scoped commit", async (t) => {
+  const { vault, invoke, put } = await waveFixture(t);
+  const id = await put("shipment", {}, { lane: "now" });
+  const args = ["brief-ship", "--project", "alpha", "--change-id", id, "--summary", "Ship fixture"];
+  for (const shaFlag of ["--shipped-commit", "--commit"]) {
+    assert.throws(() => invoke(...args, shaFlag, "a".repeat(40), "--commit"), /existing staged, unstaged, untracked/);
+  }
+  assert.throws(() => invoke("log-new", "--project", "alpha", "--slug", "fixture", "--title", "brief-ship",
+    "--summary", "Record fixture", "--commit=abc1234"), /does not take an argument/);
+  assert.match(gitIn(vault, "status", "--porcelain"), /shipment/);
+});
+
 test("wiki log commits stay path-scoped and roll back strict validation failures", async (t) => {
   const { vault, primary, invoke } = await waveFixture(t);
   gitIn(vault, "config", "user.name", "Wiki Fixture");
@@ -2128,7 +2180,11 @@ test("linked wiki surfaces private runtime state and gates on both primary check
   const state = { worktree_head: liveHead, prs: "7", checks: "verify running", next_action: "Read original check result" };
   const snapshot = gitIn(vault, "status", "--porcelain");
   const cli = path.join(vault, "scripts/wiki.mjs");
-  run(process.execPath, [cli, "--root", vault, "runtime-state", ...args], { input: JSON.stringify(state), stdio: ["pipe", "pipe", "pipe"] });
+  run(process.execPath, [cli, "--root", vault, "runtime-state", ...args], {
+    input: JSON.stringify(state), stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, LANG: "de_DE.UTF-8", LC_ALL: "de_DE.UTF-8" },
+  });
+  assert.throws(() => invoke("view", "--project", "alpha", "--records-root", "records"), /must be an absolute path/);
   assert.deepEqual(JSON.parse(await read(records, `changes/${id}/runtime-state.json`)).state, state);
   assert.match(invoke("view", "--project", "alpha", "--records-root", records), /verify running/);
   const report = JSON.parse(invoke("reconcile", "--change-id", id, "--records-root", records, "--json"));
@@ -2150,6 +2206,17 @@ test("linked wiki surfaces private runtime state and gates on both primary check
   assert.equal(gitIn(vault, "status", "--porcelain"), snapshot);
   const doctor = JSON.parse(invoke("doctor", "--json"));
   assert.ok(doctor.checks.some(({ name, status }) => name === "local:alpha:repo" && status === "ok"));
+  const alias = path.join(root, "workspace-alias");
+  await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+  const aliasedVault = path.join(alias, path.basename(vault));
+  const aliasReport = JSON.parse(run(process.execPath, [cli, "--root", aliasedVault, "reconcile", "--change-id", id, "--json"]));
+  assert.equal(aliasReport.drift, false);
+  assert.throws(() => invoke("view", "--project", "alpha", "--records-root", path.join(alias, "records")), /must use its canonical path/);
+  gitIn(repo, "branch", "-m", "trunk");
+  gitIn(repo, "update-ref", "refs/remotes/origin/trunk", liveHead);
+  gitIn(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+  assert.doesNotThrow(() => plan("--project", "alpha"));
+  assert.match(invoke("reconcile", "--change-id", id), /reconcile ok \(alpha trunk /);
   await write(primary, "dirty.md", "dirty wiki primary");
   assert.throws(() => plan("--project", "alpha"), /Wiki primary checkout dirty/);
   assert.throws(() => invoke("reconcile", "--change-id", id), (error) => /Wiki primary checkout dirty/.test(error.stdout));

@@ -282,7 +282,8 @@ after separately authorized publication.
 
 ## Keep primary checkouts clean
 
-Keep the wiki and product primary checkouts clean on `main`. Use a linked wiki
+Keep the wiki primary checkout clean on `main` and the product primary checkout
+clean on the verified `origin/HEAD` branch, with `main` as the fallback. Use a linked wiki
 worktree for authorized durable mutations and select it with `--root`. Doctor,
 reconciliation and wave planning recognize registered wiki worktrees and can
 read the primary checkout's ignored bindings when the linked checkout has no
@@ -300,7 +301,7 @@ unstaged edits and refuses preexisting changes on the target paths.
 Keep brief updates for durable lifecycle changes. Send a complete JSON snapshot
 to `wiki.mjs runtime-state --project <name> --change-id <id>` on standard input.
 Set `RECORDS_ROOT` or pass `--records-root <dir>` to select an existing private
-directory outside Git worktrees. It stores
+directory outside Git worktrees. Use its absolute canonical path. It stores
 `changes/<id>/runtime-state.json` with optional string fields `worktree_head`
 (full Git object ID), `prs` (comma-separated PR numbers or URLs), `checks`,
 `orca_run`, `herdr_run` and `next_action`.

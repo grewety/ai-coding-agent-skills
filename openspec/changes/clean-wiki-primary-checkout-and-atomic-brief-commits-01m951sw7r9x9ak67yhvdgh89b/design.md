@@ -21,5 +21,6 @@ Keep both primary checkouts available for parallel work. Preserve legacy shipmen
 
 ## Risks / Trade-offs
 
-- A failed local shipment can leave publication-pending claim custody. Preserve that state and require reconciliation.
+- Moves verify existing claim custody and the local compare-and-swap guards before writing the lane change. Custody verification can refresh private evidence and does not append a lane move to the claim ledger. Strict validation or a failed commit restores the original brief and index when the touched paths still match.
+- Shipment must record publication-pending custody before writing the shipped brief. A later validation or commit failure rolls back the local transition when safe and retains that ledger state. Reconcile custody and the brief before retrying.
 - Stale registrations or inaccessible primary status block startup until the operator repairs the reported checkout.

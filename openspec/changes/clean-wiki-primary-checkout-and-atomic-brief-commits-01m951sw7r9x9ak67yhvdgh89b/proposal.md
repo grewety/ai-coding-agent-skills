@@ -22,6 +22,11 @@ Runtime updates in tracked wiki briefs dirty the primary checkout and block para
 
 - `wiki-checkout-hygiene`: durable transition commits, private runtime telemetry and checkout hygiene.
 
+`delivery-wiki` uses 44,320 of its 45,000 bytes and `release-train-supervision`
+uses 44,952. A separate capability keeps both current specs within their byte
+caps. Their durable brief, claim and Supervisor requirements still apply.
+Private telemetry supplies observations alongside those records.
+
 ### Modified Capabilities
 
 None.
