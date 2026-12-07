@@ -8,6 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "check:candidate": "node scripts/check-candidate.mjs",
     "test": "node tests/test-shards.mjs",
     "test:shard": "node scripts/test-shard.mjs",
     "validate:openspec": "node scripts/validate-openspec-metadata.mjs",

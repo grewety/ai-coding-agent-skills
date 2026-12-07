@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.24.1
+version: 1.24.2
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -404,6 +404,10 @@ otherwise.
   operating in a project. Source adoption is not installed-profile permission.
 
 ## Local development
+
+When the adopting repository configures a
+[local candidate self-gate](references/operator-workflow.md#local-candidate-self-gate), run it before paid
+candidate review or pull request creation.
 
 During implementation, run affected suites with `node --test tests/<affected>.test.mjs`.
 Keep command output bounded and use small, focused `apply_patch` edits.
