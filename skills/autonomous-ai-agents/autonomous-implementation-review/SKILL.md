@@ -82,13 +82,13 @@ For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume
 
 ## Procedure
 
-1. Reconcile the isolated checkout via `openspec-delivery`; keep one writer.
-2. Verify integrated-parent authority and the local grant before edits. The Driver writes source unless a sub-worker is assigned. Follow the [worker launch and settlement procedure](references/portable-core.md#worker-launch-and-settlement). Require test evidence.
-3. Verify sealed settlement and exact-path output before gates. For a terminal waiting session use `readHandoff` and `exposeOperatorInteraction` (Herdr fallback, one `--resume-from` on `inconclusive`). Apply turn-cap recovery below.
-4. Freeze the clean committed candidate via `openspec-delivery`. Send its review packet and gate evidence to a fresh read-only reviewer through the qualified adapter.
-5. Apply `references/portable-core.md` review criteria: require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
-6. Reproduce findings and apply confirmed fixes under the original contract; changed content needs renewed gates and review (cap 8 cycles, 2 for legacy frozen work).
-7. Delivery owns publication. Use `git-commit-message` for commits and verify separate push/PR/merge authority and remote refs.
+1. Reconcile the isolated checkout via `openspec-delivery`; keep one writer. Stop discovery once context is bound. Reuse verified evidence.
+2. Check installed version against source and verify integrated-parent authority before edits. Driver writes source unless a sub-worker is assigned; follow [worker launch and settlement](references/portable-core.md#worker-launch-and-settlement).
+3. Verify sealed settlement and exact-path output before gates. On waiting sessions use `readHandoff` and `exposeOperatorInteraction` (Herdr fallback, one `--resume-from` on `inconclusive`). Apply turn-cap recovery below.
+4. Freeze the committed candidate via `openspec-delivery`; send review packet and gate evidence to a fresh read-only reviewer.
+5. Apply `references/portable-core.md` criteria: require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
+6. Reproduce and fix confirmed findings under the original contract; rerun gates and review (cap 8 cycles, 2 for legacy frozen work).
+7. Delivery owns publication. Use `git-commit-message` and verify separate push/PR/merge authority and remote refs.
 8. Stop at the task-group boundary or a blocker.
 
 ## Executor turn-cap recovery
