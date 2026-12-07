@@ -65,7 +65,7 @@ bind the staged manifest. The portable design guidance lives in
 
 ## Work Guidance
 
-Run the repository's `npm run check:candidate` gate before paid candidate review or PR creation. OpenSpec Delivery documents the project-specific invocation in `openspec-delivery/references/preflight-gates.md`.
+Run the repository's `npm run check:candidate` gate before paid candidate review or PR creation. OpenSpec Delivery documents the project-specific invocation in `openspec-delivery/references/operator-workflow.md#local-candidate-self-gate`.
 
 Resolve brief-continuation accounting from the integrated plan parent. PR watch accepts `--repo OWNER/REPO` alongside its input record and rejects conflicting repository identities while preserving read-only exact-head polling.
 

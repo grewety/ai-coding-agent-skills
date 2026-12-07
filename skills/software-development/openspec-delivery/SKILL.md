@@ -406,7 +406,7 @@ otherwise.
 ## Local development
 
 When the adopting repository configures a
-[local candidate self-gate](references/preflight-gates.md), run it before paid
+[local candidate self-gate](references/operator-workflow.md#local-candidate-self-gate), run it before paid
 candidate review or pull request creation.
 
 During implementation, run affected suites with `node --test tests/<affected>.test.mjs`.
