@@ -25,13 +25,13 @@ export function partitionTestFiles(filenames, total, platform = process.platform
 async function main(args) {
   const flags = new Set(args.slice(2));
   const match = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(args[1] ?? "");
-  if (args[0] !== "--shard" || !match || match[0] !== args[1] || flags.size !== args.length - 2 ||
+  if (args[0] !== "--shard" || !match || flags.size !== args.length - 2 ||
     [...flags].some(flag => flag !== "--list" && flag !== "--json")) {
     throw new Error("Usage: npm run test:shard -- --shard <index>/<total> [--list] [--json]");
   }
   const index = Number(match[1]);
   const total = Number(match[2]);
-  if (!Number.isSafeInteger(index) || index > total) {
+  if (index > total) {
     throw new Error("Shard index must be between 1 and the shard count");
   }
   const filenames = partitionTestFiles(discoverTestFiles(), total)[index - 1];

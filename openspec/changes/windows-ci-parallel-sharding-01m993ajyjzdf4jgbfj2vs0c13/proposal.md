@@ -32,6 +32,8 @@ runners can also shorten the native macOS check.
 
 ## Impact
 
-Local delivery covers the test runner, npm command, CI workflow and regression
-tests. The default `npm test` command retains its full inventory and platform
-scheduling. Publication and hosted verification require separate authorization.
+Local delivery covers the test runner, npm command, CI workflow, regression
+tests and contributor contracts in `AGENTS.md`, `.github/AGENTS.md` and
+`scripts/AGENTS.md`. The default `npm test` command retains its full inventory
+and platform scheduling. Publication and hosted verification require separate
+authorization.
