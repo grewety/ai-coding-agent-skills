@@ -16,7 +16,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 ## Ownership
 
 - `skills/` owns categorized skill source and its local DOX contracts.
-- `scripts/` owns deterministic endpoint/ZIP generation and the opt-in release security scan; `tests/` owns executable packaging and guard evidence.
+- `scripts/` owns deterministic endpoint/ZIP generation, the opt-in release security scan and the repository read-only review runner. `tests/` owns executable packaging and guard evidence.
 - `.github/` owns credential-free verification and GitHub Pages deployment with narrowly scoped deployment permissions.
 - Root owns this contract, README, package manifest, license, ignore rules, `.claude-plugin/marketplace.json`, the distribution and installation guides, the selectable workflow in `docs/openspec-workflow.md`, the optional operations guide in `docs/delivery-operations.md`, and project-local `openspec/` change artifacts.
 
