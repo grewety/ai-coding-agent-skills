@@ -21,7 +21,9 @@ The first-round pre-digest uses committed files for the exact base and HEAD. It 
 
 On a follow-up, pass `--prior-review` with the earlier verdict JSON and `--prior-head` with its full SHA. The runner checks that SHA against the earlier verdict and current review range, then asks the reviewer to check the prior findings and the incremental diff for regressions.
 
-An authorized live run uses the packaged filesystem sandbox and process supervision with Claude Code, Codex or AgY. Claude Code and `claude-opus-5-5` are the defaults. Supply `--client` and `--model` to select an independently qualified reviewer. The packaged Claude Bash allowlist covers Git, Node and the repository metadata validator.
+An authorized live run uses the packaged filesystem sandbox and process supervision on Windows (`win32`) and Linux (`linux`). Dry runs use local Git and work across platforms, including macOS. Claude Code and `claude-opus-5-5` are the defaults. Supply `--client` and `--model` to select an independently qualified Claude Code, Codex or AgY reviewer. The packaged Claude Bash allowlist covers Git, Node and the repository metadata validator.
+
+Use `--timeout-ms` to set the live reviewer timeout in milliseconds. It defaults to 600000 and accepts positive integers up to 1800000. Supply `--executable` to select a trusted native reviewer executable by path. On Windows, supply a native `.exe`.
 
 The runner checks the worktree before and after launch and accepts only a strict JSON verdict whose `target` equals HEAD. Use `--head` to require a specific full SHA. `--out` saves the JSON result to a new file outside source worktrees and shared Git metadata. The same location rule applies to `--prompt-out`. With `--allow-dirty`, the prompt directs the reviewer to inspect the pinned Git objects.
 

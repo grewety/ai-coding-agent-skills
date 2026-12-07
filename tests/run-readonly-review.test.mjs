@@ -3,9 +3,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseVerdict, runReview } from "../scripts/run-readonly-review.mjs";
+import { parseVerdict, runReview, superviseExtendedReview } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 
@@ -50,7 +51,7 @@ async function fixture(t) {
   const first = commit("First pass");
   await put("scripts/check.mjs", "export const example = 20;\n");
   const head = commit("Fix finding");
-  return { root, repo, put, base, first, head, args: ["--repo", repo, "--base", "main"] };
+  return { root, repo, put, git, base, first, head, args: ["--repo", repo, "--base", "main"] };
 }
 
 test("dry run pins exact revisions and prepares deterministic committed inventory", async (t) => {
@@ -87,7 +88,7 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
 });
 
 test("delta prompts accept both verdict formats and isolate follow-up changes", async (t) => {
-  const { root, args, first, base } = await fixture(t);
+  const { root, args, git, first, base, head } = await fixture(t);
   const priorFile = path.join(root, "prior.json");
   const verdict = { ...approve(first), verdict: "changes-requested", findings: [finding] };
   const options = [...args, "--dry-run", "--prior-head", first, "--prior-review", priorFile];
@@ -102,13 +103,24 @@ test("delta prompts accept both verdict formats and isolate follow-up changes", 
   await writeFile(priorFile, JSON.stringify(approve(base)));
   await assert.rejects(runReview(options), /target differs/);
   await assert.rejects(runReview([...args, "--dry-run", "--prior-head", first]), /together/);
+  const unrelated = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", base, "-m", "Divergent candidate");
+  for (const outside of [unrelated, base, head]) {
+    await writeFile(priorFile, JSON.stringify(approve(outside)));
+    await assert.rejects(runReview([...args, "--dry-run", "--prior-head", outside, "--prior-review", priorFile]),
+      /fall between the base and candidate HEAD/);
+  }
 });
 
 test("verdict parser enforces exact JSON and the narrow verdict schema", () => {
   const vote = approve(target);
   const fenced = ["\x60\x60\x60json", JSON.stringify(vote), "\x60\x60\x60"].join("\n");
   assert.deepEqual(parseVerdict(fenced, target), vote);
-  assert.deepEqual(parseVerdict(JSON.stringify({ result: fenced }), target), vote);
+  const wrapped = JSON.stringify({ result: fenced });
+  assert.deepEqual(parseVerdict(wrapped, target, { format: "prior-review" }), vote);
+  assert.deepEqual(parseVerdict(wrapped, target, { format: "claude-json" }), vote);
+  for (const format of ["text", "codex-json", "agy-json"]) {
+    assert.throws(() => parseVerdict(wrapped, target, { format }), /Invalid verdict schema/);
+  }
   for (const invalid of [
     "Here is the verdict:\n" + fenced, "{", JSON.stringify(vote) + "{}",
     JSON.stringify(vote).replace('"verdict":', '"verdict":"approve","verdict":'),
@@ -117,8 +129,9 @@ test("verdict parser enforces exact JSON and the narrow verdict schema", () => {
     JSON.stringify({ ...vote, coverage_limitations: [null] }),
     JSON.stringify({ ...vote, verdict: "changes-requested", findings: [{ ...finding, path: "../outside" }] }),
     JSON.stringify({ ...vote, verdict: "changes-requested", findings: [{ ...finding, summary: "" }] }),
-    JSON.stringify({ ...envelope(vote), is_error: true }),
   ]) assert.throws(() => parseVerdict(invalid, target));
+  assert.throws(() => parseVerdict(JSON.stringify({ ...envelope(vote), is_error: true }), target,
+    { format: "claude-json" }), /unsuccessful result/);
   assert.throws(() => parseVerdict(JSON.stringify(vote), "b".repeat(40)), /target differs/);
 });
 
@@ -148,15 +161,15 @@ function assertAdapter(client, adapter) {
 test("review transport uses the read-only adapters and validates mock subprocess output", async (t) => {
   const { root, head, args, put } = await fixture(t);
   const vote = approve(head);
-  const emit = (adapter, response) => {
-    const result = spawnSync(process.execPath, ["-e",
+  const emit = (adapter, response, executable) => {
+    const result = spawnSync(executable, ["-e",
       "const fs = require('node:fs'); if (!fs.readFileSync(0,'utf8').includes(process.argv[2])) process.exit(9);" +
       " process.stdout.write(process.argv[1]);", "--", response, head],
     { shell: false, input: adapter.input, windowsHide: true });
     assert.equal(result.status, 0, String(result.stderr));
     return { stdout: result.stdout, format: adapter.format };
   };
-  function mock({ settings, session, prompt }) {
+  function mock({ settings, session, prompt }, executable = process.execPath) {
     const adapter = worktreeReviewAdapter(settings, session, prompt, root);
     assertAdapter(settings.client, adapter);
     const events = {
@@ -167,10 +180,34 @@ test("review transport uses the read-only adapters and validates mock subprocess
       agy: [{ event: "init", conversation_id: session },
         { event: "result", result: { status: "SUCCESS", conversation_id: session, response: JSON.stringify(vote) } }],
     };
-    return emit(adapter, events[settings.client].map((event) => JSON.stringify(event)).join("\n"));
+    return emit(adapter, events[settings.client].map((event) => JSON.stringify(event)).join("\n"), executable);
   }
   for (const [client, model] of [["claude", "claude-opus-5-5"], ["codex", "gpt-5.5"], ["agy", "gemini-3"]]) {
-    assert.deepEqual(await runReview([...args, "--client", client, "--model", model], { launch: mock }), vote);
+    assert.deepEqual(await runReview([...args, "--client", client, "--model", model], {
+      launch(request) {
+        assert.equal(request.settings.timeoutMs, 600000);
+        return mock(request);
+      },
+    }), vote);
+  }
+  const nativeNode = await realpath(process.execPath);
+  assert.deepEqual(await runReview([...args, "--executable", nativeNode, "--timeout-ms", "1800000"], {
+    async launch(request, { resolveExecutable, supervise }) {
+      assert.equal(request.settings.timeoutMs, 600000);
+      const executable = resolveExecutable(request.settings.client, { excluded: [request.workspace] });
+      assert.equal(executable.toLowerCase(), nativeNode.toLowerCase());
+      await supervise("python", { executable }, { cwd: root, timeoutMs: request.settings.timeoutMs });
+      return mock(request, executable);
+    },
+    superviseExtended(python, { executable }, { cwd, timeoutMs }) {
+      assert.equal(python, "python");
+      assert.equal(executable.toLowerCase(), nativeNode.toLowerCase());
+      assert.equal(cwd, root);
+      assert.equal(timeoutMs, 1800000);
+    },
+  }), vote);
+  for (const timeout of ["0", "-1", "3.5", "1e3", "1800001"]) {
+    await assert.rejects(runReview([...args, "--timeout-ms=" + timeout]), /positive integer/);
   }
   const output = path.join(root, "verdict.json");
   await assert.rejects(runReview([...args, "--out", output], {
@@ -182,6 +219,50 @@ test("review transport uses the read-only adapters and validates mock subprocess
     await put("scripts/check.mjs", "mutated during transport\n");
     return mock(request);
   } }), /changed during review/);
+  await put("scripts/check.mjs", "export const example = 20;\n");
+  const transportError = new Error("transport failure");
+  await assert.rejects(runReview(args, { launch: async () => {
+    await put("scripts/check.mjs", "mutated during failed transport\n");
+    throw transportError;
+  } }), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors[0], transportError);
+    assert.match(error.errors[1].message, /changed during review/);
+    assert.match(error.message, /transport failure.*changed during review/);
+    return true;
+  });
+});
+
+test("extended timeout uses the native supervisor protocol and preserves settlement evidence", {
+  skip: !["win32", "linux"].includes(process.platform),
+}, async () => {
+  const cwd = process.cwd();
+  const result = await superviseExtendedReview("python", {
+    executable: "sandbox", args: ["--permission-profile", "review"], env: {}, input: "review prompt",
+  }, { cwd, timeoutMs: 1800000 }, {
+    execute(executable, args, options, report) {
+      assert.equal(executable, "python");
+      assert.deepEqual(args.slice(0, 2), ["-I", "-B"]);
+      assert.equal(path.basename(args[2]), "review-direct-supervisor.py");
+      assert.equal(options.shell, false);
+      assert.equal(options.timeout, 1815000);
+      const stdin = new PassThrough();
+      stdin.once("data", (bytes) => {
+        const request = JSON.parse(bytes);
+        assert.deepEqual(request.argv, ["sandbox", "--permission-profile", "review"]);
+        assert.equal(request.timeoutMs, 1800000);
+        assert.equal(Buffer.from(request.input, "base64").toString(), "review prompt");
+        assert.equal(stdin.writableEnded, false);
+        report(null, JSON.stringify({
+          code: null, signal: null, outcome: "timeout", quiescent: true, stdout: "", stderr: "",
+        }));
+      });
+      return { stdin };
+    },
+  });
+  assert.equal(result.outcome, "timeout");
+  assert.equal(result.quiescent, true);
+  assert.deepEqual(result.stdout, Buffer.alloc(0));
 });
 
 test("CLI exits nonzero and withholds output for a mismatched HEAD", async (t) => {

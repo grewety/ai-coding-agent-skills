@@ -1,8 +1,9 @@
 #!/usr/bin/env node
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
@@ -10,6 +11,8 @@ import { fields, git, hash, need, parseStrictJson, plain, relative, separate, te
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { launchWorktreeReview, observeWorktree, worktreeGitArgs }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
+import { superviseReview }
+  from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { readClosed, safePath, writeClosed }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
@@ -21,6 +24,10 @@ const packageFiles = /^(?:assets|examples|references|scripts|templates)\//;
 const scriptFile = /(?:^|\/)scripts\/|\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
 const maxInput = 256 * 1024;
 const maxPrompt = 1024 * 1024;
+const packagedTimeoutMs = 600000;
+const maxTimeoutMs = 1800000;
+const nativeSupervisor = fileURLToPath(new URL(
+  "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
 
 function json(source) {
   const body = (typeof source === "string" ? source : utf8(source)).trim();
@@ -28,9 +35,9 @@ function json(source) {
   return parseStrictJson(Buffer.from(fenced ? fenced[1] : body));
 }
 
-export function parseVerdict(source, expectedHead, session) {
+export function parseVerdict(source, expectedHead, { format = "text", session } = {}) {
   let value = json(source);
-  if (plain(value) && Object.hasOwn(value, "result")) {
+  if (["claude-json", "prior-review"].includes(format) && plain(value) && Object.hasOwn(value, "result")) {
     need((value.type === undefined || value.type === "result") &&
       (value.subtype === undefined || value.subtype === "success") &&
       (value.is_error === undefined || value.is_error === false) &&
@@ -62,7 +69,7 @@ function transportVerdict({ stdout, format }, head, session) {
     const report = json(stdout);
     need(report?.type === "result" && report.subtype === "success" && report.is_error === false,
       "Claude result is missing or unsuccessful");
-    return parseVerdict(stdout, head, session);
+    return parseVerdict(stdout, head, { format, session });
   }
   const events = utf8(stdout).trim().split(/\r?\n/).map(json);
   const first = events[0];
@@ -177,7 +184,7 @@ export function renderPrompt({ preDigest, prior, brief, changeId, dirty = false 
 
 function parseOptions(argv) {
   const strings = ["repo", "cwd", "base", "head", "out", "prompt-out", "client", "model",
-    "change-id", "brief", "check-candidate", "prior-review", "prior-head", "executable"];
+    "change-id", "brief", "check-candidate", "prior-review", "prior-head", "executable", "timeout-ms"];
   const options = Object.fromEntries(strings.map((name) => [name, { type: "string" }]));
   const { values } = parseArgs({ args: argv, options: {
     ...options, "dry-run": { type: "boolean" }, "allow-dirty": { type: "boolean" },
@@ -190,7 +197,11 @@ function parseOptions(argv) {
   need(strings.every((name) => values[name] === undefined || values[name].trim()), "Empty review option");
   need(clients.includes(values.client ?? "claude"), "Unsupported reviewer client");
   need(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(values.model ?? "claude-opus-5-5"), "Invalid reviewer model");
-  return values;
+  const timeout = values["timeout-ms"] ?? String(packagedTimeoutMs);
+  const timeoutMs = Number(timeout);
+  need(/^[0-9]+$/.test(timeout) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= maxTimeoutMs,
+    "--timeout-ms must be a positive integer no greater than 1800000");
+  return { ...values, timeoutMs };
 }
 
 async function lstatIfPresent(filename) {
@@ -224,22 +235,68 @@ async function outputPaths(options, read, roots) {
   return files;
 }
 
-function launchWithExecutable(executable, settings, request, launch) {
-  if (!executable) return launch(request);
-  const file = path.resolve(executable);
-  const extension = path.extname(file);
-  need(process.platform !== "win32" || extension.toLowerCase() === ".exe", "Reviewer override must be a native .exe");
-  const name = path.basename(file, process.platform === "win32" ? extension : "");
-  const actual = {
-    resolveExecutable(program, options) {
-      if (program !== settings.client) return resolveInstalledExecutable(program, options);
-      return resolveInstalledExecutable(name, { ...options, searchPath: path.dirname(file) });
-    },
-  };
-  return launch(request, actual);
+export function superviseExtendedReview(python, { executable, args, env, input }, { cwd, timeoutMs },
+  { execute = execFile } = {}) {
+  need(["win32", "linux"].includes(process.platform) && Number.isSafeInteger(timeoutMs) &&
+    timeoutMs > packagedTimeoutMs && timeoutMs <= maxTimeoutMs, "Invalid extended review supervision request");
+  const stdoutLimit = 4 * 1024 * 1024;
+  const stderrLimit = 128 * 1024;
+  const payload = { argv: [executable, ...args], cwd, env, timeoutMs, stdoutLimit, stderrLimit,
+    noFork: false, input: Buffer.from(input).toString("base64") };
+  return new Promise((resolve, reject) => {
+    const child = execute(python, ["-I", "-B", nativeSupervisor], {
+      cwd, env: process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : { PATH: "/usr/bin:/bin" },
+      shell: false, windowsHide: true, timeout: timeoutMs + 15000, killSignal: "SIGKILL",
+      maxBuffer: Math.ceil((stdoutLimit + stderrLimit) * 4 / 3) + 8192,
+    }, (error, output) => {
+      if (error) {
+        reject(new Error("Native reviewer supervisor failed without settlement evidence", { cause: error }));
+        return;
+      }
+      try {
+        const result = parseStrictJson(Buffer.from(output));
+        fields(result, ["code", "signal", "outcome", "quiescent", "stdout", "stderr"], "supervisor result");
+        for (const [stream, limit] of [["stdout", stdoutLimit], ["stderr", stderrLimit]]) {
+          need(typeof result[stream] === "string", "Invalid supervisor capture");
+          const bytes = Buffer.from(result[stream], "base64");
+          need(bytes.toString("base64") === result[stream] && bytes.length <= limit, "Invalid supervisor capture");
+          result[stream] = bytes;
+        }
+        need(typeof result.quiescent === "boolean", "Invalid supervisor settlement evidence");
+        resolve(result);
+      } catch (failure) {
+        reject(failure);
+      }
+    });
+    // EOF on the control pipe cancels the native review. Keep it open until
+    // the supervisor has reported settlement and exited.
+    child.stdin.on("error", () => {});
+    child.stdin.write(JSON.stringify(payload) + "\n");
+  });
 }
 
-export async function runReview(argv, { launch = launchWorktreeReview } = {}) {
+function launchControls({ executable, client, timeoutMs }, superviseExtended) {
+  const controls = {};
+  if (executable) {
+    const file = path.resolve(executable);
+    const extension = path.extname(file);
+    need(process.platform !== "win32" || extension.toLowerCase() === ".exe", "Reviewer override must be a native .exe");
+    const name = path.basename(file, process.platform === "win32" ? extension : "");
+    controls.resolveExecutable = (program, options) => program === client
+      ? resolveInstalledExecutable(name, { ...options, searchPath: path.dirname(file) })
+      : resolveInstalledExecutable(program, options);
+  }
+  if (timeoutMs > packagedTimeoutMs) {
+    // The launcher uses a separate ten-second timeout for the sandbox probe.
+    // Keep that bound. Apply the requested deadline only to the reviewer.
+    controls.supervise = (python, launch, bounds) => bounds.timeoutMs === packagedTimeoutMs
+      ? superviseExtended(python, launch, { ...bounds, timeoutMs })
+      : superviseReview(python, launch, bounds);
+  }
+  return controls;
+}
+
+export async function runReview(argv, { launch = launchWorktreeReview, superviseExtended = superviseExtendedReview } = {}) {
   const options = parseOptions(argv);
   const workspace = await realpath(path.resolve(options.repo ?? options.cwd ?? "."));
   const gitArgs = worktreeGitArgs(workspace);
@@ -265,10 +322,16 @@ export async function runReview(argv, { launch = launchWorktreeReview } = {}) {
   let prior;
   if (options["prior-head"]) {
     const previous = options["prior-head"];
-    need(previous !== head && resolveCommit(read, previous) === previous, "Prior head must identify an earlier commit");
-    read("merge-base", "--is-ancestor", base, previous);
-    read("merge-base", "--is-ancestor", previous, head);
-    const { findings, coverage_limitations } = parseVerdict(await readInput("prior-review"), previous);
+    need(previous !== base && previous !== head && resolveCommit(read, previous) === previous,
+      "Prior head must fall between the base and candidate HEAD");
+    try {
+      read("merge-base", "--is-ancestor", base, previous);
+      read("merge-base", "--is-ancestor", previous, head);
+    } catch (error) {
+      throw new Error("Prior head must fall between the base and candidate HEAD", { cause: error });
+    }
+    const { findings, coverage_limitations } = parseVerdict(await readInput("prior-review"), previous,
+      { format: "prior-review" });
     prior = { head: previous, findings, coverageLimitations: coverage_limitations,
       diff: describeDiff(read, previous, head) };
   }
@@ -283,7 +346,11 @@ export async function runReview(argv, { launch = launchWorktreeReview } = {}) {
   if (output["prompt-out"]) await writeClosed(output["prompt-out"], Buffer.from(prompt));
   let result = { preDigest, prompt };
   if (!options["dry-run"]) {
-    const settings = { client: options.client ?? "claude", model: options.model ?? "claude-opus-5-5", timeoutMs: 300000 };
+    const settings = {
+      client: options.client ?? "claude", model: options.model ?? "claude-opus-5-5",
+      timeoutMs: Math.min(options.timeoutMs, packagedTimeoutMs),
+    };
+    const controls = launchControls({ ...options, client: settings.client }, superviseExtended);
     const session = randomUUID();
     let sample;
     for (const file of gitRecords(read("ls-files", "-z"))) {
@@ -294,11 +361,21 @@ export async function runReview(argv, { launch = launchWorktreeReview } = {}) {
       }
     }
     let outcome;
+    let launchFailure;
     try {
-      outcome = await launchWithExecutable(options.executable, settings,
-        { workspace, gitDir, common, gitArgs, sample, settings, session, prompt }, launch);
+      outcome = await launch({ workspace, gitDir, common, gitArgs, sample, settings, session, prompt }, controls);
+    } catch (error) {
+      launchFailure = { error };
+      throw error;
     } finally {
-      await verifyWorkspace();
+      try {
+        await verifyWorkspace();
+      } catch (error) {
+        if (!launchFailure) throw error;
+        throw new AggregateError([launchFailure.error, error],
+          "Reviewer launch failed (" + String(launchFailure.error) + ") and workspace verification failed (" +
+          String(error) + ")");
+      }
     }
     result = transportVerdict(outcome, head, session);
   }
