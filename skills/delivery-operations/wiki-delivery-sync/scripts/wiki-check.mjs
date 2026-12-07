@@ -1,17 +1,25 @@
 #!/usr/bin/env node
-import { safeVaultPath } from "./lib.mjs";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { spawnSync } from "node:child_process";
+import { boundRepositoryState, inspectVaultBaseline, privateSafe, readBindings } from "./scaffold.mjs";
+import { findLocalBinding, findLocalWorktreeBindings, projectFile } from "./wiki.mjs";
+import { lintNextBriefs } from "./wiki-overlap.mjs";
+import { checkOwnerEdits, claimProjection } from "./wiki-claims.mjs";
 import {
   datePattern,
+  git,
   lanes,
   markdownOutsideCode,
   parseFrontmatter,
   projectPlaybook,
   projectNames,
+  projectRepository,
+  readText,
   resumeLine,
+  safeVaultPath,
   scannedFiles,
   slugPattern,
   todayUtc,
@@ -140,12 +148,224 @@ export function checkVault(root, options = {}) {
   }
   for (const project of projects) {
     checkProject(project, markdown, today, staleDays, findings);
+    try {
+      const prefix = `projects/${project}/briefs/`;
+      const candidates = files.filter((file) => file.startsWith(prefix) && !indexedSymlinks.has(file))
+        .map((file) => [file, markdown.get(file)]);
+      for (const { file, detail } of checkOwnerEdits(root, project, candidates, options.claimFixture)) {
+        findings.push(fail(file, 1, "claim-owner", detail));
+      }
+    } catch (error) {
+      findings.push(fail(`projects/${project}/PROJECT.md`, 1, "claim-owner", error.message));
+    }
   }
   checkAdapters(markdown, findings);
   checkLogs(markdown, findings);
   checkHot(markdown.get("hot.md"), findings);
   checkOrphans(markdown, incomingLinks, findings);
   return findings;
+}
+
+export function doctor(root, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const checks = [];
+  const protection = claimProjection(root, null, [], options);
+  checks.push({
+    name: "claim-protection", status: protection.protection === "verified" ? "ok" : "warn",
+    message: protection.protection === "verified" ? `Verified claims ledger ${protection.head}` :
+      protection.result + " - " + protection.detail,
+  });
+  const baseline = inspectVaultBaseline(root);
+  const describe = (record) => record ? `${record.skill_version} ${record.baseline_revision}` : "unknown";
+  checks.push({
+    name: "baseline",
+    status: baseline.conflicts.length ? "fail" : baseline.status === "recorded" ? "ok" : "warn",
+    message: `Recorded ${describe(baseline.recorded)}; installed ${describe(baseline.installed)}. ${[...baseline.conflicts, baseline.guidance].join(" ")}`,
+  });
+
+  // 1. Node version
+  const nodeVersion = process.versions.node;
+  const major = Number(nodeVersion.split(".")[0]);
+  if (major >= 22) {
+    checks.push({ name: "node", status: "ok", message: `v${nodeVersion}` });
+  } else {
+    checks.push({ name: "node", status: "fail", message: `v${nodeVersion} (requires Node >= 22)` });
+  }
+
+  // 2. git core.hooksPath (and Windows core.longpaths)
+  const hooks = git(root, ["config", "--get", "core.hooksPath"], { allowFailure: true });
+  const hooksPath = hooks.stdout.trim();
+  if (hooks.status === 0 && hooksPath === ".githooks") {
+    checks.push({ name: "hooks", status: "ok", message: "core.hooksPath = .githooks" });
+  } else {
+    checks.push({
+      name: "hooks",
+      status: "warn",
+      message: `core.hooksPath is ${hooksPath || "unset"}. Inspect and confirm a local config change in the selected vault.`,
+    });
+  }
+  if (platform === "win32") {
+    const longpaths = git(root, ["config", "--get", "core.longpaths"], { allowFailure: true });
+    const lpValue = longpaths.stdout.trim().toLowerCase();
+    if (longpaths.status === 0 && lpValue === "true") {
+      checks.push({ name: "longpaths", status: "ok", message: "core.longpaths = true" });
+    } else {
+      checks.push({
+        name: "longpaths",
+        status: "warn",
+        message: `core.longpaths is ${lpValue || "unset"} on Windows; review your Git configuration`,
+      });
+    }
+  }
+
+  // 3. _meta/local.md repo & worktree git paths
+  const localFile = safeVaultPath(root, "_meta/local.md");
+  addGitIdentityChecks(root, "vault", checks);
+  const repoProjects = projectNames(root).filter((name) => {
+    const file = projectFile(root, name, "PROJECT.md");
+    return existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
+  });
+  if (!existsSync(localFile)) {
+    checks.push({ name: "local", status: "warn", message: "_meta/local.md not present (machine-local bindings optional)" });
+  } else {
+    privateSafe(root);
+    const local = readText(localFile);
+    const bindings = readBindings(local);
+    if (repoProjects.length === 0) {
+      checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });
+    }
+    for (const project of repoProjects) {
+      const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
+      const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
+      const state = repoRoot ? boundRepositoryState(repoRoot, repo, bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com") :
+        "unconfigured in _meta/local.md";
+      if (state !== "verified") {
+        checks.push({
+          name: `local:${project}:repo`,
+          status: "fail",
+          message: `Target Repository cannot be verified (${state})`,
+        });
+      } else {
+        checks.push({ name: `local:${project}:repo`, status: "ok", message: "Target Repository is a valid git checkout" });
+        checks.push({ name: `local:${project}:reciprocal`, status: "warn", message: "Reciprocal private pointer requires separate verification before routing" });
+        addGitIdentityChecks(repoRoot, project, checks);
+        const manifest = safeVaultPath(repoRoot, "package.json");
+        if (existsSync(manifest)) {
+          try {
+            const pkg = JSON.parse(readText(manifest));
+            const hasDependencies = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some((key) => Object.keys(pkg[key] ?? {}).length);
+            if (hasDependencies && !lstatSync(safeVaultPath(repoRoot, "node_modules"), { throwIfNoEntry: false })?.isDirectory()) {
+              checks.push({ name: `local:${project}:dependencies`, status: "warn", message: "Declared dependencies have no node_modules directory" });
+            }
+          } catch (error) {
+            checks.push({ name: `local:${project}:dependencies`, status: "warn", message: `Dependency readiness unavailable (${error.code ?? error.message})` });
+          }
+        }
+      }
+      const worktrees = findLocalWorktreeBindings(local, project, repoProjects.length === 1, repoProjects);
+      worktrees.forEach((binding, index) => {
+        const checkName = worktrees.length === 1 ? `local:${project}:worktree` : `local:${project}:worktree:${index + 1}`;
+        if (!existsSync(binding.path) || git(binding.path, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
+          checks.push({
+            name: checkName,
+            status: "fail",
+            message: "Active Worktree path is missing or not a git worktree",
+          });
+        } else {
+          checks.push({ name: checkName, status: "ok", message: "Active Worktree is a valid git worktree" });
+        }
+      });
+    }
+  }
+
+  if (options.readinessLint) {
+    for (const project of projectNames(root)) {
+      try {
+        for (const message of lintNextBriefs(root, project)) checks.push({ name: `readiness:${project}`, status: "warn", message });
+      } catch (error) {
+        checks.push({ name: `readiness:${project}`, status: "warn", message: error.message });
+      }
+    }
+  }
+
+  if (!options.online) {
+    checks.push({ name: "gh", status: "skip", message: "Skipped offline. Use --online to check GitHub authentication." });
+  } else {
+    const result = spawnSync("gh", ["auth", "status"], { encoding: "utf8" });
+    if (!result.error && result.status === 0) {
+      checks.push({ name: "gh", status: "ok", message: "gh auth status ok" });
+    } else {
+      const reason = result.error?.message ||
+        (result.stderr || result.stdout || "").trim().split(/\r?\n/, 1)[0] || "gh auth status failed";
+      checks.push({ name: "gh", status: "warn", message: `gh unavailable or unauthenticated (${reason}). Run gh auth status for details.` });
+    }
+  }
+
+  // 5. Adapter file presence
+  const adaptersDir = safeVaultPath(root, "runbooks/adapters");
+  const adaptersReadme = safeVaultPath(root, "runbooks/adapters/README.md");
+  if (!existsSync(adaptersDir)) {
+    checks.push({ name: "adapters", status: "warn", message: "runbooks/adapters/ directory not present" });
+  } else if (!existsSync(adaptersReadme)) {
+    checks.push({ name: "adapters", status: "fail", message: "Missing runbooks/adapters/README.md" });
+  } else {
+    const adapterFiles = readdirSync(adaptersDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".md") && entry.name !== "README.md")
+      .map((entry) => entry.name)
+      .sort();
+    const readmeText = readText(adaptersReadme);
+    const wikiLinked = [...readmeText.matchAll(/\[\[runbooks\/adapters\/([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)]
+      .map((m) => `${m[1].trim().replace(/\.md$/, "")}.md`);
+    const mdLinked = [...readmeText.matchAll(/\]\((?:\.\/)?(?:runbooks\/adapters\/)?([a-z0-9-]+)\.md(?:#[^)]*)?\)/g)]
+      .map((m) => `${m[1].trim()}.md`)
+      .filter((name) => name !== "README.md");
+    const linked = [...new Set([...wikiLinked, ...mdLinked])];
+    const missing = linked.filter((name) => !existsSync(path.join(adaptersDir, name)));
+    if (missing.length > 0) {
+      checks.push({ name: "adapters", status: "fail", message: `Missing adapter file(s) linked from README.md: ${missing.join(", ")}` });
+    } else if (adapterFiles.length === 0) {
+      checks.push({ name: "adapters", status: "warn", message: "No adapter files under runbooks/adapters/" });
+    } else {
+      checks.push({ name: "adapters", status: "ok", message: `${adapterFiles.length} adapter(s) present (${adapterFiles.join(", ")})` });
+    }
+  }
+
+  // 6. wiki-check
+  const findings = checkVault(root);
+  const failures = findings.filter((item) => item.severity === "fail");
+  const warnings = findings.filter((item) => item.severity === "warn");
+  if (failures.length > 0) {
+    checks.push({
+      name: "wiki-check",
+      status: "fail",
+      message: `${failures.length} failure(s), ${warnings.length} warning(s) (run: node scripts/wiki-check.mjs)`,
+    });
+  } else if (warnings.length > 0) {
+    checks.push({
+      name: "wiki-check",
+      status: "warn",
+      message: `0 failures, ${warnings.length} warning(s) (run: node scripts/wiki-check.mjs)`,
+    });
+  } else {
+    checks.push({ name: "wiki-check", status: "ok", message: "0 failures, 0 warnings" });
+  }
+
+  return {
+    ok: checks.every((check) => check.status !== "fail"),
+    checks, baseline,
+  };
+}
+
+function addGitIdentityChecks(root, label, checks) {
+  for (const [field, author] of [["name", process.env.GIT_AUTHOR_NAME], ["email", process.env.GIT_AUTHOR_EMAIL]]) {
+    const config = (key) => {
+      const result = git(root, ["config", "--get", key], { allowFailure: true });
+      return result.status === 0 ? result.stdout : undefined;
+    };
+    const value = author ?? config(`author.${field}`) ?? config(`user.${field}`) ??
+      (field === "email" ? process.env.EMAIL : undefined) ?? "";
+    if (!value.trim()) checks.push({ name: `git-identity:${label}:${field}`, status: "warn", message: `Git author ${field} is unset` });
+  }
 }
 
 function checkProject(project, markdown, today, staleDays, findings) {

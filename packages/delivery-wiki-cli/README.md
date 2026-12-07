@@ -36,6 +36,7 @@ npx @grewety/delivery-wiki init ~/delivery-wiki \
 | `doctor` | Run local preflight checks (`--online` to verify GitHub auth) |
 | `reconcile` | Compare active `briefs/now/` against live Git (and GitHub with `--online`) |
 | `view` | Render a terminal summary of release-train lanes |
+| `brief-claim` | Verify or update protected roster-backed custody of a wiki brief |
 | `--version` / `--help` | Print CLI version or command usage |
 
 Example day-2 commands:

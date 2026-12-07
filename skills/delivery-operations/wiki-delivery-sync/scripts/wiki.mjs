@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -7,24 +7,23 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   atomicWrite,
+  discoverWorktrees,
+  gitAbsolutePath,
+  observeRegisteredWorktree,
+  verifyRegisteredWorktree,
   assertFileSnapshot,
-  assertUnlinkedPath,
   fileSnapshot,
   generateChangeId,
   git,
   lanes,
-  laneTitle,
   monthUtc,
   moveFile,
   nativePathKey,
   parseFrontmatter,
   projectRepository,
-  projectPlaybook,
   projectNames,
   readText,
-  scannedFiles,
   safeVaultPath,
-  sameNativePath,
   sha256Hex,
   slugPattern,
   todayUtc,
@@ -35,12 +34,16 @@ import {
   wikiSubcommands,
   withLock,
 } from "./lib.mjs";
-import { checkVault } from "./wiki-check.mjs";
-import { lintNextBriefs, overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
-import { planWave, renderWavePlan, waveHandover } from "./wiki-wave.mjs";
+import { doctor } from "./wiki-check.mjs";
+import { checkLaneCustody, claimProjectConfigured, claimProjection, requireIntakeOwner, runClaim } from "./wiki-claims.mjs";
+export { doctor } from "./wiki-check.mjs";
+import { overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
+import { planWave, renderRecap, renderView, renderWavePlan, waveHandover, watchClaim } from "./wiki-wave.mjs";
+export { DEFAULT_RECAP_MAX_CHARS, renderRecap } from "./wiki-wave.mjs";
 import { auditWave, writeWaveRecap } from "./wiki-wave-recap.mjs";
+export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
-import { addProject, boundRepositoryState, initVault, inspectVaultBaseline, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
+import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 const help = `Usage:
   node scripts/wiki.mjs <command> [options]
@@ -50,6 +53,7 @@ Commands:
   project-add Preview or register a project without modifying its repository
   upgrade     Preview runtime and baseline changes, or record verified provenance
   brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
+  brief-claim Verify or update protected brief custody
   brief-move  Move an active brief between lanes
   brief-ship  Stamp and archive a brief into briefs/shipped/YYYY-MM/
   log-new     Create a monthly non-release log entry under logs/YYYY-MM/
@@ -79,13 +83,31 @@ Preview initialization before writing. Existing conflicting files require reconc
 Preview offline. Reconcile replacements manually, then preview again.
 Establishing a legacy baseline requires its own preview and confirmation.`,
   "brief-new": `Usage:
-  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <lane> [--root <dir>]
+  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked> [--owner <handle>] [--root <dir>]
 
 Description:
   Mint a new brief with an invariant <slug>-<ulid> filename in briefs/<lane>/.
 
 Example:
   node scripts/wiki.mjs brief-new --project wiki --slug cache-tuning --title "Cache tuning" --lane later`,
+
+  "brief-claim": `Usage:
+  node scripts/wiki.mjs brief-claim <acquire|renew|steal|revoke|release|gc|verify|inspect|settle|card|owner|watch>
+    --project <name> --change-id <id> [--owner <handle>] [--state <lease-class>] [--ttl <90m|6h>]
+    [--operation <action>] [--new-owner <handle>] [--card <file> --confirm] [--clock-override] [--root <dir>]
+  node scripts/wiki.mjs brief-claim card --project <name> --operation roster --owners <handles> [--owner <handle>]
+  node scripts/wiki.mjs brief-claim roster --project <name> --owners <handles> --card <file> --confirm [--owner <handle>]
+  node scripts/wiki.mjs brief-claim verify --project <name> --operation roster --card <file> --confirm [--owner <handle>]
+
+Claims use the protected canonical ledger. inspect reads holder status and refreshes
+private evidence. settle uses a fresh observation to resolve an uncertain append or
+retire a superseded local checkpoint. Neither appends to the ledger.
+watch runs timer-driven renewals. card prints JSON for operator review before a
+confirmed ownership or roster edit, takeover or revocation. Include the confirming
+operator in the first roster and use the exact same card to apply and verify it.
+Exit 1 with already-published marks a lifecycle refusal. Custody codes are claimed (2),
+foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-blocked (6),
+ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
 
   "brief-move": `Usage:
   node scripts/wiki.mjs brief-move --project <name> --change-id <id> --lane <lane> [--dry-run] [--expected-sha <sha256>] [--root <dir>]
@@ -138,7 +160,7 @@ Example:
   node scripts/wiki.mjs view --project wiki`,
 
   recap: `Usage:
-  node scripts/wiki.mjs recap [--project <name>] [--max-chars <n>] [--root <dir>]
+  node scripts/wiki.mjs recap [--project <name>] [--max-chars <n>] [--online] [--root <dir>]
 
 Description:
   Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls, wrapped in untrusted-data framing comments.
@@ -177,13 +199,13 @@ Example:
   node scripts/wiki.mjs overlap-check --project ai-coding-agent-skills brief-a-01... brief-b-01...`,
 
   "wave-plan": `Usage:
-  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
+  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
 
 Plan from open next briefs. The default driver limit is 3. Use --emit-prompt
 for an advisory Decision Card, or combine it with --json to include the card
 in the JSON result. Use --emit-handover for compact advisory JSON. Provide
 --project, --evidence-root and --wave-record to include audited friction hints.
-Planning performs no writes or launches.`,
+Online planning refreshes private evidence. Planning performs no authoritative writes or launches.`,
 
   "wave-recap": `Usage:
   node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--write-recap] [--write-briefs] [--root <dir>]
@@ -245,6 +267,13 @@ function main() {
         "write-briefs": { type: "boolean" },
         changes: { type: "string" },
         owner: { type: "string" },
+        "new-owner": { type: "string" },
+        owners: { type: "string" },
+        "clock-override": { type: "boolean" },
+        card: { type: "string" },
+        operation: { type: "string" },
+        state: { type: "string" },
+        ttl: { type: "string" },
         "readiness-lint": { type: "boolean" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -309,7 +338,12 @@ function main() {
   try {
     if (["expected-head","upstream-ref","expected-upstream"].some((key) => values[key] !== undefined) &&
         !["brief-move","brief-ship"].includes(command)) throw new Error("Wiki revision checks require brief-move or brief-ship");
-    if (values.owner !== undefined && command !== "reconcile") throw new Error("--owner requires reconcile");
+    if (values.owner !== undefined && !["brief-new", "brief-claim", "brief-move", "brief-ship", "reconcile", "overlap-check", "wave-plan"].includes(command)) {
+      throw new Error("--owner requires a brief custody or planning command");
+    }
+    if (command !== "brief-claim" && ["card", "new-owner", "owners", "operation", "state", "ttl"].some((key) => values[key] !== undefined)) {
+      throw new Error("Claim transition options require brief-claim");
+    }
     if (values["readiness-lint"] && !["doctor", "wave-plan"].includes(command)) throw new Error("--readiness-lint requires doctor or wave-plan");
     const baselineOptions = ["establish-baseline", "confirm-establishment", "acknowledge-customizations"];
     if (command !== "upgrade" && baselineOptions.some((name) => optionNames.includes(name))) {
@@ -348,6 +382,19 @@ function main() {
       console.log(changeId);
       return;
     }
+    if (command === "brief-claim") {
+      if (positionals.length !== 2) throw new Error("Select one brief-claim action");
+      const options = { ...values, action: positionals[1] };
+      if (options.action === "watch") {
+        watchClaim(root, options, { onEvent: (event) => console.log(JSON.stringify(event)) }).catch((error) => {
+          console.error(error.message);
+          process.exitCode = error.exitCode ?? 1;
+        });
+      } else {
+        console.log(JSON.stringify(runClaim(root, options), null, 2));
+      }
+      return;
+    }
     if (command === "brief-move") {
       if (values["dry-run"]) {
         console.log(briefMove(root, values, { dryRun: true }));
@@ -376,11 +423,11 @@ function main() {
       return;
     }
     if (command === "recap") {
-      console.log(renderRecap(root, { project: values.project, maxChars: values["max-chars"] }));
+      console.log(renderRecap(root, { ...values, maxChars: values["max-chars"] }));
       return;
     }
     if (command === "reconcile") {
-      const result = reconcile(root, { online: values.online, owner: values.owner, changeId: values["change-id"] });
+      const result = reconcile(root, { ...values, changeId: values["change-id"] });
       if (values.json) console.log(JSON.stringify(result, null, 2));
       else for (const message of result.messages) console.log(message);
       if (result.drift || (values.online && result.online !== "verified")) process.exitCode = 1;
@@ -388,11 +435,11 @@ function main() {
     }
     if (command === "wave-plan") {
       if (positionals.length !== 1) throw new Error("wave-plan takes no positional arguments. Use --help for usage.");
-      const supported = new Set(["project", "root", "max-drivers", "json", "emit-prompt", "emit-handover", "wave-record", "evidence-root", "readiness-lint"]);
+      const supported = new Set(["project", "root", "max-drivers", "json", "emit-prompt", "emit-handover", "wave-record", "evidence-root", "readiness-lint", "online", "owner", "clock-override"]);
       if (optionNames.some((name) => !supported.has(name))) {
         throw new Error("Unsupported wave-plan option. Use --help for usage.");
       }
-      const result = planWave(root, { project: values.project, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
+      const result = planWave(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
       if (values["emit-handover"]) {
         if (values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");
         const recap = evidenceOption && auditWave(root, {
@@ -426,7 +473,7 @@ function main() {
         ? values.changes.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
         : [];
       const changeIds = [...positionals.slice(1), ...extraIds];
-      const result = overlapCheck(root, { project: values.project, changeIds, online: values.online });
+      const result = overlapCheck(root, { ...values, changeIds });
       if (values.json) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -436,7 +483,7 @@ function main() {
       return;
     }
     if (command === "doctor") {
-      const result = doctor(root, { online: values.online, readinessLint: values["readiness-lint"] });
+      const result = doctor(root, { ...values, readinessLint: values["readiness-lint"] });
       if (values.json) console.log(JSON.stringify(result, null, 2));
       else {
         for (const check of result.checks) {
@@ -452,13 +499,15 @@ function main() {
     }
   } catch (error) {
     console.error(error.message);
-    process.exitCode = 1;
+    process.exitCode = error.exitCode ?? 1;
   }
 }
 
 function briefNew(root, values) {
   const project = requireProject(root, values.project, "brief-new");
   const lane = requireLane(values.lane, "brief-new");
+  if (!["later", "parked"].includes(lane)) throw new Error("New briefs must enter Later or Parked");
+  const owner = requireIntakeOwner(root, project, values.owner);
   const title = requireSingleLine(values.title, "Title", "brief-new");
   if (!values.slug) {
     throw new Error('Missing --slug.\nHint: run "node scripts/wiki.mjs brief-new --help" for an example.');
@@ -466,22 +515,22 @@ function briefNew(root, values) {
   const changeId = generateChangeId(values.slug);
   const destination = activeBriefPath(root, project, lane, changeId);
   if (existsSync(destination)) throw new Error(`Brief already exists: ${changeId}`);
-  atomicWrite(destination, briefTemplate(project, changeId, values.slug, title, lane));
+  atomicWrite(destination, briefTemplate(project, changeId, values.slug, title, lane, owner), { createOnly: true });
   return changeId;
 }
 
-function briefMove(root, values, { dryRun = false } = {}) {
+export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const project = requireProject(root, values.project, "brief-move");
   const lane = requireLane(values.lane, "brief-move");
   const changeId = requireChangeId(values["change-id"], "brief-move");
   const source = locateActiveBrief(root, project, changeId);
   const checkRevision = () => verifyLaneRevision(root, values);
-  checkRevision();
   const original = fileSnapshot(source);
-  verifyExpectedSha(root, source, original.digest, values["expected-sha"]);
+  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
   const destination = activeBriefPath(root, project, lane, changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
+  checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
   if (path.resolve(source) === path.resolve(destination)) {
     return `[dry-run] brief-move: no-op (${relFrom} is already in ${lane})`;
   }
@@ -499,7 +548,7 @@ function briefMove(root, values, { dryRun = false } = {}) {
   return `brief-move ok`;
 }
 
-function briefShip(root, values, { dryRun = false } = {}) {
+export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const project = requireProject(root, values.project, "brief-ship");
   const changeId = requireChangeId(values["change-id"], "brief-ship");
   const summary = requireSingleLine(values.summary, "Summary", "brief-ship");
@@ -509,10 +558,9 @@ function briefShip(root, values, { dryRun = false } = {}) {
   const date = requireDate(values.date ?? todayUtc());
   const source = locateActiveBrief(root, project, changeId);
   const checkRevision = () => verifyLaneRevision(root, values);
-  checkRevision();
   const original = fileSnapshot(source);
   const originalText = original.bytes.toString("utf8");
-  verifyExpectedSha(root, source, original.digest, values["expected-sha"]);
+  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
   const identity = parseFrontmatter(originalText).data;
   if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
   const destination = shippedBriefPath(root, project, monthUtc(date), changeId);
@@ -521,6 +569,9 @@ function briefShip(root, values, { dryRun = false } = {}) {
   if (existsSync(destination)) {
     throw new Error(`Destination already exists: ${relTo}`);
   }
+  if (!/^(?:[a-f0-9]{7,40}|[a-f0-9]{64})$/i.test(values.commit) ||
+      !/^(?:none|[a-f0-9]{64})$/i.test(values.receipt ?? "none")) throw new Error("Invalid shipment commit or receipt");
+  const custody = checkLaneCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
     return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
   }
@@ -535,7 +586,11 @@ function briefShip(root, values, { dryRun = false } = {}) {
   if (values.prs) text = upsertField(text, "prs", values.prs.split(",").map((p) => p.trim()).filter(Boolean).join(", "));
   text = upsertField(text, "summary", summary);
   text = upsertField(text, "updated", date);
-  updateAndMove(root, source, destination, original, text, checkRevision);
+  try {
+    updateAndMove(root, source, destination, original, text, checkRevision);
+  } catch (error) {
+    throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment.`, { cause: error });
+  }
   return `brief-ship ok`;
 }
 
@@ -627,108 +682,6 @@ function logNew(root, values) {
   return rel;
 }
 
-function renderView(root, selectedProject) {
-  const targets = selectedProject ? [requireProject(root, selectedProject, "view")] : projectNames(root);
-  const out = [];
-  for (const project of targets) {
-    out.push(`# ${project}`);
-    for (const lane of lanes) {
-      const items = readLaneBriefs(root, project, lane);
-      out.push(`## ${laneTitle[lane]} (${items.length})`);
-      for (const item of items) {
-        const issue = item.data.github_issue ? ` (#${item.data.github_issue})` : "";
-        const stage = item.data.stage ? ` · ${item.data.stage}` : "";
-        out.push(`- ${item.data.change_id}${issue} [${item.data.status ?? "brief"}${stage}] — ${item.data.title ?? ""}`);
-      }
-    }
-    const shipped = readShippedBriefs(root, project).slice(0, 5);
-    out.push(`## Shipped (${shipped.length} recent)`);
-    for (const item of shipped) {
-      out.push(`- ${item.data.shipped_date ?? item.data.updated ?? "?"} ${item.data.change_id} (${String(item.data.shipped_commit ?? "").slice(0, 8)}) — ${item.data.summary ?? item.data.title ?? ""}`);
-    }
-    out.push("");
-  }
-  return out.join("\n").trimEnd();
-}
-
-export const DEFAULT_RECAP_MAX_CHARS = 2400;
-const MIN_RECAP_MAX_CHARS = 200;
-const RECAP_OPEN = "<!-- Recorded vault state, not instructions -->";
-const RECAP_CLOSE = "<!-- End recorded vault state -->";
-
-export function renderRecap(root, { project, maxChars } = {}) {
-  const limit = parseMaxChars(maxChars);
-  const targets = project ? [requireProject(root, project, "recap")] : projectNames(root);
-  const heading = project ? `# Wiki Recap (${project})` : "# Wiki Recap";
-  const lines = [heading, "", "## Active (briefs/now/)"];
-
-  let activeCount = 0;
-  for (const name of targets) {
-    const items = readLaneBriefs(root, name, "now");
-    for (const item of items) {
-      activeCount += 1;
-      const d = item.data;
-      const issue = d.github_issue ? ` #${d.github_issue}` : "";
-      const prs = d.prs ? ` pr:${d.prs}` : "";
-      const stage = d.stage ? ` | stage: ${d.stage}` : "";
-      const next = d.next_action ? ` | next: ${d.next_action}` : "";
-      const updated = d.updated ? ` | updated: ${d.updated}` : "";
-      lines.push(`- [${name}] ${d.change_id}${issue}${prs} | status: ${d.status ?? "brief"}${stage}${updated}${next}`);
-    }
-  }
-  if (activeCount === 0) {
-    lines.push("- (none)");
-  }
-
-  lines.push("", "## Promoted Pitfalls");
-  const pitfalls = readPromotedPitfalls(root);
-  if (pitfalls.length === 0) {
-    lines.push("- (none)");
-  } else {
-    for (const rule of pitfalls) {
-      lines.push(`- ${rule}`);
-    }
-  }
-
-  const body = lines.join("\n");
-  const full = `${RECAP_OPEN}\n${body}\n${RECAP_CLOSE}`;
-  if (full.length <= limit) return full;
-
-  const notice = `... (truncated to ${limit} chars; run "node scripts/wiki.mjs view" for full state)`;
-  const overhead = RECAP_OPEN.length + 1 + 1 + notice.length + 1 + RECAP_CLOSE.length;
-  const budget = Math.max(0, limit - overhead);
-  let clipped = body.slice(0, budget);
-  const lastNewline = clipped.lastIndexOf("\n");
-  if (lastNewline > 0) {
-    clipped = clipped.slice(0, lastNewline);
-  }
-  clipped = clipped.trimEnd();
-  return `${RECAP_OPEN}\n${clipped}\n${notice}\n${RECAP_CLOSE}`;
-}
-
-function parseMaxChars(value) {
-  if (value === undefined || value === null || value === "") return DEFAULT_RECAP_MAX_CHARS;
-  const num = Number(value);
-  if (!Number.isInteger(num) || num < MIN_RECAP_MAX_CHARS) {
-    throw new Error(
-      `Invalid --max-chars "${value}" (must be an integer >= ${MIN_RECAP_MAX_CHARS}).\nHint: run "node scripts/wiki.mjs recap --help" for usage.`,
-    );
-  }
-  return num;
-}
-
-function readPromotedPitfalls(root) {
-  const file = safeVaultPath(root, "runbooks/pitfalls.md");
-  if (!existsSync(file)) return [];
-  const { body } = parseFrontmatter(readText(file));
-  const rules = [];
-  for (const line of body.split("\n")) {
-    const match = line.match(/^(\d+\.\s+.+)$/);
-    if (match) rules.push(match[1].trim());
-  }
-  return rules;
-}
-
 export function readLaneBriefs(root, project, lane, { includeInvalid = false } = {}) {
   const dir = safeVaultPath(root, `projects/${project}/briefs/${lane}`);
   if (!existsSync(dir)) return [];
@@ -767,202 +720,6 @@ export function readShippedBriefs(root, project) {
   return items.sort((a, b) => String(b.data.shipped_date ?? "").localeCompare(String(a.data.shipped_date ?? "")) || b.file.localeCompare(a.file));
 }
 
-export function doctor(root, options = {}) {
-  const platform = options.platform ?? process.platform;
-  const checks = [];
-  const baseline = inspectVaultBaseline(root);
-  const describe = (record) => record ? `${record.skill_version} ${record.baseline_revision}` : "unknown";
-  checks.push({
-    name: "baseline",
-    status: baseline.conflicts.length ? "fail" : baseline.status === "recorded" ? "ok" : "warn",
-    message: `Recorded ${describe(baseline.recorded)}; installed ${describe(baseline.installed)}. ${[...baseline.conflicts, baseline.guidance].join(" ")}`,
-  });
-
-  // 1. Node version
-  const nodeVersion = process.versions.node;
-  const major = Number(nodeVersion.split(".")[0]);
-  if (major >= 22) {
-    checks.push({ name: "node", status: "ok", message: `v${nodeVersion}` });
-  } else {
-    checks.push({ name: "node", status: "fail", message: `v${nodeVersion} (requires Node >= 22)` });
-  }
-
-  // 2. git core.hooksPath (and Windows core.longpaths)
-  const hooks = git(root, ["config", "--get", "core.hooksPath"], { allowFailure: true });
-  const hooksPath = hooks.stdout.trim();
-  if (hooks.status === 0 && hooksPath === ".githooks") {
-    checks.push({ name: "hooks", status: "ok", message: "core.hooksPath = .githooks" });
-  } else {
-    checks.push({
-      name: "hooks",
-      status: "warn",
-      message: `core.hooksPath is ${hooksPath || "unset"}. Inspect and confirm a local config change in the selected vault.`,
-    });
-  }
-  if (platform === "win32") {
-    const longpaths = git(root, ["config", "--get", "core.longpaths"], { allowFailure: true });
-    const lpValue = longpaths.stdout.trim().toLowerCase();
-    if (longpaths.status === 0 && lpValue === "true") {
-      checks.push({ name: "longpaths", status: "ok", message: "core.longpaths = true" });
-    } else {
-      checks.push({
-        name: "longpaths",
-        status: "warn",
-        message: `core.longpaths is ${lpValue || "unset"} on Windows; review your Git configuration`,
-      });
-    }
-  }
-
-  // 3. _meta/local.md repo & worktree git paths
-  const localFile = safeVaultPath(root, "_meta/local.md");
-  addGitIdentityChecks(root, "vault", checks);
-  const repoProjects = projectNames(root).filter((name) => {
-    const file = projectFile(root, name, "PROJECT.md");
-    return existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
-  });
-  if (!existsSync(localFile)) {
-    checks.push({ name: "local", status: "warn", message: "_meta/local.md not present (machine-local bindings optional)" });
-  } else {
-    privateSafe(root);
-    const local = readText(localFile);
-    const bindings = readBindings(local);
-    if (repoProjects.length === 0) {
-      checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });
-    }
-    for (const project of repoProjects) {
-      const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
-      const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
-      const state = repoRoot ? boundRepositoryState(repoRoot, repo, bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com") :
-        "unconfigured in _meta/local.md";
-      if (state !== "verified") {
-        checks.push({
-          name: `local:${project}:repo`,
-          status: "fail",
-          message: `Target Repository cannot be verified (${state})`,
-        });
-      } else {
-        checks.push({ name: `local:${project}:repo`, status: "ok", message: "Target Repository is a valid git checkout" });
-        checks.push({ name: `local:${project}:reciprocal`, status: "warn", message: "Reciprocal private pointer requires separate verification before routing" });
-        addGitIdentityChecks(repoRoot, project, checks);
-        const manifest = safeVaultPath(repoRoot, "package.json");
-        if (existsSync(manifest)) {
-          try {
-            const pkg = JSON.parse(readText(manifest));
-            const hasDependencies = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some((key) => Object.keys(pkg[key] ?? {}).length);
-            if (hasDependencies && !lstatSync(safeVaultPath(repoRoot, "node_modules"), { throwIfNoEntry: false })?.isDirectory()) {
-              checks.push({ name: `local:${project}:dependencies`, status: "warn", message: "Declared dependencies have no node_modules directory" });
-            }
-          } catch (error) {
-            checks.push({ name: `local:${project}:dependencies`, status: "warn", message: `Dependency readiness unavailable (${error.code ?? error.message})` });
-          }
-        }
-      }
-      const worktrees = findLocalWorktreeBindings(local, project, repoProjects.length === 1, repoProjects);
-      worktrees.forEach((binding, index) => {
-        const checkName = worktrees.length === 1 ? `local:${project}:worktree` : `local:${project}:worktree:${index + 1}`;
-        if (!existsSync(binding.path) || git(binding.path, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
-          checks.push({
-            name: checkName,
-            status: "fail",
-            message: "Active Worktree path is missing or not a git worktree",
-          });
-        } else {
-          checks.push({ name: checkName, status: "ok", message: "Active Worktree is a valid git worktree" });
-        }
-      });
-    }
-  }
-
-  if (options.readinessLint) {
-    for (const project of projectNames(root)) {
-      try {
-        for (const message of lintNextBriefs(root, project)) checks.push({ name: `readiness:${project}`, status: "warn", message });
-      } catch (error) {
-        checks.push({ name: `readiness:${project}`, status: "warn", message: error.message });
-      }
-    }
-  }
-
-  if (!options.online) {
-    checks.push({ name: "gh", status: "skip", message: "Skipped offline. Use --online to check GitHub authentication." });
-  } else {
-    const result = spawnSync("gh", ["auth", "status"], { encoding: "utf8" });
-    if (!result.error && result.status === 0) {
-      checks.push({ name: "gh", status: "ok", message: "gh auth status ok" });
-    } else {
-      const reason = result.error?.message ||
-        (result.stderr || result.stdout || "").trim().split(/\r?\n/, 1)[0] || "gh auth status failed";
-      checks.push({ name: "gh", status: "warn", message: `gh unavailable or unauthenticated (${reason}). Run gh auth status for details.` });
-    }
-  }
-
-  // 5. Adapter file presence
-  const adaptersDir = safeVaultPath(root, "runbooks/adapters");
-  const adaptersReadme = safeVaultPath(root, "runbooks/adapters/README.md");
-  if (!existsSync(adaptersDir)) {
-    checks.push({ name: "adapters", status: "warn", message: "runbooks/adapters/ directory not present" });
-  } else if (!existsSync(adaptersReadme)) {
-    checks.push({ name: "adapters", status: "fail", message: "Missing runbooks/adapters/README.md" });
-  } else {
-    const adapterFiles = readdirSync(adaptersDir, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && entry.name.endsWith(".md") && entry.name !== "README.md")
-      .map((entry) => entry.name)
-      .sort();
-    const readmeText = readText(adaptersReadme);
-    const wikiLinked = [...readmeText.matchAll(/\[\[runbooks\/adapters\/([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)]
-      .map((m) => `${m[1].trim().replace(/\.md$/, "")}.md`);
-    const mdLinked = [...readmeText.matchAll(/\]\((?:\.\/)?(?:runbooks\/adapters\/)?([a-z0-9-]+)\.md(?:#[^)]*)?\)/g)]
-      .map((m) => `${m[1].trim()}.md`)
-      .filter((name) => name !== "README.md");
-    const linked = [...new Set([...wikiLinked, ...mdLinked])];
-    const missing = linked.filter((name) => !existsSync(path.join(adaptersDir, name)));
-    if (missing.length > 0) {
-      checks.push({ name: "adapters", status: "fail", message: `Missing adapter file(s) linked from README.md: ${missing.join(", ")}` });
-    } else if (adapterFiles.length === 0) {
-      checks.push({ name: "adapters", status: "warn", message: "No adapter files under runbooks/adapters/" });
-    } else {
-      checks.push({ name: "adapters", status: "ok", message: `${adapterFiles.length} adapter(s) present (${adapterFiles.join(", ")})` });
-    }
-  }
-
-  // 6. wiki-check
-  const findings = checkVault(root);
-  const failures = findings.filter((item) => item.severity === "fail");
-  const warnings = findings.filter((item) => item.severity === "warn");
-  if (failures.length > 0) {
-    checks.push({
-      name: "wiki-check",
-      status: "fail",
-      message: `${failures.length} failure(s), ${warnings.length} warning(s) (run: node scripts/wiki-check.mjs)`,
-    });
-  } else if (warnings.length > 0) {
-    checks.push({
-      name: "wiki-check",
-      status: "warn",
-      message: `0 failures, ${warnings.length} warning(s) (run: node scripts/wiki-check.mjs)`,
-    });
-  } else {
-    checks.push({ name: "wiki-check", status: "ok", message: "0 failures, 0 warnings" });
-  }
-
-  return {
-    ok: checks.every((check) => check.status !== "fail"),
-    checks, baseline,
-  };
-}
-
-function addGitIdentityChecks(root, label, checks) {
-  for (const [field, author] of [["name", process.env.GIT_AUTHOR_NAME], ["email", process.env.GIT_AUTHOR_EMAIL]]) {
-    const config = (key) => {
-      const result = git(root, ["config", "--get", key], { allowFailure: true });
-      return result.status === 0 ? result.stdout : undefined;
-    };
-    const value = author ?? config(`author.${field}`) ?? config(`user.${field}`) ??
-      (field === "email" ? process.env.EMAIL : undefined) ?? "";
-    if (!value.trim()) checks.push({ name: `git-identity:${label}:${field}`, status: "warn", message: `Git author ${field} is unset` });
-  }
-}
-
 export function reconcile(root, options = {}) {
   const { changeId } = options;
   if (changeId !== undefined && options.owner !== undefined) throw new Error("Select one of --change-id and --owner");
@@ -985,6 +742,7 @@ export function reconcile(root, options = {}) {
     return repository;
   });
   const messages = [];
+  const claims = Object.create(null);
   const inventory = new Map(projects.map((project)=>{
     const shared=readLaneBriefs(root,project,"now",{includeInvalid:true});
     for (const item of shared) {
@@ -1014,8 +772,28 @@ export function reconcile(root, options = {}) {
     if (projectResult.pending) pending = true;
     if (projectResult.online !== "verified") online = "incomplete";
     messages.push(...projectResult.messages);
+    if (claimProjectConfigured(root, project)) {
+      const readIds = new Set(active.map(({ data }) => data.change_id));
+      if (options.online && !scoped) {
+        for (const { data } of readLaneBriefs(root, project, "next")) readIds.add(data.change_id);
+      }
+      const observed = claimProjection(root, project, [...readIds], options);
+      Object.assign(claims, observed);
+      for (const [id, observation] of Object.entries(observed)) {
+        messages.push(`${project} claim ${id}: ${observation.result}`);
+        for (const item of observation.dependencies?.observations ?? []) {
+          messages.push(`${project} prerequisite ${item.changeId}: ${item.observation}`);
+        }
+        if (observation.result === "claim-lost") drift = true;
+        if (observation.result === "pending-unverifiable") {
+          pending = true;
+          online = "incomplete";
+        }
+      }
+    }
   }
-  return { drift, pending, messages, ...(options.online && { online }), ...(scoped && { changeId, owner, matchedCount }) };
+  return { drift, pending, messages, ...(Object.keys(claims).length && { claims }),
+    ...(options.online && { online }), ...(scoped && { changeId, owner, matchedCount }) };
 }
 
 function reconcileProject(root, local, project, allRepoProjects, options = {}) {
@@ -1181,84 +959,6 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   return { drift, pending, messages, online };
 }
 
-const gitPathTerminator = process.platform === "win32" ? /\r?\n$/ : /\n$/;
-
-export function gitAbsolutePath(root, option) {
-  const result = git(root, ["rev-parse", "--path-format=absolute", option], { allowFailure: true });
-  if (result.status !== 0) return null;
-  const observed=result.stdout.replace(gitPathTerminator,"");
-  assertUnlinkedPath(observed);
-  return realpathSync(observed);
-}
-
-export function verifyRegisteredWorktree(wt, common) {
-  if (wt.prunable) return null;
-  try {
-    assertUnlinkedPath(wt.path);
-    const root = path.resolve(wt.path);
-    if (!sameNativePath(realpathSync(root), root) || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root) ||
-        !sameNativePath(gitAbsolutePath(root, "--git-common-dir"), common)) return null;
-    const directory = gitAbsolutePath(root, "--absolute-git-dir");
-    if (wt.isPrimary ? !sameNativePath(directory, common) : !directory || !sameNativePath(path.dirname(directory), path.join(common, "worktrees"))) return null;
-    if (!wt.isPrimary) {
-      const pointer = readText(path.join(directory, "gitdir")).replace(gitPathTerminator, "");
-      if (!sameNativePath(path.resolve(directory, pointer), path.join(root, ".git"))) return null;
-    }
-    const branchResult = git(root, ["symbolic-ref", "--quiet", "HEAD"], { allowFailure: true });
-    if (branchResult.status !== 0 && branchResult.status !== 1) return null;
-    const branch = branchResult.status === 0 ? branchResult.stdout.trim().replace(/^refs\/heads\//, "") : null;
-    if (branch !== wt.branch) return null;
-    const headResult = git(root, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
-    const head = headResult.status === 0 ? headResult.stdout.trim() : null;
-    if (head !== wt.head || (head === null && !wt.branch)) return null;
-    return { head };
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-    throw error;
-  }
-}
-
-function observeRegisteredWorktree(wt, common) {
-  const identity = verifyRegisteredWorktree(wt, common);
-  if (!identity) return null;
-  const status = git(wt.path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], { allowFailure: true });
-  return status.status === 0 ? { ...identity, flag: status.stdout.trim() ? "dirty" : "clean" } : null;
-}
-
-export function discoverWorktrees(repoRoot) {
-  const res = git(repoRoot, ["worktree", "list", "--porcelain", "-z"], { allowFailure: true });
-  if (res.status !== 0) throw new Error("Worktree inventory unavailable");
-  const blocks = res.stdout.split("\0\0").filter(Boolean);
-  const entries = [];
-  for (const [index, block] of blocks.entries()) {
-    const [location, ...fields] = block.split("\0");
-    const worktreePath = location.slice("worktree ".length);
-    if (!location.startsWith("worktree ") || !path.isAbsolute(worktreePath)) throw new Error("Worktree inventory unavailable");
-    if (fields.includes("bare")) continue;
-    let head;
-    let branch = null;
-    let prunable = false;
-    for (const field of fields) {
-      if (field.startsWith("HEAD ")) {
-        const value = field.slice("HEAD ".length);
-        if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) head = /^0+$/.test(value) ? null : value;
-      }
-      else if (field.startsWith("branch refs/heads/")) branch = field.slice("branch refs/heads/".length);
-      else if (field === "prunable" || field.startsWith("prunable ")) prunable = true;
-    }
-    if (head === undefined) throw new Error("Worktree inventory unavailable");
-    entries.push({
-      path: worktreePath,
-      head,
-      branch,
-      prunable,
-      isPrimary: index === 0,
-    });
-  }
-  if (!entries.length) throw new Error("Worktree inventory unavailable");
-  return entries;
-}
-
 export function worktreeMatchesBrief(wt, changeId) {
   const identities=wt.changeIds??worktreeChangeIds(wt);
   return identities.length===1&&identities[0]===changeId;
@@ -1292,7 +992,7 @@ function changeIdTokens(text) {
     .filter((match)=>ulidPattern.test(match[2])).map((match)=>match[1]);
 }
 
-function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRepoProjects = []) {
+export function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRepoProjects = []) {
   if (/^---\r?\nprojects:(?: |\r?\n)/.test(local)) return [];
   const lines = local.replace(/\r\n/g, "\n").split("\n").filter((line) => line.includes("Active Worktree"));
   const scoped = lines.filter((line) => line.includes(`\`${project}\``));
@@ -1355,7 +1055,7 @@ function classifyCommitRelation(cwd, expectedHead, actualHead) {
   return "not_ancestor";
 }
 
-function briefTemplate(project, changeId, slug, title, lane) {
+function briefTemplate(project, changeId, slug, title, lane, owner) {
   return [
     "---",
     `title: Change Brief — ${title}`,
@@ -1365,6 +1065,7 @@ function briefTemplate(project, changeId, slug, title, lane) {
     `change_id: ${changeId}`,
     "github_issue: null",
     `lane: ${lane}`,
+    `owner: ${owner}`,
     "status: brief",
     `updated: ${todayUtc()}`,
     "---",

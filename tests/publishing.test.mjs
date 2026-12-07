@@ -35,7 +35,7 @@ test("Pages artifact includes the hidden endpoint and Claude downloads", async (
   assert.match(inventory, /\.well-known\/skills\/release-train-supervisor\/scripts\/handover-write\.mjs/);
   assert.match(inventory, /\.well-known\/skills\/wiki-delivery-sync\/references\/closeout\.md/);
   assert.match(inventory, /\.well-known\/skills\/wiki-delivery-sync\/templates\/log\.md/);
-  for (const script of ["lib", "scaffold", "wiki", "wiki-check", "wiki-overlap"]) {
+  for (const script of ["lib", "scaffold", "wiki", "wiki-check", "wiki-claims", "wiki-overlap"]) {
     assert.ok(inventory.includes(`.well-known/skills/wiki-delivery-sync/scripts/${script}.mjs`));
   }
   assert.match(inventory, /downloads\/openspec-delivery\.zip/);

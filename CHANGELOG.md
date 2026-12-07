@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.9.0
+
+### Features
+
+- Add protected Git-backed brief leases and roster-controlled claims across machines.
+
+### Fixes
+
+- Require verified publication of transitive prerequisites in the claim-enabled workflow.
+
+### Documentation
+
+- Explain ownership bootstrap, claim recovery, offline evidence, and lease renewal.
+
+### Operations and governance
+
+- Verify custody immediately before authorized publication and preserve local wave dispatch custody.
+
 ## v1.8.1
 
 ### Features

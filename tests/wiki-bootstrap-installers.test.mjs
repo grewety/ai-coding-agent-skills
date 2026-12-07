@@ -98,8 +98,9 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.8\.1\s*$/);
-  assert.match((await cli("--help")).stdout, /project-add.*upgrade.*doctor.*reconcile.*view/);
+  assert.match((await cli("--version")).stdout, /^1\.9\.0\s*$/);
+  assert.match((await cli("--help")).stdout, /project-add.*upgrade.*doctor.*reconcile.*view.*brief-claim/);
+  assert.match((await cli("brief-claim", "--help")).stdout, /already-published.*lifecycle refusal/);
   const reference = await referenceVault(path.join(scratch, "canonical"), env);
   await cli("init", "npm-vault", "--yes");
   await assertVault(path.join(consumer, "npm-vault"), env, reference);
@@ -238,10 +239,13 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
   await git(env, "init", "--quiet", vault);
   const files = starterFiles();
   const bootstrap = "scripts/bootstrap.mjs";
+  const claims = "scripts/wiki-claims.mjs";
   const runtime = "scripts/runtime-manifest.json";
   const owned = JSON.parse(files[runtime]);
-  delete owned[bootstrap];
-  delete files[bootstrap];
+  for (const newer of [bootstrap, claims]) {
+    delete owned[newer];
+    delete files[newer];
+  }
   files[runtime] = Buffer.from(JSON.stringify(owned, null, 2) + "\n");
   const baseline = canonicalBaseline(Object.entries(files).filter(([name]) => name !== runtime).map(([name, bytes]) =>
     ({ path: name, sha256: digest(bytes) })));
@@ -259,6 +263,7 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
   assert.equal(preview.baseline.recorded.skill_version, "1.6.0");
   assert.ok(preview.previewId);
   assert.ok(preview.changes.some((entry) => entry.path === bootstrap && entry.action === "create"));
+  assert.ok(preview.changes.some((entry) => entry.path === claims && entry.action === "create"));
   await absent(path.join(vault, bootstrap));
   await writeFile(path.join(vault, bootstrap), "user-owned\n");
   await assert.rejects(upgrade, (error) => {

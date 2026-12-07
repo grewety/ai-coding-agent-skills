@@ -25,7 +25,7 @@ export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 export const yearMonthPattern = /^\d{4}-\d{2}$/;
 export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
-export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "wave-recap", "doctor"];
+export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-claim", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "wave-recap", "doctor"];
 
 export function validCalendarDate(value) {
   if (typeof value !== "string" || !datePattern.test(value)) return false;
@@ -409,4 +409,452 @@ export function markdownOutsideCode(text) {
     if (fenced) return "";
     return line.replace(/`[^`]*`/g, "");
   });
+}
+
+const gitPathTerminator = process.platform === "win32" ? /\r?\n$/ : /\n$/;
+
+export function gitAbsolutePath(root, option) {
+  const result = git(root, ["rev-parse", "--path-format=absolute", option], { allowFailure: true });
+  if (result.status !== 0) return null;
+  const observed=result.stdout.replace(gitPathTerminator,"");
+  assertUnlinkedPath(observed);
+  return realpathSync(observed);
+}
+
+export function verifyRegisteredWorktree(wt, common) {
+  if (wt.prunable) return null;
+  try {
+    assertUnlinkedPath(wt.path);
+    const root = path.resolve(wt.path);
+    if (!sameNativePath(realpathSync(root), root) || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root) ||
+        !sameNativePath(gitAbsolutePath(root, "--git-common-dir"), common)) return null;
+    const directory = gitAbsolutePath(root, "--absolute-git-dir");
+    if (wt.isPrimary ? !sameNativePath(directory, common) : !directory || !sameNativePath(path.dirname(directory), path.join(common, "worktrees"))) return null;
+    if (!wt.isPrimary) {
+      const pointer = readText(path.join(directory, "gitdir")).replace(gitPathTerminator, "");
+      if (!sameNativePath(path.resolve(directory, pointer), path.join(root, ".git"))) return null;
+    }
+    const branchResult = git(root, ["symbolic-ref", "--quiet", "HEAD"], { allowFailure: true });
+    if (branchResult.status !== 0 && branchResult.status !== 1) return null;
+    const branch = branchResult.status === 0 ? branchResult.stdout.trim().replace(/^refs\/heads\//, "") : null;
+    if (branch !== wt.branch) return null;
+    const headResult = git(root, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
+    const head = headResult.status === 0 ? headResult.stdout.trim() : null;
+    if (head !== wt.head || (head === null && !wt.branch)) return null;
+    return { head };
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+export function observeRegisteredWorktree(wt, common) {
+  const identity = verifyRegisteredWorktree(wt, common);
+  if (!identity) return null;
+  const status = git(wt.path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], { allowFailure: true });
+  return status.status === 0 ? { ...identity, flag: status.stdout.trim() ? "dirty" : "clean" } : null;
+}
+
+export function discoverWorktrees(repoRoot) {
+  const res = git(repoRoot, ["worktree", "list", "--porcelain", "-z"], { allowFailure: true });
+  if (res.status !== 0) throw new Error("Worktree inventory unavailable");
+  const blocks = res.stdout.split("\0\0").filter(Boolean);
+  const entries = [];
+  for (const [index, block] of blocks.entries()) {
+    const [location, ...fields] = block.split("\0");
+    const worktreePath = location.slice("worktree ".length);
+    if (!location.startsWith("worktree ") || !path.isAbsolute(worktreePath)) throw new Error("Worktree inventory unavailable");
+    if (fields.includes("bare")) continue;
+    let head;
+    let branch = null;
+    let prunable = false;
+    for (const field of fields) {
+      if (field.startsWith("HEAD ")) {
+        const value = field.slice("HEAD ".length);
+        if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) head = /^0+$/.test(value) ? null : value;
+      }
+      else if (field.startsWith("branch refs/heads/")) branch = field.slice("branch refs/heads/".length);
+      else if (field === "prunable" || field.startsWith("prunable ")) prunable = true;
+    }
+    if (head === undefined) throw new Error("Worktree inventory unavailable");
+    entries.push({
+      path: worktreePath,
+      head,
+      branch,
+      prunable,
+      isPrimary: index === 0,
+    });
+  }
+  if (!entries.length) throw new Error("Worktree inventory unavailable");
+  return entries;
+}
+
+
+export const wikiGitHubHost = /^(?:github\.com|[a-z0-9-]+\.ghe\.com)$/;
+export const wikiGitObjectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+const codes = Object.freeze({
+  "already-published": 1, claimed: 2, "foreign-claim": 3, "owner-mismatch": 4,
+  "pending-unverifiable": 5, "dependency-blocked": 6, "ttl-invalid": 7,
+  "cas-conflict": 8, "claim-lost": 9, "needs-operator-card": 10,
+});
+
+export class ClaimRefusal extends Error {
+  constructor(result, detail) {
+    super([result, detail].filter(Boolean).join(" - "));
+    this.result = result;
+    this.exitCode = codes[result];
+  }
+}
+
+export function refuse(result, detail) {
+  throw new ClaimRefusal(result, detail);
+}
+
+export function requireEvidence(ok, detail) {
+  if (!ok) refuse("pending-unverifiable", detail);
+}
+
+export function githubIdentity(value) {
+  const match = /^(?:https:\/\/|ssh:\/\/git@|git@)(github\.com|[a-z0-9-]+\.ghe\.com)(?:\/|:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/i.exec(value ?? "");
+  return match && { host: match[1].toLowerCase(), repository: match[2].toLowerCase() };
+}
+
+export function apiResponse(host, endpoint, { pages = false, missing = false } = {}) {
+  requireEvidence(wikiGitHubHost.test(host), "Unsupported GitHub host");
+  const args = ["api", "--hostname", host, "--method", "GET"];
+  if (pages) args.push("--paginate", "--slurp");
+  else args.push("--include");
+  const response = spawnSync("gh", [...args, endpoint], {
+    encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
+    env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
+  });
+  const output = response.stdout ?? "";
+  if (response.status !== 0) {
+    if (missing && /^HTTP\/\S+ 404\b/.test(output)) return { missing: true };
+    refuse("pending-unverifiable", "GitHub evidence is unavailable");
+  }
+  const divider = /\r?\n\r?\n/.exec(output);
+  requireEvidence(pages || divider, "GitHub response headers are unavailable");
+  const headers = pages ? "" : output.slice(0, divider.index);
+  const text = pages ? output : output.slice(divider.index + divider[0].length);
+  try {
+    const data = JSON.parse(text);
+    if (pages && (!Array.isArray(data) || !data.every(Array.isArray))) throw new Error();
+    const date = /^date:\s*([^\r\n]+)\r?$/im.exec(headers)?.[1];
+    return { data: pages ? data.flat() : data, time: date ? Date.parse(date) : null };
+  } catch {
+    refuse("pending-unverifiable", "GitHub returned incomplete evidence");
+  }
+}
+
+export function githubClaimProtection({ host, repository }, api = apiResponse) {
+  const base = "repos/" + repository;
+  const read = (suffix) => {
+    try { return api(host, base + suffix); }
+    catch (error) {
+      if (error.result) throw error;
+      refuse("pending-unverifiable", "GitHub protection evidence is unavailable");
+    }
+  };
+  const { data: branch, time } = read("/branches/claims");
+  requireEvidence(branch?.name === "claims" && branch.protected === true && wikiGitObjectId.test(branch.commit?.sha), "Claims branch is not verified as protected");
+  const effective = read("/rules/branches/claims").data;
+  const types = ["deletion", "non_fast_forward"];
+  requireEvidence(Array.isArray(effective) && effective.length >= types.length &&
+    types.every((type) => effective.some((row) => row?.type === type)) &&
+    effective.every((row) => types.includes(row?.type) && row.ruleset_source_type === "Repository" &&
+      Number.isSafeInteger(row.ruleset_id) && row.ruleset_id > 0),
+  "Exact append-only branch rules could not be verified");
+  for (const id of new Set(effective.map((row) => row.ruleset_id))) {
+    const rule = read("/rulesets/" + id).data;
+    const matcher = rule?.conditions?.ref_name;
+    requireEvidence(rule?.id === id && rule.target === "branch" && rule.enforcement === "active" &&
+      Array.isArray(matcher?.include) && matcher.include.includes("refs/heads/claims") &&
+      Array.isArray(matcher.exclude) && matcher.exclude.length === 0 &&
+      Array.isArray(rule.bypass_actors) && rule.bypass_actors.length === 0 && rule.current_user_can_bypass === "never" &&
+      Array.isArray(rule.rules) && rule.rules.length > 0 && rule.rules.every((item) => types.includes(item?.type)) &&
+      effective.filter((row) => row.ruleset_id === id).every(({ type }) => rule.rules.some((item) => item.type === type)),
+    "Ruleset applicability, bypass or rules are unverifiable");
+  }
+  if (branch.protection?.enabled !== false) {
+    const classic = read("/branches/claims/protection").data;
+    requireEvidence(typeof classic?.url === "string" &&
+      classic.url.toLowerCase().endsWith("/" + base.toLowerCase() + "/branches/claims/protection") &&
+      typeof classic.enforce_admins?.enabled === "boolean" &&
+      classic.required_status_checks == null && classic.required_pull_request_reviews == null,
+    "Classic branch protection requirements are unverifiable");
+  }
+  return { oid: branch.commit.sha, time };
+}
+
+export const wikiClaimBranch = "refs/heads/claims";
+export const wikiClaimFreshness = 15 * 60_000;
+
+export function privateFile(directory, name) {
+  const file = path.join(directory, name);
+  try {
+    assertUnlinkedPath(file);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return file;
+}
+
+export function readPrivate(directory, name) {
+  const file = privateFile(directory, name);
+  if (!existsSync(file)) return null;
+  const stat = lstatSync(file);
+  requireEvidence(stat.isFile() && stat.size <= 1024 * 1024, "Invalid local claim evidence");
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    refuse("pending-unverifiable", "Unreadable local claim evidence");
+  }
+}
+
+export function savePrivate(directory, name, value) {
+  atomicWrite(privateFile(directory, name), JSON.stringify(value));
+}
+
+export function gitValue(root, args) {
+  const result = git(root, args, { allowFailure: true });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+export function runGit(root, args, env, input) {
+  return spawnSync("git", args, { cwd: root, env, input, encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
+}
+
+function networkGit(root, args, allowFile = false) {
+  const env = {
+    ...localGitEnv(), GIT_ALLOW_PROTOCOL: allowFile ? "file" : "https:ssh",
+    GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "Never", LC_ALL: "C",
+  };
+  return runGit(root, args, env);
+}
+
+function checkClock(remoteTime, now, override) {
+  if (!Number.isFinite(remoteTime)) {
+    requireEvidence(override === true, "Remote clock is unavailable; an explicit clock override is required");
+  } else {
+    requireEvidence(Math.abs(now - remoteTime) <= wikiClaimFreshness, "Remote clock exceeds the 15 minute skew tolerance");
+  }
+}
+
+export function openLedger(root, fixture = {}) {
+  const top = gitValue(root, ["rev-parse", "--show-toplevel"]);
+  requireEvidence(top && sameNativePath(realpathSync.native(top), realpathSync.native(root)), "Wiki claims require the canonical vault root");
+  const common = gitValue(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  requireEvidence(common && path.isAbsolute(common), "Git common directory is unavailable");
+  assertUnlinkedPath(common);
+  const configuredRemote = gitValue(root, ["config", "--get-all", "wiki.claimRemote"]);
+  const remote = configuredRemote ?? "origin";
+  requireEvidence(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(remote), "Invalid canonical claim remote");
+  const fetchUrl = gitValue(root, ["remote", "get-url", "--all", remote]);
+  const pushUrl = gitValue(root, ["remote", "get-url", "--all", "--push", remote]);
+  const identity = githubIdentity(fetchUrl);
+  const pushIdentity = githubIdentity(pushUrl);
+  if (!fixture.protection) {
+    requireEvidence(identity && pushIdentity && identity.host === pushIdentity.host &&
+      identity.repository === pushIdentity.repository, "Canonical fetch and push must name the same GitHub repository");
+  } else {
+    requireEvidence(fetchUrl && fetchUrl === pushUrl && !/[\r\n]/.test(fetchUrl), "Fixture remotes must match");
+  }
+  const key = sha256Hex(identity ? identity.host + "/" + identity.repository : fetchUrl).slice(0, 40);
+  const directory = privateFile(realpathSync.native(common), path.join("wiki-claims", key));
+  const namespace = "refs/wiki-claims/" + key;
+  return { root, remote, identity, directory, namespace, fixture,
+    now: fixture.now ?? Date.now, api: fixture.api ?? apiResponse,
+    network: (args) => args[0] === "push" && fixture.protection && fixture.push
+      ? fixture.push(args) : networkGit(root, args, Boolean(fixture.protection)),
+  };
+}
+
+export function readSnapshot(ledger, { fresh = true } = {}) {
+  const data = readPrivate(ledger.directory, "snapshot.json");
+  requireEvidence(data?.schema === 1 && wikiGitObjectId.test(data.oid) && wikiGitObjectId.test(data.sharedOid) &&
+    Number.isFinite(data.observedAt) && (!fresh || Math.abs(ledger.now() - data.observedAt) <= wikiClaimFreshness) &&
+    gitValue(ledger.root, ["rev-parse", "--verify", ledger.namespace + "/mirror"]) === data.oid &&
+    gitValue(ledger.root, ["rev-parse", "--verify", ledger.namespace + "/main"]) === data.sharedOid,
+  "Claim mirror or shared-branch observation is missing or stale");
+  return data;
+}
+
+export function observeProtection(ledger, options) {
+  const protection = ledger.fixture.protection
+    ? ledger.fixture.protection(ledger)
+    : githubClaimProtection(ledger.identity, ledger.api);
+  requireEvidence(protection && wikiGitObjectId.test(protection.oid), "Protection of the claim ledger is unverifiable");
+  checkClock(protection.time, ledger.now(), options["clock-override"]);
+  return protection;
+}
+
+export function onlineSnapshot(ledger, options) {
+  const existing = readPrivate(ledger.directory, "snapshot.json");
+  let protection = observeProtection(ledger, options);
+  const branch = ledger.fixture.defaultBranch ?? ledger.api(ledger.identity.host, "repos/" + ledger.identity.repository).data?.default_branch;
+  requireEvidence(typeof branch === "string" && branch.length > 0 &&
+    gitValue(ledger.root, ["check-ref-format", "refs/heads/" + branch]) !== null, "Canonical default branch is unverifiable");
+  const incoming = ledger.namespace + "/incoming";
+  const shared = ledger.namespace + "/incoming-main";
+  const result = ledger.network(["fetch", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules", "--refmap=", "--",
+    ledger.remote, "+" + wikiClaimBranch + ":" + incoming, "+refs/heads/" + branch + ":" + shared]);
+  requireEvidence(result.status === 0, "Claim or default branch fetch failed");
+  const tip = gitValue(ledger.root, ["rev-parse", "--verify", incoming]);
+  const sharedOid = gitValue(ledger.root, ["rev-parse", "--verify", shared]);
+  if (tip !== protection.oid) protection = observeProtection(ledger, options);
+  requireEvidence(wikiGitObjectId.test(tip) && wikiGitObjectId.test(sharedOid) && tip === protection.oid, "Claim branch moved during protection readback");
+  if (existing?.oid && (!wikiGitObjectId.test(existing.oid) || !isAncestor(ledger.root, existing.oid, tip))) {
+    refuse("claim-lost", "Claim ledger was rewound or replaced");
+  }
+  // Pin both verified objects before making the common snapshot visible.
+  git(ledger.root, ["update-ref", ledger.namespace + "/mirror", tip]);
+  git(ledger.root, ["update-ref", ledger.namespace + "/main", sharedOid]);
+  const snapshot = {
+    schema: 1, oid: tip, sharedOid, observedAt: ledger.now(),
+    remoteTime: Number.isFinite(protection.time) ? protection.time : null,
+    clockOverride: !Number.isFinite(protection.time) && options["clock-override"] === true,
+  };
+  savePrivate(ledger.directory, "snapshot.json", snapshot);
+  return snapshot;
+}
+
+export function withLedgerLock(ledger, callback) {
+  mkdirSync(ledger.directory, { recursive: true, mode: 0o700 });
+  assertUnlinkedPath(ledger.directory);
+  return withLock(ledger.directory, callback);
+}
+
+export function claimSnapshot(root, options = {}, fixture) {
+  const ledger = openLedger(root, fixture);
+  const snapshot = options.online
+    ? withLedgerLock(ledger, () => onlineSnapshot(ledger, options))
+    : readSnapshot(ledger);
+  return { ledger, snapshot };
+}
+
+export function isAncestor(root, base, tip) {
+  const { status } = git(root, ["merge-base", "--is-ancestor", base, tip], { allowFailure: true });
+  requireEvidence(status === 0 || status === 1, "Git ancestry is unverifiable");
+  return status === 0;
+}
+
+export function treeEntries(root, oid, prefix) {
+  const listing = git(root, ["ls-tree", "-r", "-z", "--full-tree", oid, "--", prefix], { maxBuffer: 16 * 1024 * 1024 });
+  return listing.stdout.split("\0").filter(Boolean).map((line) => {
+    const match = /^([0-7]{6}) (blob|commit) ([a-f0-9]+)\t([^\0]+)$/.exec(line);
+    requireEvidence(match && wikiGitObjectId.test(match[3]), "Unverifiable Git tree entry");
+    return { mode: match[1], oid: match[3], file: match[4] };
+  });
+}
+
+export const operatorHandle = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const repositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function parseRoster(value) {
+  const handles = String(value ?? "").split(",").map((handle) => handle.trim());
+  requireEvidence(handles.every((handle) => operatorHandle.test(handle)) &&
+    handles.length === new Set(handles.map((handle) => handle.toLowerCase())).size, "Shared owner roster is missing or malformed");
+  return new Set(handles);
+}
+
+export function requireCard(options, expected) {
+  if (options.confirm !== true || !options.card) refuse("needs-operator-card", "Generate and explicitly confirm a current operator card");
+  const file = path.resolve(options.card);
+  assertUnlinkedPath(file);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.size > 64 * 1024) refuse("needs-operator-card", "Operator card is missing or invalid");
+  let card;
+  try {
+    card = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    refuse("needs-operator-card", "Operator card is unreadable");
+  }
+  if (JSON.stringify(card) !== JSON.stringify(expected)) refuse("needs-operator-card", "Operator card is stale or mismatched");
+}
+
+
+export function targetProject(ledger, snapshot, project, { allowFirstRoster = false } = {}) {
+  requireEvidence(slugPattern.test(project ?? ""), "Invalid project");
+  const prefix = "projects/" + project;
+  const file = prefix + "/PROJECT.md";
+  const entries = treeEntries(ledger.root, snapshot.sharedOid, file);
+  let sharedProfile = null;
+  if (entries.length || !allowFirstRoster) {
+    requireEvidence(entries.length === 1 && entries[0].file === file && entries[0].mode === "100644",
+      "Canonical project profile is unverified");
+    sharedProfile = git(ledger.root, ["cat-file", "blob", entries[0].oid]).stdout;
+  }
+  const base = sharedProfile ?? fileSnapshot(safeVaultPath(ledger.root, file)).bytes.toString("utf8");
+  const { data } = parseFrontmatter(base);
+  requireEvidence(data.project_key === undefined || data.project_key === project, "Wrong project identity");
+  const repository = projectRepository(data, project);
+  const host = data.repository_host ?? "github.com";
+  requireEvidence(repositoryName.test(repository ?? "") && wikiGitHubHost.test(host), "Target repository identity is unverified");
+  const roster = allowFirstRoster && (sharedProfile === null || !Object.hasOwn(data, "owners"))
+    ? null : parseRoster(data.owners);
+  return { prefix, repository, host, project, roster, file, sharedProfile, base };
+}
+
+export function selectedOperator(project, options) {
+  const owner = options.owner ?? process.env.WIKI_OPERATOR;
+  if (!project.roster?.has(owner)) refuse("owner-mismatch", "Operator must match a handle on the shared roster");
+  return owner;
+}
+
+export function rosterEdit({ snapshot, project }, options, owners, confirmed) {
+  const proposedRoster = parseRoster(owners);
+  const operator = project.roster ? selectedOperator(project, options) :
+    options.owner ?? process.env.WIKI_OPERATOR ?? confirmed?.operator;
+  if (!project.roster && !proposedRoster.has(operator)) {
+    refuse("owner-mismatch", "The first roster must include the confirming operator");
+  }
+  const normalized = project.base.replace(/\r\n/g, "\n");
+  const end = normalized.indexOf("\n---\n", 4) + 5;
+  requireEvidence(normalized.startsWith("---\n") && end > 4, "Project profile frontmatter is missing");
+  const listedOwners = [...proposedRoster].join(",");
+  const proposed = upsertField(normalized.slice(0, end), "owners", listedOwners) + normalized.slice(end);
+  const card = {
+    schema: 1, operation: "roster", project: project.project, operator,
+    ledger_oid: snapshot.oid, shared_oid: snapshot.sharedOid,
+    profile_sha256: project.sharedProfile === null ? "absent" : sha256Hex(project.sharedProfile),
+    owners: listedOwners,
+  };
+  if (project.sharedProfile === null) card.proposed_profile_sha256 = sha256Hex(proposed);
+  return { card, proposed };
+}
+
+export function runRosterAction(context, action, options) {
+  const { ledger, snapshot, project } = context;
+  const { file, sharedProfile } = project;
+  const cardFile = "roster-" + project.project + ".json";
+  const stored = action === "verify" ? readPrivate(ledger.directory, cardFile) : null;
+  if (action === "verify" && !stored) refuse("needs-operator-card", "Roster publication requires a confirmed roster card");
+  const { card, proposed } = rosterEdit(context, options, stored?.owners ?? options.owners, stored);
+  if (action === "card") return card;
+  if (action === "verify") {
+    if (!project.roster || options.card || options.confirm) requireCard(options, card);
+    if (JSON.stringify(stored) !== JSON.stringify(card)) refuse("needs-operator-card", "Roster card is stale");
+    const head = gitValue(ledger.root, ["rev-parse", "HEAD"]);
+    const entries = head ? treeEntries(ledger.root, head, file) : [];
+    if (entries.length !== 1 || entries[0].file !== file || entries[0].mode !== "100644" ||
+        !isAncestor(ledger.root, snapshot.sharedOid, head) ||
+        git(ledger.root, ["cat-file", "blob", entries[0].oid]).stdout.replace(/\r\n/g, "\n") !== proposed) {
+      refuse("cas-conflict", "Commit the exact roster edit against the verified shared profile before publication");
+    }
+    return { result: "verified-roster-publication", sharedOid: snapshot.sharedOid, file };
+  }
+  requireCard(options, card);
+  const target = safeVaultPath(ledger.root, file);
+  const original = fileSnapshot(target);
+  const originalText = original.bytes.toString("utf8");
+  requireEvidence(sharedProfile === null ? originalText === project.base :
+    [sharedProfile.replace(/\r\n/g, "\n"), proposed].includes(originalText.replace(/\r\n/g, "\n")),
+  "Working project profile differs from the verified roster edit");
+  savePrivate(ledger.directory, cardFile, card);
+  atomicWrite(target, proposed, { beforeAttempt() {
+    assertFileSnapshot(target, original);
+  } });
+  return { result: "roster", file, sharedOid: snapshot.sharedOid };
 }

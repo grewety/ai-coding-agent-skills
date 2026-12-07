@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
 import { boundRepositoryState, privateSafe, readBindings } from "./scaffold.mjs";
+import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, projectFile, requireProject } from "./wiki.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
@@ -78,7 +79,7 @@ export function overlapCheck(root, options = {}) {
   return createOverlapCheck(root, project, options)(ids);
 }
 
-export function createOverlapCheck(root, project, { wave = false, online = false, githubApi } = {}) {
+export function createOverlapCheck(root, project, { wave = false, online = false, githubApi, claimEvidence, ...options } = {}) {
   const repoContext = loadProjectRepoContext(root, project);
   if (wave && !repoContext.repoRoot) throw new Error("Missing verified repository identity for wave planning");
   const profileFile = projectFile(root, project, "PROJECT.md");
@@ -86,7 +87,8 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   if (profile.missing.length) throw new Error(`[project-playbook] Missing playbook entries for: ${profile.missing.join(", ")}`);
   const companions = new Set(profile.companions.map((item) => { const norm = normalizeScopePath(item); if (!norm) throw new Error("Invalid companion scope path"); return norm; }));
   const shipped = readShippedBriefs(root, project);
-  const shippedIds = new Set(shipped.map((item) => item.data.change_id).filter(Boolean));
+  const shippedIds = new Set(shipped.filter((item) => matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item))
+    .map((item) => item.data.change_id));
   const activeLaneById = new Map();
   const activeClaims = wave ? new Map() : null;
   for (const lane of lanes) {
@@ -101,19 +103,29 @@ export function createOverlapCheck(root, project, { wave = false, online = false
     for (const item of shipped) countBriefClaims(item, shippedClaims);
     shippedIds.clear();
     for (const item of shipped) {
-      const { change_id: id, status, shipped_date: shippedDate, shipped_commit: commit, receipt_sha256: receipt, summary } = item.data;
-      if (matchesBriefIdentity(item, project, "shipped") && status === "shipped" &&
-        validCalendarDate(shippedDate) && shippedDate.slice(0, 7) === path.basename(path.dirname(item.file)) &&
-        /^(?:[a-f0-9]{7,40}|[a-f0-9]{64})$/i.test(commit ?? "") &&
-        (receipt === "none" || /^[a-f0-9]{64}$/i.test(receipt ?? "")) && summary &&
-        shippedClaims.get(id) === 1 && !activeClaims.has(id)) {
-        shippedIds.add(id);
-      }
+      const id = item.data.change_id;
+      if (matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item) &&
+          shippedClaims.get(id) === 1 && !activeClaims.has(id)) shippedIds.add(id);
     }
   }
+  const configured = !wave && claimProjectConfigured(root, project);
   return (ids) => {
     const candidateNotes = online ? new Map() : null;
-    const result = compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes });
+    const claims = configured ? claimProjection(root, project, ids, { ...options, online }) : claimEvidence;
+    const result = compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims });
+    if (claims) {
+      result.claims = claims;
+      for (const id of ids) {
+        const observation = claims[id];
+        if (!observation || ["foreign-claim", "pending-unverifiable", "claim-lost", "dependency-blocked", "cas-conflict"].includes(observation.result)) {
+          const type = observation?.result ?? "pending-unverifiable";
+          result.conflicts.push({ type, briefs: [id], detail: `${id} claim or prerequisite: ${type}` });
+        }
+      }
+      result.ok = result.conflicts.length === 0;
+    } else {
+      result.claimStatus = "pending-unverifiable";
+    }
     if (!online) return result;
     try {
       const { repository, host } = repoContext;
@@ -308,7 +320,7 @@ function countBriefClaims(item, claims) {
   }
 }
 
-function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes }) {
+function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims }) {
   const wave = activeClaims !== null;
   const sharedCompanions = new Set();
   const candidateSet = new Set(ids);
@@ -394,7 +406,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
           briefs: [changeId, dep.target],
           detail: `${changeId} references parallel candidate ${dep.target} (${dep.source})`,
         });
-      } else if ((dep.explicit || activeClaims) && !shippedIds.has(dep.target)) {
+      } else if (!claims && (dep.explicit || activeClaims) && !shippedIds.has(dep.target)) {
         const lane = activeLaneById.get(dep.target);
         conflicts.push({
           type: "unmet_prerequisite",
@@ -403,7 +415,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
             ? `${changeId} depends on ${dep.target} (${dep.source}); ${lane ? `still in briefs/${lane}/` : "no verified shipped brief"}`
             : `${changeId} depends_on unshipped brief ${dep.target}${lane ? ` (in briefs/${lane}/)` : ""}`,
         });
-      } else if (!dep.explicit && activeLaneById.has(dep.target)) {
+      } else if (!claims && !dep.explicit && activeLaneById.has(dep.target)) {
         const lane = activeLaneById.get(dep.target);
         conflicts.push({
           type: "unmet_prerequisite",
@@ -490,6 +502,7 @@ export function renderOverlapCheck(result) {
   for (const conflict of result.conflicts) {
     lines.push(`  ! [${conflict.type}] ${conflict.detail}`);
   }
+  if (result.claimStatus) lines.push(`  ! Claim custody: ${result.claimStatus}. Scope comparison is advisory.`);
   return lines.join("\n");
 }
 

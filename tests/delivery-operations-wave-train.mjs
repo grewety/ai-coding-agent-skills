@@ -47,14 +47,17 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     initVault(root);
     const wave = "scripts/wiki-wave.mjs";
     const recap = "scripts/wiki-wave-recap.mjs";
+    const claims = "scripts/wiki-claims.mjs";
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
     assert.ok(recorded);
     const recordedBytes = await read(root,recordedPath);
-    await write(root,recordedPath,recordedBytes.replace('"skill_version": "1.8.1"','"skill_version": "1.7.2"'));
+    await write(root,recordedPath,recordedBytes.replace('"skill_version": "1.9.0"','"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
     const manifest = JSON.parse(await read(root, manifestFile));
+    delete manifest[claims];
+    await rm(path.join(root, claims));
     const recapBytes = await read(root, recap);
     delete manifest[recap];
     await write(root, manifestFile, JSON.stringify(manifest));

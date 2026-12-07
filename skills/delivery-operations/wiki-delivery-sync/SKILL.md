@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.8.1
+version: 1.9.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -11,6 +11,19 @@ Use plain Markdown links and one authorized writer for affected vault records. T
 ## 1. Scaffold and read back the vault
 
 Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md) for entry points, vault previews, project registration, upgrades, baseline establishment and offline checks. Obtain separate confirmation for each affected root. [Runtime provenance](references/runtime-provenance.md) describes the portable baseline and ownership records.
+
+Shared brief writers need an operator-confirmed `owner:` on the shared
+project roster and a live protected lease. Run `node scripts/wiki.mjs brief-claim --help`
+for acquire, renew, release, inspect, settle, card and publication verification
+options. Inspect refreshes observations. Settle can resolve an uncertain append
+or retire a superseded checkpoint before the operator retries. Confirm roster
+edits using a card bound to the shared branch and protected ledger. For the
+first roster, include the confirming operator in the proposed list and pass
+the same card and `--confirm` to roster verification.
+Keep the Supervisor's foreground `brief-claim watch` or its independent
+timer active while the lease is held. Recheck custody and dependencies online
+immediately before each authorized publication. View and recap expose the
+private mirror projection. Maintain a distinct local Supervisor dispatch claim.
 
 With shared active briefs, set a public `owner` or select one full change ID.
 Use `reconcile --owner <handle>`, `WIKI_OPERATOR`, or `reconcile --change-id <id>`
@@ -111,9 +124,9 @@ From the vault, use the selected project entry to locate the checkout and read i
    ```
 
    Require success and JSON `ok: true`. Validate the slug and full returned name, and check the returned path and branch against the same full name. A new full name has a lowercase kebab-case slug starting with a letter, excluding `archive`, up to 173 characters, followed by `-[0-7][0-9a-hjkmnp-tv-z]{25}` in lowercase Crockford base32. Retain that result in the authorized local operation record before any mutation. Hold the writer through collision checks and writes. If the result or write is uncertain, inspect the intended path, native inventory and retained operation before retrying; never mint again to repair an interrupted intake. Escalate if that identity cannot be established.
-4. Create `briefs/<lane>/<change_id>.md` exclusively from the
+4. Create a new brief in Later or Parked as `briefs/<lane>/<change_id>.md` exclusively from the
    [Change Brief](templates/change-brief.md). Set the exact `slug`, `change_id`,
-   selected `lane`, `status`, `stage`, `github_issue: null`, `prs: []`,
+   selected `lane`, rostered `owner:`, `status`, `stage`, `github_issue: null`, `prs: []`,
    `next_action`, `worktree_head` and `updated` UTC date. Record the requested
    outcome, acceptance, exclusions and dependencies in the brief body. Read
    back filename, metadata and placement after creation and after any move.

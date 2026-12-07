@@ -19,8 +19,8 @@ must agree with any identity in the input.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.12.1, wiki sync
-  is 1.8.1, and Supervisor is 1.8.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.13.0, wiki sync
+  is 1.9.0, and Supervisor is 1.8.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -279,6 +279,106 @@ against the remote tag. The ruleset keeps the tag stable during publication.
 Local tests and builds verify the distributions before publishing. Confirm
 the release assets and the matching npm version from their live endpoints
 after separately authorized publication.
+
+## Claim and renew wiki briefs
+
+The wiki lease belongs to the public operator on the shared `PROJECT.md`
+`owners:` roster and the brief's `owner:` field. The canonical wiki remote
+uses an active GitHub ruleset on `refs/heads/claims` with deletion and
+non-fast-forward protection, empty bypass actors and no required checks or
+PRs. The runtime verifies these rules through `gh api`. Missing permissions,
+unsupported hosts or incomplete evidence return `pending-unverifiable`.
+The protected branch prevents rewrites and deletion. Principals with push
+access still cooperate on per-brief custody. The Supervisor's local wave
+dispatch claim and OpenSpec phase authorization are separate records.
+
+Select the verified wiki remote in local Git configuration with
+`wiki.claimRemote` when it differs from `origin`. Run `node scripts/wiki.mjs doctor --online`
+to verify and mirror the protected ledger before preparing the first project roster.
+Unowned Later briefs, including recap
+candidates, can remain in Later. Before promotion an operator reviews a
+`brief-claim card --operation owner --new-owner <handle>`, then applies it
+with `brief-claim owner --new-owner <handle> --card <file> --confirm`.
+Pass `--project`, `--change-id` and the rostered `--owner` or `WIKI_OPERATOR`
+to claim commands. The confirmed owner command changes the local brief only.
+Use `brief-claim verify --operation owner` immediately before the separately
+authorized ownership publication, then read the owner back on the shared
+branch before acquisition. The verifier authorizes only the nominated owner
+edit. The managed pre-commit hook uses `wiki-check` to validate staged and
+working owner edits against the verified shared brief and the holder or card.
+Set `WIKI_OPERATOR` in the environment that runs the commit so the hook can
+verify the operator's handle.
+`wiki-check` compares the working and staged values with the last shared
+observation. It requires fresh custody evidence for ownership and lane
+changes or owned intake. Unrelated commits can proceed with a stale mirror.
+`brief-new` requires a roster owner and admits only Later or Parked.
+
+Prepare the first roster for a registered project with `brief-claim card
+--project <project> --operation roster --owners <comma-separated-handles>
+--owner <handle>` and save the JSON as a card file. Include the confirming
+operator in the proposed roster. For an existing roster, select an operator
+from the shared roster. The card binds the exact list, operator, protected
+ledger tip and shared default-branch revision. It also binds the shared
+profile digest or, for a newly registered project, the absence of the shared
+profile and the digest of the proposed profile.
+
+Review the card, then apply the edit locally with `brief-claim roster --project
+<project> --owners <comma-separated-handles> --owner <handle> --card <file> --confirm`.
+Stage and commit the exact profile. The pre-commit hook uses the confirmed card
+and fresh mirror to check the staged and working first roster. Before separately
+authorized publication, run `brief-claim verify --project <project> --operation roster
+--owner <handle> --card <file> --confirm`. Read the roster back on the shared branch
+before making claims.
+
+`node scripts/wiki.mjs brief-claim acquire --project <project> --change-id <id>`
+may append one lease to the ledger. `renew`, `release`, and eligible `gc` also
+append records. Review an exact `card --operation steal` or `card --operation revoke`
+before the corresponding confirmed append. Changed ledger, brief, branch or
+PR evidence invalidates the card. An expired idle claim in Parked, Later or
+Next can be replaced automatically if there is no pushed work or open PR.
+Claim recovery resumes from pushed state and reuses an open PR. Event log
+notes remain unstaged. The claimant's checkpoint and any uncertain append
+stay under the Git common directory. A disjoint append may retry within the
+bound. A same-brief change stops as `claim-lost`.
+
+`brief-claim inspect` reads holder and expiry status and refreshes private
+observations without appending. After an uncertain push, run
+`brief-claim settle --project <project> --change-id <id>` as the original
+operator. It verifies the exact pending commit in the current ledger history
+and checks for later changes to that brief. If the commit did not land and the
+brief's claim path is unchanged, it restores the prior checkpoint or clears
+an unpublished first acquisition. Settlement makes no ledger writes. If the
+claim path changed independently during an uncertain append, it returns
+`claim-lost`. With no pending append, settle retires a superseded local
+checkpoint once the protected ledger shows a successor epoch or a later
+terminal record in the same epoch. After settlement, retry acquisition when
+the brief is eligible.
+
+The Supervisor runs `brief-claim watch` in the foreground as the holder or
+arms an independent renewal timer no more than 30 minutes ahead. Working
+and publication-pending leases use 2h by default. Use explicit `--state`
+and `--ttl` for `awaiting-operator`, `awaiting-ci`, or `awaiting-review` up to
+24h. Renew below half the TTL or 30 minutes remaining, whichever is larger,
+and warn below one-quarter. On a failed renewal, back off within the expiry
+deadline and treat custody as at risk. Expiry stops mutations until custody
+can be re-established. An unavailable remote clock requires explicit
+`--clock-override`. A measured skew above 15 minutes still refuses.
+
+Reconcile, doctor, overlap-check, recap and wave-plan read private mirrors
+offline by default. `--online` refreshes observations. Ledger and target
+publication evidence expire after 15 minutes. A regression blocks dependent
+claims, promotions, shipment and publication, while renew and release
+remain available. A shipped stamp keeps publication-pending custody until
+the shipped brief, merged PRs or verified absence, and default-branch
+ancestry prove publication. Run `brief-claim verify` online immediately
+before each separately authorized wiki push, product push and PR merge.
+A revoke may still race a product push or merge after verification.
+
+Claim eligibility returns `already-published` with exit 1 for verified
+published work. Custody refusals are `claimed` 2, `foreign-claim` 3,
+`owner-mismatch` 4, `pending-unverifiable` 5, `dependency-blocked` 6,
+`ttl-invalid` 7, `cas-conflict` 8, `claim-lost` 9 and
+`needs-operator-card` 10. Refusals leave authoritative state unchanged.
 
 ## Run wiki intake and closeout
 
