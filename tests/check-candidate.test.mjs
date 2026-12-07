@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { checkByteCaps, checkHostPaths, checkVersions, inspectPackages } from "../scripts/check-candidate.mjs";
+import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+
+async function fixture(t) {
+  const repo = await mkdtemp(path.join(os.tmpdir(), "candidate-test-"));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const put = async (name, value) => {
+    const file = path.join(repo, name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, value);
+  };
+  return { repo, put };
+}
+
+function report() {
+  const failures = [];
+  const warnings = [];
+  return { failures, warnings, fail: value => failures.push(value), warn: value => warnings.push(value), record() {} };
+}
+
+test("package checks enforce file, character and byte boundaries and resolve transitive loads", async t => {
+  const { repo, put } = await fixture(t);
+  const reviewer = "skills/agents/autonomous-implementation-review";
+  const companion = "skills/agents/another-skill";
+  const header = name => `---\nname: ${name}\ndescription: Candidate fixture.\nversion: 1.0.0\n---\n`;
+  const skill = (name, size, body = "") => {
+    const start = header(name) + body;
+    return start + "x".repeat(size - start.length);
+  };
+  const adapters = size => '<a id="herdr"></a>' + "x".repeat(size) + '<a id="openspec"></a>';
+  await put(reviewer + "/SKILL.md", skill("autonomous-implementation-review", 5800, "Use scripts/start.mjs.\n"));
+  await put(reviewer + "/references/terminal-adapters.md", adapters(6499));
+  await put(reviewer + "/scripts/start.mjs", 'import "./middle.mjs";\n');
+  await put(reviewer + "/scripts/middle.mjs", 'await import("./leaf.mjs");\n');
+  await put(reviewer + "/scripts/leaf.mjs", " ".repeat(49500));
+  await put(reviewer + "/scripts/record-io.mjs", "export {};\n");
+  await put(companion + "/SKILL.md", header("another-skill") + "Description.\n");
+  await put(companion + "/scripts/record-io.mjs", "export {};\n");
+  for (let index = 0; index < 40; index++) await put(reviewer + `/assets/file-${index}.txt`, "fixture");
+
+  const clean = report();
+  await inspectPackages(repo, await discoverSkillPackages({ root: repo }), clean);
+  assert.deepEqual(clean.failures, []);
+  for (const expected of [/46\/50 files/, /5800\/6499 characters/, /herdr.*6499\/6499 characters/, /49500\/54999 bytes/]) {
+    assert.ok(clean.warnings.some(warning => expected.test(warning)), String(expected));
+  }
+
+  for (let index = 40; index < 45; index++) await put(reviewer + `/assets/file-${index}.txt`, "fixture");
+  await put(reviewer + "/SKILL.md", skill("autonomous-implementation-review", 6500));
+  await put(reviewer + "/references/terminal-adapters.md", adapters(6500) + "\nSee [missing](../scripts/missing-guide.mjs).");
+  await put(reviewer + "/scripts/leaf.mjs", " ".repeat(55000));
+  await put(reviewer + "/scripts/middle.mjs", 'export{missing}from"./missing-dep.mjs";\n');
+  await put(companion + "/scripts/record-io.mjs", "export {};\r\n");
+  const broken = report();
+  await inspectPackages(repo, await discoverSkillPackages({ root: repo }), broken);
+  for (const expected of [/51\/50 files/, /SKILL.md: 6500\//, /herdr: 6500\//, /55000\/54999 bytes/,
+    /missing-guide\.mjs/, /missing-dep\.mjs/, /differs byte-for-byte/]) {
+    assert.ok(broken.failures.some(failure => expected.test(failure)), String(expected));
+  }
+});
+
+test("spec byte headroom includes its threshold and admits the exact cap", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/root.mjs", "é".repeat(24750));
+  for (const size of [38249, 38250, 45000, 45001]) {
+    await put(`openspec/specs/fixture-${size}/spec.md`, " ".repeat(size));
+  }
+  const result = report();
+  checkByteCaps(repo, result);
+  assert.match(result.failures.join("\n"), /fixture-45001/);
+  assert.equal(result.failures.length, 1);
+  assert.equal(result.warnings.length, 3);
+  assert.match(result.warnings.join("\n"), /fixture-38250/);
+});
+
+test("version checks compare canonical skills, catalog, test assertions, and guides", async t => {
+  const { repo, put } = await fixture(t);
+  for (const file of [".claude-plugin/marketplace.json", "README.md", "docs", "tests/claude-packaging.test.mjs",
+    "tests/well-known-skills.test.mjs"]) {
+    await cp(path.join(root, file), path.join(repo, file), { recursive: true });
+  }
+  const packages = await Promise.all((await discoverSkillPackages({ root })).map(async ({ name, relativePath }) => {
+    const file = `skills/${relativePath.split(path.sep).join("/")}/SKILL.md`;
+    await put(file, await readFile(path.join(root, file), "utf8"));
+    return { name, directory: path.dirname(path.join(repo, file)) };
+  }));
+  const clean = report();
+  await checkVersions(repo, packages, clean.fail);
+  assert.deepEqual(clean.failures, []);
+  const file = "skills/software-development/openspec-delivery/SKILL.md";
+  await put(file, (await readFile(path.join(repo, file), "utf8")).replace(/^version: .+$/m, "version: 9.9.9"));
+  const broken = report();
+  await checkVersions(repo, packages, broken.fail);
+  for (const file of ["tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "docs/openspec-workflow.md"]) {
+    assert.ok(broken.failures.some(failure => failure.startsWith(file)), file);
+  }
+});
+
+test("export smoke admits tracked test fixtures and rejects private paths on either temp root", () => {
+  const fixture = Buffer.from(JSON.stringify(["C:" + "/workspace/demo", "/home" + "/example/demo"]));
+  const privateRoot = ["/fixtures", "operator-private"].join("/");
+  const files = new Map([["target/tests/fixture.txt", fixture]]);
+  assert.deepEqual(checkHostPaths(files, privateRoot), []);
+  files.set("target/guide.md", fixture);
+  files.set("target/tests/private.txt", Buffer.from(privateRoot + "/credentials"));
+  assert.deepEqual(checkHostPaths(files, privateRoot), [
+    "target/guide.md: Review export contains an unclassified host path",
+    "target/tests/private.txt: Review export contains an operator host path",
+  ]);
+});
+
+test("CLI puts build output in disposable scratch and leaves tracked files and index unchanged", async t => {
+  const { repo: temporaryRoot, put: putFixture } = await fixture(t);
+  const repo = path.join(temporaryRoot, "worktree");
+  const outputRoot = path.join(temporaryRoot, "scratch");
+  const put = (name, value) => putFixture(`worktree/${name}`, value);
+  const git = (...args) => execFileSync("git", args, { cwd: repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
+  for (const file of ["skills", "docs", "scripts", "README.md", ".claude-plugin", "openspec/specs",
+    "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs"]) {
+    await cp(path.join(root, file), path.join(repo, file), { recursive: true });
+  }
+  await mkdir(outputRoot);
+  await put("scripts/build-distribution.mjs", `
+    import assert from "node:assert/strict";
+    import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+    import os from "node:os";
+    import path from "node:path";
+    const [flag, out] = process.argv.slice(2);
+    assert.equal(flag, "--out");
+    assert.equal(path.dirname(path.dirname(out)), realpathSync(os.tmpdir()));
+    mkdirSync(out);
+    writeFileSync(path.join(out, "build-proof.txt"), "fixture");
+  `);
+  await put(".gitattributes", "* text=auto eol=lf\n");
+  git("init", "--quiet");
+  git("add", "--", ".");
+  git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture");
+  await put("README.md", (await readFile(path.join(repo, "README.md"), "utf8")) + "\nLocal candidate fixture.\n");
+  const before = git("diff", "--binary", "HEAD");
+  const index = await readFile(path.join(repo, ".git", "index"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:TEMP|TMP|TMPDIR)$/i.test(key)));
+  const result = JSON.parse(execFileSync(process.execPath, [
+    path.join(root, "scripts/check-candidate.mjs"), "--json", "--repo", repo, "--base", "HEAD",
+    "--skip-openspec", "--skip-hermes",
+  ], { cwd: root, env: { ...env, TEMP: outputRoot, TMP: outputRoot, TMPDIR: outputRoot }, encoding: "utf8" }));
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+  assert.equal(result.checks.find(({ name }) => name === "build").status, "passed");
+  assert.equal(result.checks.find(({ name }) => name === "hermes_parity").status, "skipped");
+  assert.deepEqual(await readdir(outputRoot), []);
+  assert.deepEqual(git("diff", "--binary", "HEAD"), before);
+  assert.deepEqual(await readFile(path.join(repo, ".git", "index")), index);
+  assert.equal(git("ls-files", "--others", "--exclude-standard").length, 0);
+});

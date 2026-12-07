@@ -1,0 +1,435 @@
+import { spawnSync } from "node:child_process";
+import {
+  accessSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
+  readdirSync, realpathSync, rmSync, writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { unzipSync } from "fflate";
+import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
+import { canonicalSkillVersion } from "./build-distribution.mjs";
+import { checkExportHostPaths } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
+
+const reviewer = "autonomous-implementation-review";
+const sharedScripts = ["agent-discovery.mjs", "agent-configuration.mjs", "low-touch-policy.mjs", "record-io.mjs"];
+const version = "(\\d+\\.\\d+\\.\\d+)";
+const guidePins = {
+  "openspec-delivery": "(?:openspec-delivery|delivery)",
+  "openspec-next": "(?:openspec-next|next)(?:\\s+is)?",
+  "openspec-development": "openspec-development(?:\\s+plugin)?",
+  [reviewer]: "(?:autonomous-implementation-review|core skill|orchestration)",
+  "autonomous-orchestration": "autonomous-orchestration(?:\\s+plugin)?(?:\\s+is)?",
+};
+const companionGuides = [
+  "README.md", "docs/claude-installation.md", "docs/openspec-installation.md",
+  "docs/openspec-workflow.md", "docs/worker-runtime.md",
+];
+const endpointPath = path.join(".well-known", "skills");
+const posix = (file) => file.split(path.sep).join("/");
+const list = (output) => output.toString("utf8").split("\0").filter(Boolean);
+
+function run(command, args, { cwd, env = process.env, optional = false, input } = {}) {
+  const result = spawnSync(command, args, { cwd, env, input, windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 14_000 });
+  if (optional && result.error?.code === "ENOENT") return null;
+  if (result.error) throw new Error(`${path.basename(command)}: ${result.error.code}`);
+  if (result.status !== 0) {
+    const output = (result.stderr.length ? result.stderr : result.stdout).toString("utf8").trim();
+    throw new Error(`${path.basename(command)} exited ${result.status ?? result.signal}: ${output.slice(-2000)}`);
+  }
+  return result.stdout;
+}
+
+function git(repo, ...args) {
+  return run("git", args, { cwd: repo, env: gitEnvironment(process.env) });
+}
+
+function inside(root, target) {
+  const relative = path.relative(root, target);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
+}
+
+function safePath(root, name) {
+  if (/[\\:\x00-\x1f]/u.test(name) || name.split("/").some(part => !part || part === "." || part === "..")) {
+    throw new Error("Invalid repository-relative path");
+  }
+  return path.join(root, name);
+}
+
+function read(repo, name) {
+  const file = safePath(repo, name);
+  if (!inside(repo, realpathSync(file)) || !lstatSync(file).isFile()) {
+    throw new Error(`Expected a regular repository file: ${name}`);
+  }
+  return readFileSync(file, "utf8");
+}
+
+function filesBelow(directory, prefix = "") {
+  return readdirSync(directory, { withFileTypes: true })
+    .sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)
+    .flatMap(entry => {
+      const name = prefix + entry.name;
+      if (entry.isDirectory()) return filesBelow(path.join(directory, entry.name), name + "/");
+      if (entry.isFile()) return [name];
+      throw new Error(`Unsupported inventory entry: ${name}`);
+    });
+}
+
+export async function inspectPackages(repo, packages, { record, fail, warn }) {
+  const copies = new Map();
+  const inventories = new Map();
+  // These documented commands explicitly select a separate installed companion.
+  const companions = {
+    "openspec-delivery/scripts/review-direct-worktree.mjs": reviewer,
+    "openspec-delivery/scripts/review-candidate.mjs": reviewer,
+    "openspec-delivery/scripts/run-implementer.mjs": reviewer,
+    "openspec-delivery/scripts/handover-write.mjs": "release-train-supervisor",
+    "openspec-next/../openspec-delivery/scripts/delivery-cli.mjs": "openspec-delivery",
+    "release-train-supervisor/scripts/wiki.mjs": "wiki-delivery-sync",
+    "wiki-delivery-sync/scripts/change-name.mjs": "openspec-delivery",
+  };
+  for (const { name, directory } of packages) inventories.set(name, new Set(filesBelow(directory)));
+  for (const { name, directory } of packages) {
+    const files = inventories.get(name);
+    const prefix = posix(path.relative(repo, directory));
+    const label = file => `${prefix}/${file}`;
+    const cap = (file, size, maximum, headroom, unit) => {
+      const message = `${file}: ${size}/${maximum} ${unit}`;
+      if (size > maximum) fail(message);
+      else if (size >= headroom) warn(message);
+    };
+    const skill = read(repo, label("SKILL.md"));
+    record({ skill: name, files: files.size, skillChars: skill.length });
+    cap(prefix, files.size, 50, 46, "files");
+    if (name === reviewer) {
+      cap(label("SKILL.md"), skill.length, 6499, 5800, "characters");
+      const adapters = read(repo, label("references/terminal-adapters.md"));
+      const herdr = /<a id="herdr"><\/a>([\s\S]*?)<a id="openspec"><\/a>/.exec(adapters);
+      if (!herdr) fail(`${prefix}: missing bounded Herdr section`);
+      else cap(label("references/terminal-adapters.md#herdr"), herdr[1].length, 6499, 5800, "characters");
+    }
+    for (const file of files) {
+      const script = file.endsWith(".mjs");
+      const guide = file === "SKILL.md" || /^references\/.*\.md$/.test(file);
+      if (!script && !guide) continue;
+      const source = file === "SKILL.md" ? skill : read(repo, label(file));
+      const references = guide
+        ? [...source.matchAll(/(?<![\w/.-])((?:\.{1,2}\/)*scripts\/[\w./-]+\.mjs)\b/g)]
+          .map(([, target]) => target.startsWith(".") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target)) : target)
+        : [...source.matchAll(/(?:\b(?:import|export)\s*[^;]*?\bfrom\s*|\bimport\s*(?:\(\s*)?|\bnew URL\(\s*)["'](\.{1,2}\/[\w./-]+\.mjs)["']/g)]
+          .map(([, target]) => path.posix.normalize(path.posix.join(path.posix.dirname(file), target)));
+      for (const target of new Set(references)) {
+        const owner = companions[`${name}/${target}`] ?? name;
+        const companionTarget = target.startsWith(`../${owner}/`) ? target.slice(owner.length + 4) : target;
+        if (!inventories.get(owner)?.has(companionTarget)) fail(`${label(file)} references missing package script ${target}`);
+      }
+      if (!file.startsWith("scripts/") || !script) continue;
+      const bytes = readFileSync(path.join(directory, file));
+      cap(label(file), bytes.length, 54999, 49500, "bytes");
+      const basename = path.posix.basename(file);
+      if (!sharedScripts.includes(basename)) continue;
+      const first = copies.get(basename);
+      if (!first) copies.set(basename, { file: label(file), bytes });
+      else if (!first.bytes.equals(bytes)) fail(`${label(file)} differs byte-for-byte from ${first.file}`);
+    }
+  }
+}
+
+export async function checkVersions(repo, packages, fail) {
+  const catalog = JSON.parse(read(repo, ".claude-plugin/marketplace.json"));
+  const versions = new Map(await Promise.all(packages.map(async ({ name, directory }) => [name, await canonicalSkillVersion(directory)])));
+  for (const plugin of catalog.plugins) versions.set(plugin.name, plugin.version);
+  const pin = (file, name, actual) => {
+    if (!versions.has(name) || actual !== versions.get(name)) {
+      fail(`${file} pins ${name} to ${actual ?? "no version"}, expected ${versions.get(name) ?? "a catalog entry"}`);
+    }
+  };
+  const packaging = "tests/claude-packaging.test.mjs";
+  const tuple = /assert\.deepEqual\(\[deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion\], (\[[^\n]+?\])\);/.exec(read(repo, packaging));
+  const pins = tuple ? JSON.parse(tuple[1]) : [];
+  ["openspec-delivery", "openspec-development", reviewer, "autonomous-orchestration"]
+    .forEach((name, index) => pin(packaging, name, pins[index]));
+  pin(packaging, "delivery-operations",
+    new RegExp(`name === "delivery-operations"\\)\\.version, "${version}"`).exec(read(repo, packaging))?.[1]);
+  const wellKnown = "tests/well-known-skills.test.mjs";
+  const wellKnownSource = read(repo, wellKnown);
+  for (const [name, variable] of [["openspec-delivery"], ["openspec-next"], [reviewer],
+    ["release-train-supervisor", "supervisorSkill"], ["wiki-delivery-sync", "wikiSkill"]]) {
+    const assertion = variable ? `frontmatterField\\(${variable}` : `if \\(skill.name === "${name}"\\) assert.equal\\(frontmatterField\\(source`;
+    pin(wellKnown, name, new RegExp(`${assertion}, "version"\\), "${version}"\\)`).exec(wellKnownSource)?.[1]);
+  }
+  const observe = (file, patterns) => {
+    const source = read(repo, file).replaceAll("`", "");
+    for (const [name, pattern] of Object.entries(patterns)) {
+      const matches = [...source.matchAll(new RegExp(`(?<![\\w-])${pattern}\\s+${version}(?![\\w-]|\\.\\d)`, "gi"))];
+      for (const actual of new Set(matches.map(match => match[1]))) pin(file, name, actual);
+      if (!matches.length) pin(file, name);
+    }
+  };
+  for (const file of companionGuides) observe(file, guidePins);
+  observe("docs/claude-reviewer.md", {
+    [reviewer]: guidePins[reviewer], "autonomous-orchestration": guidePins["autonomous-orchestration"],
+  });
+  observe("docs/delivery-operations.md", {
+    "delivery-operations": "version of the bundle is", "release-train-supervisor": "Supervisor is",
+    "wiki-delivery-sync": "wiki sync\\s+is",
+  });
+  observe("README.md", {
+    "delivery-operations": "bundle is", "release-train-supervisor": "Supervisor is",
+    "wiki-delivery-sync": "wiki sync\\s+is", "intent-driven-testing": "intent-driven-testing",
+  });
+  observe("docs/claude-installation.md", {
+    "delivery-operations": "delivery-operations is", "release-train-supervisor": "Supervisor is",
+    "wiki-delivery-sync": "wiki sync\\s+is",
+  });
+}
+
+function resolveBase(repo, base) {
+  const selected = base ?? "origin/main";
+  if (!selected || selected.startsWith("-") || /[\x00-\x1f]/u.test(selected)) throw new Error("Invalid base ref");
+  const sha = git(repo, "rev-parse", "--verify", "--end-of-options", `${selected}^{commit}`).toString().trim();
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw new Error("Invalid base commit");
+  return sha;
+}
+
+export function collectExportFiles(repo, base) {
+  const changed = list(git(repo, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"));
+  const tracked = new Set(list(git(repo, "ls-files", "-z", "--", "tests")));
+  const untracked = list(git(repo, "ls-files", "--others", "--exclude-standard", "-z"));
+  const files = new Map();
+  for (const name of [...new Set([...changed, ...tracked, ...untracked])].sort()) {
+    const file = safePath(repo, name);
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (!info) continue; // A removal has no working-tree postimage.
+    if (!info.isFile() || !inside(repo, realpathSync(file))) throw new Error(`Unsafe export input: ${name}`);
+    const tree = name.startsWith("tests/") && !tracked.has(name) ? "context" : "target";
+    files.set(`${tree}/${name}`, readFileSync(file));
+  }
+  return files;
+}
+
+export function probeHostPaths(files, repo) {
+  const failures = [];
+  for (const [name, bytes] of files) {
+    try { checkExportHostPaths({ files: new Map([[name, bytes]]) }, [repo]); }
+    catch (error) { failures.push(`${name}: ${error.message}`); }
+  }
+  return failures;
+}
+
+export function checkHostPaths(files, repo) {
+  const native = probeHostPaths(files, repo);
+  // Set the child temp selectors before Node starts. Keep the actual operator
+  // identity and private roots in the second pass.
+  const source = `
+    import { readFileSync } from "node:fs";
+    import { tmpdir } from "node:os";
+    const { probeHostPaths } = await import(process.argv[1]);
+    if (tmpdir() !== "/tmp") throw new Error("Could not simulate Linux temp root");
+    const { repo, entries } = JSON.parse(readFileSync(0, "utf8"));
+    const files = entries.map(([name, bytes]) => [name, Buffer.from(bytes, "base64")]);
+    console.log(JSON.stringify(probeHostPaths(files, repo)));
+  `;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:TEMP|TMP|TMPDIR)$/i.test(key)));
+  const simulated = JSON.parse(run(process.execPath, ["--input-type=module", "--eval", source, "--", import.meta.url], {
+    env: { ...env, TEMP: "/tmp", TMP: "/tmp", TMPDIR: "/tmp" },
+    input: JSON.stringify({ repo, entries: [...files].map(([name, bytes]) => [name, bytes.toString("base64")]) }),
+  }));
+  return [...new Set([...native, ...simulated])];
+}
+
+function runOpenSpec(repo) {
+  const args = ["validate", "--all", "--strict"];
+  const opts = { cwd: repo, env: { ...process.env, OPENSPEC_TELEMETRY: "0" }, optional: true };
+  if (process.platform !== "win32") return run("openspec", args, opts);
+  return runWindowsTool("openspec", "node_modules/@fission-ai/openspec/bin/openspec.js", args, opts);
+}
+
+function runWindowsTool(name, entry, args, opts) {
+  // npm-generated Windows shims need a shell. Run their Node entry point directly.
+  for (const directory of (process.env.PATH ?? "").split(path.delimiter).filter(path.isAbsolute)) {
+    const executable = path.join(directory, `${name}.exe`);
+    if (lstatSync(executable, { throwIfNoEntry: false })) return run(executable, args, opts);
+    const shim = path.join(directory, `${name}.cmd`);
+    if (!lstatSync(shim, { throwIfNoEntry: false })) continue;
+    const script = path.basename(directory).toLowerCase() === ".bin"
+      ? path.join(path.dirname(directory), entry.slice("node_modules/".length))
+      : path.join(directory, entry);
+    accessSync(script, constants.R_OK);
+    return run(process.execPath, [script, ...args], opts);
+  }
+  return null;
+}
+
+async function buildBaseline(repo, base, scratch) {
+  const baseline = path.join(scratch, "baseline-source");
+  const archive = unzipSync(git(repo, "archive", "--format=zip", base, "skills"));
+  for (const [name, bytes] of Object.entries(archive)) {
+    if (name.endsWith("/")) continue;
+    if (!name.startsWith("skills/")) throw new Error("Unexpected baseline archive entry");
+    const file = safePath(baseline, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, bytes, { flag: "wx" });
+  }
+  return (await buildWellKnownSkills({ root: baseline, output: path.join(scratch, "baseline") })).endpoint;
+}
+
+async function checkHermes(repo, base, scratch, output, built) {
+  const scanner = "scripts/check-skill-security.py";
+  const localScanner = lstatSync(path.join(repo, scanner), { throwIfNoEntry: false });
+  const parityScript = JSON.parse(read(repo, "package.json")).scripts?.["test:hermes:parity"];
+  if (!localScanner && !parityScript) return { status: "skipped", reason: "No Hermes parity runner configured" };
+  const baseline = await buildBaseline(repo, base, scratch);
+  const candidate = built ? path.join(output, endpointPath) : (await buildWellKnownSkills({ root: repo, output })).endpoint;
+  const env = { ...process.env, HERMES_SOURCE: realpathSync(path.resolve(repo, process.env.HERMES_SOURCE)) };
+  let report;
+  if (localScanner) {
+    if (!localScanner.isFile() || !inside(repo, realpathSync(path.join(repo, scanner)))) {
+      throw new Error("Hermes scanner entry must be a regular repository file");
+    }
+    const args = ["-B", path.join(repo, scanner), "--baseline-endpoint", baseline, "--endpoint", candidate];
+    const opts = { cwd: scratch, env, optional: true };
+    // Execute the repository scanner with both endpoints explicitly confined to scratch.
+    const python = process.platform === "win32" ? ["python", "python3"] : ["python3", "python"];
+    const stdout = run(python[0], args, opts) ?? run(python[1], args, opts);
+    if (!stdout) throw new Error("Hermes parity requires Python");
+    report = JSON.parse(stdout.toString("utf8"));
+  } else {
+    const cwd = path.join(scratch, "parity-runner");
+    for (const name of new Set(list(git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")))) {
+      const source = safePath(repo, name);
+      const info = lstatSync(source, { throwIfNoEntry: false });
+      if (!info) continue;
+      if (!info.isFile() || !inside(repo, realpathSync(source))) throw new Error(`Unsafe parity runner input: ${name}`);
+      const target = safePath(cwd, name);
+      mkdirSync(path.dirname(target), { recursive: true });
+      copyFileSync(source, target, constants.COPYFILE_EXCL);
+    }
+    const opts = { cwd, env: { ...env, npm_config_cache: path.join(scratch, "npm-cache"), npm_config_offline: "true" } };
+    const args = ["--silent", "run", "test:hermes:parity", "--", "--baseline-endpoint", baseline, "--endpoint", candidate];
+    const stdout = process.platform === "win32" ? runWindowsTool("npm", "node_modules/npm/bin/npm-cli.js", args, opts) : run("npm", args, opts);
+    if (!stdout) throw new Error("Hermes parity runner requires npm");
+    report = JSON.parse(stdout.toString("utf8"));
+  }
+  if (report.addedFindings !== 0 || report.ok === false) throw new Error("Hermes parity requires zero added findings");
+  return { addedFindings: 0 };
+}
+
+export function checkByteCaps(repo, { fail, warn }) {
+  for (const [directory, matches, maximum, headroom] of [
+    ["scripts", file => /^[^/]+\.mjs$/.test(file), Infinity, 49500],
+    ["openspec/specs", file => /\/spec\.md$/.test(file), 45000, 38250],
+  ]) {
+    for (const file of filesBelow(path.join(repo, directory)).filter(matches)) {
+      const name = `${directory}/${file}`;
+      const size = lstatSync(path.join(repo, name)).size;
+      if (size > maximum) fail(`${name}: ${size}/${maximum} bytes`);
+      else if (size >= headroom) warn(`${name}: ${size} bytes (headroom warning at ${headroom})`);
+    }
+  }
+}
+
+export async function checkCandidate({
+  repo = process.cwd(), base, skipBuild = false, skipOpenspec = false, skipHermes = false,
+} = {}) {
+  const start = performance.now();
+  const checks = [];
+  const failures = [];
+  const warnings = [];
+  const check = async (name, action) => {
+    const initial = failures.length;
+    const details = [];
+    const fail = message => failures.push({ check: name, message });
+    const warn = message => warnings.push({ check: name, message });
+    try {
+      const result = await action({ record: info => details.push(info), fail, warn });
+      checks.push({ name, status: failures.length > initial ? "failed" : "passed", ...result,
+        ...(details.length ? { details } : {}) });
+    } catch (error) {
+      fail(error.message);
+      checks.push({ name, status: "failed" });
+    }
+  };
+  const skip = reason => ({ status: "skipped", reason });
+  let revision;
+  await check("repository", () => {
+    repo = realpathSync(repo);
+    if (path.relative(repo, realpathSync(git(repo, "rev-parse", "--show-toplevel").toString().trim()))) {
+      throw new Error("--repo must name a Git worktree root");
+    }
+    revision = resolveBase(repo, base);
+    return { base: revision };
+  });
+  if (revision) {
+    let packages;
+    await check("packages", async (report) => {
+      packages = await discoverSkillPackages({ root: repo });
+      await inspectPackages(repo, packages, report);
+    });
+    if (packages) await check("versions", ({ fail }) => checkVersions(repo, packages, fail));
+    await check("byte_caps", report => checkByteCaps(repo, report));
+    await check("export_host_paths", ({ fail }) => {
+      const files = collectExportFiles(repo, revision);
+      checkHostPaths(files, repo).forEach(fail);
+      return { files: files.size, hosts: ["native", "linux-tmp"] };
+    });
+    await check("openspec", () => skipOpenspec ? skip("--skip-openspec") :
+      runOpenSpec(repo) === null ? skip("OpenSpec CLI unavailable on PATH") : {});
+    await check("openspec_metadata", () => {
+      if (skipOpenspec) return skip("--skip-openspec");
+      run(process.execPath, ["scripts/validate-openspec-metadata.mjs", "--require-issue"], { cwd: repo });
+    });
+    const hermesReason = skipHermes ? "--skip-hermes" : !process.env.HERMES_SOURCE ? "HERMES_SOURCE is unset" : null;
+    let scratch;
+    try {
+      await check("scratch", () => {
+        if (skipBuild && hermesReason) return skip("No scratch output required");
+        const temp = realpathSync(os.tmpdir());
+        if (inside(repo, temp)) throw new Error("OS temp directory must be outside the repository");
+        scratch = mkdtempSync(path.join(temp, "check-candidate-"));
+      });
+      const output = scratch && path.join(scratch, "candidate");
+      let built = false;
+      await check("build", () => {
+        if (skipBuild) return skip("--skip-build");
+        if (!output) return skip("Scratch directory unavailable");
+        run(process.execPath, ["scripts/build-distribution.mjs", "--out", output], { cwd: repo });
+        built = true;
+      });
+      await check("hermes_parity", () => hermesReason || !output
+        ? skip(hermesReason ?? "Scratch directory unavailable")
+        : checkHermes(repo, revision, scratch, output, built));
+    } finally {
+      if (scratch) await check("scratch_cleanup", () => rmSync(scratch, { recursive: true, force: true }));
+    }
+  }
+  return { ok: !failures.length, durationMs: Math.round(performance.now() - start), checks, failures, warnings };
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    json: { type: "boolean" }, repo: { type: "string" }, base: { type: "string" },
+    "skip-build": { type: "boolean" }, "skip-openspec": { type: "boolean" }, "skip-hermes": { type: "boolean" },
+  } });
+  const result = await checkCandidate({
+    repo: values.repo, base: values.base, skipBuild: values["skip-build"],
+    skipOpenspec: values["skip-openspec"], skipHermes: values["skip-hermes"],
+  });
+  if (values.json) console.log(JSON.stringify(result, null, 2));
+  else {
+    for (const check of result.checks) console.log(`${check.name}: ${check.status}${check.reason ? ` (${check.reason})` : ""}`);
+    for (const { check, message } of result.warnings) console.log(`Warning [${check}]: ${message}`);
+    for (const { check, message } of result.failures) console.error(`Failure [${check}]: ${message}`);
+    console.log(`Candidate check ${result.ok ? "passed" : "failed"} in ${result.durationMs} ms`);
+  }
+  process.exitCode = result.ok ? 0 : 1;
+}
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

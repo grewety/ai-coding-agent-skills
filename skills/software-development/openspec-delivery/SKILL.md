@@ -405,6 +405,10 @@ otherwise.
 
 ## Local development
 
+Run the [local candidate self-gate](references/preflight-gates.md) before paid
+candidate review or pull request creation when working in the AI Coding Agent
+Skills repository.
+
 During implementation, run affected suites with `node --test tests/<affected>.test.mjs`.
 Keep command output bounded and use small, focused `apply_patch` edits.
 After targeted iterations, run the full project suite on the exact candidate.

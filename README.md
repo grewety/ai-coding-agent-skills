@@ -918,7 +918,7 @@ which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
 Current source versions are delivery 1.24.1 and its affected
-`openspec-development` plugin 1.24.1; `openspec-next` is 0.11.0 and
+`openspec-development` plugin 1.24.2; `openspec-next` is 0.11.0 and
 `autonomous-orchestration` is 1.28.2 (core skill 0.38.2). The `delivery-operations`
 bundle is 1.14.0, wiki sync is 1.10.0, and Supervisor is 1.9.0. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support

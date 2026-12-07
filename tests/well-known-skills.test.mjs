@@ -205,6 +205,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "references/guard.md",
       "references/integration.md",
       "references/operator-workflow.md",
+      "references/preflight-gates.md",
       "references/continuation.md",
       "references/ticket.md",
       "references/workspace.md",
