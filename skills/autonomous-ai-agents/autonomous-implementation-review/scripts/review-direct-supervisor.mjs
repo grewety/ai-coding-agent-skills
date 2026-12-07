@@ -53,7 +53,7 @@ export async function superviseReview(python, launch, { cwd, timeoutMs, signal, 
     const fallback = () => ({ ...unavailableProcess, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
     // The native helper owns termination and settlement. A wedged helper can
     // never hold the orchestrator indefinitely or establish quiescence.
-    const watchdog = setTimeout(() => child.kill("SIGKILL"), timeoutMs + 8000);
+    const watchdog = setTimeout(() => child.kill("SIGKILL"), timeoutMs + 15000);
     watchdog.unref();
     child.stdin.on("error", () => {}); // close below supplies the authoritative terminal observation.
     child.stdout.on("data", (chunk) => {
