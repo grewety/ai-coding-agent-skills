@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { chmod, readFile, mkdir, mkdtemp, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir, userInfo } from "node:os";
+import os, { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
@@ -49,20 +49,77 @@ test("operator data takes precedence and fixture paths are confined to tracked t
     checkExportHostPaths({ files: new Map([[name, Buffer.from(JSON.stringify(value))]]) }, roots);
   const tracked = "target/tests/path.test.mjs";
   const fixture = "c:/workspace/checkout";
-  for (const value of [homedir(), tmpdir(), userInfo().username, process.env.USERPROFILE,
+  assert.doesNotThrow(() => check(tracked, { owner: { name: userInfo().username + " (forgegod)" } }));
+  for (const value of [homedir(), process.env.USERPROFILE,
     process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean)) {
-    assert.throws(() => check(tracked, value), /operator host path or identifier/);
+    assert.throws(() => check(tracked, value), /operator host path/);
   }
-  assert.throws(() => check(tracked, fixture, [fixture]), /operator host path or identifier/);
+  for (const prefix of [["c:", "users"].join("/"), ["", "home"].join("/")]) {
+    assert.throws(() => check(tracked, [prefix, userInfo().username, "state"].join("/")), /operator host path/);
+  }
+  assert.throws(() => check(tracked, fixture, [fixture]), /operator host path/);
   for (const value of [["", "home", "unclassified-user", "secret"].join("/"),
-    fixture + "/../private", fixture.replace("/workspace", "/workspace-private")]) {
+    fixture + "/../private", fixture.replace("/workspace", "/workspace-private"),
+    ["c:/workspace/x@", "..", "..", "users", "otheruser"].join("/"),
+    ["c:/workspace/x@", "users", "otheruser"].join("/")]) {
     assert.throws(() => check(tracked, value), /unclassified host path/);
   }
   for (const name of ["context/tests/path.test.mjs", "base/scripts/path.mjs", "target/src/path.mjs"]) {
-    for (const value of [fixture, "/home/example/state", "\\\\server\\share\\project",
-      ["", "custom", "location"].join("/")]) {
+    for (const value of [fixture, "/home/example/state", "\\\\server\\share\\project"]) {
       assert.throws(() => check(name, value), /unclassified host path/);
     }
+  }
+});
+
+const exportLocations = [
+  ".claude-plugin/marketplace.json", "CHANGELOG.md", "README.md",
+  "docs/claude-installation.md", "docs/claude-reviewer.md", "docs/openspec-installation.md",
+  "docs/openspec-workflow.md", "docs/worker-runtime.md",
+  "tests/claude-packaging.test.mjs", "tests/delivery-operations.test.mjs", "tests/documentation.test.mjs",
+  "tests/herdr-pane-state.test.mjs", "tests/low-touch-review.test.mjs", "tests/release-notes.test.mjs",
+  "tests/well-known-skills.test.mjs",
+  "skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md",
+  "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs",
+];
+
+test("review export accepts tracked fixtures and documentation under native and shared temp roots", async (t) => {
+  const files = new Map();
+  for (const name of exportLocations) {
+    const bytes = await readFile(new URL("../" + name, import.meta.url));
+    for (const side of ["base", "target"]) files.set(side + "/" + name, bytes);
+  }
+  assert.doesNotThrow(() => checkExportHostPaths({ files }, []));
+  const temp = t.mock.method(os, "tmpdir");
+  for (const systemRoot of ["/tmp", "/var/tmp", "/private/tmp", "/"]) {
+    temp.mock.mockImplementation(() => systemRoot);
+    assert.doesNotThrow(() => checkExportHostPaths({ files }, []));
+  }
+  const privateRoot = ["/var", "folders", "review-operator", "temp"].join("/");
+  temp.mock.mockImplementation(() => privateRoot);
+  files.set("target/tests/temp.test.mjs", Buffer.from(JSON.stringify(privateRoot + "/state")));
+  assert.throws(() => checkExportHostPaths({ files }, []), /operator host path/);
+});
+
+test("review export falls back to environment identity when the native lookup throws", (t) => {
+  t.mock.method(os, "userInfo", () => { throw new Error("Missing passwd entry"); });
+  t.mock.method(os, "homedir", () => { throw new Error("Missing native home"); });
+  for (const name of ["USER", "USERNAME"]) {
+    const value = process.env[name];
+    t.after(() => {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    });
+    delete process.env[name];
+  }
+  const prepared = { files: new Map([["target/tests/path.test.mjs", Buffer.from('"public name"')]]) };
+  assert.throws(() => checkExportHostPaths(prepared, []), /operator identity unavailable/);
+  for (const name of ["USER", "USERNAME"]) {
+    process.env[name] = "example";
+    assert.doesNotThrow(() => checkExportHostPaths(prepared, []));
+    const bytes = Buffer.from(JSON.stringify(["", "home", "example", "state"].join("/")));
+    assert.throws(() => checkExportHostPaths({ files: new Map([["target/tests/path.test.mjs", bytes]]) }, []),
+      /operator host path/);
+    delete process.env[name];
   }
 });
 

@@ -2,7 +2,7 @@
 
 ### Requirement: Review boundaries and packet feasibility
 
-New charter-v1 requests SHALL include the read-only sandbox limitation. Offline preparation SHALL size cumulative packet headroom before opening a multi-round ledger. Review preparation SHALL reject protected operator paths and reject absolute host paths without a recognized synthetic fixture classification. The fixture classification SHALL apply only to tracked test preimages and postimages and SHALL never override an actual operator root or identity match.
+New charter-v1 requests SHALL include the read-only sandbox limitation. Offline preparation SHALL size cumulative packet headroom before opening a multi-round ledger. Review preparation SHALL reject protected operator roots and operator usernames in home paths before admitting any fixture. Recognized host-path forms SHALL be rejected unless allowlisted as synthetic in tracked test preimages or postimages.
 
 #### Scenario: Insufficient packet headroom
 - **WHEN** the actual packet plan and remaining rounds exceed the signed remaining allowance
@@ -13,5 +13,9 @@ New charter-v1 requests SHALL include the read-only sandbox limitation. Offline 
 - **THEN** verified fixture text remains reviewable
 
 #### Scenario: Real operator data or fixture outside tracked tests
-- **WHEN** a tracked test contains an actual operator path or identifier, a non-synthetic user home, or an export outside tracked test preimages and postimages contains an absolute host path
+- **WHEN** an export contains a protected operator root such as a private temp directory, a home path naming the operator, a non-synthetic user home, or a recognized host-path form outside tracked test preimages and postimages
 - **THEN** preparation rejects the export before exposure
+
+#### Scenario: Portable documentation and public names
+- **WHEN** an export contains generic POSIX documentation paths or a public display name that matches the operator's username outside a home path
+- **THEN** preparation leaves that text reviewable

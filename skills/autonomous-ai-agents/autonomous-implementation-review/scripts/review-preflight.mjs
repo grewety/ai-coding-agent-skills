@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { digest, hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
-import { homedir, tmpdir, userInfo } from "node:os";
+import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { charterReadOnlyBoundary } from "./orchestration-core.mjs";
 import { reviewPacketCount, reviewPacketLimit } from "./low-touch-policy.mjs";
@@ -734,36 +734,47 @@ export function reviewCli(argv) {
 export function checkExportHostPaths(prepared, protectedRoots) {
   const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
   const { USERPROFILE, APPDATA, LOCALAPPDATA } = process.env;
-  const roots = [...protectedRoots, homedir(), USERPROFILE, APPDATA, LOCALAPPDATA, tmpdir()]
-    .filter((root) => typeof root === "string" && root.length > 0).map(normalize);
-  const username = userInfo().username.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const operator = new RegExp("(?<![\\p{L}\\p{N}_-])" + username + "(?![\\p{L}\\p{N}_-])", "u");
+  const temp = normalize(os.tmpdir()).replace(/\/+$/, "");
+  const privateTemp = /^\/(?:private\/)?(?:var\/)?tmp$/.test(temp) ? undefined : temp;
+  let username;
+  try { username = os.userInfo().username; } catch { /* Some containers have no passwd entry. */ }
+  username ||= process.env.USER || process.env.USERNAME;
+  need(typeof username === "string" && username.trim(), "Review export operator identity unavailable");
+  username = username.toLowerCase();
+  let home = process.env.HOME;
+  try { home = os.homedir(); } catch { /* Keep the explicit home if native lookup also fails. */ }
+  const roots = [...protectedRoots, home, USERPROFILE, APPDATA, LOCALAPPDATA, privateTemp]
+    .filter((root) => typeof root === "string").map(normalize).filter((root) => root.length > 3);
   for (const [name, bytes] of prepared.files) {
     const raw = utf8(bytes);
     const source = normalize(raw);
     const trackedTest = /^(?:base|target)\/tests\/.+$/.test(name);
-    need(roots.every((root) => !source.includes(root)) &&
-      (!trackedTest || !operator.test(source)),
-    "Review export contains an operator host path or identifier");
+    need(roots.every((root) => !source.includes(root)), "Review export contains an operator host path");
     // Packet patches are assembled exclusively from the verified base and
     // target tree objects. Their individual preimages and postimages are
     // checked below, so they cannot acquire a fixture exemption of their own.
     if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
-    need(trackedTest || !/["'`]\/[\w.-]+\/[\w./-]+/.test(source),
-      "Review export contains an unclassified host path");
-    for (const [, location] of raw.matchAll(/(?:^|[\s"'`([{=,])((?:\\{2,}|\/\/)[\w.-]+[\\/]+[\w./\\-]+)/gm)) {
+    for (const [, location] of raw.matchAll(/(?:^|[\s"'`([{=,])((?:\\{2,}|\/\/)[\w.-]+[\\/]+[^\s"'`<>]+)/gm)) {
       need(trackedTest && (/^\\{2}tools\\{2}herdr\.exe$/i.test(location) ||
         /^\/+server\/share\/project$/.test(normalize(location))),
       "Review export contains an unclassified host path");
     }
-    for (const [, fixturePath] of source.matchAll(/(?:^|[\s"'`([{=,])((?:[a-z]:\/|\/(?:home|users|private|var|tmp|mnt|opt|etc|root|srv|tools|fixtures?|synthetic|example)(?=\/|["'`]|$))[\w./-]*)/gm)) {
+    const locations = trackedTest
+      ? /(?:^|[\s"'`([{=,])((?:[a-z]:\/|\/tmp\/|\/(?:home|users|(?:private\/)?var\/folders|mnt|tools|fixtures?|synthetic|example)(?=\/|["'`]|$))[^\s"'`<>]*)/gm
+      : /(?:^|[\s"'`([{=,])((?:[a-z]:\/|\/(?:home|users|(?:private\/)?var\/folders)\/)[^\s"'`<>]*)/gm;
+    for (const [, location] of source.matchAll(locations)) {
+      const fixturePath = location.replace(/[)\]},;]+$/, "");
+      // Check every home segment within an absolute token, including after punctuation.
+      const homes = [...fixturePath.matchAll(/\/(?:users|home)\/([^/]+)/g)];
+      need(homes.every(([, owner]) => owner !== username), "Review export contains an operator host path");
       const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
         /^(?:[a-z]:)?\/(?:users|home)\/(?:alice|bob|example|fixture|synthetic|u)(?:\/|$)/.test(fixturePath) ||
         /^[cd]:\/workspace(?:\/|$)/.test(fixturePath) ||
         /^c:\/(?:sibling|work|worktree|pilot|tools|standalone)(?:\/|$)/.test(fixturePath) ||
         /^\/mnt\/c\/example(?:\/|$)/.test(fixturePath) ||
         /^(?:c:\/(?:a|other)|d:\/private\/rules|\/tmp\/a|\/tools(?:\/herdr\.exe)?)$/.test(fixturePath);
-      need(trackedTest && synthetic && !fixturePath.split("/").includes(".."),
+      need(trackedTest && synthetic && !fixturePath.split("/").includes("..") &&
+        homes.every(([, owner]) => /^(?:alice|bob|example|fixture|synthetic|u)$/.test(owner)),
         "Review export contains an unclassified host path");
     }
   }
