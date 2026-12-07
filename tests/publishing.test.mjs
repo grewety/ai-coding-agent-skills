@@ -76,10 +76,12 @@ test("the release workflow preserves least privilege across verification and pub
   assert.match(release.jobs.verify.steps[0].run, /GITHUB_REF_TYPE.*GITHUB_REF_NAME/);
   for (const workflow of [ci, pages, release]) assert.deepEqual(workflow.permissions, { contents: "read" });
   const native = ci.jobs["verify-native"];
-  assert.deepEqual(native.strategy.matrix.os, ["ubuntu-latest", "macos-latest", "windows-latest"]);
+  assert.deepEqual([...new Set(native.strategy.matrix.include.map(({ os }) => os))], ["ubuntu-latest", "macos-latest", "windows-latest"]);
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.match(native.steps[0].run, /core\.autocrlf false[\s\S]*core\.longpaths true/);
-  for (const command of ["npm ci", "npm test", "npm run build"]) assert.ok(native.steps.some(({ run }) => run === command));
+  for (const command of ["npm ci", "npm test", "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}", "npm run build"]) {
+    assert.ok(native.steps.some(({ run }) => run === command), `missing verify-native step: ${command}`);
+  }
   assert.equal(ci.jobs.verify.name, "verify");
   assert.deepEqual(ci.jobs.verify.needs, ["classify", "verify-fast", "verify-native"]);
   assert.equal(ci.jobs.verify.if, "${{ always() }}");
