@@ -936,13 +936,20 @@ Whole-file read remains the default on parents without a proof marker. Sealed
 proof carries the exact reviewed revision through finish and archive replay. See
 [Direct-CLI independent review](claude-reviewer.md).
 
+An authorized [read-only worktree review](claude-reviewer.md) can return a
+structured receipt for a clean exact candidate. Protected finish continues
+to require the integrated parent's review admission and replay evidence. The
+[single-change archive helper](../skills/software-development/openspec-delivery/references/integration.md#single-change-archive)
+detects already-promoted deltas, stamps identity on newly promoted current
+specs and runs strict OpenSpec and issue-metadata validation.
+
 New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.23.6 and `openspec-next` 0.11.0 in
-`openspec-development` 1.23.6, and core skill 0.37.5 in
-`autonomous-orchestration` 1.27.6. The `delivery-operations` bundle is 1.13.0,
+Current source versions are delivery 1.24.0 and `openspec-next` 0.11.0 in
+`openspec-development` 1.24.0, and core skill 0.38.0 in
+`autonomous-orchestration` 1.28.0. The `delivery-operations` bundle is 1.13.0,
 Supervisor is 1.8.1, and wiki sync is 1.9.0. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
 before publication. OpenSpec task and phase authority retain their own gates.

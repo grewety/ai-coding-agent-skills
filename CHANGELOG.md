@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Add a multi-client, read-only worktree review command in
+  `autonomous-implementation-review` 0.38.0 (`autonomous-orchestration` 1.28.0).
+- Automate promotion detection and current-spec identity stamping in
+  `openspec-delivery` 1.24.0 (`openspec-development` 1.24.0).
+
 ## v1.9.0
 
 ### Features

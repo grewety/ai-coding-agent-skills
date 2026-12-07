@@ -465,3 +465,23 @@ in `scope`, a provider outcome reference, and the observed time. Record
 `consumed` for a confirmed activation and `uncertain` when the outcome
 cannot be established. Both charge the reservation. A pending or uncertain
 outcome blocks progression and supplies no replay authority.
+
+## Single-change archive
+
+After integrated verification and under a separate closure grant, run
+`node "$delivery_cli" archive-change --input ARCHIVE_INPUT` in the clean
+closure checkout. The JSON input carries the canonical `repo` path, full
+`change` name and full `base` SHA (the current committed HEAD). Include the
+ancestor `promotionBase` to verify requirement preimages for removals,
+modifications and renames. Keep the factual receipt committed before relocation.
+
+The helper verifies OpenSpec resolves to the local checkout. It selects
+`--skip-specs` when every committed delta is already reflected in current
+specs. Pending deltas must apply cleanly to the expected preimages. Reconcile
+partial promotion or contradictory requirements before retrying. Native promotion
+is followed by identity stamping for new current specs only. The helper runs
+`openspec validate --all --strict` and
+`npm run validate:openspec -- --require-issue` before and after archive.
+Preserve partial output if a command fails. A successful result identifies the
+archive, the skip decision and the stamped paths. Verify relocation and required
+closure evidence before staging or publishing any result.

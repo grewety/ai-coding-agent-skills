@@ -350,10 +350,10 @@ export function git(workspace, ...args) {
   return bytes;
 }
 
-function gitRoot(workspace, allowSimple = true) {
+function gitRoot(workspace, allowSimple = true, readGit = git) {
   const identity = allowSimple && simpleRoot(workspace);
   if (identity) return { identity, simple: true, format: "sha1" };
-  const output = utf8(git(workspace, "rev-parse", "--path-format=absolute", "--show-toplevel",
+  const output = utf8(readGit(workspace, "rev-parse", "--path-format=absolute", "--show-toplevel",
     "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "info/grafts",
     "--git-path", "objects/info/alternates", "--git-path", "objects/info/http-alternates", "--show-object-format"));
   const lines = output.split(/\r?\n/);
@@ -361,7 +361,7 @@ function gitRoot(workspace, allowSimple = true) {
   need(lines.length === 9 && lines[8] === "" && path.normalize(root) === workspace &&
     [gitDir, common, objects, grafts, alternates, httpAlternates].every(name => absolute(path.normalize(name))) &&
     ["sha1", "sha256"].includes(format), "Git workspace identity mismatch");
-  need(!utf8(git(workspace, "for-each-ref", "--format=%(refname)", "refs/replace/")).trim(), "Unsupported Git replace references");
+  need(!utf8(readGit(workspace, "for-each-ref", "--format=%(refname)", "refs/replace/")).trim(), "Unsupported Git replace references");
   for (const local of [grafts, alternates, httpAlternates]) {
     need(!lstatSync(local, { throwIfNoEntry: false }), "Unsupported Git graft or alternate object store");
   }
@@ -372,10 +372,10 @@ function gitRoot(workspace, allowSimple = true) {
   return { identity: JSON.stringify([root, gitDir, common, objects, String(stat.dev), String(stat.ino), format, configHash]), format };
 }
 
-export async function verifiedGitRoot(workspace) {
+export async function verifiedGitRoot(workspace, readGit = git) {
   await safePath(workspace);
   await safePath(path.join(workspace, ".git"));
-  const root = gitRoot(workspace);
+  const root = gitRoot(workspace, readGit === git, readGit);
   const roots = reviewGitRoots();
   if (roots) {
     const previous = roots.get(workspace);

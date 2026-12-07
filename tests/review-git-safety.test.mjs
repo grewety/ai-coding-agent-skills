@@ -7,9 +7,93 @@ import path from "node:path";
 import { buildExport, changedEntries, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { readReviewBlobBatch, reviewGitRoots, withReviewGitSnapshot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { directFixture, session } from "./review-direct-fixture.mjs";
-import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider, worktreeReviewAdapter, worktreeReviewerFamily } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { reviewWorktree, worktreeGitArgs, worktreeReviewReceipt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
+
+test("worktree adapters keep long prompts outside argv and preserve client restrictions", () => {
+  const prompt = "request ".repeat(8192);
+  const scratch = path.resolve("fixture-scratch");
+  for (const [client, model] of [["claude", "claude-opus-5-5"], ["codex", "gpt-5.3-codex"],
+    ["grok", "grok-4"], ["agy", "gemini-4"], ["opencode", "anthropic/claude-opus-5-5"], ["kilo", "openai/gpt-5.3-codex"]]) {
+    const adapter = worktreeReviewAdapter({ client, model }, session, prompt, scratch);
+    assert.equal(adapter.shell, false);
+    assert.ok(adapter.args.join(" ").length < 4096);
+    if (adapter.attachment) {
+      assert.equal(adapter.attachment.text, prompt);
+      assert.ok(adapter.args.includes(adapter.attachment.file));
+      assert.equal(adapter.input, "");
+    } else assert.ok(adapter.input.includes(prompt));
+    if (client === "claude") {
+      assert.ok(adapter.args.includes("Bash(git *)"));
+      assert.ok(adapter.args.includes("Edit,Write,NotebookEdit"));
+      assert.equal(adapter.args[adapter.args.indexOf("--permission-mode") + 1], "dontAsk");
+    }
+    if (client === "codex") {
+      assert.ok(adapter.args.includes("--ephemeral"));
+      assert.equal(adapter.args[adapter.args.indexOf("--sandbox") + 1], "read-only");
+      assert.equal(adapter.args[adapter.args.indexOf("--ask-for-approval") + 1], "never");
+    }
+    if (client === "agy") {
+      assert.equal(adapter.args[adapter.args.indexOf("--mode") + 1], "plan");
+      assert.equal(JSON.parse(adapter.input).message.content, prompt);
+      assert.ok(Object.values(adapter.config)[0].permissions.deny.includes("command(*)"));
+    }
+  }
+  assert.equal(worktreeReviewerFamily({ client: "agy", model: "claude-opus-5-5-medium" }), "anthropic");
+  assert.throws(() => worktreeReviewerFamily({ client: "codex", model: "claude-opus-5-5" }), /family differ/);
+});
+
+test("Windows WSL pointers supply native Git options without rewriting metadata", () => {
+  const workspace = "C:\\work\\review";
+  assert.deepEqual(worktreeGitArgs(workspace, "win32", (file) => {
+    assert.equal(file, workspace + "\\.git");
+    return "gitdir: /mnt/d/project/.git/worktrees/review\r\n";
+  }), ["--git-dir", "D:\\project\\.git\\worktrees\\review", "--work-tree", workspace]);
+  assert.deepEqual(worktreeGitArgs(workspace, "win32", () => "gitdir: D:/project/.git/worktrees/review\n"), []);
+  assert.deepEqual(worktreeGitArgs("/work/review", "linux", () => assert.fail("POSIX needs no translation")), []);
+  assert.throws(() => worktreeGitArgs(workspace, "win32", () => "gitdir: /mnt/d/../outside"), /Unsupported WSL/);
+});
+
+test("worktree review emits structured native evidence and rejects a dirty post-review tree", async (t) => {
+  const f = await directFixture(t);
+  const { base, target: head } = f.request.snapshot;
+  await Promise.all(["gate.txt", "untracked.txt"].map((file) => rm(path.join(f.workspace, file))));
+  const promptFile = path.join(f.root, "review-task.txt");
+  await writeFile(promptFile, "Check the proposed requirements.");
+  const options = { repo: f.workspace, base, head, client: "claude", model: "claude-opus-5-5",
+    implementerFamily: "openai", promptFile };
+  const answer = JSON.stringify({ verdict: "no-findings", findings: [], coverage_limitations: [] });
+  const launch = async ({ session: nativeSession, prompt }) => {
+    assert.ok(prompt.includes(head) && prompt.includes("one command at a time"));
+    return { format: "claude-json", stdout: Buffer.from(JSON.stringify([
+      { type: "system", subtype: "init", session_id: nativeSession, model: options.model },
+      {
+        type: "result", subtype: "success", is_error: false, session_id: nativeSession,
+        num_turns: 3, total_cost_usd: 0.02, result: answer, permission_denials: [],
+      },
+    ])) };
+  };
+  const receipt = await reviewWorktree(options, { launch });
+  assert.match(receipt.session_id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...receipt, session_id: null }, {
+    client: options.client, model: options.model, base, head, session_id: null, num_turns: 3,
+    total_cost_usd: 0.02, is_error: false, verdict: "no-findings", findings: [], coverage_limitations: [],
+  });
+  await assert.rejects(reviewWorktree({ ...options, implementerFamily: "anthropic" }, { launch }), /different model family/);
+  await assert.rejects(reviewWorktree(options, { launch: async (input) => {
+    await writeFile(path.join(f.workspace, "untracked-mutator.txt"), "unexpected");
+    return launch(input);
+  } }), /Worktree changed during independent review/);
+  await assert.rejects(reviewWorktree(options, { launch: () => assert.fail("dirty tree must not launch") }), /clean worktree/);
+  const codex = worktreeReviewReceipt({ settings: { client: "codex", model: "gpt-5.3-codex" }, format: "codex-json",
+    stdout: Buffer.from([{ type: "thread.started", thread_id: "fixture" },
+      { type: "item.completed", item: { type: "agent_message", text: answer } },
+      { type: "turn.completed" }].map(JSON.stringify).join("\n")), base, head });
+  assert.equal(codex.session_id, "fixture");
+  assert.equal(codex.total_cost_usd, null);
+});
 
 test("repeated review export rejects new replace refs, grafts and alternates", async (t) => {
   const f = await directFixture(t);

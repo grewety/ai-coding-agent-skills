@@ -124,6 +124,68 @@ export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authe
   }
 }
 
+export function worktreeReviewAdapter(settings, session, prompt, scratch) {
+  const { client } = directReviewSettings(settings);
+  need(["claude", "codex", "grok", "agy", "opencode", "kilo"].includes(client),
+    "Unsupported worktree review client");
+  const adapter = directAdapter(settings, session, undefined, "receipt-only");
+  let { args, format, config } = adapter;
+  const env = { ...packetEnvironment(client, adapter.env, scratch), ...scratchProfile(path.join(scratch, "home")) };
+  let input = prompt;
+  let attachment;
+  if (client === "claude") {
+    args = [...args];
+    args[args.indexOf("stream-json")] = "json";
+    args[args.indexOf("--tools") + 1] = "Read,Glob,Grep,Bash";
+    args.splice(args.indexOf("--allowedTools"), 2, "--disallowedTools", "Edit,Write,NotebookEdit",
+      "--allowedTools", "Read", "Glob", "Grep", "Bash(git *)", "Bash(node *)", "Bash(openspec *)",
+      "Bash(npm run validate:openspec *)");
+    format = "claude-json";
+  } else if (client === "codex") {
+    args = args.filter((arg, index) => arg !== "shell_tool" && (arg !== "--disable" || args[index + 1] !== "shell_tool"));
+    args.unshift("--disable", "hooks", "--disable", "plugins");
+  } else if (client === "agy") {
+    args = [...args, "--mode", "plan", "--settings", path.join(env.HOME, settingsFile)];
+    config = { [settingsFile]: { ...agySettings, permissions: {
+      allow: ["read_file(*)"], ask: [], deny: agySettings.permissions.deny.filter((rule) => rule !== "read_file(*)"),
+    } } };
+    input = JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
+  } else {
+    const file = path.join(scratch, "prompt.txt");
+    attachment = { file, text: prompt };
+    input = "";
+    args = client === "grok" ? [...args, "--prompt-file", file] :
+      [...args, file, "--", "Follow the review instructions in the attached prompt."];
+    if (client === "kilo") env.KILO_CONFIG_CONTENT = JSON.stringify({
+      permission: { ...denyAll, read: "allow", glob: "allow", grep: "allow" }, share: "disabled", autoupdate: false,
+    });
+    if (client === "opencode") config = { "config/opencode/opencode.json": {
+      ...openCodeSettings,
+      policies: ["read", "glob", "grep"].map((resource) => ({ action: "tool.use", resource, effect: "allow" }))
+        .concat(openCodeSettings.policies),
+    } };
+  }
+  return { args, format, config, env, input, attachment, shell: false };
+}
+
+export function worktreeReviewerFamily(settings) {
+  const { client, model } = directReviewSettings(settings);
+  const family = /(?:^|\/)claude[-.]/i.test(model) ? "anthropic" :
+    /(?:^|\/)(?:gpt[-.]|o[134](?:-|$))/i.test(model) ? "openai" :
+    /(?:^|\/)grok[-.]/i.test(model) ? "xai" : /(?:^|\/)gemini[-.]/i.test(model) ? "google" : null;
+  const routed = reviewerProvider(settings);
+  if (["claude", "codex", "grok"].includes(client)) {
+    need(!family || family === routed, "Reviewer client and model family differ");
+    return routed;
+  }
+  if (client === "agy" || routed === "openrouter" || routed === "opencode" || routed === "opencode-go") {
+    need(family, "Routed reviewer model has no recognized independent family");
+    return family;
+  }
+  need(family === routed, "Reviewer provider and model family differ");
+  return family;
+}
+
 export function installedReviewer(config, excluded) {
   need(!["hermes", "hermes-dev"].includes(config.client),
     "Hermes chat --oneshot delegates to an independently owned gateway without bounded turn settlement");
@@ -173,7 +235,7 @@ export function reviewerAuthVariable(settings) {
   return null;
 }
 
-function authenticationInputs(settings) {
+export function authenticationInputs(settings) {
   const required = reviewerAuthVariable(settings);
   if (required) return [required];
   if (settings.client === "claude") return ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];

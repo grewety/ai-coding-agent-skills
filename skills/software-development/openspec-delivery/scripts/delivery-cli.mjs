@@ -10,7 +10,7 @@ import { deliveryStatus, preflight } from "./delivery-status.mjs";
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
-import { finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
+import { archiveChange, finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
 import { readDelegation, verifyPairedReview, verifyWorkerScope } from "./delegated-delivery.mjs";
 import { proposalInput, charterObservation, proposalFreeze, verifyBriefContinuation } from "./operator-planning.mjs";
@@ -545,6 +545,7 @@ export async function deliveryCommand(command, input, options) {
   switch (command) {
     case "pr-watch": return watchPullRequest(input);
     case "stamp-promoted-specs": return stampPromotedSpecs(input);
+    case "archive-change": return archiveChange(input);
     case "direct-edit-custody": return replayDirectEditCustody(input.request, { ...input.evidence, verifyHandover });
     case "finish":
     case "reserve-finish-trigger":

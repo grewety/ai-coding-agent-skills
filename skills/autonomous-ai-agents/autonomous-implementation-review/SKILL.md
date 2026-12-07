@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.37.5
+version: 0.38.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -37,6 +37,19 @@ require qualification and inference authority. Codex Auto-review uses retained a
 ```text
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 ```
+
+For an authorized independent worktree review on Windows or Linux, set
+`worktree_review_cli` to this package's `scripts/review-direct-worktree.mjs`.
+Use an exact clean candidate, full base and head SHAs, and a prompt file outside
+the candidate. This command starts one inference run and emits a JSON receipt.
+
+```text
+node "$worktree_review_cli" --repo WORKTREE --base BASE_SHA --head HEAD_SHA --implementer-family openai --client claude --model claude-opus-5-5 --prompt-file PROMPT
+```
+
+Select an independent model family and see the
+[worktree review requirements](references/review-candidate.md#read-only-worktree-review)
+for other clients, sandbox prerequisites and receipt use.
 
 ## Legacy host execution
 
