@@ -28,3 +28,5 @@ Independent reviews need a repeatable worktree invocation on Windows and POSIX. 
 ## Impact
 
 Update both delivery and reviewer packages, versioned distribution metadata, documentation and tests. Preserve existing packet review and protected-finish authority. Local execution covers implementation, tests, build and local commits. Publication and integration require separate authority.
+
+The worktree runner targets Windows and Linux. macOS worktree execution is outside the scope of this change.

@@ -13,6 +13,8 @@ Direct-CLI adapters already support non-argv prompt transport and per-client res
 
 Deliver a single-command review and automate archive closeout while preserving strict validation and review governance. CI workflow changes and publication are outside the local scope.
 
+macOS worktree review is a non-goal. The existing macOS packet approach has a separate process-creation contract.
+
 ## Decisions
 
 - Extend the existing Direct-CLI entrypoint and adapter table. Select a reviewer from a provider family independent of the implementer. Stream prompts over stdin or through a private file according to adapter capability. Disable shell execution. Require write isolation for worktree access, including for clients offering plan mode or Bash allowlists.
