@@ -213,6 +213,8 @@ def windows_run(spec, canceled, *, batch=False, on_start=None):
                         error = ctypes.get_last_error()
                         if error == 87:  # ERROR_INVALID_PARAMETER for a vanished nonzero PID.
                             continue
+                        if error == 5:  # ERROR_ACCESS_DENIED can occur during process rundown.
+                            return True
                         raise ctypes.WinError(error)
                     handles.append(process)
                     member = wintypes.BOOL()

@@ -497,6 +497,68 @@ test("native supervisor captures success, settles timeout, and rejects descendan
   assert.equal(descendant.quiescent, true);
 });
 
+test("Windows supervisor polls access-denied Job members and terminates persistent descendants", () => {
+  const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
+  const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", `
+import ctypes, runpy, sys
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+windows_run = runpy.run_path(sys.argv[1])["windows_run"]
+for persistent in (False, True):
+    kernel = Mock()
+    kernel.CreateJobObjectW.return_value = 1
+    terminated = []
+    now = [0]
+    descendant = 123
+
+    def query(job, kind, output, size, returned_size):
+        assert job == 1 and kind == 3
+        present = not terminated and (persistent or not kernel.OpenProcess.called)
+        members = output._obj
+        members.assigned = members.returned = int(present)
+        members.pids[0] = descendant
+        return True
+
+    def terminate(job, code):
+        assert job == 1 and code == 1
+        terminated.append(now[0])
+        return True
+
+    def advance(delay):
+        now[0] += delay
+
+    worker = SimpleNamespace(pid=42, poll=lambda: 0, wait=lambda timeout: 0)
+    kernel.QueryInformationJobObject.side_effect = query
+    kernel.OpenProcess.return_value = None
+    kernel.TerminateJobObject.side_effect = terminate
+    canceled = SimpleNamespace(is_set=lambda: False, wait=advance)
+    captured = ({"stdout": "", "stderr": ""}, [], SimpleNamespace(is_set=lambda: False))
+    with patch.dict(sys.modules, {"_winapi": SimpleNamespace(CreateProcess=Mock())}), \\
+         patch.object(ctypes, "WinDLL", return_value=kernel, create=True), \\
+         patch.object(ctypes, "get_last_error", return_value=5, create=True), \\
+         patch.object(ctypes, "WinError", side_effect=OSError, create=True), \\
+         patch.dict(windows_run.__globals__, {
+             "start_worker": Mock(return_value=worker),
+             "capture_pipes": Mock(return_value=captured),
+             "time": SimpleNamespace(monotonic=lambda: now[0], sleep=advance),
+         }):
+        result = windows_run({"timeoutMs": 1000}, canceled)
+
+    assert result["quiescent"] and result["code"] == 0, result
+    assert result["outcome"] == ("surviving-descendants" if persistent else "exit"), result
+    if persistent:
+        assert kernel.OpenProcess.call_count > 1
+        assert terminated == [0.250]
+    else:
+        kernel.OpenProcess.assert_called_once_with(0x00101000, False, descendant)
+        kernel.TerminateJobObject.assert_not_called()
+        assert now[0] > 0
+    kernel.CloseHandle.assert_called_once_with(1)
+`, helper], { encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+});
+
 test("native settlement waits for a late leader and drains pipes within separate bounds", () => {
   const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
   const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", `

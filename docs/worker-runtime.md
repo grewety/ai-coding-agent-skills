@@ -52,7 +52,7 @@ claim and does not deliver the implementation request.
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
    complete delivery 1.24.0 and next 0.11.0 packages from the
    `openspec-development` 1.24.0 bundle and the separately selected
-   orchestration 0.38.0 package from `autonomous-orchestration` 1.28.0.
+   orchestration 0.38.1 package from `autonomous-orchestration` 1.28.1.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.
