@@ -9,6 +9,24 @@ clean exact candidate.
 
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
+## Repository worktree review
+
+Run the [repository runner](../scripts/run-readonly-review.mjs) from this repository to preview a review of a clean worktree.
+
+```text
+node scripts/run-readonly-review.mjs --repo . --base main --dry-run
+```
+
+The first-round pre-digest uses committed files for the exact base and HEAD. It includes the changed paths and diff statistics, skill file and character counts, script and spec sizes, and version pins. Supply `--brief` for context, `--check-candidate` for existing gate JSON, and `--prompt-out` to save the generated prompt.
+
+On a follow-up, pass `--prior-review` with the earlier verdict JSON and `--prior-head` with its full SHA. The runner checks that SHA against the earlier verdict and current review range, then asks the reviewer to check the prior findings and the incremental diff for regressions.
+
+An authorized live run uses the packaged filesystem sandbox and process supervision with Claude Code, Codex or AgY. Claude Code and `claude-opus-5-5` are the defaults. Supply `--client` and `--model` to select an independently qualified reviewer. The packaged Claude Bash allowlist covers Git, Node and the repository metadata validator.
+
+The runner checks the worktree before and after launch and accepts only a strict JSON verdict whose `target` equals HEAD. Use `--head` to require a specific full SHA. `--out` saves the JSON result to a new file outside source worktrees and shared Git metadata. The same location rule applies to `--prompt-out`. With `--allow-dirty`, the prompt directs the reviewer to inspect the pinned Git objects.
+
+## Packaged Direct-CLI review
+
 Install core skill 0.38.2 from the optional `autonomous-orchestration` 1.28.2 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Versioned admission binds the trusted tools and fixed launch roots. Shell PATH reordering preserves admission when it resolves the same tools and roots. Changing the resolved reviewer, supervisor or authentication root still invalidates admission. The repository's integrated token policy allows 20 cumulative packets across planning and candidate reviews. A signed extension can raise a lower held packet allowance within the verified integrated ceiling on the same ledger.

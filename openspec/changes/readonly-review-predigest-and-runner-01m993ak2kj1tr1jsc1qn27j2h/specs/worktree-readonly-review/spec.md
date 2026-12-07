@@ -1,0 +1,39 @@
+## ADDED Requirements
+
+### Requirement: Deterministic worktree review pre-digest
+
+The repository runner SHALL prepare an exact-candidate prompt from canonical base and head commit IDs. It SHALL read the diff and mechanical inventory from committed objects and identify any supplied candidate-check summary as operator input.
+
+#### Scenario: First-round prompt is reproducible
+
+- **WHEN** the operator prepares a review twice with identical commits and inputs
+- **THEN** the prompts contain identical diff statistics, changed paths, skill file and character counts, changed script and current spec sizes, and skill and marketplace version pins
+- **AND** a dry run completes without launching a reviewer
+
+### Requirement: Focused delta follow-up
+
+The repository runner SHALL bind a supplied prior verdict to its exact head and require that head to precede the current candidate within the review range.
+
+#### Scenario: Review a correction
+
+- **WHEN** a prior verdict and its head are supplied for a newer candidate
+- **THEN** the prompt lists the prior findings as verification items, gives the incremental diff and directs the reviewer to check for regressions
+
+#### Scenario: Reject a mismatched predecessor
+
+- **WHEN** the prior verdict names a different head or falls outside the review range
+- **THEN** the runner fails before launching a reviewer
+
+### Requirement: Strict exact-candidate verdict
+
+The repository runner SHALL require a read-only launch and a structured verdict naming the exact candidate with an approve or changes-requested disposition, findings and coverage limitations.
+
+#### Scenario: Return a valid verdict
+
+- **WHEN** the read-only reviewer settles successfully with a valid verdict for the candidate and the workspace identity remains unchanged
+- **THEN** the runner emits the validated verdict
+
+#### Scenario: Refuse unsafe or invalid review evidence
+
+- **WHEN** the worktree is dirty without an explicit override, the worktree identity changes, the transport fails or the result is malformed or names a different commit
+- **THEN** the runner exits unsuccessfully and withholds the verdict
