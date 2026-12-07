@@ -35,8 +35,13 @@ The CLI SHALL report a single one of the following states from the observed evid
 
 #### Scenario: A workflow trigger appears missing
 
-- **WHEN** Actions is operational, the PR has been open for more than 90 seconds, and CI evidence and exact-head workflow runs are absent
+- **WHEN** Actions is operational, CI evidence and exact-head workflow runs are absent, and more than 90 seconds have elapsed since the latest available timestamp among PR creation, the current head commit, and a force-push to that head
 - **THEN** the snapshot reports `WEBHOOK_MISSING_REOPENABLE`
+
+#### Scenario: An older PR receives a fresh head
+
+- **WHEN** the current head was committed or force-pushed within the last 90 seconds and no workflow runs are visible
+- **THEN** the snapshot withholds `WEBHOOK_MISSING_REOPENABLE`
 
 #### Scenario: Review threads require attention
 

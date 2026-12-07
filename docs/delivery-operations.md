@@ -29,8 +29,10 @@ Review, no unresolved threads and a clean GitHub merge state. Failed CI steps
 take precedence over unresolved threads and active work. A runner outage emits
 a suggested rerun command only when GitHub confirms the failed jobs never
 acquired a runner. With zero workflow runs and missing CI evidence, the public
-Actions component distinguishes an outage from a possible missed trigger after
-90 seconds. Insufficient evidence, oversized inventories and a changed PR head
+Actions component distinguishes an outage from a possible missed trigger. The
+90-second grace period starts at the latest observed timestamp among PR creation,
+the head commit, and a force-push to that head. Insufficient evidence,
+oversized inventories and a changed PR head
 produce a nonzero exit. The snapshot performs read operations and supplies
 advisory evidence for the existing protected settlement procedure.
 

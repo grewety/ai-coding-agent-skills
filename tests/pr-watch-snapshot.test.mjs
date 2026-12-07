@@ -31,12 +31,13 @@ const actions = status => ({ components: [
 
 function fixture({
   checks = [], threads = connection(), runs = [], jobs = [], responses = {}, status = "operational",
-  pr = {}, current = {}, graphErrors,
+  pr = {}, current = {}, graphErrors, committedDate, forcePush,
 } = {}) {
   const pullRequest = {
     state: "OPEN", isDraft: false, headRefOid: head, createdAt: "2026-01-02T00:00:00Z",
     mergeStateStatus: "BLOCKED", reviewThreads: threads,
-    commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { contexts: connection(...checks) } } }] },
+    commits: { nodes: [{ commit: { oid: head, committedDate, statusCheckRollup: { contexts: connection(...checks) } } }] },
+    timelineItems: { nodes: forcePush ? [forcePush] : [] },
     ...pr,
   };
   const calls = [];
@@ -145,21 +146,38 @@ test("WEBHOOK_MISSING_REOPENABLE requires zero runs, operational Actions and str
   await assert.rejects(fixture({ status: "under_maintenance" }).observe(), /does not support/u);
 });
 
+test("the webhook grace window follows the current head of an old PR", async () => {
+  const edge = "2026-01-02T00:00:30Z";
+  const expired = "2026-01-02T00:00:29Z";
+  const recent = fixture({ committedDate: edge });
+  await assert.rejects(recent.observe(), /does not support/u);
+  assert.match(recent.calls[0][5], /oid committedDate/u);
+  assert.equal((await fixture({ committedDate: expired }).observe()).state, "WEBHOOK_MISSING_REOPENABLE");
+
+  const forcePush = { createdAt: edge, afterCommit: { oid: head } };
+  await assert.rejects(fixture({ committedDate: expired, forcePush }).observe(), /does not support/u);
+  assert.equal((await fixture({ committedDate: expired,
+    forcePush: { ...forcePush, afterCommit: { oid: "b".repeat(40) } },
+  }).observe()).state, "WEBHOOK_MISSING_REOPENABLE");
+});
+
 test("AIKIDO_THREAD includes unresolved security and review threads as bounded display data", async () => {
   const input = {
     isResolved: false, path: "src/\x1bmain\u202e.js", line: null, originalLine: 3,
     comments: { nodes: [{ bodyText: "\n\0Check this:\r\n " + "$(...); && " + "x".repeat(500) }] },
   };
   const mock = fixture({ threads: connection(input, { ...input, isResolved: true },
-    { ...input, path: "test.js", line: 9, comments: { nodes: [{ bodyText: "Review this" }] } }) });
+    { ...input, path: "test.js", line: 9, comments: { nodes: [{ bodyText: "Review this" }] } },
+    { ...input, comments: { nodes: [{ bodyText: "x".repeat(239) + "🙂!" }] } }) });
   const report = await mock.observe();
   assert.equal(report.state, "AIKIDO_THREAD");
-  assert.equal(report.unresolvedThreads, 2);
+  assert.equal(report.unresolvedThreads, 3);
   assert.equal(report.threads[0].file, "src/ main .js");
   assert.equal(report.threads[0].line, 3);
   assert.equal(report.threads[0].summary.length, 240);
   assert.match(report.threads[0].summary, /^Check this: \$\(\.\.\.\); && /u);
   assert.deepEqual(report.threads[1], { file: "test.js", line: 9, summary: "Review this" });
+  assert.equal(report.threads[2].summary, "x".repeat(239) + "🙂");
   assert.ok(!mock.calls.flat().some(arg => arg.includes("Check this")));
 });
 

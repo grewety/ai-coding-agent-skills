@@ -14,7 +14,7 @@ const SNAPSHOT_QUERY = `
       pullRequest(number: $pr) {
         state isDraft headRefOid createdAt mergeStateStatus
         commits(last: 1) {
-          nodes { commit { oid statusCheckRollup {
+          nodes { commit { oid committedDate statusCheckRollup {
             contexts(first: 100) {
               totalCount pageInfo { hasNextPage }
               nodes {
@@ -28,6 +28,9 @@ const SNAPSHOT_QUERY = `
               }
             }
           } } }
+        }
+        timelineItems(last: 1, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+          nodes { ... on HeadRefForcePushedEvent { createdAt afterCommit { oid } } }
         }
         reviewThreads(first: 100) {
           totalCount pageInfo { hasNextPage }
@@ -114,9 +117,10 @@ function liveTransport() {
 
 function display(value, limit = 160) {
   requireEvidence(typeof value === "string", "GitHub display field is missing");
-  return value.slice(0, limit * 4)
+  const sanitized = value.slice(0, limit * 4)
     .replace(/[\p{C}\p{Z}\s]+/gu, " ")
-    .trim().slice(0, limit);
+    .trim();
+  return Array.from(sanitized).slice(0, limit).join("");
 }
 
 function inventory(items, count, limit = PAGE_SIZE) {
@@ -251,7 +255,7 @@ async function readRuns(api, prefix, head, now) {
   return { count: runs.length, counts, active, failures, stopped };
 }
 
-async function classify(pr, checks, threads, runs, api, prefix, transport, now) {
+async function classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now) {
   if (runs.failures.length) return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
   if (threads.length) return { state: "AIKIDO_THREAD", threads };
   if (runs.counts.active || runs.active.length || checks.some(check => ACTIVE.has(check.status))) {
@@ -287,8 +291,16 @@ async function classify(pr, checks, threads, runs, api, prefix, transport, now) 
     if (["degraded_performance", "partial_outage", "major_outage"].includes(actionsStatus)) {
       return { state: "GITHUB_ACTIONS_OUTAGE", actionsStatus };
     }
-    if (actionsStatus === "operational" && now - timestamp(pr.createdAt) > 90_000) {
-      return { state: "WEBHOOK_MISSING_REOPENABLE", actionsStatus };
+    if (actionsStatus === "operational") {
+      const forcePush = pr.timelineItems?.nodes?.[0];
+      const lastHeadActivity = Math.max(
+        timestamp(pr.createdAt),
+        commit.committedDate == null ? -Infinity : timestamp(commit.committedDate),
+        forcePush?.afterCommit?.oid === commit.oid ? timestamp(forcePush.createdAt) : -Infinity,
+      );
+      if (now - lastHeadActivity > 90_000) {
+        return { state: "WEBHOOK_MISSING_REOPENABLE", actionsStatus };
+      }
     }
   }
   throw new ObservationError("Evidence does not support a PR snapshot state");
@@ -316,7 +328,7 @@ export async function snapshot(args, transport = liveTransport(), now = Date.now
   const threads = readThreads(pr.reviewThreads);
   const prefix = `repos/${owner}/${repo}`;
   const runs = await readRuns(api, prefix, pr.headRefOid, now);
-  const result = await classify(pr, checks, threads, runs, api, prefix, transport, now);
+  const result = await classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now);
   const current = await query(HEAD_QUERY);
   requireEvidence(current.headRefOid === pr.headRefOid && current.mergeStateStatus === pr.mergeStateStatus,
     "PR head or merge state changed during observation");
