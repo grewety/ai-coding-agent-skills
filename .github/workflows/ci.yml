@@ -112,7 +112,7 @@ jobs:
       - run: node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs
       - run: npm run build
   verify-native:
-    name: Verify skills (${{ matrix.os }})
+    name: Verify skills (${{ matrix.label }})
     needs: classify
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}
     runs-on: ${{ matrix.os }}
@@ -120,7 +120,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, shard: 1, total_shards: 1, label: "ubuntu-latest" }
+          - { os: macos-latest, shard: 1, total_shards: 2, label: "macos-latest (1/2)" }
+          - { os: macos-latest, shard: 2, total_shards: 2, label: "macos-latest (2/2)" }
+          - { os: windows-latest, shard: 1, total_shards: 3, label: "windows-latest (1/3)" }
+          - { os: windows-latest, shard: 2, total_shards: 3, label: "windows-latest (2/3)" }
+          - { os: windows-latest, shard: 3, total_shards: 3, label: "windows-latest (3/3)" }
     steps:
       - run: |
           git config --global core.autocrlf false
@@ -148,7 +154,10 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: npm ci
-      - run: npm test
+      - if: matrix.total_shards == 1
+        run: npm test
+      - if: matrix.total_shards > 1
+        run: npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}
       - run: npm run build
   verify:
     name: verify

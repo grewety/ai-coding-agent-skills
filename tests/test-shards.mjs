@@ -79,6 +79,25 @@ const windowsFileDurations = new Map([
   ["low-touch-review.test.mjs", 90000],
   ["review-incremental.test.mjs", 300000],
 ]);
+
+export function discoverTestFiles() {
+  return readdirSync(directory).filter(name => name.endsWith(".test.mjs")).sort();
+}
+
+function sourceDuration(source) {
+  const titles = source.matchAll(/\b(?:test|fixtureTest)\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*?)\1/g);
+  return Math.max(200, Array.from(titles, match => durations[match[2]] ?? 120)
+    .reduce((sum, duration) => sum + duration, 0));
+}
+
+function recordedFileDuration(name, platform) {
+  return (platform === "win32" ? windowsFileDurations.get(name) : undefined) ??
+    estimates[name]?.reduce((sum, duration) => sum + duration, 0);
+}
+
+export function estimateTestFileDuration(name, platform = process.platform) {
+  return recordedFileDuration(name, platform) ?? sourceDuration(readFileSync(path.join(directory, name), "utf8"));
+}
 export const fixtureNames = () => pendingFixtures.map(([name]) => name);
 export function fixtureTest(...args) {
   const shard = globalThis[shardKey];
@@ -168,10 +187,7 @@ function testFiles(filenames, root) {
   const parallelism = availableParallelism();
   const standalone = new Set(["delivery-operations.test.mjs", "git-environment.test.mjs", "local-profile-installation.test.mjs", "native-installation.test.mjs", "agent-setup.test.mjs"]);
   const sources = new Map(filenames.map(name => [name, readFileSync(path.join(directory, name), "utf8")]));
-  const fileDuration = name => {
-    const titles = [...sources.get(name).matchAll(/\b(?:test|fixtureTest)\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*?)\1/g)];
-    return Math.max(200, titles.reduce((sum, match) => sum + (durations[match[2]] ?? 120), 0));
-  };
+  const fileDuration = name => sourceDuration(sources.get(name));
   const small = filenames.filter(name => !shardCounts.has(name) && !standalone.has(name) &&
     !/(?:delete\s+)?process\.env(?:\.[A-Za-z_][\w]*|\[[^\]]+\])?\s*=|delete\s+process\.env|process\.chdir\(|globalThis|process\.on\(|process\.once\(/.test(sources.get(name)));
   const batches = Array.from({ length: Math.min(3, parallelism) }, () => ({ names: [], duration: 0 }));
@@ -253,8 +269,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     const jobs = filenames.flatMap(name => {
       const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
       const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;
-      const estimate = (process.platform === "win32" ? windowsFileDurations.get(name) : undefined) ??
-        estimates[name]?.reduce((sum, duration) => sum + duration, 0) ?? 0;
+      const estimate = recordedFileDuration(name, process.platform) ?? 0;
       return Array.from({ length: count }, (_, shard) => ({ name, count, shard, duration: estimate / count }));
     });
     if (sharded) jobs.sort((a, b) => b.duration - a.duration || a.name.localeCompare(b.name) || a.shard - b.shard);
@@ -293,18 +308,8 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
   }
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const modes = new Set();
-  while (args[0] === "--serial" || args[0] === "--portable") modes.add(args.shift());
-  const serial = modes.has("--serial");
-  const portable = modes.has("--portable");
-  const filenames = readdirSync(directory).filter((name) => name.endsWith(".test.mjs")).sort();
-  if (portable) {
-    const missing = PORTABLE_TEST_FILES.filter((name) => !filenames.includes(name));
-    if (missing.length) throw new Error(`Missing portable test files: ${missing.join(", ")}`);
-  }
-  const native = (sharded = false) => runNativeFixtures(portable ? PORTABLE_TEST_FILES : filenames, args, { serial, sharded });
+export async function runTestFiles(filenames, args = [], { serial = false, portable = false } = {}) {
+  const native = (sharded = false) => runNativeFixtures(filenames, args, { serial, sharded });
   if (portable || serial || args.length || availableParallelism() < 2) return native();
   if (process.platform !== "linux") return native(true);
 
@@ -337,6 +342,20 @@ async function main() {
     unlockDirectory(path.join(root, "git-templates"));
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const modes = new Set();
+  while (args[0] === "--serial" || args[0] === "--portable") modes.add(args.shift());
+  const serial = modes.has("--serial");
+  const portable = modes.has("--portable");
+  const filenames = discoverTestFiles();
+  if (portable) {
+    const missing = PORTABLE_TEST_FILES.filter((name) => !filenames.includes(name));
+    if (missing.length) throw new Error(`Missing portable test files: ${missing.join(", ")}`);
+  }
+  return runTestFiles(portable ? PORTABLE_TEST_FILES : filenames, args, { serial, portable });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

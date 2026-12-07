@@ -171,7 +171,17 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
       `verify-native for classifier result ${result} and fast_path ${fastPath}`);
   }
   assert.equal(native["runs-on"], "${{ matrix.os }}");
-  assert.deepEqual(native.strategy.matrix, { os: ["ubuntu-latest", "macos-latest", "windows-latest"] });
+  assert.equal(native.name, "Verify skills (${{ matrix.label }})");
+  assert.deepEqual(native.strategy.matrix, {
+    include: [
+      { os: "ubuntu-latest", shard: 1, total_shards: 1, label: "ubuntu-latest" },
+      { os: "macos-latest", shard: 1, total_shards: 2, label: "macos-latest (1/2)" },
+      { os: "macos-latest", shard: 2, total_shards: 2, label: "macos-latest (2/2)" },
+      { os: "windows-latest", shard: 1, total_shards: 3, label: "windows-latest (1/3)" },
+      { os: "windows-latest", shard: 2, total_shards: 3, label: "windows-latest (2/3)" },
+      { os: "windows-latest", shard: 3, total_shards: 3, label: "windows-latest (3/3)" },
+    ],
+  });
   assert.equal(native.strategy["fail-fast"], false);
   for (const job of [native, fast]) {
     const setupNode = job.steps.find(({ uses }) => uses?.startsWith("actions/setup-node@"));
@@ -179,7 +189,8 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
   }
   assert.deepEqual(native.steps.filter(({ run }) => run?.startsWith("npm ")), [
     { run: "npm ci" },
-    { run: "npm test" },
+    { if: "matrix.total_shards == 1", run: "npm test" },
+    { if: "matrix.total_shards > 1", run: "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}" },
     { run: "npm run build" },
   ]);
   assert.equal(fast["runs-on"], "ubuntu-latest");
