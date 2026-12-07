@@ -1,3 +1,8 @@
+## Purpose
+
+Provide a cross-family independent review of a clean worktree revision with a
+verifiable write boundary and structured review results.
+
 ## ADDED Requirements
 
 ### Requirement: Independent read-only worktree review
