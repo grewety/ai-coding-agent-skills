@@ -3,8 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { partitionTestFiles } from "../scripts/test-shard.mjs";
-import { estimateTestFileDuration } from "./test-shards.mjs";
+import { estimateShardFileDuration, partitionTestFiles } from "../scripts/test-shard.mjs";
 
 const cli = fileURLToPath(new URL("../scripts/test-shard.mjs", import.meta.url));
 const allTestFiles = readdirSync(new URL(".", import.meta.url)).filter(name => name.endsWith(".test.mjs")).sort();
@@ -32,7 +31,7 @@ for (const total of [1, 2, 3, 4]) {
 
   test(`${total} CI shard(s) balance Windows and macOS duration estimates`, () => {
     for (const platform of ["win32", "darwin"]) {
-      const weights = new Map(allTestFiles.map(name => [name, estimateTestFileDuration(name, platform)]));
+      const weights = new Map(allTestFiles.map(name => [name, estimateShardFileDuration(name, platform)]));
       const average = [...weights.values()].reduce((sum, duration) => sum + duration, 0) / total;
       const lowerBound = Math.max(average, ...weights.values());
       const loads = partitionTestFiles(allTestFiles, total, platform)
@@ -41,6 +40,15 @@ for (const total of [1, 2, 3, 4]) {
     }
   });
 }
+
+test("the four Windows CI shards cover the full inventory within the estimated time and spread targets", () => {
+  const shards = partitionTestFiles(allTestFiles, 4, "win32");
+  assert.deepEqual(shards.flat().sort(), allTestFiles);
+  assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), 4, "win32"));
+  const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, "win32"), 0));
+  assert.ok(Math.max(...loads) <= 420_000, `Windows estimated loads: ${loads.join(", ")}`);
+  assert.ok(Math.max(...loads) <= 1.25 * Math.min(...loads), `Windows estimated loads: ${loads.join(", ")}`);
+});
 
 test("the shard CLI lists filenames without running tests", () => {
   const { status, stderr, stdout } = runCli(["1/1", "--list"]);

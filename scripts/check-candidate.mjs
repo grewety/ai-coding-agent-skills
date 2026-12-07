@@ -14,6 +14,8 @@ import { checkExportHostPaths } from "../skills/autonomous-ai-agents/autonomous-
 import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const reviewer = "autonomous-implementation-review";
+const delivery = "openspec-delivery";
+const preflightFileCaps = new Map([[delivery, 49], [reviewer, 50]]);
 const sharedScripts = ["agent-discovery.mjs", "agent-configuration.mjs", "low-touch-policy.mjs", "record-io.mjs"];
 const version = "(\\d+\\.\\d+\\.\\d+)";
 const guidePins = {
@@ -32,7 +34,8 @@ const posix = (file) => file.split(path.sep).join("/");
 const list = (output) => output.toString("utf8").split("\0").filter(Boolean);
 
 function run(command, args, { cwd, env = process.env, optional = false, input, timeout = 20_000 } = {}) {
-  const result = spawnSync(command, args, { cwd, env, input, windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout });
+  const result = spawnSync(command, args, { cwd, env, input, shell: false, windowsHide: true,
+    maxBuffer: 32 * 1024 * 1024, timeout });
   if (optional && result.error?.code === "ENOENT") return null;
   if (result.error?.code === "ETIMEDOUT") throw new Error(`${path.basename(command)} timed out after ${timeout} ms`);
   if (result.error) throw new Error(`${path.basename(command)}: ${result.error.code}`);
@@ -103,7 +106,8 @@ export async function inspectPackages(repo, packages, { record, fail, warn }) {
     };
     const skill = read(repo, label("SKILL.md"));
     record({ skill: name, files: files.size, skillChars: skill.length });
-    cap(prefix, files.size, 50, 46, "files");
+    const preflightFileCap = preflightFileCaps.get(name);
+    cap(prefix, files.size, preflightFileCap ?? 50, 46, "files");
     if (name === reviewer) {
       cap(label("SKILL.md"), skill.length, 6499, 5800, "characters");
       const adapters = read(repo, label("references/terminal-adapters.md"));
@@ -113,6 +117,11 @@ export async function inspectPackages(repo, packages, { record, fail, warn }) {
     }
     for (const file of files) {
       const script = file.endsWith(".mjs");
+      if (file.startsWith("scripts/") && (script || preflightFileCap !== undefined)) {
+        const maximum = name === delivery && file === "scripts/change-guard.mjs" ? 50_000 :
+          preflightFileCap === undefined ? 54_999 : 55_000;
+        cap(label(file), statSync(path.join(directory, file)).size, maximum, 49_500, "bytes");
+      }
       const guide = file === "SKILL.md" || /^references\/.*\.md$/.test(file);
       if (!script && !guide) continue;
       const source = file === "SKILL.md" ? skill : read(repo, label(file));
@@ -127,10 +136,9 @@ export async function inspectPackages(repo, packages, { record, fail, warn }) {
         if (!inventories.get(owner)?.has(companionTarget)) fail(`${label(file)} references missing package script ${target}`);
       }
       if (!file.startsWith("scripts/") || !script) continue;
-      const bytes = readFileSync(path.join(directory, file));
-      cap(label(file), bytes.length, 54999, 49500, "bytes");
       const basename = path.posix.basename(file);
       if (!sharedScripts.includes(basename)) continue;
+      const bytes = readFileSync(path.join(directory, file));
       const first = copies.get(basename);
       if (!first) copies.set(basename, { file: label(file), bytes });
       else if (!first.bytes.equals(bytes)) fail(`${label(file)} differs byte-for-byte from ${first.file}`);
