@@ -52,7 +52,13 @@ Every `actions/checkout` step in either workflow SHALL explicitly configure `per
 
 ### Requirement: Preserve verification and least-privilege Pages publishing
 
-CI and Pages SHALL retain workflow-level `contents: read`. All native CI runners and the Pages build SHALL run `npm ci`, the full `npm test` inventory and `npm run build` on Node 22. Fast CI SHALL use Node 22 for focused verification. Each `actions/setup-node` step SHALL set `package-manager-cache: false`. Only Pages deploy SHALL have `pages: write` and `id-token: write` within CI and Pages. Pages SHALL deploy only from the Pages publishing workflow after a successful build.
+CI and Pages SHALL retain workflow-level `contents: read`. Each native job
+and the Pages build SHALL run `npm ci` and `npm run build` on Node 22. Each
+native OS and the Pages build SHALL cover the full `npm test` inventory.
+Fast CI SHALL use Node 22 for focused verification. Node setup SHALL set
+`package-manager-cache: false`. Within CI and Pages, only Pages deploy SHALL
+have `pages: write` and `id-token: write`. Deployment SHALL follow a
+successful build in the Pages publishing workflow.
 
 #### Scenario: Pull-request verification
 
@@ -62,7 +68,7 @@ CI and Pages SHALL retain workflow-level `contents: read`. All native CI runners
 #### Scenario: Node setup disables package manager caching
 
 - **WHEN** the offline workflow checks inspect an `actions/setup-node` step
-- **THEN** the check requires an explicit `package-manager-cache: false`
+- **THEN** the check requires an explicit `package-manager-cache: false` setting
 
 #### Scenario: Pages deployment has scoped credentials
 
