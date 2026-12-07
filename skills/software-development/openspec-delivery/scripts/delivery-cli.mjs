@@ -10,7 +10,7 @@ import { deliveryStatus, preflight } from "./delivery-status.mjs";
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
-import { archiveChange, finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
+import { finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
 import { readDelegation, verifyPairedReview, verifyWorkerScope } from "./delegated-delivery.mjs";
 import { proposalInput, charterObservation, proposalFreeze, verifyBriefContinuation } from "./operator-planning.mjs";
@@ -21,7 +21,7 @@ import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, replayDirectEditCustody, verifyReviewHostHarness } from "./protected-finish.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
-import { pruneRecords, repositoryRecords, runDeliveryCli } from "./records-maintenance.mjs";
+import { archiveChange, pruneRecords, repositoryRecords, runDeliveryCli } from "./records-maintenance.mjs";
 
 export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
 export { verifyChildGatePolicy } from "./evidence-retention.mjs";

@@ -138,7 +138,7 @@ export function worktreeReviewAdapter(settings, session, prompt, scratch) {
     args[args.indexOf("stream-json")] = "json";
     args[args.indexOf("--tools") + 1] = "Read,Glob,Grep,Bash";
     args.splice(args.indexOf("--allowedTools"), 2, "--disallowedTools", "Edit,Write,NotebookEdit",
-      "--allowedTools", "Read", "Glob", "Grep", "Bash(git *)", "Bash(node *)", "Bash(openspec *)",
+      "--allowedTools", "Read", "Glob", "Grep", "Bash(git *)", "Bash(node *)",
       "Bash(npm run validate:openspec *)");
     format = "claude-json";
   } else if (client === "codex") {

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { deliveryFeasibility, discoverMechanicalCompanions, pythonProbe, runPrePrHook, verifyMechanicalCompanions } from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
-import { archiveChange, archivePromotionState, stampPromotedSpecs, verifyRecordOnlyClosure } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
+import { archivePromotionState, stampPromotedSpecs, verifyRecordOnlyClosure } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
+import { archiveChange } from '../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs';
 import { createRepresentation, sha256 } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
 import { observePullRequest, watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { compareRebasedPatches } from '../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs';
@@ -201,8 +202,9 @@ test('promotion stamps only new current specs and preserves invalid headers for 
   }
 });
 
-test('archive detects promotion, stamps new specs and retains both validation gates', async (t) => {
-  for (const promoted of [true, false]) {
+test('archive verifies promotion, unchanged skipped specs and both validation gates', async (t) => {
+  for (const mode of ['promoted', 'new', 'skip-mutated', 'promotion-omitted']) {
+    const promoted = mode === 'promoted' || mode === 'skip-mutated';
     const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'archive-spec-'));
     t.after(() => rmSync(repo, { recursive: true, force: true }));
     const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
@@ -220,6 +222,7 @@ test('archive detects promotion, stamps new specs and retains both validation ga
     git('init', '-q');
     write(path.join(active, 'specs/sample/spec.md'), '## ADDED Requirements\n\n' + requirement);
     if (promoted) write(current, header + body);
+    if (mode === 'promotion-omitted') write(current, header + body.replace('Requirement: Example', 'Requirement: Unrelated'));
     git('add', '.');
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'prepare archive');
     const base = git('rev-parse', 'HEAD');
@@ -239,11 +242,17 @@ test('archive detects promotion, stamps new specs and retains both validation ga
       if (argv[1] === 'archive') {
         mkdirSync(path.dirname(archive), { recursive: true });
         renameSync(active, archive);
-        if (!argv.includes('--skip-specs')) write(current, body);
+        if (mode === 'new') write(current, body);
+        if (mode === 'skip-mutated') write(current, header + body + '\nChanged during archive.\n');
       }
-      if (calls.length > 4) assert.equal(readFileSync(current, 'utf8'), header + body);
+      if (calls.length > 4 && ['promoted', 'new'].includes(mode)) assert.equal(readFileSync(current, 'utf8'), header + body);
       return { exitStatus: 0 };
     };
+    if (mode === 'skip-mutated' || mode === 'promotion-omitted') {
+      await assert.rejects(archiveChange({ repo, change, base }, run),
+        mode === 'skip-mutated' ? /changed current spec bytes/ : /missing or differs/);
+      continue;
+    }
     const result = await archiveChange({ repo, change, base }, run);
     assert.equal(result.skipSpecs, promoted);
     assert.deepEqual(result.stamped, promoted ? [] : ['openspec/specs/sample/spec.md']);

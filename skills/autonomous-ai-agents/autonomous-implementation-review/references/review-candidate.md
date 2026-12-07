@@ -279,10 +279,15 @@ spend before launch. The packet command and its retained authority, review
 receipt and replay checks still govern adopted protected-finish policies.
 
 Use Node, Git, native Python and a native Codex executable with
-`codex sandbox --permission-profile` on Windows or Linux. The runner resolves
+`codex sandbox --permission-profile` on Linux or a previously provisioned
+elevated Windows sandbox backend. The legacy Windows backend cannot enforce the
+restricted read roots. Provisioning belongs to host setup. The runner resolves
 the reviewer executable from the trusted host PATH, starts its own writable
-profile in an owner-private scratch directory, and proves write denial against
-repository files and Git metadata before inference. A failed sandbox or
+profile in an owner-private scratch directory, and verifies that the sandbox
+denies writes and new files in the worktree and Git directories. It also checks
+that a separate private sentinel outside the allowed read roots cannot be opened.
+The read profile permits the checkout, Git metadata, runtime files, and scratch.
+A failed sandbox or
 process settlement stops the review. The macOS packet path has its own
 qualification and process-creation constraints.
 
@@ -297,7 +302,8 @@ qualification and process-creation constraints.
 
 Set `--implementer-family` to `anthropic`, `openai`, `google` or `xai`.
 Use individual read-only commands in the checkout. Claude allows Read, Glob,
-Grep and the documented Git, Node, OpenSpec and metadata-validation commands.
+Grep, Git, Node and `npm run validate:openspec` when npm is on the isolated
+runtime PATH. The Driver runs native OpenSpec validation outside the review.
 The entire client runs under the probed write restriction. The runner resolves
 Windows WSL mount pointers for native Git without rewriting the checkout.
 

@@ -1,16 +1,15 @@
 import { candidate, commit, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion, repository, verifyCandidateAdrs } from "./change-guard.mjs";
 import { verifyPrFixLineage, verifyRebaseReview, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { capabilitySpec, planningLayout, validCapabilityPath } from "./planning-inventory.mjs";
-import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
+import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { privateRecords, sealedObservation } from "./operator-records.mjs";
-import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readdirSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { renameRecordsFileSync } from "./agent-configuration.mjs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { git, gitEnvironment } from "./git-environment.mjs";
 import { verifyWaivedReceiptAuthority, waivedReceiptKind, waivedReceiptProvenance, verifyWaivedFindings } from "./waived-receipt.mjs";
-import { captureCommand } from "./evidence-cli.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requirementMark = /^### Requirement: (\S.*)$/;
@@ -252,76 +251,6 @@ export function archivePromotionState({ capability, delta, current, previous }) 
     need(pending, `Partially promoted, conflicting or unpinned delta: ${capability}`);
     return "pending";
   }
-}
-
-export async function archiveChange({ repo, change, base, promotionBase }, run = captureCommand) {
-  repository(scopedPath(repo));
-  const { directory, specs } = planningLayout(change);
-  const assertClean = () => {
-    need(git(repo, "rev-parse", "HEAD").trim() === base &&
-      !git(repo, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none") &&
-      !git(repo, "status", "--porcelain", "--ignored=matching", "--untracked-files=all", "--", "openspec"),
-    "Archive requires a clean checkout at the pinned HEAD");
-  };
-  commit(repo, base);
-  assertClean();
-  if (promotionBase !== undefined) {
-    commit(repo, promotionBase);
-    git(repo, "merge-base", "--is-ancestor", promotionBase, base);
-  }
-  need(lstatSync(scopedPath(path.join(repo, directory))).isDirectory(), "Missing active change");
-  const archiveRoot = path.join(repo, "openspec", "changes", "archive");
-  const archives = () => {
-    if (!lstatSync(archiveRoot, { throwIfNoEntry: false })) return [];
-    scopedPath(archiveRoot);
-    return readdirSync(archiveRoot).filter((entry) => entry.endsWith(`-${change}`));
-  };
-  need(archives().length === 0, "Change already has an archive");
-  const tracked = (root, revision = base) => git(repo, "ls-tree", "-r", "--name-only", "-z", revision, "--", root)
-    .split("\0").filter(Boolean);
-  const currentFiles = new Set(tracked("openspec/specs"));
-  const priorFiles = new Set(promotionBase === undefined ? [] : tracked("openspec/specs", promotionBase));
-  const states = tracked(specs).filter((file) => file.endsWith("/spec.md")).map((file) => {
-    const capability = capabilitySpec(specs, file);
-    need(capability, "Invalid archive capability path");
-    const current = `openspec/specs/${capability}/spec.md`;
-    const destination = path.join(repo, current);
-    if (lstatSync(destination, { throwIfNoEntry: false })) {
-      const info = lstatSync(scopedPath(destination));
-      need(info.isFile() && info.nlink === 1, "Archive destination must be an exclusive regular spec");
-    }
-    let parent = path.dirname(destination);
-    while (!lstatSync(parent, { throwIfNoEntry: false })) parent = path.dirname(parent);
-    need(lstatSync(scopedPath(parent)).isDirectory(), "Archive spec parent is not a canonical directory");
-    return archivePromotionState({ capability, delta: committedDocument(repo, base, file),
-      current: currentFiles.has(current) ? committedDocument(repo, base, current) : undefined,
-      previous: priorFiles.has(current) ? committedDocument(repo, promotionBase, current) : undefined });
-  });
-  const skipSpecs = states.every((state) => state === "promoted");
-  need(skipSpecs || states.every((state) => state === "pending"), "Reconcile partially promoted capabilities before archive");
-  const execute = async (argv) => {
-    const result = await run({ argv, cwd: repo, revision: base, scope: "archive", environmentScope: "local", timeoutMs: 120000 });
-    need(result.exitStatus === 0, `Archive command failed: ${argv.join(" ")}`);
-    return result;
-  };
-  const { stdout } = await execute(["openspec", "context", "--json"]);
-  const { root } = JSON.parse(verifyRepresentation(stdout));
-  need(root?.source === "nearest" && root.role === "openspec_root" && scopedPath(path.normalize(root.path)) === repo,
-    "OpenSpec archive must resolve to the pinned local checkout");
-  const strict = ["openspec", "validate", "--all", "--strict"];
-  const metadata = ["npm", "run", "validate:openspec", "--", "--require-issue"];
-  await execute(strict);
-  await execute(metadata);
-  assertClean();
-  await execute(["openspec", "archive", change, "--yes", ...(skipSpecs ? ["--skip-specs"] : [])]);
-  const [archived, duplicate] = archives();
-  need(!lstatSync(path.join(repo, directory), { throwIfNoEntry: false }) && archived && !duplicate &&
-    /^\d{4}-\d{2}-\d{2}-/.test(archived) && lstatSync(scopedPath(path.join(archiveRoot, archived))).isDirectory(),
-  "Native archive did not produce the expected canonical relocation");
-  const { stamped } = skipSpecs ? { stamped: [] } : stampPromotedSpecs({ repo, change, base });
-  await execute(strict);
-  await execute(metadata);
-  return { ok: true, change, base, skipSpecs, stamped, archive: `openspec/changes/archive/${archived}` };
 }
 
 export function finishReadiness(input, result, completion, requireCheckout = true) {

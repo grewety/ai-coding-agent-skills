@@ -1,7 +1,8 @@
 # Direct-CLI independent review
 
 The optional [read-only worktree runner](../skills/autonomous-ai-agents/autonomous-implementation-review/references/review-candidate.md#read-only-worktree-review)
-uses a native Codex sandbox on Windows or Linux, an isolated reviewer profile,
+uses a native Codex sandbox on Linux or the previously provisioned elevated
+Windows backend, an isolated reviewer profile,
 and stdin or a private prompt file. It can select Claude Code, Codex, Grok,
 AgY, OpenCode or Kilo for a separately authorized cross-family review of a
 clean exact candidate.
