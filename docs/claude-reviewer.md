@@ -29,7 +29,7 @@ The runner checks the worktree before and after launch and accepts only a strict
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.38.2 from the optional `autonomous-orchestration` 1.28.2 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.38.3 from the optional `autonomous-orchestration` 1.28.3 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Versioned admission binds the trusted tools and fixed launch roots. Shell PATH reordering preserves admission when it resolves the same tools and roots. Changing the resolved reviewer, supervisor or authentication root still invalidates admission. The repository's integrated token policy allows 20 cumulative packets across planning and candidate reviews. A signed extension can raise a lower held packet allowance within the verified integrated ceiling on the same ledger.
 

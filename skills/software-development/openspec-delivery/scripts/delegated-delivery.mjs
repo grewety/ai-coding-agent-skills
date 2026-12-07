@@ -39,6 +39,7 @@ const lowTouchRuntimeSources = [
 
 const directRuntimeSources = ["review-direct-adapters.mjs", "review-direct-receipt.mjs", "review-direct-supervisor.mjs",
   "review-direct-supervisor.py", "review-direct-worktree.mjs"];
+const consolidatedHelpers = ["bounded-worker.mjs", "implementer-observations.mjs", "implementer-agy.mjs"];
 function historicalTransport(record) {
   if (!Object.hasOwn(record, "containmentTier") && !Object.hasOwn(record, "osDriver")) return {};
   const { containmentTier, osDriver } = record;
@@ -52,21 +53,24 @@ export function verifyRuntimeInventory(selected, scripts) {
   // An independently pinned legacy package has none of these support files.
   // A partial newer inventory cannot fall back to the legacy runtime pin.
   const direct = directRuntimeSources.some((name) => existsSync(path.join(scripts, name)));
+  const consolidated = direct && consolidatedHelpers.every((name) => !existsSync(path.join(scripts, name)));
   const obsolete = ["review-relay.mjs", "review-runtime-scratch.mjs", "review-sandbox-bridge.mjs",
     "containment-linux-offline.mjs", "review-grok-offline.mjs", "agent-pi-runtime.mjs", "containment-tier.mjs"];
-  const additions = [lowTouchRuntimeSources, configurableRuntimeSources, tieredRuntimeSources]
+  const additions = consolidated ? [...lowTouchRuntimeSources, ...configurableRuntimeSources, "herdr-pane-state.mjs"] :
+    [lowTouchRuntimeSources, configurableRuntimeSources, tieredRuntimeSources]
     .flatMap((group) => group.some((name) => existsSync(path.join(scripts, name))) ? group : []);
   const files = [...runtimeSources, ...additions];
   if (existsSync(path.join(scripts, "implementer-agy.mjs"))) files.push("implementer-agy.mjs");
   if (direct) need(obsolete.every((name) => !existsSync(path.join(scripts, name))),
     "Mixed legacy and Direct-CLI runtime inventory");
-  const names = direct ? [...files.filter((name) => !obsolete.includes(name)), ...directRuntimeSources] : files;
+  const names = direct ? [...files.filter((name) => !obsolete.includes(name) &&
+    (!consolidated || !consolidatedHelpers.includes(name))), ...directRuntimeSources] : files;
   const inventory = Object.fromEntries(names.map((name) => {
     const filename = path.join(scripts, name);
     return [name, sha256(readBounded(filename, 64 * 1024))];
   }));
   need(inventory["run-implementer.mjs"] === selected.verifierSha256, "Independent implementer launcher pin changed");
-  if (sha256(stableJson(inventory) + "\n") !== selected.runtimeSha256 && direct) {
+  if (sha256(stableJson(inventory) + "\n") !== selected.runtimeSha256 && direct && !consolidated) {
     inventory["herdr-pane-state.mjs"] = sha256(readBounded(path.join(scripts, "herdr-pane-state.mjs"), 64 * 1024));
   }
   need(sha256(stableJson(inventory) + "\n") === selected.runtimeSha256, "Exclusive runtime inventory changed");
@@ -83,9 +87,10 @@ export async function readDelegation(input, { context, policy, identity, impleme
     [input.repo, identity.workspace].every((root) => separate(root, scripts)), "Independent implementer package is outside its allowed location");
   const inventory = verifyRuntimeInventory(selected, scripts);
   const load = (name) => import(pathToFileURL(path.join(scripts, name + ".mjs")).href);
-  const [runtime, state, worker, bindings, handover, recovery, observations, encoding, reviewer] = await Promise.all(
+  const [runtime, state, worker, bindings, handover, recovery, encoding, reviewer] = await Promise.all(
     ["implementer-runtime", "implementer-state", "worker-runtime-policy", "implementer-bindings",
-      "worker-handoff", "implementer-recovery", "implementer-observations", "review-inputs", "review-candidate"].map(load));
+      "worker-handoff", "implementer-recovery", "review-inputs", "review-candidate"].map(load));
+  const observations = inventory["implementer-observations.mjs"] ? await load("implementer-observations") : recovery;
   const registry = registryOverride ?? state.defaultRegistry();
   await handover.safePath(registry, true);
   if (await exists(registry)) await state.privateDirectory(registry);

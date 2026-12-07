@@ -1,13 +1,13 @@
 import { privatePath } from "./agent-configuration.mjs";
 // Trusted host ledger. A successfully claimed entry is never released or reused.
 import path from "node:path";
-import { createPublicKey, randomUUID, verify } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
 import { reviewAuthority, reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
 import { verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
-import { plannedReviewCost, publishPreparedAdmission, trustedJson } from "./review-preflight.mjs";
+import { extensionCaps, plannedReviewCost, publishPreparedAdmission, timestamp, trustedJson, verifyExtension } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 
 const maximumEntries = 1024;
@@ -71,22 +71,6 @@ async function protectedLedger(root, excluded) {
 }
 
 const extensionName = (reference) => "extension-" + hash(jsonBytes(reference)) + ".json";
-const spendCaps = (policy) => ({ maxReviews: policy.maxReviews,
-  ...(policy.budget ? policy.budget.mode === "tokens" ? { maxChangeTokens: policy.budget.maxChangeTokens } : {} :
-    { maxTotalUsd: policy.maxTotalUsd }),
-  ...(reviewPacketLimit(policy) === undefined ? {} : { maxPackets: reviewPacketLimit(policy) }) });
-// Historical signatures cannot change packet authority.
-const signedBase = (base, grant) => {
-  const { maxPackets, ...historical } = base;
-  return Object.hasOwn(grant.baseCaps, "maxPackets") ? base : historical;
-};
-const planFields = ["change", "plan", "planDigest", "policyRevision", "approvalReference", "executionReference"];
-const timestamp = (value) => {
-  const milliseconds = typeof value === "string" ? Date.parse(value) : NaN;
-  need(Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value, "Invalid review extension timestamp");
-  return milliseconds;
-};
-
 export async function ledgerIdentity(directory, excluded) {
   await protectedLedger(directory, excluded);
   return reviewLedgerIdentity(directory, await lstat(directory, { bigint: true }));
@@ -109,86 +93,6 @@ async function changeLedger(root, change, excluded, { provision = false, pin } =
   const identity = await ledgerIdentity(directory, excluded);
   need(equal(retained, { change, identity }) && (!pin || identity === pin), "Review change ledger identity changed");
   return identity;
-}
-
-function verifyExtension(envelope, publicKey) {
-  fields(envelope, ["grant", "signature"], "signed review extension");
-  const { grant, signature } = envelope;
-  fields(grant, ["schemaVersion", "kind", "reference", ...planFields, "ledgerIdentity", "baseCaps", "caps",
-    "validFrom", "expiresAt"], "review extension grant");
-  need([1, 2].includes(grant.schemaVersion) && grant.kind === "review-budget-extension" &&
-    typeof grant.reference === "string" && /^[!-~]{1,256}$/.test(grant.reference) &&
-    text(grant.change) && sha(grant.plan) && digest(grant.planDigest) && sha(grant.policyRevision) &&
-    text(grant.approvalReference) && text(grant.executionReference) && digest(grant.ledgerIdentity),
-  "Invalid review extension identity");
-  const from = timestamp(grant.validFrom);
-  const until = timestamp(grant.expiresAt);
-  need(from < until, "Invalid review extension validity window");
-  const capFields = ["maxReviews", ...(grant.schemaVersion === 1 ? ["maxTotalUsd"] :
-    Object.hasOwn(grant.baseCaps ?? {}, "maxChangeTokens") ? ["maxChangeTokens"] : []),
-    ...(Object.hasOwn(grant.baseCaps ?? {}, "maxPackets") ? ["maxPackets"] : [])];
-  fields(grant.baseCaps, capFields, "review extension base caps");
-  fields(grant.caps, [], "review extension caps", capFields);
-  need(Object.keys(grant.caps).length > 0, "Invalid review extension caps");
-  for (const field of capFields) {
-    const valid = field === "maxTotalUsd" ? usdMicros : positive;
-    need(valid(grant.baseCaps[field]), "Invalid review extension base cap");
-    if (Object.hasOwn(grant.caps, field)) need(valid(grant.caps[field]) && grant.caps[field] > grant.baseCaps[field],
-      "Review extension must raise the signed lower cap");
-  }
-  need(typeof publicKey === "string" && /^[A-Za-z0-9+/]{59}=$/.test(publicKey), "Invalid operator verification key");
-  const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
-  need(key.asymmetricKeyType === "ed25519" && key.export({ type: "spki", format: "der" }).toString("base64") === publicKey,
-    "Expected canonical Ed25519 operator verification key");
-  need(typeof signature === "string" && /^[A-Za-z0-9+/]{86}==$/.test(signature) &&
-    Buffer.from(signature, "base64").toString("base64") === signature &&
-    verify(null, jsonBytes(grant), key, Buffer.from(signature, "base64")), "Invalid review extension signature");
-  return grant;
-}
-
-function extensionCaps(policy, extension, retained, identity, reservedAt) {
-  const base = spendCaps(policy);
-  const caps = { ...base };
-  const samePlan = (grant) => extension?.plan && planFields.every((field) => grant[field] === extension.plan[field]);
-  const now = timestamp(reservedAt);
-  for (const { envelope: { grant }, keySha256 } of retained) {
-    if (!samePlan(grant) || policy.mode === "explicit") continue;
-    const applicableBase = signedBase(base, grant);
-    need(grant.schemaVersion === (policy.budget ? 2 : 1) &&
-      Object.keys(grant.baseCaps).every((key) => applicableBase[key] <= grant.baseCaps[key]) &&
-      Object.keys(applicableBase).every((key) => applicableBase[key] <= grant.baseCaps[key]),
-      "Review admission caps exceed the retained signed base");
-    if (keySha256 !== extension.keySha256 || !equal(applicableBase, grant.baseCaps) ||
-      now < timestamp(grant.validFrom) || now >= timestamp(grant.expiresAt)) continue;
-    for (const field of Object.keys(grant.caps)) caps[field] = Math.max(caps[field], grant.caps[field]);
-  }
-  if (extension?.envelope) {
-    const { grant } = extension.envelope;
-    need(!retained.some((entry) => entry.envelope.grant.reference === grant.reference),
-      "Review extension reference was already consumed");
-    need(grant.schemaVersion === (policy.budget ? 2 : 1) && samePlan(grant) && grant.ledgerIdentity === identity &&
-      equal(signedBase(base, grant), grant.baseCaps),
-      "Review extension differs from the exact plan, ledger or applicable base caps");
-    need(now >= timestamp(grant.validFrom) && now < timestamp(grant.expiresAt), "Review extension is expired or not yet valid");
-    for (const field of Object.keys(grant.caps)) {
-      need(grant.caps[field] > caps[field], "Review extension is stale against the current caps");
-      caps[field] = grant.caps[field];
-    }
-  }
-  if (!extension?.plan || policy.mode !== "auto-approved") return policy;
-  if (caps.maxPackets !== base.maxPackets) {
-    const ceiling = reviewPacketLimit(extension.integrated);
-    need(positive(ceiling) && caps.maxPackets <= ceiling, "Review packet extension exceeds integrated ceiling");
-  }
-  if (policy.budget) {
-    const { maxChangeTokens, maxReviews, maxPackets } = caps;
-    return reviewAuthority(extension.integrated, { phase: "execution",
-      budget: { ...policy.budget, ...(maxChangeTokens === undefined ? {} : { maxChangeTokens }),
-        ...(maxPackets === undefined ? {} : { maxPackets }) },
-      caps: { maxReviews, maxAutoRecoveries: policy.maxAutoRecoveries } });
-  }
-  return reviewAuthority(extension.integrated, { phase: "execution", caps: { ...caps,
-    maxAutoRecoveries: policy.maxAutoRecoveries ?? 3 } });
 }
 
 function validLedgerNames(names, extension) {

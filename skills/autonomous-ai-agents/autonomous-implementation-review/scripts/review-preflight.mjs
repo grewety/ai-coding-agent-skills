@@ -1,17 +1,15 @@
-import { privatePath, recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine, trustedHostPath } from "./agent-configuration.mjs";
-import { chmod, link, lstat, mkdir, unlink, writeFile } from "node:fs/promises";
+export { autoDetachedWorkspace, checkExportHostPaths } from "./worker-handoff.mjs";
+export { createReviewCommands } from "./review-direct-worktree.mjs";
+import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
+import { link, lstat, unlink } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
-import { digest, hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
+import { absolute, digest, equal, fields, fileLimit, git, hash, jsonBytes, maxPackets, need, parseStrictJson, relative, separate, sha, text, utf8, uuid } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
-import os from "node:os";
-import { randomUUID } from "node:crypto";
+import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { charterReadOnlyBoundary } from "./orchestration-core.mjs";
-import { reviewPacketCount, reviewPacketLimit } from "./low-touch-policy.mjs";
-
-const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
-  info.uid === process.getuid() && (info.mode & 0o077) === 0;
+import { reviewAuthority, reviewPacketCount, reviewPacketLimit, usdMicros } from "./low-touch-policy.mjs";
 
 export function createDirectPacket({ verifyDirectPacket, receiptContext, ReceiptFramingError }) {
   return function directPacket(request, expect, prepared, index, launch, stdout) {
@@ -86,90 +84,6 @@ export function verifyReviewContainmentPolicy(request, policy, command) {
   if (request.mode === 'approach' && policy.fallbackAllowed && command !== '--verify') {
     need(request.containmentClassification === 'charter-v1', 'Adopted approach review requires declared containment classification');
   }
-}
-
-// The destination is part of the independently pinned request; this helper
-// never rewrites that request or reuses an unidentified directory.
-export async function autoDetachedWorkspace(request, source, layout) {
-  const workspace = request.worker.identity.workspace, change = request.worker.identity.change;
-  const target = request.snapshot.target, parent = path.dirname(workspace);
-  need(request.mode === "candidate" && absolute(source) && absolute(workspace) && /^[a-f0-9]{40}$/.test(target) &&
-    separate(source, workspace) && request.worker.evidenceRoots.every((p) => separate(p, workspace)), "Invalid automatic workspace identity");
-  const managed = layout && parent === layout.worktrees && path.basename(workspace) === change + "-candidate";
-  await verifiedGitRoot(source);
-  if (managed) recordsPath(parent, { create: true, privateDirectory: true });
-  await safePath(parent);
-  const parentInfo = await lstat(parent);
-  need(parentInfo.isDirectory() && ownerPrivate(parent, parentInfo) && (process.platform === "win32" || (parentInfo.mode & 0o777) === 0o700) &&
-    reviewRepositoryRoots(source).every((root) => separate(root, workspace)), "Automatic workspace parent or separation is unsafe");
-  need(utf8(git(source, "rev-parse", "--verify", target + "^{commit}")).trim() === target, "Candidate commit is unavailable");
-  const marker = path.join(parent, "." + path.basename(workspace) + ".auto-detached.json");
-  let existing;
-  try { existing = await lstat(workspace); } catch (error) { if (error.code !== "ENOENT") throw error; }
-  if (existing) {
-    await safePath(workspace); await safePath(marker);
-    const markerInfo = await lstat(marker), saved = parseStrictJson(await readClosed(marker, 65536));
-    need(existing.isDirectory() && ownerPrivate(workspace, existing) && markerInfo.isFile() && markerInfo.nlink === 1 && ownerPrivate(marker, markerInfo) &&
-      saved.workspace === workspace && saved.source === source && saved.change === change &&
-      saved.device === String(existing.dev) && saved.inode === String(existing.ino) && /^[a-f0-9]{40}$/.test(saved.target) &&
-      saved.attachments && Object.getPrototypeOf(saved.attachments) === Object.prototype &&
-      Object.entries(saved.attachments).every(([name, sha]) => relative(name) && /^[a-f0-9]{64}$/.test(sha)),
-    "Superseded workspace ownership or identity is unverified");
-    await verifiedGitRoot(workspace);
-    need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
-      utf8(git(workspace, "rev-parse", "HEAD")).trim() === saved.target &&
-      utf8(git(workspace, "branch", "--show-current")).trim() === "", "Superseded workspace is not detached");
-    const status = utf8(git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"));
-    const rows = status ? status.split("\0").filter(Boolean) : [];
-    need(rows.every((row) => row.startsWith("?? ") && Object.hasOwn(saved.attachments, row.slice(3))) &&
-      rows.length === Object.keys(saved.attachments).length, "Superseded workspace contains unowned changes");
-    for (const [name, expected] of Object.entries(saved.attachments))
-      need(hash(await readClosed(path.join(workspace, name), fileLimit)) === expected, "Superseded attachment changed");
-    const trash = managed ? await scratchQuarantine(layout.trash, change) : path.join(parent, "openspec-trash");
-    try { await mkdir(trash, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
-    await safePath(trash); const trashInfo = await lstat(trash);
-    need(trashInfo.isDirectory() && ownerPrivate(trash, trashInfo) && (process.platform === "win32" || (trashInfo.mode & 0o777) === 0o700) &&
-      trashInfo.dev === existing.dev, "Quarantine is unsafe or on a different filesystem");
-    const name = `obsolete-${change}-${new Date().toISOString().replace(/[-:.]/g, "")}-${randomUUID()}`;
-    await renameRecordsFile(workspace, path.join(trash, managed ? "review-workspace" : name));
-    await renameRecordsFile(marker, path.join(trash, managed ? "review-workspace.json" : name + ".json"));
-  } else {
-    try { await lstat(marker); throw new Error("Orphaned automatic workspace marker"); }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
-  }
-  requireLongPaths(() => {
-    try { return utf8(git(source, "config", "--type=bool", "--get", "core.longpaths")).trim(); }
-    catch { return null; }
-  });
-  git(source, "clone", "--no-local", "--no-checkout", "--", source, workspace);
-  if (process.platform !== "win32") await chmod(workspace, 0o700);
-  else git(workspace, "config", "core.longpaths", "true");
-  git(workspace, "checkout", "--detach", target);
-  await verifiedGitRoot(workspace);
-  need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
-    utf8(git(workspace, "rev-parse", "HEAD")).trim() === target &&
-    !utf8(git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignored")).trim(), "Detached clone is not clean at the candidate");
-  const attachments = {};
-  for (const [name, expected] of Object.entries(request.attachments)) {
-    need(relative(name), "Unsafe attachment path");
-    const destination = path.join(workspace, name);
-    let present = true;
-    try { await safePath(destination); } catch (error) { if (error.code === "ENOENT") present = false; else throw error; }
-    if (present) { need(hash(await readClosed(destination, fileLimit)) === expected, "Tracked attachment differs from request"); continue; }
-    const bytes = await readClosed(path.join(source, name), fileLimit);
-    need(hash(bytes) === expected, "Attachment source differs from request");
-    let current = workspace;
-    for (const component of name.split("/").slice(0, -1)) {
-      current = path.join(current, component);
-      try { await mkdir(current, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
-      await safePath(current); need((await lstat(current)).isDirectory(), "Unsafe attachment directory");
-    }
-    await writeClosed(destination, bytes); attachments[name] = expected;
-  }
-  const info = await lstat(workspace);
-  await writeFile(marker, jsonBytes({ workspace, source, change, target, device: String(info.dev), inode: String(info.ino), attachments }),
-    { flag: "wx", mode: 0o600 });
-  return { workspace, target, copiedAttachments: Object.keys(attachments).sort() };
 }
 
 // An attachment is redundant only when the reviewed postimage is present and
@@ -509,107 +423,6 @@ function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
 return { targetedFixInputs };
 }
 
-export function createReviewCommands({ need, loadDirectInputs, loadInputs, packetConcurrency, equal, checkExport, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, hash, jsonBytes, separate, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, mkdir, randomUUID, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, path, sealDirectories }) {
-async function checkPrior(request, expect, prepared) {
-  if (request.mode !== "approach" || !request.snapshot.priorLaunches.length) return;
-  const [prior] = request.snapshot.priorLaunches;
-  const direct = expect.schemaVersion === 2;
-  const retained = await (direct ? loadDirectInputs : loadInputs)(prior.request, prior.expect);
-  need(retained.request.mode === "approach" && retained.request.snapshot.priorLaunches.length === 0 &&
-    retained.expect.configurationSha256 === expect.configurationSha256 && retained.expect.model === expect.model &&
-    packetConcurrency(retained.expect.packetConcurrency) === packetConcurrency(expect.packetConcurrency) &&
-    equal(retained.expect.explicit, expect.explicit) && equal(retained.expect.generator, expect.generator) &&
-    equal(retained.expect.runtime, expect.runtime) && retained.expect.maxBudgetUsd === expect.maxBudgetUsd &&
-    retained.expect.proofLevel === expect.proofLevel && equal(retained.request.policy, request.policy) &&
-    equal(retained.request.worker.identity.inputs, request.worker.identity.inputs) &&
-    equal(retained.request.attachments, request.attachments) && equal(retained.request.limits, request.limits) &&
-    equal(retained.request.snapshot.record, request.snapshot.record) &&
-    equal(retained.request.snapshot.correction, request.snapshot.correction) &&
-    equal(retained.request.snapshot.authority, request.snapshot.authority) &&
-    retained.request.worker.authority.authorSession === request.worker.authority.authorSession &&
-    retained.request.worker.identity.workspace === request.worker.identity.workspace &&
-    request.worker.identity.predecessor === retained.request.worker.identity.attempt,
-    "Retry binding differs from retained launch");
-  const oldExport = await checkExport(prior.export, retained.expect.exportSha256, retained.request);
-  need(equal(prepared.manifest.files, oldExport.manifest.files), "Retry export bytes changed");
-  const readback = await (direct ? verifyDirect : verify)(prior.output, retained.request, retained.expect, oldExport);
-  need(readback.phase === "invalid-receipt" && !readback.sessions.includes(request.session), "Prior launch does not authorize receipt retry");
-  const decision = convergenceDecision({ record: request.snapshot.record, authority: request.snapshot.authority,
-    preflight: true, launchFailures: 1, priorAttempt: { verified: true, reference: prior.output,
-      binding: request.snapshot.record.binding, inputs: request.worker.identity.inputs },
-    currentInputs: request.worker.identity.inputs, drift: false, repeated: false, contradictory: false, validation: "pass" });
-  need(decision.action === "retry-launch", "Existing convergence decision stopped the retry");
-}
-
-async function directProbe(command, options) {
-  const hostFile = options["host-config"];
-  const excluded = [options.expect, options.admission, options.output].filter(Boolean);
-  const host = await trustedJson(hostFile, excluded);
-  const config = directReviewHost(host.value);
-  const nativeCap = config.client === "claude";
-  need(config.proofLevel && (nativeCap || config.proofLevel === "receipt-only" &&
-    ["grok", "codex", "pi", "agy"].includes(config.client)) && config.maxBudgetUsd <= 0.01 &&
-    config.timeoutMs <= 30_000 && (config.runTimeoutMs ?? config.timeoutMs) <= 30_000 &&
-    config.packetConcurrency === 1 && !config.localHarness,
-  "Probe requires an eligible reviewer and proof level, one packet and bounds of $0.01 and 30 seconds");
-  const outerTimeoutMs = 30_000;
-  const deadline = performance.now() + outerTimeoutMs;
-  const observed = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true, deadline });
-  const pin = { schemaVersion: 1, kind: "standalone-review-probe", proofLevel: config.proofLevel,
-    runtime: observed.runtime, configurationSha256: host.configurationSha256, maxBudgetUsd: config.maxBudgetUsd,
-    costControl: nativeCap ? "native-dollar-and-turn-caps" : "external-bound-required",
-    outerTimeoutMs, timeoutMs: Math.min(config.timeoutMs, config.runTimeoutMs ?? config.timeoutMs) };
-  const explicitRuntimeSha256 = hash(jsonBytes(pin));
-  need(performance.now() < deadline, "Standalone probe metadata deadline exhausted");
-  if (command === "--probe-check") return { ...pin, explicitRuntimeSha256 };
-  const directory = options.output;
-  const protectedPaths = [hostFile, observed.executable, observed.python, ...excluded];
-  need(protectedPaths.filter((file) => file !== directory).every((file) => separate(directory, file)),
-    "Probe output overlaps protected inputs");
-  const expectation = await trustedJson(options.expect, protectedPaths.filter((file) => file !== options.expect), true);
-  need(equal(expectation.value, pin), "Standalone probe expectation differs from the exact runtime or bounds");
-  const spend = await checkProbeSpend({ file: options.admission, configurationSha256: pin.configurationSha256,
-    maxBudgetUsd: pin.maxBudgetUsd, explicitRuntimeSha256, nativeCap,
-    excluded: protectedPaths.filter((file) => file !== options.admission) });
-  await protectedParent(directory);
-  await newAttemptPath(directory);
-  reviewerAuthHome(config, { excluded: [...protectedPaths, spend.grant.ledger] });
-  return withProbeSettlement(spend, async () => {
-    await mkdir(directory, { mode: 0o700 });
-    const session = randomUUID();
-    const name = "target/smoke.txt";
-    const bytes = Buffer.from("Synthetic compatibility fixture.\n");
-    const manifest = { files: [{ name, bytes: bytes.length, sha256: hash(bytes) }], packets: [{ paths: [name] }] };
-    const prepared = { manifest, files: new Map([[name, bytes]]) };
-    const request = { mode: "candidate", session, snapshot: { target: hash(bytes).slice(0, 40) } };
-    const context = receiptContext(request, prepared);
-    const prompt = directPacketPrompt(request, context, prepared, 0, session, config.reviewer, pin.maxBudgetUsd, pin.proofLevel);
-    const expect = { ...pin, exportSha256: hash(jsonBytes(manifest)) };
-    const observation = await runDirectPacket({ request, expect, prepared, config, executable: observed.executable,
-      python: observed.python, excluded: [...protectedPaths, spend.grant.ledger], index: 0, session, prompt,
-      begin: () => pin.timeoutMs, probe: true, deadline });
-    const { launch, stdout } = observation;
-    const packet = directPacket(request, expect, prepared, 0, launch, stdout);
-    const expired = performance.now() >= deadline;
-    const compatible = !expired && !packet.failure && packet.receipt.verdict === "Verdict: No findings" &&
-      packet.receipt.coverageLimitations.length === 0 &&
-      packet.coverage === (pin.proofLevel === "whole-file-read" ? "whole-file" : "receipt-only");
-    const result = { ...pin, costControl: nativeCap ? pin.costControl : spend.grant.costControl.class,
-      explicitRuntimeSha256, compatible, session, packetSha256: launch.inventorySha256,
-      classification: expired ? "timeout" : packet.failure ?? (compatible ? "compatible" : "review-incomplete"),
-      ...(packet.reason ? { reason: packet.reason } : {}),
-      settled: launch.process.quiescent === true, qualification: false, deliveryAccepted: false };
-    await writeJson(directory, "launch.json", launch);
-    await writeClosed(path.join(directory, "stdout.jsonl"), stdout, true);
-    await writeJson(directory, "result.json", result);
-    await sealDirectories(directory);
-    return { ...result, resultSha256: hash(jsonBytes(result)) };
-  });
-}
-
-return { checkPrior, directProbe };
-}
-
 export function createRuntimeSettingsValidator({ digest, directReviewSettings, reviewerProvider, reviewerHelp, reviewBackends }) {
 function settingsFromRuntime(runtime, proofLevel) {
   const { provider, version, executableSha256, capabilitySha256, environmentRootsSha256, supervisor, authenticationMode, ...settings } = runtime;
@@ -731,69 +544,6 @@ export function reviewCli(argv) {
   "Review extensions require admission and an independently pinned operator key");
   return { command, mode, options };
 }
-export function checkExportHostPaths(prepared, protectedRoots) {
-  const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
-  const { USERPROFILE, APPDATA, LOCALAPPDATA } = process.env;
-  const temp = normalize(os.tmpdir()).replace(/\/+$/, "");
-  const privateTemp = /^\/(?:private\/)?(?:var\/)?tmp$/.test(temp) ? "" : temp;
-  let username;
-  try { username = os.userInfo().username; } catch { /* No passwd entry. */ }
-  username ||= process.env.USER || process.env.USERNAME;
-  need(typeof username === "string" && username.trim(), "Review export operator identity unavailable");
-  username = username.toLowerCase();
-  let home = process.env.HOME;
-  try { home = os.homedir(); } catch { /* Keep explicit HOME. */ }
-  const roots = [...protectedRoots, home, USERPROFILE, APPDATA, LOCALAPPDATA, privateTemp]
-    .filter((root) => typeof root === "string").map(normalize).filter((root) => root.length > 3);
-  const syntheticOwner = /^(?:alice|bob|example|fixture|synthetic|u|%username%)$/;
-  const syntheticHome = (owner, location) => syntheticOwner.test(owner) ||
-    /^(?:\/home\/operator\/\.hermes|(?:c:)?\/users\/public(?:\/shared)?)$/.test(location);
-  const unclassified = "Review export contains an unclassified host path";
-  const operatorPath = "Review export contains an operator host path";
-  for (const [name, bytes] of prepared.files) {
-    const raw = utf8(bytes);
-    const source = normalize(raw);
-    const trackedTest = /^(base|target)\/tests\//.test(name);
-    need(roots.every((root) => !source.includes(root)), operatorPath);
-    if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
-    for (const [, location, owner] of source.matchAll(/(?:^|[^a-z0-9_/-]|file:\/\/\/?)((?:[a-z]:)?\/(?:users|home)\/([^/\s"'`<>()[\],;]+)[^\s"'`<>]*)/g)) {
-      need(owner !== username, operatorPath);
-      need(!trackedTest || syntheticHome(owner, location.replace(/[)\]},;]+$/, "")),
-        unclassified);
-    }
-    for (const [, location] of raw.matchAll(/(?:^|[\s"'`([{=,])((?:\\{2}|\\{4}|\/\/)[a-z0-9][a-z0-9._-]+[\\/]+[a-z0-9][^\s"'`<>]*)/gim)) {
-      need(trackedTest && (/^\\{2}tools\\{2}herdr\.exe$/i.test(location) ||
-        /^\/+(?:server\/share(?:\/(?:project|rules|\$\{prefix\}\/proposal\.md))?|fixture\/share\/\.codex\/config\.toml|files\.example\/shared)$/.test(normalize(location))),
-      unclassified);
-    }
-    if (!trackedTest) {
-      need(!/(?:^|[\s"'`(=,])(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+/m.test(source),
-        unclassified);
-      continue;
-    }
-    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])([c]:\/program files\/orca ide\/orca\.exe(?=["'`]|$)|(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[^\s"'`<>]*)/gm)) {
-      const fixturePath = location.replace(/[)\]},;]+$/, "");
-      // Check the normalization fixture's resolved root.
-      if (/^c:\/fixture\/\.\.\/\.codex\/config\.toml$/.test(fixturePath) &&
-          name.slice(name.indexOf("/")) === "/tests/implementer-observations.test.mjs") {
-        need(roots.every((root) => !path.posix.normalize(fixturePath).includes(root)), operatorPath);
-        continue;
-      }
-      const homes = [...fixturePath.matchAll(/\/(?:users|home)\/([^/]+)/g)];
-      need(homes.every(([, owner]) => owner !== username), operatorPath);
-      const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
-        /^(?:[a-z]:)?\/(?:users|home)\//.test(fixturePath) ||
-        /^[cd]:\/workspace(?:\/|$)/.test(fixturePath) ||
-        /^c:\/(?:sibling|work|worktree|pilot|tools|standalone)(?:\/|$)/.test(fixturePath) ||
-        /^(?:c:\/(?:a|repo\/linked|program files\/orca ide\/orca\.exe|other(?:\/config\.toml)?|private(?:\/(?:records(?:\/changes)?|sibling))?)|d:\/(?:private\/rules|alice\/(?:roaming|local)|unrelated|project\/\.git\/worktrees\/review(?:\/n)?)|\/private\/rules)$/.test(fixturePath);
-      need(synthetic && !fixturePath.split("/").includes("..") &&
-        homes.every(([, owner]) => syntheticHome(owner, fixturePath)),
-        unclassified);
-    }
-  }
-}
-
-
 export async function preparationSource(command, options, request) {
   const explicit = options["auto-detached-workspace"];
   if (explicit || command !== "--prepare" || request.mode !== "candidate") return explicit;
@@ -848,3 +598,139 @@ export async function publishPreparedAdmission(temporary, file, costFile, contro
     }
   } finally { await unlink(costStage); }
 }
+
+export function scanExport(name, bytes) {
+  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
+    "Suspect export path");
+  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
+  const source = utf8(bytes);
+  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
+    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
+    "Suspect export content");
+}
+
+export function packetize(diff, entries, limit, fits = () => true) {
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
+  const result = [];
+  let current = { diff: "", paths: [], units: [] };
+  for (const [file, section] of sections.entries()) {
+    const [header, ...hunks] = section.split(/(?=^@@ )/m);
+    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
+    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
+    for (const [part, unit] of units.entries()) {
+      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
+      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
+        !fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit))) {
+        result.push(current);
+        current = { diff: "", paths: [], units: [] };
+      }
+      need(fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit), "Whole packet Read budget exceeded");
+      current.diff += unit;
+      current.paths = [...new Set([...current.paths, ...entries[file].paths])].sort();
+      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
+    }
+  }
+  result.push(current);
+  need(result.length <= maxPackets, "Diff packet count limit exceeded");
+  return result;
+}
+
+const spendCaps = (policy) => ({ maxReviews: policy.maxReviews,
+  ...(policy.budget ? policy.budget.mode === "tokens" ? { maxChangeTokens: policy.budget.maxChangeTokens } : {} :
+    { maxTotalUsd: policy.maxTotalUsd }),
+  ...(reviewPacketLimit(policy) === undefined ? {} : { maxPackets: reviewPacketLimit(policy) }) });
+// Historical signatures cannot change packet authority.
+const signedBase = (base, grant) => {
+  const { maxPackets, ...historical } = base;
+  return Object.hasOwn(grant.baseCaps, "maxPackets") ? base : historical;
+};
+const planFields = ["change", "plan", "planDigest", "policyRevision", "approvalReference", "executionReference"];
+
+export function verifyExtension(envelope, publicKey) {
+  fields(envelope, ["grant", "signature"], "signed review extension");
+  const { grant, signature } = envelope;
+  fields(grant, ["schemaVersion", "kind", "reference", ...planFields, "ledgerIdentity", "baseCaps", "caps",
+    "validFrom", "expiresAt"], "review extension grant");
+  need([1, 2].includes(grant.schemaVersion) && grant.kind === "review-budget-extension" &&
+    typeof grant.reference === "string" && /^[!-~]{1,256}$/.test(grant.reference) &&
+    text(grant.change) && sha(grant.plan) && digest(grant.planDigest) && sha(grant.policyRevision) &&
+    text(grant.approvalReference) && text(grant.executionReference) && digest(grant.ledgerIdentity),
+  "Invalid review extension identity");
+  const from = timestamp(grant.validFrom);
+  const until = timestamp(grant.expiresAt);
+  need(from < until, "Invalid review extension validity window");
+  const capFields = ["maxReviews", ...(grant.schemaVersion === 1 ? ["maxTotalUsd"] :
+    Object.hasOwn(grant.baseCaps ?? {}, "maxChangeTokens") ? ["maxChangeTokens"] : []),
+    ...(Object.hasOwn(grant.baseCaps ?? {}, "maxPackets") ? ["maxPackets"] : [])];
+  fields(grant.baseCaps, capFields, "review extension base caps");
+  fields(grant.caps, [], "review extension caps", capFields);
+  need(Object.keys(grant.caps).length > 0, "Invalid review extension caps");
+  for (const field of capFields) {
+    const valid = field === "maxTotalUsd" ? usdMicros : positive;
+    need(valid(grant.baseCaps[field]), "Invalid review extension base cap");
+    if (Object.hasOwn(grant.caps, field)) need(valid(grant.caps[field]) && grant.caps[field] > grant.baseCaps[field],
+      "Review extension must raise the signed lower cap");
+  }
+  need(typeof publicKey === "string" && /^[A-Za-z0-9+/]{59}=$/.test(publicKey), "Invalid operator verification key");
+  const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
+  need(key.asymmetricKeyType === "ed25519" && key.export({ type: "spki", format: "der" }).toString("base64") === publicKey,
+    "Expected canonical Ed25519 operator verification key");
+  need(typeof signature === "string" && /^[A-Za-z0-9+/]{86}==$/.test(signature) &&
+    Buffer.from(signature, "base64").toString("base64") === signature &&
+    verify(null, jsonBytes(grant), key, Buffer.from(signature, "base64")), "Invalid review extension signature");
+  return grant;
+}
+
+export function extensionCaps(policy, extension, retained, identity, reservedAt) {
+  const base = spendCaps(policy);
+  const caps = { ...base };
+  const samePlan = (grant) => extension?.plan && planFields.every((field) => grant[field] === extension.plan[field]);
+  const now = timestamp(reservedAt);
+  for (const { envelope: { grant }, keySha256 } of retained) {
+    if (!samePlan(grant) || policy.mode === "explicit") continue;
+    const applicableBase = signedBase(base, grant);
+    need(grant.schemaVersion === (policy.budget ? 2 : 1) &&
+      Object.keys(grant.baseCaps).every((key) => applicableBase[key] <= grant.baseCaps[key]) &&
+      Object.keys(applicableBase).every((key) => applicableBase[key] <= grant.baseCaps[key]),
+      "Review admission caps exceed the retained signed base");
+    if (keySha256 !== extension.keySha256 || !equal(applicableBase, grant.baseCaps) ||
+      now < timestamp(grant.validFrom) || now >= timestamp(grant.expiresAt)) continue;
+    for (const field of Object.keys(grant.caps)) caps[field] = Math.max(caps[field], grant.caps[field]);
+  }
+  if (extension?.envelope) {
+    const { grant } = extension.envelope;
+    need(!retained.some((entry) => entry.envelope.grant.reference === grant.reference),
+      "Review extension reference was already consumed");
+    need(grant.schemaVersion === (policy.budget ? 2 : 1) && samePlan(grant) && grant.ledgerIdentity === identity &&
+      equal(signedBase(base, grant), grant.baseCaps),
+      "Review extension differs from the exact plan, ledger or applicable base caps");
+    need(now >= timestamp(grant.validFrom) && now < timestamp(grant.expiresAt), "Review extension is expired or not yet valid");
+    for (const field of Object.keys(grant.caps)) {
+      need(grant.caps[field] > caps[field], "Review extension is stale against the current caps");
+      caps[field] = grant.caps[field];
+    }
+  }
+  if (!extension?.plan || policy.mode !== "auto-approved") return policy;
+  if (caps.maxPackets !== base.maxPackets) {
+    const ceiling = reviewPacketLimit(extension.integrated);
+    need(positive(ceiling) && caps.maxPackets <= ceiling, "Review packet extension exceeds integrated ceiling");
+  }
+  if (policy.budget) {
+    const { maxChangeTokens, maxReviews, maxPackets } = caps;
+    return reviewAuthority(extension.integrated, { phase: "execution",
+      budget: { ...policy.budget, ...(maxChangeTokens === undefined ? {} : { maxChangeTokens }),
+        ...(maxPackets === undefined ? {} : { maxPackets }) },
+      caps: { maxReviews, maxAutoRecoveries: policy.maxAutoRecoveries } });
+  }
+  return reviewAuthority(extension.integrated, { phase: "execution", caps: { ...caps,
+    maxAutoRecoveries: policy.maxAutoRecoveries ?? 3 } });
+}
+
+export const timestamp = (value) => {
+  const milliseconds = typeof value === "string" ? Date.parse(value) : NaN;
+  need(Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value, "Invalid review extension timestamp");
+  return milliseconds;
+};
+
+const positive = (value) => Number.isSafeInteger(value) && value > 0;

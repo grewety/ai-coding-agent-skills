@@ -726,11 +726,9 @@ Reference: [Claude Code skills](https://code.claude.com/docs/en/skills).
 That copy installs skills only. With `replacementReadiness` verified, the legacy
 `code-tab-phase-roles` subagent route is retired (`resolveLegacyRouteRequest`
 stops with `status: "retired-route"` and redirects to the standalone `claude-code`
-terminal adapter in `references/terminal-adapters.md`). The files
-`templates/phase-implementer.md` and `templates/phase-reviewer.md` in
-`autonomous-implementation-review` are retired legacy templates retained for
-package compatibility: do not copy them into `.claude/agents/` or dispatch
-subagents for role execution.
+terminal adapter in `references/terminal-adapters.md`). Leave any retired
+code-tab templates from earlier packages out of `.claude/agents/` and use the
+qualified standalone adapter for role execution.
 
 ### Codex
 
@@ -917,9 +915,9 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.2 and its affected
-`openspec-development` plugin 1.24.2; `openspec-next` is 0.11.0 and
-`autonomous-orchestration` is 1.28.2 (core skill 0.38.2). The `delivery-operations`
+Current source versions are delivery 1.24.3 and its affected
+`openspec-development` plugin 1.24.3; `openspec-next` is 0.11.0 and
+`autonomous-orchestration` is 1.28.3 (core skill 0.38.3). The `delivery-operations`
 bundle is 1.14.0, wiki sync is 1.10.0, and Supervisor is 1.9.0. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's

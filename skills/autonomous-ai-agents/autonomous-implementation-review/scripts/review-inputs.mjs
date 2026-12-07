@@ -1,3 +1,5 @@
+import { relocatedPlan } from "./review-direct-worktree.mjs";
+export { relocatedPlan, scanExport, packetize };
 import { privatePath } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { customPlanningPath, intentAdrAdopted, planningBudget, planningLayout, validatePlanningInputs, verifyAdrInventory } from "./planning-inventory.mjs";
@@ -8,7 +10,7 @@ import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readF
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
-import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter } from "./review-preflight.mjs";
+import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter, scanExport, packetize } from "./review-preflight.mjs";
 
 export const need = (condition, message) => { if (!condition) throw new Error(message); };
 export const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -103,43 +105,6 @@ export const within = (root, name) => {
   return rel === "" || (!path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep));
 };
 export const separate = (a, b) => !within(a, b) && !within(b, a);
-
-export function scanExport(name, bytes) {
-  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
-    "Suspect export path");
-  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
-  const source = utf8(bytes);
-  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
-    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
-    "Suspect export content");
-}
-
-export function packetize(diff, entries, limit, fits = () => true) {
-  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
-  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
-  const result = [];
-  let current = { diff: "", paths: [], units: [] };
-  for (const [file, section] of sections.entries()) {
-    const [header, ...hunks] = section.split(/(?=^@@ )/m);
-    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
-    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
-    for (const [part, unit] of units.entries()) {
-      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
-      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
-        !fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit))) {
-        result.push(current);
-        current = { diff: "", paths: [], units: [] };
-      }
-      need(fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit), "Whole packet Read budget exceeded");
-      current.diff += unit;
-      current.paths = [...new Set([...current.paths, ...entries[file].paths])].sort();
-      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
-    }
-  }
-  result.push(current);
-  need(result.length <= maxPackets, "Diff packet count limit exceeded");
-  return result;
-}
 
 let windowsGitVerification;
 
@@ -921,56 +886,4 @@ export async function checkExport(directory, expected, request) {
     need(hash(observed) === entry.sha256 && observed.length === entry.bytes, "Changed export bytes");
   }
   return rebuilt;
-}
-const activePrefix = (change) => `openspec/changes/${change}/`;
-const archiveRoot = "openspec/changes/archive/";
-const same = (a, b) => Boolean(a && b && a.oid === b.oid && a.mode === b.mode);
-const regular = (entry) => ["100644", "100755"].includes(entry?.mode);
-const under = (entries, prefix) => [...entries.keys()].filter((name) => name.startsWith(prefix));
-
-function archivePrefixes(entries, change) {
-  const prefixes = new Set();
-  for (const name of under(entries, archiveRoot)) {
-    const directory = name.slice(archiveRoot.length).split("/")[0];
-    if (directory !== change && (directory.length !== change.length + 11 || directory.slice(10) !== "-" + change)) continue;
-    const date = directory.slice(0, -(change.length + 1));
-    const parsed = new Date(date + "T00:00:00.000Z");
-    need(/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(+parsed) &&
-      parsed.toISOString().slice(0, 10) === date &&
-      name.startsWith(archiveRoot + directory + "/"), "Noncanonical archive change path");
-    prefixes.add(archiveRoot + directory + "/");
-  }
-  return [...prefixes];
-}
-
-// Logically map to the active coordinates only after verifying the exact move.
-export function relocatedPlan({ change, targetTree, baseTree, frozenTree, predecessor, additions }) {
-  const active = activePrefix(change);
-  const archives = archivePrefixes(targetTree, change);
-  if (!archives.length) return targetTree;
-  need(archives.length === 1 && !under(targetTree, active).length &&
-    !archivePrefixes(frozenTree, change).length, "Ambiguous active/archive planning inventory");
-  const archive = archives[0];
-  const before = predecessor();
-  for (const source of [before, baseTree]) {
-    need(!archivePrefixes(source, change).length && under(source, active).length > 0,
-      "Missing verified active archive predecessor");
-    for (const name of new Set([...source.keys(), ...targetTree.keys()])) {
-      if (same(source.get(name), targetTree.get(name))) continue;
-      need(relative(name), "Unsafe archive diff path");
-      if (name.startsWith(active)) {
-        const entry = source.get(name);
-        need(regular(entry) && same(entry, targetTree.get(archive + name.slice(active.length))),
-          "Archive move changed or omitted a file's bytes or mode");
-      } else if (name.startsWith(archive)) {
-        const suffix = name.slice(archive.length);
-        const entry = targetTree.get(name);
-        need(same(source.get(active + suffix), entry) ||
-          (entry?.mode === "100644" && /^evidence\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.json$/.test(suffix) && additions(name, entry)),
-          "Unexpected archive addition or changed bytes or mode");
-      } else throw new Error("Archive target is not a record-only diff");
-    }
-  }
-  return new Map([...targetTree].map(([name, entry]) =>
-    [name.startsWith(archive) ? active + name.slice(archive.length) : name, entry]));
 }

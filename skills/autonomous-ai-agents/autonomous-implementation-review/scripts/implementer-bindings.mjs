@@ -12,7 +12,7 @@ import { directReviewHost, reviewerProvider } from "./review-direct-adapters.mjs
 import { directReviewAdopted } from "./low-touch-policy.mjs";
 import { checkRoleIndependence } from "./role-config.mjs";
 import { maximumAttemptMs } from "./worker-runtime-policy.mjs";
-import { agyRoute, bindAgyContainment } from "./implementer-agy.mjs";
+import { agyRoute, bindAgyContainment } from "./implementer-sandbox.mjs";
 
 const implementerRoute = "codex-native-named-workspace-write";
 const reviewerRoute = "claude-bubblewrap-read-only";

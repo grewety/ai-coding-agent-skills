@@ -5,12 +5,11 @@ import { readFile, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
-import { captureLimit } from "./bounded-worker.mjs";
 import { verifyExclusiveCoreTerminal } from "./herdr-pane-state.mjs";
 import { equal, fields, git, hash, jsonBytes, need, parseStrictJson, separate, uuid } from "./review-inputs.mjs";
 import { pinnedFile, readState, trustedJson, writeState } from "./implementer-state.mjs";
 import { absolute } from "./role-config.mjs";
-import { safePath } from "./worker-handoff.mjs";
+import { captureLimit, safePath } from "./worker-handoff.mjs";
 
 const supervisor = fileURLToPath(new URL("./implementer-supervisor.py", import.meta.url));
 

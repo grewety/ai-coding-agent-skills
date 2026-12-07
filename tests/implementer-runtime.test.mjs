@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import fsPromises from "node:fs/promises";
-import { chmod, lstat, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -256,7 +256,7 @@ test("Core claim release handles owned, missing and already removed terminals an
   }
 });
 
-test("delivery verifies historical Direct-CLI and current Core runtime inventories", async () => {
+test("delivery verifies historical Direct-CLI and consolidated Core runtime inventories", async (t) => {
   const scripts = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts", import.meta.url));
   const pin = { verifierSha256: hash(await readFile(path.join(scripts, "run-implementer.mjs"))),
     runtimeSha256: await runtimeIdentity() };
@@ -264,9 +264,24 @@ test("delivery verifies historical Direct-CLI and current Core runtime inventori
   for (const helper of ["herdr-pane-state.mjs", "review-direct-supervisor.mjs", "review-direct-supervisor.py"]) {
     assert.equal(inventory[helper], hash(await readFile(path.join(scripts, helper))));
   }
-  const { "herdr-pane-state.mjs": _, ...historical } = inventory;
-  assert.deepEqual(verifyRuntimeInventory({ ...pin, runtimeSha256: hash(jsonBytes(historical)) }, scripts), historical);
+  const { "herdr-pane-state.mjs": _, ...legacyFiles } = inventory;
+  assert.throws(() => verifyRuntimeInventory({ ...pin, runtimeSha256: hash(jsonBytes(legacyFiles)) }, scripts), /inventory changed/);
   assert.throws(() => verifyRuntimeInventory({ ...pin, runtimeSha256: "f".repeat(64) }, scripts), /inventory changed/);
+
+  const scratch = privateTemporaryDirectory("legacy-reviewer-inventory-");
+  t.after(() => fsPromises.rm(scratch, { recursive: true, force: true }));
+  const legacyScripts = path.join(scratch, "scripts");
+  await cp(scripts, legacyScripts, { recursive: true });
+  const historical = { ...legacyFiles };
+  for (const helper of ["bounded-worker.mjs", "implementer-observations.mjs", "implementer-agy.mjs"]) {
+    const bytes = Buffer.from(`// Historical inventory fixture for ${helper}\n`);
+    await writeFile(path.join(legacyScripts, helper), bytes);
+    historical[helper] = hash(bytes);
+  }
+  const historicalPin = { ...pin, runtimeSha256: hash(jsonBytes(historical)) };
+  assert.deepEqual(verifyRuntimeInventory(historicalPin, legacyScripts), historical);
+  await unlink(path.join(legacyScripts, "implementer-observations.mjs"));
+  assert.throws(() => verifyRuntimeInventory(historicalPin, legacyScripts), /ENOENT/);
 });
 
 test("Windows Core ACL denies a private directory reached through a reparse point",

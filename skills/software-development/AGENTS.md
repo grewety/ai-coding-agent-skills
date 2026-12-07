@@ -71,6 +71,8 @@ Resolve brief-continuation accounting from the integrated plan parent. PR watch 
 
 The Windows shim version probe uses the same native Job Object supervisor source as independent review. Keep the two package copies byte-identical.
 
+Verify consolidated and historical reviewer runtime inventories against their own retained digests. Resolve post-worker observations only from a file in the verified inventory.
+
 Use `openspec-delivery` for an authorized change. Use `git-commit-message` when committing. Use `capability-wireframes` when a primary human-facing surface changes. Do not reimplement OpenSpec propose, apply or archive.
 
 ## Verification

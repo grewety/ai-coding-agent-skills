@@ -188,7 +188,6 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const reviewFiles = [
     "references/review-candidate.md",
     "references/run-implementer.md",
-    "scripts/implementer-agy.mjs",
     "scripts/implementer-runtime.mjs",
     "scripts/implementer-sandbox.mjs",
     "scripts/worker-runtime-policy.mjs",
@@ -210,7 +209,6 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     "scripts/review-preflight.mjs",
     "scripts/review-runtime.mjs",
     "scripts/review-spend.mjs",
-    "scripts/bounded-worker.mjs",
     "scripts/bounded-worker.py",
   ];
   for (const file of reviewFiles) {
@@ -219,13 +217,13 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     assert.deepEqual(Buffer.from(reviewArchive[key]), canonical, key);
     assert.deepEqual(Buffer.from(orchestrationArchive[`skills/${key}`]), canonical, key);
   }
-  assert.ok(Object.keys(reviewArchive).filter((key) => !key.endsWith("/")).length <= 50);
+  assert.ok(Object.keys(reviewArchive).filter((key) => !key.endsWith("/")).length <= 45);
   const deliveryVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-delivery").directory, "SKILL.md"), "utf8"))[1];
   const nextVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-next").directory, "SKILL.md"), "utf8"))[1];
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.24.2", "1.24.2", "0.38.2", "1.28.2"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.24.3", "1.24.3", "0.38.3", "1.28.3"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],
