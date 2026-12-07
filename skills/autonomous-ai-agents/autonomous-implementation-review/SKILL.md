@@ -93,7 +93,7 @@ For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume
 
 ## Executor turn-cap recovery
 
-`Iteration budget exhausted` stops the worker in its current role. Only the Driver can authorize a continuation.
+`Iteration budget exhausted` stops the worker; it never self-continues or switches role. Only the Driver authorizes continuation.
 The Driver decides via delivery's `workerContinuationDecision`
 before every cap handoff: once per native task in the existing checkout.
 Never split, relabel or change sessions to reset it; a second cap stops.

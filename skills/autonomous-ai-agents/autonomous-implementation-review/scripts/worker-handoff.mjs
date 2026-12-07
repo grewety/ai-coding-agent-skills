@@ -7,7 +7,7 @@ import { validatePlanningInputs } from "./planning-inventory.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { constants } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, open, link, realpath, statfs, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, open, link, realpath, statfs, unlink } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -596,8 +596,7 @@ export async function autoDetachedWorkspace(request, source, layout) {
     await writeClosed(destination, bytes); attachments[name] = expected;
   }
   const info = await lstat(workspace);
-  await writeFile(marker, reviewJsonBytes({ workspace, source, change, target, device: String(info.dev), inode: String(info.ino), attachments }),
-    { flag: "wx", mode: 0o600 });
+  await writeClosed(marker, reviewJsonBytes({ workspace, source, change, target, device: String(info.dev), inode: String(info.ino), attachments }));
   return { workspace, target, copiedAttachments: Object.keys(attachments).sort() };
 }
 
