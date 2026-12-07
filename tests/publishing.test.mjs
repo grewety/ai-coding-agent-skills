@@ -12,6 +12,26 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const execFileAsync = promisify(execFile);
 
+test("publishing workflows use full SHA pins and exclude retired Node.js 20 pins", async () => {
+  const retiredPins = new Set([
+    "983d7736d9b0ae728b81ab479565c72886d7745b", // configure-pages v5
+    "ea165f8d65b6e75b540449e92b4886f43607fa02", // upload-artifact v4
+    "d3f86a106a0bac45b974a628896c90dbdf5c8093", // download-artifact v4
+    "d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e", // deploy-pages v4
+  ]);
+  for (const name of ["publish-skills.yml", "release.yml"]) {
+    const { jobs } = parse(await readFile(path.join(root, ".github/workflows", name), "utf8"));
+    const references = Object.values(jobs)
+      .flatMap((job) => [job, ...(job.steps ?? [])])
+      .filter((entry) => Object.hasOwn(entry, "uses"));
+    assert.ok(references.length, `${name} must reference actions`);
+    for (const { uses } of references) {
+      assert.match(uses, /^[^@\s]+@[0-9a-f]{40}$/, `${name}: ${uses}`);
+      assert.ok(!retiredPins.has(uses.split("@")[1]), `${name}: retired pin ${uses}`);
+    }
+  }
+});
+
 test("Pages artifact includes the hidden endpoint and Claude downloads", async (t) => {
   const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   assert.equal(manifest.scripts.build, "node scripts/build-distribution.mjs");
