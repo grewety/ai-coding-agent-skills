@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { chmod, readFile, mkdir, mkdtemp, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
@@ -26,6 +26,44 @@ test("only tracked synthetic test paths receive an export exception", () => {
   assert.throws(() => checkExportHostPaths(tracked, ["C:/fixture"]), /operator host path/);
   assert.throws(() => checkExportHostPaths({ files: new Map([["context/tests/path.test.mjs", fixture]]) }, []),
     /unclassified host path/);
+});
+
+test("tracked test preimages and postimages admit recognized synthetic paths", () => {
+  const fixtures = [
+    "c:/workspace/checkout", "d:/workspace/checkout", "c:/sibling/checkout", "c:/a",
+    "C:\\Tools\\hc.exe", "C:\\Standalone\\herdr.exe", "C:\\Worktree", "/home/example/state",
+    "\\\\server\\share\\project",
+  ];
+  for (const tree of ["base", "target"]) {
+    const contents = Buffer.from(JSON.stringify(fixtures));
+    const files = new Map([
+      [tree + "/tests/path.test.mjs", contents],
+      [tree + "/tests/fixtures/paths.txt", contents],
+    ]);
+    assert.doesNotThrow(() => checkExportHostPaths({ files }, []));
+  }
+});
+
+test("operator data takes precedence and fixture paths are confined to tracked tests", () => {
+  const check = (name, value, roots = []) =>
+    checkExportHostPaths({ files: new Map([[name, Buffer.from(JSON.stringify(value))]]) }, roots);
+  const tracked = "target/tests/path.test.mjs";
+  const fixture = "c:/workspace/checkout";
+  for (const value of [homedir(), tmpdir(), userInfo().username, process.env.USERPROFILE,
+    process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean)) {
+    assert.throws(() => check(tracked, value), /operator host path or identifier/);
+  }
+  assert.throws(() => check(tracked, fixture, [fixture]), /operator host path or identifier/);
+  for (const value of [["", "home", "unclassified-user", "secret"].join("/"),
+    fixture + "/../private", fixture.replace("/workspace", "/workspace-private")]) {
+    assert.throws(() => check(tracked, value), /unclassified host path/);
+  }
+  for (const name of ["context/tests/path.test.mjs", "base/scripts/path.mjs", "target/src/path.mjs"]) {
+    for (const value of [fixture, "/home/example/state", "\\\\server\\share\\project",
+      ["", "custom", "location"].join("/")]) {
+      assert.throws(() => check(name, value), /unclassified host path/);
+    }
+  }
 });
 
 test("planned review checks both remaining review count and retained token charges", () => {

@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { digest, hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { randomUUID } from "node:crypto";
 import { charterReadOnlyBoundary } from "./orchestration-core.mjs";
 import { reviewPacketCount, reviewPacketLimit } from "./low-touch-policy.mjs";
@@ -732,22 +733,38 @@ export function reviewCli(argv) {
 }
 export function checkExportHostPaths(prepared, protectedRoots) {
   const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
-  const roots = protectedRoots.filter((root) => typeof root === "string")
-    .map(normalize).filter((root) => root.length > 3);
+  const { USERPROFILE, APPDATA, LOCALAPPDATA } = process.env;
+  const roots = [...protectedRoots, homedir(), USERPROFILE, APPDATA, LOCALAPPDATA, tmpdir()]
+    .filter((root) => typeof root === "string" && root.length > 0).map(normalize);
+  const username = userInfo().username.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const operator = new RegExp("(?<![\\p{L}\\p{N}_-])" + username + "(?![\\p{L}\\p{N}_-])", "u");
   for (const [name, bytes] of prepared.files) {
-    const source = normalize(utf8(bytes));
-    need(roots.every((root) => !source.includes(root)), "Review export contains an operator host path");
+    const raw = utf8(bytes);
+    const source = normalize(raw);
+    const trackedTest = /^(?:base|target)\/tests\/.+$/.test(name);
+    need(roots.every((root) => !source.includes(root)) &&
+      (!trackedTest || !operator.test(source)),
+    "Review export contains an operator host path or identifier");
     // Packet patches are assembled exclusively from the verified base and
     // target tree objects. Their individual preimages and postimages are
     // checked below, so they cannot acquire a fixture exemption of their own.
     if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
-    const trackedTest = /^(?:base|target)\/tests\/.+\.(?:[cm]?js|py|json|jsonl|md)$/.test(name);
-    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])((?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+)/gm)) {
-      const fixturePath = location.trimEnd();
+    need(trackedTest || !/["'`]\/[\w.-]+\/[\w./-]+/.test(source),
+      "Review export contains an unclassified host path");
+    for (const [, location] of raw.matchAll(/(?:^|[\s"'`([{=,])((?:\\{2,}|\/\/)[\w.-]+[\\/]+[\w./\\-]+)/gm)) {
+      need(trackedTest && (/^\\{2}tools\\{2}herdr\.exe$/i.test(location) ||
+        /^\/+server\/share\/project$/.test(normalize(location))),
+      "Review export contains an unclassified host path");
+    }
+    for (const [, fixturePath] of source.matchAll(/(?:^|[\s"'`([{=,])((?:[a-z]:\/|\/(?:home|users|private|var|tmp|mnt|opt|etc|root|srv|tools|fixtures?|synthetic|example)(?=\/|["'`]|$))[\w./-]*)/gm)) {
       const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
         /^(?:[a-z]:)?\/(?:users|home)\/(?:alice|bob|example|fixture|synthetic|u)(?:\/|$)/.test(fixturePath) ||
-        /^(?:c:\/other|d:\/private\/rules)$/.test(fixturePath);
-      need(trackedTest && synthetic, "Review export contains an unclassified host path");
+        /^[cd]:\/workspace(?:\/|$)/.test(fixturePath) ||
+        /^c:\/(?:sibling|work|worktree|pilot|tools|standalone)(?:\/|$)/.test(fixturePath) ||
+        /^\/mnt\/c\/example(?:\/|$)/.test(fixturePath) ||
+        /^(?:c:\/(?:a|other)|d:\/private\/rules|\/tmp\/a|\/tools(?:\/herdr\.exe)?)$/.test(fixturePath);
+      need(trackedTest && synthetic && !fixturePath.split("/").includes(".."),
+        "Review export contains an unclassified host path");
     }
   }
 }
