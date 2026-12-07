@@ -19,8 +19,8 @@ must agree with any identity in the input.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.13.0, wiki sync
-  is 1.9.0, and Supervisor is 1.8.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.14.0, wiki sync
+  is 1.10.0, and Supervisor is 1.9.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -279,6 +279,35 @@ against the remote tag. The ruleset keeps the tag stable during publication.
 Local tests and builds verify the distributions before publishing. Confirm
 the release assets and the matching npm version from their live endpoints
 after separately authorized publication.
+
+## Keep primary checkouts clean
+
+Keep the wiki primary checkout clean on `main` and the product primary checkout
+clean on the verified `origin/HEAD` branch, with `main` as the fallback. Use a linked wiki
+worktree for authorized durable mutations and select it with `--root`. Doctor,
+reconciliation and wave planning recognize registered wiki worktrees and can
+read the primary checkout's ignored bindings when the linked checkout has no
+local note. Verify the reciprocal product association before routing.
+`reconcile` and `wave-plan` report dirty primary checkouts and stale worktree
+registrations. Resolve these diagnostics before claiming or dispatching a wave.
+
+Use `--commit` with `brief-new`, `brief-move`, `brief-ship` or `log-new` for
+an authorized local transition. Add `--message "text"` to override the default
+message. For shipment, pass `--shipped-commit <product-sha> --commit`. Existing
+scripts can still pass `--commit <product-sha>` to select the product revision.
+The commit validates the touched paths, preserves unrelated staged and
+unstaged edits and refuses preexisting changes on the target paths.
+
+Keep brief updates for durable lifecycle changes. Send a complete JSON snapshot
+to `wiki.mjs runtime-state --project <name> --change-id <id>` on standard input.
+Set `RECORDS_ROOT` or pass `--records-root <dir>` to select an existing private
+directory outside Git worktrees. Use its absolute canonical path. It stores
+`changes/<id>/runtime-state.json` with optional string fields `worktree_head`
+(full Git object ID), `prs` (comma-separated PR numbers or URLs), `checks`,
+`orca_run`, `herdr_run` and `next_action`.
+`view` and `reconcile` with the same records root display the snapshot alongside
+their normal observations. Verify live Git and GitHub evidence before using
+an observation to make a delivery decision.
 
 ## Claim and renew wiki briefs
 

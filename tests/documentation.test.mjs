@@ -265,8 +265,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.13\.0/);
-      assert.match(source, /Supervisor is 1\.8\.1/);
+      assert.match(source, /1\.14\.0/);
+      assert.match(source, /Supervisor is 1\.9\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
@@ -664,7 +664,8 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
     "decisions/index.md", "runbooks/index.md", "runbooks/adapters/README.md", "projects/wiki/PROJECT.md",
     "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
     ...["now", "next", "later", "parked", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
-    ...["bootstrap", "lib", "wiki", "wiki-check", "wiki-claims", "wiki-overlap", "wiki-wave", "wiki-wave-recap", "scaffold"].map((script) => `scripts/${script}.mjs`),
+    ...["bootstrap", "lib", "record-io", "wiki", "wiki-check", "wiki-claims", "wiki-help", "wiki-overlap", "wiki-runtime", "wiki-transition",
+      "wiki-wave", "wiki-wave-recap", "scaffold"].map((script) => `scripts/${script}.mjs`),
   ].sort();
   assert.equal(record.schemaVersion, 1);
   assert.deepEqual(record.manifest.map((entry) => entry.path), starterInventory);

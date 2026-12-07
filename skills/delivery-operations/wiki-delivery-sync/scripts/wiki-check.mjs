@@ -4,8 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { spawnSync } from "node:child_process";
-import { boundRepositoryState, inspectVaultBaseline, privateSafe, readBindings } from "./scaffold.mjs";
-import { findLocalBinding, findLocalWorktreeBindings, projectFile } from "./wiki.mjs";
+import { boundRepositoryState, inspectVaultBaseline, readBindings } from "./scaffold.mjs";
+import { findLocalBinding, findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { checkOwnerEdits, claimProjection } from "./wiki-claims.mjs";
 import {
@@ -152,7 +152,7 @@ export function checkVault(root, options = {}) {
       const prefix = `projects/${project}/briefs/`;
       const candidates = files.filter((file) => file.startsWith(prefix) && !indexedSymlinks.has(file))
         .map((file) => [file, markdown.get(file)]);
-      for (const { file, detail } of checkOwnerEdits(root, project, candidates, options.claimFixture)) {
+      for (const { file, detail } of checkOwnerEdits(root, project, candidates, options.claimFixture, options.owner)) {
         findings.push(fail(file, 1, "claim-owner", detail));
       }
     } catch (error) {
@@ -219,17 +219,15 @@ export function doctor(root, options = {}) {
   }
 
   // 3. _meta/local.md repo & worktree git paths
-  const localFile = safeVaultPath(root, "_meta/local.md");
+  const local = localWikiBindings(root);
   addGitIdentityChecks(root, "vault", checks);
   const repoProjects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
     return existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
   });
-  if (!existsSync(localFile)) {
+  if (!local) {
     checks.push({ name: "local", status: "warn", message: "_meta/local.md not present (machine-local bindings optional)" });
   } else {
-    privateSafe(root);
-    const local = readText(localFile);
     const bindings = readBindings(local);
     if (repoProjects.length === 0) {
       checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });

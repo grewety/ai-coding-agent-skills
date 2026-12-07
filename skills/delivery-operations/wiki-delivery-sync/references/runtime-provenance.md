@@ -23,6 +23,11 @@ The verified upgrade adds the module and records the new runtime and baseline
 without changing user-owned wiki content. Claim snapshots and holder
 checkpoints live under the Git common directory outside the starter inventory.
 
+The 1.10.0 inventory adds `scripts/wiki-transition.mjs`, `scripts/wiki-help.mjs`,
+`scripts/wiki-runtime.mjs` and the shared `scripts/record-io.mjs`. Preflight
+with `upgrade --dry-run` and reconcile the runtime and manifest together.
+Runtime observations live in the separately selected private records root.
+
 Tracked `_meta/baseline/<generation>.json` records the skill version, sorted
 vault-relative starter hashes, baseline revision, event time and any preserved
 unmanaged differences. A missing file is recorded as missing. For differing

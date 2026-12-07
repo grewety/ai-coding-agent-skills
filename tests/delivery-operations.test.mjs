@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { date, digest, exampleId, exists, gitIn, markdown, note, privateNote, read, run, scratch, setupProviderProbe, skills, snapshotFiles, wiki, write } from "./delivery-operations-fixture.mjs";
+import { date, digest, exampleId, exists, gitIn, markdown, note, privateFixtureDirectory, privateNote, read, run, scratch, setupProviderProbe, skills, snapshotFiles, wiki, write } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
 import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 
@@ -513,14 +513,62 @@ test("publication-pending custody survives transitive prerequisite regression", 
     },
   };
   const { claimProjection, runClaim, checkLaneCustody } = await loadWiki("wiki-claims");
-  const { briefShip } = await loadWiki("wiki");
+  const { briefMove, briefNew, briefShip } = await loadWiki("wiki");
   const options = { project: "demo", "change-id": dependent, owner: "alice" };
   const action = (name, override = {}) => runClaim(local, { ...options, action: name, ...override }, fixture);
   const held = action("acquire");
   assert.deepEqual(claimProjection(local, "demo", [dependent], options, fixture)[dependent].dependencies.observations,
     [{ changeId: windowsHerdr, observation: "stale-pr-open" }]);
   assert.throws(() => action("acquire", { "change-id": windowsHerdr, owner: undefined }), { result: "already-published", exitCode: 1 });
-  assert.match(briefShip(local, { ...options, commit: tip, date: "2026-03-01", summary: "Pending publication" }, { fixture }), /brief-ship ok/);
+  gitIn(local, "config", "user.name", "Wiki Fixture");
+  gitIn(local, "config", "user.email", "wiki@example.com");
+  const { generateChangeId } = await loadWiki("lib");
+  const mint = (slug) => generateChangeId(slug, 0, Buffer.alloc(10));
+  const intakePath = `projects/demo/briefs/later/${mint("atomic-intake")}.md`;
+  await mkdir(path.dirname(path.join(local, intakePath)));
+  await write(local, intakePath, "# Already staged\n");
+  gitIn(local, "add", "--", intakePath);
+  await rm(path.join(local, intakePath));
+  const newBrief = () => briefNew(local, { project: "demo", owner: "alice", slug: "atomic-intake", title: "Atomic intake",
+    lane: "later", commitTransition: true }, { fixture, mint });
+  assert.throws(newBrief, /existing staged, unstaged/);
+  assert.equal(gitIn(local, "show", `:${intakePath}`), "# Already staged");
+  gitIn(local, "reset", "--quiet", "HEAD", "--", intakePath);
+  const minted = newBrief();
+  assert.equal(gitIn(local, "show", "--format=", "--name-only", "HEAD"), `projects/demo/briefs/later/${minted}.md`);
+  const nextPath = `projects/demo/briefs/next/${dependent}.md`;
+  const nextBytes = await read(local, nextPath);
+  await write(local, nextPath, nextBytes + "\nPending edit\n");
+  const move = () => briefMove(local, { ...options, lane: "now", commitTransition: true }, { fixture });
+  assert.throws(move, /existing staged, unstaged/);
+  gitIn(local, "add", "--", nextPath);
+  assert.throws(move, /existing staged, unstaged/);
+  gitIn(local, "reset", "--quiet", "HEAD", "--", nextPath);
+  await write(local, nextPath, nextBytes);
+  const hooks = path.join(root, "reject-commit");
+  await mkdir(hooks);
+  await writeFile(path.join(hooks, "pre-commit"), "#!/bin/sh\necho 'fixture refused commit' >&2\nexit 1\n", { mode: 0o755 });
+  gitIn(local, "config", "core.hooksPath", hooks);
+  const priorIndex = gitIn(local, "ls-files", "--stage");
+  assert.throws(move, /fixture refused commit/);
+  assert.equal(await read(local, nextPath), nextBytes);
+  assert.equal(gitIn(local, "ls-files", "--stage"), priorIndex);
+  assert.equal(gitIn(local, "status", "--porcelain"), "");
+  gitIn(local, "config", "--unset", "core.hooksPath");
+  assert.equal(move(), "brief-move ok");
+  assert.deepEqual(gitIn(local, "show", "--format=", "--name-only", "--no-renames", "HEAD").split("\n"),
+    [nextPath, `projects/demo/briefs/now/${dependent}.md`]);
+  const nowPath = `projects/demo/briefs/now/${dependent}.md`;
+  const nowBytes = await read(local, nowPath);
+  const ship = () => briefShip(local, { ...options, commit: tip, commitTransition: true, date: "2026-03-01", summary: "Pending publication" }, { fixture });
+  await write(local, nowPath, nowBytes + "\nPending edit\n");
+  gitIn(local, "add", "--", nowPath);
+  assert.throws(ship, /existing staged, unstaged/);
+  assert.equal(action("verify").record.state, "working");
+  gitIn(local, "reset", "--quiet", "HEAD", "--", nowPath);
+  await write(local, nowPath, nowBytes);
+  assert.match(ship(), /brief-ship ok/);
+  assert.equal(gitIn(local, "status", "--porcelain"), "");
   regressed = true;
   assert.throws(() => action("verify"), { result: "dependency-blocked", exitCode: 6 });
   const projection = claimProjection(local, "demo", [dependent], options, {
@@ -549,10 +597,13 @@ test("1.8.1 pre-claims baseline remains upgradeable with local content intact", 
   const baselinePath = "_meta/baseline/1.json";
   const previous = JSON.parse(await read(root, baselinePath));
   const runtime = JSON.parse(await read(root, runtimePath));
-  delete runtime[claimPath];
-  await rm(path.join(root, claimPath));
+  const additions = new Set([claimPath, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs"]);
+  for (const file of additions) {
+    delete runtime[file];
+    await rm(path.join(root, file));
+  }
   await write(root, runtimePath, JSON.stringify(runtime) + "\n");
-  const preClaims = canonicalBaseline(previous.manifest.filter((entry) => entry.path !== claimPath).map((entry) =>
+  const preClaims = canonicalBaseline(previous.manifest.filter((entry) => !additions.has(entry.path)).map((entry) =>
     entry.path === runtimePath ? { ...entry, sha256: digest(JSON.stringify(runtime) + "\n") } : entry));
   await write(root, baselinePath, JSON.stringify({ ...previous, skill_version: "1.8.1", ...preClaims }, null, 2) + "\n");
   await write(root, "private-notes.md", "Keep this adopter note.\n");
@@ -566,7 +617,7 @@ test("1.8.1 pre-claims baseline remains upgradeable with local content intact", 
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.9.0");
+  assert.equal(upgraded.recorded.skill_version, "1.10.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -711,6 +762,7 @@ test("the Supervisor CLI playbooks use portable examples and external model sele
 test("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {
   const { prepareDriverPrompt } = await loadSupervisor("driver-prompt");
   const root = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "brief-$'")));
+  privateFixtureDirectory(root);
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = path.join(root, "changes", exampleId);
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -735,6 +787,7 @@ test("private Driver briefs preserve literal bytes, quote paths and bind retries
 test("descriptor publication preserves destination and rejects hard-linked records", async t => {
   const { publishBytes, readBytes, unlinkPublishedStage } = await loadSupervisor("record-io");
   const directory = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "record-")));
+  privateFixtureDirectory(directory);
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = path.join(directory, "record");
   const alias = path.join(directory, "alias");
@@ -756,7 +809,7 @@ test("descriptor publication preserves destination and rejects hard-linked recor
 
 test("Wave-Train recovers its interrupted claim and settlement staging links", async t => {
   const { claimWave, settleWave, grantDigest } = await loadSupervisor("wave-train");
-  const directory = await scratch(t);
+  const directory = privateFixtureDirectory(await scratch(t));
   const grant = { schema_version: 1, grant_id: "train-one", project: "alpha", issued_at_ms: 1000,
     expires_at_ms: 7200000, max_waves: 2, max_wall_hours: 1, pause_file: "pause-train-one",
     auto_promote_loop_improvements: false };
@@ -1030,6 +1083,7 @@ test("delivery watch runs from a private copy and rejects a drifted dependency",
   const records = path.join(root, "records");
   await mkdir(pkg, { mode: 0o700 });
   await mkdir(records, { mode: 0o700 });
+  privateFixtureDirectory(records);
   const entrypoint = path.join(pkg, "entry.mjs");
   const dependency = path.join(pkg, "dependency.mjs");
   const entrySource = 'import { state } from "./dependency.mjs"; import { readFileSync } from "node:fs";' +
@@ -1054,6 +1108,7 @@ test("delivery watch runs from a private copy and rejects a drifted dependency",
 
 test("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "herdr-stdin-")));
+  privateFixtureDirectory(root);
   t.after(() => rm(root, { recursive: true, force: true }));
   const runner = fileURLToPath(new URL("release-train-supervisor/scripts/herdr-windows-run.mjs", skills));
   const attempt = "fixture-attempt";
@@ -1145,7 +1200,7 @@ async function repoPair(t, remote = "https://github.com/team/alpha.git") {
   const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   for (const dir of [vault, repo]) {
     await mkdir(dir);
-    gitIn(dir, "init", "-q");
+    gitIn(dir, "init", "-qb", "main");
   }
   gitIn(repo, "remote", "add", "origin", remote);
   return { root, vault, repo };
@@ -1427,7 +1482,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.equal(await read(vault, "_meta/local.md"), annotated);
   assert.equal(await read(vault, "projects/alpha/TRAIN.md"), train);
   const beta = path.join(root, "beta$$$&");
-  await mkdir(beta); run("git", ["init", "-q", beta]);
+  await mkdir(beta); run("git", ["init", "-qb", "main", beta]);
   commitFixture(beta);
   gitIn(beta, "remote", "add", "origin", "https://github.com/team/beta.git");
   await registerProject(root, vault, () => addProject(vault, { project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true }));
@@ -1435,6 +1490,8 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.ok((await read(vault, "_meta/local.md")).endsWith("\n\n# Private bindings\n\nPrivate notes must survive.\n"));
   const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
   assert.match(invoke("doctor"), /local:alpha:repo.*valid git checkout/);
+  gitIn(vault, "add", "--all");
+  commitFixture(vault);
   assert.doesNotThrow(() => invoke("reconcile"));
   assert.throws(() => invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now"), /Later or Parked/);
   const id = await seedExistingBrief(vault, "alpha", "one", "One");
@@ -1694,6 +1751,8 @@ test("operator scoping preserves safety and compares same-ref fork PRs at pinned
   await write(vault,privateNote,binding);
   const teammate=path.join(root,`alpha-${other}`);
   gitIn(repo,"worktree","add","-qb",`change/${other}/implementation`,teammate);
+  gitIn(vault, "add", "--all");
+  commitFixture(vault);
   await t.test("WIKI_OPERATOR scopes the CLI even when a teammate's change is inside a branch path",()=>{
     const output=run(process.execPath,[wikiCli,"reconcile","--root",vault,"--json"],{env:{...process.env,WIKI_OPERATOR:"alice"}});
     const result=JSON.parse(output);
@@ -2030,13 +2089,19 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
 });
 
 async function waveFixture(t) {
-  const { root, vault, repo } = await repoPair(t);
+  const { root, vault: primary, repo } = await repoPair(t);
+  gitIn(repo, "symbolic-ref", "HEAD", "refs/heads/main");
+  gitIn(primary, "symbolic-ref", "HEAD", "refs/heads/main");
   commitFixture(repo);
   const { initVault, addProject } = await loadWiki("scaffold");
-  boot(initVault, vault);
-  await registerProject(root, vault, () => addProject(vault, {
+  boot(initVault, primary);
+  await registerProject(root, primary, () => addProject(primary, {
     project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true,
   }));
+  gitIn(primary, "add", "--all");
+  commitFixture(primary);
+  const vault = path.join(root, "linked-wiki");
+  gitIn(primary, "worktree", "add", "-qb", "wave-fixture", vault);
   const cli = path.join(vault, "scripts/wiki.mjs");
   const invoke = (...args) => run(process.execPath, [cli, "--root", vault, ...args]);
   const id = (slug) => `${slug}-01arz3ndektsv4rrffq69g5fav`;
@@ -2053,11 +2118,115 @@ async function waveFixture(t) {
     return changeId;
   };
   const plan = (...args) => JSON.parse(invoke("wave-plan", "--json", ...args));
-  return { root, vault, repo, cli, invoke, put, plan, id };
+  return { root, vault, primary, repo, cli, invoke, put, plan, id };
 }
 
 const recommendedIds = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
 const blockersFor = (plan, changeId) => plan.excluded.find(({ brief }) => brief.changeId === changeId)?.blockers ?? [];
+
+test("wiki and Supervisor ship identical private record I/O", async () => {
+  const scripts = ["wiki-delivery-sync", "release-train-supervisor"].map((name) =>
+    readFile(new URL(`${name}/scripts/record-io.mjs`, skills)));
+  const [wikiBytes, supervisorBytes] = await Promise.all(scripts);
+  assert.deepEqual(wikiBytes, supervisorBytes);
+});
+
+test("wiki CLI recognizes both shipment SHA forms with a scoped commit", async (t) => {
+  const { vault, invoke, put } = await waveFixture(t);
+  const id = await put("shipment", {}, { lane: "now" });
+  const args = ["brief-ship", "--project", "alpha", "--change-id", id, "--summary", "Ship fixture"];
+  for (const shaFlag of ["--shipped-commit", "--commit"]) {
+    assert.throws(() => invoke(...args, shaFlag, "a".repeat(40), "--commit"), /existing staged, unstaged, untracked/);
+  }
+  assert.throws(() => invoke("log-new", "--project", "alpha", "--slug", "fixture", "--title", "brief-ship",
+    "--summary", "Record fixture", "--commit=abc1234"), /does not take an argument/);
+  assert.match(gitIn(vault, "status", "--porcelain"), /shipment/);
+});
+
+test("wiki log commits stay path-scoped and roll back strict validation failures", async (t) => {
+  const { vault, primary, invoke } = await waveFixture(t);
+  gitIn(vault, "config", "user.name", "Wiki Fixture");
+  gitIn(vault, "config", "user.email", "wiki@example.com");
+  await write(vault, "unrelated.md", "Already staged\n");
+  gitIn(vault, "add", "--", "unrelated.md");
+  await write(vault, "unrelated.md", "Unstaged follow-up\n");
+  const pending = gitIn(vault, "status", "--porcelain");
+  const staged = gitIn(vault, "show", ":unrelated.md");
+  invoke("log-new", "--project", "wiki", "--slug", "checked", "--summary", "Completed a check", "--date", date, "--commit", "--message", "docs: record a check");
+  assert.equal(gitIn(vault, "log", "-1", "--format=%s"), "docs: record a check");
+  assert.equal(gitIn(vault, "show", "--format=", "--name-only", "HEAD"), "logs/2026-01/2026-01-12-checked.md");
+  const last = gitIn(vault, "rev-parse", "HEAD");
+  assert.throws(() => invoke("log-new", "--project", "wiki", "--slug", "bad",
+    "--summary", "local path /home/example/file", "--date", date, "--commit"), /Strict wiki-check rejected/);
+  assert.equal(gitIn(vault, "rev-parse", "HEAD"), last);
+  assert.equal(await exists(path.join(vault, "logs/2026-01/2026-01-12-bad.md")), false);
+  assert.equal(gitIn(vault, "status", "--porcelain"), pending);
+  assert.equal(gitIn(vault, "show", ":unrelated.md"), staged);
+  assert.equal(await read(vault, "unrelated.md"), "Unstaged follow-up\n");
+  assert.equal(gitIn(primary, "status", "--porcelain"), "");
+});
+
+test("linked wiki surfaces private runtime state and gates on both primary checkouts", async (t) => {
+  const { root, vault, primary, repo, invoke, put, plan } = await waveFixture(t);
+  gitIn(primary, "config", "extensions.worktreeConfig", "true");
+  const id = await put("runtime", {}, { lane: "now" });
+  const linkedProduct = path.join(root, "linked-product");
+  gitIn(repo, "worktree", "add", "-qb", `change/${id}`, linkedProduct);
+  const records = path.join(root, "records");
+  await mkdir(records, { mode: 0o700 });
+  privateFixtureDirectory(records);
+  const args = ["--project", "alpha", "--change-id", id, "--records-root", records];
+  const liveHead = gitIn(linkedProduct, "rev-parse", "HEAD");
+  const state = { worktree_head: liveHead, prs: "7", checks: "verify running", next_action: "Read original check result" };
+  const snapshot = gitIn(vault, "status", "--porcelain");
+  const cli = path.join(vault, "scripts/wiki.mjs");
+  run(process.execPath, [cli, "--root", vault, "runtime-state", ...args], {
+    input: JSON.stringify(state), stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, LANG: "de_DE.UTF-8", LC_ALL: "de_DE.UTF-8" },
+  });
+  assert.throws(() => invoke("view", "--project", "alpha", "--records-root", "records"), /must be an absolute path/);
+  assert.deepEqual(JSON.parse(await read(records, `changes/${id}/runtime-state.json`)).state, state);
+  assert.match(invoke("view", "--project", "alpha", "--records-root", records), /verify running/);
+  const report = JSON.parse(invoke("reconcile", "--change-id", id, "--records-root", records, "--json"));
+  assert.deepEqual(report.runtime[id], state);
+  assert.equal(report.drift, false);
+  const { reconcile } = await loadWiki("wiki");
+  const repository = { full_name: "team/alpha", html_url: "https://github.com/team/alpha" };
+  const pull = { number: 7, state: "open", html_url: `${repository.html_url}/pull/7`,
+    head: { ref: `change/${id}`, sha: liveHead, repo: repository }, base: { ref: "main", sha: liveHead, repo: repository } };
+  const remote = reconcile(vault, { changeId: id, recordsRoot: records, online: true, githubApi(host, endpoint) {
+    assert.equal(host, "github.com");
+    if (endpoint === "repos/team/alpha/pulls?state=open&per_page=100") return [[pull]];
+    if (endpoint === "repos/team/alpha/pulls/7") return pull;
+    assert.fail(endpoint);
+  } });
+  assert.equal(remote.online, "verified");
+  assert.equal(remote.drift, false);
+  assert.ok(remote.messages.some((message) => message.includes(`live PR #7 ${id}: ${liveHead}`)));
+  assert.equal(gitIn(vault, "status", "--porcelain"), snapshot);
+  const doctor = JSON.parse(invoke("doctor", "--json"));
+  assert.ok(doctor.checks.some(({ name, status }) => name === "local:alpha:repo" && status === "ok"));
+  const alias = path.join(root, "workspace-alias");
+  await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+  const aliasedVault = path.join(alias, path.basename(vault));
+  const aliasReport = JSON.parse(run(process.execPath, [cli, "--root", aliasedVault, "reconcile", "--change-id", id, "--json"]));
+  assert.equal(aliasReport.drift, false);
+  assert.throws(() => invoke("view", "--project", "alpha", "--records-root", path.join(alias, "records")), /must use its canonical path/);
+  gitIn(repo, "branch", "-m", "trunk");
+  gitIn(repo, "update-ref", "refs/remotes/origin/trunk", liveHead);
+  gitIn(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+  assert.doesNotThrow(() => plan("--project", "alpha"));
+  assert.match(invoke("reconcile", "--change-id", id), /reconcile ok \(alpha trunk /);
+  await write(primary, "dirty.md", "dirty wiki primary");
+  assert.throws(() => plan("--project", "alpha"), /Wiki primary checkout dirty/);
+  assert.throws(() => invoke("reconcile", "--change-id", id), (error) => /Wiki primary checkout dirty/.test(error.stdout));
+  await rm(path.join(primary, "dirty.md"));
+  await write(repo, "dirty.md", "dirty product primary");
+  assert.throws(() => plan("--project", "alpha"), /alpha primary checkout dirty/);
+  await rm(path.join(repo, "dirty.md"));
+  await rename(linkedProduct, path.join(root, "unregistered-product"));
+  assert.throws(() => plan("--project", "alpha"), /alpha stale or orphaned worktree registration/);
+});
 
 testWaveTrain({
   async loadWiki(script) {
@@ -2230,8 +2399,6 @@ test("wave-plan is read-only across both roots in all output and error modes", a
   const a = await put("a", { github_issue: "https://github.com/team/alpha/issues/7" });
   const { preload, calls } = await setupProviderProbe(root);
   const invoke = (...args) => run(process.execPath, [...preload, cli, "--root", vault, ...args]);
-  await write(repo, "untouched.md", "uncommitted fixture");
-  gitIn(repo, "add", "untouched.md");
   gitIn(vault, "add", "projects");
   const before = await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]);
   assert.match(invoke("wave-plan"), new RegExp(a));
@@ -2251,9 +2418,7 @@ test("wave-plan is read-only across both roots in all output and error modes", a
   }
   assert.deepEqual(await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]), before);
   gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/wrong.git");
-  const drift = JSON.parse(invoke("wave-plan", "--project", "alpha", "--json"));
-  assert.equal(drift.topSingle, null);
-  assert.match(blockersFor(drift, a)[0].detail, /Repository identity/);
+  assert.throws(() => invoke("wave-plan", "--project", "alpha", "--json"), /primary checkout binding is missing or unverified/);
   assert.equal(await exists(calls), false, "planning makes no provider CLI calls");
 });
 
@@ -2655,7 +2820,7 @@ test("split overlap helpers retain conflict detection through the public CLI mod
 });
 
 test("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
-  const root = await scratch(t);
+  const root = privateFixtureDirectory(await scratch(t));
   const dir = path.join(root, exampleId);
   await mkdir(dir, { mode: 0o700 });
   const args = [handoverCli, "--records-dir", root, "--change-id", exampleId];
@@ -2709,7 +2874,7 @@ test("Driver handover CLI validates before atomic replacement and reads decision
 
 test("Windows handover retries verify staged identity and bytes before publication",async(t)=>{
   const {publishHandover}=await import(new URL("release-train-supervisor/scripts/handover-write.mjs",skills));
-  const root=await scratch(t);
+  const root=privateFixtureDirectory(await scratch(t));
   const directory=path.join(root,exampleId);
   await mkdir(directory,{mode:0o700});
   const final=path.join(directory,"driver-handover.json");

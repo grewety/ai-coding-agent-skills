@@ -25,7 +25,7 @@ export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 export const yearMonthPattern = /^\d{4}-\d{2}$/;
 export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
-export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-claim", "brief-move", "brief-ship", "log-new", "view", "recap", "reconcile", "overlap-check", "wave-plan", "wave-recap", "doctor"];
+export const wikiSubcommands = ["init", "project-add", "upgrade", "brief-new", "brief-claim", "brief-move", "brief-ship", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "wave-recap", "doctor"];
 
 export function validCalendarDate(value) {
   if (typeof value !== "string" || !datePattern.test(value)) return false;
@@ -164,13 +164,13 @@ export function atomicWrite(file, content, options) {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(12).toString("hex")}.tmp`);
   writeFileSync(tmp, Buffer.isBuffer(content) || content.endsWith("\n") ? content : `${content}\n`, { flag: "wx" });
+  const staged = options?.captureIdentity ? stagedSnapshot(tmp) : null;
   if (options?.createOnly) {
     try { linkSync(tmp, file); }
     finally { unlinkSync(tmp); }
-    return;
+  } else {
+    renameWithRetry(tmp, file, options);
   }
-  const staged = options?.captureIdentity ? stagedSnapshot(tmp) : null;
-  renameWithRetry(tmp, file, options);
   if (staged) {
     const published = fileSnapshot(file);
     const current = lstatSync(file, {bigint: true});
@@ -296,8 +296,8 @@ export function localGitEnv() {
   return { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
 }
 
-export function git(cwd, args, { allowFailure = false, maxBuffer = 1024 * 1024 } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer, env: localGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+export function git(cwd, args, { allowFailure = false, maxBuffer = 1024 * 1024, env } = {}) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer, env: { ...localGitEnv(), ...env }, stdio: ["ignore", "pipe", "pipe"] });
   if (result.error) throw result.error;
   if (result.status !== 0 && !allowFailure) {
     throw new Error((result.stderr || result.stdout || `git ${args.join(" ")} failed`).trim());
@@ -428,10 +428,13 @@ export function verifyRegisteredWorktree(wt, common) {
     const root = path.resolve(wt.path);
     if (!sameNativePath(realpathSync(root), root) || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root) ||
         !sameNativePath(gitAbsolutePath(root, "--git-common-dir"), common)) return null;
+    if (lstatSync(path.join(root, ".git")).isSymbolicLink()) return null;
     const directory = gitAbsolutePath(root, "--absolute-git-dir");
     if (wt.isPrimary ? !sameNativePath(directory, common) : !directory || !sameNativePath(path.dirname(directory), path.join(common, "worktrees"))) return null;
     if (!wt.isPrimary) {
-      const pointer = readText(path.join(directory, "gitdir")).replace(gitPathTerminator, "");
+      const registration = path.join(directory, "gitdir");
+      if (!lstatSync(registration).isFile()) return null;
+      const pointer = readText(registration).replace(gitPathTerminator, "");
       if (!sameNativePath(path.resolve(directory, pointer), path.join(root, ".git"))) return null;
     }
     const branchResult = git(root, ["symbolic-ref", "--quiet", "HEAD"], { allowFailure: true });

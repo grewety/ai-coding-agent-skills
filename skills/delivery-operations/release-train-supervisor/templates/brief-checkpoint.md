@@ -7,9 +7,6 @@ lane: now
 status: blocked
 stage: finish-ready
 github_issue: 73
-prs: []
-next_action: Verify the exact candidate and present the protected finish Decision Card
-worktree_head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 updated: "2026-01-12"
 ---
 
@@ -17,4 +14,4 @@ updated: "2026-01-12"
 
 Use these frontmatter fields on the existing brief. Use the brief body for its
 original outcome, invariants and acceptance. Keep the candidate review, gate
-evidence and host settings in private Driver records.
+evidence, host settings and runtime observations in private Driver records.

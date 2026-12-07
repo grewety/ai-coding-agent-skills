@@ -6,7 +6,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { date, digest, exists, gitIn, note, read, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
+import { date, digest, exists, gitIn, note, privateFixtureDirectory, read, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
 
 export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
@@ -17,6 +17,8 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const secondSkill = `${category}/release-train-supervisor`;
     for (const directory of [firstSkill, secondSkill]) await mkdir(path.join(repo, directory), { recursive: true });
     await write(repo, categoryFile, "# Category contract\n");
+    gitIn(repo, "add", "--", categoryFile);
+    gitIn(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "record fixture contract");
     const projectPath = "projects/alpha/PROJECT.md";
     const original = await read(vault, projectPath);
     const profile = original.replace("---\n", `---\nparallel_companions: ${categoryFile}\n`);
@@ -53,11 +55,13 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const recordedPath = "_meta/baseline/1.json";
     assert.ok(recorded);
     const recordedBytes = await read(root,recordedPath);
-    await write(root,recordedPath,recordedBytes.replace('"skill_version": "1.9.0"','"skill_version": "1.7.2"'));
+    await write(root,recordedPath,recordedBytes.replace('"skill_version": "1.10.0"','"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
     const manifest = JSON.parse(await read(root, manifestFile));
-    delete manifest[claims];
-    await rm(path.join(root, claims));
+    for (const file of [claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs"]) {
+      delete manifest[file];
+      await rm(path.join(root, file));
+    }
     const recapBytes = await read(root, recap);
     delete manifest[recap];
     await write(root, manifestFile, JSON.stringify(manifest));
@@ -172,6 +176,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const records = path.join(root, "records");
     const alias = "nested/verification.json";
     await mkdir(path.join(records, "nested"), { recursive: true });
+    privateFixtureDirectory(records);
     const args = ["--project", "alpha", "--evidence-root", records, "--wave-record", alias];
     const expectStderr = (command, reason) => assert.throws(command, (error) => {
       assert.equal(String(error.stderr).trim(), `Wave verification record ${alias}: ${reason}`);
@@ -208,6 +213,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const { root, vault, repo, invoke, put } = await waveFixture(t);
     const records = path.join(root, "records");
     await mkdir(records);
+    privateFixtureDirectory(records);
     const recordFile = "verification.json";
     const source = "friction.json";
     const header = { schema_version: 1, project: "alpha", wave_id: "wave-amy" };
@@ -348,7 +354,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
   });
 
   async function trainFixture(t, settings = {}) {
-    const directory = await scratch(t);
+    const directory = privateFixtureDirectory(await scratch(t));
     const train = await loadTrain();
     const grant = { schema_version: 1, grant_id: "train-one", project: "alpha", issued_at_ms: 1000,
       expires_at_ms: 7_200_000, max_waves: 2, max_wall_hours: 1, pause_file: "pause-train-one",

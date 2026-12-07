@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -35,6 +35,8 @@ import {
   withLock,
 } from "./lib.mjs";
 import { doctor } from "./wiki-check.mjs";
+import { prepareTransition } from "./wiki-transition.mjs";
+import { canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
 import { checkLaneCustody, claimProjectConfigured, claimProjection, requireIntakeOwner, runClaim } from "./wiki-claims.mjs";
 export { doctor } from "./wiki-check.mjs";
 import { overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
@@ -45,240 +47,80 @@ export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
-const help = `Usage:
-  node scripts/wiki.mjs <command> [options]
+import { help, subcommandHelp } from "./wiki-help.mjs";
 
-Commands:
-  init        Preview or initialize a selected Git vault
-  project-add Preview or register a project without modifying its repository
-  upgrade     Preview runtime and baseline changes, or record verified provenance
-  brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
-  brief-claim Verify or update protected brief custody
-  brief-move  Move an active brief between lanes
-  brief-ship  Stamp and archive a brief into briefs/shipped/YYYY-MM/
-  log-new     Create a monthly non-release log entry under logs/YYYY-MM/
-  view        Render a terminal summary of release-train lanes
-  recap       Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls
-  reconcile   Compare briefs/now/ against local Git; use --online for GitHub
-  overlap-check  Verify candidate scopes, dependencies and optional remote overlap evidence
-  wave-plan   Recommend a read-only Driver wave and list wiki observations
-  wave-recap  Audit retained wave verification and friction evidence
-  doctor      Run local preflight; use --online to check GitHub authentication
-
-Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
-`;
-
-const subcommandHelp = {
-  init: `Usage:
-  node scripts/wiki.mjs init --root <git-vault> --dry-run
-  node scripts/wiki.mjs init --root <git-vault> --confirm --preview-id <id>
-
-Preview initialization before writing. Existing conflicting files require reconciliation.`,
-  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
-  upgrade: `Usage:
-  node scripts/wiki.mjs upgrade --root <git-vault> --dry-run [--establish-baseline]
-  node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --confirm
-  node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --establish-baseline --confirm-establishment [--acknowledge-customizations]
-
-Preview offline. Reconcile replacements manually, then preview again.
-Establishing a legacy baseline requires its own preview and confirmation.`,
-  "brief-new": `Usage:
-  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked> [--owner <handle>] [--root <dir>]
-
-Description:
-  Mint a new brief with an invariant <slug>-<ulid> filename in briefs/<lane>/.
-
-Example:
-  node scripts/wiki.mjs brief-new --project wiki --slug cache-tuning --title "Cache tuning" --lane later`,
-
-  "brief-claim": `Usage:
-  node scripts/wiki.mjs brief-claim <acquire|renew|steal|revoke|release|gc|verify|inspect|settle|card|owner|watch>
-    --project <name> --change-id <id> [--owner <handle>] [--state <lease-class>] [--ttl <90m|6h>]
-    [--operation <action>] [--new-owner <handle>] [--card <file> --confirm] [--clock-override] [--root <dir>]
-  node scripts/wiki.mjs brief-claim card --project <name> --operation roster --owners <handles> [--owner <handle>]
-  node scripts/wiki.mjs brief-claim roster --project <name> --owners <handles> --card <file> --confirm [--owner <handle>]
-  node scripts/wiki.mjs brief-claim verify --project <name> --operation roster --card <file> --confirm [--owner <handle>]
-
-Claims use the protected canonical ledger. inspect reads holder status and refreshes
-private evidence. settle uses a fresh observation to resolve an uncertain append or
-retire a superseded local checkpoint. Neither appends to the ledger.
-watch runs timer-driven renewals. card prints JSON for operator review before a
-confirmed ownership or roster edit, takeover or revocation. Include the confirming
-operator in the first roster and use the exact same card to apply and verify it.
-Exit 1 with already-published marks a lifecycle refusal. Custody codes are claimed (2),
-foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-blocked (6),
-ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
-
-  "brief-move": `Usage:
-  node scripts/wiki.mjs brief-move --project <name> --change-id <id> --lane <lane> [--dry-run] [--expected-sha <sha256>] [--root <dir>]
-
-Description:
-  Move an active brief across now/next/later/parked via git mv without renaming.
-
-Options:
-  --dry-run                Preview the move without modifying files or acquiring the lock
-  --expected-sha <sha256>  Compare-and-swap guard against concurrent edits (64-char SHA-256 of source file)
-  --expected-head <oid>   Require the current wiki HEAD to match the verified commit
-  --upstream-ref <ref>   Read a refreshed refs/remotes/... ref for --expected-upstream
-  --expected-upstream <oid>  Require the tracking ref to match the verified shared commit
-
-Example:
-  node scripts/wiki.mjs brief-move --project wiki --change-id my-brief-01... --lane now --dry-run`,
-
-  "brief-ship": `Usage:
-  node scripts/wiki.mjs brief-ship --project <name> --change-id <id> --summary <text> --commit <sha> [--receipt <sha>] [--issue <n>] [--prs <n,n>] [--date YYYY-MM-DD] [--dry-run] [--expected-sha <sha256>] [--root <dir>]
-
-Description:
-  Stamp shipping metadata onto an active brief and move it to briefs/shipped/YYYY-MM/<change_id>.md.
-
-Options:
-  --dry-run                Preview the closeout move without modifying files or acquiring the lock
-  --expected-sha <sha256>  Compare-and-swap guard against concurrent edits (64-char SHA-256 of source file)
-  --expected-head <oid>   Require the current wiki HEAD to match the verified commit
-  --upstream-ref <ref>   Read a refreshed refs/remotes/... ref for --expected-upstream
-  --expected-upstream <oid>  Require the tracking ref to match the verified shared commit
-
-Example:
-  node scripts/wiki.mjs brief-ship --project wiki --change-id my-brief-01... --summary "Hardened validator" --commit abc1234 --dry-run`,
-
-  "log-new": `Usage:
-  node scripts/wiki.mjs log-new --project <name> --slug <slug> --summary <text> [--title <title>] [--date YYYY-MM-DD] [--root <dir>]
-
-Description:
-  Create a non-release activity note under logs/YYYY-MM/YYYY-MM-DD-<slug>.md.
-
-Example:
-  node scripts/wiki.mjs log-new --project wiki --slug audit --summary "Completed quarterly audit"`,
-
-  view: `Usage:
-  node scripts/wiki.mjs view [--project <name>] [--root <dir>]
-
-Description:
-  Render a terminal summary of all release-train lanes and recent shipped briefs.
-
-Example:
-  node scripts/wiki.mjs view --project wiki`,
-
-  recap: `Usage:
-  node scripts/wiki.mjs recap [--project <name>] [--max-chars <n>] [--online] [--root <dir>]
-
-Description:
-  Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls, wrapped in untrusted-data framing comments.
-
-Options:
-  --project <name>   Limit active briefs to a single project (default: all projects)
-  --max-chars <n>    Maximum output length in characters (default: 2400, minimum: 200)
-
-Example:
-  node scripts/wiki.mjs recap --project wiki --max-chars 1800`,
-
-  reconcile: `Usage:
-  node scripts/wiki.mjs reconcile [--root <dir>] [--change-id <id> | --owner <handle>] [--online]
-
-Description:
-  Compare active briefs in briefs/now/ against Git custody. WIKI_OPERATOR selects
-  a public owner when no explicit selector is provided. --online verifies declared
-  GitHub issues and PRs and finds unlinked PRs on claimed branches.
-
-Example:
-  node scripts/wiki.mjs reconcile`,
-
-  "overlap-check": `Usage:
-  node scripts/wiki.mjs overlap-check --project <name> <change_id> [...] [--changes <ids>] [--online] [--json] [--root <dir>]
-
-Description:
-  Verify that 2 or more active briefs have disjoint scope and satisfied dependencies.
-  With --online, one or more briefs can be checked against immutable open PR comparisons.
-
-Options:
-  --project <name>   Target project under projects/<name> (required)
-  --changes <ids>    Comma-separated <change_id> list (alternative to positional IDs)
-  --json             Emit structured JSON output
-
-Example:
-  node scripts/wiki.mjs overlap-check --project ai-coding-agent-skills brief-a-01... brief-b-01...`,
-
-  "wave-plan": `Usage:
-  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
-
-Plan from open next briefs. The default driver limit is 3. Use --emit-prompt
-for an advisory Decision Card, or combine it with --json to include the card
-in the JSON result. Use --emit-handover for compact advisory JSON. Provide
---project, --evidence-root and --wave-record to include audited friction hints.
-Online planning refreshes private evidence. Planning performs no authoritative writes or launches.`,
-
-  "wave-recap": `Usage:
-  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--write-recap] [--write-briefs] [--root <dir>]
-
-Emit a JSON audit. The write flags separately persist the recap and later briefs.`,
-
-  doctor: `Usage:
-  node scripts/wiki.mjs doctor [--root <dir>] [--json] [--readiness-lint] [--online]
-
-Description:
-  Run a read-only preflight checking runtime ownership, baseline drift, Node version, core.hooksPath, private bindings, adapter files, and wiki-check.
-  --json includes the full baseline manifests. --online separately checks gh auth status.
-
-Example:
-  node scripts/wiki.mjs doctor`,
-};
+function parseWikiArgs(args) {
+  const config = {
+    args,
+    allowPositionals: true,
+    tokens: true,
+    options: {
+      root: { type: "string" },
+      project: { type: "string" },
+      repository: { type: "string" },
+      "repository-root": { type: "string" },
+      "repository-host": { type: "string" },
+      confirm: { type: "boolean", default: false },
+      online: { type: "boolean", default: false },
+      slug: { type: "string" },
+      title: { type: "string" },
+      lane: { type: "string" },
+      "change-id": { type: "string" },
+      summary: { type: "string" },
+      commit: { type: "boolean" },
+      "shipped-commit": { type: "string" },
+      "records-root": { type: "string" },
+      message: { type: "string" },
+      receipt: { type: "string", default: "none" },
+      issue: { type: "string" },
+      prs: { type: "string" },
+      date: { type: "string" },
+      "dry-run": { type: "boolean", default: false },
+      "preview-id": { type: "string" },
+      "establish-baseline": { type: "boolean" },
+      "confirm-establishment": { type: "boolean" },
+      "acknowledge-customizations": { type: "boolean" },
+      "expected-sha": { type: "string" },
+      "expected-head": { type: "string" },
+      "upstream-ref": { type: "string" },
+      "expected-upstream": { type: "string" },
+      "max-chars": { type: "string" },
+      "max-drivers": { type: "string" },
+      "emit-prompt": { type: "boolean", default: false },
+      "emit-handover": { type: "boolean" },
+      "evidence-root": { type: "string" },
+      "wave-record": { type: "string" },
+      "write-recap": { type: "boolean" },
+      "write-briefs": { type: "boolean" },
+      changes: { type: "string" },
+      owner: { type: "string" },
+      "new-owner": { type: "string" },
+      owners: { type: "string" },
+      "clock-override": { type: "boolean" },
+      card: { type: "string" },
+      operation: { type: "string" },
+      state: { type: "string" },
+      ttl: { type: "string" },
+      "readiness-lint": { type: "boolean" },
+      json: { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  };
+  const preliminary = parseArgs({ ...config, strict: false });
+  if (preliminary.positionals[0] === "brief-ship") {
+    for (const token of preliminary.tokens) {
+      if (token.kind !== "option" || token.name !== "commit") continue;
+      if (token.inlineValue) args[token.index] = `--shipped-commit=${token.value}`;
+      else if (/^[a-f0-9]{7,64}$/i.test(args[token.index + 1] ?? "")) args[token.index] = "--shipped-commit";
+    }
+  }
+  return parseArgs(config);
+}
 
 function main() {
   let parsed;
   try {
-    parsed = parseArgs({
-      args: process.argv.slice(2),
-      allowPositionals: true,
-      tokens: true,
-      options: {
-        root: { type: "string" },
-        project: { type: "string" },
-        repository: { type: "string" },
-        "repository-root": { type: "string" },
-        "repository-host": { type: "string" },
-        confirm: { type: "boolean", default: false },
-        online: { type: "boolean", default: false },
-        slug: { type: "string" },
-        title: { type: "string" },
-        lane: { type: "string" },
-        "change-id": { type: "string" },
-        summary: { type: "string" },
-        commit: { type: "string" },
-        receipt: { type: "string", default: "none" },
-        issue: { type: "string" },
-        prs: { type: "string" },
-        date: { type: "string" },
-        "dry-run": { type: "boolean", default: false },
-        "preview-id": { type: "string" },
-        "establish-baseline": { type: "boolean" },
-        "confirm-establishment": { type: "boolean" },
-        "acknowledge-customizations": { type: "boolean" },
-        "expected-sha": { type: "string" },
-        "expected-head": { type: "string" },
-        "upstream-ref": { type: "string" },
-        "expected-upstream": { type: "string" },
-        "max-chars": { type: "string" },
-        "max-drivers": { type: "string" },
-        "emit-prompt": { type: "boolean", default: false },
-        "emit-handover": { type: "boolean" },
-        "evidence-root": { type: "string" },
-        "wave-record": { type: "string" },
-        "write-recap": { type: "boolean" },
-        "write-briefs": { type: "boolean" },
-        changes: { type: "string" },
-        owner: { type: "string" },
-        "new-owner": { type: "string" },
-        owners: { type: "string" },
-        "clock-override": { type: "boolean" },
-        card: { type: "string" },
-        operation: { type: "string" },
-        state: { type: "string" },
-        ttl: { type: "string" },
-        "readiness-lint": { type: "boolean" },
-        json: { type: "boolean", default: false },
-        help: { type: "boolean", short: "h", default: false },
-      },
-    });
+    parsed = parseWikiArgs(process.argv.slice(2));
   } catch (error) {
     console.error(`${error.message}\nHint: run "node scripts/wiki.mjs --help" for usage.`);
     process.exitCode = 1;
@@ -334,8 +176,20 @@ function main() {
     return;
   }
 
-  const root = path.resolve(values.root ?? vaultRoot());
   try {
+    const selectedRoot = path.resolve(values.root ?? vaultRoot());
+    const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
+    if (values["records-root"] !== undefined && !["runtime-state", "view", "reconcile"].includes(command)) {
+      throw new Error("--records-root requires runtime-state, view or reconcile");
+    }
+    if ((values.commit || values.message !== undefined) && !["brief-new", "brief-move", "brief-ship", "log-new"].includes(command)) {
+      throw new Error("--commit and --message require a durable brief or log transition");
+    }
+    if (values.message !== undefined && !values.commit) throw new Error("--message requires --commit");
+    if (values.commit && values["dry-run"]) throw new Error("Select one of --commit and --dry-run");
+    if (values["shipped-commit"] !== undefined && command !== "brief-ship") throw new Error("--shipped-commit requires brief-ship");
+    values.commitTransition = values.commit;
+    values.commit = values["shipped-commit"];
     if (["expected-head","upstream-ref","expected-upstream"].some((key) => values[key] !== undefined) &&
         !["brief-move","brief-ship"].includes(command)) throw new Error("Wiki revision checks require brief-move or brief-ship");
     if (values.owner !== undefined && !["brief-new", "brief-claim", "brief-move", "brief-ship", "reconcile", "overlap-check", "wave-plan"].includes(command)) {
@@ -418,8 +272,17 @@ function main() {
       console.log(rel);
       return;
     }
+    if (command === "runtime-state") {
+      const project = requireProject(root, values.project, command);
+      const id = requireChangeId(values["change-id"], command);
+      const brief = locateActiveBrief(root, project, id);
+      const data = parseFrontmatter(readText(brief)).data;
+      if (data.project !== project || data.change_id !== id) throw new Error("Runtime brief identity mismatch");
+      storeRuntime(values["records-root"] ?? process.env.RECORDS_ROOT, project, id);
+      return;
+    }
     if (command === "view") {
-      console.log(renderView(root, values.project));
+      console.log(renderView(root, values.project, values["records-root"] ?? process.env.RECORDS_ROOT));
       return;
     }
     if (command === "recap") {
@@ -427,7 +290,7 @@ function main() {
       return;
     }
     if (command === "reconcile") {
-      const result = reconcile(root, { ...values, changeId: values["change-id"] });
+      const result = reconcile(root, { ...values, changeId: values["change-id"], recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT, requireWikiPrimary: true });
       if (values.json) console.log(JSON.stringify(result, null, 2));
       else for (const message of result.messages) console.log(message);
       if (result.drift || (values.online && result.online !== "verified")) process.exitCode = 1;
@@ -439,9 +302,10 @@ function main() {
       if (optionNames.some((name) => !supported.has(name))) {
         throw new Error("Unsupported wave-plan option. Use --help for usage.");
       }
+      if (values["emit-handover"] && values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");
+      assertWaveCheckouts(root, values.project);
       const result = planWave(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
       if (values["emit-handover"]) {
-        if (values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");
         const recap = evidenceOption && auditWave(root, {
           project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
         });
@@ -503,19 +367,22 @@ function main() {
   }
 }
 
-function briefNew(root, values) {
+export function briefNew(root, values, { fixture, mint = generateChangeId } = {}) {
   const project = requireProject(root, values.project, "brief-new");
   const lane = requireLane(values.lane, "brief-new");
   if (!["later", "parked"].includes(lane)) throw new Error("New briefs must enter Later or Parked");
-  const owner = requireIntakeOwner(root, project, values.owner);
+  const owner = requireIntakeOwner(root, project, values.owner, fixture);
   const title = requireSingleLine(values.title, "Title", "brief-new");
   if (!values.slug) {
     throw new Error('Missing --slug.\nHint: run "node scripts/wiki.mjs brief-new --help" for an example.');
   }
-  const changeId = generateChangeId(values.slug);
+  const changeId = mint(values.slug);
   const destination = activeBriefPath(root, project, lane, changeId);
   if (existsSync(destination)) throw new Error(`Brief already exists: ${changeId}`);
-  atomicWrite(destination, briefTemplate(project, changeId, values.slug, title, lane, owner), { createOnly: true });
+  const commit = prepareTransition(root, values, [destination], `wiki: create ${changeId}`, null, fixture);
+  const written = atomicWrite(destination, briefTemplate(project, changeId, values.slug, title, lane, owner),
+    { createOnly: true, captureIdentity: Boolean(commit) });
+  commit?.(written);
   return changeId;
 }
 
@@ -530,13 +397,15 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const destination = activeBriefPath(root, project, lane, changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
-  checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
   if (path.resolve(source) === path.resolve(destination)) {
+    checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
     return `[dry-run] brief-move: no-op (${relFrom} is already in ${lane})`;
   }
   if (existsSync(destination)) {
     throw new Error(`Destination already exists: ${relTo}`);
   }
+  const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: move ${changeId} to ${lane}`, original, fixture);
+  checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
   if (dryRun) {
     return `[dry-run] brief-move: ${relFrom} -> ${relTo}`;
   }
@@ -544,7 +413,8 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", lane);
   text = upsertField(text, "updated", todayUtc());
-  updateAndMove(root, source, destination, original, text, checkRevision);
+  const written = updateAndMove(root, source, destination, original, text, checkRevision, Boolean(commit));
+  commit?.(written, checkRevision);
   return `brief-move ok`;
 }
 
@@ -571,6 +441,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   }
   if (!/^(?:[a-f0-9]{7,40}|[a-f0-9]{64})$/i.test(values.commit) ||
       !/^(?:none|[a-f0-9]{64})$/i.test(values.receipt ?? "none")) throw new Error("Invalid shipment commit or receipt");
+  const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: ship ${changeId}`, original, fixture);
   const custody = checkLaneCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
     return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
@@ -587,9 +458,10 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   text = upsertField(text, "summary", summary);
   text = upsertField(text, "updated", date);
   try {
-    updateAndMove(root, source, destination, original, text, checkRevision);
+    const written = updateAndMove(root, source, destination, original, text, checkRevision, Boolean(commit));
+    commit?.(written, checkRevision);
   } catch (error) {
-    throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment.`, { cause: error });
+    throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment. ${error.message}`, { cause: error });
   }
   return `brief-ship ok`;
 }
@@ -629,7 +501,7 @@ function verifyExpectedSha(root, file, actual, expectedSha) {
   }
 }
 
-function updateAndMove(root, source, destination, original, updatedText, checkRevision) {
+function updateAndMove(root, source, destination, original, updatedText, checkRevision, commit) {
   if (path.resolve(source) !== path.resolve(destination) && existsSync(destination)) {
     throw new Error(`Destination already exists: ${path.relative(root, destination)}`);
   }
@@ -637,6 +509,26 @@ function updateAndMove(root, source, destination, original, updatedText, checkRe
     safeVaultPath(root, path.relative(root, source));
     assertFileSnapshot(source, snapshot);
   };
+  if (commit) {
+    checkRevision();
+    checkSource(original);
+    const written = atomicWrite(destination, updatedText, { createOnly: true, captureIdentity: true });
+    try {
+      checkRevision();
+      checkSource(original);
+      unlinkSync(source);
+    } catch (error) {
+      try {
+        safeVaultPath(root, path.relative(root, destination));
+        assertFileSnapshot(destination, written);
+        unlinkSync(destination);
+      } catch (rollback) {
+        throw new Error(`Wiki destination needs reconciliation: ${rollback.message}`, { cause: error });
+      }
+      throw error;
+    }
+    return written;
+  }
   const staged = atomicWrite(source, updatedText, {captureIdentity:true,beforeAttempt() {
     checkRevision();
     checkSource(original);
@@ -665,7 +557,8 @@ function logNew(root, values) {
   const rel = path.posix.join("logs", monthUtc(date), `${date}-${slug}.md`);
   const destination = safeVaultPath(root, rel);
   if (existsSync(destination)) throw new Error(`Log entry already exists: ${rel}`);
-  atomicWrite(destination, [
+  const commit = prepareTransition(root, values, [destination], `wiki: log ${slug}`);
+  const written = atomicWrite(destination, [
     "---",
     `title: ${title}`,
     "type: log-entry",
@@ -678,7 +571,8 @@ function logNew(root, values) {
     "",
     `- **${date}** — ${summary}`,
     "",
-  ].join("\n"));
+  ].join("\n"), { createOnly: true, captureIdentity: Boolean(commit) });
+  commit?.(written);
   return rel;
 }
 
@@ -720,6 +614,37 @@ export function readShippedBriefs(root, project) {
   return items.sort((a, b) => String(b.data.shipped_date ?? "").localeCompare(String(a.data.shipped_date ?? "")) || b.file.localeCompare(a.file));
 }
 
+export function localWikiBindings(root, inventory = checkoutInventory(root)) {
+  const primary = inventory.worktrees.find(({ isPrimary }) => isPrimary);
+  const localFile = "_meta/local.md";
+  const localRoot = existsSync(safeVaultPath(root, localFile)) || !primary ? root : primary.path;
+  const file = safeVaultPath(localRoot, localFile);
+  if (!existsSync(file)) return "";
+  privateSafe(localRoot);
+  return readText(file);
+}
+
+function assertWaveCheckouts(root, selectedProject) {
+  const inventory = checkoutInventory(root);
+  const problems = primaryCheckoutProblems(inventory, "Wiki");
+  if (problems.length) throw new Error(problems.join("\n"));
+  const local = localWikiBindings(root, inventory);
+  const targets = projectNames(root).filter((project) =>
+    existsSync(projectFile(root, project, "PROJECT.md")) &&
+    projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project));
+  const bindings = readBindings(local);
+  const selected = selectedProject ? [requireProject(root, selectedProject, "wave-plan")] : targets;
+  for (const project of selected) {
+    const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
+    if (!repo) continue;
+    const bound = findLocalBinding(local, "Target Repository", project, targets.length === 1 ? "$REPO_ROOT" : null, repo);
+    const host = bindings.find(({ project_key }) => project_key === project)?.repository_host;
+    if (!bound || boundRepositoryState(bound, repo, host) !== "verified") throw new Error(`${project} primary checkout binding is missing or unverified`);
+    const issues = primaryCheckoutProblems(checkoutInventory(bound), project, { product: true });
+    if (issues.length) throw new Error(issues.join("\n"));
+  }
+}
+
 export function reconcile(root, options = {}) {
   const { changeId } = options;
   if (changeId !== undefined && options.owner !== undefined) throw new Error("Select one of --change-id and --owner");
@@ -729,10 +654,10 @@ export function reconcile(root, options = {}) {
   const selected = (item) => changeId !== undefined ? item.data.change_id === changeId :
     owner === undefined || item.data.owner?.toLowerCase() === owner.toLowerCase();
   const scoped = changeId !== undefined || owner !== undefined;
-  const localFile = safeVaultPath(root, "_meta/local.md");
-  const hasLocal = existsSync(localFile);
-  if (hasLocal) privateSafe(root);
-  const local = hasLocal ? readText(localFile) : "";
+  const wikiInventory = checkoutInventory(root);
+  root = wikiInventory.root;
+  const local = localWikiBindings(root, wikiInventory);
+  const hasLocal = Boolean(local);
   const bindings = hasLocal ? readBindings(local) : [];
   const projects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
@@ -741,6 +666,7 @@ export function reconcile(root, options = {}) {
     if (binding && repository !== binding.repository) throw new Error(`${name} PROJECT.md disagrees with private binding`);
     return repository;
   });
+  const wikiProblems = options.requireWikiPrimary && projects.length ? primaryCheckoutProblems(wikiInventory, "Wiki") : [];
   const messages = [];
   const claims = Object.create(null);
   const inventory = new Map(projects.map((project)=>{
@@ -752,7 +678,7 @@ export function reconcile(root, options = {}) {
   }));
   const publicNow=[...inventory.values()].flat();
   const unsafeNow=messages.length>0;
-  if (!hasLocal && !scoped && !options.online && !publicNow.length && !unsafeNow) {
+  if (!hasLocal && !scoped && !options.online && !publicNow.length && !unsafeNow && !wikiProblems.length) {
     return {drift:false,messages:["reconcile skipped: no _meta/local.md"]};
   }
   const matchedCount = publicNow.filter(selected).length;
@@ -760,14 +686,22 @@ export function reconcile(root, options = {}) {
   if (unresolvedSelection) messages.push(`Expected one active brief for ${changeId}; matched ${matchedCount}`);
   if (owner !== undefined) messages.push(`Operator ${owner} matched ${matchedCount} active brief(s)${matchedCount === 0 ? " (no matches)" : ""}`);
   if (!projects.length) messages.push("reconcile skipped: no project with repo frontmatter");
-  let drift = unresolvedSelection || unsafeNow;
+  messages.push(...wikiProblems);
+  let drift = unresolvedSelection || unsafeNow || wikiProblems.length > 0;
   let pending = unresolvedSelection;
   let online = options.online && projects.length ? "verified" : "incomplete";
 
+  const runtime = Object.create(null);
   for (const project of projects) {
     const shared = inventory.get(project);
     const active = shared.filter(selected);
-    const projectResult = reconcileProject(root, local, project, projects, { ...options, active, shared, scoped, bindings, unresolvedSelection });
+    for (const { data } of active) {
+      const observation = readRuntime(options.recordsRoot, project, data.change_id);
+      if (!observation) continue;
+      runtime[data.change_id] = observation;
+      messages.push(`${project} runtime ${data.change_id}: ${JSON.stringify(observation)}`);
+    }
+    const projectResult = reconcileProject(root, local, project, projects, { ...options, active, shared, scoped, bindings, unresolvedSelection, runtime });
     if (projectResult.drift) drift = true;
     if (projectResult.pending) pending = true;
     if (projectResult.online !== "verified") online = "incomplete";
@@ -792,7 +726,7 @@ export function reconcile(root, options = {}) {
       }
     }
   }
-  return { drift, pending, messages, ...(Object.keys(claims).length && { claims }),
+  return { drift, pending, messages, ...(Object.keys(runtime).length && { runtime }), ...(Object.keys(claims).length && { claims }),
     ...(options.online && { online }), ...(scoped && { changeId, owner, matchedCount }) };
 }
 
@@ -806,6 +740,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   let drift = false;
   let pending = false;
   let head = null;
+  let primaryBranch = "main";
   let verifiedCheckout = false;
   const host = options.bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com";
 
@@ -817,10 +752,18 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     verifiedCheckout = true;
     pending = true;
     messages.push(`${project} reciprocal private pointer verification pending`);
-    const headResult = git(repoRoot, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
+    const inventory = options.requireWikiPrimary ? checkoutInventory(repoRoot) : null;
+    const primary = inventory?.worktrees.find(({ isPrimary }) => isPrimary);
+    if (primary?.branch) primaryBranch = primary.branch;
+    const headResult = git(primary?.path ?? repoRoot, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
     if (headResult.status === 0) head = headResult.stdout.trim();
     else messages.push(`${project} checkout has no commits`);
-    const status = git(repoRoot, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], { allowFailure: true });
+    if (inventory) {
+      const problems = primaryCheckoutProblems(inventory, project, { product: true });
+      messages.push(...problems);
+      drift ||= problems.length > 0;
+    }
+    const status = inventory ? { status: 0, stdout: "" } : git(repoRoot, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], { allowFailure: true });
     if (status.status !== 0) {
       drift = true;
       const denied = /permission denied|access is denied|operation not permitted/i.test(status.stderr);
@@ -836,9 +779,27 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   if (options.online) {
     try {
       if (!verifiedCheckout) throw new Error("repository identity unverified");
-      const github = verifyRemoteClaims(host, repo, shared, options.githubApi);
+      const observed = shared.map((item) => {
+        const runtime = options.runtime[item.data.change_id];
+        if (!runtime) return item;
+        // A runtime PR still has to match the verified repository and branch.
+        // A local runtime head does not pin the head of that PR.
+        const data = { ...item.data };
+        if (runtime.prs !== undefined) data.prs = runtime.prs;
+        if (runtime.worktree_head !== undefined) delete data.worktree_head;
+        return { ...item, data };
+      });
+      const github = verifyRemoteClaims(host, repo, observed, options.githubApi);
       github.assertCurrent();
       online = "verified";
+      for (const { data } of active) {
+        if (!options.runtime[data.change_id]) continue;
+        const claim = github.claims.get(data.change_id);
+        for (const pull of github.pulls.filter(({ headRepo, headRef }) =>
+          headRepo.toLowerCase() === claim.headRepo.toLowerCase() && headRef === claim.branch)) {
+          messages.push(`${project} live PR #${pull.number} ${data.change_id}: ${pull.headSha}`);
+        }
+      }
       if (github.findings.length) drift = true;
       for (const finding of github.findings) messages.push(`${project} github drift: ${finding}`);
     } catch (error) {
@@ -936,7 +897,10 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
         messages.push(`${project} worktree drift (${chosen ? "unborn_head" : "missing_worktree"}): ${changeId} has no matching registered worktree with a commit`);
         continue;
       }
-      if (item.data.worktree_head && chosen.head !== item.data.worktree_head) {
+      if (options.runtime[changeId]) {
+        messages.push(`${project} live worktree ${changeId}: ${chosen.flag} ${chosen.head}`);
+      }
+      if (!options.runtime[changeId]?.worktree_head && item.data.worktree_head && chosen.head !== item.data.worktree_head) {
         const relation = classifyCommitRelation(chosen.path, item.data.worktree_head, chosen.head);
         drift = true;
         messages.push(
@@ -954,7 +918,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
 
   if (!drift) {
     const status = options.online && online !== "verified" ? "local reconcile ok" : "reconcile ok";
-    messages.push(`${status} (${project} main ${head ? head.slice(0, 8) : "unborn"}; active ${active.length})`);
+    messages.push(`${status} (${project} ${primaryBranch} ${head ? head.slice(0, 8) : "unborn"}; active ${active.length})`);
   }
   return { drift, pending, messages, online };
 }

@@ -5,6 +5,7 @@ import { briefIdClaims, lanes, laneTitle, matchesBriefIdentity, parseFrontmatter
 import { locateActiveBrief, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
 import { createOverlapCheck, lintNextBriefs } from "./wiki-overlap.mjs";
 import { ClaimRefusal, claimProjectConfigured, claimProjection, renewalDecision, runClaim } from "./wiki-claims.mjs";
+import { readRuntime } from "./wiki-runtime.mjs";
 
 const openStatuses = new Set(["brief", "ready"]);
 const incompleteScope = new Set(["unknown_scope", "companion_only_scope", "unresolved_scope"]);
@@ -329,7 +330,7 @@ export function renderWavePlan(result, { prompt = false } = {}) {
   return lines.join("\n");
 }
 
-export function renderView(root, selectedProject) {
+export function renderView(root, selectedProject, recordsRoot) {
   const targets = selectedProject ? [requireProject(root, selectedProject, "view")] : projectNames(root);
   const out = [];
   for (const project of targets) {
@@ -343,7 +344,9 @@ export function renderView(root, selectedProject) {
         const issue = item.data.github_issue ? ` (#${item.data.github_issue})` : "";
         const stage = item.data.stage ? ` · ${item.data.stage}` : "";
         const custody = claims[item.data.change_id] ? ` | claim: ${claims[item.data.change_id].result}` : "";
+        const runtime = readRuntime(recordsRoot, project, item.data.change_id);
         out.push(`- ${item.data.change_id}${issue} [${item.data.status ?? "brief"}${stage}]${custody} — ${item.data.title ?? ""}`);
+        if (runtime) out.push(`  Runtime: ${JSON.stringify(runtime)}`);
       }
     }
     const shipped = readShippedBriefs(root, project).slice(0, 5);

@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 
 const [command, ...args] = process.argv.slice(2);
-const commands = ["init", "project-add", "upgrade", "doctor", "reconcile", "view", "brief-claim"];
+const commands = ["init", "project-add", "upgrade", "doctor", "reconcile", "view", "brief-claim",
+  "brief-new", "brief-move", "brief-ship", "log-new", "runtime-state", "wave-plan"];
 
 try {
   if (Number(process.versions.node.split(".")[0]) < 22) throw new Error("Install Node.js 22 or newer and retry");
