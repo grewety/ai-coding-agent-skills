@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parseVerdict, runReview, superviseExtendedReview } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
-import { resolveNativePython }
+import { resolveInstalledExecutable }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 
 const cli = fileURLToPath(new URL("../scripts/run-readonly-review.mjs", import.meta.url));
@@ -192,7 +192,9 @@ test("review transport uses the read-only adapters and validates mock subprocess
       },
     }), vote);
   }
-  const nativeOverride = resolveNativePython();
+  const nativeOverride = process.platform === "win32"
+    ? resolveInstalledExecutable("git")
+    : resolveInstalledExecutable("git", { searchPath: "/usr/bin" });
   assert.deepEqual(await runReview([...args, "--executable", nativeOverride, "--timeout-ms", "1800000"], {
     async launch(request, { resolveExecutable, supervise }) {
       assert.equal(request.settings.timeoutMs, 600000);
