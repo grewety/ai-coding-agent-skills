@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Consolidate private reviewer and worker helpers and retain review package
+  headroom in `autonomous-implementation-review` 0.38.3
+  (`autonomous-orchestration` 1.28.3). Verify both runtime inventories with
+  `openspec-delivery` 1.24.3 (`openspec-development` 1.24.3).
 - Add the local pre-review candidate self-gate (`scripts/check-candidate.mjs`,
   `npm run check:candidate`) with `openspec-delivery` 1.24.2 in
   `openspec-development` 1.24.2.

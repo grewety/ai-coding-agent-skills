@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, realpath, readFile, readdir, rm, symlink, writeF
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { runBoundedWorker } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.mjs";
+import { runBoundedWorker } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { buildCodexLaunch, smokeCheck } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-sandbox.mjs";
 import { checkoutStatus } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";

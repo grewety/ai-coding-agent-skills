@@ -317,3 +317,17 @@ validates the admission against the prepared export. It publishes the file
 exclusively with mode 0600 and returns the ordinary
 offline check result. The command creates no grant, reserves no ledger
 budget and launches no reviewer.
+
+Use focused `apply_patch` edits and bounded test output. Run affected suites with `node --test tests/<affected>.test.mjs`, then run the full suite on the exact candidate.
+
+## Session preconditions
+
+Use model keys as session selectors. Preserve global configuration, isolate writers, and set finite budgets. Keep secrets and destructive tasks out of worker assignments. Compare the installed version once and update profiles separately. Reuse evidence and stop discovery once authority, ownership and gates resolve.
+
+## Worker launch and settlement
+
+For exclusive execution, invoke `scripts/run-implementer.mjs` with the pinned runtime, sealed assignment and grant, and explicit bounds. Use the runtime recovery contract and verify original sealed settlement and exact-path output before gates.
+
+For terminal execution, prepare a Hermes profile if selected, bind the role with `resolveRoleConfiguration`, use `preparePromptTransport`, and launch with `superviseWorkerLaunch` and `createAttempt`. Include scope, gates and budget. Use `readHandoff` and `exposeOperatorInteraction` for a waiting session. Apply turn-cap recovery where eligible and stop on other incomplete outcomes within retained authority.
+
+The candidate review packet includes the base and digest, authorized paths and diff, acceptance criteria, gate evidence and implementation report.

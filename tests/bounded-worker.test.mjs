@@ -4,7 +4,7 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { runBoundedWorker } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.mjs";
+import { runBoundedWorker } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
 const linuxOnly = { skip: process.platform !== "linux" && "bounded-worker requires Linux" };
 const run = (script, limits = {}) => runBoundedWorker(process.execPath, ["-e", script], {

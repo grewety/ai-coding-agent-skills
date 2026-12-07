@@ -1,9 +1,8 @@
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
-import { captureLimit } from "./bounded-worker.mjs";
 import { absolute, digest, equal, fields, git, hash, jsonBytes, need, normalizeTasks, parseStrictJson, planFiles,
   planningPrefix, relative, separate, sha, tree, utf8, verifiedGitRoot, within } from "./review-inputs.mjs";
-import { readClosed, requestBytes, safePath, validateRequest } from "./worker-handoff.mjs";
+import { captureLimit, readClosed, requestBytes, safePath, validateRequest } from "./worker-handoff.mjs";
 import { identifier, privateDirectory, repositoryIdentity, trustedJson } from "./implementer-state.mjs";
 import { privatePath } from "./agent-configuration.mjs";
 

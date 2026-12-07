@@ -1,12 +1,9 @@
 // Qualified terminal worker adapter checks, role/model bindings, non-argv prompt
 // transport, process supervision, same-session human interaction, bootstrap
 // exception admission/expiry, and legacy-route migration.
-import { runBoundedWorker, captureLimit } from "./bounded-worker.mjs";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { mkdtemp, open, realpath, statfs } from "node:fs/promises";
 import path from "node:path";
-import { createAttempt, publishResult, readHandoff } from "./worker-handoff.mjs";
+import { captureLimit, runBoundedWorker, createAttempt, publishResult, readHandoff, withTransportCapture, parseNativeReviewFindings, codexFinalMessage } from "./worker-handoff.mjs";
 import { requireQualifiedPilot } from "./adapter-qualification.mjs";
 import { inspectPinnedFile } from "./agent-configuration.mjs";
 
@@ -729,123 +726,7 @@ export function cleanupInteractionView({
   return { removed: true, preserved: false, viewId };
 }
 
-function parseNativeReviewFindings(lines) {
-  const parsed = [];
-  for (const line of lines) {
-    const m = line.match(/^(critical|high|medium|low)\s+([^\s:]+):(\d+)\s+([^;]+);\s*([^;]+);\s*(.+)$/i);
-    if (m) {
-      parsed.push({
-        severity: m[1].toLowerCase(),
-        path: m[2].trim(),
-        line: Number(m[3]),
-        impact: m[4].trim(),
-        trigger: m[5].trim(),
-        remedy: m[6].trim(),
-      });
-    }
-  }
-  return parsed;
-}
-
 const streamLimits = Object.freeze({ stdoutLimit: 4 * 1024 * 1024, stderrLimit: 1024 * 1024 });
-const fdPath = (handle) => `/proc/self/fd/${handle.fd}`;
-
-function openCaptureEntry(parent, name, flags, mode) {
-  const parts = name.split("/");
-  if (parts.includes("..") || parts.length !== 1 || name === "." || !name) {
-    throw new Error("Unsafe transport directory entry");
-  }
-  return open(path.join(fdPath(parent), name), flags | constants.O_NOFOLLOW, mode);
-}
-
-async function openCaptureDirectory(directory) {
-  const flags = constants.O_DIRECTORY | constants.O_RDONLY;
-  let handle = await open("/", flags | constants.O_NOFOLLOW);
-  try {
-    // Walk from the filesystem root with one pinned, no-follow lookup per component.
-    for (const component of directory.split("/").filter(Boolean)) {
-      const parent = handle;
-      handle = await openCaptureEntry(parent, component, flags);
-      await parent.close();
-    }
-    return handle;
-  } catch (error) {
-    await handle.close();
-    throw error;
-  }
-}
-
-async function verifyCaptureBinding(directory, handle) {
-  need(await realpath(fdPath(handle)) === directory, "Transport capture directory binding lost");
-  const current = await openCaptureDirectory(directory);
-  try {
-    const [bound, visible] = await Promise.all([handle.stat({ bigint: true }), current.stat({ bigint: true })]);
-    need(bound.dev === visible.dev && bound.ino === visible.ino, "Transport capture directory binding lost");
-  } finally {
-    await current.close();
-  }
-}
-
-async function canonicalBoundary(target) {
-  try {
-    return await realpath(target);
-  } catch (error) {
-    const parent = path.dirname(target);
-    if (error.code !== "ENOENT" || parent === target) throw error;
-    return path.join(await canonicalBoundary(parent), path.basename(target));
-  }
-}
-
-async function withTransportCapture(scratchRoot, protectedRoots, execute) {
-  absolute(scratchRoot);
-  need(process.platform === "linux" && Number.isInteger(constants.O_DIRECTORY) &&
-    Number.isInteger(constants.O_NOFOLLOW), "Stable transport capture binding unavailable");
-  // Linux procfs magic links resolve against the already-open directory descriptor.
-  need((await statfs("/proc/self/fd")).type === 0x9fa0, "Stable transport capture binding unavailable");
-  const scratch = await openCaptureDirectory(scratchRoot);
-  try {
-    for (const root of protectedRoots) {
-      const canonical = await canonicalBoundary(absolute(root));
-      need([root, canonical].every((candidate) => !within(candidate, scratchRoot) && !within(scratchRoot, candidate)),
-        "Transport scratch overlaps a protected root");
-    }
-    await verifyCaptureBinding(scratchRoot, scratch);
-    const created = await mkdtemp(path.join(fdPath(scratch), "transport-"));
-    const entryName = path.basename(created);
-    const directory = path.join(scratchRoot, entryName);
-    const handle = await openCaptureEntry(scratch, entryName, constants.O_RDONLY | constants.O_DIRECTORY);
-    try {
-      const verify = () => verifyCaptureBinding(directory, handle);
-      await verify();
-      const write = async (target, bytes) => {
-        const name = path.basename(target);
-        need(target === path.join(directory, name) && name !== "." && name !== "..", "Unsafe transport capture target");
-        await verify();
-        const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
-        const file = await openCaptureEntry(handle, name, flags, 0o400);
-        try {
-          const entry = await file.stat();
-          need(entry.isFile() && entry.nlink === 1, "Unsafe transport capture sink");
-          let offset = 0;
-          while (offset < bytes.length) {
-            const { bytesWritten } = await file.write(bytes, offset, bytes.length - offset, offset);
-            need(bytesWritten > 0, "Incomplete transport capture write");
-            offset += bytesWritten;
-          }
-          await file.sync();
-        } finally {
-          await file.close();
-        }
-      };
-      return await execute({ directory, verify, write });
-    } finally {
-      await handle.close();
-    }
-  } finally {
-    await scratch.close();
-  }
-}
-
 export async function executeTerminalAdapterAttempt(options) {
   const { directory, request, excludedRoots, roleBinding, scratchRoot, runtime } = options;
   const protectedRoots = [directory, request.identity.workspace, ...excludedRoots];
@@ -866,32 +747,6 @@ export async function executeTerminalAdapterAttempt(options) {
   if (roleBinding !== undefined) requireQualifiedPilot(request.identity.role, roleBinding,
     { excluded: protectedRoots });
   return withTransportCapture(scratchRoot, protectedRoots, (capture) => executeBoundAttempt(options, capture));
-}
-
-function codexFinalMessage(stdout) {
-  let answer = null;
-  let started = false;
-  let completed = false;
-  try {
-    const source = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
-    for (const line of source.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const event = JSON.parse(line);
-      if (!text(event?.type) || completed || ["error", "turn.failed"].includes(event.type)) return null;
-      if (event.type === "turn.started") {
-        if (started) return null;
-        started = true;
-      }
-      if (event.type === "item.completed" && event.item?.type === "agent_message") {
-        if (!started) return null;
-        answer = event.item.text;
-      }
-      completed = event.type === "turn.completed";
-    }
-  } catch {
-    return null;
-  }
-  return completed && text(answer) ? Buffer.from(answer, "utf8") : null;
 }
 
 async function executeBoundAttempt({

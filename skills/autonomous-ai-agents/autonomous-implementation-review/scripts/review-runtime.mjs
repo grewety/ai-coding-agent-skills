@@ -1,4 +1,6 @@
-import { checkExportHostPaths, checkPacketTurns, trustedJson } from "./review-preflight.mjs";
+import { checkRoleIndependence, validatePin } from "./role-config.mjs";
+import { piReviewer } from "./agent-role-adapters.mjs";
+import { checkExportHostPaths, checkPacketTurns, packetConcurrency, trustedJson } from "./review-preflight.mjs";
 import { checkReviewSpend, writeReviewAdmission } from "./review-spend.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
@@ -10,10 +12,10 @@ import { checkPacketInputs, checkStaticAgyPackets, classifyNativeOutputError, di
 import { randomUUID } from "node:crypto";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
 import { observeWorktree } from "./review-direct-worktree.mjs";
-import { checkExport, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, prepareExport, separate } from "./review-inputs.mjs";
-import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
+import { checkExport, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, prepareExport, readJson, separate, uuid, validateReviewRequest } from "./review-inputs.mjs";
+import { legacyReviewFields, legacyReviewIdentity, readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import { inspectPinnedFile, privatePath, privateTemporaryDirectory } from "./agent-configuration.mjs";
-import { reportedVersion } from "./runtime-version.mjs";
+import { auditVersion, reportedVersion } from "./runtime-version.mjs";
 import { usdMicros } from "./low-touch-policy.mjs";
 
 const upstreamSignals = {
@@ -446,4 +448,70 @@ export async function prepareDirectExport({ request, options, expect, hostFile, 
   }
   return { exportSha256, ...runtimeReadback, ...(control ? { costControl: control } : {}),
     ...(autoWorkspace ? { autoDetachedWorkspace: autoWorkspace } : {}) };
+}
+
+const claudeVersion = "2.1.330";
+const bubblewrapVersion = "0.9.0";
+
+export function validateRuntime(runtime, expect) {
+  fields(runtime, ["session", "model", "version", "bubblewrapVersion", "maxTurns", "maxBudgetUsd",
+    "configurationSha256", "route"], "retained runtime", ["explicit", ...legacyReviewFields]);
+  need(equal(legacyReviewIdentity(runtime), legacyReviewIdentity(expect)), "Retained runtime tier or driver differs");
+  const pi = expect.explicit?.client === piReviewer.client;
+  if (expect.explicit) {
+    need(equal(runtime.explicit, expect.explicit) && runtime.version === expect.explicit.version.observedVersion &&
+      runtime.bubblewrapVersion === expect.explicit.bubblewrap.observedVersion &&
+      runtime.route === (pi ? piReviewer.relay : "same-uid-key") &&
+      (!pi || runtime.maxTurns === expect.explicit.requestLimit), "Explicit review runtime pins or version audit differ");
+  } else need(runtime.explicit === undefined && runtime.version === claudeVersion &&
+    runtime.bubblewrapVersion === bubblewrapVersion && runtime.route !== piReviewer.relay, "Legacy review runtime versions differ");
+  need(uuid(runtime.session) &&
+    runtime.model === expect.model && runtime.configurationSha256 === expect.configurationSha256 &&
+    ["same-uid-key", "dedicated-uid-broker", piReviewer.relay].includes(runtime.route) &&
+    Number.isSafeInteger(runtime.maxTurns) && runtime.maxTurns >= 1 && runtime.maxTurns <= 128 &&
+    Number.isFinite(runtime.maxBudgetUsd) && runtime.maxBudgetUsd > 0 && runtime.maxBudgetUsd <= 10, "Runtime binding mismatch");
+}
+
+function validateExplicit(expect, request) {
+  if (expect.qualification === undefined && expect.generator === undefined && expect.explicit === undefined) return;
+  validatePin(expect.qualification);
+  fields(expect.generator, ["provider", "session"], "independently retained generating role");
+  need(expect.generator.session === (request.worker.identity.implementerSession ?? request.worker.authority.authorSession),
+    "Generating session differs from the review request");
+  checkRoleIndependence(expect.generator, { provider: expect.explicit?.provider ?? (expect.model === piReviewer.model ? piReviewer.provider : "anthropic"), session: request.session });
+  if (expect.explicit === undefined) return;
+  const explicit = expect.explicit;
+  const pins = ["executableSha256", "relaySha256", "runtimeSha256", "qualificationSha256"];
+  const pi = explicit.client === piReviewer.client;
+  fields(explicit, ["provider", "reasoningEffort", "version", "bubblewrap", ...pins,
+    ...(pi ? ["client", "requestLimit", "timeoutMs", "piReleaseSha256"] : [])], "independent explicit runtime");
+  need((pi ? explicit.provider === piReviewer.provider && explicit.reasoningEffort === piReviewer.effort &&
+    explicit.version?.versionPolicy === "exact" && explicit.version.versionCheck === true &&
+    explicit.version.exactVersion === piReviewer.version && explicit.requestLimit === 96 && digest(explicit.piReleaseSha256) &&
+    Number.isSafeInteger(explicit.timeoutMs) && explicit.timeoutMs >= 1000 && explicit.timeoutMs <= (expect.osDriver ? 600000 : 300000) :
+    explicit.provider === "anthropic" && ["low", "medium", "high", "max"].includes(explicit.reasoningEffort)) &&
+    pins.every((key) => digest(explicit[key])) && explicit.qualificationSha256 === expect.qualification.sha256,
+  "Invalid independently retained explicit reviewer pins");
+  for (const [record, floor] of [[explicit.version, pi ? undefined : claudeVersion], [explicit.bubblewrap, bubblewrapVersion]]) {
+    need(equal(record, auditVersion(record, record.observedVersion, floor)), "Explicit runtime version audit differs");
+  }
+}
+
+export async function loadInputs(requestFile, expectFile) {
+  const request = await readJson(requestFile);
+  validateReviewRequest(request);
+  const expect = await readJson(expectFile);
+  fields(expect, ["schemaVersion", "requestSha256", "exportSha256", "configurationSha256", "model"],
+    "independent expectation", ["statusSha256", "harness", "qualification", "generator", "explicit", "packetConcurrency", ...legacyReviewFields]);
+  legacyReviewIdentity(expect);
+  packetConcurrency(expect.packetConcurrency);
+  need(expect.schemaVersion === 1 && expect.requestSha256 === hash(jsonBytes(request)) &&
+    (expect.exportSha256 === null || digest(expect.exportSha256)) && digest(expect.configurationSha256) &&
+    (expect.explicit?.client === piReviewer.client ? expect.model === piReviewer.model :
+      typeof expect.model === "string" && (/^claude-[a-z0-9-]{2,100}$/.test(expect.model) ||
+        expect.qualification && expect.model === piReviewer.model)) &&
+    (expect.statusSha256 === undefined || digest(expect.statusSha256)), "Request differs from independently retained binding");
+  if (request.mode === "approach") need(expect.model === request.snapshot.record.binding.model, "Approach model differs from fixed binding");
+  validateExplicit(expect, request);
+  return { request, expect };
 }

@@ -8,10 +8,8 @@ import { bindPair, implementerProfiles } from "./implementer-bindings.mjs";
 import { acquireClaim, claimPath, defaultRegistry, exclusiveOperation, identifier, newDirectory, openRegistry,
   privateDirectory, readState, repositoryIdentity, reserveSlot, retireReservation, serializedOperation, slotPath,
   syncDirectory, trustedJson, writeState } from "./implementer-state.mjs";
-import { verifyPostWorker } from "./implementer-observations.mjs";
-import { currentAttempt, handoffFor, supervisorBinding, verifyTimeoutContinuation } from "./implementer-recovery.mjs";
-import { buildCodexLaunch, smokeCheck } from "./implementer-sandbox.mjs";
-import { buildAgyLaunch } from "./implementer-agy.mjs";
+import { currentAttempt, handoffFor, supervisorBinding, verifyPostWorker, verifyTimeoutContinuation } from "./implementer-recovery.mjs";
+import { buildAgyLaunch, buildCodexLaunch, smokeCheck } from "./implementer-sandbox.mjs";
 import { bindWindowsCore, cancelCoreSupervisor, cancelSupervisor, operationProcess, removeCoreTerminal,
   startCoreSupervisor, startSupervisor } from "./implementer-supervisor.mjs";
 import { attemptWindow, checkCheckout, checkoutProtectedPaths, gitState, loadAuthority, maximumBatch,
@@ -22,8 +20,8 @@ const packageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/
 const runtimeSources = [
   "adapter-qualification.mjs", "agent-configuration.mjs", "agent-discovery.mjs", "agent-role-adapters.mjs",
   "agent-role-config.mjs", "agent-setup.mjs", "role-config.mjs", "runtime-version.mjs", "setup.mjs",
-  "bounded-worker.mjs", "bounded-worker.py", "herdr-pane-state.mjs", "implementer-agy.mjs", "implementer-bindings.mjs",
-  "implementer-observations.mjs", "implementer-recovery.mjs", "implementer-runtime.mjs", "implementer-sandbox.mjs",
+  "bounded-worker.py", "herdr-pane-state.mjs", "implementer-bindings.mjs",
+  "implementer-recovery.mjs", "implementer-runtime.mjs", "implementer-sandbox.mjs",
   "implementer-state.mjs", "implementer-supervisor.mjs", "implementer-supervisor.py", "orchestration-core.mjs",
   "review-candidate.mjs", "review-inputs.mjs",
   "review-runtime.mjs",

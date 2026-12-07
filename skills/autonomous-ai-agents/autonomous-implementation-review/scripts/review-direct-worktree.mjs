@@ -103,7 +103,7 @@ export async function observeWorktree(workspace, readGit = git) {
 }
 
 const reviewCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const cleanStatus = hash(Buffer.alloc(0));
+const cleanStatus = createHash("sha256").digest("hex");
 const promptLimit = 1024 * 1024;
 export function worktreeGitArgs(workspace, platform = process.platform, readPointer = (file) => {
   const stat = lstatSync(file, { throwIfNoEntry: false });
@@ -601,4 +601,158 @@ export function checkCitationCoverage(pending, prepared, observations, dispositi
     }
   }
   return [...warnings.values()];
+}
+
+export function createReviewCommands({ need, loadDirectInputs, loadInputs, packetConcurrency, equal, checkExport, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, hash, jsonBytes, separate, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, mkdir, randomUUID, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, path, sealDirectories }) {
+async function checkPrior(request, expect, prepared) {
+  if (request.mode !== "approach" || !request.snapshot.priorLaunches.length) return;
+  const [prior] = request.snapshot.priorLaunches;
+  const direct = expect.schemaVersion === 2;
+  const retained = await (direct ? loadDirectInputs : loadInputs)(prior.request, prior.expect);
+  need(retained.request.mode === "approach" && retained.request.snapshot.priorLaunches.length === 0 &&
+    retained.expect.configurationSha256 === expect.configurationSha256 && retained.expect.model === expect.model &&
+    packetConcurrency(retained.expect.packetConcurrency) === packetConcurrency(expect.packetConcurrency) &&
+    equal(retained.expect.explicit, expect.explicit) && equal(retained.expect.generator, expect.generator) &&
+    equal(retained.expect.runtime, expect.runtime) && retained.expect.maxBudgetUsd === expect.maxBudgetUsd &&
+    retained.expect.proofLevel === expect.proofLevel && equal(retained.request.policy, request.policy) &&
+    equal(retained.request.worker.identity.inputs, request.worker.identity.inputs) &&
+    equal(retained.request.attachments, request.attachments) && equal(retained.request.limits, request.limits) &&
+    equal(retained.request.snapshot.record, request.snapshot.record) &&
+    equal(retained.request.snapshot.correction, request.snapshot.correction) &&
+    equal(retained.request.snapshot.authority, request.snapshot.authority) &&
+    retained.request.worker.authority.authorSession === request.worker.authority.authorSession &&
+    retained.request.worker.identity.workspace === request.worker.identity.workspace &&
+    request.worker.identity.predecessor === retained.request.worker.identity.attempt,
+    "Retry binding differs from retained launch");
+  const oldExport = await checkExport(prior.export, retained.expect.exportSha256, retained.request);
+  need(equal(prepared.manifest.files, oldExport.manifest.files), "Retry export bytes changed");
+  const readback = await (direct ? verifyDirect : verify)(prior.output, retained.request, retained.expect, oldExport);
+  need(readback.phase === "invalid-receipt" && !readback.sessions.includes(request.session), "Prior launch does not authorize receipt retry");
+  const decision = convergenceDecision({ record: request.snapshot.record, authority: request.snapshot.authority,
+    preflight: true, launchFailures: 1, priorAttempt: { verified: true, reference: prior.output,
+      binding: request.snapshot.record.binding, inputs: request.worker.identity.inputs },
+    currentInputs: request.worker.identity.inputs, drift: false, repeated: false, contradictory: false, validation: "pass" });
+  need(decision.action === "retry-launch", "Existing convergence decision stopped the retry");
+}
+
+async function directProbe(command, options) {
+  const hostFile = options["host-config"];
+  const excluded = [options.expect, options.admission, options.output].filter(Boolean);
+  const host = await trustedJson(hostFile, excluded);
+  const config = directReviewHost(host.value);
+  const nativeCap = config.client === "claude";
+  need(config.proofLevel && (nativeCap || config.proofLevel === "receipt-only" &&
+    ["grok", "codex", "pi", "agy"].includes(config.client)) && config.maxBudgetUsd <= 0.01 &&
+    config.timeoutMs <= 30_000 && (config.runTimeoutMs ?? config.timeoutMs) <= 30_000 &&
+    config.packetConcurrency === 1 && !config.localHarness,
+  "Probe requires an eligible reviewer and proof level, one packet and bounds of $0.01 and 30 seconds");
+  const outerTimeoutMs = 30_000;
+  const deadline = performance.now() + outerTimeoutMs;
+  const observed = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true, deadline });
+  const pin = { schemaVersion: 1, kind: "standalone-review-probe", proofLevel: config.proofLevel,
+    runtime: observed.runtime, configurationSha256: host.configurationSha256, maxBudgetUsd: config.maxBudgetUsd,
+    costControl: nativeCap ? "native-dollar-and-turn-caps" : "external-bound-required",
+    outerTimeoutMs, timeoutMs: Math.min(config.timeoutMs, config.runTimeoutMs ?? config.timeoutMs) };
+  const explicitRuntimeSha256 = hash(jsonBytes(pin));
+  need(performance.now() < deadline, "Standalone probe metadata deadline exhausted");
+  if (command === "--probe-check") return { ...pin, explicitRuntimeSha256 };
+  const directory = options.output;
+  const protectedPaths = [hostFile, observed.executable, observed.python, ...excluded];
+  need(protectedPaths.filter((file) => file !== directory).every((file) => separate(directory, file)),
+    "Probe output overlaps protected inputs");
+  const expectation = await trustedJson(options.expect, protectedPaths.filter((file) => file !== options.expect), true);
+  need(equal(expectation.value, pin), "Standalone probe expectation differs from the exact runtime or bounds");
+  const spend = await checkProbeSpend({ file: options.admission, configurationSha256: pin.configurationSha256,
+    maxBudgetUsd: pin.maxBudgetUsd, explicitRuntimeSha256, nativeCap,
+    excluded: protectedPaths.filter((file) => file !== options.admission) });
+  await protectedParent(directory);
+  await newAttemptPath(directory);
+  reviewerAuthHome(config, { excluded: [...protectedPaths, spend.grant.ledger] });
+  return withProbeSettlement(spend, async () => {
+    await mkdir(directory, { mode: 0o700 });
+    const session = randomUUID();
+    const name = "target/smoke.txt";
+    const bytes = Buffer.from("Synthetic compatibility fixture.\n");
+    const manifest = { files: [{ name, bytes: bytes.length, sha256: hash(bytes) }], packets: [{ paths: [name] }] };
+    const prepared = { manifest, files: new Map([[name, bytes]]) };
+    const request = { mode: "candidate", session, snapshot: { target: hash(bytes).slice(0, 40) } };
+    const context = receiptContext(request, prepared);
+    const prompt = directPacketPrompt(request, context, prepared, 0, session, config.reviewer, pin.maxBudgetUsd, pin.proofLevel);
+    const expect = { ...pin, exportSha256: hash(jsonBytes(manifest)) };
+    const observation = await runDirectPacket({ request, expect, prepared, config, executable: observed.executable,
+      python: observed.python, excluded: [...protectedPaths, spend.grant.ledger], index: 0, session, prompt,
+      begin: () => pin.timeoutMs, probe: true, deadline });
+    const { launch, stdout } = observation;
+    const packet = directPacket(request, expect, prepared, 0, launch, stdout);
+    const expired = performance.now() >= deadline;
+    const compatible = !expired && !packet.failure && packet.receipt.verdict === "Verdict: No findings" &&
+      packet.receipt.coverageLimitations.length === 0 &&
+      packet.coverage === (pin.proofLevel === "whole-file-read" ? "whole-file" : "receipt-only");
+    const result = { ...pin, costControl: nativeCap ? pin.costControl : spend.grant.costControl.class,
+      explicitRuntimeSha256, compatible, session, packetSha256: launch.inventorySha256,
+      classification: expired ? "timeout" : packet.failure ?? (compatible ? "compatible" : "review-incomplete"),
+      ...(packet.reason ? { reason: packet.reason } : {}),
+      settled: launch.process.quiescent === true, qualification: false, deliveryAccepted: false };
+    await writeJson(directory, "launch.json", launch);
+    await writeClosed(path.join(directory, "stdout.jsonl"), stdout, true);
+    await writeJson(directory, "result.json", result);
+    await sealDirectories(directory);
+    return { ...result, resultSha256: hash(jsonBytes(result)) };
+  });
+}
+
+return { checkPrior, directProbe };
+}
+
+const activePrefix = (change) => `openspec/changes/${change}/`;
+const archiveRoot = "openspec/changes/archive/";
+const same = (a, b) => Boolean(a && b && a.oid === b.oid && a.mode === b.mode);
+const regular = (entry) => ["100644", "100755"].includes(entry?.mode);
+const under = (entries, prefix) => [...entries.keys()].filter((name) => name.startsWith(prefix));
+
+function archivePrefixes(entries, change) {
+  const prefixes = new Set();
+  for (const name of under(entries, archiveRoot)) {
+    const directory = name.slice(archiveRoot.length).split("/")[0];
+    if (directory !== change && (directory.length !== change.length + 11 || directory.slice(10) !== "-" + change)) continue;
+    const date = directory.slice(0, -(change.length + 1));
+    const parsed = new Date(date + "T00:00:00.000Z");
+    need(/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(+parsed) &&
+      parsed.toISOString().slice(0, 10) === date &&
+      name.startsWith(archiveRoot + directory + "/"), "Noncanonical archive change path");
+    prefixes.add(archiveRoot + directory + "/");
+  }
+  return [...prefixes];
+}
+
+// Logically map to the active coordinates only after verifying the exact move.
+export function relocatedPlan({ change, targetTree, baseTree, frozenTree, predecessor, additions }) {
+  const active = activePrefix(change);
+  const archives = archivePrefixes(targetTree, change);
+  if (!archives.length) return targetTree;
+  need(archives.length === 1 && !under(targetTree, active).length &&
+    !archivePrefixes(frozenTree, change).length, "Ambiguous active/archive planning inventory");
+  const archive = archives[0];
+  const before = predecessor();
+  for (const source of [before, baseTree]) {
+    need(!archivePrefixes(source, change).length && under(source, active).length > 0,
+      "Missing verified active archive predecessor");
+    for (const name of new Set([...source.keys(), ...targetTree.keys()])) {
+      if (same(source.get(name), targetTree.get(name))) continue;
+      need(relative(name), "Unsafe archive diff path");
+      if (name.startsWith(active)) {
+        const entry = source.get(name);
+        need(regular(entry) && same(entry, targetTree.get(archive + name.slice(active.length))),
+          "Archive move changed or omitted a file's bytes or mode");
+      } else if (name.startsWith(archive)) {
+        const suffix = name.slice(archive.length);
+        const entry = targetTree.get(name);
+        need(same(source.get(active + suffix), entry) ||
+          (entry?.mode === "100644" && /^evidence\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.json$/.test(suffix) && additions(name, entry)),
+          "Unexpected archive addition or changed bytes or mode");
+      } else throw new Error("Archive target is not a record-only diff");
+    }
+  }
+  return new Map([...targetTree].map(([name, entry]) =>
+    [name.startsWith(archive) ? active + name.slice(archive.length) : name, entry]));
 }

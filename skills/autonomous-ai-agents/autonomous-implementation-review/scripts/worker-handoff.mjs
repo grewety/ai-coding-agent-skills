@@ -1,12 +1,16 @@
+import os from "node:os";
+import { privatePath, recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
+import { absolute as reviewAbsolute, fileLimit, git, jsonBytes as reviewJsonBytes, parseStrictJson, relative as reviewRelative, reviewRepositoryRoots, separate, utf8, verifiedGitRoot } from "./review-inputs.mjs";
 import { validatePlanningInputs } from "./planning-inventory.mjs";
 // Adapter-only local artifact I/O. No launch, task updates, cleanup or authority service.
 // Callers must provide independently retained bindings and protected publisher roots.
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, link, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, open, link, realpath, statfs, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { captureLimit, captureAggregateLimit } from "./bounded-worker.mjs";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const reviewSnapshots = new AsyncLocalStorage();
 
@@ -376,4 +380,332 @@ export async function readHandoff({ expected, runtime }) {
   await verifyFiles(result, expected);
   await checkExpected(expected);
   return freeze({ executionCompleted: result.status === "completed", deliveryAccepted: false, planApproved: false, result });
+}
+
+export const captureLimit = 8 * 1024 * 1024;
+export const captureAggregateLimit = 32 * 1024 * 1024;
+
+export async function runBoundedWorker(command, args, {
+  cwd, env, input = Buffer.alloc(0), timeoutMs = 30000,
+  stdoutLimit = 4 * 1024 * 1024, stderrLimit = 1024 * 1024, postLeaderGraceMs = 0,
+}) {
+  if (process.platform !== "linux" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000 ||
+      !Number.isSafeInteger(postLeaderGraceMs) || postLeaderGraceMs < 0 || postLeaderGraceMs > 250 ||
+      ![stdoutLimit, stderrLimit, input.length].every((n) => Number.isSafeInteger(n) && n >= 0 && n <= captureLimit)) {
+    throw new Error("Unavailable or invalid bounded worker supervision");
+  }
+  const helper = fileURLToPath(new URL("./bounded-worker.py", import.meta.url));
+  return new Promise((resolve, reject) => {
+    const child = execFile("/usr/bin/python3", ["-I", "-B", helper], {
+      env: { PATH: "/usr/bin:/bin" }, encoding: "utf8",
+      maxBuffer: Math.ceil((stdoutLimit + stderrLimit) * 4 / 3) + 4096,
+    }, (error, output) => {
+      if (error) return reject(new Error("Worker supervisor failed without quiescence proof"));
+      try {
+        const result = JSON.parse(output);
+        if (result.error) throw new Error("Worker supervisor unavailable or failed without quiescence proof");
+        for (const stream of ["stdout", "stderr"]) result[stream] = Buffer.from(result[stream], "base64");
+        resolve(result);
+      } catch (err) { reject(err); }
+    });
+    child.stdin.on("error", () => {}); // The supervisor exit reports a control-channel failure.
+    child.stdin.end(JSON.stringify({ argv: [command, ...args], cwd, env, timeoutMs, stdoutLimit, stderrLimit,
+      postLeaderGraceMs, input: Buffer.from(input).toString("base64") }));
+  });
+}
+
+const fdPath = (handle) => `/proc/self/fd/${handle.fd}`;
+
+function openCaptureEntry(parent, name, flags, mode) {
+  const parts = name.split("/");
+  if (parts.includes("..") || parts.length !== 1 || name === "." || !name) {
+    throw new Error("Unsafe transport directory entry");
+  }
+  return open(path.join(fdPath(parent), name), flags | constants.O_NOFOLLOW, mode);
+}
+
+async function openCaptureDirectory(directory) {
+  const flags = constants.O_DIRECTORY | constants.O_RDONLY;
+  let handle = await open("/", flags | constants.O_NOFOLLOW);
+  try {
+    // Walk from the filesystem root with one pinned, no-follow lookup per component.
+    for (const component of directory.split("/").filter(Boolean)) {
+      const parent = handle;
+      handle = await openCaptureEntry(parent, component, flags);
+      await parent.close();
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+async function verifyCaptureBinding(directory, handle) {
+  need(await realpath(fdPath(handle)) === directory, "Transport capture directory binding lost");
+  const current = await openCaptureDirectory(directory);
+  try {
+    const [bound, visible] = await Promise.all([handle.stat({ bigint: true }), current.stat({ bigint: true })]);
+    need(bound.dev === visible.dev && bound.ino === visible.ino, "Transport capture directory binding lost");
+  } finally {
+    await current.close();
+  }
+}
+
+function transportAbsolute(p) {
+  need(text(p) && path.isAbsolute(p) && path.normalize(p) === p, "Unsafe absolute path");
+  return p;
+}
+
+async function canonicalBoundary(target) {
+  try {
+    return await realpath(target);
+  } catch (error) {
+    const parent = path.dirname(target);
+    if (error.code !== "ENOENT" || parent === target) throw error;
+    return path.join(await canonicalBoundary(parent), path.basename(target));
+  }
+}
+
+export async function withTransportCapture(scratchRoot, protectedRoots, execute) {
+  transportAbsolute(scratchRoot);
+  need(process.platform === "linux" && Number.isInteger(constants.O_DIRECTORY) &&
+    Number.isInteger(constants.O_NOFOLLOW), "Stable transport capture binding unavailable");
+  // Linux procfs magic links resolve against the already-open directory descriptor.
+  need((await statfs("/proc/self/fd")).type === 0x9fa0, "Stable transport capture binding unavailable");
+  const scratch = await openCaptureDirectory(scratchRoot);
+  try {
+    for (const root of protectedRoots) {
+      const canonical = await canonicalBoundary(transportAbsolute(root));
+      need([root, canonical].every((candidate) => !within(candidate, scratchRoot) && !within(scratchRoot, candidate)),
+        "Transport scratch overlaps a protected root");
+    }
+    await verifyCaptureBinding(scratchRoot, scratch);
+    const created = await mkdtemp(path.join(fdPath(scratch), "transport-"));
+    const entryName = path.basename(created);
+    const directory = path.join(scratchRoot, entryName);
+    const handle = await openCaptureEntry(scratch, entryName, constants.O_RDONLY | constants.O_DIRECTORY);
+    try {
+      const verify = () => verifyCaptureBinding(directory, handle);
+      await verify();
+      const write = async (target, bytes) => {
+        const name = path.basename(target);
+        need(target === path.join(directory, name) && name !== "." && name !== "..", "Unsafe transport capture target");
+        await verify();
+        const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
+        const file = await openCaptureEntry(handle, name, flags, 0o400);
+        try {
+          const entry = await file.stat();
+          need(entry.isFile() && entry.nlink === 1, "Unsafe transport capture sink");
+          let offset = 0;
+          while (offset < bytes.length) {
+            const { bytesWritten } = await file.write(bytes, offset, bytes.length - offset, offset);
+            need(bytesWritten > 0, "Incomplete transport capture write");
+            offset += bytesWritten;
+          }
+          await file.sync();
+        } finally {
+          await file.close();
+        }
+      };
+      return await execute({ directory, verify, write });
+    } finally {
+      await handle.close();
+    }
+  } finally {
+    await scratch.close();
+  }
+}
+
+// The destination is part of the independently pinned request; this helper
+// never rewrites that request or reuses an unidentified directory.
+export async function autoDetachedWorkspace(request, source, layout) {
+  const workspace = request.worker.identity.workspace, change = request.worker.identity.change;
+  const target = request.snapshot.target, parent = path.dirname(workspace);
+  need(request.mode === "candidate" && reviewAbsolute(source) && reviewAbsolute(workspace) && /^[a-f0-9]{40}$/.test(target) &&
+    separate(source, workspace) && request.worker.evidenceRoots.every((p) => separate(p, workspace)), "Invalid automatic workspace identity");
+  const managed = layout && parent === layout.worktrees && path.basename(workspace) === change + "-candidate";
+  await verifiedGitRoot(source);
+  if (managed) recordsPath(parent, { create: true, privateDirectory: true });
+  await safePath(parent);
+  const parentInfo = await lstat(parent);
+  need(parentInfo.isDirectory() && ownerPrivate(parent, parentInfo) && (process.platform === "win32" || (parentInfo.mode & 0o777) === 0o700) &&
+    reviewRepositoryRoots(source).every((root) => separate(root, workspace)), "Automatic workspace parent or separation is unsafe");
+  need(utf8(git(source, "rev-parse", "--verify", target + "^{commit}")).trim() === target, "Candidate commit is unavailable");
+  const marker = path.join(parent, "." + path.basename(workspace) + ".auto-detached.json");
+  let existing;
+  try { existing = await lstat(workspace); } catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (existing) {
+    await safePath(workspace); await safePath(marker);
+    const markerInfo = await lstat(marker), saved = parseStrictJson(await readClosed(marker, 65536));
+    need(existing.isDirectory() && ownerPrivate(workspace, existing) && markerInfo.isFile() && markerInfo.nlink === 1 && ownerPrivate(marker, markerInfo) &&
+      saved.workspace === workspace && saved.source === source && saved.change === change &&
+      saved.device === String(existing.dev) && saved.inode === String(existing.ino) && /^[a-f0-9]{40}$/.test(saved.target) &&
+      saved.attachments && Object.getPrototypeOf(saved.attachments) === Object.prototype &&
+      Object.entries(saved.attachments).every(([name, sha]) => reviewRelative(name) && /^[a-f0-9]{64}$/.test(sha)),
+    "Superseded workspace ownership or identity is unverified");
+    await verifiedGitRoot(workspace);
+    need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
+      utf8(git(workspace, "rev-parse", "HEAD")).trim() === saved.target &&
+      utf8(git(workspace, "branch", "--show-current")).trim() === "", "Superseded workspace is not detached");
+    const status = utf8(git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"));
+    const rows = status ? status.split("\0").filter(Boolean) : [];
+    need(rows.every((row) => row.startsWith("?? ") && Object.hasOwn(saved.attachments, row.slice(3))) &&
+      rows.length === Object.keys(saved.attachments).length, "Superseded workspace contains unowned changes");
+    for (const [name, expected] of Object.entries(saved.attachments))
+      need(hash(await readClosed(path.join(workspace, name), fileLimit)) === expected, "Superseded attachment changed");
+    const trash = managed ? await scratchQuarantine(layout.trash, change) : path.join(parent, "openspec-trash");
+    try { await mkdir(trash, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
+    await safePath(trash); const trashInfo = await lstat(trash);
+    need(trashInfo.isDirectory() && ownerPrivate(trash, trashInfo) && (process.platform === "win32" || (trashInfo.mode & 0o777) === 0o700) &&
+      trashInfo.dev === existing.dev, "Quarantine is unsafe or on a different filesystem");
+    const name = `obsolete-${change}-${new Date().toISOString().replace(/[-:.]/g, "")}-${randomUUID()}`;
+    await renameRecordsFile(workspace, path.join(trash, managed ? "review-workspace" : name));
+    await renameRecordsFile(marker, path.join(trash, managed ? "review-workspace.json" : name + ".json"));
+  } else {
+    try { await lstat(marker); throw new Error("Orphaned automatic workspace marker"); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  requireLongPaths(() => {
+    try { return utf8(git(source, "config", "--type=bool", "--get", "core.longpaths")).trim(); }
+    catch { return null; }
+  });
+  git(source, "clone", "--no-local", "--no-checkout", "--", source, workspace);
+  if (process.platform !== "win32") await chmod(workspace, 0o700);
+  else git(workspace, "config", "core.longpaths", "true");
+  git(workspace, "checkout", "--detach", target);
+  await verifiedGitRoot(workspace);
+  need((await lstat(path.join(workspace, ".git"))).isDirectory() &&
+    utf8(git(workspace, "rev-parse", "HEAD")).trim() === target &&
+    !utf8(git(workspace, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignored")).trim(), "Detached clone is not clean at the candidate");
+  const attachments = {};
+  for (const [name, expected] of Object.entries(request.attachments)) {
+    need(reviewRelative(name), "Unsafe attachment path");
+    const destination = path.join(workspace, name);
+    let present = true;
+    try { await safePath(destination); } catch (error) { if (error.code === "ENOENT") present = false; else throw error; }
+    if (present) { need(hash(await readClosed(destination, fileLimit)) === expected, "Tracked attachment differs from request"); continue; }
+    const bytes = await readClosed(path.join(source, name), fileLimit);
+    need(hash(bytes) === expected, "Attachment source differs from request");
+    let current = workspace;
+    for (const component of name.split("/").slice(0, -1)) {
+      current = path.join(current, component);
+      try { await mkdir(current, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
+      await safePath(current); need((await lstat(current)).isDirectory(), "Unsafe attachment directory");
+    }
+    await writeClosed(destination, bytes); attachments[name] = expected;
+  }
+  const info = await lstat(workspace);
+  await writeFile(marker, reviewJsonBytes({ workspace, source, change, target, device: String(info.dev), inode: String(info.ino), attachments }),
+    { flag: "wx", mode: 0o600 });
+  return { workspace, target, copiedAttachments: Object.keys(attachments).sort() };
+}
+
+export function checkExportHostPaths(prepared, protectedRoots) {
+  const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
+  const { USERPROFILE, APPDATA, LOCALAPPDATA } = process.env;
+  const temp = normalize(os.tmpdir()).replace(/\/+$/, "");
+  const privateTemp = /^\/(?:private\/)?(?:var\/)?tmp$/.test(temp) ? "" : temp;
+  let username;
+  try { username = os.userInfo().username; } catch { /* No passwd entry. */ }
+  username ||= process.env.USER || process.env.USERNAME;
+  need(typeof username === "string" && username.trim(), "Review export operator identity unavailable");
+  username = username.toLowerCase();
+  let home = process.env.HOME;
+  try { home = os.homedir(); } catch { /* Keep explicit HOME. */ }
+  const roots = [...protectedRoots, home, USERPROFILE, APPDATA, LOCALAPPDATA, privateTemp]
+    .filter((root) => typeof root === "string").map(normalize).filter((root) => root.length > 3);
+  const syntheticOwner = /^(?:alice|bob|example|fixture|synthetic|u|%username%)$/;
+  const syntheticHome = (owner, location) => syntheticOwner.test(owner) ||
+    /^(?:\/home\/operator\/\.hermes|(?:c:)?\/users\/public(?:\/shared)?)$/.test(location);
+  const unclassified = "Review export contains an unclassified host path";
+  const operatorPath = "Review export contains an operator host path";
+  for (const [name, bytes] of prepared.files) {
+    const raw = utf8(bytes);
+    const source = normalize(raw);
+    const trackedTest = /^(base|target)\/tests\//.test(name);
+    need(roots.every((root) => !source.includes(root)), operatorPath);
+    if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
+    for (const [, location, owner] of source.matchAll(/(?:^|[^a-z0-9_/-]|file:\/\/\/?)((?:[a-z]:)?\/(?:users|home)\/([^/\s"'`<>()[\],;]+)[^\s"'`<>]*)/g)) {
+      need(owner !== username, operatorPath);
+      need(!trackedTest || syntheticHome(owner, location.replace(/[)\]},;]+$/, "")),
+        unclassified);
+    }
+    for (const [, location] of raw.matchAll(/(?:^|[\s"'`([{=,])((?:\\{2}|\\{4}|\/\/)[a-z0-9][a-z0-9._-]+[\\/]+[a-z0-9][^\s"'`<>]*)/gim)) {
+      need(trackedTest && (/^\\{2}tools\\{2}herdr\.exe$/i.test(location) ||
+        /^\/+(?:server\/share(?:\/(?:project|rules|\$\{prefix\}\/proposal\.md))?|fixture\/share\/\.codex\/config\.toml|files\.example\/shared)$/.test(normalize(location))),
+      unclassified);
+    }
+    if (!trackedTest) {
+      need(!/(?:^|[\s"'`(=,])(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+/m.test(source),
+        unclassified);
+      continue;
+    }
+    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])([c]:\/program files\/orca ide\/orca\.exe(?=["'`]|$)|(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[^\s"'`<>]*)/gm)) {
+      const fixturePath = location.replace(/[)\]},;]+$/, "");
+      // Check the normalization fixture's resolved root.
+      if (/^c:\/fixture\/\.\.\/\.codex\/config\.toml$/.test(fixturePath) &&
+          name.slice(name.indexOf("/")) === "/tests/implementer-observations.test.mjs") {
+        need(roots.every((root) => !path.posix.normalize(fixturePath).includes(root)), operatorPath);
+        continue;
+      }
+      const homes = [...fixturePath.matchAll(/\/(?:users|home)\/([^/]+)/g)];
+      need(homes.every(([, owner]) => owner !== username), operatorPath);
+      const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
+        /^(?:[a-z]:)?\/(?:users|home)\//.test(fixturePath) ||
+        /^[cd]:\/workspace(?:\/|$)/.test(fixturePath) ||
+        /^c:\/(?:sibling|work|worktree|pilot|tools|standalone)(?:\/|$)/.test(fixturePath) ||
+        /^(?:c:\/(?:a|repo\/linked|program files\/orca ide\/orca\.exe|other(?:\/config\.toml)?|private(?:\/(?:records(?:\/changes)?|sibling))?)|d:\/(?:private\/rules|alice\/(?:roaming|local)|unrelated|project\/\.git\/worktrees\/review(?:\/n)?)|\/private\/rules)$/.test(fixturePath);
+      need(synthetic && !fixturePath.split("/").includes("..") &&
+        homes.every(([, owner]) => syntheticHome(owner, fixturePath)),
+        unclassified);
+    }
+  }
+}
+
+const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
+  info.uid === process.getuid() && (info.mode & 0o077) === 0;
+
+export function parseNativeReviewFindings(lines) {
+  const parsed = [];
+  for (const line of lines) {
+    const m = line.match(/^(critical|high|medium|low)\s+([^\s:]+):(\d+)\s+([^;]+);\s*([^;]+);\s*(.+)$/i);
+    if (m) {
+      parsed.push({
+        severity: m[1].toLowerCase(),
+        path: m[2].trim(),
+        line: Number(m[3]),
+        impact: m[4].trim(),
+        trigger: m[5].trim(),
+        remedy: m[6].trim(),
+      });
+    }
+  }
+  return parsed;
+}
+
+export function codexFinalMessage(stdout) {
+  let answer = null;
+  let started = false;
+  let completed = false;
+  try {
+    const source = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+    for (const line of source.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (!text(event?.type) || completed || ["error", "turn.failed"].includes(event.type)) return null;
+      if (event.type === "turn.started") {
+        if (started) return null;
+        started = true;
+      }
+      if (event.type === "item.completed" && event.item?.type === "agent_message") {
+        if (!started) return null;
+        answer = event.item.text;
+      }
+      completed = event.type === "turn.completed";
+    }
+  } catch {
+    return null;
+  }
+  return completed && text(answer) ? Buffer.from(answer, "utf8") : null;
 }

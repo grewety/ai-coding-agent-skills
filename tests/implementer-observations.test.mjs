@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { auditCodexCapture } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-observations.mjs";
+import { auditCodexCapture } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-recovery.mjs";
 
 const session = "09007daf-94c3-4987-a72d-f8ceedfb1a60";
 const threadStarted = { type: "thread.started", thread_id: session };
