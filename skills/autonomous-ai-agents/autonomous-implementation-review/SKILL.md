@@ -57,7 +57,7 @@ the orchestrator does not edit worker code; the orchestrator alone decides conti
 
 ## Preconditions and roles
 
-- Read contract, change, code, status, gates and authority; planning-only requests stop after artifacts.
+- Read contract, change, code, status, gates and authority. A planning-only request stops after proposal/spec/design/tasks.
 - Driver owns source, tests, docs, Git and `tasks.md` in its isolated worktree; Independent Reviewer is fresh, read-only and separate. Earlier frozen plans keep their role bindings.
 - Exclusive runtime requires a pinned, qualified `codex` or `agy` binding ([Runtime contract](references/run-implementer.md)).
 - Terminal execution requires a qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`); see `references/terminal-adapters.md#openspec`.
@@ -88,7 +88,7 @@ Reuse evidence. Stop discovery once authority, ownership and gates resolve.
 2. Check integrated-parent authorization and matching local grant before edits. With no sub-worker, Driver writes source. Exclusive runtime runs pinned `scripts/run-implementer.mjs` with sealed assignment, grant and bounds; terminal execution prepares Hermes profile if used, binds `resolveRoleConfiguration`, uses `preparePromptTransport`, and launches via `superviseWorkerLaunch` + `createAttempt` with scope, gates and budget. Require test evidence.
 3. For exclusive runtime, verify original sealed settlement and exact-path output before gates; use the runtime recovery contract. For terminal execution, use `readHandoff` and `exposeOperatorInteraction` for the waiting session (Herdr fallback, one `--resume-from` on `inconclusive`). Apply turn-cap recovery below; stop on other incomplete outcomes within retained authority.
 4. Freeze the clean committed candidate via `openspec-delivery`. Dispatch a fresh read-only reviewer via the qualified terminal adapter with base/digest, paths/diff, acceptance, gate evidence and implementation report.
-5. Apply `references/portable-core.md` review criteria: require actionable findings or literal `Verdict: No findings` with empty findings and coverage limitations.
+5. Apply `references/portable-core.md` review criteria: require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
 6. Reproduce findings and apply confirmed fixes under the original contract; changed content needs renewed gates and review (cap 8 cycles, 2 for legacy frozen work).
 7. Delivery owns publication/completion; commits use `git-commit-message`. Push/PR/merge need separate authority and remote-ref readback.
 8. Continue only unfinished work in the named task group; stop after that group or a blocker.
