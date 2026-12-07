@@ -15,12 +15,33 @@ to poll an existing PR at its exact head. Drivers need authorization to read
 the selected repository. The command performs read-only polling, and its repository
 must agree with any identity in the input.
 
+For one diagnostic snapshot of an open PR, run the packaged Supervisor script
+with Node 22+ and authenticated GitHub CLI read access to pull requests, checks,
+and Actions.
+
+```sh
+node "<absolute path to release-train-supervisor>/scripts/pr-watch-snapshot.mjs" --repo OWNER/REPO --pr NUMBER
+```
+
+The command reports compact JSON for the observed head. `CLEAN` requires
+passing required checks, passing or skipped optional checks such as Aikido Deep
+Review, no unresolved threads and a clean GitHub merge state. Failed CI steps
+take precedence over unresolved threads and active work. A runner outage emits
+a suggested rerun command only when GitHub confirms the failed jobs never
+acquired a runner. With zero workflow runs and missing CI evidence, the public
+Actions component distinguishes an outage from a possible missed trigger. The
+90-second grace period starts at the latest observed timestamp among PR creation,
+the head commit, and a force-push to that head. Insufficient evidence,
+oversized inventories and a changed PR head
+produce a nonzero exit. The snapshot performs read operations and supplies
+advisory evidence for the existing protected settlement procedure.
+
 ## Install and verify
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.14.0, wiki sync
-  is 1.10.0, and Supervisor is 1.9.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.14.1, wiki sync
+  is 1.10.0, and Supervisor is 1.9.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).

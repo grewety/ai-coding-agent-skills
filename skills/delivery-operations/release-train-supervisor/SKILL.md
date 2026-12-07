@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.9.0
+version: 1.9.1
 ---
 
 # Supervise a release train
@@ -12,6 +12,10 @@ Use when the operator asks you to supervise a named project or change. The Super
 ## Choose the entrypoint
 
 Use the [Driver safeguards](references/driver-safeguards.md) at dispatch, plan freeze and closeout. These helpers require the adopting project's verified authority and current readback as inputs.
+
+For a read-only PR diagnosis, run [pr-watch-snapshot.mjs](scripts/pr-watch-snapshot.mjs)
+with Node 22+, authenticated GitHub CLI read access, and `--repo OWNER/REPO --pr NUMBER`.
+Use its exact-head JSON as advisory evidence during protected settlement.
 
 On native Windows, use the [Herdr Core agent profiles](references/herdr.md#windows-core-agent-profiles)
 for an explicitly authorized worktree-bound agent or isolated test run. The profile

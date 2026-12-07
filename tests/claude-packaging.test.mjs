@@ -31,7 +31,7 @@ const operationsFiles = {
     "SKILL.md", "references/cli-efficiency.md", "references/driver-safeguards.md", "references/handover.md", "references/herdr.md", "references/orca.md", "references/wave-train.md",
     "scripts/companion-preflight.mjs", "scripts/driver-closeout.mjs", "scripts/driver-prompt.mjs",
     "scripts/driver-retirement.mjs", "scripts/handover-write.mjs", "scripts/herdr-windows-run.mjs",
-    "scripts/orca-driver-adapter.mjs", "scripts/record-io.mjs", "scripts/wave-train.mjs", "templates/brief-checkpoint.md",
+    "scripts/orca-driver-adapter.mjs", "scripts/pr-watch-snapshot.mjs", "scripts/record-io.mjs", "scripts/wave-train.mjs", "templates/brief-checkpoint.md",
     "templates/decision-card.md", "templates/hot.md",
   ],
   "wiki-delivery-sync": [
@@ -50,7 +50,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.14.0");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.14.1");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));

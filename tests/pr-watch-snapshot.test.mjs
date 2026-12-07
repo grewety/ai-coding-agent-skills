@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { main, parseArgs, snapshot } from "../skills/delivery-operations/release-train-supervisor/scripts/pr-watch-snapshot.mjs";
+
+const argv = ["--repo", "example/project", "--pr", "42"];
+const head = "a".repeat(40);
+const now = Date.parse("2026-01-02T00:02:00Z");
+const prefix = "repos/example/project";
+const runsPath = prefix + "/actions/runs?head_sha=" + head + "&per_page=20";
+const jobsPath = prefix + "/actions/runs/100/attempts/1/jobs?per_page=100";
+const checkPath = prefix + "/check-runs/201";
+const acquisition = "The job was not acquired by Runner of type hosted even after multiple attempts.";
+
+const connection = (...nodes) => ({ totalCount: nodes.length, pageInfo: { hasNextPage: false }, nodes });
+const check = (conclusion, required = true, extra = {}) => ({
+  __typename: "CheckRun", name: required ? "verify" : "Aikido Security: Deep Review",
+  isRequired: required, status: "COMPLETED", conclusion, ...extra,
+});
+const run = (status, conclusion) => ({ id: 100, head_sha: head, run_attempt: 1, status, conclusion });
+const job = (status, conclusion, steps, extra = {}) => ({
+  id: 200, head_sha: head, run_id: 100, name: "test (windows-latest, 1)",
+  labels: ["windows-latest"], status, conclusion, steps, started_at: "2026-01-02T00:00:00Z", ...extra,
+});
+const step = (name, status, conclusion) => ({ name, status, conclusion });
+const actions = status => ({ components: [
+  { id: "another-component", name: "Actions", status: "major_outage" },
+  { id: "br0l2tvcx85d", name: "Actions", status },
+] });
+
+function fixture({
+  checks = [], threads = connection(), runs = [], jobs = [], responses = {}, status = "operational",
+  pr = {}, current = {}, graphErrors, committedDate, forcePush,
+} = {}) {
+  const pullRequest = {
+    state: "OPEN", isDraft: false, headRefOid: head, createdAt: "2026-01-02T00:00:00Z",
+    mergeStateStatus: "BLOCKED", reviewThreads: threads,
+    commits: { nodes: [{ commit: { oid: head, committedDate, statusCheckRollup: { contexts: connection(...checks) } } }] },
+    timelineItems: { nodes: forcePush ? [forcePush] : [] },
+    ...pr,
+  };
+  const calls = [];
+  const transport = {
+    async gh(args) {
+      calls.push(args);
+      if (args[1] === "graphql") {
+        assert.deepEqual(args.slice(0, 5), ["api", "graphql", "--hostname", "github.com", "-f"]);
+        assert.match(args[5], /^query=\s*query\(/u);
+        assert.deepEqual(args.slice(6), ["-f", "owner=example", "-f", "repo=project", "-F", "pr=42"]);
+        return {
+          ...(graphErrors ? { errors: graphErrors } : {}),
+          data: { repository: { pullRequest: args[5].includes("reviewThreads") ? pullRequest : { ...pullRequest, ...current } } },
+        };
+      }
+      assert.deepEqual(args.slice(0, 5), ["api", "--hostname", "github.com", "--method", "GET"]);
+      if (Object.hasOwn(responses, args[5])) return responses[args[5]];
+      if (args[5] === runsPath) return { workflow_runs: runs, total_count: runs.length };
+      if (args[5] === jobsPath) return { jobs, total_count: jobs.length };
+      assert.fail("Unexpected GitHub endpoint");
+    },
+    async status() {
+      calls.push(["status"]);
+      return actions(status);
+    },
+  };
+  return { calls, transport, observe: () => snapshot(argv, transport, now) };
+}
+
+test("CLEAN accepts optional Deep Review success or skip and requires GitHub merge cleanliness", async () => {
+  for (const conclusion of ["SUCCESS", "SKIPPED"]) {
+    const report = fixture({ pr: { mergeStateStatus: "CLEAN" }, runs: [run("completed", "success")],
+      checks: [check("SUCCESS"), check(conclusion, false)], threads: connection({ isResolved: true }) });
+    assert.deepEqual(await report.observe(), { state: "CLEAN", repository: "example/project", pr: 42, head,
+      mergeStateStatus: "CLEAN", unresolvedThreads: 0, workflowRuns: 1 });
+    assert.equal(report.calls.length, 3);
+  }
+  for (const checks of [[check("SKIPPED")], [check("SUCCESS"), check("FAILURE", false)], [check("SUCCESS")]]) {
+    const pr = { mergeStateStatus: checks.length === 1 && checks[0].conclusion === "SUCCESS" ? "BLOCKED" : "CLEAN" };
+    await assert.rejects(fixture({ pr, checks, runs: [run("completed", "success")] }).observe(), /does not support/u);
+  }
+});
+
+test("RUNNING includes queued and running jobs with per-OS timing and active steps", async () => {
+  const report = await fixture({ runs: [run("in_progress", null)], jobs: [
+    job("in_progress", null, [step("Build", "in_progress", null)]),
+    job("queued", null, [], { id: 201, name: "test (macos-latest)", labels: [],
+      started_at: null, created_at: "2026-01-02T00:01:00Z" }),
+  ] }).observe();
+  assert.equal(report.state, "RUNNING");
+  assert.deepEqual(report.jobs, [
+    { runId: 100, jobId: 200, name: "test (windows-latest, 1)", os: "windows",
+      status: "IN_PROGRESS", elapsedMinutes: 2, activeStep: "Build" },
+    { runId: 100, jobId: 201, name: "test (macos-latest)", os: "macos",
+      status: "QUEUED", elapsedMinutes: 1, activeStep: null },
+  ]);
+  const pending = { __typename: "StatusContext", state: "PENDING", isRequired: true };
+  assert.equal((await fixture({ checks: [pending] }).observe()).state, "RUNNING");
+});
+
+function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp = "github-actions" } = {}) {
+  return fixture({
+    runs: [run("completed", "failure")],
+    jobs: [job("completed", "cancelled", steps, { check_run_url: "https://api.github.com/" + checkPath })],
+    checks: checks ?? [check("CANCELLED", true, {
+      detailsUrl: "https://github.com/example/project/actions/runs/100/job/200",
+    })],
+    responses: {
+      [checkPath]: { id: 201, head_sha: head, app: { slug: checkApp }, output: { annotations_count: 1 } },
+      [checkPath + "/annotations?per_page=100"]: [{ annotation_level: "failure", message: annotation }],
+    },
+  });
+}
+
+test("RUNNER_OUTAGE_RERUNNABLE requires empty steps and a bound GitHub annotation", async () => {
+  const mock = runnerFixture();
+  const report = await mock.observe();
+  assert.equal(report.state, "RUNNER_OUTAGE_RERUNNABLE");
+  assert.deepEqual(report.reruns, [{
+    runId: 100, command: "gh run rerun 100 --failed",
+    jobs: [{ runId: 100, jobId: 200, name: "test (windows-latest, 1)", os: "windows", status: "CANCELLED" }],
+  }]);
+  assert.ok(mock.calls.some(args => args[5] === checkPath + "/annotations?per_page=100"));
+  assert.ok(mock.calls.every(args => args[0] === "api"));
+  await assert.rejects(runnerFixture({ annotation: "Cancelled by user" }).observe(), /runner acquisition/u);
+  await assert.rejects(runnerFixture({ steps: [step("Set up job", "completed", "success")] }).observe(), /runner acquisition/u);
+  await assert.rejects(runnerFixture({ checkApp: "other-app" }).observe(), /provenance/u);
+  await assert.rejects(runnerFixture({ checks: [check("FAILURE")] }).observe(), /Additional check failures/u);
+});
+
+test("GITHUB_ACTIONS_OUTAGE uses the Actions component when exact-head runs are absent", async () => {
+  for (const status of ["degraded_performance", "partial_outage", "major_outage"]) {
+    const report = await fixture({ status }).observe();
+    assert.equal(report.state, "GITHUB_ACTIONS_OUTAGE");
+    assert.equal(report.actionsStatus, status);
+  }
+  const queued = fixture({ status: "major_outage", runs: [run("queued", null)] });
+  assert.equal((await queued.observe()).state, "RUNNING");
+  assert.ok(!queued.calls.some(args => args[0] === "status"));
+});
+
+test("WEBHOOK_MISSING_REOPENABLE requires zero runs, operational Actions and strictly over 90 seconds", async () => {
+  assert.equal((await fixture().observe()).state, "WEBHOOK_MISSING_REOPENABLE");
+  const edge = await fixture({ pr: { createdAt: "2026-01-02T00:00:30Z" } });
+  await assert.rejects(edge.observe(), /does not support/u);
+  await assert.rejects(fixture({ status: "under_maintenance" }).observe(), /does not support/u);
+});
+
+test("the webhook grace window follows the current head of an old PR", async () => {
+  const edge = "2026-01-02T00:00:30Z";
+  const expired = "2026-01-02T00:00:29Z";
+  const recent = fixture({ committedDate: edge });
+  await assert.rejects(recent.observe(), /does not support/u);
+  assert.match(recent.calls[0][5], /oid committedDate/u);
+  assert.equal((await fixture({ committedDate: expired }).observe()).state, "WEBHOOK_MISSING_REOPENABLE");
+
+  const forcePush = { createdAt: edge, afterCommit: { oid: head } };
+  await assert.rejects(fixture({ committedDate: expired, forcePush }).observe(), /does not support/u);
+  assert.equal((await fixture({ committedDate: expired,
+    forcePush: { ...forcePush, afterCommit: { oid: "b".repeat(40) } },
+  }).observe()).state, "WEBHOOK_MISSING_REOPENABLE");
+});
+
+test("AIKIDO_THREAD includes unresolved security and review threads as bounded display data", async () => {
+  const input = {
+    isResolved: false, path: "src/\x1bmain\u202e.js", line: null, originalLine: 3,
+    comments: { nodes: [{ bodyText: "\n\0Check this:\r\n " + "$(...); && " + "x".repeat(500) }] },
+  };
+  const mock = fixture({ threads: connection(input, { ...input, isResolved: true },
+    { ...input, path: "test.js", line: 9, comments: { nodes: [{ bodyText: "Review this" }] } },
+    { ...input, comments: { nodes: [{ bodyText: "x".repeat(239) + "🙂!" }] } }) });
+  const report = await mock.observe();
+  assert.equal(report.state, "AIKIDO_THREAD");
+  assert.equal(report.unresolvedThreads, 3);
+  assert.equal(report.threads[0].file, "src/ main .js");
+  assert.equal(report.threads[0].line, 3);
+  assert.equal(report.threads[0].summary.length, 240);
+  assert.match(report.threads[0].summary, /^Check this: \$\(\.\.\.\); && /u);
+  assert.deepEqual(report.threads[1], { file: "test.js", line: 9, summary: "Review this" });
+  assert.equal(report.threads[2].summary, "x".repeat(239) + "🙂");
+  assert.ok(!mock.calls.flat().some(arg => arg.includes("Check this")));
+});
+
+test("REAL_CI_FAILURE includes failed steps, with control characters stripped from job and step names", async () => {
+  const mock = fixture({ runs: [run("completed", "failure")], jobs: [
+    job("completed", "failure", [step("Build", "completed", "success"), step("Run\n unit tests", "completed", "failure")],
+      { name: "verify\u0007 linux", labels: ["ubuntu-latest"] }),
+  ] });
+  const report = await mock.observe();
+  assert.equal(report.state, "REAL_CI_FAILURE");
+  assert.deepEqual(report.failures, [{ runId: 100, jobId: 200, name: "verify linux", os: "linux", status: "FAILURE",
+    steps: ["Run unit tests"] }]);
+  assert.ok(!mock.calls.some(args => args[5]?.includes("check-runs")));
+});
+
+test("CLI identifiers and argument shape are validated before transport", async () => {
+  assert.deepEqual(parseArgs(argv), { owner: "example", repo: "project", pr: 42 });
+  for (const badArgs of [[], [...argv, "--extra"], ["--repo", "x/..", "--pr", "42"],
+    ["--repo", "example/project\n", "--pr", "42"], ["--repo", "x/y?write=1", "--pr", "42"],
+    ["--repo", "\u212a/project", "--pr", "42"],
+    ["--repo", "x/y", "--pr", "42\n"], ["--repo", "x/y", "--pr", "0"], ["--repo", "x/y", "--pr", "2147483648"]]) {
+    const mock = fixture();
+    await assert.rejects(snapshot(badArgs, mock.transport, now), /Usage/u);
+    assert.deepEqual(mock.calls, []);
+  }
+  const cli = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/pr-watch-snapshot.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [cli], { encoding: "utf8", shell: false });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(JSON.parse(result.stderr).error, /^Usage/u);
+});
+
+test("CLI emits one compact state on success and fails closed on incomplete or changed evidence", async () => {
+  const success = fixture({ checks: [check("SUCCESS")], pr: { mergeStateStatus: "CLEAN" } });
+  for (const [mock, expected] of [
+    [success, "CLEAN"],
+    [fixture({ graphErrors: [{ message: "private token or unexpected markup" }] }), null],
+    [fixture({ current: { headRefOid: "b".repeat(40) } }), null],
+    [fixture({ pr: { headRefOid: head + "\n" } }), null],
+    [fixture({ pr: { state: "CLOSED" } }), null],
+    [fixture({ threads: { ...connection(), pageInfo: { hasNextPage: true } } }), null],
+    [fixture({ responses: { [runsPath]: { total_count: 1, workflow_runs: [] } } }), null],
+    [fixture({ runs: [{ ...run("queued", null), id: "100; echo unsafe" }] }), null],
+    [fixture({ runs: [run("queued", null)], jobs: [job("queued", null, null)] }), null],
+    [{ transport: { gh: async () => { throw new Error("private token or unexpected markup"); } } }, null],
+  ]) {
+    const stdout = [];
+    const stderr = [];
+    const exit = await main(argv, mock.transport, {
+      stdout: { write: output => stdout.push(output) }, stderr: { write: output => stderr.push(output) },
+    });
+    if (expected) {
+      assert.equal(exit, 0);
+      assert.equal(stdout.length, 1);
+      assert.equal(JSON.parse(stdout[0]).state, expected);
+      assert.deepEqual(stderr, []);
+    } else {
+      assert.equal(exit, 1);
+      assert.deepEqual(stdout, []);
+      assert.equal(stderr.length, 1);
+      assert.equal(typeof JSON.parse(stderr[0]).error, "string");
+      assert.doesNotMatch(stderr[0], /private token|unexpected markup/u);
+    }
+  }
+});
