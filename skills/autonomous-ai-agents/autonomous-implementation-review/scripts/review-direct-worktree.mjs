@@ -198,7 +198,7 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
       '":root" = "deny"', '":minimal" = "read"', ...readRules,
       `${key(state)} = "write"`, "[permissions.review.network]", "enabled = true", "",
     ].join("\n"), { flag: "wx", mode: 0o600 });
-    const launcher = path.join(scratch, "launch.mjs");
+    const launcher = path.join(scratch, "launch_worktree.mjs");
     const request = path.join(scratch, "request.json");
     await writeFile(launcher, launchSource, { flag: "wx", mode: 0o600 });
     const auth = authenticationInputs(settings);
@@ -234,6 +234,7 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     await writeFile(request, JSON.stringify({ probe }), { flag: "wx", mode: 0o600 });
     need(utf8(await run("sandbox probe", "", 10000)) === "review-sandbox-verified", "Sandbox read and write denial could not be verified");
     for (const [file, value] of Object.entries(adapter.config ?? {})) {
+      need(relative(file), "Invalid adapter configuration path");
       const destination = path.join(state, file);
       await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
       await writeFile(destination, JSON.stringify(value), { flag: "wx", mode: 0o600 });

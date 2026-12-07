@@ -38,18 +38,11 @@ require qualification and inference authority. Codex Auto-review uses retained a
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 ```
 
-For an authorized independent worktree review on Windows or Linux, set
-`worktree_review_cli` to this package's `scripts/review-direct-worktree.mjs`.
-Use an exact clean candidate, full base and head SHAs, and a prompt file outside
-the candidate. This command starts one inference run and emits a JSON receipt.
+Authorized Windows/Linux [worktree review](references/review-candidate.md#read-only-worktree-review) (`worktree_review_cli=scripts/review-direct-worktree.mjs`):
 
 ```text
 node "$worktree_review_cli" --repo WORKTREE --base BASE_SHA --head HEAD_SHA --implementer-family openai --client claude --model claude-opus-5-5 --prompt-file PROMPT
 ```
-
-Select an independent model family and see the
-[worktree review requirements](references/review-candidate.md#read-only-worktree-review)
-for other clients, sandbox prerequisites and receipt use.
 
 ## Legacy host execution
 
@@ -64,20 +57,12 @@ the orchestrator does not edit worker code; the orchestrator alone decides conti
 
 ## Preconditions and roles
 
-- Read the contract, change, code, status, gates and authority.
-  A planning-only request stops after proposal/spec/design/tasks.
-- Require execution authority. The Driver owns source, tests, documentation,
-  Git and `tasks.md` in its isolated worktree. The Independent Reviewer is fresh,
-  read-only and separate. Earlier frozen plans retain their role bindings.
-- Exclusive runtime requires a pinned, qualified `codex` or `agy` binding.
-  [Runtime contract](references/run-implementer.md).
-- Terminal execution requires a qualified terminal adapter (`hermes`,
-  `claude-code`, `codex`, `grok-build`). Read `references/terminal-adapters.md#openspec`.
-- Apply session, provider and model independence. Sub-workers must not edit `tasks.md`.
-  No implicit consent, `delegate_task`, subagent, or multiplexer fallback.
-- Use model keys as session selectors; preserve global configuration.
-- Isolate writers; use finite budgets; no secrets or destructive tasks.
-- Compare the installed version to source once. Update profiles separately.
+- Read contract, change, code, status, gates and authority; planning-only requests stop after artifacts.
+- Driver owns source, tests, docs, Git and `tasks.md` in its isolated worktree; Independent Reviewer is fresh, read-only and separate. Earlier frozen plans keep their role bindings.
+- Exclusive runtime requires a pinned, qualified `codex` or `agy` binding ([Runtime contract](references/run-implementer.md)).
+- Terminal execution requires a qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`); see `references/terminal-adapters.md#openspec`.
+- Enforce session, provider and model independence. Sub-workers must not edit `tasks.md`. No implicit consent, `delegate_task`, subagent, or multiplexer fallback.
+- Use model keys as session selectors; preserve global config, isolate writers, use finite budgets, no secrets or destructive tasks. Compare installed version once; update profiles separately.
 
 ## Goal and repository truth
 
@@ -99,32 +84,14 @@ Reuse evidence. Stop discovery once authority, ownership and gates resolve.
 
 ## Procedure
 
-1. Reconcile the isolated checkout through `openspec-delivery`. Keep one writer.
-2. Before direct edits, the Driver checks integrated-parent authorization and
-   the matching local grant. With no sub-worker, the Driver writes source.
-   For exclusive runtime, run pinned `scripts/run-implementer.mjs` with the
-   sealed assignment, grant and inference bounds. For terminal execution,
-   prepare the Hermes profile where applicable, bind `resolveRoleConfiguration`,
-   use `preparePromptTransport` and launch through `superviseWorkerLaunch`
-   and `createAttempt` with scope, gates and budget. Require test evidence.
-3. For exclusive runtime, verify original sealed settlement and exact-path
-   output before gates. Use the runtime recovery contract. For terminal execution, use `readHandoff` and
-   `exposeOperatorInteraction` for the same waiting session, with Herdr fallback
-   and one `--resume-from` on `inconclusive`. Apply turn-cap recovery below.
-   Stop on other incomplete outcomes and keep fixes within retained authority.
-4. Freeze the clean committed candidate via `openspec-delivery`. Dispatch a
-   fresh read-only reviewer via the selected qualified terminal adapter with
-   base/digest, paths/diff, acceptance, gate evidence and implementation report.
-5. Apply candidate review criteria in `references/portable-core.md`; require
-   actionable findings or literal `Verdict: No findings` with empty findings and
-   empty coverage limitations.
-6. Reproduce findings; apply confirmed fixes in the
-   checkout with the original contract. Changed content needs renewed gates and
-   review. Limit to eight fix/review cycles (two for already-frozen legacy work).
-7. Delivery owns publication/completion; commits use `git-commit-message`.
-   Push/PR/merge require separate authority and remote-ref readback.
-8. Continue only unfinished work in the named task group. Stop after that group or
-   a blocker; a new change needs a request.
+1. Reconcile the isolated checkout via `openspec-delivery`; keep one writer.
+2. Check integrated-parent authorization and matching local grant before edits. With no sub-worker, Driver writes source. Exclusive runtime runs pinned `scripts/run-implementer.mjs` with sealed assignment, grant and bounds; terminal execution prepares Hermes profile if used, binds `resolveRoleConfiguration`, uses `preparePromptTransport`, and launches via `superviseWorkerLaunch` + `createAttempt` with scope, gates and budget. Require test evidence.
+3. For exclusive runtime, verify original sealed settlement and exact-path output before gates; use the runtime recovery contract. For terminal execution, use `readHandoff` and `exposeOperatorInteraction` for the waiting session (Herdr fallback, one `--resume-from` on `inconclusive`). Apply turn-cap recovery below; stop on other incomplete outcomes within retained authority.
+4. Freeze the clean committed candidate via `openspec-delivery`. Dispatch a fresh read-only reviewer via the qualified terminal adapter with base/digest, paths/diff, acceptance, gate evidence and implementation report.
+5. Apply `references/portable-core.md` review criteria: require actionable findings or literal `Verdict: No findings` with empty findings and coverage limitations.
+6. Reproduce findings and apply confirmed fixes under the original contract; changed content needs renewed gates and review (cap 8 cycles, 2 for legacy frozen work).
+7. Delivery owns publication/completion; commits use `git-commit-message`. Push/PR/merge need separate authority and remote-ref readback.
+8. Continue only unfinished work in the named task group; stop after that group or a blocker.
 
 ## Executor turn-cap recovery
 
