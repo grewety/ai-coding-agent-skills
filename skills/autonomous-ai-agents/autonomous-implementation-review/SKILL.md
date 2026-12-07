@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.38.1
+version: 0.38.2
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]

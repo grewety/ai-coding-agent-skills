@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { chmod, readFile, mkdir, mkdtemp, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import os, { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
@@ -14,6 +14,7 @@ import { admitDirectReceipt, admitReceipt, candidateResult, reviewPrompt } from 
 import { checkCitationCoverage, citationDispositionMatches } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 
 import { execFixtureSync } from "./test-shards.mjs";
+import { fileURLToPath } from "node:url";
 
 const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(fields)} -->`);
 const digest = "a".repeat(64);
@@ -26,6 +27,125 @@ test("only tracked synthetic test paths receive an export exception", () => {
   assert.throws(() => checkExportHostPaths(tracked, ["C:/fixture"]), /operator host path/);
   assert.throws(() => checkExportHostPaths({ files: new Map([["context/tests/path.test.mjs", fixture]]) }, []),
     /unclassified host path/);
+});
+
+test("tracked test preimages and postimages admit recognized synthetic paths", () => {
+  const fixtures = [
+    "c:/workspace/checkout", "d:/workspace/checkout", "c:/sibling/checkout", "c:/a",
+    "C:\\Tools\\hc.exe", "C:\\Standalone\\herdr.exe", "C:\\Worktree", "/home/example/state",
+    "\\\\server\\share\\project",
+  ];
+  for (const tree of ["base", "target"]) {
+    const contents = Buffer.from(JSON.stringify(fixtures));
+    const files = new Map([
+      [tree + "/tests/path.test.mjs", contents],
+      [tree + "/tests/fixtures/paths.txt", contents],
+    ]);
+    assert.doesNotThrow(() => checkExportHostPaths({ files }, []));
+  }
+});
+
+test("operator data takes precedence and fixture paths are confined to tracked tests", () => {
+  const check = (name, value, roots = []) =>
+    checkExportHostPaths({ files: new Map([[name, Buffer.from(JSON.stringify(value))]]) }, roots);
+  const tracked = "target/tests/path.test.mjs";
+  const fixture = "c:/workspace/checkout";
+  assert.doesNotThrow(() => check(tracked, { owner: { name: userInfo().username + " (forgegod)" } }));
+  for (const value of [homedir(), process.env.USERPROFILE,
+    process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean)) {
+    assert.throws(() => check(tracked, value), /operator host path/);
+  }
+  for (const prefix of [["c:", "users"].join("/"), ["", "home"].join("/")]) {
+    assert.throws(() => check(tracked, [prefix, userInfo().username, "state"].join("/")), /operator host path/);
+  }
+  const operatorHome = ["x@", "home", userInfo().username, "x"].join("/");
+  assert.throws(() => check(tracked, operatorHome), /operator host path/);
+  assert.throws(() => check("target/docs/a.md", operatorHome), /operator host path/);
+  assert.throws(() => check(tracked, fixture, [fixture]), /operator host path/);
+  for (const value of [["", "home", "unclassified-user", "secret"].join("/"),
+    fixture + "/../private", fixture.replace("/workspace", "/workspace-private"),
+    ["c:/workspace/x@", "..", "..", "users", "otheruser"].join("/"),
+    ["c:/workspace/x@", "users", "otheruser"].join("/"),
+    ["x@", "users", "otheruser", "x"].join("/"),
+    ["file:", "", "", "c:", "users", "otheruser", "x"].join("/"),
+    ["", "", "server", "share", "..", "..", "private"].join("/")]) {
+    assert.throws(() => check(tracked, value), /unclassified host path/);
+  }
+  const privatePath = ["", "private", "etc", "x"].join("/");
+  assert.throws(() => check("target/docs/a.md", privatePath), /unclassified host path/);
+  const normalizationFixture = ["C:", "fixture", "..", ".codex", "config.toml"].join("/");
+  const fixtureFile = "base/tests/implementer-observations.test.mjs";
+  assert.doesNotThrow(() => check(fixtureFile, normalizationFixture));
+  assert.throws(() => check(tracked, normalizationFixture), /unclassified host path/);
+  assert.throws(() => check("target/tests/nested/tests/implementer-observations.test.mjs", normalizationFixture),
+    /unclassified host path/);
+  assert.throws(() => check(fixtureFile, normalizationFixture, [["C:", ".codex"].join("/")]),
+    /operator host path/);
+  for (const name of ["context/tests/path.test.mjs", "base/scripts/path.mjs", "target/src/path.mjs"]) {
+    for (const value of [fixture, "/home/example/state", "\\\\server\\share\\project"]) {
+      assert.throws(() => check(name, value), /unclassified host path/);
+    }
+  }
+});
+
+const exportLocations = [
+  ".claude-plugin/marketplace.json", "CHANGELOG.md", "README.md",
+  "docs/claude-installation.md", "docs/claude-reviewer.md", "docs/openspec-installation.md",
+  "docs/openspec-workflow.md", "docs/worker-runtime.md",
+  "tests/claude-packaging.test.mjs", "tests/delivery-operations.test.mjs", "tests/documentation.test.mjs",
+  "tests/herdr-pane-state.test.mjs", "tests/low-touch-review.test.mjs", "tests/release-notes.test.mjs",
+  "tests/well-known-skills.test.mjs",
+  "skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md",
+  "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs",
+  "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs",
+  "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs",
+  "skills/delivery-operations/release-train-supervisor/references/herdr.md",
+  "skills/software-development/openspec-delivery/scripts/agent-configuration.mjs",
+];
+
+test("review export accepts tracked fixtures and documentation under native and shared temp roots", async (t) => {
+  const tracked = execFixtureSync("git", ["ls-files", "-z", "--", "tests"], {
+    cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8",
+  }).split("\0").filter(Boolean);
+  assert.ok(tracked.includes("tests/git-environment.test.mjs"));
+  const files = new Map();
+  for (const name of new Set([...exportLocations, ...tracked])) {
+    const bytes = await readFile(new URL("../" + name, import.meta.url));
+    for (const side of ["base", "target"]) files.set(side + "/" + name, bytes);
+  }
+  assert.doesNotThrow(() => checkExportHostPaths({ files }, []));
+  const temp = t.mock.method(os, "tmpdir");
+  for (const systemRoot of ["/tmp", "/var/tmp", ["", "private", "tmp"].join("/"), "/"]) {
+    temp.mock.mockImplementation(() => systemRoot);
+    assert.doesNotThrow(() => checkExportHostPaths({ files }, []));
+  }
+  const privateRoot = ["/var", "folders", "review-operator", "temp"].join("/");
+  temp.mock.mockImplementation(() => privateRoot);
+  files.set("target/tests/temp.test.mjs", Buffer.from(JSON.stringify(privateRoot + "/state")));
+  assert.throws(() => checkExportHostPaths({ files }, []), /operator host path/);
+});
+
+test("review export falls back to environment identity when the native lookup throws", (t) => {
+  t.mock.method(os, "userInfo", () => { throw new Error("Missing passwd entry"); });
+  t.mock.method(os, "homedir", () => { throw new Error("Missing native home"); });
+  for (const name of ["USER", "USERNAME"]) {
+    const value = process.env[name];
+    t.after(() => {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    });
+    delete process.env[name];
+  }
+  const prepared = { files: new Map([["target/tests/path.test.mjs", Buffer.from('"public name"')]]) };
+  assert.throws(() => checkExportHostPaths(prepared, []), /operator identity unavailable/);
+  for (const name of ["USER", "USERNAME"]) {
+    process.env[name] = "example";
+    assert.doesNotThrow(() => checkExportHostPaths(prepared, []));
+    const bytes = Buffer.from(JSON.stringify(["", "home", "example", "state"].join("/")));
+    assert.throws(() => checkExportHostPaths({ files: new Map([["target/tests/path.test.mjs", bytes]]) }, []),
+      /operator host path/);
+    delete process.env[name];
+  }
 });
 
 test("planned review checks both remaining review count and retained token charges", () => {

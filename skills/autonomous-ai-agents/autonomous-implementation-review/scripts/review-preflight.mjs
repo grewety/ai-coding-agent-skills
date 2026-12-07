@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { digest, hash, jsonBytes, need, parseStrictJson, separate, absolute, equal, fileLimit, fields, relative, text, utf8, uuid, git, verifiedGitRoot, reviewRepositoryRoots } from "./review-inputs.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
+import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { charterReadOnlyBoundary } from "./orchestration-core.mjs";
 import { reviewPacketCount, reviewPacketLimit } from "./low-touch-policy.mjs";
@@ -732,22 +733,62 @@ export function reviewCli(argv) {
 }
 export function checkExportHostPaths(prepared, protectedRoots) {
   const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
-  const roots = protectedRoots.filter((root) => typeof root === "string")
-    .map(normalize).filter((root) => root.length > 3);
+  const { USERPROFILE, APPDATA, LOCALAPPDATA } = process.env;
+  const temp = normalize(os.tmpdir()).replace(/\/+$/, "");
+  const privateTemp = /^\/(?:private\/)?(?:var\/)?tmp$/.test(temp) ? "" : temp;
+  let username;
+  try { username = os.userInfo().username; } catch { /* No passwd entry. */ }
+  username ||= process.env.USER || process.env.USERNAME;
+  need(typeof username === "string" && username.trim(), "Review export operator identity unavailable");
+  username = username.toLowerCase();
+  let home = process.env.HOME;
+  try { home = os.homedir(); } catch { /* Keep explicit HOME. */ }
+  const roots = [...protectedRoots, home, USERPROFILE, APPDATA, LOCALAPPDATA, privateTemp]
+    .filter((root) => typeof root === "string").map(normalize).filter((root) => root.length > 3);
+  const syntheticOwner = /^(?:alice|bob|example|fixture|synthetic|u|%username%)$/;
+  const syntheticHome = (owner, location) => syntheticOwner.test(owner) ||
+    /^(?:\/home\/operator\/\.hermes|(?:c:)?\/users\/public(?:\/shared)?)$/.test(location);
+  const unclassified = "Review export contains an unclassified host path";
+  const operatorPath = "Review export contains an operator host path";
   for (const [name, bytes] of prepared.files) {
-    const source = normalize(utf8(bytes));
-    need(roots.every((root) => !source.includes(root)), "Review export contains an operator host path");
-    // Packet patches are assembled exclusively from the verified base and
-    // target tree objects. Their individual preimages and postimages are
-    // checked below, so they cannot acquire a fixture exemption of their own.
+    const raw = utf8(bytes);
+    const source = normalize(raw);
+    const trackedTest = /^(base|target)\/tests\//.test(name);
+    need(roots.every((root) => !source.includes(root)), operatorPath);
     if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
-    const trackedTest = /^(?:base|target)\/tests\/.+\.(?:[cm]?js|py|json|jsonl|md)$/.test(name);
-    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])((?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+)/gm)) {
-      const fixturePath = location.trimEnd();
+    for (const [, location, owner] of source.matchAll(/(?:^|[^a-z0-9_/-]|file:\/\/\/?)((?:[a-z]:)?\/(?:users|home)\/([^/\s"'`<>()[\],;]+)[^\s"'`<>]*)/g)) {
+      need(owner !== username, operatorPath);
+      need(!trackedTest || syntheticHome(owner, location.replace(/[)\]},;]+$/, "")),
+        unclassified);
+    }
+    for (const [, location] of raw.matchAll(/(?:^|[\s"'`([{=,])((?:\\{2}|\\{4}|\/\/)[a-z0-9][a-z0-9._-]+[\\/]+[a-z0-9][^\s"'`<>]*)/gim)) {
+      need(trackedTest && (/^\\{2}tools\\{2}herdr\.exe$/i.test(location) ||
+        /^\/+(?:server\/share(?:\/(?:project|rules|\$\{prefix\}\/proposal\.md))?|fixture\/share\/\.codex\/config\.toml|files\.example\/shared)$/.test(normalize(location))),
+      unclassified);
+    }
+    if (!trackedTest) {
+      need(!/(?:^|[\s"'`(=,])(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+/m.test(source),
+        unclassified);
+      continue;
+    }
+    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])([c]:\/program files\/orca ide\/orca\.exe(?=["'`]|$)|(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[^\s"'`<>]*)/gm)) {
+      const fixturePath = location.replace(/[)\]},;]+$/, "");
+      // Check the normalization fixture's resolved root.
+      if (/^c:\/fixture\/\.\.\/\.codex\/config\.toml$/.test(fixturePath) &&
+          name.slice(name.indexOf("/")) === "/tests/implementer-observations.test.mjs") {
+        need(roots.every((root) => !path.posix.normalize(fixturePath).includes(root)), operatorPath);
+        continue;
+      }
+      const homes = [...fixturePath.matchAll(/\/(?:users|home)\/([^/]+)/g)];
+      need(homes.every(([, owner]) => owner !== username), operatorPath);
       const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
-        /^(?:[a-z]:)?\/(?:users|home)\/(?:alice|bob|example|fixture|synthetic|u)(?:\/|$)/.test(fixturePath) ||
-        /^(?:c:\/other|d:\/private\/rules)$/.test(fixturePath);
-      need(trackedTest && synthetic, "Review export contains an unclassified host path");
+        /^(?:[a-z]:)?\/(?:users|home)\//.test(fixturePath) ||
+        /^[cd]:\/workspace(?:\/|$)/.test(fixturePath) ||
+        /^c:\/(?:sibling|work|worktree|pilot|tools|standalone)(?:\/|$)/.test(fixturePath) ||
+        /^(?:c:\/(?:a|repo\/linked|program files\/orca ide\/orca\.exe|other(?:\/config\.toml)?|private(?:\/(?:records(?:\/changes)?|sibling))?)|d:\/(?:private\/rules|alice\/(?:roaming|local)|unrelated|project\/\.git\/worktrees\/review(?:\/n)?)|\/private\/rules)$/.test(fixturePath);
+      need(synthetic && !fixturePath.split("/").includes("..") &&
+        homes.every(([, owner]) => syntheticHome(owner, fixturePath)),
+        unclassified);
     }
   }
 }

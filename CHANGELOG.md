@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Allow recognized synthetic paths in tracked review fixtures while rejecting
+  operator paths and identifiers in `autonomous-implementation-review` 0.38.2
+  (`autonomous-orchestration` 1.28.2).
 - Fix Windows Job settlement during process rundown and allow more time for
   supervisor startup and settlement in `autonomous-implementation-review`
   0.38.1 (`autonomous-orchestration` 1.28.1) and Windows shim discovery in
