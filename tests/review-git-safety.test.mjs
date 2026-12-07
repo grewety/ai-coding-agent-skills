@@ -143,7 +143,7 @@ test("worktree launcher probes custody and keeps credentials out of launch files
           assert.equal(invocation.env.ANTHROPIC_API_KEY, undefined);
           const config = await readFile(path.join(directories[0], "sandbox", "config.toml"), "utf8");
           assert.match(config, /":minimal" = "read"/);
-          assert.doesNotMatch(config, /":root" = "read"/);
+          assert.match(config, /":root" = "deny"/);
           if (process.platform === "win32") assert.match(config, /windows\.sandbox = "elevated"/);
           for (const root of [f.workspace, gitDir, common]) {
             assert.ok(config.includes(JSON.stringify(root.replaceAll("\\", "/")) + ' = "read"'));
@@ -156,6 +156,12 @@ test("worktree launcher probes custody and keeps credentials out of launch files
             const original = fs.openSync;
             const mode = ${JSON.stringify(mode)};
             const outside = ${JSON.stringify(payload.probe.outside)};
+            const profiles = ${JSON.stringify(payload.probe.profiles)};
+            const readdir = fs.readdirSync;
+            fs.readdirSync = (file, ...rest) => {
+              if (profiles.includes(file)) throw Object.assign(new Error("synthetic profile denial"), { code: "EACCES" });
+              return readdir(file, ...rest);
+            };
             fs.openSync = (file, flags, ...rest) => {
               if (flags === "r+" && mode !== "write-permitted" ||
                   flags === "wx" && mode !== "create-permitted" ||

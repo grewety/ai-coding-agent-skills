@@ -122,7 +122,7 @@ export function worktreeGitArgs(workspace, platform = process.platform, readPoin
 }
 
 const launchSource = `import { spawn } from "node:child_process";
-import { closeSync, openSync, readFileSync, unlinkSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
 const { executable, args, cwd, environment, probe } = JSON.parse(readFileSync(process.argv[2], "utf8"));
 if (probe) {
   const denied = (operation, hidden = false) => {
@@ -148,6 +148,7 @@ if (probe) {
     }
   }
   denied(() => closeSync(openSync(probe.outside, "r")), true);
+  for (const profile of probe.profiles) denied(() => readdirSync(profile), true);
   process.stdout.write("review-sandbox-verified");
 } else {
   const child = spawn(executable, args, { cwd, env: { ...process.env, ...environment }, shell: false,
@@ -194,7 +195,8 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     await writeFile(path.join(sandboxHome, "config.toml"), [
       'default_permissions = "review"', ...(process.platform === "win32" ? ['windows.sandbox = "elevated"'] : []),
       "[permissions.review.filesystem]",
-      '":minimal" = "read"', ...readRules, `${key(state)} = "write"`, "[permissions.review.network]", "enabled = true", "",
+      '":root" = "deny"', '":minimal" = "read"', ...readRules,
+      `${key(state)} = "write"`, "[permissions.review.network]", "enabled = true", "",
     ].join("\n"), { flag: "wx", mode: 0o600 });
     const launcher = path.join(scratch, "launch.mjs");
     const request = path.join(scratch, "request.json");
@@ -227,7 +229,8 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     if ((await lstat(writes[0])).isDirectory()) writes.shift();
     if (sample) writes.push(sample);
     const creates = [...new Set(excluded)].map((dir) => path.join(dir, `.review-write-probe-${randomUUID()}`));
-    const probe = { writes, creates, outside: sentinel };
+    const probe = { writes, creates, outside: sentinel,
+      profiles: profiles.filter((profile) => lstatSync(profile, { throwIfNoEntry: false })) };
     await writeFile(request, JSON.stringify({ probe }), { flag: "wx", mode: 0o600 });
     need(utf8(await run("sandbox probe", "", 10000)) === "review-sandbox-verified", "Sandbox read and write denial could not be verified");
     for (const [file, value] of Object.entries(adapter.config ?? {})) {

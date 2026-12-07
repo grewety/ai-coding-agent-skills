@@ -285,7 +285,8 @@ restricted read roots. Provisioning belongs to host setup. The runner resolves
 the reviewer executable from the trusted host PATH, starts its own writable
 profile in an owner-private scratch directory, and verifies that the sandbox
 denies writes and new files in the worktree and Git directories. It also checks
-that a separate private sentinel outside the allowed read roots cannot be opened.
+that a separate private sentinel outside the allowed read roots cannot be opened
+and that existing operator profile directories cannot be listed.
 The read profile permits the checkout, Git metadata, runtime files, and scratch.
 A failed sandbox or
 process settlement stops the review. The macOS packet path has its own
