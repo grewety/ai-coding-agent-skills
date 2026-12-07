@@ -4,7 +4,8 @@
 
 - Fix Windows Job settlement during process rundown and allow more time for
   supervisor startup and settlement in `autonomous-implementation-review`
-  0.38.1 (`autonomous-orchestration` 1.28.1).
+  0.38.1 (`autonomous-orchestration` 1.28.1) and Windows shim discovery in
+  `openspec-delivery` 1.24.1 (`openspec-development` 1.24.1).
 - Add a multi-client, read-only worktree review command in
   `autonomous-implementation-review` 0.38.0 (`autonomous-orchestration` 1.28.0).
 - Automate promotion detection and current-spec identity stamping in

@@ -129,7 +129,7 @@ async function rejectAmbientConfiguration(client, scratch, { SystemRoot }) {
 
 // Reserve room for the existing supervisor watchdog and its close observation.
 function containedTimeout(limit, deadline) {
-  return deadline === undefined ? limit : Math.min(limit, Math.floor(deadline - performance.now()) - 8_100);
+  return deadline === undefined ? limit : Math.min(limit, Math.floor(deadline - performance.now()) - 15_100);
 }
 
 export async function observeDirectRuntime(config, excluded, { probe = false, deadline } = {}) {

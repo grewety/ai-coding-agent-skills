@@ -57,7 +57,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.0");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.1");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.0");
       if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.1");
       const category = categoryBySkillName[skill.name] ?? "software-development";

@@ -227,6 +227,8 @@ def windows_run(spec, canceled, *, batch=False, on_start=None):
                         error = ctypes.get_last_error()
                         if error == 87:  # ERROR_INVALID_PARAMETER for a vanished nonzero PID.
                             continue
+                        if error == 5:  # ERROR_ACCESS_DENIED can occur during process rundown.
+                            return True
                         raise ctypes.WinError(error)
                     handles.append(process)
                     member = wintypes.BOOL()
@@ -424,7 +426,7 @@ function observeWindowsShim(command, options) {
       stdoutLimit: maxBuffer, stderrLimit: maxBuffer, input: "", batch: command.batch ?? false };
     const result = spawnSync(python, ["-I", "-B", "-c", windowsSupervisor, "--windows-shim-version"], {
       cwd, env: { SystemRoot: env.SystemRoot }, input: JSON.stringify(spec) + "\n",
-      windowsHide: true, timeout: timeout + 8000, maxBuffer: 16384, encoding: "utf8",
+      windowsHide: true, timeout: timeout + 15000, maxBuffer: 16384, encoding: "utf8",
     });
     if (result.status !== 0 || result.error) return null;
     const observed = JSON.parse(result.stdout);
