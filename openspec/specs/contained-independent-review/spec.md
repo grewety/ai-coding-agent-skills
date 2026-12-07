@@ -567,3 +567,11 @@ Direct-CLI preparation and offline replay SHALL use bounded, verified Git object
 
 - **WHEN** a repeated prepare or replay encounters changed repository topology, replace refs, grafts, alternates, attributes, index or sealed files
 - **THEN** fresh checks apply the current safety and custody requirements, including refusing prohibited topology and recomputing attribute-sensitive diff bytes when reuse cannot be proved.
+
+### Requirement: Reviewer package headroom
+
+The reviewer package SHALL retain space for maintenance.
+
+#### Scenario: Check the package inventory
+- **WHEN** packaging the reviewer
+- **THEN** ship at most 45 files, with preflight at most 45,000 bytes and skill guidance at most 5,800 characters.
