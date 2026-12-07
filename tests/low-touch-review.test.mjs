@@ -14,6 +14,7 @@ import { admitDirectReceipt, admitReceipt, candidateResult, reviewPrompt } from 
 import { checkCitationCoverage, citationDispositionMatches } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 
 import { execFixtureSync } from "./test-shards.mjs";
+import { fileURLToPath } from "node:url";
 
 const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(fields)} -->`);
 const digest = "a".repeat(64);
@@ -57,13 +58,29 @@ test("operator data takes precedence and fixture paths are confined to tracked t
   for (const prefix of [["c:", "users"].join("/"), ["", "home"].join("/")]) {
     assert.throws(() => check(tracked, [prefix, userInfo().username, "state"].join("/")), /operator host path/);
   }
+  const operatorHome = ["x@", "home", userInfo().username, "x"].join("/");
+  assert.throws(() => check(tracked, operatorHome), /operator host path/);
+  assert.throws(() => check("target/docs/a.md", operatorHome), /operator host path/);
   assert.throws(() => check(tracked, fixture, [fixture]), /operator host path/);
   for (const value of [["", "home", "unclassified-user", "secret"].join("/"),
     fixture + "/../private", fixture.replace("/workspace", "/workspace-private"),
     ["c:/workspace/x@", "..", "..", "users", "otheruser"].join("/"),
-    ["c:/workspace/x@", "users", "otheruser"].join("/")]) {
+    ["c:/workspace/x@", "users", "otheruser"].join("/"),
+    ["x@", "users", "otheruser", "x"].join("/"),
+    ["file:", "", "", "c:", "users", "otheruser", "x"].join("/"),
+    ["", "", "server", "share", "..", "..", "private"].join("/")]) {
     assert.throws(() => check(tracked, value), /unclassified host path/);
   }
+  const privatePath = ["", "private", "etc", "x"].join("/");
+  assert.throws(() => check("target/docs/a.md", privatePath), /unclassified host path/);
+  const normalizationFixture = ["C:", "fixture", "..", ".codex", "config.toml"].join("/");
+  const fixtureFile = "base/tests/implementer-observations.test.mjs";
+  assert.doesNotThrow(() => check(fixtureFile, normalizationFixture));
+  assert.throws(() => check(tracked, normalizationFixture), /unclassified host path/);
+  assert.throws(() => check("target/tests/nested/tests/implementer-observations.test.mjs", normalizationFixture),
+    /unclassified host path/);
+  assert.throws(() => check(fixtureFile, normalizationFixture, [["C:", ".codex"].join("/")]),
+    /operator host path/);
   for (const name of ["context/tests/path.test.mjs", "base/scripts/path.mjs", "target/src/path.mjs"]) {
     for (const value of [fixture, "/home/example/state", "\\\\server\\share\\project"]) {
       assert.throws(() => check(name, value), /unclassified host path/);
@@ -79,18 +96,26 @@ const exportLocations = [
   "tests/herdr-pane-state.test.mjs", "tests/low-touch-review.test.mjs", "tests/release-notes.test.mjs",
   "tests/well-known-skills.test.mjs",
   "skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md",
+  "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs",
+  "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs",
   "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs",
+  "skills/delivery-operations/release-train-supervisor/references/herdr.md",
+  "skills/software-development/openspec-delivery/scripts/agent-configuration.mjs",
 ];
 
 test("review export accepts tracked fixtures and documentation under native and shared temp roots", async (t) => {
+  const tracked = execFixtureSync("git", ["ls-files", "-z", "--", "tests"], {
+    cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8",
+  }).split("\0").filter(Boolean);
+  assert.ok(tracked.includes("tests/git-environment.test.mjs"));
   const files = new Map();
-  for (const name of exportLocations) {
+  for (const name of new Set([...exportLocations, ...tracked])) {
     const bytes = await readFile(new URL("../" + name, import.meta.url));
     for (const side of ["base", "target"]) files.set(side + "/" + name, bytes);
   }
   assert.doesNotThrow(() => checkExportHostPaths({ files }, []));
   const temp = t.mock.method(os, "tmpdir");
-  for (const systemRoot of ["/tmp", "/var/tmp", "/private/tmp", "/"]) {
+  for (const systemRoot of ["/tmp", "/var/tmp", ["", "private", "tmp"].join("/"), "/"]) {
     temp.mock.mockImplementation(() => systemRoot);
     assert.doesNotThrow(() => checkExportHostPaths({ files }, []));
   }
