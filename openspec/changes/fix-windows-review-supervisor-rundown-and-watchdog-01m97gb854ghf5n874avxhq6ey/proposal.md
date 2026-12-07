@@ -23,4 +23,4 @@ The existing bounded process-tree settlement requirement covers this correction.
 
 ## Impact
 
-Both supervisor copies, their regression tests, and current distribution metadata and version guidance are in scope. Review request and receipt formats and the configured review timeout remain compatible. The Phase 1 and 2 grant covers local planning, implementation, verification, and commits.
+The canonical supervisor in `autonomous-implementation-review`, its regression tests, and current distribution metadata and version guidance are in scope. Delivery uses the independently pinned reviewer companion. Review request and receipt formats and the configured review timeout remain compatible. The Phase 1 and 2 grant covers local planning, implementation, verification, and commits.
