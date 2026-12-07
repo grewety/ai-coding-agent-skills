@@ -1,8 +1,15 @@
 # Direct-CLI independent review
 
+The optional [read-only worktree runner](../skills/autonomous-ai-agents/autonomous-implementation-review/references/review-candidate.md#read-only-worktree-review)
+uses a native Codex sandbox on Linux or the previously provisioned elevated
+Windows backend, an isolated reviewer profile,
+and stdin or a private prompt file. It can select Claude Code, Codex, Grok,
+AgY, OpenCode or Kilo for a separately authorized cross-family review of a
+clean exact candidate.
+
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
-Install core skill 0.37.5 from the optional `autonomous-orchestration` 1.27.6 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.38.0 from the optional `autonomous-orchestration` 1.28.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Versioned admission binds the trusted tools and fixed launch roots. Shell PATH reordering preserves admission when it resolves the same tools and roots. Changing the resolved reviewer, supervisor or authentication root still invalidates admission. The repository's integrated token policy allows 20 cumulative packets across planning and candidate reviews. A signed extension can raise a lower held packet allowance within the verified integrated ceiling on the same ledger.
 

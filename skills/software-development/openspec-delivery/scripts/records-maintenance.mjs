@@ -5,8 +5,12 @@ import { parseArgs } from "node:util";
 import { disjoint, parseStrictJson, privatePath, recordsComponent, recordsPath, renameRecordsFile, resolveRecordsLayout,
   scratchQuarantine } from "./agent-configuration.mjs";
 import { retirementInventory } from "./change-workspace.mjs";
-import { gitEnvironment } from "./git-environment.mjs";
-import { readBounded, readJson } from "./evidence-retention.mjs";
+import { git as guardedGit, gitEnvironment } from "./git-environment.mjs";
+import { readBounded, readJson, scopedPath, sha256, verifyRepresentation } from "./evidence-retention.mjs";
+import { repository, commit, committedDocument } from "./change-guard.mjs";
+import { capabilitySpec, planningLayout } from "./planning-inventory.mjs";
+import { archivePromotionState, checkPromotion, stampPromotedSpecs } from "./finish-readiness.mjs";
+import { captureCommand } from "./evidence-cli.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const day = 86_400_000;
@@ -15,6 +19,99 @@ const quarantineName = /^obsolete-(.+)-(\d{13})-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-
 const git = (repo, ...args) => execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, ...args], {
   env: gitEnvironment(process.env), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 8 * 1024 * 1024,
 }).trimEnd();
+
+function archiveSpecTree(root) {
+  function visit(file) {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    scopedPath(file);
+    if (stat.isDirectory()) return readdirSync(file).sort().map((name) => [name, visit(path.join(file, name))]);
+    need(stat.isFile(), "Unsupported entry in current spec tree");
+    return sha256(readBounded(file));
+  }
+  return JSON.stringify(visit(root));
+}
+
+export async function archiveChange({ repo, change, base, promotionBase }, run = captureCommand) {
+  repository(scopedPath(repo));
+  const { directory, specs } = planningLayout(change);
+  const assertClean = () => {
+    need(guardedGit(repo, "rev-parse", "HEAD").trim() === base &&
+      !guardedGit(repo, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none") &&
+      !guardedGit(repo, "status", "--porcelain", "--ignored=matching", "--untracked-files=all", "--", "openspec"),
+    "Archive requires a clean checkout at the pinned HEAD");
+  };
+  commit(repo, base);
+  assertClean();
+  if (promotionBase !== undefined) {
+    commit(repo, promotionBase);
+    guardedGit(repo, "merge-base", "--is-ancestor", promotionBase, base);
+  }
+  need(lstatSync(scopedPath(path.join(repo, directory))).isDirectory(), "Missing active change");
+  const archiveRoot = path.join(repo, "openspec", "changes", "archive");
+  const archives = () => {
+    if (!lstatSync(archiveRoot, { throwIfNoEntry: false })) return [];
+    scopedPath(archiveRoot);
+    return readdirSync(archiveRoot).filter((entry) => entry.endsWith(`-${change}`));
+  };
+  need(archives().length === 0, "Change already has an archive");
+  const tracked = (root, revision = base) => guardedGit(repo, "ls-tree", "-r", "--name-only", "-z", revision, "--", root)
+    .split("\0").filter(Boolean);
+  const currentFiles = new Set(tracked("openspec/specs"));
+  const priorFiles = new Set(promotionBase === undefined ? [] : tracked("openspec/specs", promotionBase));
+  const states = tracked(specs).filter((file) => file.endsWith("/spec.md")).map((file) => {
+    const capability = capabilitySpec(specs, file);
+    need(capability, "Invalid archive capability path");
+    const current = `openspec/specs/${capability}/spec.md`;
+    const destination = path.join(repo, current);
+    if (lstatSync(destination, { throwIfNoEntry: false })) {
+      const info = lstatSync(scopedPath(destination));
+      need(info.isFile() && info.nlink === 1, "Archive destination must be an exclusive regular spec");
+    }
+    let parent = path.dirname(destination);
+    while (!lstatSync(parent, { throwIfNoEntry: false })) parent = path.dirname(parent);
+    need(lstatSync(scopedPath(parent)).isDirectory(), "Archive spec parent is not a canonical directory");
+    const delta = committedDocument(repo, base, file);
+    const before = currentFiles.has(current) ? committedDocument(repo, base, current) : undefined;
+    const previous = priorFiles.has(current) ? committedDocument(repo, promotionBase, current) : undefined;
+    const state = archivePromotionState({ capability, delta, current: before, previous });
+    return { capability, delta, before, state, destination };
+  });
+  const skipSpecs = states.every(({ state }) => state === "promoted");
+  need(skipSpecs || states.every(({ state }) => state === "pending"), "Reconcile partially promoted capabilities before archive");
+  const execute = async (argv) => {
+    const result = await run({ argv, cwd: repo, revision: base, scope: "archive", environmentScope: "local", timeoutMs: 120000 });
+    need(result.exitStatus === 0, `Archive command failed: ${argv.join(" ")}`);
+    return result;
+  };
+  const { stdout } = await execute(["openspec", "context", "--json"]);
+  const { root } = JSON.parse(verifyRepresentation(stdout));
+  need(root?.source === "nearest" && root.role === "openspec_root" && scopedPath(path.normalize(root.path)) === repo,
+    "OpenSpec archive must resolve to the pinned local checkout");
+  const strict = ["openspec", "validate", "--all", "--strict"];
+  const metadata = ["npm", "run", "validate:openspec", "--", "--require-issue"];
+  await execute(strict);
+  await execute(metadata);
+  assertClean();
+  const specsBefore = skipSpecs ? archiveSpecTree(path.join(repo, "openspec", "specs")) : null;
+  await execute(["openspec", "archive", change, "--yes", ...(skipSpecs ? ["--skip-specs"] : [])]);
+  const [archived, duplicate] = archives();
+  need(!lstatSync(path.join(repo, directory), { throwIfNoEntry: false }) && archived && !duplicate &&
+    /^\d{4}-\d{2}-\d{2}-/.test(archived) && lstatSync(scopedPath(path.join(archiveRoot, archived))).isDirectory(),
+  "Native archive did not produce the expected canonical relocation");
+  const { stamped } = skipSpecs ? { stamped: [] } : stampPromotedSpecs({ repo, change, base });
+  await execute(strict);
+  await execute(metadata);
+  if (skipSpecs) {
+    need(specsBefore === archiveSpecTree(path.join(repo, "openspec", "specs")), "Skip-specs archive changed current spec bytes");
+  } else {
+    for (const { capability, delta, before, destination } of states) {
+      checkPromotion({ capability, delta, previous: before,
+        current: new TextDecoder("utf-8", { fatal: true }).decode(readBounded(destination, 45_000)) });
+    }
+  }
+  return { ok: true, change, base, skipSpecs, stamped, archive: `openspec/changes/archive/${archived}` };
+}
 
 export function repositoryRecords({ repo, project, change, configRoot, recordsRoot, cacheRoot, hostConfig }) {
   const primary = git(repo, "worktree", "list", "--porcelain", "-z").split("\0")[0].slice("worktree ".length);

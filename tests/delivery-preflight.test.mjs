@@ -6,8 +6,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { deliveryFeasibility, discoverMechanicalCompanions, pythonProbe, runPrePrHook, verifyMechanicalCompanions } from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
-import { stampPromotedSpecs, verifyRecordOnlyClosure } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
-import { sha256 } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
+import { archivePromotionState, stampPromotedSpecs, verifyRecordOnlyClosure } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
+import { archiveChange } from '../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs';
+import { createRepresentation, sha256 } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
 import { observePullRequest, watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { compareRebasedPatches } from '../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs';
 
@@ -199,6 +200,84 @@ test('promotion stamps only new current specs and preserves invalid headers for 
     symlinkSync(current + '.original', current);
     assert.throws(() => stampPromotedSpecs({ ...input, base: git('rev-parse', 'HEAD') }), /canonical/);
   }
+});
+
+test('archive verifies promotion, unchanged skipped specs and both validation gates', async (t) => {
+  for (const mode of ['promoted', 'new', 'skip-mutated', 'promotion-omitted']) {
+    const promoted = mode === 'promoted' || mode === 'skip-mutated';
+    const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'archive-spec-'));
+    t.after(() => rmSync(repo, { recursive: true, force: true }));
+    const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+    const change = 'sample-change';
+    const active = path.join(repo, 'openspec', 'changes', change);
+    const archive = path.join(repo, 'openspec', 'changes', 'archive', '2026-12-07-sample-change');
+    const current = path.join(repo, 'openspec', 'specs', 'sample', 'spec.md');
+    const requirement = '### Requirement: Example\nThe system SHALL respond.\n\n#### Scenario: Example\n- **WHEN** called\n- **THEN** it responds\n';
+    const body = '# Sample Specification\n\n## Purpose\n\nDocument an example.\n\n## Requirements\n\n' + requirement;
+    const header = '---\nmetadata_version: 1\nartifact: spec\ncapability: sample\n---\n';
+    const write = (file, value) => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, value);
+    };
+    git('init', '-q');
+    write(path.join(active, 'specs/sample/spec.md'), '## ADDED Requirements\n\n' + requirement);
+    if (promoted) write(current, header + body);
+    if (mode === 'promotion-omitted') write(current, header + body.replace('Requirement: Example', 'Requirement: Unrelated'));
+    git('add', '.');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'prepare archive');
+    const base = git('rev-parse', 'HEAD');
+    const calls = [];
+    const run = async ({ argv }) => {
+      calls.push(argv);
+      if (argv[1] === 'context') {
+        const stdout = createRepresentation({
+          original: Buffer.from(JSON.stringify({ root: { path: repo, source: 'nearest', role: 'openspec_root' } })),
+          provenance: { source: 'stdout', command: argv, environmentScope: 'local', exitStatus: 0,
+            observedAt: new Date().toISOString(), revision: base, scope: 'archive', pagination: 'complete',
+            readbackType: 'lossless-representation' },
+          labels: { representation: 'lossless-representation', completeness: 'complete', confidentiality: 'restricted' },
+        });
+        return { exitStatus: 0, stdout };
+      }
+      if (argv[1] === 'archive') {
+        mkdirSync(path.dirname(archive), { recursive: true });
+        renameSync(active, archive);
+        if (mode === 'new') write(current, body);
+        if (mode === 'skip-mutated') write(current, header + body + '\nChanged during archive.\n');
+      }
+      if (calls.length > 4 && ['promoted', 'new'].includes(mode)) assert.equal(readFileSync(current, 'utf8'), header + body);
+      return { exitStatus: 0 };
+    };
+    if (mode === 'skip-mutated' || mode === 'promotion-omitted') {
+      await assert.rejects(archiveChange({ repo, change, base }, run),
+        mode === 'skip-mutated' ? /changed current spec bytes/ : /missing or differs/);
+      continue;
+    }
+    const result = await archiveChange({ repo, change, base }, run);
+    assert.equal(result.skipSpecs, promoted);
+    assert.deepEqual(result.stamped, promoted ? [] : ['openspec/specs/sample/spec.md']);
+    const strict = ['openspec', 'validate', '--all', '--strict'];
+    const metadata = ['npm', 'run', 'validate:openspec', '--', '--require-issue'];
+    assert.deepEqual(calls, [
+      ['openspec', 'context', '--json'], strict, metadata,
+      ['openspec', 'archive', change, '--yes', ...(promoted ? ['--skip-specs'] : [])], strict, metadata,
+    ]);
+  }
+});
+
+test('archive promotion classifies exact removals and renames without overwriting conflicting specs', () => {
+  const capability = 'sample';
+  const header = '---\nmetadata_version: 1\nartifact: spec\ncapability: sample\n---\n';
+  const old = header + '### Requirement: Old\nThe system SHALL respond.\n';
+  const renamed = old.replace('Requirement: Old', 'Requirement: New');
+  const delta = '## RENAMED Requirements\n\n- FROM: `### Requirement: Old`\n- TO: `### Requirement: New`\n';
+  assert.equal(archivePromotionState({ capability, delta, current: renamed, previous: old }), 'promoted');
+  assert.equal(archivePromotionState({ capability, delta, current: old, previous: old }), 'pending');
+  assert.throws(() => archivePromotionState({ capability, delta, current: renamed }), /unpinned/);
+  const removal = '## REMOVED Requirements\n\n### Requirement: Old\n';
+  assert.equal(archivePromotionState({ capability, delta: removal, current: renamed }), 'promoted');
+  const conflicting = '## ADDED Requirements\n\n### Requirement: Old\nThe system SHALL wait.\n';
+  assert.throws(() => archivePromotionState({ capability, delta: conflicting, current: old }), /conflicting/);
 });
 
 test('rebase comparison binds both ranges and refuses altered successor content', (t) => {

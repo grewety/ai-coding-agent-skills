@@ -230,6 +230,29 @@ export function checkPromotion({ capability, delta, current, previous }) {
   return changes.length;
 }
 
+export function archivePromotionState({ capability, delta, current, previous }) {
+  const changes = operations(delta);
+  if (current === undefined) {
+    need(changes.every(({ action }) => action === "ADDED"), "A missing current spec can only receive added requirements");
+    return "pending";
+  }
+  const actual = currentSpec(current, capability);
+  const prior = previous === undefined ? null : currentSpec(previous, capability);
+  try {
+    checkPromotion({ capability, delta, current, previous });
+    return "promoted";
+  } catch {
+    // Proceed only when the entire delta can still be applied to its expected preimages.
+    const pending = changes.every(({ action, name, to }) => {
+      if (action === "ADDED") return !actual.has(name);
+      if (action === "RENAMED" && actual.has(to)) return false;
+      return actual.has(name) && prior?.get(name) === actual.get(name);
+    });
+    need(pending, `Partially promoted, conflicting or unpinned delta: ${capability}`);
+    return "pending";
+  }
+}
+
 export function finishReadiness(input, result, completion, requireCheckout = true) {
   const { repo, change, head } = input;
   const report = (predicate, issue, promoted = []) => ({ schemaVersion: 1, change, head, ready: false, predicate, issue, promoted });

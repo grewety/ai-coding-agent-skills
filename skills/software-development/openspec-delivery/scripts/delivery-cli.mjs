@@ -21,7 +21,7 @@ import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, replayDirectEditCustody, verifyReviewHostHarness } from "./protected-finish.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
-import { pruneRecords, repositoryRecords, runDeliveryCli } from "./records-maintenance.mjs";
+import { archiveChange, pruneRecords, repositoryRecords, runDeliveryCli } from "./records-maintenance.mjs";
 
 export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
 export { verifyChildGatePolicy } from "./evidence-retention.mjs";
@@ -545,6 +545,7 @@ export async function deliveryCommand(command, input, options) {
   switch (command) {
     case "pr-watch": return watchPullRequest(input);
     case "stamp-promoted-specs": return stampPromotedSpecs(input);
+    case "archive-change": return archiveChange(input);
     case "direct-edit-custody": return replayDirectEditCustody(input.request, { ...input.evidence, verifyHandover });
     case "finish":
     case "reserve-finish-trigger":

@@ -271,3 +271,46 @@ Under an adopting `propose-to-finish-ready` parent, a new approach request pins
 The prompt classifies that limitation as a containment boundary; an unread
 assigned file remains a packet gap. The sealed request selects the prompt, so
 older receipts replay unchanged.
+## Read-only worktree review
+
+The worktree command in this skill runs a single independent inspection of a
+trusted checkout. Authorize the exact candidate, the inference client and its
+spend before launch. The packet command and its retained authority, review
+receipt and replay checks still govern adopted protected-finish policies.
+
+Use Node, Git, native Python and a native Codex executable with
+`codex sandbox --permission-profile` on Linux or a previously provisioned
+elevated Windows sandbox backend. The legacy Windows backend cannot enforce the
+restricted read roots. Provisioning belongs to host setup. The runner resolves
+the reviewer executable from the trusted host PATH, starts its own writable
+profile in an owner-private scratch directory, and verifies that the sandbox
+denies writes and new files in the worktree and Git directories. It also checks
+that a separate private sentinel outside the allowed read roots cannot be opened
+and that existing operator profile directories cannot be listed.
+The read profile permits the checkout, Git metadata, runtime files, and scratch.
+A failed sandbox or
+process settlement stops the review. The macOS packet path has its own
+qualification and process-creation constraints.
+
+| Client | Model example | Prompt transport | Isolated authentication |
+| --- | --- | --- | --- |
+| `claude` | `claude-opus-5-5` | Standard input | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` |
+| `codex` | `gpt-5.3-codex` | Standard input | `OPENAI_API_KEY` or `CODEX_API_KEY` |
+| `grok` | `grok-4` | Private prompt file | `XAI_API_KEY` |
+| `agy` | `gemini-4` | Standard input, plan mode | `GEMINI_API_KEY` |
+| `opencode` | `anthropic/claude-opus-5-5` | Private prompt file | Provider API key |
+| `kilo` | `openai/gpt-5.3-codex` | Private prompt file | Provider API key |
+
+Set `--implementer-family` to `anthropic`, `openai`, `google` or `xai`.
+Use individual read-only commands in the checkout. Claude allows Read, Glob,
+Grep, Git, Node and `npm run validate:openspec` when npm is on the isolated
+runtime PATH. The Driver runs native OpenSpec validation outside the review.
+The entire client runs under the probed write restriction. The runner resolves
+Windows WSL mount pointers for native Git without rewriting the checkout.
+
+Capture stdout in a private location outside the reviewed worktree. The
+receipt records base, head, client, model, session, reported turns and cost,
+error status, verdict, findings and coverage limitations. Missing native
+telemetry is null. Findings and coverage limitations cause a nonzero exit.
+An execution error or repository mutation stops the run and returns an error
+receipt with a nonzero exit once the requested review identity is known.

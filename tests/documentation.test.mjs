@@ -14,6 +14,21 @@ import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
+test("review and archive docs use the packaged entrypoints", async () => {
+  const [delivery, reviewer, integration] = await Promise.all([
+    "../skills/software-development/openspec-delivery/SKILL.md",
+    "../skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md",
+    "../skills/software-development/openspec-delivery/references/integration.md",
+  ].map((file) => readFile(new URL(file, import.meta.url), "utf8")));
+  const command = /node "\$worktree_review_cli" --repo WORKTREE --base BASE_SHA --head HEAD_SHA --implementer-family openai --client claude --model claude-opus-5-5 --prompt-file PROMPT/;
+  for (const skill of [delivery, reviewer]) assert.match(skill, command);
+  assert.match(delivery, /archive-change --input ARCHIVE_INPUT/);
+  const archive = integration.split("## Single-change archive")[1];
+  assert.match(archive, /--skip-specs/);
+  assert.match(archive, /openspec validate --all --strict/);
+  assert.match(archive, /npm run validate:openspec -- --require-issue/);
+});
+
 test("wave publication guidance converges locally and serializes protected writes", async () => {
   const integration = await readFile(new URL(
     "../skills/software-development/openspec-delivery/references/integration.md", import.meta.url), "utf8");

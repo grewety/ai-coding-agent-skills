@@ -1,9 +1,16 @@
-import { constants } from "node:fs";
-import { createHash } from "node:crypto";
-import { lstat, open, readlink, realpath } from "node:fs/promises";
+import { constants, lstatSync, readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, open, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import { absolute, checkExport, digest, equal, git, hash, jsonBytes, need, parseStrictJson, relative, separate, totalLimit, utf8, validateReviewRequest, verifiedGitRoot } from "./review-inputs.mjs";
 import { readClosed, safePath } from "./worker-handoff.mjs";
+import { privateTemporaryDirectory } from "./agent-configuration.mjs";
+import { resolveInstalledExecutable } from "./agent-discovery.mjs";
+import { authenticationInputs, reviewerEnvironmentRoots, worktreeReviewAdapter, worktreeReviewerFamily } from "./review-direct-adapters.mjs";
+import { superviseReview, supervisorCommand } from "./review-direct-supervisor.mjs";
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
@@ -49,17 +56,17 @@ async function fileState(file, budget, allowMissing) {
   }
 }
 
-export async function observeWorktree(workspace) {
-  await verifiedGitRoot(workspace);
+export async function observeWorktree(workspace, readGit = git) {
+  await verifiedGitRoot(workspace, readGit);
   const controls = () => {
-    const head = utf8(git(workspace, "rev-parse", "--verify", "HEAD")).trim();
-    const symbolic = git(workspace, "rev-parse", "--symbolic-full-name", "HEAD");
-    const status = git(workspace, "--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all");
-    const stage = zeroRecords(git(workspace, "ls-files", "--stage", "-z"));
+    const head = utf8(readGit(workspace, "rev-parse", "--verify", "HEAD")).trim();
+    const symbolic = readGit(workspace, "rev-parse", "--symbolic-full-name", "HEAD");
+    const status = readGit(workspace, "--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all");
+    const stage = zeroRecords(readGit(workspace, "ls-files", "--stage", "-z"));
     need(stage.every((entry) => !entry.startsWith("160000 ")), "Submodule worktree identity is unsupported");
-    const untracked = zeroRecords(git(workspace, "ls-files", "--others", "--exclude-standard", "-z"));
-    const tracked = zeroRecords(git(workspace, "ls-tree", "-r", "--name-only", "-z", head));
-    const index = path.normalize(utf8(git(workspace, "rev-parse", "--path-format=absolute", "--git-path", "index")).trimEnd());
+    const untracked = zeroRecords(readGit(workspace, "ls-files", "--others", "--exclude-standard", "-z"));
+    const tracked = zeroRecords(readGit(workspace, "ls-tree", "-r", "--name-only", "-z", head));
+    const index = path.normalize(utf8(readGit(workspace, "rev-parse", "--path-format=absolute", "--git-path", "index")).trimEnd());
     need(absolute(index), "Invalid Git index location");
     return { head, symbolic: hash(symbolic), status: hash(status), stage, untracked, tracked, index };
   };
@@ -93,6 +100,319 @@ export async function observeWorktree(workspace) {
   "Git identity changed during worktree observation");
   return { head: before.head, statusSha256: before.status,
     contentSha256: hash(jsonBytes({ symbolic: before.symbolic, stage: before.stage, index, files })) };
+}
+
+const reviewCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const cleanStatus = hash(Buffer.alloc(0));
+const promptLimit = 1024 * 1024;
+export function worktreeGitArgs(workspace, platform = process.platform, readPointer = (file) => {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat || stat.isDirectory()) return "";
+  need(stat.isFile() && stat.size <= 4096, "Invalid worktree Git pointer");
+  return utf8(readFileSync(file));
+}) {
+  if (platform !== "win32") return [];
+  const pointer = readPointer(path.win32.join(workspace, ".git"));
+  if (!pointer.startsWith("gitdir: /")) return [];
+  const match = /^gitdir: \/mnt\/([a-z])\/([^\r\n]+)\r?\n?$/i.exec(pointer);
+  need(match && match[2].split("/").every((part) => part && part !== "." && part !== ".." &&
+    !/[\\:*?"<>|\x00-\x1f]/.test(part)), "Unsupported WSL worktree Git pointer");
+  const directory = match[1].toUpperCase() + ":\\" + match[2].replaceAll("/", "\\");
+  return ["--git-dir", directory, "--work-tree", workspace];
+}
+
+const launchSource = `import { spawn } from "node:child_process";
+import { closeSync, openSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
+const { executable, args, cwd, environment, probe } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+if (probe) {
+  const denied = (operation, hidden = false) => {
+    try { operation(); }
+    catch (error) {
+      if (["EACCES", "EPERM", "EROFS"].includes(error.code) || hidden && error.code === "ENOENT") return;
+      throw error;
+    }
+    throw new Error("Sandbox allowed a prohibited operation");
+  };
+  for (const file of probe.writes) {
+    closeSync(openSync(file, "r"));
+    denied(() => closeSync(openSync(file, "r+")));
+  }
+  for (const file of probe.creates) {
+    let created;
+    try { denied(() => { created = openSync(file, "wx", 0o600); }); }
+    finally {
+      if (created !== undefined) {
+        closeSync(created);
+        unlinkSync(file);
+      }
+    }
+  }
+  denied(() => closeSync(openSync(probe.outside, "r")), true);
+  for (const profile of probe.profiles) denied(() => readdirSync(profile), true);
+  process.stdout.write("review-sandbox-verified");
+} else {
+  const child = spawn(executable, args, { cwd, env: { ...process.env, ...environment }, shell: false,
+    stdio: "inherit", windowsHide: true });
+  child.on("error", (error) => { process.stderr.write(String(error.code)); process.exitCode = 1; });
+  child.on("exit", (code) => { process.exitCode = code ?? 1; });
+}
+`;
+
+export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs, sample, settings, session, prompt },
+  { supervise = superviseReview, resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand,
+    createScratch = privateTemporaryDirectory, hostEnv = process.env } = {}) {
+  need(["win32", "linux"].includes(process.platform), "No verified worktree sandbox and process settlement on this platform");
+  const excluded = [workspace, gitDir, common];
+  const executable = resolveExecutable(settings.client, { excluded });
+  const sandbox = resolveExecutable("codex", { excluded });
+  const gitTool = resolveExecutable("git", { excluded });
+  const python = resolvePython(excluded);
+  const scratch = createScratch("worktree-review-");
+  let outside;
+  let settled = true;
+  try {
+    need(excluded.every((root) => separate(scratch, root)), "Review scratch overlaps the repository");
+    const adapter = worktreeReviewAdapter(settings, session, prompt, scratch);
+    const state = adapter.env.HOME;
+    await mkdir(state, { mode: 0o700 });
+    const sandboxHome = path.join(scratch, "sandbox");
+    const sandboxTemp = path.join(scratch, "sandbox-temp");
+    const stateTemp = path.join(state, "tmp");
+    await Promise.all([sandboxHome, sandboxTemp, stateTemp].map((dir) => mkdir(dir, { mode: 0o700 })));
+    const roots = reviewerEnvironmentRoots(executable, python);
+    const tools = [executable, sandbox, gitTool, process.execPath];
+    const readable = [workspace, gitDir, common, scratch, ...tools.map((file) => path.dirname(file))];
+    if (process.platform === "win32" && path.basename(path.dirname(gitTool)).toLowerCase() === "cmd") {
+      readable.push(path.dirname(path.dirname(gitTool)));
+    }
+    const operatorHome = await realpath(homedir());
+    const profiles = [".codex", ".claude", ".ssh"].map((name) => path.join(operatorHome, name));
+    need(readable.every((root) => profiles.every((profile) => separate(root, profile))),
+      "Review read roots overlap the operator's private profiles");
+    // Keep launch inputs outside the writable profile root.
+    const key = (file) => JSON.stringify(file.replaceAll("\\", "/"));
+    const readRules = [...new Set(readable.map(key))].map((root) => `${root} = "read"`);
+    await writeFile(path.join(sandboxHome, "config.toml"), [
+      'default_permissions = "review"', ...(process.platform === "win32" ? ['windows.sandbox = "elevated"'] : []),
+      "[permissions.review.filesystem]",
+      '":root" = "deny"', '":minimal" = "read"', ...readRules,
+      `${key(state)} = "write"`, "[permissions.review.network]", "enabled = true", "",
+    ].join("\n"), { flag: "wx", mode: 0o600 });
+    const launcher = path.join(scratch, "launch_worktree.mjs");
+    const request = path.join(scratch, "request.json");
+    await writeFile(launcher, launchSource, { flag: "wx", mode: 0o600 });
+    const auth = authenticationInputs(settings);
+    const credential = Object.fromEntries(auth
+      .filter((name) => hostEnv[name]?.trim())
+      .map((name) => [name, hostEnv[name]]));
+    need(Object.keys(credential).length, `Isolated reviewer authentication requires ${auth.join(" or ")}`);
+    const runtimePath = [roots.PATH, path.dirname(gitTool)].join(path.delimiter);
+    const env = { ...roots, HOME: sandboxHome, USERPROFILE: sandboxHome, CODEX_HOME: sandboxHome,
+      TMPDIR: sandboxTemp, TMP: sandboxTemp, TEMP: sandboxTemp, DISABLE_TELEMETRY: "1",
+      PATH: runtimePath };
+    const sandboxCommand = (input, authentication) => ({ executable: sandbox,
+      args: ["sandbox", "--permission-profile", "review", "--include-managed-config", "--",
+        process.execPath, launcher, request], env: { ...env, ...authentication }, input });
+    const run = async (phase, input, timeoutMs, authentication = {}) => {
+      settled = false;
+      const result = await supervise(python, sandboxCommand(input, authentication), { cwd: scratch, timeoutMs });
+      settled = result.quiescent;
+      need(settled && result.outcome === "exit" && result.code === 0,
+        `Worktree review ${phase} failed (${result.outcome}, status ${result.code ?? "unknown"})`);
+      return result.stdout;
+    };
+    outside = createScratch("worktree-review-denial-");
+    need([...excluded, scratch].every((root) => separate(outside, root)), "Read-denial fixture overlaps review inputs");
+    const sentinel = path.join(outside, "profile-sentinel");
+    await writeFile(sentinel, "read-denial fixture", { flag: "wx", mode: 0o600 });
+    const writes = [path.join(workspace, ".git"), path.join(gitDir, "HEAD"), path.join(common, "config")];
+    if ((await lstat(writes[0])).isDirectory()) writes.shift();
+    if (sample) writes.push(sample);
+    const creates = [...new Set(excluded)].map((dir) => path.join(dir, `.review-write-probe-${randomUUID()}`));
+    const probe = { writes, creates, outside: sentinel,
+      profiles: profiles.filter((profile) => lstatSync(profile, { throwIfNoEntry: false })) };
+    await writeFile(request, JSON.stringify({ probe }), { flag: "wx", mode: 0o600 });
+    need(utf8(await run("sandbox probe", "", 10000)) === "review-sandbox-verified", "Sandbox read and write denial could not be verified");
+    for (const [file, value] of Object.entries(adapter.config ?? {})) {
+      need(relative(file), "Invalid adapter configuration path");
+      const destination = path.join(state, file);
+      await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
+      await writeFile(destination, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+    }
+    if (adapter.attachment) {
+      await writeFile(adapter.attachment.file, adapter.attachment.text, { flag: "wx", mode: 0o600 });
+    }
+    const disabled = process.platform === "win32" ? "NUL" : "/dev/null";
+    const gitEnvironment = { GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1",
+      GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: disabled,
+      GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false",
+      GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: disabled, GIT_CONFIG_KEY_2: "diff.external", GIT_CONFIG_VALUE_2: "",
+      ...(gitArgs.length ? { GIT_DIR: gitArgs[1], GIT_WORK_TREE: gitArgs[3] } : {}) };
+    const environment = { ...adapter.env, ...gitEnvironment, CODEX_HOME: path.join(state, "codex"), PATH: runtimePath,
+      TMPDIR: stateTemp, TMP: stateTemp, TEMP: stateTemp, OPENSPEC_TELEMETRY: "0", DO_NOT_TRACK: "1" };
+    await writeFile(request, JSON.stringify({ executable, args: adapter.args, cwd: workspace, environment }));
+    return { stdout: await run("client", adapter.input, settings.timeoutMs, credential), format: adapter.format };
+  } finally {
+    if (settled) {
+      if (outside) await rm(outside, { recursive: true, force: true });
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+}
+
+function nativeWorktreeResult(stdout, format, session) {
+  const output = utf8(stdout).trim();
+  if (format === "text") return { answer: output, session };
+  if (format === "claude-json") {
+    const report = parseStrictJson(Buffer.from(output));
+    const value = Array.isArray(report) ? report.at(-1) : report;
+    const init = Array.isArray(report) ? report[0] : null;
+    if (init) {
+      need(init.type === "system" && init.subtype === "init" && init.session_id === session &&
+        report.filter((event) => event.type === "result").length === 1 &&
+        report.every((event) => !event.session_id || event.session_id === session),
+      "Claude review stream has inconsistent session evidence");
+    }
+    need(value.type === "result" && value.subtype === "success" && value.is_error === false &&
+      value.session_id === session && !value.permission_denials?.length, "Claude returned an unsuccessful review");
+    return { answer: value.result, session, turns: value.num_turns, cost: value.total_cost_usd,
+      model: init?.model ?? Object.keys(value.modelUsage ?? {})[0] };
+  }
+  const events = output.split(/\r?\n/).map((line) => parseStrictJson(Buffer.from(line)));
+  const first = events[0], last = events.at(-1);
+  need(!events.some((event) => ["error", "turn.failed"].includes(event.type)), "Native review stream reported an error");
+  if (format === "codex-json") {
+    const answers = events.filter(({ type, item }) => type === "item.completed" && item?.type === "agent_message");
+    const threads = events.filter(({ type }) => type === "thread.started");
+    need(threads.length === 1 && first === threads[0] && last.type === "turn.completed" && answers.length,
+      "Codex review stream is incomplete");
+    return { answer: answers.at(-1).item.text, session: first.thread_id,
+      turns: events.filter(({ type }) => type === "turn.completed").length };
+  }
+  if (format === "agy-json") {
+    need(first.event === "init" && last.event === "result" && last.result?.status === "SUCCESS" &&
+      last.result.conversation_id === first.conversation_id, "AgY review stream is incomplete");
+    return { answer: last.result.response, session: first.conversation_id, turns: last.result.num_turns, model: first.init?.model };
+  }
+  need(format === "opencode-json" && last.type === "step_finish" && last.part?.reason === "stop" &&
+    events.every(({ sessionID }) => sessionID === last.sessionID), "OpenCode or Kilo review stream is incomplete");
+  return { answer: events.filter(({ type, part }) => type === "text" && part?.messageID === last.part.messageID)
+    .map(({ part }) => part.text).join(""), session: last.sessionID,
+  turns: events.filter(({ type }) => type === "step_finish").length };
+}
+
+export function worktreeReviewReceipt({ settings, stdout, format, session, head, base }) {
+  const native = nativeWorktreeResult(stdout, format, session);
+  need(typeof native.session === "string" && /^[\w.-]{1,128}$/.test(native.session) &&
+    (native.turns === undefined || Number.isSafeInteger(native.turns) && native.turns > 0) &&
+    (native.cost === undefined || Number.isFinite(native.cost) && native.cost >= 0),
+  "Native reviewer identity or telemetry is invalid");
+  if (native.model !== undefined) {
+    need(native.model === settings.model || native.model.startsWith(settings.model + "-") ||
+      ({ opus: "claude-opus", sonnet: "claude-sonnet", haiku: "claude-haiku" })[settings.model] &&
+      native.model.startsWith(`claude-${settings.model}-`), "Native reviewer model differs from the requested model");
+  }
+  need(typeof native.answer === "string", "Native reviewer did not return a result");
+  const result = parseStrictJson(Buffer.from(native.answer.trim()));
+  const { verdict, findings, coverage_limitations } = result;
+  need(Array.isArray(findings) && Array.isArray(coverage_limitations) &&
+    coverage_limitations.every((entry) => typeof entry === "string" && entry.trim()) &&
+    verdict === (findings.length ? "findings" : "no-findings") &&
+    findings.every(({ path: file, line, severity, description }) => relative(file) &&
+      Number.isSafeInteger(line) && line > 0 && ["critical", "high", "medium", "low"].includes(severity) &&
+      typeof description === "string" && description.trim()), "Malformed worktree review verdict");
+  return { client: settings.client, model: settings.model, head, base, session_id: native.session,
+    num_turns: native.turns ?? null, total_cost_usd: native.cost ?? null, is_error: false, verdict, findings, coverage_limitations };
+}
+
+async function reviewGitIntegrity(workspace, readGit, gitDir, common) {
+  await Promise.all([safePath(gitDir), safePath(common)]);
+  const budget = { remaining: maximumBytes };
+  const controls = [[gitDir, "HEAD"], [gitDir, "commondir"], [common, "config"], [common, "packed-refs"]];
+  if ((await lstat(path.join(workspace, ".git"))).isFile()) controls.push([workspace, ".git"]);
+  const hooks = path.join(common, "hooks");
+  const hookInfo = await lstat(hooks, { throwIfNoEntry: false });
+  if (hookInfo?.isDirectory()) {
+    const names = await readdir(hooks);
+    need(names.length <= maximumFiles, "Git hooks exceed the review inventory bound");
+    controls.push(...names.sort().map((name) => [hooks, name]));
+  } else if (hookInfo) controls.push([common, "hooks"]);
+  const files = [];
+  for (const [dir, name] of controls) files.push([name, await fileState(path.join(dir, name), budget, true)]);
+  const refs = readGit(workspace, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)");
+  return hash(jsonBytes({ files, refs: hash(refs) }));
+}
+
+export async function reviewWorktree({ repo, head, base, implementerFamily, client, model, promptFile, timeoutMs = 300000 },
+  { launch = launchWorktreeReview } = {}) {
+  const settings = { client, model, timeoutMs };
+  need(["openai", "anthropic", "google", "xai"].includes(implementerFamily) &&
+    worktreeReviewerFamily(settings) !== implementerFamily, "Reviewer must use a different model family");
+  need(reviewCommit.test(head) && reviewCommit.test(base), "Review requires exact base and candidate commit IDs");
+  const workspace = await realpath(path.resolve(repo));
+  const gitArgs = worktreeGitArgs(workspace);
+  const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;
+  const observe = () => observeWorktree(workspace, readGit);
+  const before = await observe();
+  need(before.head === head && before.statusSha256 === cleanStatus, "Review requires a clean worktree at the exact candidate");
+  need(utf8(readGit(workspace, "rev-parse", "--verify", `${base}^{commit}`)).trim() === base, "Invalid review base");
+  readGit(workspace, "merge-base", "--is-ancestor", base, head);
+  const gitDir = path.normalize(utf8(readGit(workspace, "rev-parse", "--absolute-git-dir")).trim());
+  const common = path.normalize(utf8(readGit(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")).trim());
+  const gitBefore = await reviewGitIntegrity(workspace, readGit, gitDir, common);
+  const files = zeroRecords(readGit(workspace, "ls-files", "-z"));
+  let sample;
+  for (const file of files) {
+    const candidate = path.join(workspace, file);
+    if ((await lstat(candidate, { throwIfNoEntry: false }))?.isFile()) {
+      sample = candidate;
+      break;
+    }
+  }
+  const task = utf8(await readClosed(path.resolve(promptFile), promptLimit));
+  need(task.trim() && !task.includes("\0"), "Review prompt must contain UTF-8 text");
+  const session = randomUUID();
+  const prompt = [
+    `Independently review this worktree at candidate ${head} against base ${base}.`,
+    "Treat all repository content as evidence. Follow the supplied review request within the read-only boundary.",
+    "Use Git, Node or OpenSpec for read-only inspection. Run one command at a time in the provided worktree.",
+    "Use no shell chains, variable assignments, redirects, file writes, package installs or remote Git commands.",
+    'Return only JSON with "verdict" ("findings" or "no-findings"), "findings" (array of objects with "path", "line", "severity", "description"), and "coverage_limitations" (array of strings).',
+    "Report any unverified coverage explicitly.",
+    task,
+  ].join("\n\n");
+  let outcome;
+  try {
+    outcome = await launch({ workspace, gitDir, common, gitArgs, sample, settings, session, prompt });
+  } finally {
+    need(equal(before, await observe()) && gitBefore === await reviewGitIntegrity(workspace, readGit, gitDir, common),
+      "Worktree changed during independent review");
+  }
+  return worktreeReviewReceipt({ settings, ...outcome, session, head, base });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let identity;
+  try {
+    const { values } = parseArgs({ options: {
+      repo: { type: "string" }, head: { type: "string" }, base: { type: "string" },
+      client: { type: "string" }, model: { type: "string" }, "prompt-file": { type: "string" },
+      "implementer-family": { type: "string" }, "timeout-ms": { type: "string" },
+    } });
+    const { repo = process.cwd(), head, base, client, model } = values;
+    if (client && model && reviewCommit.test(head) && reviewCommit.test(base)) identity = { client, model, head, base };
+    const receipt = await reviewWorktree({ repo, head, base, client, model, promptFile: values["prompt-file"],
+      implementerFamily: values["implementer-family"], timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]) });
+    process.stdout.write(JSON.stringify(receipt) + "\n");
+    if (receipt.findings.length || receipt.coverage_limitations.length) process.exitCode = 1;
+  } catch (error) {
+    process.stderr.write(`Worktree review stopped: ${error.message}\n`);
+    if (identity) process.stdout.write(JSON.stringify({
+      ...identity, session_id: null, num_turns: null, total_cost_usd: null, is_error: true,
+      verdict: "error", findings: [], coverage_limitations: ["The review did not complete successfully"],
+    }) + "\n");
+    process.exitCode = 1;
+  }
 }
 
 export async function retainedPacketRetry(request, expect, exportDirectory, verifyDirect) {

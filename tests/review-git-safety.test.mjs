@@ -2,14 +2,231 @@ import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildExport, changedEntries, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { readReviewBlobBatch, reviewGitRoots, withReviewGitSnapshot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { directFixture, session } from "./review-direct-fixture.mjs";
-import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider, worktreeReviewAdapter, worktreeReviewerFamily } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { launchWorktreeReview, reviewWorktree, worktreeGitArgs, worktreeReviewReceipt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
+
+test("worktree adapters keep long prompts outside argv and preserve client restrictions", () => {
+  const prompt = "request ".repeat(8192);
+  const scratch = path.resolve("fixture-scratch");
+  for (const [client, model] of [["claude", "claude-opus-5-5"], ["codex", "gpt-5.3-codex"],
+    ["grok", "grok-4"], ["agy", "gemini-4"], ["opencode", "anthropic/claude-opus-5-5"], ["kilo", "openai/gpt-5.3-codex"]]) {
+    const adapter = worktreeReviewAdapter({ client, model }, session, prompt, scratch);
+    assert.equal(adapter.shell, false);
+    assert.ok(adapter.args.join(" ").length < 4096);
+    if (adapter.attachment) {
+      assert.equal(adapter.attachment.text, prompt);
+      assert.ok(adapter.args.includes(adapter.attachment.file));
+      assert.equal(adapter.input, "");
+    } else assert.ok(adapter.input.includes(prompt));
+    if (client === "claude") {
+      assert.ok(adapter.args.includes("Bash(git *)"));
+      assert.ok(!adapter.args.includes("Bash(openspec *)"));
+      assert.ok(adapter.args.includes("Edit,Write,NotebookEdit"));
+      assert.equal(adapter.args[adapter.args.indexOf("--permission-mode") + 1], "dontAsk");
+    }
+    if (client === "codex") {
+      assert.ok(adapter.args.includes("--ephemeral"));
+      assert.equal(adapter.args[adapter.args.indexOf("--sandbox") + 1], "read-only");
+      assert.equal(adapter.args[adapter.args.indexOf("--ask-for-approval") + 1], "never");
+    }
+    if (client === "agy") {
+      assert.equal(adapter.args[adapter.args.indexOf("--mode") + 1], "plan");
+      assert.equal(JSON.parse(adapter.input).message.content, prompt);
+      assert.ok(Object.values(adapter.config)[0].permissions.deny.includes("command(*)"));
+    }
+  }
+  assert.equal(worktreeReviewerFamily({ client: "agy", model: "claude-opus-5-5-medium" }), "anthropic");
+  assert.throws(() => worktreeReviewerFamily({ client: "codex", model: "claude-opus-5-5" }), /family differ/);
+});
+
+test("Windows WSL pointers supply native Git options without rewriting metadata", () => {
+  const workspace = "C:\\work\\review";
+  assert.deepEqual(worktreeGitArgs(workspace, "win32", (file) => {
+    assert.equal(file, workspace + "\\.git");
+    return "gitdir: /mnt/d/project/.git/worktrees/review\r\n";
+  }), ["--git-dir", "D:\\project\\.git\\worktrees\\review", "--work-tree", workspace]);
+  assert.deepEqual(worktreeGitArgs(workspace, "win32", () => "gitdir: D:/project/.git/worktrees/review\n"), []);
+  assert.deepEqual(worktreeGitArgs("/work/review", "linux", () => assert.fail("POSIX needs no translation")), []);
+  assert.throws(() => worktreeGitArgs(workspace, "win32", () => "gitdir: /mnt/d/../outside"), /Unsupported WSL/);
+});
+
+test("worktree review emits structured native evidence and rejects a dirty post-review tree", async (t) => {
+  const f = await directFixture(t);
+  const { base, target: head } = f.request.snapshot;
+  await Promise.all(["gate.txt", "untracked.txt"].map((file) => rm(path.join(f.workspace, file))));
+  const promptFile = path.join(f.root, "review-task.txt");
+  await writeFile(promptFile, "Check the proposed requirements.");
+  const options = { repo: f.workspace, base, head, client: "claude", model: "claude-opus-5-5",
+    implementerFamily: "openai", promptFile };
+  const answer = JSON.stringify({ verdict: "no-findings", findings: [], coverage_limitations: [] });
+  const launch = async ({ session: nativeSession, prompt }) => {
+    assert.ok(prompt.includes(head) && prompt.includes("one command at a time"));
+    return { format: "claude-json", stdout: Buffer.from(JSON.stringify([
+      { type: "system", subtype: "init", session_id: nativeSession, model: options.model },
+      {
+        type: "result", subtype: "success", is_error: false, session_id: nativeSession,
+        num_turns: 3, total_cost_usd: 0.02, result: answer, permission_denials: [],
+      },
+    ])) };
+  };
+  const receipt = await reviewWorktree(options, { launch });
+  assert.match(receipt.session_id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...receipt, session_id: null }, {
+    client: options.client, model: options.model, base, head, session_id: null, num_turns: 3,
+    total_cost_usd: 0.02, is_error: false, verdict: "no-findings", findings: [], coverage_limitations: [],
+  });
+  await assert.rejects(reviewWorktree({ ...options, implementerFamily: "anthropic" }, { launch }), /different model family/);
+  await assert.rejects(reviewWorktree(options, { launch: async (input) => {
+    await writeFile(path.join(f.workspace, "untracked-mutator.txt"), "unexpected");
+    return launch(input);
+  } }), /Worktree changed during independent review/);
+  await assert.rejects(reviewWorktree(options, { launch: () => assert.fail("dirty tree must not launch") }), /clean worktree/);
+  await rm(path.join(f.workspace, "untracked-mutator.txt"));
+  await assert.rejects(reviewWorktree(options, { launch: async (input) => {
+    f.git("update-ref", "refs/heads/extra-fixture-ref", base);
+    return launch(input);
+  } }), /Worktree changed during independent review/);
+  f.git("update-ref", "-d", "refs/heads/extra-fixture-ref");
+  await assert.rejects(reviewWorktree(options, { launch: async (input) => {
+    f.git("config", "--local", "reviewfixture.changed", "yes");
+    return launch(input);
+  } }), /Worktree changed during independent review/);
+  const codex = worktreeReviewReceipt({ settings: { client: "codex", model: "gpt-5.3-codex" }, format: "codex-json",
+    stdout: Buffer.from([{ type: "thread.started", thread_id: "fixture" },
+      { type: "item.completed", item: { type: "agent_message", text: answer } },
+      { type: "turn.completed" }].map(JSON.stringify).join("\n")), base, head });
+  assert.equal(codex.session_id, "fixture");
+  assert.equal(codex.total_cost_usd, null);
+});
+
+test("worktree launcher probes custody and keeps credentials out of launch files", {
+  skip: !["win32", "linux"].includes(process.platform),
+}, async (t) => {
+  const f = await directFixture(t);
+  const gitDir = path.join(f.workspace, ".git");
+  const common = path.join(f.root, "common");
+  await mkdir(common);
+  await writeFile(path.join(common, "config"), "fake config");
+  const prompt = "Review prompt. ".repeat(6000);
+  for (const mode of ["success", "write-permitted", "create-permitted", "read-permitted", "unsettled"]) {
+    const directories = [];
+    for (const kind of ["worktree-review-", "worktree-review-denial-"]) {
+      const directory = path.join(f.root, mode + "-" + kind);
+      await mkdir(directory);
+      directories.push(directory);
+    }
+    let launches = 0;
+    const request = launchWorktreeReview({
+      workspace: f.workspace, gitDir, common,
+      gitArgs: ["--git-dir", gitDir, "--work-tree", f.workspace],
+      settings: { client: "claude", model: "claude-opus-5-5", timeoutMs: 2000 }, session, prompt,
+    }, {
+      resolveExecutable: () => process.execPath,
+      resolvePython: () => process.execPath,
+      createScratch: (prefix) => directories[prefix.includes("denial") ? 1 : 0],
+      hostEnv: { ANTHROPIC_API_KEY: "synthetic-only" },
+      supervise: async (_python, invocation) => {
+        const [launcher, input] = invocation.args.slice(-2);
+        const payload = JSON.parse(await readFile(input, "utf8"));
+        assert.doesNotMatch(JSON.stringify(payload), /ANTHROPIC_API_KEY|synthetic-only/);
+        assert.match(await readFile(launcher, "utf8"), /shell: false/);
+        if (++launches === 1) {
+          assert.equal(invocation.input, "");
+          assert.equal(invocation.env.ANTHROPIC_API_KEY, undefined);
+          const config = await readFile(path.join(directories[0], "sandbox", "config.toml"), "utf8");
+          assert.match(config, /":minimal" = "read"/);
+          assert.match(config, /":root" = "deny"/);
+          if (process.platform === "win32") assert.match(config, /windows\.sandbox = "elevated"/);
+          for (const root of [f.workspace, gitDir, common]) {
+            assert.ok(config.includes(JSON.stringify(root.replaceAll("\\", "/")) + ' = "read"'));
+            assert.ok(payload.probe.creates.some((name) => path.dirname(name) === root));
+          }
+          assert.equal(path.dirname(payload.probe.outside), directories[1]);
+          const shim = `
+            import fs from "node:fs";
+            import { syncBuiltinESMExports } from "node:module";
+            const original = fs.openSync;
+            const mode = ${JSON.stringify(mode)};
+            const outside = ${JSON.stringify(payload.probe.outside)};
+            const profiles = ${JSON.stringify(payload.probe.profiles)};
+            const readdir = fs.readdirSync;
+            fs.readdirSync = (file, ...rest) => {
+              if (profiles.includes(file)) throw Object.assign(new Error("synthetic profile denial"), { code: "EACCES" });
+              return readdir(file, ...rest);
+            };
+            fs.openSync = (file, flags, ...rest) => {
+              if (flags === "r+" && mode !== "write-permitted" ||
+                  flags === "wx" && mode !== "create-permitted" ||
+                  file === outside && mode !== "read-permitted") {
+                throw Object.assign(new Error("synthetic access denial"), { code: "EACCES" });
+              }
+              return original(file, flags, ...rest);
+            };
+            syncBuiltinESMExports();
+          `;
+          const preload = "data:text/javascript;base64," + Buffer.from(shim).toString("base64");
+          const child = spawnSync(process.execPath, ["--import", preload, launcher, input],
+            { shell: false, windowsHide: true });
+          return { quiescent: true, outcome: "exit", code: child.status, stdout: child.stdout };
+        }
+        assert.equal(payload.environment.GIT_DIR, gitDir);
+        assert.equal(payload.environment.GIT_WORK_TREE, f.workspace);
+        assert.equal(invocation.input, prompt);
+        assert.equal(invocation.env.ANTHROPIC_API_KEY, "synthetic-only");
+        return { quiescent: mode !== "unsettled", outcome: "exit", code: 0, stdout: Buffer.from("fixture") };
+      },
+    });
+    if (mode === "success") assert.equal((await request).stdout.toString(), "fixture");
+    else await assert.rejects(request, mode === "unsettled" ? /client failed/ : /sandbox probe failed/);
+    assert.equal(launches, ["success", "unsettled"].includes(mode) ? 2 : 1);
+    for (const directory of directories) {
+      if (mode === "unsettled") assert.ok((await stat(directory)).isDirectory());
+      else await assert.rejects(stat(directory), { code: "ENOENT" });
+    }
+  }
+});
+
+test("worktree receipt parses native alternative formats and rejects permission denials", () => {
+  const answer = JSON.stringify({ verdict: "no-findings", findings: [], coverage_limitations: [] });
+  const settings = { client: "agy", model: "gemini-4" };
+  const jsonl = (...events) => Buffer.from(events.map((event) => JSON.stringify(event)).join("\n"));
+  const agy = worktreeReviewReceipt({ settings, format: "agy-json",
+    stdout: jsonl({ event: "init", conversation_id: session, init: { model: settings.model } },
+      { event: "result", result: { status: "SUCCESS", conversation_id: session, num_turns: 1, response: answer } }) });
+  assert.equal(agy.session_id, session);
+  const opencode = worktreeReviewReceipt({ settings: { client: "opencode", model: "openai/gpt-5.3-codex" },
+    format: "opencode-json", stdout: jsonl({ type: "text", sessionID: session, part: { messageID: "m", text: answer } },
+      { type: "step_finish", sessionID: session, part: { reason: "stop", messageID: "m" } }) });
+  assert.equal(opencode.num_turns, 1);
+  const grok = worktreeReviewReceipt({ settings: { client: "grok", model: "grok-4" },
+    format: "text", stdout: Buffer.from(answer), session });
+  assert.equal(grok.total_cost_usd, null);
+  assert.throws(() => worktreeReviewReceipt({ settings: { client: "claude", model: "claude-opus-5-5" },
+    format: "claude-json", session, stdout: jsonl({ type: "result", subtype: "success", is_error: false,
+      session_id: session, result: answer, permission_denials: [{ tool_name: "Bash" }] }) }), /unsuccessful review/);
+});
+
+test("worktree CLI returns an error receipt and nonzero exit on same-family selection", () => {
+  const command = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs", import.meta.url);
+  const head = "a".repeat(40);
+  const result = spawnSync(process.execPath, [fileURLToPath(command), "--client", "codex", "--model", "gpt-5.3-codex",
+    "--head", head, "--base", head, "--implementer-family", "openai"], { encoding: "utf8", shell: false });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /different model family/);
+  const receipt = JSON.parse(result.stdout);
+  assert.equal(receipt.head, head);
+  assert.equal(receipt.is_error, true);
+  assert.equal(receipt.verdict, "error");
+  assert.equal(receipt.session_id, null);
+});
 
 test("repeated review export rejects new replace refs, grafts and alternates", async (t) => {
   const f = await directFixture(t);

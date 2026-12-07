@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.23.6
+version: 1.24.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -32,6 +32,23 @@ substitute the absolute artifact paths. This invokes the paid candidate review u
 ```text
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 ```
+
+For a separately authorized worktree review on Windows or Linux, set
+`worktree_review_cli` to the reviewer package's `scripts/review-direct-worktree.mjs`.
+Use the full revisions and choose a different model family from the implementer.
+The `autonomous-implementation-review` skill documents client authentication,
+the sandbox prerequisite and evidence boundaries.
+
+```text
+node "$worktree_review_cli" --repo WORKTREE --base BASE_SHA --head HEAD_SHA --implementer-family openai --client claude --model claude-opus-5-5 --prompt-file PROMPT
+```
+
+For an authorized single-change archive after integrated verification, use
+`node "$delivery_cli" archive-change --input ARCHIVE_INPUT`. Supply the
+canonical `repo`, full `change` name and clean committed `base` (current HEAD).
+Provide the pre-promotion `promotionBase` when preimages must be checked.
+The helper chooses whether to skip promotion, stamps new current specs and
+runs both strict validators. See [protected archive](references/integration.md#single-change-archive).
 
 Replay the sealed result offline before candidate readback. Follow
 [the operator workflow](references/operator-workflow.md#launch-independent-review)
