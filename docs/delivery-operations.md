@@ -308,7 +308,19 @@ edit. The managed pre-commit hook uses `wiki-check` to validate staged and
 working owner edits against the verified shared brief and the holder or card.
 Set `WIKI_OPERATOR` in the environment that runs the commit so the hook can
 verify the operator's handle.
+`wiki-check` compares the working and staged values with the last shared
+observation. It requires fresh custody evidence for ownership and lane
+changes or owned intake. Unrelated commits can proceed with a stale mirror.
 `brief-new` requires a roster owner and admits only Later or Parked.
+
+A rostered operator can prepare a roster edit with `brief-claim card
+--operation roster --project <project> --owners <comma-separated-handles>`.
+Review the card, then apply it locally with `brief-claim roster --project
+<project> --owners <comma-separated-handles> --card <file> --confirm`.
+Commit the exact profile edit and run `brief-claim verify --operation roster
+--project <project>` immediately before separately authorized publication.
+The card binds the current shared profile, ledger tip and operator. A local
+roster edit or removal leaves the shared roster and its checks in force.
 
 `node scripts/wiki.mjs brief-claim acquire --project <project> --change-id <id>`
 may append one lease to the ledger. `renew`, `release`, and eligible `gc` also
@@ -320,6 +332,15 @@ Claim recovery resumes from pushed state and reuses an open PR. Event log
 notes remain unstaged. The claimant's checkpoint and any uncertain append
 stay under the Git common directory. A disjoint append may retry within the
 bound. A same-brief change stops as `claim-lost`.
+
+`brief-claim inspect` reads holder and expiry status and refreshes private
+observations without appending. After an uncertain push, run
+`brief-claim settle --project <project> --change-id <id>` as the original
+operator. It verifies the exact pending commit in the current ledger history
+and checks for later changes to that brief. If the commit did not land and the
+brief's claim path is unchanged, it restores the prior checkpoint or clears
+an unpublished first acquisition. Settlement makes no ledger writes. If the
+claim path changed independently, it returns `claim-lost`.
 
 The Supervisor runs `brief-claim watch` in the foreground as the holder or
 arms an independent renewal timer no more than 30 minutes ahead. Working

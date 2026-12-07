@@ -82,11 +82,17 @@ test("claim rules require full active GitHub protection and no hidden bypass", a
     (shape) => { shape["/branches/claims"].protected = false; },
     (shape) => { shape["/branches/claims"].protection.enabled = true; },
     (shape) => { shape["/rules/branches/claims"].push({ type: "pull_request" }); },
+    (shape) => { shape["/rules/branches/claims"][0].ruleset_source_type = "Organization"; },
+    (shape) => { delete shape["/rulesets/1"]; },
   ]) {
     const changed = structuredClone(allow);
     mutate(changed);
     assert.throws(() => readProtection(changed), { result: "pending-unverifiable", exitCode: 5 });
   }
+  assert.throws(() => githubClaimProtection(host, (_, route) => {
+    if (route.endsWith("/rulesets/1")) throw Object.assign(new Error("Forbidden"), { status: 403 });
+    return { data: allow[route.slice("repos/fixture/wiki".length)], time: 100 };
+  }), { result: "pending-unverifiable", exitCode: 5 });
 });
 
 test("protected claim appends handle disjoint and same-path races, lost ack and expiry", async (t) => {
@@ -127,7 +133,7 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
   gitIn(root, "clone", remote, one);
   gitIn(root, "clone", remote, two);
   gitIn(root, "clone", unsafe, control);
-  const { runClaim, claimProjection, claimSnapshot, validateClaimRecord, checkOwnerEdits } = await loadWiki("wiki-claims");
+  const { runClaim, claimProjection, claimSnapshot, validateClaimRecord, checkOwnerEdits, checkLaneCustody } = await loadWiki("wiki-claims");
   let time = Date.parse("2026-03-01T10:00:00.000Z");
   const fixture = claimFixtureProvider(remote, () => time);
   const opts = (action, id, fields = {}) => ({ action, project: "demo", "change-id": id, owner: "alice", ...fields });
@@ -162,6 +168,49 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
   assert.throws(() => gitIn(one, "push", "origin", ":refs/heads/claims"), /remote rejected|hook declined/);
   assert.ok(await exists(hook));
   assert.equal(gitIn(remote, "show", "-s", "--format=%an %cn", acquire.head), "alice alice");
+  const protectedRefs = () => gitIn(remote, "for-each-ref", "--format=%(refname) %(objectname)");
+  const protectedTree = () => snapshotFiles(path.join(one, "projects"));
+  const priorRefs = protectedRefs();
+  const priorTree = await protectedTree();
+  assert.throws(() => runClaim(one, opts("renew", first, { owner: "bob" }), fixture), { result: "owner-mismatch" });
+  assert.throws(() => checkLaneCustody(one, opts("move", first, { owner: "bob", "expected-upstream": "e".repeat(40) }), "bob", { fixture }),
+    { result: "owner-mismatch" });
+  assert.equal(protectedRefs(), priorRefs);
+  assert.deepEqual(await protectedTree(), priorTree);
+
+  const profileFile = "projects/demo/PROJECT.md";
+  const profile = await read(one, profileFile);
+  const tampered = profile.replace("owners: alice,bob", "owners: alice,bob,carol");
+  await write(one, profileFile, tampered);
+  gitIn(one, "add", "--", profileFile);
+  assert.deepEqual(checkOwnerEdits(one, "demo", [], fixture).map(({ file, detail }) => [file, detail.split(":")[0]]),
+    [[profileFile, "working roster"], [profileFile, "staged roster"]]);
+  assert.throws(() => runClaim(one, opts("renew", first, { owner: "carol" }), fixture), { result: "owner-mismatch" });
+  await write(one, profileFile, profile.replace(/^owners: .+\n/m, ""));
+  gitIn(one, "add", "--", profileFile);
+  commitFixture(one);
+  assert.equal(checkOwnerEdits(one, "demo", [], fixture).length, 2);
+  await write(one, profileFile, profile);
+  gitIn(one, "add", "--", profileFile);
+  commitFixture(one);
+  const rosterOptions = { project: "demo", owner: "alice", owners: "alice,bob,carol", operation: "roster" };
+  const rosterFile = path.join(root, "roster-card.json");
+  await writeFile(rosterFile, JSON.stringify(runClaim(one, { ...rosterOptions, action: "card" }, fixture)));
+  assert.equal(runClaim(one, { ...rosterOptions, action: "roster", card: rosterFile, confirm: true }, fixture).result, "roster");
+  const previousOperator = process.env.WIKI_OPERATOR;
+  try {
+    process.env.WIKI_OPERATOR = "alice";
+    gitIn(one, "add", "--", profileFile);
+    assert.deepEqual(checkOwnerEdits(one, "demo", [], fixture), []);
+    commitFixture(one);
+    assert.equal(runClaim(one, { ...rosterOptions, action: "verify" }, fixture).result, "verified-roster-publication");
+  } finally {
+    if (previousOperator === undefined) delete process.env.WIKI_OPERATOR;
+    else process.env.WIKI_OPERATOR = previousOperator;
+  }
+  await write(one, profileFile, profile);
+  gitIn(one, "add", "--", profileFile);
+  commitFixture(one);
   const nextPath = "projects/demo/briefs/next/" + first + ".md";
   const firstText = await read(one, nextPath);
   const counterfeit = firstText.replace("owner: alice", "owner: bob");
@@ -191,6 +240,8 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
   assert.equal(bootstrapped.owner, "alice");
   assert.equal(note(await read(one, laterPath)).data.owner, "alice");
   assert.throws(() => runClaim(one, opts("acquire", later), fixture), { result: "owner-mismatch" });
+  assert.throws(() => checkLaneCustody(one, opts("move", later, { "expected-upstream": "e".repeat(40) }), null, { fixture }),
+    { result: "needs-operator-card" });
   const file = acquire.record.epoch + "-" + acquire.record.nonce + "-" + acquire.record.seq + ".json";
   assert.throws(() => validateClaimRecord({ ...acquire.record, max_ttl: 1e9 }, first, file), { result: "pending-unverifiable" });
   assert.throws(() => validateClaimRecord({ ...acquire.record, state: undefined }, first, file), { result: "pending-unverifiable" });
@@ -235,6 +286,29 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
   assert.equal(recovered.recovered, true);
   assert.equal(recovered.record.state, "awaiting-ci");
 
+  const beforeFailedPush = protectedRefs();
+  const beforeFailedTree = await protectedTree();
+  assert.throws(() => runClaim(one, opts("renew", first), {
+    ...fixture, push: () => ({ status: null, stdout: "", stderr: "Process timed out" }),
+  }), { result: "cas-conflict" });
+  assert.throws(() => runClaim(one, opts("renew", first), fixture), { result: "cas-conflict" });
+  const cleared = runClaim(one, opts("settle", first), fixture);
+  assert.equal(cleared.result, "pending-append-cleared");
+  const { ledger } = claimSnapshot(one, {}, fixture);
+  const checkpoint = JSON.parse(await read(ledger.directory, first + ".json"));
+  for (const field of ["pending_target_oid", "pending_op", "pending_seq", "pending_nonce", "pending_started_at"]) {
+    assert.equal(checkpoint[field], null);
+  }
+  assert.equal(checkpoint.expected_oid, cleared.head);
+  assert.equal(protectedRefs(), beforeFailedPush);
+  assert.deepEqual(await protectedTree(), beforeFailedTree);
+  assert.equal(runClaim(one, opts("renew", first), fixture).record.seq, recovered.record.seq + 1);
+  assert.throws(() => runClaim(one, opts("renew", first), { ...fixture, afterPush() { throw lostAck; } }), lostAck);
+  runClaim(two, opts("renew", second), fixture);
+  const descendant = runClaim(one, opts("settle", first), fixture);
+  assert.equal(descendant.recovered, true);
+  assert.notEqual(descendant.head, gitIn(remote, "rev-parse", "refs/heads/claims"));
+
   const cardFile = path.join(root, "revoke.json");
   const card = runClaim(two, opts("card", first, { operation: "revoke", owner: "bob" }), fixture);
   await writeFile(cardFile, JSON.stringify(card));
@@ -242,6 +316,11 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
   assert.equal(revoked.record.revoked_by, "bob");
   assert.equal(revoked.log.staged, false);
   assert.throws(() => runClaim(one, opts("renew", first), fixture), { result: "claim-lost" });
+  for (const action of ["acquire", "steal", "renew", "release"]) {
+    assert.throws(() => runClaim(one, opts(action, first, { owner: "not-rostered" }), fixture), { result: "claim-lost" });
+  }
+  assert.throws(() => checkLaneCustody(one, opts("move", first, { owner: "not-rostered", "expected-upstream": "e".repeat(40) }),
+    "bob", { fixture }), { result: "claim-lost" });
   const recoveryCard = runClaim(two, opts("card", first, { operation: "steal" }), fixture);
   await writeFile(cardFile, JSON.stringify(recoveryCard));
   const stolen = runClaim(two, opts("steal", first, { card: cardFile, confirm: true }), fixture);
@@ -267,24 +346,26 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
 test("foreground lease monitor renews on its own timer and stops on lost custody", async () => {
   const { watchClaim } = await loadWiki("wiki-wave");
   const { ClaimRefusal } = await loadWiki("wiki-claims");
-  let now = Date.parse("2026-03-01T09:00:00.000Z");
-  const start = now;
-  const makeRecord = () => ({ state: "working", renewed_at: new Date(now).toISOString(),
-    expires_at: new Date(now + 2 * 60 * 60_000).toISOString() });
-  let record = makeRecord();
-  const waits = [];
-  const renewals = [];
-  await assert.rejects(() => watchClaim("unused", { owner: "alice" }, {
-    now: () => now,
-    sleep: async (ms) => { waits.push(ms); now += ms; },
-    run(_, { action }) {
-      if (action === "renew") { renewals.push(now); record = makeRecord(); }
-      else if (renewals.length) throw new ClaimRefusal("claim-lost", "Synthetic revocation");
-      return { result: action, record };
-    },
-  }), { result: "claim-lost" });
-  assert.deepEqual(waits, [30 * 60_000, 30 * 60_000, 1, 30 * 60_000]);
-  assert.deepEqual(renewals, [start + 60 * 60_000 + 1]);
+  for (const [state, hours] of [["working", 2], ["awaiting-ci", 6]]) {
+    let now = Date.parse("2026-03-01T09:00:00.000Z");
+    const start = now;
+    const makeRecord = () => ({ state, renewed_at: new Date(now).toISOString(),
+      expires_at: new Date(now + hours * 60 * 60_000).toISOString() });
+    let record = makeRecord();
+    const waits = [];
+    const renewals = [];
+    await assert.rejects(() => watchClaim("unused", { owner: "alice" }, {
+      now: () => now,
+      sleep: async (ms) => { waits.push(ms); now += ms; },
+      run(_, { action }) {
+        if (action === "renew") { renewals.push(now); record = makeRecord(); }
+        else if (renewals.length) throw new ClaimRefusal("claim-lost", "Synthetic revocation");
+        return { result: action, record };
+      },
+    }), { result: "claim-lost" });
+    assert.deepEqual(waits, [...Array(hours).fill(30 * 60_000), 1, 30 * 60_000]);
+    assert.deepEqual(renewals, [start + hours * 30 * 60_000 + 1]);
+  }
 });
 
 
@@ -342,11 +423,13 @@ test("publication-pending custody survives transitive prerequisite regression", 
       assert.fail("Unexpected publication evidence route: " + route);
     },
   };
-  const { claimProjection, runClaim } = await loadWiki("wiki-claims");
+  const { claimProjection, runClaim, checkLaneCustody } = await loadWiki("wiki-claims");
   const { briefShip } = await loadWiki("wiki");
   const options = { project: "demo", "change-id": dependent, owner: "alice" };
   const action = (name, override = {}) => runClaim(local, { ...options, action: name, ...override }, fixture);
   const held = action("acquire");
+  assert.deepEqual(claimProjection(local, "demo", [dependent], options, fixture)[dependent].dependencies.observations,
+    [{ changeId: windowsHerdr, observation: "stale-pr-open" }]);
   assert.throws(() => action("acquire", { "change-id": windowsHerdr, owner: undefined }), { result: "already-published", exitCode: 1 });
   assert.match(briefShip(local, { ...options, commit: tip, date: "2026-03-01", summary: "Pending publication" }, { fixture }), /brief-ship ok/);
   regressed = true;
@@ -357,6 +440,8 @@ test("publication-pending custody survives transitive prerequisite regression", 
   });
   assert.equal(projection[dependent].result, "dependency-blocked");
   assert.equal(projection[dependent].record.state, "publication-pending");
+  assert.throws(() => checkLaneCustody(local, { ...options, "expected-upstream": "e".repeat(40) }, "alice", { fixture }),
+    { result: "dependency-blocked" });
   const renewed = action("renew");
   assert.equal(renewed.record.epoch, held.record.epoch);
   assert.equal(renewed.record.nonce, held.record.nonce);
@@ -1756,15 +1841,17 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   await write(vault, profile, markdown(defined));
   const alice = exampleId;
   const bob = "shipping-01arz3ndektsv4rrffq69g5faw";
+  const laterId = "later-move-01arz3ndektsv4rrffq69g5faw";
   const branch = (directory, ...args) => gitIn(directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args);
   const writeBrief = async (id, lane) => {
     const file = `projects/wiki/briefs/${lane}/${id}.md`;
     await write(vault, file, markdown({ data: { type: "brief", project: "wiki", change_id: id,
-      slug: id.slice(0, -27), lane, status: "ready", owner: id === alice ? "alice" : "bob", depends_on: "none" }, body: "# Brief\n" }));
+      slug: id.slice(0, -27), lane, status: "ready", owner: [alice, laterId].includes(id) ? "alice" : "bob", depends_on: "none" }, body: "# Brief\n" }));
     return file;
   };
   const moving = await writeBrief(alice, "next");
   const shipping = await writeBrief(bob, "now");
+  await writeBrief(laterId, "later");
   const pendingId="pending-01arz3ndektsv4rrffq69g5faw";
   const pending=await writeBrief(pendingId,"next");
   gitIn(vault, "add", ".");
@@ -1779,9 +1866,11 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   const second = path.join(root, "second");
   gitIn(root,"clone",upstream,first);
   gitIn(root,"clone",upstream,second);
-  const claimFixture = claimFixtureProvider(upstream);
+  let observedAt = Date.now();
+  const claimFixture = claimFixtureProvider(upstream, () => observedAt);
   const held = (directory, id, owner) => runClaim(directory, { action: "acquire", project: "wiki", "change-id": id, owner }, claimFixture);
   held(first, alice, "alice");
+  held(first, laterId, "alice");
   held(second, bob, "bob");
   held(second, pendingId, "bob");
   const call = (directory, command, ...args) => {
@@ -1800,6 +1889,16 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   const upstreamRef="refs/remotes/origin/main";
   const pins=(current,remote)=>["--expected-head",current,"--upstream-ref",upstreamRef,"--expected-upstream",remote];
   await write(first, moving, await read(first, moving) + "\nA later brief edit.\n");
+  observedAt += 16 * 60_000;
+  gitIn(first, "add", "--", moving);
+  const { checkVault } = await loadWiki("wiki-check");
+  assert.deepEqual(checkVault(first, { claimFixture }).filter(({ severity }) => severity === "fail"), []);
+  claimSnapshot(first, { online: true }, claimFixture);
+  claimSnapshot(second, { online: true }, claimFixture);
+  for (const lane of ["next", "now", "next", "later", "parked"]) {
+    assert.equal(call(first, "brief-move", "--change-id", laterId, "--lane", lane), "brief-move ok");
+    assert.ok(await exists(path.join(first, "projects/wiki/briefs", lane, laterId + ".md")));
+  }
   assert.throws(() => call(first, "brief-move", "--change-id", alice, "--lane", "now", "--expected-sha", before), /CAS conflict/);
   call(first, "brief-move", "--change-id", alice, "--lane", "now", "--expected-sha", digest(await read(first, moving)),...pins(base,base));
   gitIn(first, "add", "-A");
@@ -1826,8 +1925,8 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   const rebased=gitIn(second,"rev-parse","HEAD");
   assert.notEqual(rebased,bobTip);
   assert.equal(gitIn(second,"rev-parse","HEAD^"),aliceTip);
-  assert.throws(()=>preview(...pins(bobTip,updated)),/Wiki HEAD changed/);
   claimSnapshot(second, { online: true }, claimFixture);
+  assert.throws(()=>preview(...pins(bobTip,updated)),/Wiki HEAD changed/);
   assert.match(preview(...pins(rebased,updated)),/dry-run/);
   assert.equal(gitIn(second,"status","--porcelain"),"");
   gitIn(second,"push","origin","main");

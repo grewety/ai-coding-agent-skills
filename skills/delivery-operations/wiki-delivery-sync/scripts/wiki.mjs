@@ -92,13 +92,16 @@ Example:
   node scripts/wiki.mjs brief-new --project wiki --slug cache-tuning --title "Cache tuning" --lane later`,
 
   "brief-claim": `Usage:
-  node scripts/wiki.mjs brief-claim <acquire|renew|steal|revoke|release|gc|verify|card|owner|watch>
+  node scripts/wiki.mjs brief-claim <acquire|renew|steal|revoke|release|gc|verify|inspect|settle|card|owner|watch>
     --project <name> --change-id <id> [--owner <handle>] [--state <lease-class>] [--ttl <90m|6h>]
     [--operation <action>] [--new-owner <handle>] [--card <file> --confirm] [--clock-override] [--root <dir>]
+  node scripts/wiki.mjs brief-claim <card|roster|verify> --project <name> --operation roster [--owners <handles>] [--card <file> --confirm]
 
-Claims use the protected canonical ledger. verify, card and watch observations refresh
-private evidence. watch runs timer-driven renewals in the foreground. card prints JSON
-for operator review before an explicitly confirmed owner assignment, takeover or revoke.
+Claims use the protected canonical ledger. inspect reads holder status and refreshes
+private evidence. settle resolves an uncertain append using a fresh observation and
+updates local records. Neither appends to the ledger. watch runs timer-driven renewals.
+card prints JSON for operator review before a confirmed ownership or roster edit,
+takeover or revocation.
 Exit 1 with already-published marks a lifecycle refusal. Custody codes are claimed (2),
 foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-blocked (6),
 ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
@@ -262,6 +265,7 @@ function main() {
         changes: { type: "string" },
         owner: { type: "string" },
         "new-owner": { type: "string" },
+        owners: { type: "string" },
         "clock-override": { type: "boolean" },
         card: { type: "string" },
         operation: { type: "string" },
@@ -334,7 +338,7 @@ function main() {
     if (values.owner !== undefined && !["brief-new", "brief-claim", "brief-move", "brief-ship", "reconcile", "overlap-check", "wave-plan"].includes(command)) {
       throw new Error("--owner requires a brief custody or planning command");
     }
-    if (command !== "brief-claim" && ["card", "new-owner", "operation", "state", "ttl"].some((key) => values[key] !== undefined)) {
+    if (command !== "brief-claim" && ["card", "new-owner", "owners", "operation", "state", "ttl"].some((key) => values[key] !== undefined)) {
       throw new Error("Claim transition options require brief-claim");
     }
     if (values["readiness-lint"] && !["doctor", "wave-plan"].includes(command)) throw new Error("--readiness-lint requires doctor or wave-plan");
@@ -518,19 +522,18 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const changeId = requireChangeId(values["change-id"], "brief-move");
   const source = locateActiveBrief(root, project, changeId);
   const checkRevision = () => verifyLaneRevision(root, values);
-  checkRevision();
   const original = fileSnapshot(source);
-  verifyExpectedSha(root, source, original.digest, values["expected-sha"]);
+  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
   const destination = activeBriefPath(root, project, lane, changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
+  checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
   if (path.resolve(source) === path.resolve(destination)) {
     return `[dry-run] brief-move: no-op (${relFrom} is already in ${lane})`;
   }
   if (existsSync(destination)) {
     throw new Error(`Destination already exists: ${relTo}`);
   }
-  checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, fixture });
   if (dryRun) {
     return `[dry-run] brief-move: ${relFrom} -> ${relTo}`;
   }
@@ -552,10 +555,9 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const date = requireDate(values.date ?? todayUtc());
   const source = locateActiveBrief(root, project, changeId);
   const checkRevision = () => verifyLaneRevision(root, values);
-  checkRevision();
   const original = fileSnapshot(source);
   const originalText = original.bytes.toString("utf8");
-  verifyExpectedSha(root, source, original.digest, values["expected-sha"]);
+  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
   const identity = parseFrontmatter(originalText).data;
   if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
   const destination = shippedBriefPath(root, project, monthUtc(date), changeId);
@@ -566,7 +568,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   }
   if (!/^(?:[a-f0-9]{7,40}|[a-f0-9]{64})$/i.test(values.commit) ||
       !/^(?:none|[a-f0-9]{64})$/i.test(values.receipt ?? "none")) throw new Error("Invalid shipment commit or receipt");
-  const custody = checkLaneCustody(root, values, identity.owner, { dryRun, ship: true, fixture });
+  const custody = checkLaneCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
     return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
   }

@@ -550,9 +550,16 @@ export function apiResponse(host, endpoint, { pages = false, missing = false } =
 
 export function githubClaimProtection({ host, repository }, api = apiResponse) {
   const base = "repos/" + repository;
-  const { data: branch, time } = api(host, base + "/branches/claims");
+  const read = (suffix) => {
+    try { return api(host, base + suffix); }
+    catch (error) {
+      if (error.result) throw error;
+      refuse("pending-unverifiable", "GitHub protection evidence is unavailable");
+    }
+  };
+  const { data: branch, time } = read("/branches/claims");
   requireEvidence(branch?.name === "claims" && branch.protected === true && wikiGitObjectId.test(branch.commit?.sha), "Claims branch is not verified as protected");
-  const effective = api(host, base + "/rules/branches/claims").data;
+  const effective = read("/rules/branches/claims").data;
   const types = ["deletion", "non_fast_forward"];
   requireEvidence(Array.isArray(effective) && effective.length >= types.length &&
     types.every((type) => effective.some((row) => row?.type === type)) &&
@@ -560,7 +567,7 @@ export function githubClaimProtection({ host, repository }, api = apiResponse) {
       Number.isSafeInteger(row.ruleset_id) && row.ruleset_id > 0),
   "Exact append-only branch rules could not be verified");
   for (const id of new Set(effective.map((row) => row.ruleset_id))) {
-    const rule = api(host, base + "/rulesets/" + id).data;
+    const rule = read("/rulesets/" + id).data;
     const matcher = rule?.conditions?.ref_name;
     requireEvidence(rule?.id === id && rule.target === "branch" && rule.enforcement === "active" &&
       Array.isArray(matcher?.include) && matcher.include.includes("refs/heads/claims") &&
@@ -571,7 +578,7 @@ export function githubClaimProtection({ host, repository }, api = apiResponse) {
     "Ruleset applicability, bypass or rules are unverifiable");
   }
   if (branch.protection?.enabled !== false) {
-    const classic = api(host, base + "/branches/claims/protection").data;
+    const classic = read("/branches/claims/protection").data;
     requireEvidence(typeof classic?.url === "string" &&
       classic.url.toLowerCase().endsWith("/" + base.toLowerCase() + "/branches/claims/protection") &&
       typeof classic.enforce_admins?.enabled === "boolean" &&
@@ -579,4 +586,165 @@ export function githubClaimProtection({ host, repository }, api = apiResponse) {
     "Classic branch protection requirements are unverifiable");
   }
   return { oid: branch.commit.sha, time };
+}
+
+export const wikiClaimBranch = "refs/heads/claims";
+export const wikiClaimFreshness = 15 * 60_000;
+
+export function privateFile(directory, name) {
+  const file = path.join(directory, name);
+  try {
+    assertUnlinkedPath(file);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return file;
+}
+
+export function readPrivate(directory, name) {
+  const file = privateFile(directory, name);
+  if (!existsSync(file)) return null;
+  const stat = lstatSync(file);
+  requireEvidence(stat.isFile() && stat.size <= 1024 * 1024, "Invalid local claim evidence");
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    refuse("pending-unverifiable", "Unreadable local claim evidence");
+  }
+}
+
+export function savePrivate(directory, name, value) {
+  atomicWrite(privateFile(directory, name), JSON.stringify(value));
+}
+
+export function gitValue(root, args) {
+  const result = git(root, args, { allowFailure: true });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+export function runGit(root, args, env, input) {
+  return spawnSync("git", args, { cwd: root, env, input, encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
+}
+
+function networkGit(root, args, allowFile = false) {
+  const env = {
+    ...localGitEnv(), GIT_ALLOW_PROTOCOL: allowFile ? "file" : "https:ssh",
+    GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "Never", LC_ALL: "C",
+  };
+  return runGit(root, args, env);
+}
+
+function checkClock(remoteTime, now, override) {
+  if (!Number.isFinite(remoteTime)) {
+    requireEvidence(override === true, "Remote clock is unavailable; an explicit clock override is required");
+  } else {
+    requireEvidence(Math.abs(now - remoteTime) <= wikiClaimFreshness, "Remote clock exceeds the 15 minute skew tolerance");
+  }
+}
+
+export function openLedger(root, fixture = {}) {
+  const top = gitValue(root, ["rev-parse", "--show-toplevel"]);
+  requireEvidence(top && sameNativePath(realpathSync.native(top), realpathSync.native(root)), "Wiki claims require the canonical vault root");
+  const common = gitValue(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  requireEvidence(common && path.isAbsolute(common), "Git common directory is unavailable");
+  assertUnlinkedPath(common);
+  const configuredRemote = gitValue(root, ["config", "--get-all", "wiki.claimRemote"]);
+  const remote = configuredRemote ?? "origin";
+  requireEvidence(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(remote), "Invalid canonical claim remote");
+  const fetchUrl = gitValue(root, ["remote", "get-url", "--all", remote]);
+  const pushUrl = gitValue(root, ["remote", "get-url", "--all", "--push", remote]);
+  const identity = githubIdentity(fetchUrl);
+  const pushIdentity = githubIdentity(pushUrl);
+  if (!fixture.protection) {
+    requireEvidence(identity && pushIdentity && identity.host === pushIdentity.host &&
+      identity.repository === pushIdentity.repository, "Canonical fetch and push must name the same GitHub repository");
+  } else {
+    requireEvidence(fetchUrl && fetchUrl === pushUrl && !/[\r\n]/.test(fetchUrl), "Fixture remotes must match");
+  }
+  const key = sha256Hex(identity ? identity.host + "/" + identity.repository : fetchUrl).slice(0, 40);
+  const directory = privateFile(realpathSync.native(common), path.join("wiki-claims", key));
+  const namespace = "refs/wiki-claims/" + key;
+  return { root, remote, identity, directory, namespace, fixture,
+    now: fixture.now ?? Date.now, api: fixture.api ?? apiResponse,
+    network: (args) => args[0] === "push" && fixture.protection && fixture.push
+      ? fixture.push(args) : networkGit(root, args, Boolean(fixture.protection)),
+  };
+}
+
+export function readSnapshot(ledger, { fresh = true } = {}) {
+  const data = readPrivate(ledger.directory, "snapshot.json");
+  requireEvidence(data?.schema === 1 && wikiGitObjectId.test(data.oid) && wikiGitObjectId.test(data.sharedOid) &&
+    Number.isFinite(data.observedAt) && (!fresh || Math.abs(ledger.now() - data.observedAt) <= wikiClaimFreshness) &&
+    gitValue(ledger.root, ["rev-parse", "--verify", ledger.namespace + "/mirror"]) === data.oid &&
+    gitValue(ledger.root, ["rev-parse", "--verify", ledger.namespace + "/main"]) === data.sharedOid,
+  "Claim mirror or shared-branch observation is missing or stale");
+  return data;
+}
+
+export function observeProtection(ledger, options) {
+  const protection = ledger.fixture.protection
+    ? ledger.fixture.protection(ledger)
+    : githubClaimProtection(ledger.identity, ledger.api);
+  requireEvidence(protection && wikiGitObjectId.test(protection.oid), "Protection of the claim ledger is unverifiable");
+  checkClock(protection.time, ledger.now(), options["clock-override"]);
+  return protection;
+}
+
+export function onlineSnapshot(ledger, options) {
+  const existing = readPrivate(ledger.directory, "snapshot.json");
+  let protection = observeProtection(ledger, options);
+  const branch = ledger.fixture.defaultBranch ?? ledger.api(ledger.identity.host, "repos/" + ledger.identity.repository).data?.default_branch;
+  requireEvidence(typeof branch === "string" && branch.length > 0 &&
+    gitValue(ledger.root, ["check-ref-format", "refs/heads/" + branch]) !== null, "Canonical default branch is unverifiable");
+  const incoming = ledger.namespace + "/incoming";
+  const shared = ledger.namespace + "/incoming-main";
+  const result = ledger.network(["fetch", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules", "--refmap=", "--",
+    ledger.remote, "+" + wikiClaimBranch + ":" + incoming, "+refs/heads/" + branch + ":" + shared]);
+  requireEvidence(result.status === 0, "Claim or default branch fetch failed");
+  const tip = gitValue(ledger.root, ["rev-parse", "--verify", incoming]);
+  const sharedOid = gitValue(ledger.root, ["rev-parse", "--verify", shared]);
+  if (tip !== protection.oid) protection = observeProtection(ledger, options);
+  requireEvidence(wikiGitObjectId.test(tip) && wikiGitObjectId.test(sharedOid) && tip === protection.oid, "Claim branch moved during protection readback");
+  if (existing?.oid && (!wikiGitObjectId.test(existing.oid) || !isAncestor(ledger.root, existing.oid, tip))) {
+    refuse("claim-lost", "Claim ledger was rewound or replaced");
+  }
+  // Pin both verified objects before making the common snapshot visible.
+  git(ledger.root, ["update-ref", ledger.namespace + "/mirror", tip]);
+  git(ledger.root, ["update-ref", ledger.namespace + "/main", sharedOid]);
+  const snapshot = {
+    schema: 1, oid: tip, sharedOid, observedAt: ledger.now(),
+    remoteTime: Number.isFinite(protection.time) ? protection.time : null,
+    clockOverride: !Number.isFinite(protection.time) && options["clock-override"] === true,
+  };
+  savePrivate(ledger.directory, "snapshot.json", snapshot);
+  return snapshot;
+}
+
+export function withLedgerLock(ledger, callback) {
+  mkdirSync(ledger.directory, { recursive: true, mode: 0o700 });
+  assertUnlinkedPath(ledger.directory);
+  return withLock(ledger.directory, callback);
+}
+
+export function claimSnapshot(root, options = {}, fixture) {
+  const ledger = openLedger(root, fixture);
+  const snapshot = options.online
+    ? withLedgerLock(ledger, () => onlineSnapshot(ledger, options))
+    : readSnapshot(ledger);
+  return { ledger, snapshot };
+}
+
+export function isAncestor(root, base, tip) {
+  const { status } = git(root, ["merge-base", "--is-ancestor", base, tip], { allowFailure: true });
+  requireEvidence(status === 0 || status === 1, "Git ancestry is unverifiable");
+  return status === 0;
+}
+
+export function treeEntries(root, oid, prefix) {
+  const listing = git(root, ["ls-tree", "-r", "-z", "--full-tree", oid, "--", prefix], { maxBuffer: 16 * 1024 * 1024 });
+  return listing.stdout.split("\0").filter(Boolean).map((line) => {
+    const match = /^([0-7]{6}) (blob|commit) ([a-f0-9]+)\t([^\0]+)$/.exec(line);
+    requireEvidence(match && wikiGitObjectId.test(match[3]), "Unverifiable Git tree entry");
+    return { mode: match[1], oid: match[3], file: match[4] };
+  });
 }

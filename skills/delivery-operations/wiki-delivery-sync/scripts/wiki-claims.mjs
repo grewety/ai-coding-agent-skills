@@ -1,19 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import {
-  apiResponse, assertUnlinkedPath, atomicWrite, fileSnapshot, git, githubClaimProtection, githubIdentity,
+  assertUnlinkedPath, atomicWrite, claimSnapshot, fileSnapshot, git, gitValue, githubIdentity, isAncestor,
   lanes, localGitEnv, matchesBriefIdentity, refuse, requireEvidence, wikiGitHubHost, wikiGitObjectId,
-  parseFrontmatter, projectRepository, safeVaultPath, sameNativePath, sha256Hex, sleepSync, upsertField,
-  validCalendarDate, validChangeId, withLock,
+  observeProtection, onlineSnapshot, openLedger, parseFrontmatter, privateFile, projectRepository,
+  readPrivate, readSnapshot, runGit, safeVaultPath, savePrivate, sha256Hex, sleepSync, treeEntries,
+  upsertField, validCalendarDate, validChangeId, wikiClaimBranch as claimBranch,
+  wikiClaimFreshness as freshness, withLedgerLock,
 } from "./lib.mjs";
 
-export { ClaimRefusal, githubClaimProtection } from "./lib.mjs";
+export { ClaimRefusal, claimSnapshot, githubClaimProtection } from "./lib.mjs";
 
-const claimBranch = "refs/heads/claims";
 const minute = 60_000;
-const freshness = 15 * minute;
 const workingTtl = 120 * minute;
 const maxTtl = 24 * 60 * minute;
 const objectId = wikiGitObjectId;
@@ -33,160 +32,6 @@ function evidenceRead(read, detail) {
     if (error.result) throw error;
     refuse("pending-unverifiable", detail);
   }
-}
-function privateFile(directory, name) {
-  const file = path.join(directory, name);
-  try {
-    assertUnlinkedPath(file);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  return file;
-}
-
-function readPrivate(directory, name) {
-  const file = privateFile(directory, name);
-  if (!existsSync(file)) return null;
-  const stat = lstatSync(file);
-  requireEvidence(stat.isFile() && stat.size <= 1024 * 1024, "Invalid local claim evidence");
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    refuse("pending-unverifiable", "Unreadable local claim evidence");
-  }
-}
-
-function savePrivate(directory, name, value) {
-  atomicWrite(privateFile(directory, name), JSON.stringify(value));
-}
-
-function gitValue(root, args) {
-  const result = git(root, args, { allowFailure: true });
-  return result.status === 0 ? result.stdout.trim() : null;
-}
-
-function runGit(root, args, env, input) {
-  return spawnSync("git", args, { cwd: root, env, input, encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
-}
-
-function networkGit(root, args, allowFile = false) {
-  const env = {
-    ...localGitEnv(), GIT_ALLOW_PROTOCOL: allowFile ? "file" : "https:ssh",
-    GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "Never", LC_ALL: "C",
-  };
-  return runGit(root, args, env);
-}
-
-function checkClock(remoteTime, now, override) {
-  if (!Number.isFinite(remoteTime)) {
-    requireEvidence(override === true, "Remote clock is unavailable; an explicit clock override is required");
-  } else {
-    requireEvidence(Math.abs(now - remoteTime) <= freshness, "Remote clock exceeds the 15 minute skew tolerance");
-  }
-}
-
-function openLedger(root, fixture = {}) {
-  const top = gitValue(root, ["rev-parse", "--show-toplevel"]);
-  requireEvidence(top && sameNativePath(realpathSync.native(top), realpathSync.native(root)), "Wiki claims require the canonical vault root");
-  const common = gitValue(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  requireEvidence(common && path.isAbsolute(common), "Git common directory is unavailable");
-  assertUnlinkedPath(common);
-  const configuredRemote = gitValue(root, ["config", "--get-all", "wiki.claimRemote"]);
-  const remote = configuredRemote ?? "origin";
-  requireEvidence(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(remote), "Invalid canonical claim remote");
-  const fetchUrl = gitValue(root, ["remote", "get-url", "--all", remote]);
-  const pushUrl = gitValue(root, ["remote", "get-url", "--all", "--push", remote]);
-  const identity = githubIdentity(fetchUrl);
-  const pushIdentity = githubIdentity(pushUrl);
-  if (!fixture.protection) {
-    requireEvidence(identity && pushIdentity && identity.host === pushIdentity.host &&
-      identity.repository === pushIdentity.repository, "Canonical fetch and push must name the same GitHub repository");
-  } else {
-    requireEvidence(fetchUrl && fetchUrl === pushUrl && !/[\r\n]/.test(fetchUrl), "Fixture remotes must match");
-  }
-  const key = sha256Hex(identity ? identity.host + "/" + identity.repository : fetchUrl).slice(0, 40);
-  const directory = privateFile(realpathSync.native(common), path.join("wiki-claims", key));
-  const namespace = "refs/wiki-claims/" + key;
-  return { root, remote, identity, directory, namespace, fixture,
-    now: fixture.now ?? Date.now, api: fixture.api ?? apiResponse,
-    network: (args) => networkGit(root, args, Boolean(fixture.protection)),
-  };
-}
-
-function readSnapshot(ledger) {
-  const data = readPrivate(ledger.directory, "snapshot.json");
-  requireEvidence(data?.schema === 1 && objectId.test(data.oid) && objectId.test(data.sharedOid) &&
-    Number.isFinite(data.observedAt) && Math.abs(ledger.now() - data.observedAt) <= freshness &&
-    gitValue(ledger.root, ["rev-parse", "--verify", ledger.namespace + "/mirror"]) === data.oid &&
-    gitValue(ledger.root, ["rev-parse", "--verify", ledger.namespace + "/main"]) === data.sharedOid,
-  "Claim mirror or shared-branch observation is missing or stale");
-  return data;
-}
-
-function observeProtection(ledger, options) {
-  const protection = ledger.fixture.protection
-    ? ledger.fixture.protection(ledger)
-    : githubClaimProtection(ledger.identity, ledger.api);
-  requireEvidence(protection && objectId.test(protection.oid), "Protection of the claim ledger is unverifiable");
-  checkClock(protection.time, ledger.now(), options["clock-override"]);
-  return protection;
-}
-
-function onlineSnapshot(ledger, options) {
-  const existing = readPrivate(ledger.directory, "snapshot.json");
-  let protection = observeProtection(ledger, options);
-  const branch = ledger.fixture.defaultBranch ?? ledger.api(ledger.identity.host, "repos/" + ledger.identity.repository).data?.default_branch;
-  requireEvidence(typeof branch === "string" && branch.length > 0 &&
-    gitValue(ledger.root, ["check-ref-format", "refs/heads/" + branch]) !== null, "Canonical default branch is unverifiable");
-  const incoming = ledger.namespace + "/incoming";
-  const shared = ledger.namespace + "/incoming-main";
-  const result = ledger.network(["fetch", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules", "--refmap=", "--",
-    ledger.remote, "+" + claimBranch + ":" + incoming, "+refs/heads/" + branch + ":" + shared]);
-  requireEvidence(result.status === 0, "Claim or default branch fetch failed");
-  const tip = gitValue(ledger.root, ["rev-parse", "--verify", incoming]);
-  const sharedOid = gitValue(ledger.root, ["rev-parse", "--verify", shared]);
-  if (tip !== protection.oid) protection = observeProtection(ledger, options);
-  requireEvidence(objectId.test(tip) && objectId.test(sharedOid) && tip === protection.oid, "Claim branch moved during protection readback");
-  if (existing?.oid && (!objectId.test(existing.oid) || !isAncestor(ledger.root, existing.oid, tip))) {
-    refuse("claim-lost", "Claim ledger was rewound or replaced");
-  }
-  // Pin both verified objects before making the common snapshot visible.
-  git(ledger.root, ["update-ref", ledger.namespace + "/mirror", tip]);
-  git(ledger.root, ["update-ref", ledger.namespace + "/main", sharedOid]);
-  const snapshot = {
-    schema: 1, oid: tip, sharedOid, observedAt: ledger.now(),
-    remoteTime: Number.isFinite(protection.time) ? protection.time : null,
-    clockOverride: !Number.isFinite(protection.time) && options["clock-override"] === true,
-  };
-  savePrivate(ledger.directory, "snapshot.json", snapshot);
-  return snapshot;
-}
-
-function withLedgerLock(ledger, callback) {
-  mkdirSync(ledger.directory, { recursive: true, mode: 0o700 });
-  assertUnlinkedPath(ledger.directory);
-  return withLock(ledger.directory, callback);
-}
-
-export function claimSnapshot(root, options = {}, fixture) {
-  const ledger = openLedger(root, fixture);
-  const snapshot = options.online
-    ? withLedgerLock(ledger, () => onlineSnapshot(ledger, options))
-    : readSnapshot(ledger);
-  return { ledger, snapshot };
-}
-
-function isAncestor(root, base, tip) {
-  return git(root, ["merge-base", "--is-ancestor", base, tip], { allowFailure: true }).status === 0;
-}
-
-function treeEntries(root, oid, prefix) {
-  const listing = git(root, ["ls-tree", "-r", "-z", "--full-tree", oid, "--", prefix], { maxBuffer: 16 * 1024 * 1024 });
-  return listing.stdout.split("\0").filter(Boolean).map((line) => {
-    const match = /^([0-7]{6}) (blob|commit) ([a-f0-9]+)\t([^\0]+)$/.exec(line);
-    requireEvidence(match && objectId.test(match[3]), "Unverifiable Git tree entry");
-    return { mode: match[1], oid: match[3], file: match[4] };
-  });
 }
 
 function timestamp(value) {
@@ -252,10 +97,16 @@ function ledgerRecord(root, tip, id) {
 function readCheckpoint(ledger, id) {
   const item = readPrivate(ledger.directory, id + ".json");
   if (!item) return null;
+  const prior = item.pending_prior;
+  const validPending = item.pending_seq === undefined || (Number.isSafeInteger(item.pending_seq) && item.pending_seq > 0 &&
+    item.pending_nonce === item.nonce && Number.isFinite(item.pending_started_at) && operatorHandle.test(item.pending_actor ?? "") &&
+    typeof item.pending_log === "boolean" && (prior === null ||
+      (noncePattern.test(prior?.nonce ?? "") && Number.isSafeInteger(prior?.epoch) && prior.epoch > 0)));
   requireEvidence(item.schema === 1 && objectId.test(item.expected_oid) && noncePattern.test(item.nonce) &&
     Number.isSafeInteger(item.epoch) && item.epoch > 0 &&
     ((item.pending_target_oid === null && item.pending_op === null) ||
-      (objectId.test(item.pending_target_oid) && ["acquire", "renew", "steal", "release", "revoke", "gc", "ship"].includes(item.pending_op))),
+      (objectId.test(item.pending_target_oid) && ["acquire", "renew", "steal", "release", "revoke", "gc", "ship"].includes(item.pending_op) &&
+        validPending)),
   "Invalid holder checkpoint");
   return item;
 }
@@ -265,19 +116,18 @@ function pathUnchanged(root, base, tip, id) {
     git(root, ["log", "--full-history", "--format=%H", base + ".." + tip, "--", "claims/" + id + "/"]).stdout.trim() === "");
 }
 
-function verifyHolder(ledger, snapshot, id, record, { recover = false } = {}) {
+function verifyHolder(ledger, snapshot, id, record) {
   const checkpoint = readCheckpoint(ledger, id);
   if (!checkpoint) return false;
   if (checkpoint.pending_target_oid === snapshot.oid) {
     if (!record || record.nonce !== checkpoint.nonce || record.epoch !== checkpoint.epoch) refuse("claim-lost", "Pending append does not match the record");
-    if (recover) finishCheckpoint(ledger, id, snapshot.oid, record);
     return true;
   }
   if (checkpoint.pending_target_oid) {
     if (!pathUnchanged(ledger.root, checkpoint.expected_oid, snapshot.oid, id)) {
       refuse("claim-lost", "Claim path changed during an uncertain push");
     }
-    refuse("cas-conflict", "Claim append acknowledgment is unresolved");
+    refuse("cas-conflict", "Claim append acknowledgment is unresolved. Run brief-claim settle.");
   }
   if (!record || record.nonce !== checkpoint.nonce || record.epoch !== checkpoint.epoch ||
       !pathUnchanged(ledger.root, checkpoint.expected_oid, snapshot.oid, id)) {
@@ -294,6 +144,7 @@ function finishCheckpoint(ledger, id, oid, record) {
   }
   savePrivate(ledger.directory, id + ".json", {
     schema: 1, expected_oid: oid, pending_target_oid: null, pending_op: null,
+    pending_seq: null, pending_nonce: null, pending_started_at: null,
     nonce: record.nonce, epoch: record.epoch,
   });
 }
@@ -521,12 +372,13 @@ function inFlightEvidence(ledger, project, item) {
   };
 }
 
-function preflight(root, options, fixture, callback) {
+function preflight(root, options, fixture, callback, { projectOnly = false } = {}) {
   const ledger = evidenceRead(() => openLedger(root, fixture), "Canonical ledger identity could not be read");
   const work = () => {
     const context = evidenceRead(() => {
       const snapshot = options.online ? onlineSnapshot(ledger, options) : readSnapshot(ledger);
       const project = targetProject(ledger, snapshot, options.project);
+      if (projectOnly) return { ledger, snapshot, project };
       const briefs = sharedBriefs(ledger, snapshot, project);
       const id = options["change-id"];
       requireEvidence(validChangeId(id), "Invalid change identity");
@@ -538,18 +390,21 @@ function preflight(root, options, fixture, callback) {
   return options.online ? withLedgerLock(ledger, work) : work();
 }
 
-function leaseStatus(context, { audit = true } = {}) {
+function leaseStatus(context, { audit = true, record = ledgerRecord(context.ledger.root, context.snapshot.oid, context.id) } = {}) {
   const { ledger, snapshot, id } = context;
-  const record = ledgerRecord(ledger.root, snapshot.oid, id);
   const held = audit && verifyHolder(ledger, snapshot, id, record);
   const live = Boolean(record && renewable.has(record.state) && Date.parse(record.expires_at) > ledger.now());
   return { record, held, live, observedOid: snapshot.oid };
 }
 
-function requireCustody(context, options, { live = true } = {}) {
-  const status = leaseStatus(context);
+function requireCustody(context, options, {
+  live = true, status = leaseStatus(context), workingOwner = context.item.data.owner, allowBootstrap = false,
+} = {}) {
   const owner = selectedOperator(context.project, options);
-  if (context.item.data.owner !== owner) refuse("owner-mismatch", "Shared brief owner does not match the operator");
+  const sharedOwner = context.item.data.owner;
+  if ((workingOwner ?? null) !== (sharedOwner ?? null)) refuse("owner-mismatch", "Working brief owner differs from shared ownership");
+  if (allowBootstrap && !sharedOwner && context.item.lane === "later" && !status.record) return { ...status, needsBootstrap: true };
+  if (sharedOwner !== owner) refuse("owner-mismatch", "Shared brief owner does not match the operator");
   if (status.record?.owner && status.record.owner !== owner) refuse("foreign-claim", "Claim belongs to another operator");
   if (!status.held || (live && !status.live) || !renewable.has(status.record?.state)) refuse("claim-lost", "Matching renewable holder custody is unavailable");
   return status;
@@ -697,14 +552,57 @@ function settleAppend(context, action, record, oid, observedOid, needsLog) {
     finishCheckpoint(ledger, id, observedOid, record);
     return { result: action, head: oid, record, ...(log && { log }) };
   } catch (error) {
-    throw new Error("Claim append was published at " + oid + " but local settlement was interrupted. Retry the original action for readback.", { cause: error });
+    throw new Error("Claim append was published at " + oid + " but local settlement was interrupted. Run brief-claim settle.", { cause: error });
   }
+}
+
+function settlePending(context, checkpoint, options) {
+  const { ledger, snapshot, id, project } = context;
+  if (!checkpoint?.pending_target_oid) {
+    const current = leaseStatus(context);
+    selectedOperator(project, options);
+    return { result: "no-pending-append", ...current };
+  }
+  const pending = checkpoint.pending_target_oid;
+  const base = checkpoint.expected_oid;
+  const targetIsPublished = isAncestor(ledger.root, pending, snapshot.oid);
+  if (!pathUnchanged(ledger.root, targetIsPublished ? pending : base, snapshot.oid, id)) {
+    refuse("claim-lost", "Claim history changed beyond the unsettled append");
+  }
+  const record = ledgerRecord(ledger.root, targetIsPublished ? pending : snapshot.oid, id);
+  const actor = selectedOperator(project, options);
+  if (checkpoint.pending_actor && checkpoint.pending_actor !== actor) {
+    refuse("owner-mismatch", "The operator differs from the original append");
+  }
+  if (targetIsPublished) {
+    if (!record || record.nonce !== checkpoint.nonce || record.epoch !== checkpoint.epoch ||
+        (checkpoint.pending_seq !== undefined && checkpoint.pending_seq !== record.seq)) {
+      refuse("claim-lost", "The published target does not contain the pending claim record");
+    }
+    const action = checkpoint.pending_op;
+    const note = checkpoint.pending_log ?? (["steal", "revoke"].includes(action) ||
+      (action === "acquire" && (options.card || renewable.has(ledgerRecord(ledger.root, base, id)?.state))));
+    return { ...settleAppend(context, action, record, pending, snapshot.oid, note), recovered: true };
+  }
+  const prior = checkpoint.pending_prior ?? (checkpoint.pending_prior === undefined &&
+    ["renew", "release", "ship"].includes(checkpoint.pending_op) ? checkpoint : null);
+  if (prior) {
+    if (!record || record.nonce !== prior.nonce || record.epoch !== prior.epoch || !renewable.has(record.state)) {
+      refuse("claim-lost", "The previous holder record no longer matches the checkpoint");
+    }
+    finishCheckpoint(ledger, id, snapshot.oid, record);
+  } else {
+    // An unsettled acquisition without previous custody has no holder to restore.
+    unlinkSync(privateFile(ledger.directory, id + ".json"));
+  }
+  return { result: "pending-append-cleared", head: snapshot.oid };
 }
 
 function appendRecord(context, action, record, actor, options, needsLog, cardBound) {
   const { ledger, id } = context;
   const checkpointFile = id + ".json";
   const prior = readCheckpoint(ledger, id);
+  if (prior?.pending_target_oid) refuse("cas-conflict", "Settle the previous append before writing another");
   let snapshot = context.snapshot;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const base = snapshot.oid;
@@ -715,6 +613,8 @@ function appendRecord(context, action, record, actor, options, needsLog, cardBou
     } else {
       savePrivate(ledger.directory, checkpointFile, {
         schema: 1, expected_oid: base, pending_target_oid: target, pending_op: action,
+        pending_seq: record.seq, pending_nonce: record.nonce, pending_started_at: ledger.now(),
+        pending_actor: actor, pending_log: needsLog, pending_prior: prior && { nonce: prior.nonce, epoch: prior.epoch },
         nonce: record.nonce, epoch: record.epoch,
       });
       ledger.fixture.beforePush?.({ id, base, target, attempt });
@@ -723,7 +623,7 @@ function appendRecord(context, action, record, actor, options, needsLog, cardBou
       try {
         snapshot = onlineSnapshot(ledger, options);
       } catch (error) {
-        throw new Error("Claim push readback was interrupted for " + target + ". Preserve the checkpoint and reconcile the original action.", { cause: error });
+        throw new Error("Claim push readback was interrupted for " + target + ". Run brief-claim settle.", { cause: error });
       }
       if (snapshot.oid === target || (push.status === 0 && pathUnchanged(ledger.root, target, snapshot.oid, id))) {
         return settleAppend(context, action, record, target, snapshot.oid, needsLog);
@@ -732,7 +632,7 @@ function appendRecord(context, action, record, actor, options, needsLog, cardBou
         /(?:non-fast-forward|fetch first|cannot lock ref|failed to update ref|stale info)/i.test((push.stdout ?? "") + (push.stderr ?? ""));
       if (!rejected) {
         if (!pathUnchanged(ledger.root, base, snapshot.oid, id)) refuse("claim-lost", "Claim path changed during the write");
-        refuse("cas-conflict", "Claim write acknowledgment could not be verified");
+        refuse("cas-conflict", "Claim write acknowledgment could not be verified. Run brief-claim settle.");
       }
       if (prior) savePrivate(ledger.directory, checkpointFile, prior);
       else unlinkSync(privateFile(ledger.directory, checkpointFile));
@@ -768,15 +668,59 @@ function applyOwnerCard(context, options, actor, current, publication, evidence)
   return { result: "owner", owner: successor, sharedOid: snapshot.sharedOid, brief: item.file };
 }
 
+function rosterCard(context, operator, owners) {
+  const { ledger, snapshot, project } = context;
+  const file = project.prefix + "/PROJECT.md";
+  const base = git(ledger.root, ["show", snapshot.sharedOid + ":" + file]).stdout;
+  return {
+    schema: 1, operation: "roster", project: project.project, operator,
+    ledger_oid: snapshot.oid, shared_oid: snapshot.sharedOid,
+    profile_sha256: sha256Hex(base), owners: [...parseRoster(owners)].join(","),
+  };
+}
+
+function runRosterAction(context, action, options) {
+  const { ledger, snapshot, project } = context;
+  const operator = selectedOperator(project, options);
+  const cardFile = "roster-" + project.project + ".json";
+  const stored = action === "verify" ? readPrivate(ledger.directory, cardFile) : null;
+  if (action === "verify" && !stored) refuse("needs-operator-card", "Roster publication requires a confirmed roster card");
+  const card = rosterCard(context, operator, stored?.owners ?? options.owners);
+  if (action === "card") return card;
+  const file = project.prefix + "/PROJECT.md";
+  const shared = git(ledger.root, ["show", snapshot.sharedOid + ":" + file]).stdout;
+  const text = upsertField(shared, "owners", card.owners);
+  if (action === "verify") {
+    if (JSON.stringify(stored) !== JSON.stringify(card)) refuse("needs-operator-card", "Roster card is stale");
+    const head = gitValue(ledger.root, ["rev-parse", "HEAD"]);
+    if (!head || !isAncestor(ledger.root, snapshot.sharedOid, head) ||
+        gitValue(ledger.root, ["show", head + ":" + file])?.replace(/\r\n/g, "\n") !== text.trim()) {
+      refuse("cas-conflict", "Commit the exact roster edit against the verified shared profile before publication");
+    }
+    return { result: "verified-roster-publication", sharedOid: snapshot.sharedOid, file };
+  }
+  requireCard(options, card);
+  const target = safeVaultPath(ledger.root, file);
+  const original = fileSnapshot(target);
+  requireEvidence([shared.replace(/\r\n/g, "\n"), text].includes(original.bytes.toString("utf8").replace(/\r\n/g, "\n")),
+    "Working project profile differs from the verified roster edit");
+  savePrivate(ledger.directory, cardFile, card);
+  atomicWrite(target, text, { beforeAttempt() {
+    requireEvidence(fileSnapshot(target).digest === original.digest, "Project profile changed during roster assignment");
+  } });
+  return { result: "roster", file, sharedOid: snapshot.sharedOid };
+}
+
 function executeClaim(context, action, options) {
   const { ledger, snapshot, id, project, item } = context;
+  if (action === "settle") return settlePending(context, readCheckpoint(ledger, id), options);
   const publication = ["acquire", "steal", "revoke", "card", "owner", "ship"].includes(action)
     ? publicationEvidence(ledger, project, item, true) : { published: false };
   if (publication.published && ["acquire", "steal"].includes(action)) refuse("already-published", "The brief has verified publication");
-  const actor = selectedOperator(project, options);
   if (action === "inspect") return requireCustody(context, options, { live: false });
   if (action === "verify") {
     if (options.operation === "owner") {
+      const actor = selectedOperator(project, options);
       const current = leaseStatus(context, { audit: false });
       const stored = readPrivate(ledger.directory, "owner-" + id + ".json");
       const evidence = inFlightEvidence(ledger, project, item);
@@ -799,19 +743,15 @@ function executeClaim(context, action, options) {
   }
   const checkpoint = readCheckpoint(ledger, id);
   const record = ledgerRecord(ledger.root, snapshot.oid, id);
-  if (checkpoint?.pending_target_oid === snapshot.oid && checkpoint.pending_op === action) {
-    verifyHolder(ledger, snapshot, id, record);
-    const base = ledgerRecord(ledger.root, checkpoint.expected_oid, id);
-    const noteNeeded = ["revoke", "steal"].includes(action) || (action === "acquire" && renewable.has(base?.state)) || (action === "acquire" && options.card);
-    return { ...settleAppend(context, action, record, snapshot.oid, snapshot.oid, noteNeeded), recovered: true };
-  }
+  if (checkpoint?.pending_target_oid === snapshot.oid && checkpoint.pending_op === action) return settlePending(context, checkpoint, options);
+  const current = leaseStatus(context, { record, audit: !["revoke", "gc", "card", "owner"].includes(action) });
+  const actor = selectedOperator(project, options);
   if (checkpoint?.pending_target_oid === snapshot.oid) refuse("cas-conflict", "Settle the original claim operation before changing custody again");
-  const current = leaseStatus(context, { audit: !["revoke", "gc", "card", "owner"].includes(action) });
   const actorMustOwn = ["acquire", "steal", "ship", "renew", "release"].includes(action);
   if (actorMustOwn && item.data.owner !== actor) refuse("owner-mismatch", "Shared brief owner does not match the operator");
   if (["acquire", "steal", "ship"].includes(action)) checkDependencies(context, true);
   if (["renew", "ship", "release"].includes(action)) {
-    requireCustody(context, options, { live: action === "ship" });
+    requireCustody(context, options, { live: action === "ship", status: current });
     if (action === "ship" && current.record.state === "publication-pending") {
       return { result: "ship", recovered: true, record: current.record, head: snapshot.oid };
     }
@@ -856,8 +796,12 @@ function executeClaim(context, action, options) {
 
 export function runClaim(root, options, fixture) {
   const action = options.action;
-  if (!["acquire", "renew", "steal", "revoke", "release", "gc", "card", "owner", "verify", "inspect"].includes(action)) {
-    throw new Error("Unknown brief-claim action; see brief-claim --help");
+  if (!["acquire", "renew", "steal", "revoke", "release", "gc", "card", "owner", "verify", "inspect", "settle", "roster"].includes(action)) {
+    throw new Error("Unknown brief-claim action. See brief-claim --help.");
+  }
+  if (action === "roster" || (["card", "verify"].includes(action) && options.operation === "roster")) {
+    return preflight(root, { ...options, online: true }, fixture, (context) => runRosterAction(context, action, options),
+      { projectOnly: true });
   }
   return preflight(root, { ...options, online: true }, fixture, (context) => executeClaim(context, action, options));
 }
@@ -868,16 +812,16 @@ export function requireIntakeOwner(root, projectName, owner, fixture) {
   return selectedOperator(project, { owner });
 }
 
-export function checkLaneCustody(root, options, localOwner, { ship = false, dryRun = false, fixture } = {}) {
+export function checkLaneCustody(root, options, localOwner, { ship = false, dryRun = false, checkLocal, fixture } = {}) {
   const online = ship && !dryRun;
   return preflight(root, { ...options, online }, fixture, (context) => {
-    if (options["expected-upstream"] && context.snapshot.sharedOid !== options["expected-upstream"]) {
-      refuse("cas-conflict", "Claim evidence and expected shared revision differ");
-    }
-    if (!context.item.data.owner && context.item.lane === "later") refuse("needs-operator-card", "Bootstrap the shared Later owner before promotion");
-    const status = requireCustody(context, options);
-    if (localOwner !== context.item.data.owner) refuse("owner-mismatch", "Working brief owner differs from shared ownership");
+    const status = requireCustody(context, options, { workingOwner: localOwner ?? null, allowBootstrap: true });
     checkDependencies(context, online);
+    if (status.needsBootstrap) refuse("needs-operator-card", "Bootstrap the shared Later owner before promotion");
+    if (options["expected-upstream"] && context.snapshot.sharedOid !== options["expected-upstream"]) {
+      refuse("cas-conflict", "Wiki upstream changed or differs from claim evidence");
+    }
+    checkLocal?.();
     if (online) return executeClaim(context, "ship", options);
     return status;
   });
@@ -911,24 +855,63 @@ export function claimProjection(root, projectName, ids, options = {}, fixture) {
   }
 }
 
+function ownerFields(root, revision, file) {
+  const text = gitValue(root, ["show", revision + ":" + file]);
+  return text === null ? {} : parseFrontmatter(text + "\n").data;
+}
+
 export function checkOwnerEdits(root, projectName, files, fixture) {
-  const projectPath = "projects/" + projectName + "/PROJECT.md";
+  const prefix = "projects/" + projectName;
+  const projectPath = prefix + "/PROJECT.md";
   const profile = safeVaultPath(root, projectPath);
-  const working = existsSync(profile) && parseFrontmatter(readFileSync(profile, "utf8")).data;
-  const stagedText = gitValue(root, ["show", ":" + projectPath]);
-  const staged = stagedText && parseFrontmatter(stagedText + "\n").data;
-  const headText = gitValue(root, ["show", "HEAD:" + projectPath]);
-  const head = headText && parseFrontmatter(headText + "\n").data;
-  const adopted = [working, staged, head].some((profile) => profile?.owners !== undefined) ||
-    gitValue(root, ["config", "--get", "wiki.claimRemote"]) !== null;
-  if (!adopted) return [];
-  const ledger = openLedger(root, fixture);
-  const snapshot = readSnapshot(ledger);
-  const project = targetProject(ledger, snapshot, projectName);
-  const briefs = sharedBriefs(ledger, snapshot, project);
+  const working = existsSync(profile) ? parseFrontmatter(readFileSync(profile, "utf8")).data : {};
+  const staged = ownerFields(root, "", projectPath);
+  const head = ownerFields(root, "HEAD", projectPath);
+  if (!claimProjectConfigured(root, projectName) && staged.owners === undefined && head.owners === undefined) return [];
+
+  let ledger;
+  let baseline;
+  try {
+    ledger = openLedger(root, fixture);
+    baseline = gitValue(root, ["rev-parse", "--verify", ledger.namespace + "/main"]);
+    if (!baseline) {
+      const trackingRoot = "refs/remotes/" + ledger.remote + "/";
+      const tracking = gitValue(root, ["symbolic-ref", "--quiet", trackingRoot + "HEAD"]);
+      if (tracking?.startsWith(trackingRoot)) baseline = gitValue(root, ["rev-parse", "--verify", tracking]);
+    }
+  } catch (error) {
+    if (!error.result) throw error;
+  }
+  // HEAD can identify local edits before a first refresh. Only the verified mirror may authorize them.
+  baseline ??= gitValue(root, ["rev-parse", "--verify", "HEAD"]);
+  const sharedRoster = baseline ? ownerFields(root, baseline, projectPath).owners : undefined;
+  const briefs = baseline ? sharedBriefs({ root }, { sharedOid: baseline }, { prefix, project: projectName }) : new Map();
+  let checked;
+  const freshContext = () => {
+    requireEvidence(ledger, "Canonical ledger identity is unavailable");
+    if (checked) return checked;
+    const snapshot = readSnapshot(ledger);
+    requireEvidence(snapshot.sharedOid === baseline, "Shared brief evidence changed during owner checks");
+    const project = targetProject(ledger, snapshot, projectName);
+    return (checked = { ledger, snapshot, project });
+  };
   const findings = [];
+  for (const [source, profile] of [["working", working], ["staged", staged]]) {
+    if ((profile.owners ?? null) === (sharedRoster ?? null)) continue;
+    try {
+      const context = freshContext();
+      const operator = selectedOperator(context.project, {});
+      const stored = readPrivate(ledger.directory, "roster-" + projectName + ".json");
+      const expected = rosterCard(context, operator, profile.owners);
+      if (profile.owners !== expected.owners || JSON.stringify(stored) !== JSON.stringify(expected)) {
+        refuse("needs-operator-card", "Roster changes require an exact confirmed operator card");
+      }
+    } catch (error) {
+      findings.push({ file: projectPath, detail: source + " roster: " + error.message });
+    }
+  }
   for (const [file, text] of files) {
-    const relative = file.slice(project.prefix.length + 1);
+    const relative = file.slice(prefix.length + 1);
     const match = /^briefs\/(parked|later|next|now|shipped)\/(?:\d{4}-\d\d\/)?([^/]+)\.md$/.exec(relative);
     if (!match || !validChangeId(match[2])) continue;
     const [, lane, id] = match;
@@ -938,6 +921,10 @@ export function checkOwnerEdits(root, projectName, files, fixture) {
       if (!candidate) continue;
       try {
         const { data } = parseFrontmatter(candidate);
+        const sameOwner = (original?.data.owner ?? null) === (data.owner ?? null);
+        if (original?.lane === lane && sameOwner) continue;
+        if (!original && lane === "later" && !data.owner) continue;
+        const { snapshot, project } = freshContext();
         if (!(lane === "shipped" || (lane === "later" && !data.owner)) && !project.roster.has(data.owner)) {
           refuse("owner-mismatch", "Brief owner is absent from the shared roster");
         }
@@ -945,20 +932,13 @@ export function checkOwnerEdits(root, projectName, files, fixture) {
           requireEvidence(["later", "parked"].includes(lane), "New briefs must enter Later or Parked");
           continue;
         }
-        if (original.data.owner === data.owner) {
-          if (original.lane === "later" && lane !== "later" && !original.data.owner) refuse("needs-operator-card", "Bootstrap the Later owner before promotion");
-          continue;
-        }
         const operator = process.env.WIKI_OPERATOR;
         const card = readPrivate(ledger.directory, "owner-" + id + ".json");
-        if (card?.operation === "owner" && card.project === projectName && card.change_id === id && card.shared_oid === snapshot.sharedOid &&
-            card.ledger_oid === snapshot.oid && card.brief_sha256 === original.digest && card.successor === data.owner &&
-            card.operator === operator && project.roster.has(operator) && lane === original.lane) continue;
-        const current = leaseStatus({ ledger, snapshot, id });
-        if (!current.live || !current.held || current.record?.owner !== original.data.owner || operator !== current.record.owner) {
-          refuse("owner-mismatch", "Owner edits require verified holder custody or an operator card");
-        }
-        if (data.owner !== operator) refuse("needs-operator-card", "Changing custody requires an operator reassignment card");
+        if (!sameOwner && card?.operation === "owner" && card.project === projectName && card.change_id === id &&
+            card.shared_oid === snapshot.sharedOid && card.ledger_oid === snapshot.oid && card.brief_sha256 === original.digest &&
+            card.successor === data.owner && card.operator === operator && project.roster.has(operator) && lane === original.lane) continue;
+        requireCustody({ ledger, snapshot, id, project, item: original }, { owner: operator });
+        if (!sameOwner) refuse("needs-operator-card", "Changing custody requires an operator reassignment card");
       } catch (error) {
         findings.push({ file, detail: source + " owner: " + error.message });
       }
@@ -971,6 +951,7 @@ export function claimProjectConfigured(root, project) {
   const profile = safeVaultPath(root, "projects/" + project + "/PROJECT.md");
   return gitValue(root, ["config", "--get", "wiki.claimRemote"]) !== null ||
     Boolean(githubIdentity(gitValue(root, ["remote", "get-url", "origin"]))) ||
+    Boolean(gitValue(root, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/wiki-claims/"])) ||
     (existsSync(profile) && parseFrontmatter(readFileSync(profile, "utf8")).data.owners !== undefined);
 }
 
