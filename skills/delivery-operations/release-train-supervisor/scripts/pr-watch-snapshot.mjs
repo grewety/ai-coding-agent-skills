@@ -1,0 +1,343 @@
+import { execFile } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+const runFile = promisify(execFile);
+const MAX_BYTES = 2 * 1024 * 1024;
+const MAX_RUNS = 20;
+const PAGE_SIZE = 100;
+const ACTIONS_STATUS = "https://www.githubstatus.com/api/v2/components.json";
+const ACTIONS_COMPONENT = "br0l2tvcx85d";
+const SNAPSHOT_QUERY = `
+  query($owner: String!, $repo: String!, $pr: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr) {
+        state isDraft headRefOid createdAt mergeStateStatus
+        commits(last: 1) {
+          nodes { commit { oid statusCheckRollup {
+            contexts(first: 100) {
+              totalCount pageInfo { hasNextPage }
+              nodes {
+                __typename
+                ... on CheckRun {
+                  status conclusion detailsUrl isRequired(pullRequestNumber: $pr)
+                }
+                ... on StatusContext {
+                  state isRequired(pullRequestNumber: $pr)
+                }
+              }
+            }
+          } } }
+        }
+        reviewThreads(first: 100) {
+          totalCount pageInfo { hasNextPage }
+          nodes { isResolved path line originalLine comments(first: 1) { nodes { bodyText } } }
+        }
+      }
+    }
+  }
+`;
+const HEAD_QUERY = `query($owner: String!, $repo: String!, $pr: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $pr) { state isDraft headRefOid mergeStateStatus }
+  }
+}`;
+const ACTIVE = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING"]);
+const MERGE_STATES = new Set(["BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE"]);
+const CONCLUSIONS = new Set([
+  "ACTION_REQUIRED", "CANCELLED", "ERROR", "FAILURE", "NEUTRAL",
+  "SKIPPED", "STALE", "STARTUP_FAILURE", "SUCCESS", "TIMED_OUT",
+]);
+const FAILED_STEPS = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"]);
+const RUNNER_ERROR = /^The job was not acquired by Runner of type (?:hosted|self-hosted) even after multiple attempts[.!]?$/iu;
+
+class ObservationError extends Error {}
+
+function requireEvidence(condition, message) {
+  if (!condition) throw new ObservationError(message);
+}
+
+function positiveId(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+export function parseArgs(args) {
+  const [repoFlag, repository, prFlag, number] = args;
+  const match = typeof repository === "string" &&
+    /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_.-]{1,100})$/u.exec(repository);
+  requireEvidence(args.length === 4 && repoFlag === "--repo" && prFlag === "--pr" &&
+    match && match[0] === repository && ![".", ".."].includes(match[2]) &&
+    /^[1-9][0-9]{0,9}$/u.test(number) && String(Number(number)) === number && Number(number) <= 2147483647,
+  "Usage: pr-watch-snapshot.mjs --repo OWNER/REPO --pr NUMBER");
+  return { owner: match[1], repo: match[2], pr: Number(number) };
+}
+
+async function statusJson(signal) {
+  const response = await fetch(ACTIONS_STATUS, { signal, redirect: "error", credentials: "omit" });
+  requireEvidence(response.ok && response.body, "GitHub Status is unavailable");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let body = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      requireEvidence(bytes <= MAX_BYTES, "GitHub Status response exceeds the byte limit");
+      body += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(body + decoder.decode());
+  } finally {
+    await reader.cancel();
+  }
+}
+
+function liveTransport() {
+  const deadline = Date.now() + 45_000;
+  const remaining = () => {
+    const time = deadline - Date.now();
+    requireEvidence(time > 0, "Snapshot deadline expired");
+    return Math.min(time, 10_000);
+  };
+  return {
+    async gh(args) {
+      const { stdout } = await runFile("gh", args, {
+        shell: false, windowsHide: true, timeout: remaining(), maxBuffer: MAX_BYTES, encoding: "utf8",
+        env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_PAGER: "", GH_NO_UPDATE_NOTIFIER: "1" },
+      });
+      return JSON.parse(stdout);
+    },
+    status: () => statusJson(AbortSignal.timeout(remaining())),
+  };
+}
+
+function display(value, limit = 160) {
+  requireEvidence(typeof value === "string", "GitHub display field is missing");
+  return value.slice(0, limit * 4)
+    .replace(/[\p{C}\p{Z}\s]+/gu, " ")
+    .trim().slice(0, limit);
+}
+
+function inventory(items, count, limit = PAGE_SIZE) {
+  requireEvidence(Array.isArray(items) && items.length === count && count <= limit &&
+    items.every(item => item && typeof item === "object"), "GitHub inventory is incomplete or exceeds the observation limit");
+  return items;
+}
+
+function connection(value) {
+  requireEvidence(value?.pageInfo?.hasNextPage === false, "GitHub connection exceeds the observation limit");
+  return inventory(value.nodes, value.totalCount);
+}
+
+function timestamp(value) {
+  const time = typeof value === "string" ? Date.parse(value) : NaN;
+  requireEvidence(Number.isFinite(time), "GitHub timestamp is missing or invalid");
+  return time;
+}
+
+function checkStatus(status, conclusion) {
+  if (status === "COMPLETED" && CONCLUSIONS.has(conclusion)) return conclusion;
+  requireEvidence(ACTIVE.has(status) && conclusion === null, "Unknown or inconsistent GitHub check status");
+  return status;
+}
+
+function actionsStatus(item) {
+  return checkStatus(item.status?.toUpperCase(), item.conclusion?.toUpperCase() ?? null);
+}
+
+function readChecks(commit) {
+  if (commit.statusCheckRollup === null) return [];
+  return connection(commit.statusCheckRollup?.contexts).map(check => {
+    requireEvidence(typeof check.isRequired === "boolean", "Check requirement status is missing");
+    if (check.__typename === "CheckRun") {
+      return { required: check.isRequired, status: checkStatus(check.status, check.conclusion),
+        detailsUrl: check.detailsUrl };
+    }
+    requireEvidence(check.__typename === "StatusContext" &&
+      (ACTIVE.has(check.state) || ["SUCCESS", "FAILURE", "ERROR"].includes(check.state)), "Unknown GitHub status context");
+    return { required: check.isRequired, status: check.state };
+  });
+}
+
+function readThreads(value) {
+  return connection(value).flatMap(thread => {
+    requireEvidence(typeof thread.isResolved === "boolean", "Review thread resolution status is missing");
+    if (thread.isResolved) return [];
+    const line = thread.line ?? thread.originalLine ?? null;
+    requireEvidence(line === null || positiveId(line), "Review thread line is invalid");
+    return [{
+      file: display(thread.path, 240),
+      line,
+      summary: display(thread.comments?.nodes?.[0]?.bodyText, 240),
+    }];
+  });
+}
+
+function describeJob(job, runId, status) {
+  const name = display(job.name);
+  requireEvidence(Array.isArray(job.labels) && job.labels.every(label => typeof label === "string"),
+    "GitHub Actions runner labels are missing");
+  const platform = /\b(windows|macos|ubuntu|linux)\b/iu.exec(job.labels.join(" ")) ??
+    /\b(windows|macos|ubuntu|linux)\b/iu.exec(name);
+  const label = platform?.[1].toLowerCase();
+  const os = label === "ubuntu" ? "linux" : label ?? "unknown";
+  return { runId, jobId: job.id, name, os, status };
+}
+
+function checkPassed(check) {
+  return check.status === "SUCCESS" || (!check.required && check.status === "SKIPPED");
+}
+
+async function runnerAcquisitionFailed(api, prefix, head, job) {
+  // Match the check-run URL returned by Actions, then build our own API path from its numeric ID.
+  const match = typeof job.check_run_url === "string" &&
+    /^https:\/\/api\.github\.com\/(repos\/[^/]+\/[^/]+\/check-runs\/)([1-9][0-9]*)$/u.exec(job.check_run_url);
+  requireEvidence(match && match[0] === job.check_run_url &&
+    match[1].toLowerCase() === `${prefix}/check-runs/`.toLowerCase() &&
+    positiveId(Number(match[2])), "GitHub Actions check-run identity is invalid");
+  const endpoint = `${prefix}/check-runs/${Number(match[2])}`;
+  const check = await api(endpoint);
+  requireEvidence(check?.id === Number(match[2]) && check.head_sha === head &&
+    check.app?.slug === "github-actions", "GitHub Actions annotation provenance is incomplete");
+  const annotations = await api(`${endpoint}/annotations?per_page=${PAGE_SIZE}`);
+  return inventory(annotations, check.output?.annotations_count).some(annotation =>
+    annotation.annotation_level === "failure" && typeof annotation.message === "string" &&
+    RUNNER_ERROR.test(annotation.message.trim()));
+}
+
+async function readRuns(api, prefix, head, now) {
+  const index = await api(`${prefix}/actions/runs?head_sha=${head}&per_page=${MAX_RUNS}`);
+  const runs = inventory(index?.workflow_runs, index?.total_count, MAX_RUNS);
+  const active = [];
+  const failures = [];
+  const stopped = [];
+  const counts = { active: 0, failed: 0 };
+  const ids = new Set();
+  for (const run of runs) {
+    requireEvidence(positiveId(run.id) && !ids.has(run.id) && run.head_sha === head,
+      "GitHub Actions run identity does not match the PR head");
+    ids.add(run.id);
+    const status = actionsStatus(run);
+    if (ACTIVE.has(status)) counts.active += 1;
+    else if (!["SUCCESS", "SKIPPED"].includes(status)) counts.failed += 1;
+    if (["SUCCESS", "SKIPPED"].includes(status)) continue;
+    requireEvidence(positiveId(run.run_attempt), "GitHub Actions attempt is missing");
+    const jobs = await api(`${prefix}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=${PAGE_SIZE}`);
+    const jobIds = new Set();
+    for (const job of inventory(jobs?.jobs, jobs?.total_count)) {
+      requireEvidence(positiveId(job.id) && !jobIds.has(job.id) && job.run_id === run.id &&
+        job.head_sha === head && Array.isArray(job.steps), "GitHub Actions job identity or steps are incomplete");
+      jobIds.add(job.id);
+      const jobStatus = actionsStatus(job);
+      if (["SUCCESS", "SKIPPED"].includes(jobStatus)) continue;
+      const detail = describeJob(job, run.id, jobStatus);
+      const steps = job.steps.map(step => ({ name: display(step?.name), status: actionsStatus(step) }));
+      if (ACTIVE.has(jobStatus)) {
+        const since = job.started_at ?? job.created_at ?? run.created_at;
+        active.push({ ...detail, elapsedMinutes: Math.max(0, Math.floor((now - timestamp(since)) / 60_000)),
+          activeStep: steps.find(step => step.status === "IN_PROGRESS")?.name ?? null });
+      } else {
+        const failed = steps.filter(step => FAILED_STEPS.has(step.status)).map(step => step.name);
+        if (failed.length) failures.push({ ...detail, steps: failed });
+        else stopped.push({ detail, job });
+      }
+    }
+    if (!ACTIVE.has(status) && !failures.some(job => job.runId === run.id) &&
+      !stopped.some(({ detail }) => detail.runId === run.id)) {
+      stopped.push({ detail: { runId: run.id }, job: null });
+    }
+  }
+  return { count: runs.length, counts, active, failures, stopped };
+}
+
+async function classify(pr, checks, threads, runs, api, prefix, transport, now) {
+  if (runs.failures.length) return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
+  if (threads.length) return { state: "AIKIDO_THREAD", threads };
+  if (runs.counts.active || runs.active.length || checks.some(check => ACTIVE.has(check.status))) {
+    return { state: "RUNNING", jobs: runs.active, activeRuns: runs.counts.active };
+  }
+  if (runs.stopped.length) {
+    const repository = prefix.slice("repos/".length);
+    const stoppedUrls = new Set(runs.stopped.map(({ detail }) =>
+      `https://github.com/${repository}/actions/runs/${detail.runId}/job/${detail.jobId}`.toLowerCase()));
+    requireEvidence(checks.every(check => checkPassed(check) ||
+      typeof check.detailsUrl === "string" && stoppedUrls.has(check.detailsUrl.toLowerCase())),
+    "Additional check failures prevent runner outage advice");
+    const affected = new Map();
+    for (const { detail, job } of runs.stopped) {
+      requireEvidence(job && ["FAILURE", "CANCELLED"].includes(detail.status) && job.steps.length === 0 &&
+        await runnerAcquisitionFailed(api, prefix, pr.headRefOid, job),
+      "Terminal CI evidence does not establish a failed step or a runner acquisition error");
+      const entry = affected.get(detail.runId) ?? {
+        runId: detail.runId, command: `gh run rerun ${detail.runId} --failed`, jobs: [],
+      };
+      entry.jobs.push(detail);
+      affected.set(detail.runId, entry);
+    }
+    return { state: "RUNNER_OUTAGE_RERUNNABLE", reruns: [...affected.values()] };
+  }
+  const checksPassed = checks.every(checkPassed);
+  if (checks.length && checksPassed && pr.mergeStateStatus === "CLEAN") return { state: "CLEAN" };
+  if (!runs.count && checksPassed) {
+    const status = await transport.status();
+    const actions = status?.components?.filter(component => component?.id === ACTIONS_COMPONENT);
+    requireEvidence(actions?.length === 1, "GitHub Status Actions component is unavailable");
+    const actionsStatus = actions[0].status;
+    if (["degraded_performance", "partial_outage", "major_outage"].includes(actionsStatus)) {
+      return { state: "GITHUB_ACTIONS_OUTAGE", actionsStatus };
+    }
+    if (actionsStatus === "operational" && now - timestamp(pr.createdAt) > 90_000) {
+      return { state: "WEBHOOK_MISSING_REOPENABLE", actionsStatus };
+    }
+  }
+  throw new ObservationError("Evidence does not support a PR snapshot state");
+}
+
+export async function snapshot(args, transport = liveTransport(), now = Date.now()) {
+  const { owner, repo, pr: number } = parseArgs(args);
+  const api = endpoint => transport.gh(["api", "--hostname", "github.com", "--method", "GET", endpoint]);
+  // GitHub serves GraphQL queries over POST. Both operation documents are fixed queries.
+  const query = async document => {
+    const result = await transport.gh(["api", "graphql", "--hostname", "github.com",
+      "-f", `query=${document}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `pr=${number}`]);
+    requireEvidence(result?.errors === undefined || result.errors?.length === 0,
+      "GitHub GraphQL returned incomplete evidence");
+    const pr = result?.data?.repository?.pullRequest;
+    requireEvidence(pr?.state === "OPEN" && pr.isDraft === false &&
+      typeof pr.headRefOid === "string" && pr.headRefOid.length === 40 && /^[a-f0-9]{40}$/u.test(pr.headRefOid) &&
+      MERGE_STATES.has(pr.mergeStateStatus), "An open, non-draft GitHub pull request is required");
+    return pr;
+  };
+  const pr = await query(SNAPSHOT_QUERY);
+  const commit = pr.commits?.nodes?.[0]?.commit;
+  requireEvidence(commit?.oid === pr.headRefOid, "GitHub check rollup is not bound to the PR head");
+  const checks = readChecks(commit);
+  const threads = readThreads(pr.reviewThreads);
+  const prefix = `repos/${owner}/${repo}`;
+  const runs = await readRuns(api, prefix, pr.headRefOid, now);
+  const result = await classify(pr, checks, threads, runs, api, prefix, transport, now);
+  const current = await query(HEAD_QUERY);
+  requireEvidence(current.headRefOid === pr.headRefOid && current.mergeStateStatus === pr.mergeStateStatus,
+    "PR head or merge state changed during observation");
+  const output = { ...result, repository: `${owner}/${repo}`, pr: number,
+    head: pr.headRefOid, mergeStateStatus: pr.mergeStateStatus, unresolvedThreads: threads.length,
+    workflowRuns: runs.count };
+  requireEvidence(Buffer.byteLength(JSON.stringify(output)) <= 64 * 1024, "Snapshot exceeds the output byte limit");
+  return output;
+}
+
+export async function main(args, transport, { stdout, stderr } = process) {
+  try {
+    stdout.write(JSON.stringify(await snapshot(args, transport)) + "\n");
+    return 0;
+  } catch (error) {
+    const message = error instanceof ObservationError ? error.message : "PR snapshot transport or response failed";
+    stderr.write(JSON.stringify({ error: message }) + "\n");
+    return 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await main(process.argv.slice(2));
+}

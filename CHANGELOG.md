@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a read-only exact-head PR, CI, review and Actions health snapshot in
+  `release-train-supervisor` 1.9.1 (`delivery-operations` 1.14.1).
 - Consolidate private reviewer and worker helpers and retain review package
   headroom in `autonomous-implementation-review` 0.38.3
   (`autonomous-orchestration` 1.28.3). Verify both runtime inventories with

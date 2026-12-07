@@ -164,7 +164,7 @@ Companion installation: [Claude Desktop (no terminal)](#install-with-claude-desk
 | [git-commit-message](skills/software-development/git-commit-message/SKILL.md) | Dependency-aware logical Git batches, a preview before apply (or autonomous execution), and tiered Conventional Commit messages. |
 | [capability-wireframes](skills/software-development/capability-wireframes/SKILL.md) | Stable HTML/PNG visual handoff for a human-facing surface. |
 | [autonomous-implementation-review](skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md) | Bounded implementation and independent review loop. |
-| [release-train-supervisor](skills/delivery-operations/release-train-supervisor/SKILL.md) | Manual Supervisor resume, explicit bounded `wave-train` entrypoint, and verified Driver dispatch and handovers. See the [CLI efficiency playbooks](skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md). |
+| [release-train-supervisor](skills/delivery-operations/release-train-supervisor/SKILL.md) | Bounded Wave-Trains, verified Driver dispatch and handovers, and read-only PR snapshots. See the [CLI efficiency playbooks](skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md). |
 | [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Portable vault runtime, baseline-aware bootstrap and migration, Dataview lanes and verified release history. |
 | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Opt-in executable Gherkin extraction and delta-aware composition. |
 | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Opt-in vertical test-driven development and model counterexample replay. |
@@ -918,7 +918,7 @@ which shipped records and quarantined scratch have aged past seven days.
 Current source versions are delivery 1.24.3 and its affected
 `openspec-development` plugin 1.24.3; `openspec-next` is 0.11.0 and
 `autonomous-orchestration` is 1.28.3 (core skill 0.38.3). The `delivery-operations`
-bundle is 1.14.0, wiki sync is 1.10.0, and Supervisor is 1.9.0. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+bundle is 1.14.1, wiki sync is 1.10.0, and Supervisor is 1.9.1. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same
