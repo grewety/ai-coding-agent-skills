@@ -15,8 +15,9 @@ const run = (cwd, executable, ...args) => execFileSync(executable, args, {
 const git = (repo, ...args) => run(repo, "git", ...args).trim();
 
 test("archive help exits zero without inspecting a repository", () => {
-  assert.match(run(process.cwd(), process.execPath, archiveCli, "--help", "--repo", "missing-checkout"),
-    /^Usage: node scripts\/archive-change\.mjs --change-id NAME/);
+  const help = run(process.cwd(), process.execPath, archiveCli, "--help", "--repo", "missing-checkout");
+  assert.match(help, /^Usage: node scripts\/archive-change\.mjs --change-id NAME/);
+  assert.match(help, /--repo defaults to the current working directory/);
 });
 
 function fixture(t) {
@@ -199,6 +200,15 @@ test("archive CLI repairs a new current spec and preserves existing frontmatter 
   assert.ok(repairedNative.startsWith(metadata("native")));
   assert.match(repairedNative, /\n## Purpose\n\n[^\n]{50,}\n/);
   assert.doesNotMatch(repairedNative, /TBD/);
+});
+
+test("archive CLI defaults to the current checkout root", t => {
+  const { repo } = fixture(t);
+  const fresh = spec(repo, "promoted", "# Promoted Specification\n\n" + requirements);
+  const result = JSON.parse(run(repo, process.execPath, archiveCli,
+    "--change-id", "fixture", "--skip-openspec-cli", "--json"));
+  assert.deepEqual(result.repaired, ["openspec/specs/promoted/spec.md"]);
+  assert.ok(fs.readFileSync(fresh, "utf8").startsWith(metadata("promoted")));
 });
 
 test("archive rejects out-of-scope Git paths before and after the archive runner", async t => {

@@ -504,24 +504,22 @@ Guards SHALL refuse unapproved ignored inputs and cap contributor planning files
 - THEN preserve identity and coverage
 
 ### Requirement: OpenSpec delivery package headroom
-OpenSpec Delivery SHALL ship ≤44 files, with scripts <46,000 bytes. Current delivery-wiki and integration specs SHALL each stay ≤36,000 bytes.
+Delivery SHALL ship ≤44 files with scripts <46,000 B and current delivery-wiki and integration specs ≤36,000 B.
 #### Scenario: Verify the refactored distribution
-- WHEN verifying local candidate and affected delivery suites
-- THEN size and inventory checks report zero alerts
-- AND retain entrypoints, exit codes, fields and fail-closed checks
+- WHEN running candidate and affected delivery gates
+- THEN inventory and size checks report zero alerts and preserve entrypoints, exit codes, fields and fail-closed checks
 
 ### Requirement: Archive and candidate CLI help
-The repository archive and candidate-check CLIs SHALL support `--help`.
+Both CLIs SHALL support `--help`. Archive SHALL default omitted `--repo` to the current directory and require a checkout root.
 #### Scenario: Discover local CLI usage
-- WHEN the operator passes `--help` to either CLI
-- THEN it prints usage to stdout and exits zero without inspecting or mutating the checkout
+- WHEN passed `--help`
+- THEN print usage to stdout and exit zero without inspecting or mutating the checkout
 
 ### Requirement: Candidate headroom reporting
-Candidate JSON SHALL expose `headroomAlerts` for the package and byte-cap warnings and retain the existing `warnings` field.
-The gate SHALL project each active delta's post-archive UTF-8 bytes and warn at 38,250 or fail above 45,000. It SHALL fail on native CI matrix drift from publishing pins or shard coverage.
+Candidate JSON SHALL retain `warnings` and expose package and size warnings as `headroomAlerts`. Project per-change and combined archive UTF-8 bytes, warning at 38,250 and failing above 45,000. Fail on CI publishing pin, shard coverage or active guide test-path drift.
 #### Scenario: Headroom targets met
-- WHEN no package or byte-cap warning fires
+- WHEN no package or size warning fires
 - THEN the alert array is empty
 #### Scenario: Detect pre-push drift
-- WHEN a delta reaches a size bound or matrix parity fails
-- THEN report the affected spec or matrix before push
+- WHEN projected size hits a bound, native CI matrix parity fails, or a root guide or top-level docs guide names a missing test
+- THEN report the relevant spec, matrix source or document path

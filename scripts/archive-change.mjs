@@ -191,11 +191,12 @@ async function main(args) {
     json: { type: "boolean" },
   } });
   if (values.help) {
-    console.log("Usage: node scripts/archive-change.mjs --change-id NAME [--change-id NAME ...] [--repo PATH] [--skip-openspec-cli] [--json]");
+    console.log("Usage: node scripts/archive-change.mjs --change-id NAME [--change-id NAME ...] [--repo PATH] [--skip-openspec-cli] [--json]\n" +
+      "       --repo defaults to the current working directory.");
     return;
   }
   const result = await archiveChanges({
-    repo: values.repo, changeIds: values["change-id"], skipOpenSpecCli: values["skip-openspec-cli"],
+    repo: values.repo ?? process.cwd(), changeIds: values["change-id"], skipOpenSpecCli: values["skip-openspec-cli"],
   });
   console.log(values.json ? JSON.stringify(result) : result.skippedOpenSpecCli
     ? "Validated the existing OpenSpec diff"

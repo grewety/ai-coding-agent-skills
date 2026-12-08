@@ -68,6 +68,30 @@ function verdictJson(source) {
 const claudeTranscriptTypes = new Set([
   "system", "assistant", "user", "rate_limit_event", "tool_progress", "tool_use_summary",
 ]);
+const claudeRateLimitStatuses = ["allowed", "allowed_warning", "rejected"];
+const claudeSubtypes = [
+  "init", "success", "error", "failed", "error_during_execution", "error_max_turns",
+  "error_max_budget_usd", "error_max_structured_output_retries", "compact_boundary", "status",
+];
+
+function requireClaudeEvent(condition, message, event) {
+  if (condition) return;
+  // Only print protocol literals and booleans. Any string field can carry private data.
+  const label = (value, allowed) => allowed.includes(value) ? value : value === undefined ? "missing" : "unrecognized";
+  const info = event?.rate_limit_info;
+  const metadata = [
+    "type=" + label(event?.type, [...claudeTranscriptTypes, "result", "error"]),
+    "subtype=" + label(event?.subtype, claudeSubtypes),
+    "rate_limit_info.status=" + label(info?.status, claudeRateLimitStatuses),
+  ];
+  if (info?.overageStatus !== undefined) {
+    metadata.push("overageStatus=" + label(info.overageStatus, [...claudeRateLimitStatuses, "disabled"]));
+  }
+  if (info?.isUsingOverage !== undefined) {
+    metadata.push("isUsingOverage=" + label(info.isUsingOverage, [true, false]));
+  }
+  throw new Error(message + " (" + metadata.join(", ") + ")");
+}
 
 function claudeEventSucceeded(event) {
   return (event.is_error === undefined || event.is_error === false) &&
@@ -86,7 +110,7 @@ function validClaudeTranscriptEvent(event) {
       event.type === "user" && typeof event.message.content === "string");
   }
   if (event.type === "rate_limit_event") {
-    return plain(event.rate_limit_info) && ["allowed", "allowed_warning", "rejected"].includes(event.rate_limit_info.status);
+    return plain(event.rate_limit_info) && claudeRateLimitStatuses.includes(event.rate_limit_info.status);
   }
   return true;
 }
@@ -95,29 +119,33 @@ function claudeVerdict(report, session, live) {
   const transcript = Array.isArray(report);
   const result = transcript ? report.at(-1) : report;
   if (live || transcript) {
-    need(plain(result) && result.type === "result" && result.subtype === "success" && result.is_error === false,
-      "Claude result is missing or unsuccessful");
+    requireClaudeEvent(plain(result) && result.type === "result" && result.subtype === "success" && result.is_error === false,
+      "Claude result is missing or unsuccessful", result);
   }
   if (!plain(result) || !Object.hasOwn(result, "result")) {
-    need(!live && !transcript, "Reviewer envelope lacks a JSON result");
+    requireClaudeEvent(!live && !transcript, "Reviewer envelope lacks a JSON result", result);
     return report;
   }
-  need((result.type === undefined || result.type === "result") &&
+  requireClaudeEvent((result.type === undefined || result.type === "result") &&
     (result.subtype === undefined || result.subtype === "success") && claudeEventSucceeded(result),
-  "Reviewer reported an unsuccessful result");
-  need(!session || result.session_id === session, "Reviewer session differs from the launch");
+  "Reviewer reported an unsuccessful result", result);
+  requireClaudeEvent(!session || result.session_id === session, "Reviewer session differs from the launch", result);
   if (transcript) {
-    need(result.session_id === undefined || text(result.session_id), "Invalid Claude transcript session");
+    requireClaudeEvent(result.session_id === undefined || text(result.session_id), "Invalid Claude transcript session", result);
     for (const event of report.slice(0, -1)) {
-      need(validClaudeTranscriptEvent(event), "Invalid Claude transcript event");
-      need(event.session_id === undefined || event.session_id === result.session_id,
-        "Claude transcript session differs from the result");
-      need(claudeEventSucceeded(event) && event.event !== "error" && event.rate_limit_info?.status !== "rejected" &&
+      requireClaudeEvent(validClaudeTranscriptEvent(event), "Invalid Claude transcript event", event);
+      requireClaudeEvent(event.session_id === undefined || event.session_id === result.session_id,
+        "Claude transcript session differs from the result", event);
+      const info = event.rate_limit_info;
+      const allowedOverage = event.type === "rate_limit_event" &&
+        info.overageStatus === "allowed" && info.isUsingOverage === true;
+      requireClaudeEvent(claudeEventSucceeded(event) && event.event !== "error" &&
+        (info?.status !== "rejected" || allowedOverage) &&
         (event.subtype === undefined || text(event.subtype) && !/(^|[_.-])(error|failed)([_.-]|$)/i.test(event.subtype)),
-      "Claude transcript reported an unsuccessful event");
+      "Claude transcript reported an unsuccessful event", event);
     }
   }
-  need(typeof result.result === "string", "Reviewer envelope lacks a JSON result");
+  requireClaudeEvent(typeof result.result === "string", "Reviewer envelope lacks a JSON result", result);
   return verdictJson(result.result);
 }
 
