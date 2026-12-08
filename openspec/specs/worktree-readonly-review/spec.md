@@ -100,8 +100,14 @@ The repository runner SHALL verify the reviewed worktree HEAD, checked-out branc
 
 #### Scenario: The review checkout or base changes
 
-- **WHEN** the current branch identity, worktree state, or selected base changes
+- **WHEN** the checkout HEAD, branch identity or worktree state changes, or the pinned base commit is unavailable or ceases to be an ancestor
 - **THEN** the runner fails the review and withholds the verdict
+
+#### Scenario: The base ref advances
+
+- **WHEN** the ref supplied to `--base` moves after the runner resolves it at startup
+- **THEN** the runner uses the original commit ID for the diff, review metadata and ancestry checks
+- **AND** an otherwise unchanged candidate remains eligible for a verdict
 
 ### Requirement: Explicit Claude host OAuth
 The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimmed environment token over host file credentials and validate any file expiry before launching. It SHALL preserve the isolated profile, plan mode and pre- and post-review checkout integrity checks.
