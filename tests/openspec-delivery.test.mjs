@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,74 @@ import { fileURLToPath } from "node:url";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
 
 const read = (file) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
+
+const deliveryScripts = "skills/software-development/openspec-delivery/scripts";
+const reviewerScripts = "skills/autonomous-ai-agents/autonomous-implementation-review/scripts";
+
+test("direct-run CLI guards recognize a symlinked or junctioned skill", async (t) => {
+  const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), "skill-alias-")));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  for (const [index, scripts] of [deliveryScripts, reviewerScripts].entries()) {
+    const alias = path.join(scratch, `scripts-${index}`);
+    const target = fileURLToPath(new URL(`../${scripts}`, import.meta.url));
+    await symlink(target, alias, process.platform === "win32" ? "junction" : "dir");
+    const spellPath = name => path.join(alias, name).replace(/^[A-Z]:/, drive => drive.toLowerCase());
+    const commands = [
+      ["detect-agents.mjs", ["--invalid"], 2, /Usage: detect-agents\.mjs/],
+      ["setup.mjs", [], 2, /Usage: setup\.mjs/],
+    ];
+    if (scripts === deliveryScripts) commands.push(["gate-capture.mjs", [], 1, /Expected one --input/]);
+    for (const [name, args, status, message] of commands) {
+      const result = spawnSync(process.execPath, [spellPath(name), ...args], { encoding: "utf8" });
+      assert.ifError(result.error);
+      assert.equal(result.status, status, name);
+      assert.match(result.stderr, message);
+    }
+  }
+});
+
+test("archive help works and missing YAML is actionable in a linked worktree", async (t) => {
+  const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), "archive-no-yaml-")));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const primary = path.join(scratch, "primary");
+  const checkout = path.join(scratch, "checkout");
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
+  await mkdir(primary);
+  for (const file of ["scripts/archive-change.mjs", "scripts/worktree-lifecycle.mjs",
+    "scripts/validate-openspec-metadata.mjs", `${deliveryScripts}/git-environment.mjs`,
+    `${deliveryScripts}/planning-inventory.mjs`]) {
+    const destination = path.join(primary, file);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await copyFile(new URL(`../${file}`, import.meta.url), destination);
+  }
+  function git(cwd, ...args) {
+    const result = spawnSync("git", ["-C", cwd, "-c", "user.name=Fixture",
+      "-c", "user.email=fixture@example.invalid", ...args], { env, encoding: "utf8" });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+  git(primary, "init");
+  git(primary, "add", ".");
+  git(primary, "commit", "-m", "Archive fixture");
+  git(primary, "worktree", "add", "--detach", checkout, "HEAD");
+  function archive(...args) {
+    const result = spawnSync(process.execPath, ["scripts/archive-change.mjs", ...args],
+      { cwd: checkout, env, encoding: "utf8" });
+    assert.ifError(result.error);
+    return result;
+  }
+  const help = archive("--help");
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /^Usage:/);
+  const result = archive("--change-id", "fixture", "--json");
+  assert.equal(result.status, 1, result.stderr);
+  const diagnostic = JSON.parse(result.stderr);
+  assert.equal(diagnostic.ok, false);
+  assert.match(diagnostic.error, /requires "yaml".*create --link-node-modules/);
+  assert.equal(git(checkout, "status", "--porcelain"), "");
+});
 test("proposal issue wording requires adoption and bounded operator authority without expanding planning", async () => {
   const source = await read("skills/software-development/openspec-delivery/SKILL.md");
   const paragraph = source.slice(source.indexOf("GitHub issues and pull requests are documentation"), source.indexOf("For metadata-enabled projects"));

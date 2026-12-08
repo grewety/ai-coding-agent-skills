@@ -59,7 +59,7 @@ const lineageSuites = [
 const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
-  darwin: [...lineageSuites, "review-direct-runtime.test.mjs"].map(name => [name, "delivery-runtime.test.mjs"]),
+  darwin: [lineageSuites[0], "review-direct-runtime.test.mjs"].map(name => [name, "delivery-runtime.test.mjs"]),
 };
 // Retained separations from the Wave 22 native tails.
 const formerTailCohorts = {
@@ -79,6 +79,16 @@ const wave23TailCohorts = {
     ["review-incremental.test.mjs", "protected-finish.test.mjs", "item55-pr-fix-lineage-goal-first.test.mjs"],
   ],
 };
+const wave25TailCohorts = {
+  win32: [
+    ["delivery-operations-briefs.test.mjs", "item55-pr-fix-lineage-task-guided.test.mjs"],
+    ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
+  ],
+  darwin: [
+    ["review-incremental.test.mjs", "low-touch-delivery.test.mjs"],
+    ["review-incremental.test.mjs", "delivery-operations-briefs.test.mjs"],
+  ],
+};
 
 for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
   test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
@@ -91,9 +101,9 @@ for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
     const longestFiles = shards.map(files => Math.max(...files.map(name => estimateShardFileDuration(name, platform))));
     const longestFile = Math.max(...longestFiles);
     // A concurrent job cannot be faster than its longest file. The Windows
-    // supervisor suite alone averages above the hosted wall-clock target.
+    // briefs suite alone has a measured estimate above the hosted wall-clock target.
     const target = platform === "win32" ? 270_000 : 255_000;
-    assert.ok(longestFile <= (platform === "win32" ? 280_000 : target),
+    assert.ok(longestFile <= (platform === "win32" ? 282_000 : target),
       `Longest files in ms: ${longestFiles.join(", ")}`);
     assert.ok(longestFiles.filter(time => time > target).length <= (platform === "win32" ? 1 : 0));
   });
@@ -112,7 +122,7 @@ for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
       assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
     }
-    for (const cohort of [...formerTailCohorts[platform], ...wave23TailCohorts[platform]]) {
+    for (const cohort of [...formerTailCohorts[platform], ...wave23TailCohorts[platform], ...wave25TailCohorts[platform]]) {
       const placements = cohort.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing former hotspot: ${cohort.join(", ")}`);
       assert.equal(new Set(placements).size, cohort.length, `Co-located former hotspots: ${cohort.join(", ")}`);

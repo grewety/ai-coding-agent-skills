@@ -233,7 +233,11 @@ authority. From another host use the equivalent activation syntax above.
    stops the automatic path.
 4. Once protected merge is verified, run the declared integrated gates on
    the actual containing revision. Prepare the receipt and record-only
-   archive. Route any non-archive changes through ordinary implementation
+   archive with dependencies installed in that checkout. If a linked worktree
+   lacks the archive helper's YAML dependency, run `npm ci` there or create a
+   prepared worktree with `scripts/worktree-lifecycle.mjs create --link-node-modules`.
+   Keep archive mutations within the authorized closure checkout.
+   Route any non-archive changes through ordinary implementation
    review and integration before preparing a record-only closure. Run full `npm test` on the exact archived tree using the packaged
    disposable gate procedure. A qualifying schema-2 record-only closure may
    instead use the verified complete archive-only tree comparison, byte-identical

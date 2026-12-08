@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+- Resolve physical CLI entrypoints across symlinked and junctioned installs.
+  Ship `openspec-delivery` 1.24.8 and `autonomous-implementation-review` 0.38.8
+  in `openspec-development` 1.24.8 and `autonomous-orchestration` 1.28.8.
+  Diagnose missing archive dependencies in linked worktrees and restore the
+  integration spec's fail-closed wording within 34,000 bytes.
+- Rebalance Windows and macOS native test shards using Wave 25 measurements.
 - Give OpenSpec Delivery scripts 4,000 bytes of headroom under the 46,000-byte
-  cap and tighten the integration spec while preserving its requirements and
-  scenarios. Ship `openspec-delivery` 1.24.7 in `openspec-development` 1.24.7.
-  Synchronize import-safe setup and discovery wrappers in
-  `autonomous-implementation-review` 0.38.7 (`autonomous-orchestration` 1.28.7).
+  cap and synchronize import-safe setup and discovery wrappers across packages.
 - Give every reviewer script at least 4,500 bytes of headroom under the
   46,000-byte cap in `autonomous-implementation-review` 0.38.6
   (`autonomous-orchestration` 1.28.6). Restore the reviewer package inventory

@@ -8,17 +8,24 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { stringify } from "yaml";
 import { git } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 import { validCapabilityPath } from "../skills/software-development/openspec-delivery/scripts/planning-inventory.mjs";
 import { checkedPath, checkoutRoot, within } from "./worktree-lifecycle.mjs";
-import { validateMetadata } from "./validate-openspec-metadata.mjs";
 
 const specLimit = 45000;
 const specPath = /^openspec\/specs\/(.+)\/spec\.md$/;
 const frontmatter = /^---\r?\n[\s\S]*?\r?\n---\r?\n/;
 const generatedPurpose = /^(## Purpose[ \t]*\r?\n(?:[ \t]*\r?\n)*)TBD - created by archiving change [a-z0-9-]+\. Update Purpose after archive\.[ \t]*(?=\r?$)/m;
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+async function loadArchiveDependencies() {
+  const { stringify } = await import("yaml").catch(error => {
+    if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
+    throw new Error('Archive requires "yaml". Run npm ci in this checkout, or prepare a linked worktree with scripts/worktree-lifecycle.mjs create --link-node-modules.', { cause: error });
+  });
+  const { validateMetadata } = await import("./validate-openspec-metadata.mjs");
+  return { stringify, validateMetadata };
+}
 
 function openSpecCommand() {
   if (process.platform !== "win32") return ["openspec"];
@@ -88,7 +95,7 @@ function assertArchived(openspec, id) {
   }
 }
 
-function promotedSource(source, capability) {
+function promotedSource(source, capability, stringify) {
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   const header = frontmatter.exec(source)?.[0];
   if (!header && /^\uFEFF?---(?:\r?\n|$)/.test(source)) {
@@ -124,7 +131,7 @@ function replaceFile(repo, file, source, mode) {
   }
 }
 
-function repairPromotedSpecs(repo, head, changes) {
+function repairPromotedSpecs(repo, head, changes, stringify) {
   const tracked = new Set(git(repo, "ls-tree", "-r", "--name-only", "-z", head, "--", "openspec/specs").split("\0"));
   const repairs = [];
   for (const name of new Set(changes)) {
@@ -140,7 +147,7 @@ function repairPromotedSpecs(repo, head, changes) {
     if (info.size > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes`);
     if (tracked.has(name)) continue;
     const source = decoder.decode(readFileSync(file));
-    const repaired = promotedSource(source, capability);
+    const repaired = promotedSource(source, capability, stringify);
     if (Buffer.byteLength(repaired) > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes with metadata`);
     if (repaired !== source) repairs.push({ name, file, repaired, mode: info.mode });
   }
@@ -157,6 +164,7 @@ export async function archiveChanges({
     throw new Error("Expected one or more distinct OpenSpec change IDs");
   }
   const repo = checkoutRoot(repoInput);
+  const { stringify, validateMetadata } = await loadArchiveDependencies();
   const openspec = path.join(repo, "openspec");
   const head = git(repo, "rev-parse", "--verify", "HEAD").trimEnd();
   let changes = scopedChanges(repo, head);
@@ -175,7 +183,7 @@ export async function archiveChanges({
       assertArchived(openspec, id);
     }
   }
-  const repaired = repairPromotedSpecs(repo, head, changes);
+  const repaired = repairPromotedSpecs(repo, head, changes, stringify);
   if (!skipOpenSpecCli) await runOpenSpec(["validate", "--all", "--strict"], repo);
   await validateMetadata({ root: repo, requireIssue: true });
   scopedChanges(repo, head);
