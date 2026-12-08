@@ -33,20 +33,24 @@
     10244,
     10302
   ],
-  "review-direct.test.mjs": [
-    9483,
-    9416,
-    9430,
-    9518,
-    9504,
-    9447,
-    9439,
-    9420
-  ],
-  "item55-pr-fix-lineage.test.mjs": [
-    10714,
+  "item55-pr-fix-lineage-goal-first.test.mjs": [
     9546,
-    8050,
-    7289
+    5689
+  ],
+  "item55-pr-fix-lineage-task-guided.test.mjs": [
+    10714,
+    9950
+  ],
+  "review-direct-receipts.test.mjs": [
+    10633,
+    10632,
+    10676,
+    10756
+  ],
+  "review-direct-runtime.test.mjs": [
+    8136,
+    8151,
+    8149,
+    8145
   ]
 }
