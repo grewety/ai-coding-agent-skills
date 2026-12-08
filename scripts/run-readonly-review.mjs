@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -313,7 +313,9 @@ function launchControls({ executable, client, timeoutMs }, superviseExtended, su
         need(Number.isInteger(mode) && mode >= 0 && request.args[mode + 1] === "dontAsk",
           "Unexpected Claude launcher permission mode");
         request.args[mode + 1] = "plan";
-        await writeFile(requestPath, JSON.stringify(request));
+        const stagedRequest = path.join(path.dirname(requestPath), `request-${randomUUID()}.tmp`);
+        await writeClosed(stagedRequest, Buffer.from(JSON.stringify(request)));
+        await rename(stagedRequest, requestPath);
         const { ANTHROPIC_AUTH_TOKEN: _, ...env } = launch.env;
         launch = { ...launch, env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: oauthToken } };
       }
@@ -344,7 +346,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const gitDir = path.normalize(utf8(read("rev-parse", "--absolute-git-dir")).trimEnd());
   const common = path.normalize(utf8(read("rev-parse", "--path-format=absolute", "--git-common-dir")).trimEnd());
   const snapshotRefs = async () => {
-    const headFile = await readFile(path.join(gitDir, "HEAD"));
+    const headFile = await readClosed(path.join(gitDir, "HEAD"), maxInput);
     const branch = utf8(headFile).trimEnd().match(/^ref: (refs\/[^\r\n]+)$/)?.[1];
     const branchEntry = branch && utf8(read("for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "--", branch))
       .split("\n").find((record) => record.startsWith(branch + "\0"));
