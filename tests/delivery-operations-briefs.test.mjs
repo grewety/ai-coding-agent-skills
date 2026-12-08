@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -36,7 +36,7 @@ function claimFixtureProvider(remote, now = Date.now) {
   };
 }
 
-test("claim rules require full active GitHub protection and no hidden bypass", async () => {
+fixtureTest("claim rules require full active GitHub protection and no hidden bypass", async () => {
   const { githubClaimProtection } = await loadWiki("wiki-claims");
   const oid = "a".repeat(40);
   const allow = {
@@ -70,7 +70,7 @@ test("claim rules require full active GitHub protection and no hidden bypass", a
   }), { result: "pending-unverifiable", exitCode: 5 });
 });
 
-test("protected claim appends handle disjoint and same-path races, lost ack and expiry", async (t) => {
+fixtureTest("protected claim appends handle disjoint and same-path races, lost ack and expiry", async (t) => {
   const root = await scratch(t);
   const source = path.join(root, "seed");
   gitIn(root, "init", "-qb", "main", source);
@@ -335,7 +335,7 @@ test("protected claim appends handle disjoint and same-path races, lost ack and 
   assert.throws(() => runClaim(one, opts("acquire", third), fixture), { result: "claim-lost" });
 });
 
-test("first shared roster requires its exact confirmed card with or without a shared profile", async (t) => {
+fixtureTest("first shared roster requires its exact confirmed card with or without a shared profile", async (t) => {
   const root = await scratch(t);
   const source = path.join(root, "seed");
   gitIn(root, "init", "-qb", "main", source);
@@ -407,7 +407,7 @@ test("first shared roster requires its exact confirmed card with or without a sh
   }
 });
 
-test("foreground lease monitor renews on its own timer and stops on lost custody", async () => {
+fixtureTest("foreground lease monitor renews on its own timer and stops on lost custody", async () => {
   const { watchClaim } = await loadWiki("wiki-wave");
   const { ClaimRefusal } = await loadWiki("wiki-claims");
   for (const [state, hours] of [["working", 2], ["awaiting-ci", 6]]) {
@@ -433,7 +433,7 @@ test("foreground lease monitor renews on its own timer and stops on lost custody
 });
 
 
-test("publication-pending custody survives transitive prerequisite regression", async (t) => {
+fixtureTest("publication-pending custody survives transitive prerequisite regression", async (t) => {
   const root = await scratch(t);
   const local = path.join(root, "vault");
   gitIn(root, "init", "-qb", "main", local);
@@ -562,7 +562,7 @@ test("publication-pending custody survives transitive prerequisite regression", 
   assert.equal(action("release").record.state, "released");
 });
 
-test("spec-only brief scopes remain comparable", async (t) => {
+fixtureTest("spec-only brief scopes remain comparable", async (t) => {
   const { root, vault, repo } = await repoPair(t);
   const { initVault, addProject } = await loadWiki("scaffold"); boot(initVault, vault);
   await registerProject(root, vault, () => addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true}));
@@ -601,7 +601,7 @@ test("spec-only brief scopes remain comparable", async (t) => {
   assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
 });
 
-test("operator scoping preserves safety and compares same-ref fork PRs at pinned revisions", async (t) => {
+fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at pinned revisions", async (t) => {
   const { root, vault, repo } = await repoPair(t);
   commitFixture(repo);
   const { initVault, addProject } = await loadWiki("scaffold");
@@ -734,7 +734,7 @@ test("operator scoping preserves safety and compares same-ref fork PRs at pinned
   assert.equal(overlapCheck(vault, options).online, "incomplete");
 });
 
-test("online overlap requires resolvable scope and unique claims across all selected briefs",async(t)=>{
+fixtureTest("online overlap requires resolvable scope and unique claims across all selected briefs",async(t)=>{
   const {root,vault,repo}=await repoPair(t);
   await write(repo,"README.md","# Sample\n");
   gitIn(repo,"add","README.md");
@@ -768,7 +768,7 @@ test("online overlap requires resolvable scope and unique claims across all sele
   }
 });
 
-test("unscoped reconciliation keeps an identified unrelated worktree separate from a missing brief",async(t)=>{
+fixtureTest("unscoped reconciliation keeps an identified unrelated worktree separate from a missing brief",async(t)=>{
   const {root,vault,repo}=await repoPair(t);
   commitFixture(repo);
   const {initVault,addProject}=await loadWiki("scaffold");
@@ -789,7 +789,7 @@ test("unscoped reconciliation keeps an identified unrelated worktree separate fr
   assert.ok(result.messages.some((line)=>line.includes("orphan_worktree")&&line.includes(other)));
 });
 
-test("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
+fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
   const { root, vault, repo } = await repoPair(t);
   const { initVault, addProject } = await loadWiki("scaffold");
   const { doctor } = await loadWiki("wiki");
@@ -831,7 +831,7 @@ test("wiki readiness lint checks scope and reports missing dependencies offline"
   assert.ok(future.some(({ message }) => message.includes("missing scope skills/category/future")));
 });
 
-test("parallel wiki lane commits rebase disjoint moves and shipments with stale brief detection", async (t) => {
+fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with stale brief detection", async (t) => {
   const { root, vault } = await repoPair(t);
   const { initVault } = await loadWiki("scaffold");
   boot(initVault, vault);
@@ -944,7 +944,7 @@ test("parallel wiki lane commits rebase disjoint moves and shipments with stale 
   assert.ok(!shared.has(moving)&&!shared.has(shipping));
 });
 
-test("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
+fixtureTest("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");

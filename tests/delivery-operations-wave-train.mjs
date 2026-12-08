@@ -4,11 +4,10 @@ import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promis
 import { syncBuiltinESMExports } from "node:module";
 import { generateKeyPairSync, sign } from "node:crypto";
 import path from "node:path";
-import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { date, digest, exists, gitIn, note, privateFixtureDirectory, read, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
 
-export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersFor }) {
+export function testWaveTrain({ test, loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
     const { vault, repo, put, plan } = await waveFixture(t);
     const category = "skills/delivery-operations";

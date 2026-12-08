@@ -659,6 +659,9 @@ export function checkMatrixParity(repo, { fail }) {
   }
   for (const os of actualOS) {
     const shards = include.filter(entry => entry.os === os).map(({ shard, total_shards }) => [shard, total_shards]);
+    if (os === "macos-latest" && shards.length !== 4) {
+      fail(ci + " must schedule four macos-latest shards");
+    }
     const coverage = Array.from({ length: shards.length }, (_, index) => [index + 1, shards.length]);
     if (!same([...shards].sort(([a], [b]) => a - b), coverage)) {
       fail(ci + " " + os + " shards do not provide full, unique coverage");

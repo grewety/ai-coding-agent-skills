@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
@@ -17,7 +17,7 @@ import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
-test("serialized publication rebase reconciles a companion and invalidates the prepared head", async t => {
+fixtureTest("serialized publication rebase reconciles a companion and invalidates the prepared head", async t => {
   const repo = await scratch(t);
   gitIn(repo, "init", "-qb", "main");
   gitIn(repo, "config", "user.name", "Test");
@@ -48,7 +48,7 @@ test("serialized publication rebase reconciles a companion and invalidates the p
 
 const waveArchiveCli = process.env.OPENSPEC_WAVE_TEST_CLI;
 
-test("native wave archive preserves two members and promotes current specs in scratch", {
+fixtureTest("native wave archive preserves two members and promotes current specs in scratch", {
   skip: waveArchiveCli ? false : "set OPENSPEC_WAVE_TEST_CLI to the pinned OpenSpec 2.3.0 JavaScript entrypoint",
 }, async t => {
   assert.ok(path.isAbsolute(waveArchiveCli), "use an absolute CLI entrypoint");
@@ -136,7 +136,7 @@ test("native wave archive preserves two members and promotes current specs in sc
   }
 });
 
-test("the Supervisor CLI playbooks use portable examples and external model selection", async () => {
+fixtureTest("the Supervisor CLI playbooks use portable examples and external model selection", async () => {
   const reference = await readFile(new URL("release-train-supervisor/references/cli-efficiency.md", skills), "utf8");
   const modelAlias = /\b(?:claude-(?:opus|sonnet|haiku)|gpt|gemini|grok)[-\w.]*-?\d+(?:[-.][\w]+)*\b|\b(?:opus|sonnet|haiku|o[34](?:-mini)?|(?:gpt|gemini|grok)-latest)\b/i;
   const localIdentity = /\b[a-z]:(?:\\|\/(?!\/))|\\\\\w[\w.-]*\\|\/(?:home|Users)\/[^\s/]+|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;
@@ -154,7 +154,7 @@ test("the Supervisor CLI playbooks use portable examples and external model sele
   assert.match(reference, /500 characters or the\s+tighter qualified transport limit/);
 });
 
-test("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {
+fixtureTest("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {
   const { prepareDriverPrompt } = await loadSupervisor("driver-prompt");
   const root = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "brief-$'")));
   privateFixtureDirectory(root);
@@ -179,7 +179,7 @@ test("private Driver briefs preserve literal bytes, quote paths and bind retries
   assert.equal(prepareDriverPrompt("literal $5", options), "literal $5");
 });
 
-test("descriptor publication preserves destination and rejects hard-linked records", async t => {
+fixtureTest("descriptor publication preserves destination and rejects hard-linked records", async t => {
   const { publishBytes, readBytes, unlinkPublishedStage } = await loadSupervisor("record-io");
   const directory = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "record-")));
   privateFixtureDirectory(directory);
@@ -202,7 +202,7 @@ test("descriptor publication preserves destination and rejects hard-linked recor
   assert.equal((readBytes(file, 64)).toString(), "other writer");
 });
 
-test("Wave-Train recovers its interrupted claim and settlement staging links", async t => {
+fixtureTest("Wave-Train recovers its interrupted claim and settlement staging links", async t => {
   const { claimWave, settleWave, grantDigest } = await loadSupervisor("wave-train");
   const directory = privateFixtureDirectory(await scratch(t));
   const grant = { schema_version: 1, grant_id: "train-one", project: "alpha", issued_at_ms: 1000,
@@ -231,7 +231,7 @@ test("Wave-Train recovers its interrupted claim and settlement staging links", a
   assert.equal(claimWave(proposal("b".repeat(64))).wave, 2);
 });
 
-test("Orca orchestration reuses an exactly settled terminal and routes literal mail by identity", async () => {
+fixtureTest("Orca orchestration reuses an exactly settled terminal and routes literal mail by identity", async () => {
   const { commandFor, orchestrationStartFor, orchestrationMailFor } = await loadSupervisor("orca-driver-adapter");
   const requestText = "literal $5 and 'quotes'";
   const bodySha256 = createHash("sha256").update(requestText).digest("hex");
@@ -287,7 +287,7 @@ test("Orca orchestration reuses an exactly settled terminal and routes literal m
     authority: { ...reuse, action: "reply", message: "msg-id", bodySha256 } }), /identity differs/);
 });
 
-test("retirement retries after an ambiguous terminal close and never falls back from Orca", async () => {
+fixtureTest("retirement retries after an ambiguous terminal close and never falls back from Orca", async () => {
   const { retireDriver } = await loadSupervisor("driver-retirement");
   const binding = { adapter: "orca", runtime: "runtime", terminal: "term-id", dispatch: "ctx-id",
     worktree: path.resolve("fixture-worktree"), head: "a".repeat(40), branch: "change/fixture", change: exampleId };
@@ -318,7 +318,7 @@ test("retirement retries after an ambiguous terminal close and never falls back 
   ]);
 });
 
-test("Core retirement removes only the owned terminal and quarantines eligible scratch", async t => {
+fixtureTest("Core retirement removes only the owned terminal and quarantines eligible scratch", async t => {
   const { retireDriver } = await loadSupervisor("driver-retirement");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "retirement-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -368,7 +368,7 @@ test("Core retirement removes only the owned terminal and quarantines eligible s
   assert.deepEqual(calls.at(-1), ["git", "worktree", "remove", "--", binding.worktree]);
 });
 
-test("companion preflight retains literal coupling and blocks unresolved plan scope", async t => {
+fixtureTest("companion preflight retains literal coupling and blocks unresolved plan scope", async t => {
   const { companionPreflight } = await loadSupervisor("companion-preflight");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "companion-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -408,7 +408,7 @@ test("companion preflight retains literal coupling and blocks unresolved plan sc
     testFiles: [], guideFiles: ["usage.md"] }), /explicit inline/);
 });
 
-test("linked scanning uses only the approved fallback and checkout scope", async () => {
+fixtureTest("linked scanning uses only the approved fallback and checkout scope", async () => {
   const { scanLinkedCheckout } = await loadSupervisor("driver-closeout");
   const binding = { worktree: path.resolve("fixture-worktree"), head: "a".repeat(40), files: ["src/main.mjs"] };
   const calls = [];
@@ -430,7 +430,7 @@ test("linked scanning uses only the approved fallback and checkout scope", async
   assert.equal(calls.length, 1);
 });
 
-test("exact-head watch waits for a late Deep Review and squash refuses drifting verified identities", async () => {
+fixtureTest("exact-head watch waits for a late Deep Review and squash refuses drifting verified identities", async () => {
   const { settleExactPullRequest, verifiedSquashArguments } = await loadSupervisor("driver-closeout");
   const binding = { repository: "fixture/project", number: 12, head: "a".repeat(40) };
   const name = "Aikido Security: Deep Review";
@@ -470,7 +470,7 @@ test("exact-head watch waits for a late Deep Review and squash refuses drifting 
   await assert.rejects(() => verifiedSquashArguments({ ...squash, authority: null }), /authority/);
 });
 
-test("delivery watch runs from a private copy and rejects a drifted dependency", async t => {
+fixtureTest("delivery watch runs from a private copy and rejects a drifted dependency", async t => {
   const { invokeDeliveryWatch } = await loadSupervisor("driver-closeout");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "watch-copy-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -501,7 +501,7 @@ test("delivery watch runs from a private copy and rejects a drifted dependency",
   assert.deepEqual(await readdir(records), []);
 });
 
-test("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
+fixtureTest("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "herdr-stdin-")));
   privateFixtureDirectory(root);
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -532,7 +532,7 @@ test("the plain Herdr child pipes the copied prompt file to the agent unchanged"
   assert.deepEqual(JSON.parse(await readFile(childExit, "utf8")), { attempt, code: 0 });
 });
 
-test("Windows handover reporting requires explicit verified Core identity and remains read-only", async () => {
+fixtureTest("Windows handover reporting requires explicit verified Core identity and remains read-only", async () => {
   const { reportHerdr } = await import(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
   const coreId = "c".repeat(32), routed = [];
   const fixture = {
@@ -627,14 +627,14 @@ async function waveFixture(t) {
 const recommendedIds = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
 const blockersFor = (plan, changeId) => plan.excluded.find(({ brief }) => brief.changeId === changeId)?.blockers ?? [];
 
-test("wiki and Supervisor ship identical private record I/O", async () => {
+fixtureTest("wiki and Supervisor ship identical private record I/O", async () => {
   const scripts = ["wiki-delivery-sync", "release-train-supervisor"].map((name) =>
     readFile(new URL(`${name}/scripts/record-io.mjs`, skills)));
   const [wikiBytes, supervisorBytes] = await Promise.all(scripts);
   assert.deepEqual(wikiBytes, supervisorBytes);
 });
 
-test("wiki CLI recognizes both shipment SHA forms with a scoped commit", async (t) => {
+fixtureTest("wiki CLI recognizes both shipment SHA forms with a scoped commit", async (t) => {
   const { vault, invoke, put } = await waveFixture(t);
   const id = await put("shipment", {}, { lane: "now" });
   const args = ["brief-ship", "--project", "alpha", "--change-id", id, "--summary", "Ship fixture"];
@@ -646,7 +646,7 @@ test("wiki CLI recognizes both shipment SHA forms with a scoped commit", async (
   assert.match(gitIn(vault, "status", "--porcelain"), /shipment/);
 });
 
-test("wiki log commits stay path-scoped and roll back strict validation failures", async (t) => {
+fixtureTest("wiki log commits stay path-scoped and roll back strict validation failures", async (t) => {
   const { vault, primary, invoke } = await waveFixture(t);
   gitIn(vault, "config", "user.name", "Wiki Fixture");
   gitIn(vault, "config", "user.email", "wiki@example.com");
@@ -669,7 +669,7 @@ test("wiki log commits stay path-scoped and roll back strict validation failures
   assert.equal(gitIn(primary, "status", "--porcelain"), "");
 });
 
-test("linked wiki surfaces private runtime state and gates on both primary checkouts", async (t) => {
+fixtureTest("linked wiki surfaces private runtime state and gates on both primary checkouts", async (t) => {
   const { root, vault, primary, repo, invoke, put, plan } = await waveFixture(t);
   gitIn(primary, "config", "extensions.worktreeConfig", "true");
   const id = await put("runtime", {}, { lane: "now" });
@@ -732,6 +732,7 @@ test("linked wiki surfaces private runtime state and gates on both primary check
 });
 
 testWaveTrain({
+  test: fixtureTest,
   async loadWiki(script) {
     const module = await loadWiki(script);
     return script === "scaffold" ? { ...module, initVault: (root) => boot(module.initVault, root) } : module;
@@ -739,7 +740,7 @@ testWaveTrain({
   waveFixture, recommendedIds, blockersFor,
 });
 
-test("wave-plan keeps a maximal safe wave alongside excluded overlap, with companions and limits", async (t) => {
+fixtureTest("wave-plan keeps a maximal safe wave alongside excluded overlap, with companions and limits", async (t) => {
   const { vault, invoke, put, plan } = await waveFixture(t);
   const a = await put("a", { priority: 8, scope_paths: "src/one, README.md" });
   const b = await put("b", { priority: 4, scope_paths: "src/two, README.md", updated: "2026-03-02" });
@@ -783,7 +784,7 @@ test("wave-plan keeps a maximal safe wave alongside excluded overlap, with compa
   assert.match(blockersFor(plan(), a)[0].detail, /Missing playbook entries for: README.md/);
 });
 
-test("wave-plan finds a safe pair when the top single overlaps all other candidates", async (t) => {
+fixtureTest("wave-plan finds a safe pair when the top single overlaps all other candidates", async (t) => {
   const { plan, put } = await waveFixture(t);
   const top = await put("top", { priority: 2, scope_paths: "src" });
   const b = await put("b", { priority: "unranked", updated: null });
@@ -794,7 +795,7 @@ test("wave-plan finds a safe pair when the top single overlaps all other candida
   assert.equal(blockersFor(result, top).length, 2);
 });
 
-test("wave-plan verifies prerequisites, rejects cycles and ambiguous identities, and reports empty targets", async (t) => {
+fixtureTest("wave-plan verifies prerequisites, rejects cycles and ambiguous identities, and reports empty targets", async (t) => {
   const { vault, plan, put, id } = await waveFixture(t);
   const empty = plan("--emit-prompt");
   assert.equal(empty.recommendation.mode, "empty");
@@ -864,7 +865,7 @@ test("wave-plan verifies prerequisites, rejects cycles and ambiguous identities,
   assert.deepEqual(recommendedIds(plan()), []);
 });
 
-test("wave-plan explains incomplete metadata and overlap-only sequential fallback", async (t) => {
+fixtureTest("wave-plan explains incomplete metadata and overlap-only sequential fallback", async (t) => {
   const { plan, put, vault } = await waveFixture(t);
   const a = await put("a", { priority: 2 });
   const b = await put("b", { depends_on: null });
@@ -897,7 +898,7 @@ test("wave-plan explains incomplete metadata and overlap-only sequential fallbac
   assert.equal(plan().recommendation.mode, "parallel");
 });
 
-test("wave-plan is read-only across both roots in all output and error modes", async (t) => {
+fixtureTest("wave-plan is read-only across both roots in all output and error modes", async (t) => {
   const { root, vault, repo, cli, put } = await waveFixture(t);
   const a = await put("a", { github_issue: "https://github.com/team/alpha/issues/7" });
   const { preload, calls } = await setupProviderProbe(root);
@@ -925,7 +926,7 @@ test("wave-plan is read-only across both roots in all output and error modes", a
   assert.equal(await exists(calls), false, "planning makes no provider CLI calls");
 });
 
-test("Supervisor wave selection preserves the recommendation and gates all launches", async () => {
+fixtureTest("Supervisor wave selection preserves the recommendation and gates all launches", async () => {
   const skill = await readFile(new URL("release-train-supervisor/SKILL.md", skills), "utf8");
   const [wave] = skill.split("## 2. Present a Zero-Prompt Wave Decision Card")[1].split("## 3.");
   assert.match(wave, /operator asks to plan the next wave, or when resuming with an empty[\s\S]*?wave-plan --project <name> --json/);
@@ -939,7 +940,7 @@ test("Supervisor wave selection preserves the recommendation and gates all launc
   assert.match(wave, /carry no dispatch or promotion authority/);
 });
 
-test("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
+fixtureTest("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
   const root = privateFixtureDirectory(await scratch(t));
   const dir = path.join(root, exampleId);
   await mkdir(dir, { mode: 0o700 });
@@ -992,7 +993,7 @@ test("Driver handover CLI validates before atomic replacement and reads decision
   assert.throws(() => run(process.execPath, [handoverCli, "--records-dir", root, "--change-id", "../outside", "--read-decision"]), /change ID/);
 });
 
-test("Windows handover retries verify staged identity and bytes before publication",async(t)=>{
+fixtureTest("Windows handover retries verify staged identity and bytes before publication",async(t)=>{
   const {publishHandover}=await import(new URL("release-train-supervisor/scripts/handover-write.mjs",skills));
   const root=privateFixtureDirectory(await scratch(t));
   const directory=path.join(root,exampleId);
@@ -1037,7 +1038,7 @@ test("Windows handover retries verify staged identity and bytes before publicati
   assert.deepEqual(JSON.parse(await readFile(final,"utf8")),next);
 });
 
-test("POSIX handovers bind a legacy records-root alias to its private canonical directory",
+fixtureTest("POSIX handovers bind a legacy records-root alias to its private canonical directory",
   { skip: process.platform === "win32" }, async t => {
     const { publishHandover } = await loadSupervisor("handover-write");
     const root = await scratch(t);
@@ -1052,7 +1053,7 @@ test("POSIX handovers bind a legacy records-root alias to its private canonical 
     assert.deepEqual(JSON.parse(await readFile(path.join(records, exampleId, "driver-handover.json"), "utf8")), record);
   });
 
-test("Driver handover reports only to the same qualified Herdr pane and preserves native ownership", { skip: process.platform === "win32" }, async (t) => {
+fixtureTest("Driver handover reports only to the same qualified Herdr pane and preserves native ownership", { skip: process.platform === "win32" }, async (t) => {
   const root = await scratch(t);
   const dir = path.join(root, exampleId);
   await mkdir(dir, { mode: 0o700 });

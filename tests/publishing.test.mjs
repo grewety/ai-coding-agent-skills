@@ -79,7 +79,7 @@ test("the release workflow preserves least privilege across verification and pub
   assert.deepEqual([...new Set(native.strategy.matrix.include.map(({ os }) => os))], ["ubuntu-latest", "macos-latest", "windows-latest"]);
   const macosShards = native.strategy.matrix.include.filter(({ os }) => os === "macos-latest");
   assert.deepEqual(macosShards.map(({ shard, total_shards }) => [shard, total_shards]),
-    [[1, 2], [2, 2]]);
+    [[1, 4], [2, 4], [3, 4], [4, 4]]);
   const windowsShards = native.strategy.matrix.include.filter(({ os }) => os === "windows-latest");
   assert.deepEqual(windowsShards.map(({ shard, total_shards }) => [shard, total_shards]),
     [[1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [6, 8], [7, 8], [8, 8]]);

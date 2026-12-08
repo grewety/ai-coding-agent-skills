@@ -93,11 +93,11 @@ const wave25TailCohorts = {
   ],
 };
 
-// Allow roughly 4.7% headroom above the Wave 31 two-lane macOS estimate.
+// Retain the two-shard replay and budget the current four-shard model separately.
 for (const [platform, total, maxLoadRatio, wallLimit] of [
-  ["win32", 8, 1.10, 270_000], ["darwin", 2, 1.01, 475_000],
+  ["win32", 8, 1.10, 270_000], ["darwin", 2, 1.01, 475_000], ["darwin", 4, 1.01, 240_000],
 ]) {
-  test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
+  test(`${platform}/${total} shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     assert.deepEqual(shards.flat().sort(), allTestFiles);
     assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total, platform));
@@ -115,7 +115,7 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
     assert.ok(wallEstimates.every(ms => ms < wallLimit), `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
   });
 
-  test(`${platform} CI shards separate the hottest suites`, () => {
+  test(`${platform}/${total} shards separate the hottest suites`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     const shardOf = name => shards.findIndex(files => files.includes(name));
     const heaviest = allTestFiles
@@ -131,6 +131,9 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
       const placements = wave26Tail.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
       assert.equal(new Set(placements).size, wave26Tail.length, `Co-located hotspots: ${wave26Tail.join(", ")}`);
+    }
+    if (platform === "darwin" && total === 4) {
+      assert.notEqual(shardOf("delivery-operations-briefs.test.mjs"), shardOf("delivery-operations-supervisor.test.mjs"));
     }
     for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);

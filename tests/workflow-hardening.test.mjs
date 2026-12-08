@@ -18,6 +18,7 @@ test("the native workflow schedules the full test inventory on each OS", async (
   ]);
   for (const [os, platform] of [["ubuntu-latest", "linux"], ["macos-latest", "darwin"], ["windows-latest", "win32"]]) {
     const entries = include.filter(entry => entry.os === os);
+    if (platform === "darwin") assert.equal(entries.length, 4);
     const shards = partitionTestFiles(files, entries.length, platform);
     const assigned = entries.flatMap(({ shard, total_shards }) => {
       assert.equal(total_shards, entries.length);
