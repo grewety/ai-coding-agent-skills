@@ -150,20 +150,17 @@ matrix job to pass when the native route is selected.
 - **THEN** it credits the target only after comparable hosted wall-clock measurements
 
 ### Requirement: Duration-weighted test-file partitioning
-
-The shard command SHALL deterministically assign whole test files to the
-least-loaded eligible shard in descending estimated duration order, using
-platform estimates when available. The native Windows and macOS matrices
-SHALL separate the specified hotspot pairs. The command SHALL produce
-disjoint and nonempty assignments. It SHALL support inspecting a selected
-shard as a filename list or JSON without executing tests and SHALL reject
-invalid shard selections before executing tests.
+The shard command SHALL assign whole files in descending estimated duration
+to the least-loaded eligible shard, using the platform job weight registry
+when available. Windows and macOS assignments SHALL separate the specified
+hotspots. Assignments SHALL be deterministic, disjoint and nonempty.
 
 #### Scenario: Inspect weighted shards
 
 - **WHEN** all shards for a valid total are listed for the same platform and inventory
 - **THEN** the lists contain every discovered test file exactly once across all shards
 - **AND** repeated invocations yield the same lists
+- **AND** inspection supports a filename list and JSON without starting tests
 
 #### Scenario: Separate Windows hotspots
 
@@ -183,12 +180,17 @@ invalid shard selections before executing tests.
 
 - **WHEN** the current Windows or macOS CI inventory is partitioned
 - **THEN** the leading suites from each former calibrated tail cohort occupy distinct shards
-- **AND** the regression checks identify those suites independently of the scheduler's hotspot pairs
+- **AND** the regression checks identify those suites independently of the scheduler's hotspot constraints
 
 #### Scenario: Refuse an invalid shard
 
 - **WHEN** the shard index or total is malformed or out of bounds
 - **THEN** the command exits nonzero without running tests
+
+#### Scenario: Separate the Wave 23 tail suites
+
+- **WHEN** the current Windows or macOS CI inventory is partitioned
+- **THEN** the leading suites from the slow Wave 23 jobs are distributed across shards to reduce contention
 
 ### Requirement: Superseded verification cancellation
 
@@ -223,3 +225,13 @@ eligibility to run on each platform.
 - **WHEN** the native test inventory is discovered and assigned to CI jobs
 - **THEN** it includes both PR-fix lineage suites and both Direct-CLI review suites
 - **AND** each existing test is registered once with its existing platform and opt-in guards
+
+### Requirement: Measured shard file durations
+
+Explicit shard runs SHALL emit one final JSON timing summary in filename order. The summary SHALL use original test filenames and measured wall milliseconds. A split file spans its first process start through its last process exit.
+
+#### Scenario: Report the completed shard
+
+- **WHEN** a shard executes test files or the fixture runner is invoked with `TEST_SHARD_TIMINGS=1`
+- **THEN** the final `TEST_SHARD_TIMINGS_MS` line reports one entry per selected file
+- **AND** a file with incomplete timing is marked null

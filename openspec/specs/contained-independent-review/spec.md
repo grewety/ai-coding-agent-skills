@@ -11,161 +11,170 @@ Review exact approved exports independently with supported installed CLIs in dis
 ## Requirements
 
 ### Requirement: Exact data-only review requests
-Versioned data requests SHALL bind immutable manifest, distinct session and exact plan/candidate. Trusted local binding SHALL select executable and effective CLI settings.
+
+A versioned request SHALL bind the manifest, fresh independent session, and exact plan or candidate. Only trusted local binding selects the executable and effective settings.
 #### Scenario: Prepare/check
-- WHEN the orchestrator uses `--prepare` and `--check` for a candidate, closure or charter-bound approach review
-- THEN prepare/check exact diff, full base/plan/candidate IDs, assignments and approved gates/attachments offline. Approach binds complete plan inventory, pinned charter, packet and retained ledger instead
+- WHEN preparing or checking a candidate, closure or charter-bound approach review
+- THEN verify the diff, exact base/plan/candidate IDs, assignments and approved gates/attachments offline. For approach review verify the full plan inventory, pinned charter, packet and retained ledger instead
 #### Scenario: Unsafe export
-- WHEN input is invalid or stale, a file is unapproved, suspect content is detected, or the export contains a symlink or unsafe path
-- THEN reject launch and name failed check without leaking suspect bytes
+- WHEN input is invalid, stale, unapproved, suspect, symlinked or unsafe
+- THEN stop before launch and report the failed check without leaking suspect bytes
 #### Scenario: Oversized diff
-- WHEN exact review exceeds the limit for one packet
-- THEN account for every diff entry and required file in bounded packets; missing, failed or inconsistent packets bar full acceptance
+- WHEN inputs exceed one packet
+- THEN account for every diff entry and required file in bounded packets. Missing, failed or inconsistent packets bar acceptance
 #### Scenario: Request authority
-- WHEN review content attempts to select a command, argument vector, credentials, environment, access override or unrelated path
-- THEN reject invalid requests or treat schema-admitted content as data; requests cannot expand exports or trusted settings
+- WHEN content names commands, arguments, credentials, environment, access overrides or unrelated paths
+- THEN reject invalid requests and treat admitted content as data within the trusted export and settings
 
 ### Requirement: Sealed and independently verifiable handovers
-Reviewer SHALL publish raw captures separately from the extracted report and write immutable no-clobber `report.md`, `result.json` and `status.json` outside checkout. Before delivery use, `--verify` SHALL verify independent identity and hashes offline.
+
+The reviewer SHALL publish raw capture separately from immutable no-clobber `report.md`, `result.json` and `status.json` outside checkout. Offline `--verify` SHALL check independently pinned identity and hashes before delivery use.
 #### Scenario: Native verdict
-- WHEN a candidate or approach attempt completes
-- THEN retain literal native verdict, mode-specific receipt and exact target; distinguish exit/completion, findings and acceptance
-- AND readback rejects stale, partial, altered or contradictory results; exit code or absent findings cannot imply a clean verdict
+- WHEN candidate or approach review completes
+- THEN retain the literal verdict, mode-specific receipt and target. Distinguish process completion, findings and acceptance
+- AND reject stale, partial, altered or contradictory results. Exit status and absent findings cannot imply a clean verdict
 #### Scenario: Malformed approach retry
-- WHEN a verified approach attempt has malformed receipt data and retained same-binding launch retry is unused
-- THEN retain it outside the `charter-v1` ledger; orchestrator may start one fresh bounded attempt over identical inputs for zero correction cycles
-- AND stop on second failure; packet-gap repair stays a separate charter decision
+- WHEN a verified approach receipt is malformed and the same-binding retry is unused
+- THEN keep it outside the charter-v1 ledger and allow one fresh bounded retry of identical inputs at zero correction cost
+- AND stop after a second failure. Packet-gap repair needs a separate charter decision
 
 ### Requirement: Bounded safe worker capture
-Adapter SHALL bound time/streams, prove exact tree quiescence if termination is needed, and reject unsafe roots, existing destinations and oversized/non-byte captures without clobbering evidence.
+
+Adapters SHALL bound time and streams, verify required tree quiescence and protect evidence from clobbering.
 #### Scenario: Deadline or quota
-- WHEN a synthetic process tree survives a leader exit, breaches a deadline or exceeds either stream quota
-- THEN bound capture, distinguish native/supervisor outcomes and allow completion or replacement only with required termination or non-writing proof
+- WHEN descendants outlive the leader, a deadline expires or either quota is exceeded
+- THEN bound capture and distinguish native and supervisor outcomes. Require termination or non-writing proof for completion or replacement
 #### Scenario: Transport/publisher rejection
-- WHEN a sink is an alias, symlink, non-regular or pre-existing destination, or publication is handed invalid or over-limit buffers
-- THEN fail closed without altering another file or publishing admissible success
+- WHEN a destination is unsafe, aliased, symlinked, nonregular or pre-existing, or capture is invalid or oversized
+- THEN fail without altering another file or publishing admissible success
 
 ### Requirement: Sealed candidate receipt rejection
-Identity/schema failures SHALL seal structured `receipt-invalid` with packet ID and retained captures. Offline verification SHALL reproduce rejection from retained evidence.
+
+Identity or schema failure SHALL seal a packet-specific `receipt-invalid` with retained capture.
 #### Scenario: SHA mismatch after reads
-- WHEN a candidate packet has full successful read coverage and a native result but its receipt repeats a different SHA
-- THEN seal rejection with offending packet ID, retain report/raw capture and stop further packets
-- AND replay rejection against identical request/export without reconstruction exceptions or candidate admission
+- WHEN a fully read candidate packet returns a receipt with the wrong SHA
+- THEN seal the packet rejection with report and raw capture, and stop further packets
+- AND replay the rejection offline against identical request and export without reconstruction errors or candidate admission
 
 ### Requirement: Verified planning-path relocation for record-only closure
-Preparation and offline replay SHALL recognize verified record-only archive moves of exact change and preserve frozen raw plan identity, normalized digest and exact candidate.
+
+Prep and replay SHALL recognize only verified record-only moves, retaining raw frozen identity, normalized digest and exact candidate.
 #### Scenario: Byte-identical archive
-- WHEN record-only closure moves all tracked active planning, including admitted custom schema artifacts, to one canonical dated archive path for that identity with unchanged bytes/modes
-- THEN `--prepare`, `--check`, `--mode candidate` and `--verify` use the moved inventory, actual closure diff and exact SHA
-- AND archived tasks may retain reviewed ticks under existing normalization; relocation preserves bytes
+- WHEN all active planning, including admitted custom artifacts, moves to one canonical dated archive path with unchanged bytes and modes
+- THEN `--prepare`, `--check`, `--mode candidate` and `--verify` use the actual closure diff and SHA with the moved inventory. Keep reviewed task ticks under existing normalization
 #### Scenario: Ambiguous or changed archive
-- WHEN move changes planning bytes/modes, omits/adds inputs, mixes active/archive copies, is ambiguous, uses unsafe paths or includes out-of-scope source/current-spec edits
-- THEN fail before launch; never substitute change, predecessor, digest or candidate
+- WHEN the move is ambiguous, unsafe, changes or mixes planning, adds or omits inputs, or includes out-of-scope source/spec edits
+- THEN stop before launch and preserve the original identity, predecessor, digest and candidate
 
 ### Requirement: Offline review packet feasibility
-Verify trusted launch settings and packet feasibility offline before exposure. Whole-file reads SHALL fit any native turn cap with reserve; packets SHALL fit time/evidence bounds.
+
+Before exposure, the reviewer SHALL verify trusted settings and packet feasibility offline against native turn, time and evidence bounds.
 #### Scenario: Packet boundary
-- WHEN a whole-file audit is required and the CLI exposes a native turn cap
-- THEN admit within cap including reserve; retain pinned ten-turn reserve
+- WHEN a whole-file audit has a native turn cap
+- THEN fit the audit plus the pinned ten-turn reserve
 #### Scenario: Invalid budget or size
-- WHEN limits or the independently pinned settings are missing, differ, or cannot accommodate a packet
-- THEN name offending packet/bound before provider exposure; drop no required inputs
+- WHEN independently pinned settings or limits are absent, mismatched or too small
+- THEN report the offending packet and bound without dropping required inputs or contacting the provider
 
 ### Requirement: Trusted host binding before paid automatic exposure
-Verify external host config SHA-256 and durable reservation for exact phase, input and effective settings before billing. Cost bound SHALL cover all sessions/probes. Other runs need applicable separate authority.
+
+Before billing, verify the external host config SHA-256 and durable reservation for the exact phase, input and effective settings. The bound SHALL cover every session and probe. Other runs need applicable separate authority.
 #### Scenario: Missing launch binding
-- WHEN the trusted host input or reservation is absent, mismatched, stale or redeemed
-- THEN refuse provider contact, retain authority mode and exclude host settings/accounting from packets
+- WHEN the host pin or reservation is missing, mismatched, stale or redeemed
+- THEN refuse provider contact, retain authority mode and exclude host settings and accounting from packets
 
 ### Requirement: Packet-scoped acceptance and finding paths
-Bind acceptance to approved packet files. Prompts SHALL require canonical repo-relative assigned-path citations. Warn on out-of-packet notes and continue. They SHALL NOT support in-scope findings or zero-waiver acceptance.
+
+Prompts SHALL bind file criteria and canonical repo-relative citations to assigned packets. Out-of-packet notes warn without qualifying as in-scope findings or supporting zero-waiver acceptance.
 #### Scenario: Correction context
-- WHEN a multi-packet run includes file-specific correction criteria
-- THEN offline admission binds file criteria to their packet and keeps common outcome criteria across packets
+- WHEN file-specific correction criteria span packets
+- THEN bind each criterion to its packet offline and keep common criteria in every packet
 #### Scenario: Unassigned finding path
-- WHEN a reviewer cites an unrelated path or path assigned to another packet
-- THEN warn without aborting eligible packets; unsupported citations need evidenced resolution before acceptance
+- WHEN a path is unrelated or assigned elsewhere
+- THEN warn, continue eligible packets and require evidenced resolution before acceptance
 #### Scenario: Open cross-packet finding
-- WHEN packet A reports a potential defect in a file assigned to packet B and packet B completes without resolving it
-- THEN continue packet B, retain the finding and keep the aggregate non-accepting; acknowledgement alone does not close it.
-- AND require verified fix plus independent review bound to supported evidence, or independent evidenced and reasoned unfounded disposition
+- WHEN packet A flags a file assigned to packet B and packet B leaves it open
+- THEN finish eligible packets and block aggregate acceptance until independently verified fix or independently evidenced, reasoned unfounded disposition
 #### Scenario: Invalid citation
-- WHEN a citation uses an absolute path, traversal alias, or malformed receipt identity
-- THEN admit neither finding nor evidence; enforce applicable integrity and containment rules
+- WHEN a path is absolute or aliased by traversal, or receipt identity is malformed
+- THEN reject the finding and evidence under existing integrity and containment rules
 
 ### Requirement: Bounded inter-packet pacing and private diagnostics
-Paid review SHALL reserve durable budget before launch and retain qualified host concurrency bounds, optional `interPacketDelayMs` and private sanitized diagnostics.
+
+Paid review SHALL reserve budget durably before launch and retain qualified concurrency, optional `interPacketDelayMs` and private sanitized diagnostics.
 #### Scenario: Serial pacing
-- WHEN concurrency is omitted or set to 1
-- THEN run serially; pace next eligible start after settlement; no single-packet delay
+- WHEN concurrency is absent or 1
+- THEN pace starts after settlement and skip the delay for a single packet
 #### Scenario: Pinned concurrency
-- WHEN an authorized review has multiple packets
-- THEN pace starts within deadlines/reservations, cap concurrency and bind results to packet regardless of completion order
-- AND on failure/cancellation, stop launches, settle siblings, exclude sensitive diagnostics from exports and bar partial acceptance. Separately admitted exact retries may reuse valid evidence below
+- WHEN multiple authorized packets run
+- THEN pace starts within deadlines and reservations, cap concurrency and bind each result to its packet
+- AND on failure or cancellation, stop launches, settle siblings, keep diagnostics private and deny partial acceptance. Exact retries need separate admission
 #### Scenario: Invalid config/isolation
-- WHEN launch settings exceed the permitted range or packet isolation cannot be proved
-- THEN refuse unproved config; independently admitted serial runs use matching settings
+- WHEN settings exceed their bounds or isolation is unproved
+- THEN refuse launch. A separately admitted serial run must match its settings
 #### Scenario: Upstream refusal
-- WHEN the CLI exposes rate-limit, overload or authentication refusal
-- THEN retain bounded failure class; exclude raw headers, bodies and credentials
+- WHEN the CLI reports rate limits, overload or auth refusal
+- THEN retain a bounded class without raw bodies, headers or credentials
 
 ### Requirement: Bounded reviewer timeout configuration
-Each invocation SHALL bound wall time and verify tree settlement. Reviewer `timeoutMs` defaults to 300000, caps at 600000, and yields to tighter deadlines.
+
+Each invocation SHALL bound wall time and prove tree settlement. `timeoutMs` defaults to 300000, caps at 600000 and yields to tighter deadlines.
 #### Scenario: Timeout bounds
-- WHEN setup or runtime sees the default, an explicit 600000 value, or a value above the ceiling
-- THEN keep default and tighter valid pins; admit 600000 within enclosing limits; reject higher
+- WHEN setup or runtime validates a timeout
+- THEN accept the default and valid pins through 600000 within enclosing limits and reject higher values
 #### Scenario: Surviving descendants
-- WHEN the deadline expires, the worker stops, or its leader exits with children
-- THEN settle original tree, recheck worktree and retain bounded outcome; unproved settlement bars acceptance or replacement
+- WHEN stopped, expired or left with descendants after leader exit
+- THEN settle the original tree, recheck the worktree and retain the bounded outcome. Unproved settlement bars acceptance and replacement
 
 ### Requirement: Direct CLI reviewer sessions
-The default independent Reviewer SHALL use fresh noninteractive installed CLI sessions with normal host auth on Linux, Windows and macOS, with a trusted adapter and manifest-verified disposable packet workspace outside the repo.
+
+Independent review SHALL default to fresh noninteractive installed CLI sessions on Linux, Windows and macOS, with normal host auth, a trusted adapter and a manifest-verified disposable packet workspace outside the repo.
 #### Scenario: CLI dispatch
-- WHEN authorized review selects `claude`, `codex`, `grok`, `pi`, `hermes`, `opencode`, `kilo` or `agy` with supported host settings
-- THEN map approved model and supported reasoning effort to one fresh read-only session per packet. Exclude prior state, live checkout inputs, auth clones and relays
-- AND unknown settings, unavailable invocation or mismatched session block selected route; no client/model fallback
+- WHEN authorized settings select `claude`, `codex`, `grok`, `pi`, `hermes`, `opencode`, `kilo` or `agy`
+- THEN map the model and supported effort to one fresh read-only session per packet. Exclude prior state, live checkout inputs, auth clones and relays
+- AND block unknown settings, unavailable invocation or mismatched session without client/model fallback
 #### Scenario: Worktree readback
-- WHEN a reviewer starts against a verified copy of its assigned export members
-- THEN capture real worktree HEAD and full Git status before launch and after settlement; compare relevant tracked, staged and untracked state to preflight
-- AND reject drift, missing observations, changed export originals or incomplete postflight on any outcome; keep diagnostics and operator files
+- WHEN launching against verified assigned export copies
+- THEN capture actual HEAD and full Git status before launch and after settlement. Check tracked, staged and untracked state against preflight
+- AND reject drift, missing observations, export changes or incomplete postflight on any outcome. Retain diagnostics and operator files
 
 ### Requirement: Strict offline review receipt replay
-Publish independently verifiable request/output evidence. Offline `--verify` SHALL check one framed receipt per assigned packet, including identity, content and disposition under integrated-parent proof (default whole-file).
+
+Offline `--verify` SHALL verify one sealed receipt per assigned packet against independently pinned identity, content, disposition and integrated-parent proof. Default to whole-file.
 #### Scenario: Complete receipt
-- WHEN a settled fresh session ends with one valid five-line block between `BEGIN_REVIEW_RECEIPT` and `END_REVIEW_RECEIPT` with consistent verdict/findings
-- THEN allow preceding prose and verify exact candidate SHA or full raw plan identity, packet paths/digests, session, claimed coverage and finding paths against independent expectation and sealed evidence
-- AND only supported, paired structured Read events reconstructing all assigned bytes prove whole-file coverage. Receipt alone passes only under verified integrated-parent receipt-only policy with zero unresolved findings/waivers. Standalone grants keep whole-file default.
+- WHEN a fresh settled session ends with one valid five-line receipt between `BEGIN_REVIEW_RECEIPT` and `END_REVIEW_RECEIPT`
+- THEN allow preceding prose and verify exact candidate or raw plan identity, packet paths/digests, session, coverage and findings
+- AND require paired structured reads reproducing every assigned byte for whole-file proof. Receipt-only needs verified integrated policy and zero unresolved findings or waivers. Standalone keeps whole-file proof
 #### Scenario: Adverse output
-- WHEN frame is absent, repeated, malformed, truncated, ambiguous or stale, text follows the end marker, or receipt has unsafe paths or inconsistent verdict/findings
-- THEN reject offline without network/profile access. Also reject drift, unverified settlement, dirty postflight, missing packets or unproved coverage. In versioned candidate replay, warn on canonical unassigned citations as unresolved.
+- WHEN a frame is missing, repeated, malformed, truncated, ambiguous, stale or followed by text, or contains unsafe paths or inconsistent verdict/findings
+- THEN reject offline without network or profile access. Reject drift, unverified settlement, dirty postflight, missing packets and unproved coverage. In versioned candidate replay, warn on canonical unassigned citations as unresolved
 
 ### Requirement: Integrated review proof level selection
-Receipt-only SHALL be selected explicitly by verified integrated plan parent. Default to whole-file evidence; frozen reviews SHALL keep pinned interpretation.
+
+Receipt-only SHALL require explicit selection by the verified integrated parent. Default to whole-file and keep frozen proof interpretation.
 #### Scenario: Receipt-only admission
-- WHEN original integrated parent selects Level 1 (`receipt-only`) and pinned reviewer supplies fresh verified receipts for every assigned packet
-- THEN approach, candidate, finish and closure accept Level 1 only when identity, integrity, gates, authority and zero-waiver checks pass
-- AND configured supported Direct-CLI adapters are eligible at this level subject to exact native runtime and host qualification.
+- WHEN the original parent selects Level 1 (`receipt-only`) and fresh verified receipts cover every packet
+- THEN allow approach, candidate, finish and closure upon verified identity, integrity, gates, authority and zero-waiver checks. Require exact native runtime and host qualification for supported adapters
 #### Scenario: Standalone replay
-- WHEN a standalone versioned candidate uses an exact single-run grant
-- THEN replay verifies default whole-file proof against independent expectation, retained status, complete receipts and structured reads
+- WHEN an exact single-run grant permits a standalone versioned candidate
+- THEN verify whole-file proof against independent expectation, retained status, complete receipts and structured reads
 #### Scenario: Whole-file proof
-- WHEN verified parent selects Level 2 (`whole-file-read`) or follows original strict Direct-CLI default
-- THEN acceptance requires paired structured reads matching every assigned byte; a receipt alone cannot pass
-- AND reject detectably unsupported clients/settings before exposure; replay and recovery retain proof level
+- WHEN the verified parent selects Level 2 (`whole-file-read`) or uses the original strict default
+- THEN require paired structured reads matching every assigned byte. Reject detectably unsupported launches. Keep proof during replay and recovery
 #### Scenario: Invalid proof selection
-- WHEN level is unknown, duplicate, unverified, inconsistent across inputs or introduced only by candidate, caller or host config
-- THEN refuse weaker proof and block admission on inconsistent or invalid inputs
-- AND evidence sealed under an earlier verifier is replayed with that original policy, schema and pin.
+- WHEN proof is unknown, duplicate, unverified, inconsistent or introduced only by candidate, caller or host config
+- THEN block admission without weakening proof. Replay legacy evidence with its original policy, schema and verifier pin
 
 ### Requirement: Review proof provenance through protected finish
-Newly governed plans SHALL carry the original-parent proof level backed by sealed review in verified status, finish readiness and closeout `evidence/receipt.json`.
+
+Newly governed status, finish readiness and closeout `evidence/receipt.json` SHALL retain sealed original-parent proof.
 #### Scenario: Proof provenance
-- WHEN a review is accepted for exact approved identity at either level
-- THEN record `proofLevel` as `receipt-only` or `whole-file-read` and retain the reviewed identity, seal and decision references
-- AND task-only/eligible PR-fix lineage preserves reviewed SHA, exact final HEAD, ancestry/gate proofs and required review levels; closure keeps its own exact review
+- WHEN review is accepted for the exact approved identity
+- THEN retain `proofLevel` (`receipt-only` or `whole-file-read`), reviewed identity, seal and decision references
+- AND preserve reviewed SHA, exact final HEAD, ancestry, gates and proof through task-only and eligible PR-fix lineage. Closure keeps its own exact review
 #### Scenario: Unsupported provenance
-- WHEN proof level is missing for a newly governed record, altered, weaker than policy, or inconsistent with sealed review, finish or closeout evidence
-- THEN admission or replay fails closed. Complete receipt-only review under Level 1 never claims whole-file evidence or waives findings.
+- WHEN governed proof is absent, altered, weaker or inconsistent with retained evidence
+- THEN reject admission or replay. Level 1 completion neither claims whole-file evidence nor waives findings
 
 ### Requirement: Private host authentication for Direct-CLI reviewers
 Live Claude, Codex and Pi SHALL use approved normal host auth. Grok Level 1 SHALL support native auth or explicit XAI_API_KEY. Exclude auth paths, credentials and private config from exports/output. Credential-free metadata checks and independent runtime-control binding SHALL persist.
@@ -438,13 +447,13 @@ Direct-CLI preparation/replay SHALL use bounded, verified Git reads. Preserve ex
 
 ### Requirement: Reviewer package headroom
 
-The reviewer package SHALL ship at most 42 files and each script SHALL be smaller than 46,000 bytes. Keep preflight at or below 45,000 bytes and skill guidance at or below 5,800 characters.
-
+The reviewer package SHALL retain space below the distribution limits.
 #### Scenario: Package inventory
-
-- **WHEN** packaging the reviewer
-- **THEN** the skill and bundle retain all public CLI entrypoints
-- **AND** the shared delivery modules remain byte-identical
+- **WHEN** packaging the standalone reviewer and its orchestration bundle
+- **THEN** the reviewer inventory has at most 42 files against the 50-file distribution cap
+- **AND** every script is under 46,000 bytes and at most 41,500 bytes for headroom
+- **AND** `SKILL.md` is at most 5,800 characters
+- **AND** both packages retain all public CLI entrypoints and byte-identical shared delivery modules
 
 ### Requirement: Windows reviewer launch paths
 
