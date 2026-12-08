@@ -127,7 +127,7 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
   const [checkout, classifier] = classify.steps;
   assert.match(checkout.uses, /^actions\/checkout@/);
   assert.equal(checkout.id, "checkout");
-  assert.equal(checkout.if, "github.event_name == 'pull_request'");
+  assert.equal(checkout.if, undefined);
   assert.equal(checkout["continue-on-error"], true);
   assert.deepEqual(checkout.with, { ref: "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": false });
   assert.equal(classifier.id, "paths");
@@ -138,11 +138,14 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     BASE_SHA: "${{ github.event.pull_request.base.sha }}",
     HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
     MERGE_SHA: "${{ github.sha }}",
+    PUSH_REF: "${{ github.ref }}",
+    BEFORE_SHA: "${{ github.event.before }}",
+    PUSH_FORCED: "${{ github.event.forced }}",
   });
   assert.equal(fast.needs, "classify");
-  assert.equal(fast.if, "${{ github.event_name == 'pull_request' && needs.classify.result == 'success' && needs.classify.outputs.fast_path == 'true' }}");
+  assert.equal(fast.if, "${{ needs.classify.result == 'success' && needs.classify.outputs.fast_path == 'true' }}");
   assert.equal(native.needs, "classify");
-  assert.equal(native.if, "${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}");
+  assert.equal(native.if, "${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}");
   const nativeCondition = native.if.slice(4, -3);
   const cancelledRun = {
     cancelled: () => true,
@@ -150,25 +153,22 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     needs: { classify: { result: "cancelled", outputs: {} } },
   };
   assert.equal(runInNewContext(nativeCondition, cancelledRun), false);
-  const mainPush = {
-    cancelled: () => false,
-    github: { event_name: "push" },
-    needs: { classify: { result: "success", outputs: { fast_path: "false" } } },
-  };
-  assert.equal(runInNewContext(nativeCondition, mainPush), true);
   for (const [result, fastPath, expected] of [
     ["failure", undefined, true],
     ["skipped", undefined, true],
     ["success", "true", false],
     ["success", "false", true],
   ]) {
-    const pullRequest = {
-      cancelled: () => false,
-      github: { event_name: "pull_request" },
-      needs: { classify: { result, outputs: { fast_path: fastPath } } },
-    };
-    assert.equal(runInNewContext(nativeCondition, pullRequest), expected,
-      `verify-native for classifier result ${result} and fast_path ${fastPath}`);
+    for (const event_name of ["pull_request", "push"]) {
+      const event = {
+        cancelled: () => false,
+        github: { event_name },
+        needs: { classify: { result, outputs: { fast_path: fastPath } } },
+      };
+      assert.equal(runInNewContext(nativeCondition, event), expected,
+        `verify-native on ${event_name} for classifier result ${result} and fast_path ${fastPath}`);
+      assert.equal(runInNewContext(fast.if.slice(4, -3), event), !expected);
+    }
   }
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.equal(native.name, "Verify skills (${{ matrix.label }})");
@@ -312,7 +312,7 @@ test("classifier accepts only complete nonempty allowlisted path inventories", a
   assert.equal(classifyPaths(script, {}, fixture("docs/a\0", `${fixtureSha}\n${"d".repeat(40)}\n`)), false);
   assert.equal(classifyPaths(script, {}, fixture("docs/a\0", undefined, "true\n")), false);
   assert.equal(classifyPaths(script, { MERGE_SHA: "c".repeat(40) + "\n" }, fixture("docs/a\0")), false);
-  for (const overrides of [{ EVENT_NAME: "push" }, { CHECKOUT_OUTCOME: "failure" }, {}]) {
+  for (const overrides of [{ EVENT_NAME: "workflow_dispatch" }, { CHECKOUT_OUTCOME: "failure" }, {}]) {
     let gitCalls = 0;
     assert.equal(classifyPaths(script, overrides, () => {
       gitCalls++;
@@ -322,13 +322,13 @@ test("classifier accepts only complete nonempty allowlisted path inventories", a
   }
 });
 
-test("classifier uses the verified PR merge base and counts deletes and both rename paths", async (t) => {
+test("classifier verifies PR and push comparisons and counts deletes and both rename paths", async (t) => {
   const script = workflowNode((await readCi()).jobs.classify.steps[1]);
   const cwd = await mkdtemp(path.join(tmpdir(), "pr-paths-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const git = (args, input) => execFileSync("git", [
     "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false", ...args,
-  ], { cwd, input });
+  ], { cwd, input, stdio: "pipe" });
   const oid = (args, input) => git(args, input).toString().trim();
   git(["init", "--quiet", "--initial-branch=fixture", "--object-format=sha1"]);
   const blob = oid(["hash-object", "-w", "--stdin"], "fixture content\n");
@@ -364,7 +364,55 @@ test("classifier uses the verified PR merge base and counts deletes and both ren
       assert.equal(classifyPaths(script, { ...event, HEAD_SHA: "0".repeat(40) }, git), false);
       assert.equal(classifyPaths(script, { ...event, BASE_SHA: HEAD_SHA, HEAD_SHA: BASE_SHA }, git), false);
     }
+
+    git(["update-ref", "HEAD", HEAD_SHA]);
+    const push = {
+      EVENT_NAME: "push", PUSH_REF: "refs/heads/main", PUSH_FORCED: "false", BEFORE_SHA: common, MERGE_SHA: HEAD_SHA,
+    };
+    assert.equal(classifyPaths(script, push, git), expected, `main push: ${label}`);
+    if (expected) {
+      assert.equal(classifyPaths(script, { ...push, BEFORE_SHA: BASE_SHA }, git), false, "diverged before");
+      assert.equal(classifyPaths(script, { ...push, BEFORE_SHA: "f".repeat(40) }, git), false, "missing before object");
+      assert.equal(classifyPaths(script, { ...push, MERGE_SHA }, git), false, "checkout mismatch");
+    }
   }
+});
+
+test("main push classification rejects invalid event data and incomplete Git results", async () => {
+  const script = workflowNode((await readCi()).jobs.classify.steps[1]);
+  const before = "a".repeat(40);
+  const head = "b".repeat(40);
+  const push = { EVENT_NAME: "push", PUSH_REF: "refs/heads/main", PUSH_FORCED: "false", BEFORE_SHA: before, MERGE_SHA: head };
+  const commands = [
+    [["rev-parse", "--is-shallow-repository"], "false\n"],
+    [["rev-parse", "HEAD"], `${head}\n`],
+    [["merge-base", "--is-ancestor", before, head], ""],
+    [["diff", "--no-ext-diff", "--no-renames", "--ignore-submodules=none",
+      "--name-only", "-z", `${before}..${head}`, "--"], "openspec/changes/archive/example/spec.md\0"],
+  ];
+  let commandIndex = 0;
+  assert.equal(classifyPaths(script, push, args => {
+    const [expected, result] = commands[commandIndex++];
+    assert.deepEqual([...args], expected);
+    return Buffer.from(result);
+  }), true);
+  assert.equal(commandIndex, commands.length);
+
+  const git = ([command, arg]) => Buffer.from(
+    command === "rev-parse" && arg === "--is-shallow-repository" ? "false\n" : `${head}\n`);
+  for (const overrides of [
+    { PUSH_REF: "refs/heads/topic" }, { PUSH_FORCED: "true" }, { PUSH_FORCED: "" },
+    { BEFORE_SHA: "" }, { BEFORE_SHA: "0".repeat(40) }, { BEFORE_SHA: "--invalid" },
+    { MERGE_SHA: "0".repeat(40) }, { MERGE_SHA: "g".repeat(40) }, { CHECKOUT_OUTCOME: "failure" },
+  ]) {
+    assert.equal(classifyPaths(script, { ...push, ...overrides }, git), false, JSON.stringify(overrides));
+  }
+  assert.equal(classifyPaths(script, push, () => Buffer.from("true\n")), false, "shallow checkout");
+  assert.equal(classifyPaths(script, push, git), false, "truncated diff");
+  assert.equal(classifyPaths(script, push, args => {
+    if (args[0] === "diff") throw new Error("Git diff failed");
+    return git(args);
+  }), false, "Git failure");
 });
 
 test("aggregate runs the actual gate over every result combination", async () => {

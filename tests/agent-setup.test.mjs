@@ -18,9 +18,37 @@ import { auditVersion, reportedVersion } from "../skills/software-development/op
 
 const windowsHost = process.platform === "win32";
 const executableName = name => windowsHost ? name + ".exe" : name;
-// Windows can briefly retain directory handles after fixture processes exit.
-// Recursive rm retries EBUSY and EPERM with bounded linear backoff.
-const removeFixture = root => rmSync(root, { recursive: true, force: true, maxRetries: windowsHost ? 12 : 5, retryDelay: 100 });
+const retryableCleanupErrors = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
+
+async function removeFixture(root) {
+  if (!windowsHost) {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    return;
+  }
+  // Handles can briefly outlive fixture processes. The retry delays total 5.5 seconds.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt === 10 || !retryableCleanupErrors.has(error.code)) throw error;
+      await delay((attempt + 1) * 100);
+    }
+  }
+}
+
+function registerFixtureCleanup(t, root, remove = removeFixture) {
+  const previousPath = process.env.PATH;
+  t.after(() => {
+    if (windowsHost) {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    }
+    return remove(root);
+  });
+  if (windowsHost) process.env.PATH = root;
+}
+
 let nativeFixture;
 function executableFixture(root, name, shellBody) {
   const command = path.join(root, executableName(name));
@@ -53,12 +81,7 @@ class Fixture {
 }
 function fixture(t) {
   const root = privateTemporaryDirectory("agent-setup-");
-  t.after(() => removeFixture(root));
-  if (windowsHost) {
-    const previousPath = process.env.PATH;
-    process.env.PATH = root;
-    t.after(() => { process.env.PATH = previousPath; });
-  }
+  registerFixtureCleanup(t, root);
   const directory = path.join(root, "host");
   const workspace = path.join(root, "workspace");
   mkdirSync(directory, { mode: 0o700 });
@@ -71,6 +94,27 @@ function fixture(t) {
     roles: { orchestrator: codex, implementer: codex, helper: null }, interPacketDelayMs: 100, maxBudgetUsd: 1,
     reviewer: { client: "claude", model: "claude-fixture", timeoutMs: 5000 } } };
 }
+
+test("Windows fixture teardown restores PATH even when removal fails", { skip: !windowsHost && "requires Windows PATH isolation" }, () => {
+  const previousPath = process.env.PATH;
+  const root = path.resolve("agent-setup-fixture-path");
+  const callbacks = [];
+  const locked = Object.assign(new Error("fixture remains locked"), { code: "EBUSY" });
+  try {
+    registerFixtureCleanup({ after: callback => callbacks.push(callback) }, root, directory => {
+      assert.equal(directory, root);
+      assert.equal(process.env.PATH, previousPath);
+      throw locked;
+    });
+    assert.equal(process.env.PATH, root);
+    assert.equal(callbacks.length, 1);
+    assert.throws(callbacks[0], error => error === locked);
+    assert.equal(process.env.PATH, previousPath);
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  }
+});
 
 test("Windows verifies private ACLs beyond the legacy path limit", { skip: !windowsHost && "requires native NTFS ACLs" }, (t) => {
   const root = privateTemporaryDirectory("long-acl-");
