@@ -614,7 +614,9 @@ function fixtureShell() {
   const gitShell = path.resolve(gitExecPath, "../../..", "usr", "bin", "sh.exe");
   return existsSync(gitShell) ? gitShell : "sh";
 }
-const shell = (code, bindings) => run(fixtureShell(), ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
+let cachedFixtureShell;
+const shell = (code, bindings) =>
+  run(cachedFixtureShell ??= fixtureShell(), ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
 const privateNote = "_meta/local.md";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 

@@ -173,29 +173,29 @@ test("Windows shim probe settles the descendant on timeout", { skip: process.pla
   t.after(() => removeFixture(root));
   const escape = (file) => file.replaceAll("'", "''");
   const child = executableFixture(root, "wait", "").path;
-  const witness = path.join(root, "child-pid.txt");
-  writeFileSync(path.join(root, "openspec.ps1"), `
-    $psi = [Diagnostics.ProcessStartInfo]::new('${escape(child)}', '--timeout-witness "${escape(witness)}"')
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $worker = [Diagnostics.Process]::Start($psi)
-    $worker.WaitForExit()
-  `);
-  // Each probe settles before returning. Retry only when a cold launch failed
-  // to reach the child's first instruction within the production deadline.
+  // Retry only when a cold launch failed to reach the witness write.
   for (let attempt = 0; attempt < 2; attempt++) {
+    const shimDirectory = path.join(root, "attempt-" + attempt);
+    mkdirSync(shimDirectory);
+    const witness = path.join(shimDirectory, "child-pid.txt");
+    writeFileSync(path.join(shimDirectory, "openspec.ps1"), `
+      $psi = [Diagnostics.ProcessStartInfo]::new('${escape(child)}', '--timeout-witness "${escape(witness)}"')
+      $psi.UseShellExecute = $false
+      $psi.CreateNoWindow = $true
+      $worker = [Diagnostics.Process]::Start($psi)
+      $worker.WaitForExit()
+    `);
     const started = performance.now();
-    const record = detectAgents({ searchPath: root }).find(({ client }) => client === "openspec");
+    const record = detectAgents({ searchPath: shimDirectory }).find(({ client }) => client === "openspec");
     assert.equal(record.status, "unavailable");
-    if (existsSync(witness)) {
-      assert.ok(performance.now() - started >= 5000, "the shim probe must reach its timeout");
-      break;
-    }
+    if (!existsSync(witness)) continue;
+    assert.ok(performance.now() - started >= 5000, "the shim probe must reach its timeout");
+    const pid = Number(readFileSync(witness, "utf8"));
+    assert.ok(Number.isSafeInteger(pid) && pid > 0);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    return;
   }
-  assert.ok(existsSync(witness), "the shim descendant must publish its PID before timing out");
-  const pid = Number(readFileSync(witness, "utf8"));
-  assert.ok(Number.isSafeInteger(pid) && pid > 0);
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.fail("the shim descendant must publish its PID before timing out");
 });
 test("discovery redacts raw output and keeps present pilots unsupported", (t) => {
   const { root, executable, codex } = fixture(t);

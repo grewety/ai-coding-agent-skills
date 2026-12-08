@@ -262,9 +262,12 @@ export function printTimings(timings, root) {
     let end = -Infinity;
     for (const file of files) {
       try {
-        if (path.dirname(path.resolve(file)) !== root ||
-            !lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [name, null];
-        const span = JSON.parse(readFileSync(file, "utf8"));
+        const resolved = path.resolve(file);
+        const relative = path.relative(root, resolved);
+        if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative) ||
+            !lstatSync(resolved, { throwIfNoEntry: false })?.isFile() ||
+            path.relative(root, realpathSync(resolved)) !== relative) return [name, null];
+        const span = JSON.parse(readFileSync(resolved, "utf8"));
         if (!Array.isArray(span) || span.length !== 2 || !span.every(Number.isFinite) ||
             span[0] < 0 || span[1] < span[0]) return [name, null];
         start = Math.min(start, span[0]);

@@ -45,7 +45,24 @@ matrix job to pass when the native route is selected.
 - **WHEN** the project assesses the 270-second native job wall-time target
 - **THEN** it credits the target only after comparable hosted wall-clock measurements
 
-### Requirement: Duration-weighted test-file partitioning
+### Requirement: Measured shard file durations
+
+Explicit shard runs SHALL emit one final JSON timing summary in filename order. The summary SHALL use original test filenames and measured wall milliseconds. A split file spans its first process start through its last process exit. The runner SHALL report null for an affected file when its timing record is missing, unreadable, malformed, or incomplete and SHALL preserve the test exit status.
+
+#### Scenario: Report the completed shard
+
+- **WHEN** a shard executes test files or the fixture runner is invoked with `TEST_SHARD_TIMINGS=1`
+- **THEN** the final `TEST_SHARD_TIMINGS_MS` line reports one entry per selected file
+
+#### Scenario: Report interrupted telemetry
+
+- **WHEN** a fixture leaves a truncated or invalid timing record
+- **THEN** the final timing summary reports null for that test file and retains complete measurements for other files
+- **AND** the runner returns the test exit status
+
+## ADDED Requirements
+
+### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
 The shard command SHALL assign whole files in descending estimated duration to the least-loaded eligible shard, using the platform job weight registry when available. Windows and macOS assignments SHALL separate the specified hotspots. Assignments SHALL be deterministic, disjoint and nonempty. The command SHALL reject malformed or out-of-range shard selections before running tests and SHALL support filename and JSON inspection without executing the selected files.
 
@@ -70,36 +87,23 @@ The shard command SHALL assign whole files in descending estimated duration to t
 - **AND** the two Direct-CLI review suites occupy different shards
 - **AND** delivery runtime occupies a different shard from each PR-fix lineage suite and Direct-CLI review runtime
 
-#### Scenario: Separate former native tail cohorts
-
-- **WHEN** the current Windows or macOS CI inventory is partitioned
-- **THEN** on Windows, delivery-operations briefs and Direct-CLI review runtime occupy different shards, and low-touch delivery and delivery-operations supervisor occupy different shards
-- **AND** on macOS, Task-Guided PR-fix lineage and incremental review occupy different shards
-
 #### Scenario: Refuse an invalid shard
 
 - **WHEN** the shard index or total is malformed or out of bounds
 - **THEN** the command exits nonzero without running tests
 
-#### Scenario: Separate the Wave 23 tail suites
+#### Scenario: Separate former native tail cohorts
 
 - **WHEN** the current Windows or macOS CI inventory is partitioned
 - **THEN** on Windows, delivery-operations briefs, Direct-CLI review receipts, and delivery operations occupy three distinct shards, and delivery runtime and delivery-operations supervisor occupy different shards
+- **AND** on Windows, delivery-operations briefs and Direct-CLI review runtime occupy different shards, and low-touch delivery and delivery-operations supervisor occupy different shards
 - **AND** on macOS, Direct-CLI review runtime, Task-Guided PR-fix lineage, and low-touch delivery occupy three distinct shards
 - **AND** on macOS, incremental review, protected finish, and Goal-First PR-fix lineage occupy three distinct shards
+- **AND** on macOS, Task-Guided PR-fix lineage and incremental review occupy different shards
 - **AND** regression tests name the cohorts independently of the scheduler's hotspot groups
 
-### Requirement: Measured shard file durations
+## REMOVED Requirements
 
-Explicit shard runs SHALL emit one final JSON timing summary in filename order. The summary SHALL use original test filenames and measured wall milliseconds. A split file spans its first process start through its last process exit. The runner SHALL report null for an affected file when its timing record is missing, unreadable, malformed, or incomplete and SHALL preserve the test exit status.
+### Requirement: Duration-weighted test-file partitioning
 
-#### Scenario: Report the completed shard
-
-- **WHEN** a shard executes test files or the fixture runner is invoked with `TEST_SHARD_TIMINGS=1`
-- **THEN** the final `TEST_SHARD_TIMINGS_MS` line reports one entry per selected file
-
-#### Scenario: Report interrupted telemetry
-
-- **WHEN** a fixture leaves a truncated or invalid timing record
-- **THEN** the final timing summary reports null for that test file and retains complete measurements for other files
-- **AND** the runner returns the test exit status
+**Reason**: Replaced by `Duration-weighted test-file partitioning with hotspot separation`, which retains the partitioning contract and consolidates the two tail cohort scenarios.

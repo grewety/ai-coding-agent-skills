@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -162,7 +162,13 @@ test("a timed fixture run ends with one deterministic per-file wall-time summary
 });
 
 test("incomplete timing files leave other measurements intact", (t) => {
-  const root = makePrivateTempDir("shard-timings-", t);
+  const scratch = makePrivateTempDir("shard-timings-", t);
+  const root = path.join(scratch, "timings");
+  const outside = path.join(scratch, "outside");
+  mkdirSync(path.join(root, "00001"), { recursive: true });
+  mkdirSync(outside);
+  writeFileSync(path.join(outside, "outside.timing.json"), "[100,200]");
+  symlinkSync(outside, path.join(root, "linked"), process.platform === "win32" ? "junction" : "dir");
   const timing = (name, contents) => {
     const file = path.join(root, name);
     writeFileSync(file, contents);
@@ -176,16 +182,18 @@ test("incomplete timing files leave other measurements intact", (t) => {
 
   printTimings(new Map([
     ["complete.test.mjs", [first, last]],
-    ["escaped.test.mjs", [path.join(root, "..", "escaped.json")]],
+    ["escaped.test.mjs", [[root, "..", "outside", "outside.timing.json"].join(path.sep)]],
+    ["linked.test.mjs", [path.join(root, "linked", "outside.timing.json")]],
     ["missing.test.mjs", [path.join(root, "missing.json")]],
+    ["nested.test.mjs", [timing(path.join("00001", "nested.timing.json"), "[110,245]")]],
     ["not-a-file.test.mjs", [unreadable]],
     ["reversed.test.mjs", [timing("reversed.json", "[200,100]")]],
     ["truncated.test.mjs", [first, timing("truncated.json", "[150,")]],
     ["wrong-shape.test.mjs", [timing("wrong-shape.json", '["100",200]')]],
   ]), root);
   assert.deepEqual(log.mock.calls.map(call => call.arguments), [[
-    'TEST_SHARD_TIMINGS_MS {"complete.test.mjs":225,"escaped.test.mjs":null,"missing.test.mjs":null,"not-a-file.test.mjs":null,' +
-    '"reversed.test.mjs":null,"truncated.test.mjs":null,"wrong-shape.test.mjs":null}',
+    'TEST_SHARD_TIMINGS_MS {"complete.test.mjs":225,"escaped.test.mjs":null,"linked.test.mjs":null,"missing.test.mjs":null,' +
+    '"nested.test.mjs":135,"not-a-file.test.mjs":null,"reversed.test.mjs":null,"truncated.test.mjs":null,"wrong-shape.test.mjs":null}',
   ]]);
 });
 
