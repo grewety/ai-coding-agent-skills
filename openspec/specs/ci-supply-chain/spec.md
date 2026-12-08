@@ -167,7 +167,7 @@ The release scan SHALL resolve the scanner and its sibling `tools.*` imports fro
 - **WHEN** the selected scanner or a required selected dependency is missing or fails to load, or the endpoint fails package validation or the community scan
 - **THEN** the command reports failure and exits nonzero
 
-### Requirement: Route eligible pull requests to focused verification
+### Requirement: Route eligible pull requests and main pushes to focused verification
 
 For pull requests, the workflow SHALL select fast verification only for a successfully classified, nonempty pull-request diff confined to `README.md`, `AGENTS.md`, `.github/AGENTS.md`, `openspec/` descendants or `docs/` descendants, matched case-sensitively. It SHALL classify the complete NUL-delimited diff from the verified event commits' merge base to their head.
 
@@ -215,3 +215,18 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 
 - **WHEN** an eligible pull request or main push reaches fast verification
 - **THEN** Ubuntu installs locked repository dependencies, runs OpenSpec 2.3.0 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
+
+### Requirement: Bounded Pages parity checking
+
+The Pages parity CLI SHALL compare every built file using 1–32 concurrent workers, defaulting to eight and preserving per-file retries and timeouts.
+
+#### Scenario: Configure the worker limit
+
+- **WHEN** running the CLI with existing positional arguments
+- **THEN** retain their meaning and accept either a fifth positional limit or `--concurrency`
+- **AND** reject missing, invalid or conflicting limits before fetching
+
+#### Scenario: Completion order varies
+
+- **WHEN** files fail out of order
+- **THEN** report failures in path order

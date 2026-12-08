@@ -130,7 +130,7 @@ The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimm
 
 - **WHEN** the file token is whitespace-only or the expiry is invalid or at or before the current time
 - **THEN** the runner rejects the credentials before launching and reports the cause without exposing credential contents
-- **AND** an expired credential reports `claude -p "ok" --max-turns 1` as a refresh step
+- **AND** an expired credential reports `claude -p "ok" --max-turns 2` or `claude auth login` as a refresh step
 
 ### Requirement: Prior approval advisories
 
