@@ -41,7 +41,7 @@ The CLI SHALL validate the repository and PR selector, use only read operations,
 
 ### Requirement: Seven classified snapshot states
 
-The CLI SHALL report a single one of the following states from the observed evidence.
+The CLI SHALL report one state from the evidence. It SHALL evaluate definitive CI step failures, unresolved review threads and active work before verifying runner outages. It SHALL fetch runner-acquisition annotations only after ruling out `AIKIDO_THREAD` and `RUNNING`. The outage check gate accepts active statuses because the earlier `RUNNING` decision already intercepts them.
 
 #### Scenario: A PR is clean
 
@@ -60,7 +60,7 @@ The CLI SHALL report a single one of the following states from the observed evid
 
 #### Scenario: A verification aggregate fails after a runner acquisition outage
 
-- **WHEN** a single failed `verify` aggregate in a run has one or more failed or cancelled siblings with empty steps and bound GitHub Actions runner-acquisition failure annotations
+- **WHEN** a single failed job whose Actions name exactly matches the case-sensitive string `verify` in a run has one or more failed or cancelled siblings with empty steps and bound GitHub Actions runner-acquisition failure annotations
 - **AND** all other job and check failures are accounted for by verified runner outages or their affected aggregates, and no active work or unresolved threads take precedence
 - **THEN** the snapshot reports `RUNNER_OUTAGE_RERUNNABLE` with the run ID, the verified outage jobs and literal `gh run rerun <id> --failed` advice for each affected run
 
@@ -81,13 +81,23 @@ The CLI SHALL report a single one of the following states from the observed evid
 
 #### Scenario: Review threads require attention
 
-- **WHEN** unresolved security or other review threads exist without higher-priority failed CI steps
+- **WHEN** unresolved security or other review threads exist without a definitive higher-priority CI step failure
 - **THEN** the snapshot reports `AIKIDO_THREAD` with available file, line and bounded summary
 
 #### Scenario: A measured CI step fails
 
-- **WHEN** a non-aggregate job has a failing step or a failed `verify` aggregate lacks verified same-run runner-outage evidence that accounts for the failures
+- **WHEN** a non-aggregate job has a failing step, two or more `verify` jobs in one run have failed steps, or a failed `verify` aggregate lacks verified same-run runner-outage evidence that accounts for the failures
 - **THEN** the snapshot reports `REAL_CI_FAILURE` with the job and failed step names
+
+#### Scenario: An unresolved thread precedes possible aggregate outage verification
+
+- **WHEN** an unresolved review thread and a possible outage behind a failed aggregate coexist without a definitive CI step failure
+- **THEN** the CLI reports `AIKIDO_THREAD` and makes zero check-run annotation requests
+
+#### Scenario: Active work precedes possible aggregate outage verification
+
+- **WHEN** active work and a possible outage behind a failed aggregate coexist without a definitive CI step failure or unresolved review thread
+- **THEN** the CLI reports `RUNNING` and makes zero check-run annotation requests
 
 ### Requirement: PR snapshot CLI help
 The standalone PR snapshot CLI SHALL support help without a live transport.
