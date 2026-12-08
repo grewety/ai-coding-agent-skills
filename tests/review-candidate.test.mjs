@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/p
 import { readFileSync } from "node:fs";
 import { privatePath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import path from "node:path";
-import { scratch } from "./item55-review-concurrency.test.mjs?fixtures";
+import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { hash, jsonBytes, buildExport, prepareExport, checkExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -83,7 +83,7 @@ test("offline --admit binds runtime limits and ledger, publishes privately and r
 });
 
 test("offline admission verifies the retained phase ledger and awaits environment checks", async (t) => {
-  const root = await scratch(t);
+  const root = makePrivateTempDir("review-test-", t);
   const file = (name) => path.join(root, name);
   const ledger = path.join(root, "review-ledger");
   await mkdir(ledger, { mode: 0o700 });
@@ -495,7 +495,7 @@ test("CLI usage rejects a request-selected host override before filesystem reads
 });
 
 async function fixture(t, mode = "approach", behavior = "valid") {
-  const root = await scratch(t);
+  const root = makePrivateTempDir("review-test-", t);
   const workspace = path.join(root, "workspace");
   const change = "fixture-change";
   const prefix = "openspec/changes/" + change + "/";

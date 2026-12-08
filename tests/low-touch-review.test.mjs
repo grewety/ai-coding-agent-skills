@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { chmod, readFile, mkdir, mkdtemp, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
-import os, { homedir, tmpdir, userInfo } from "node:os";
+import { chmod, readFile, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import os, { homedir, userInfo } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
@@ -13,6 +13,7 @@ import { classifyUpstream } from "../skills/autonomous-ai-agents/autonomous-impl
 import { admitDirectReceipt, admitReceipt, candidateResult, reviewPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { checkCitationCoverage, citationDispositionMatches } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 
+import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { execFixtureSync } from "./test-shards.mjs";
 import { fileURLToPath } from "node:url";
 
@@ -162,8 +163,7 @@ test("planned review checks both remaining review count and retained token charg
 });
 
 test("a conflicting admission leaves the existing admission and rolls back its staged cost record", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-cost-publication-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("review-cost-publication-", t);
   const admission = path.join(root, "admission.json");
   const stage = path.join(root, "admission-stage.json");
   const cost = path.join(root, "cost-control.json");
@@ -206,8 +206,7 @@ test("versioned policy rejects mixed units, missing token bounds and malformed d
 });
 
 test("unreported and halted token reservations count across later invocations", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "token-ledger-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("token-ledger-", t);
   const policy = reviewAuthority(optIn({ budget: tokenBudget }), { phase: "execution" });
   const request = (attempt, target, invocations) => {
     const binding = scope(attempt, "execution", 1, target);
@@ -242,8 +241,7 @@ test("unreported and halted token reservations count across later invocations", 
 });
 
 test("fallback holds reserve two invocations for each distinct ledger packet", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "fallback-packets-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("fallback-packets-", t);
   for (const budget of [{ ...tokenBudget, maxChangeTokens: 50, maxPackets: 2 },
     { schemaVersion: 2, mode: "unlimited", maxPackets: 2 }]) {
     const ledger = path.join(root, budget.mode);
@@ -273,9 +271,13 @@ test("fallback holds reserve two invocations for each distinct ledger packet", a
   }
 });
 
+test("fixture temp is owner-private and can be pinned as a review ledger", async (t) => {
+  const root = makePrivateTempDir("private-ledger-", t);
+  assert.ok(await ledgerIdentity(root, []));
+});
+
 test("standalone exact grants bind the budget and ledger in both modes", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "standalone-budget-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("standalone-budget-", t);
   for (const budget of [reviewBudget(tokenBudget), reviewBudget({ schemaVersion: 2, mode: "unlimited" })]) {
     const ledger = path.join(root, budget.mode);
     await mkdir(ledger, { mode: 0o700 });
@@ -383,8 +385,7 @@ test("assigned export findings block the review without entering Git carryover",
 });
 
 test("citation closure binds the first assigned postimage, exact excerpt and relevant hunk", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "citation-hunks-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("citation-hunks-", t);
   const git = (...args) => execFixtureSync("git", ["-C", root, "-c", "user.name=Fixture",
     "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8",
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" } }).trim();
@@ -432,8 +433,7 @@ test("citation closure binds the first assigned postimage, exact excerpt and rel
 });
 
 test("citation settlements carry the outstanding chain from execution through finish", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "citation-ledger-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("citation-ledger-", t);
   const policy = reviewAuthority(optIn({ budget: { schemaVersion: 2, mode: "unlimited", maxRounds: 3 } }), { phase: "execution" });
   const run = (attempt, phase, target, prior = null) => {
     const { upperUsdMicros, ...binding } = scope(attempt, phase, 1, target);
@@ -457,8 +457,7 @@ test("citation settlements carry the outstanding chain from execution through fi
 });
 
 test("large token settlements remain readable on idempotent settlement and later admission", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "large-settlement-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("large-settlement-", t);
   const policy = reviewAuthority(optIn({ budget: { ...tokenBudget, maxRunTokens: 320, maxChangeTokens: 400 } }), { phase: "execution" });
   const run = (attempt, target, invocations) => {
     const { upperUsdMicros, ...binding } = scope(attempt, "execution", 1, target);
@@ -476,8 +475,7 @@ test("large token settlements remain readable on idempotent settlement and later
 });
 
 test("schema-4 role-bound hosts retain USD review admission", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "legacy-role-budget-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("legacy-role-budget-", t);
   const ledger = path.join(root, "ledger");
   await mkdir(ledger, { mode: 0o700 });
   const admission = { schemaVersion: 1, configurationSha256: digest, ledger, phase: "execution", phaseGrant: {
@@ -539,8 +537,7 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
 });
 
 test("reservation rejects invalid packet counts", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "invalid-packets-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("invalid-packets-", t);
   const policy = reviewAuthority(optIn({ maxPackets: 10 }), { phase: "execution" });
   await assert.rejects(claimReviewRun({ root, excluded: [], policy, scope: { ...scope("negative"), invocations: -1 } }), /reservation/);
   const first = await claimReviewRun({ root, excluded: [], policy, scope: scope("valid") });
@@ -550,8 +547,7 @@ test("reservation rejects invalid packet counts", async (t) => {
 });
 
 test("review cost includes all packets and probe, and a durable per-change claim rejects replay and excess", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "ls-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("ls-", t);
   const policy = reviewAuthority(optIn({ maxReviews: 2, maxTotalUsd: 5 }), { phase: "execution" });
   const one = scope("first", "planning", 3_000_000);
   const two = scope("second", "execution", 2_000_000, "c".repeat(40));
@@ -596,8 +592,7 @@ test("review cost includes all packets and probe, and a durable per-change claim
 });
 
 test("prospective packet cap includes earlier reservations in the durable ledger", async t => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "packet-cap-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("packet-cap-", t);
   const policy = reviewAuthority(optIn({ maxReviews: 12, maxTotalUsd: 30, maxPackets: 10 }), { phase: "execution" });
   await claimReviewRun({ root, excluded: [], policy, scope: { ...scope("first", "execution", 1_000_000), invocations: 9 } });
   await assert.rejects(claimReviewRun({ root, excluded: [], policy,
@@ -628,8 +623,7 @@ test("native cost telemetry is extracted independently of receipt validity", () 
 });
 
 test("settlement releases only verified cost and is immutable and idempotent", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-settlement-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("review-settlement-", t);
   const policy = reviewAuthority(optIn({ maxReviews: 5, maxTotalUsd: 3 }), { phase: "execution" });
   const first = { root, excluded: [], policy, scope: scope("settled", "execution", 2_000_000) };
   const result = { settled: true, statusSha256: digest, costTelemetry: [{ state: "present", usdMicros: 0 }, { state: "present", usdMicros: 500_000 }] };
@@ -650,8 +644,7 @@ test("settlement releases only verified cost and is immutable and idempotent", a
 });
 
 test("halted reviews charge launched packets and retain uncertain settlement markers", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-halted-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("review-halted-", t);
   const policy = reviewAuthority(optIn({ maxReviews: 5, maxTotalUsd: 10 }), { phase: "execution" });
   const spend = { root, excluded: [], policy, scope: { ...scope("halted", "execution", 4_000_000), invocations: 4 } };
   const result = { settled: true, statusSha256: digest, costTelemetry: [
@@ -678,8 +671,7 @@ test("halted reviews charge launched packets and retain uncertain settlement mar
 });
 
 test("automatic recoveries use a separate bounded count and retain spend limits", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-recovery-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("review-recovery-", t);
   const policy = reviewAuthority(optIn({ maxReviews: 1, maxAutoRecoveries: 1, maxTotalUsd: 3 }), { phase: "execution" });
   const first = { root, excluded: [], policy, scope: scope("primary", "execution", 1_000_000) };
   await withDirectReviewSettlement(first, async () => ({ settled: true, statusSha256: digest, costTelemetry: [] }));
@@ -696,8 +688,7 @@ test("automatic recoveries use a separate bounded count and retain spend limits"
 });
 
 test("approach baseline reset requires a cleared correction and unchanged target", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-reset-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("review-reset-", t);
   const policy = reviewAuthority(optIn({ maxReviews: 1 }), { phase: "planning" });
   const primary = { root, excluded: [], policy, scope: { ...scope("initial", "planning"), purpose: "approach" } };
   await withDirectReviewSettlement(primary, async () => ({ settled: true, statusSha256: digest, costTelemetry: [] }));
@@ -709,8 +700,7 @@ test("approach baseline reset requires a cleared correction and unchanged target
 });
 
 test("token reviews exclude verified recoveries from the ordinary round cap", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "token-recovery-rounds-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("token-recovery-rounds-", t);
   const budget = { ...tokenBudget, maxChangeTokens: 50, maxRounds: 2 };
   const policy = reviewAuthority(optIn({ budget }), { phase: "execution" });
   const run = (attempt, target = sha) => {
@@ -733,8 +723,7 @@ test("token reviews exclude verified recoveries from the ordinary round cap", as
 
 async function extensionFixture(t, packetCeiling) {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2030-01-01T00:01:00.000Z") });
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-extension-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("review-extension-", t);
   const ledger = await mkdtemp(path.join(root, "ledger-"));
   const plan = { change: scope("initial").change, plan: sha, planDigest: digest, policyRevision: sha,
     approvalReference: "operator:approval", executionReference: "operator:execution" };
@@ -864,8 +853,7 @@ test("signed packet extensions raise only the applicable ledger allowance", asyn
 });
 
 test("the integrated token policy admits a charter and two multi-packet execution rounds", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "two-review-rounds-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("two-review-rounds-", t);
   const workspace = path.join(root, "repo");
   const ledger = path.join(root, "ledger");
   await Promise.all([mkdir(workspace, { mode: 0o700 }), mkdir(ledger, { mode: 0o700 })]);
@@ -937,8 +925,7 @@ test("the integrated token policy admits a charter and two multi-packet executio
 });
 
 test("a token-mode signed packet extension preserves the change's token limit", async (t) => {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "token-packet-extension-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("token-packet-extension-", t);
   const budget = { ...tokenBudget, maxRunTokens: 40, maxChangeTokens: 45, maxPackets: 5, maxRounds: 4 };
   const integrated = optIn({ budget });
   const policy = reviewAuthority(integrated, { phase: "execution", budget: { ...budget, maxPackets: 1 } });
@@ -948,8 +935,7 @@ test("a token-mode signed packet extension preserves the change's token limit", 
   const expect = { schemaVersion: 2, requestSha256: digest, exportSha256: digest, configurationSha256: digest, runtime };
   const config = { schemaVersion: 4, client: "codex", packetConcurrency: 1 };
   const ledgerPin = await ledgerIdentity(root, []);
-  const records = await mkdtemp(path.join(await realpath(tmpdir()), "token-packet-records-"));
-  t.after(() => rm(records, { recursive: true, force: true }));
+  const records = makePrivateTempDir("token-packet-records-", t);
   const file = path.join(records, "admission.json");
   const keyFile = path.join(records, "operator-key.json");
   const grantFile = path.join(records, "extension.json");

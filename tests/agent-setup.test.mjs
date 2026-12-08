@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
+import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { applySetup, previewSetup, readWorksetOpener } from "../skills/software-development/openspec-delivery/scripts/agent-setup.mjs";
 import { hashBytes, inspectPinnedFile, jsonBytes, privatePath, privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 import { readRoleBindings } from "../skills/software-development/openspec-delivery/scripts/agent-role-config.mjs";
@@ -97,7 +97,7 @@ test("version audits preserve observed identity and independent checks", (t) => 
 });
 
 test("Windows discovery validates script shims but native resolution still requires an executable", { skip: process.platform !== "win32" }, (t) => {
-  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "agent-shim-"));
+  const root = makePrivateTempDir("agent-shim-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const extension of [".cmd", ".ps1", ".bat"]) {
     const file = path.join(root, "openspec" + extension);
@@ -162,7 +162,7 @@ test("Windows discovery validates script shims but native resolution still requi
 });
 
 test("Windows shim probe settles the descendant on timeout", { skip: process.platform !== "win32" }, (t) => {
-  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "agent-shim-timeout-"));
+  const root = makePrivateTempDir("agent-shim-timeout-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const escape = (file) => file.replaceAll("'", "''");
   const child = path.join(root, "wait.cjs");

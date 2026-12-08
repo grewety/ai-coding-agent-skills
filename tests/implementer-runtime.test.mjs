@@ -9,7 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { change, explicitHost, fixture, repository, startupWarning } from "./implementer-runtime-fixtures.mjs";
+import { change, explicitHost, fixture as runtimeFixture, repository, startupWarning } from "./implementer-runtime-fixtures.mjs";
+import { withPrivateFixtureParent } from "./helpers/private-temp.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { checkCheckout, checkoutStatus, loadAuthority, privateCheckoutIdentity, validateInvocation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
 import { claimPath, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
@@ -28,6 +29,10 @@ const probe = async () => ({ proof: [{ mode: "read-only", quiescent: true }, { m
 const run = (f, entries, extra = {}) => runImplementers(entries, { registry: f.registry, runProbe: probe, ...extra });
 const attemptDirectory = (f, attempt) => path.join(claimPath(f.registry, repository, change), "attempt-" + attempt);
 const resultPath = (f, name) => path.join(f.evidence, name, "result.json");
+
+function fixture(t, ...args) {
+  return withPrivateFixtureParent(t, () => runtimeFixture(t, ...args));
+}
 
 test("checkout admission resolves registered linked worktrees with native Git paths", async (t) => {
   const f = await fixture(t, "native-checkout-paths");

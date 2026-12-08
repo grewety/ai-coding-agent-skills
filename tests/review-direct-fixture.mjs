@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import fsPromises, { chmod, copyFile, mkdir, rename, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveInstalledExecutable, resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
-import { privatePath, trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
+import { trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { copyGitTemplate } from "./git-fixture-template.mjs";
+import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.mjs";
 
 export const session = "bbfc24d7-10be-4db1-9bf0-6d17803ceb6b";
 const windows = process.platform === "win32";
@@ -161,36 +162,31 @@ if ready != b"child-ready" or child.poll() is not None:
 print("child-ready", flush=True)
 `;
 
-function privateWindowsRoot(root) {
-  if (privatePath(root)) return;
-  const system = process.env.SystemRoot;
-  execFileSync(path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-    ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", String.raw`
-      $ErrorActionPreference = 'Stop'
-      $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
-      $acl = [Security.AccessControl.DirectorySecurity]::new()
-      $acl.SetOwner($user)
-      $acl.SetAccessRuleProtection($true, $false)
-      $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl',
-        'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-      [IO.Directory]::SetAccessControl($env:FIXTURE_ROOT, $acl)`],
-    { env: { SystemRoot: system, WINDIR: system, FIXTURE_ROOT: path.toNamespacedPath(root) }, timeout: 20000 });
+async function withSyntheticGrokDiscovery(t, root, run) {
+  const outsideFixture = new Set();
+  for (let directory = path.dirname(root); ; directory = path.dirname(directory)) {
+    outsideFixture.add(path.join(directory, ".grok"));
+    if (directory === path.dirname(directory)) break;
+  }
+  const nativeLstat = fsPromises.lstat;
+  // The runtime walks physical ancestors even with a synthetic HOME and Git root.
+  // Keep the fixture-local configuration check and every other lookup intact.
+  const stat = t.mock.method(fsPromises, "lstat", async (file, ...args) => {
+    if (outsideFixture.has(file)) throw Object.assign(new Error("Fixture configuration absent"), { code: "ENOENT" });
+    return nativeLstat(file, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    return await run();
+  } finally {
+    stat.mock.restore();
+    syncBuiltinESMExports();
+  }
 }
 
-export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, standalone = false, compactReceipt = mode === "approach" } = {}) {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "direct-fixture-"));
-  t.after(async () => {
-    async function unlock(directory) {
-      await chmod(directory, 0o700);
-      for (const entry of await readdir(directory, { withFileTypes: true })) {
-        if (entry.isDirectory()) await unlock(path.join(directory, entry.name));
-        else if (windows && entry.isFile()) await chmod(path.join(directory, entry.name), 0o600);
-      }
-    }
-    await unlock(root);
-    await rm(root, { recursive: true, force: true });
-  });
-  if (windows) privateWindowsRoot(root);
+export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, standalone = false, compactReceipt = mode === "approach", tempParent } = {}) {
+  const createRoot = () => makePrivateTempDir("direct-fixture-", t);
+  const root = tempParent ? await withFixtureTempDir(t, tempParent, createRoot) : createRoot();
   await Promise.all(["home", "bin", "ledger"].map((name) => mkdir(path.join(root, name), { mode: 0o700 })));
   const workspace = path.join(root, "workspace");
   const nullDevice = windows ? "NUL" : "/dev/null";
@@ -628,6 +624,7 @@ os.execv(node, [node, str(source), *args])
   const flags = ["--request", file("request.json"), "--expect", file("expect.json"), "--export", file("export")];
   const hostFlags = ["--host-config", file("host.json")];
   const evidenceFlags = ["--output", output];
-  return { root, file, env, git, workspace, expect, flags, hostFlags, evidenceFlags, output, gitDirs, request, changedFiles,
+  const withDiscovery = (run) => client === "grok" ? withSyntheticGrokDiscovery(t, root, run) : run();
+  return { root, file, env, git, workspace, expect, flags, hostFlags, evidenceFlags, output, gitDirs, request, changedFiles, withDiscovery,
     admissionFlags: ["--admission", file("admission.json")] };
 }
