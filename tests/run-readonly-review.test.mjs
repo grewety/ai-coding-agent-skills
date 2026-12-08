@@ -324,6 +324,22 @@ test("review pins the base when its ref advances and still rejects a changed HEA
   } }), /changed during review/);
 });
 
+test("review withholds the verdict if the pinned base ceases to be an ancestor", async t => {
+  const { root, repo, git, head, base } = await fixture(t);
+  const output = path.join(root, "verdict.json");
+  await assert.rejects(runReview(["--repo", repo, "--base", base, "--head", head, "--out", output], {
+    launch() {
+      // Shorten the local history without moving HEAD or touching the index or worktree.
+      git("fetch", "--depth=1", "--no-write-fetch-head", ".", "refs/heads/review");
+      assert.equal(git("rev-parse", "HEAD"), head);
+      assert.equal(git("cat-file", "-t", base), "commit");
+      assert.throws(() => git("merge-base", "--is-ancestor", base, head), { status: 1 });
+      return { format: "text", stdout: JSON.stringify(approve(head)) };
+    },
+  }), { message: "Worktree changed during review: base commit or ancestry changed" });
+  await assert.rejects(readFile(output), { code: "ENOENT" });
+});
+
 test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode", async t => {
   const { root, head, args } = await fixture(t);
   const now = 1_796_700_000_000;

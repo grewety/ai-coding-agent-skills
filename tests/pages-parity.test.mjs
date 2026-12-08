@@ -42,6 +42,24 @@ test('default Pages reader rejects a file over the configured limit before fetch
   }), { message: 'Unsafe or oversized artifact' });
 });
 
+test('Pages parity forwards the default 100 MiB limit to the reader', async () => {
+  const directory = fileURLToPath(new URL('./fixtures/', import.meta.url));
+  const limits = [];
+  const bytes = Buffer.from('expected');
+  const result = await verifyPagesParity({
+    directory, base: 'https://example.invalid/',
+    reader: async (_file, maxBytes) => {
+      limits.push(maxBytes);
+      return bytes;
+    },
+    fetcher: async () => ({ status: 200, arrayBuffer: async () => bytes }),
+  });
+  assert.equal(MAX_PAGES_FILE_BYTES, 100 * 1024 * 1024);
+  assert.ok(limits.length > 0);
+  assert.deepEqual(new Set(limits), new Set([MAX_PAGES_FILE_BYTES]));
+  assert.deepEqual(result, { ok: true, files: limits.length, matched: limits.length, failures: [] });
+});
+
 test('invalid API file size limits fail before parity work', async () => {
   const directory = path.resolve('unused');
   const base = 'https://example.invalid/';

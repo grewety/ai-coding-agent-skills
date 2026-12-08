@@ -247,6 +247,9 @@ function main([action, ...args]) {
   if (action !== "create" && action !== "retire") {
     throw new Error("Usage: worktree-lifecycle.mjs <create|retire> --repo <path> --worktree <path>");
   }
+  const terminator = args.indexOf("--");
+  const optionArgs = terminator === -1 ? args : args.slice(0, terminator);
+  if (optionArgs.includes("--help") || optionArgs.includes("-h")) return console.log(usage.trimEnd());
   const options = action === "create"
     ? { ...commonOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" } }
     : { ...commonOptions, "delete-branch": { type: "boolean" }, "force-branch": { type: "boolean" } };
