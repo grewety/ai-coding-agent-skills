@@ -18,7 +18,8 @@ OpenSpec archive pushes to main currently start all eleven native jobs. The scen
 
 ### Modified Capabilities
 
-- `native-test-scheduling` updates CI routing and native fixture and shard checks.
+- `ci-supply-chain` updates verification routing, concurrency and focused suite coverage.
+- `native-test-scheduling` updates native fixture and shard checks and documents verification scheduling.
 - `openspec-integration` tightens the scenario bullet check.
 
 ## Impact

@@ -73,18 +73,12 @@ Windows agent setup fixtures SHALL use bounded retries for transient cleanup loc
 - **WHEN** the probe sees a descendant PID witness
 - **THEN** require version discovery to report unavailable, elapsed time of at least 5,000 milliseconds and an ESRCH result when checking the PID
 
-## ADDED Requirements
+### Requirement: Superseded verification cancellation
 
-### Requirement: Focused verification for allowlisted main pushes
+The verification workflow SHALL group runs by workflow and Git ref and cancel superseded runs for that group on pull requests. Pull-request verification and native verification on pushes to main SHALL remain enabled.
 
-The workflow SHALL use focused Ubuntu verification for a nonempty main push diff confined to the same case-sensitive allowlist as pull requests, after verifying the checked-out event SHA and its ancestry from the nonzero previous SHA. The workflow SHALL use the native matrix when any eligibility check fails.
+#### Scenario: Supersede an active verification run
 
-#### Scenario: Verified archive push
-
-- **WHEN** a non-force push to `refs/heads/main` has valid event SHAs, verified ancestry and a nonempty allowlisted NUL-delimited diff
-- **THEN** run the focused Ubuntu route
-
-#### Scenario: Push cannot qualify
-
-- **WHEN** a push is forced, its ref, SHAs, checkout or ancestry cannot be verified, Git fails, or the diff is empty, malformed or contains a disallowed path
-- **THEN** run the full eleven-job native matrix
+- **WHEN** another push updates the same pull request
+- **THEN** the newer run supersedes queued or running verification for that ref
+- **AND** verification for distinct refs remains independently scheduled

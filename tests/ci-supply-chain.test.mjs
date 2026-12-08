@@ -115,7 +115,7 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
   });
   assert.deepEqual(workflow.concurrency, {
     group: "${{ github.workflow }}-${{ github.ref }}",
-    "cancel-in-progress": true,
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
   });
   checkVerifyPermissions(workflow);
   const { classify, "verify-fast": fast, "verify-native": native, verify } = workflow.jobs;
@@ -205,7 +205,7 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     'test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.3.0',
     '"$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict',
     "npm run validate:openspec -- --require-issue",
-    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs",
+    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs",
     "npm run build",
   ]);
   assert.equal(verify.name, "verify");

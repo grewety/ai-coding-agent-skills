@@ -74,15 +74,17 @@ function validateScenarioBullets(source, relative) {
       continuationIndent = Infinity;
       continue;
     }
-    const listItem = /^([ \t]*)- +/.exec(line);
+    if (!inScenario) continue;
+
+    const listItem = /^[ \t]*- +/.exec(line);
     if (listItem) continuationIndent = listItem[0].length;
     else if (!line.trim()) continuationIndent = Infinity;
     const scenario = /^([ \t]*)(?:([-*+]|\d{1,9}[.)])([ \t]+))?(\*\*)?(WHEN|THEN|AND)(?:\*\*)?(?:(:)|(?=[ \t]|$))/i.exec(line);
     if (!scenario) continue;
     const [, indent, markerType, spacing, bold, keyword, colon] = scenario;
-    // Wrapped prose and indented bullet continuations can start with a conjunction.
+    // Unindented when/then/and lines need a bullet in a scenario. Indent wrapped list continuations.
     const plainLowercase = !markerType && !bold && !colon && keyword !== keyword.toUpperCase();
-    if (plainLowercase && (!inScenario || indent.length >= continuationIndent)) continue;
+    if (plainLowercase && indent.length >= continuationIndent) continue;
     if (markerType !== "-" || !spacing.startsWith(" ") || colon) {
       throw new Error(`${relative}:${index + 1}: ${keyword.toUpperCase()} scenario line must use a '- ' list bullet and an unsuffixed keyword`);
     }

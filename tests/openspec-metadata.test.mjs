@@ -133,10 +133,33 @@ test("scenario lint accepts plain and bold bullets and ignores fenced examples a
   assert.ok(result.files.includes(archived));
 });
 
+test("scenario lint ignores requirement prose before and after a scenario", async (t) => {
+  const { repo, files } = await fixture(t);
+  const source = [
+    "### Requirement: Operator instructions",
+    "1. When the operator opens the page, read the status.",
+    "When: after reviewing the prior result.",
+    "* WHEN a prerequisite is listed here.",
+    "+ **THEN**: this remains prose.",
+    "#### Scenario: Operator checks status",
+    "- **WHEN** the operator opens the page",
+    "- **THEN** the page shows the current status",
+    "### Requirement: Operator follow-up",
+    "2) **WHEN** reporting the result, include the status.",
+    "THEN use the value shown on the page.",
+    "**AND** retain the original result.",
+    "",
+  ].join("\n");
+  for (const [relative, content] of Object.entries(files).filter(([relative]) => relative.endsWith("/spec.md"))) {
+    await writeFile(path.join(repo, relative), content + source);
+  }
+  await validateMetadata({ root: repo });
+});
+
 test("scenario lint rejects missing bullets, alternative markers and colon suffixes in current specs and active deltas", async (t) => {
   const { repo, files } = await fixture(t);
   const invalid = [
-    ["* WHEN", "WHEN"], ["+ THEN", "THEN"], ["1. AND", "AND"], ["2) **WHEN**", "WHEN"],
+    ["* WHEN", "WHEN"], ["+ THEN", "THEN"], ["1. AND", "AND"], ["2) **WHEN**", "WHEN"], ["1. When", "WHEN"],
     ["**WHEN**:", "WHEN"], ["WHEN:", "WHEN"], ["- **WHEN**:", "WHEN"], ["- WHEN:", "WHEN"],
     ...["WHEN", "THEN", "AND"].flatMap(keyword => [
       [keyword, keyword], [`**${keyword}**`, keyword], [keyword.toLowerCase(), keyword],
