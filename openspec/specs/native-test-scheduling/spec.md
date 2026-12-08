@@ -135,18 +135,18 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the six Windows jobs for the current inventory
-- **THEN** the estimates use the Wave 21 per-file timing export and measured local split-suite proportions
+- **THEN** the estimates adjust prior per-file weights using the former shards' Wave 22 elapsed job times
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the three macOS jobs for the current inventory
-- **THEN** the estimates use the Wave 21 per-file timing export and measured local split-suite proportions
+- **THEN** the estimates adjust prior per-file weights using the former shards' Wave 22 elapsed job times
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** the project assesses the 255-second native shard target
+- **WHEN** the project assesses the 270-second native job wall-time target
 - **THEN** it credits the target only after comparable hosted wall-clock measurements
 
 ### Requirement: Duration-weighted test-file partitioning
@@ -178,6 +178,12 @@ invalid shard selections before executing tests.
 - **THEN** the two PR-fix lineage suites occupy different shards
 - **AND** the two Direct-CLI review suites occupy different shards
 - **AND** delivery runtime shares a shard with neither PR-fix lineage suite
+
+#### Scenario: Separate former native tail cohorts
+
+- **WHEN** the current Windows or macOS CI inventory is partitioned
+- **THEN** the leading suites from each former calibrated tail cohort occupy distinct shards
+- **AND** the regression checks identify those suites independently of the scheduler's hotspot pairs
 
 #### Scenario: Refuse an invalid shard
 
