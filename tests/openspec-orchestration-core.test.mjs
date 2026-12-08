@@ -50,7 +50,7 @@ test("portable protocol is connected to delivery and next without retiring unqua
   }
   const policyReference = await read("skills/software-development/openspec-delivery/references/delivery-policy.md");
   for (const term of ["planning-worktree", "policy-context", "resolveDeliveryPolicy", "contractChangePaths", "bindContractGrant", "verifyContractGrant", "continuationDecision", "integrated", "child-contract", "README", "legacy", "no commits", "native", "raw", "normalized", "next change"]) assert.ok(policyReference.includes(term), term);
-  for (const file of ["README.md", "docs/openspec-workflow.md", "docs/openspec-installation.md", "skills/software-development/openspec-delivery/references/continuation.md", "skills/software-development/openspec-delivery/references/guard.md", "skills/software-development/AGENTS.md"]) assert.match(await read(file), /delivery-policy\.md/);
+  for (const file of ["README.md", "docs/openspec-workflow.md", "docs/openspec-installation.md", "skills/software-development/openspec-delivery/references/operator-workflow.md", "skills/software-development/openspec-delivery/references/guard.md", "skills/software-development/AGENTS.md"]) assert.match(await read(file), /delivery-policy\.md/);
   for (const file of ["skills/AGENTS.md", "skills/autonomous-ai-agents/AGENTS.md"]) assert.match(await read(file), /portable-core\.md/);
 });
 

@@ -636,14 +636,20 @@ export async function checkCandidate({
       if (scratch) await check("scratch_cleanup", () => rmSync(scratch, { recursive: true, force: true }));
     }
   }
-  return { ok: !failures.length, durationMs: Math.round(performance.now() - start), checks, failures, warnings };
+  const headroomAlerts = warnings.filter(({ check }) => check === "packages" || check === "byte_caps");
+  return { ok: !failures.length, durationMs: Math.round(performance.now() - start), checks, failures, warnings, headroomAlerts };
 }
 
 async function main() {
   const { values } = parseArgs({ options: {
-    json: { type: "boolean" }, repo: { type: "string" }, base: { type: "string" }, "timeout-ms": { type: "string" },
+    help: { type: "boolean" }, json: { type: "boolean" }, repo: { type: "string" }, base: { type: "string" }, "timeout-ms": { type: "string" },
     "skip-build": { type: "boolean" }, "skip-openspec": { type: "boolean" }, "skip-hermes": { type: "boolean" },
   } });
+  if (values.help) {
+    console.log("Usage: node scripts/check-candidate.mjs [--repo PATH] [--base REF] [--timeout-ms MS] [--json]\n" +
+      "       [--skip-build] [--skip-openspec] [--skip-hermes]");
+    return;
+  }
   const result = await checkCandidate({
     repo: values.repo, base: values.base, skipBuild: values["skip-build"],
     skipOpenspec: values["skip-openspec"], skipHermes: values["skip-hermes"],

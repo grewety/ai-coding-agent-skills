@@ -13,6 +13,14 @@ const jobsPath = prefix + "/actions/runs/100/attempts/1/jobs?per_page=100";
 const checkPath = prefix + "/check-runs/201";
 const acquisition = "The job was not acquired by Runner of type hosted even after multiple attempts.";
 
+test("PR snapshot help exits zero without a repository selector", () => {
+  const cli = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/pr-watch-snapshot.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8", shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.match(result.stdout, /^Usage: pr-watch-snapshot\.mjs --repo OWNER\/REPO --pr NUMBER/);
+});
+
 const connection = (...nodes) => ({ totalCount: nodes.length, pageInfo: { hasNextPage: false }, nodes });
 const check = (conclusion, required = true, extra = {}) => ({
   __typename: "CheckRun", name: required ? "verify" : "Aikido Security: Deep Review",

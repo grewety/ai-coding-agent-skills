@@ -3,12 +3,67 @@
 import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { repositoryTopology, runGit, scopedGit } from "./git-environment.mjs";
+import { git as rawGit, gitReportedPath, repositoryTopology, runGit, scopedGit, verifyCommit } from "./git-environment.mjs";
 import { requireLongPaths } from "./agent-configuration.mjs";
+
+import { safePlanningPath } from "./planning-inventory.mjs";
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 function git(repo, ...args) {
   return runGit(repo, 16 * 1024 * 1024, args).toString("utf8").trimEnd();
+}
+export function ignoredOutputs(repo, generated, draft = []) {
+  requireThat(Array.isArray(generated) && generated.every(safePlanningPath), "Invalid generated output paths");
+  const raw = rawGit(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none", ...draft);
+  requireThat(!raw || raw.endsWith("\0"), "Incomplete checkout status");
+  const ignoredGenerated = [];
+  for (const entry of raw.split("\0").slice(0, -1)) {
+    if (draft.length && entry.length > 3 && /^(?: [AMTD]|[MAT][ MTD]|D |DD|AU|UD|UA|DU|AA|UU|\?\?) /.test(entry)) continue;
+    requireThat(entry.startsWith("!! "), "Dirty checkout; preserve uncommitted work");
+    const relative = entry.slice(3).replace(/\/$/, "");
+    requireThat(generated.some((root) => relative === root || relative.startsWith(`${root}/`)),
+      `Dirty checkout; unclassified ignored input: ${relative}`);
+    const file = path.join(repo, relative);
+    requireThat(safePlanningPath(relative) && realpathSync(file) === file && !lstatSync(file).isSymbolicLink(),
+      `Dirty checkout; unsafe generated path: ${relative}`);
+    ignoredGenerated.push(relative);
+  }
+  return ignoredGenerated.sort();
+}
+export const checkoutObservation = scopedGit(checkoutObservationImpl);
+function checkoutObservationImpl(repo, head, { detached = false, generated = [] } = {}) {
+  repositoryTopology(repo);
+  verifyCommit(repo, head);
+  requireThat(rawGit(repo, "rev-parse", "HEAD").trim() === head, "Checkout HEAD changed");
+  const branch = rawGit(repo, "rev-parse", "--symbolic-full-name", "HEAD").trim();
+  requireThat(detached ? branch === "HEAD" : branch.startsWith("refs/heads/"), detached ? "Expected a detached gate checkout" : "Expected an attached branch");
+  const ignoredGenerated = ignoredOutputs(repo, generated);
+  const index = rawGit(repo, "ls-files", "-v", "-z").split("\0").filter(Boolean);
+  requireThat(index.every((entry) => entry.startsWith("H ")), "Dirty checkout; unsupported Git index entries or flags");
+  return { head, tree: rawGit(repo, "rev-parse", `${head}^{tree}`).trim(), ignoredGenerated };
+}
+
+export const standaloneCheckoutObservation = scopedGit(standaloneCheckoutObservationImpl);
+function standaloneCheckoutObservationImpl(repo, head) {
+  const metadata = path.join(repo, ".git");
+  const root = lstatSync(repo);
+  const gitDir = lstatSync(metadata, { throwIfNoEntry: false });
+  requireThat(root.isDirectory() && realpathSync(repo) === repo && gitDir?.isDirectory() && realpathSync(metadata) === metadata &&
+    gitReportedPath(repo, "--show-toplevel") === repo && gitReportedPath(repo, "--absolute-git-dir") === metadata &&
+    gitReportedPath(repo, "--path-format=absolute", "--git-common-dir") === metadata,
+  "Expected a standalone detached clone with its own Git directory");
+  for (const name of ["objects", "objects/info", "objects/pack", "refs", "HEAD", "index", "config"]) {
+    const file = path.join(metadata, name);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    requireThat(!stat || !stat.isSymbolicLink() && realpathSync(file) === file,
+      "Harness clone aliases external Git metadata or objects");
+  }
+  for (const name of ["commondir", "worktrees", "objects/info/alternates", "objects/info/http-alternates"]) {
+    requireThat(!lstatSync(path.join(metadata, name), { throwIfNoEntry: false }),
+      "Harness clone shares external Git metadata or objects");
+  }
+  const checkout = checkoutObservation(repo, head, { detached: true });
+  return { ...checkout, root: [root.dev, root.ino], gitDir: [gitDir.dev, gitDir.ino] };
 }
 export function hasControlCharacter(value) {
   for (let index = 0; index < value.length; index += 1) {

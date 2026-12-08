@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 const runFile = promisify(execFile);
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_RUNS = 20;
+const usage = "Usage: pr-watch-snapshot.mjs --repo OWNER/REPO --pr NUMBER [--json]";
 const PAGE_SIZE = 100;
 const ACTIONS_STATUS = "https://www.githubstatus.com/api/v2/components.json";
 const ACTIONS_COMPONENT = "br0l2tvcx85d";
@@ -76,7 +77,7 @@ export function parseArgs(args) {
     selectors.length === 4 && repoFlag === "--repo" && prFlag === "--pr" &&
     match && match[0] === repository && ![".", ".."].includes(match[2]) &&
     /^[1-9][0-9]{0,9}$/u.test(number) && String(Number(number)) === number && Number(number) <= 2147483647,
-  "Usage: pr-watch-snapshot.mjs --repo OWNER/REPO --pr NUMBER [--json]");
+  usage);
   return { owner: match[1], repo: match[2], pr: Number(number) };
 }
 
@@ -356,6 +357,10 @@ export async function snapshot(args, transport = liveTransport(), now, waitForRe
 }
 
 export async function main(args, transport, { stdout, stderr, waitForRetry } = process) {
+  if (args.length === 1 && args[0] === "--help") {
+    stdout.write(usage + "\n");
+    return 0;
+  }
   try {
     stdout.write(JSON.stringify(await snapshot(args, transport, undefined, waitForRetry)) + "\n");
     return 0;

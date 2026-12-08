@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "openspec-development",
-      "version": "1.24.4",
+      "version": "1.24.5",
       "description": "Delivery, next-step execution, commits and wireframes for OpenSpec changes. Does not install OpenSpec or grant remote authority.",
       "source": "./",
       "strict": false,
@@ -30,7 +30,7 @@
     },
     {
       "name": "delivery-operations",
-      "version": "1.16.1",
+      "version": "1.16.2",
       "description": "Optional wave planning, bounded release trains and evidence-bound wiki friction recaps for adopting projects.",
       "source": "./",
       "strict": false,

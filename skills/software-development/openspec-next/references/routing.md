@@ -26,7 +26,7 @@ node <next> finish-readiness --input <request.json> --json
 ```
 
 The request and response schemas are those of delivery's
-`references/delivery-runtime.md` and `references/external-verification.md`.
+`references/guard.md#delivery-runtime` and `references/operator-workflow.md#discovery-external-verification-and-optional-ui-acceptance`.
 `inspect` invokes `status`, and `next` invokes `decision` with the retained
 `deliveryPhase`. The other routes use the same-named delivery commands.
 The helper returns their JSON and exit status. Even an affirmative result is an

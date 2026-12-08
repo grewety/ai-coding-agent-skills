@@ -6,7 +6,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseVerdict, runReview, superviseExtendedReview } from "../scripts/run-readonly-review.mjs";
+import { parseVerdict, runReview, superviseExtendedReview, supervisorScriptPath } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable }
@@ -322,6 +322,8 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
   });
   await assert.rejects(run(requested, () => put("README.md", "Changed during review\n")), /Worktree changed during review/);
   await assert.rejects(readFile(path.join(root, "review.json")), { code: "ENOENT" });
+  await assert.rejects(run([...requested, "--allow-dirty"], () => assert.fail("Launched with dirty inputs")),
+    /Direct Windows Claude review requires a clean worktree/);
   await put("README.md", "Baseline\n");
   assert.deepEqual(await run(requested), advisory);
 });
@@ -517,6 +519,19 @@ test("CLI help exits successfully without resolving a review checkout", () => {
   assert.equal(result.stderr, "");
   assert.match(result.stdout, /^Usage: node scripts\/run-readonly-review\.mjs --base/);
   assert.match(result.stdout, /--host-auth/);
+});
+
+test("native Python supervisor uses Windows namespaced paths at 240 characters", () => {
+  const separator = path.win32.sep;
+  const namespace = ["", "", "?", ""].join(separator);
+  const short = ["C:", "a".repeat(233) + ".py"].join(separator);
+  const long = ["C:", "a".repeat(234) + ".py"].join(separator);
+  const unc = ["", "", "server", "share", "a".repeat(235) + ".py"].join(separator);
+  assert.equal(supervisorScriptPath(short, "win32"), short);
+  assert.equal(supervisorScriptPath(long, "win32"), namespace + long);
+  assert.equal(supervisorScriptPath(namespace + long, "win32"), namespace + long);
+  assert.equal(supervisorScriptPath(unc, "win32"), namespace + "UNC" + separator + unc.slice(2));
+  assert.equal(supervisorScriptPath(long, "linux"), long);
 });
 
 test("CLI exits nonzero and withholds output for a mismatched HEAD", async (t) => {

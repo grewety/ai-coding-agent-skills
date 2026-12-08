@@ -319,7 +319,7 @@ stops, exhausted time or correction budgets and separate authority needs
 also stop or queue the run. An actionable in-scope failure consumes the
 held correction budget. Retain its rejected evidence and successor; repin
 gates and independent result review every time the candidate SHA changes.
-See [delivery-runtime.md](delivery-runtime.md) for the runnable interfaces.
+See [guard.md#delivery-runtime](guard.md#delivery-runtime) for the runnable interfaces.
 ## Prospective short proposal policy
 
 The verified integrated plan parent can select

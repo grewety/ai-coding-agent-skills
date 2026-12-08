@@ -72,7 +72,7 @@ test("documented recipes copy nine complete packages to each native user locatio
     }
     // Every existing isolated destination must contain the complete representation pair.
     // These are copy-recipe assertions, not client discovery or scanner approval.
-    for (const file of ["scripts/git-environment.mjs", "references/workspace.md", "references/evidence-retention.md", "scripts/evidence-retention.mjs"]) {
+    for (const file of ["scripts/git-environment.mjs", "references/workspace.md", "references/integration.md", "scripts/evidence-retention.mjs"]) {
       assert.deepEqual(await readFile(path.join(destination, "openspec-delivery", file)), await readFile(path.join(root, "skills", packages["openspec-delivery"], file)));
     }
   }

@@ -28,7 +28,7 @@ test("Git helper guidance preserves explicit selectors, trust boundaries and nat
 });
 test("short delivery invocations own local plumbing without granting remote or next-change authority", async () => {
   const source = await read("skills/software-development/openspec-delivery/SKILL.md");
-  for (const pattern of [/\/openspec-delivery <name>/, /\/openspec-delivery finish <name>/, /\/openspec-delivery prepare <name>/, /Operator restrictions override/, /autonomous local commits/, /next unfinished task group/, /does not authorize push/, /plan approval/, /references\/workspace\.md/, /references\/continuation\.md/]) assert.match(source, pattern);
+  for (const pattern of [/\/openspec-delivery <name>/, /\/openspec-delivery finish <name>/, /\/openspec-delivery prepare <name>/, /Operator restrictions override/, /autonomous local commits/, /next unfinished task group/, /does not authorize push/, /plan approval/, /references\/workspace\.md/, /operator-workflow\.md#continuation-from-repository-truth/]) assert.match(source, pattern);
   assert.doesNotMatch(source, /A longer prompt is.*add authority/);
 });
 test("next advances only a grounded approved group and offers an inspect-only mode", async () => {
@@ -38,11 +38,11 @@ test("next advances only a grounded approved group and offers an inspect-only mo
 test("workspace and continuation recipes cover bootstrap, exact argv, closeout and recoverable cleanup", async () => {
   const workspace = await read("skills/software-development/openspec-delivery/references/workspace.md");
   for (const pattern of [/change-workspace\.mjs prepare/, /change-workspace\.mjs locate/, /change-workspace\.mjs retire/, /argv/, /bootstrap/i, /no force/i, /ignored/i, /common.*Git|Git.*shared/i, /independent clone/i]) assert.match(workspace, pattern);
-  const continuation = await read("skills/software-development/openspec-delivery/references/continuation.md");
+  const continuation = await read("skills/software-development/openspec-delivery/references/operator-workflow.md");
   for (const pattern of [/already merged/i, /approval/i, /one task group/, /remote/i, /closure/i, /archive/i, /read.?back/i, /no second task/i, /Open implementation PR/, /Normal pause/, /changed SHA/]) assert.match(continuation, pattern);
 });
 test("delivery guidance retains approval and retry evidence and binds review after task updates", async () => {
-  const continuation = await read("skills/software-development/openspec-delivery/references/continuation.md");
+  const continuation = await read("skills/software-development/openspec-delivery/references/operator-workflow.md");
   for (const pattern of [/actual operator approval/i, /SHA\/digest/, /no mutable.*ledger/i, /ticks.*final candidate|final candidate[\s\S]*ticks/i, /after review.*SHA|after review[\s\S]*changes the SHA/i, /Per-group verdicts do not substitute/, /cycle evidence.*recovery blocker/i, /circular.*guard/i]) assert.match(continuation, pattern);
   const orchestration = await read("skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md");
   assert.match(orchestration, /ticks in the final[\s\S]*reviewer/);
@@ -65,13 +65,13 @@ test("old package is absent and installation rename is explicit rather than sile
 
 test("delivery routes lossless evidence retention without adding a gate runner or polling authority", async () => {
   const skill = await read("skills/software-development/openspec-delivery/SKILL.md");
-  const reference = await read("skills/software-development/openspec-delivery/references/evidence-retention.md");
+  const reference = await read("skills/software-development/openspec-delivery/references/integration.md");
   const guard = await read("skills/software-development/openspec-delivery/references/guard.md");
   const integration = await read("skills/software-development/openspec-delivery/references/integration.md");
-  const recovery = await read("skills/software-development/openspec-delivery/references/continuation.md");
-  const continuation = await read("skills/software-development/openspec-delivery/references/continuation.md");
+  const recovery = await read("skills/software-development/openspec-delivery/references/operator-workflow.md");
+  const continuation = await read("skills/software-development/openspec-delivery/references/operator-workflow.md");
 
-  for (const source of [skill, guard, integration, recovery, continuation]) assert.match(source, /evidence-retention\.md/);
+  for (const source of [skill, guard, integration, recovery, continuation]) assert.match(source, /integration\.md#lossless-evidence-retention/);
   for (const pattern of [/original-byte/i, /storedArtifactSha256/, /decodedOriginalSha256/, /provenance/i, /completeness/i, /confidentiality/i, /partial\s+response/i, /fresh\s+corroboration/i, /merge\s+response/i, /unattended polling/i, /fail/i]) assert.match(reference, pattern);
   assert.match(reference, /completion time.*precede.*merge/is);
   assert.match(reference, /wrapperSha256/);
@@ -80,14 +80,14 @@ test("delivery routes lossless evidence retention without adding a gate runner o
 });
 
 test("lossless evidence guidance documents the fail-closed claim contract", async () => {
-  const reference = await read("skills/software-development/openspec-delivery/references/evidence-retention.md");
+  const reference = await read("skills/software-development/openspec-delivery/references/integration.md");
   for (const pattern of [/coherence.*after deserialization/is, /strict UTC instant/i, /successful exit status/i, /publishable non-redacted/i, /completed before merge/i, /missing or contrary evidence blocks/i]) {
     assert.match(reference, pattern);
   }
 });
 
 test("policy/textual procedure retains successor history and narrower inherited correction limits", async () => {
-  const continuation = await read("skills/software-development/openspec-delivery/references/continuation.md");
+  const continuation = await read("skills/software-development/openspec-delivery/references/operator-workflow.md");
   for (const pattern of [/distinct rejected-candidate, rejected-review and successor-disposition/, /names the rejected candidate\/review and the new\s+candidate/, /carries the consumed correction\/re-review cycles forward/, /fresh gates and review bound to that exact successor SHA/, /Retain the old bytes\s+and hashes after a later pass/, /never overwrite or relabel rejection as acceptance/, /narrower inherited two-cycle limit.*retained\s+across successors and resumes/, /Missing attempt\s+or cycle evidence refuses continuation until a separately authorized recovery/, /new filename or reviewer does not restart the budget/, /not a product budget validator or persistent ledger/]) assert.match(continuation, pattern);
   // Synthetic procedure illustration only: no scheduler, ledger or runtime budget check.
   const first = { candidate: "synthetic-rejected-1", review: "synthetic-review-1", consumedCycles: 1 };
@@ -103,7 +103,7 @@ test("policy/textual procedure retains successor history and narrower inherited 
 
 test("policy/textual closure procedure separates exact identities and orders gates, fresh review and publication", async () => {
   const integration = await read("skills/software-development/openspec-delivery/references/integration.md");
-  const continuation = await read("skills/software-development/openspec-delivery/references/continuation.md");
+  const continuation = await read("skills/software-development/openspec-delivery/references/operator-workflow.md");
   const gates = integration.indexOf("Run the required local closure gates on the exact closure SHA");
   const review = integration.indexOf("Then obtain a fresh independent");
   const publication = integration.indexOf("Only after those gates");
@@ -115,7 +115,7 @@ test("policy/textual closure procedure separates exact identities and orders gat
 
 test("policy/textual plan self-comparison never manufactures approval, commit authority or a reset", async () => {
   const guard = await read("skills/software-development/openspec-delivery/references/guard.md");
-  const continuation = await read("skills/software-development/openspec-delivery/references/continuation.md");
+  const continuation = await read("skills/software-development/openspec-delivery/references/operator-workflow.md");
   assert.match(guard, /setting `--plan` equal to `--head` computes identity only/);
   assert.match(guard, /neither approval nor commit authority and resets neither operator restrictions\s+nor the inherited correction\/re-review budget/);
   for (const pattern of [/evidence-only additions from actual checkbox-only progress and\s+covered planning-text changes/, /evidence additions do not approve a plan/, /drift refuses continuation pending separately approved recovery of the exact new\s+plan identity/, /Missing actual approval or unresolved operator restrictions still stop execution/]) assert.match(continuation, pattern);

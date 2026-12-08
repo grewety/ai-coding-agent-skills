@@ -40,7 +40,7 @@ const usage = `Usage: node scripts/run-readonly-review.mjs --base <ref> [options
   --executable <path>           Select the native reviewer executable
   --timeout-ms <ms>             Set the review deadline
   --dry-run                     Print the prompt and digest without a review
-  --allow-dirty                 Review committed content in a dirty checkout
+  --allow-dirty                 Review committed content on transports that support dirty checkouts
   --out <path>                  Save the result outside source and Git metadata
   --prompt-out <path>           Save the prompt outside source and Git metadata
   --prior-review <path> --prior-head <sha>   Review changes since a prior verdict
@@ -50,6 +50,13 @@ const usage = `Usage: node scripts/run-readonly-review.mjs --base <ref> [options
 `;
 const nativeSupervisor = fileURLToPath(new URL(
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
+
+export function supervisorScriptPath(script, platform = process.platform) {
+  return platform === "win32" && script.length >= 240 ? path.win32.toNamespacedPath(script) : script;
+}
+
+const nativeSupervisorArgument = supervisorScriptPath(nativeSupervisor);
+const needsNamespacedSupervisor = nativeSupervisorArgument !== nativeSupervisor;
 
 function json(source) {
   const body = (typeof source === "string" ? source : utf8(source)).trim();
@@ -320,13 +327,14 @@ async function outputPaths(options, read, roots) {
 export function superviseExtendedReview(python, { executable, args, env, input }, { cwd, timeoutMs },
   { execute = execFile } = {}) {
   need(["win32", "linux"].includes(process.platform) && Number.isSafeInteger(timeoutMs) &&
-    timeoutMs > packagedTimeoutMs && timeoutMs <= maxTimeoutMs, "Invalid extended review supervision request");
+    timeoutMs > (needsNamespacedSupervisor ? 0 : packagedTimeoutMs) && timeoutMs <= maxTimeoutMs,
+  "Invalid extended review supervision request");
   const stdoutLimit = 4 * 1024 * 1024;
   const stderrLimit = 128 * 1024;
   const payload = { argv: [executable, ...args], cwd, env, timeoutMs, stdoutLimit, stderrLimit,
     noFork: false, input: Buffer.from(input).toString("base64") };
   return new Promise((resolve, reject) => {
-    const child = execute(python, ["-I", "-B", nativeSupervisor], {
+    const child = execute(python, ["-I", "-B", nativeSupervisorArgument], {
       cwd, env: process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : { PATH: "/usr/bin:/bin" },
       shell: false, windowsHide: true, timeout: timeoutMs + 15000, killSignal: "SIGKILL",
       maxBuffer: Math.ceil((stdoutLimit + stderrLimit) * 4 / 3) + 8192,
@@ -415,8 +423,12 @@ async function launchWindowsHostClaude({ workspace, gitDir, common, settings, se
     const adapter = worktreeReviewAdapter(settings, session, prompt, scratch);
     await mkdir(adapter.env.HOME, { mode: 0o700 });
     const args = adapter.args;
-    args[args.indexOf("--permission-mode") + 1] = "plan";
-    args[args.indexOf("--tools") + 1] = "Read,Glob,Grep";
+    const permissionMode = args.indexOf("--permission-mode");
+    const tools = args.indexOf("--tools");
+    need(permissionMode >= 0 && permissionMode + 1 < args.length, "Unexpected Claude launcher permission mode");
+    need(tools >= 0 && tools + 1 < args.length, "Unexpected Claude launcher tools");
+    args[permissionMode + 1] = "plan";
+    args[tools + 1] = "Read,Glob,Grep";
     const allowed = args.indexOf("--allowedTools") + 1;
     const nextFlag = args.findIndex((arg, index) => index >= allowed && arg.startsWith("--"));
     need(allowed > 0 && nextFlag > allowed, "Unexpected Claude launcher tool options");
@@ -474,6 +486,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   read("merge-base", "--is-ancestor", base, head);
   const before = await observeWorktree(workspace, readGit);
   const dirty = before.statusSha256 !== clean;
+  need(!(directClaude && dirty), "Direct Windows Claude review requires a clean worktree");
   need(before.head === head && (!dirty || options["allow-dirty"]), "Review requires a clean worktree at the exact candidate");
   const gitDir = path.normalize(utf8(read("rev-parse", "--absolute-git-dir")).trimEnd());
   const common = path.normalize(utf8(read("rev-parse", "--path-format=absolute", "--git-common-dir")).trimEnd());
@@ -551,7 +564,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
       outcome = directClaude
         ? await launchWindowsHostClaude(request, {
           resolveExecutable: controls.resolveExecutable ?? resolveExecutable, resolvePython,
-          supervise: options.timeoutMs > packagedTimeoutMs ? superviseExtended : supervise,
+          supervise: options.timeoutMs > packagedTimeoutMs || needsNamespacedSupervisor ? superviseExtended : supervise,
           oauthToken, timeoutMs: options.timeoutMs,
         })
         : await launch(request, controls);

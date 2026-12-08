@@ -274,8 +274,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.16\.1/);
-      assert.match(source, /Supervisor is 1\.11\.0/);
+      assert.match(source, /1\.16\.2/);
+      assert.match(source, /Supervisor is 1\.11\.1/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
@@ -445,7 +445,7 @@ test("change naming is automatic project policy, not a second identity or instal
   assert.match(contract, /before.*openspec new change/i);
   assert.match(contract, /change-name\.mjs/);
   for (const pattern of [/\/openspec-propose add-dark-mode/, /<slug>-<ulid>/, /change\/<full-name>/, /automatically/, /ambiguous/i, /existing.*names/i, /not.*stock OpenSpec/i]) assert.match(workflow, pattern);
-  for (const relative of ["docs/openspec-workflow.md", "skills/software-development/AGENTS.md", "skills/software-development/openspec-delivery/SKILL.md", "skills/software-development/openspec-delivery/references/ticket.md", "skills/software-development/openspec-delivery/references/guard.md"]) {
+  for (const relative of ["docs/openspec-workflow.md", "skills/software-development/AGENTS.md", "skills/software-development/openspec-delivery/SKILL.md", "skills/software-development/openspec-delivery/references/operator-workflow.md", "skills/software-development/openspec-delivery/references/guard.md"]) {
     const source = await readFile(new URL(relative, root), "utf8");
     assert.doesNotMatch(source, /Do not generate a ULID\.|Do not add a ULID\./, relative);
   }

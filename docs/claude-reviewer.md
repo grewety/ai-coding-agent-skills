@@ -25,7 +25,7 @@ An authorized live run uses the packaged filesystem sandbox and process supervis
 
 Use `--timeout-ms` to set the live reviewer timeout in milliseconds. It defaults to 600000 and accepts positive integers up to 1800000. Supply `--executable` to select a trusted native reviewer executable by path. On Windows, supply a native `.exe`.
 
-The runner checks the worktree before and after launch and accepts only a strict JSON verdict whose `target` equals HEAD. Use `--head` to require a specific full SHA. `--out` saves the JSON result to a new file outside source worktrees and shared Git metadata. The same location rule applies to `--prompt-out`. With `--allow-dirty`, the prompt directs the reviewer to inspect the pinned Git objects.
+The runner checks the worktree before and after launch and accepts only a strict JSON verdict whose `target` equals HEAD. Use `--head` to require a specific full SHA. `--out` saves the JSON result to a new file outside source worktrees and shared Git metadata. The same location rule applies to `--prompt-out`. With `--allow-dirty`, compatible transports inspect the pinned Git objects. Direct Windows Claude OAuth requires a clean checkout because its read-only tools inspect worktree files.
 
 ## Packaged Direct-CLI review
 

@@ -162,7 +162,7 @@ project's documented recipe, not invented dependency commands. Existing dirty
 work, detached/locked trees, collisions or missing plan ancestry require recovery,
 not reset/copy/another ULID. Independent clones remain supported for evidence.
 See [workspace](../skills/software-development/openspec-delivery/references/workspace.md)
-and [continuation](../skills/software-development/openspec-delivery/references/continuation.md).
+and [continuation](../skills/software-development/openspec-delivery/references/operator-workflow.md#continuation-from-repository-truth).
 
 The canonical lifecycle package is `openspec-delivery`; `openspec-change-integration`
 is no longer distributed. Installed copies are unchanged by source edits. Do not
@@ -518,7 +518,7 @@ with separate permission. The risk-focused issue body covers the scope,
 authorization, exposure and recovery. It does not establish ISO/IEC 27001
 conformity. Bind the verified issue URL before approval and keep task
 progress in `tasks.md`.
-[Ticket template](../skills/software-development/openspec-delivery/references/ticket.md).
+[Ticket template](../skills/software-development/openspec-delivery/references/operator-workflow.md#documentation-issue).
 
 ### Implement one Task-Guided group
 
@@ -571,7 +571,7 @@ assumptions, verifiable acceptance and exact gate argument arrays, local commit
 scope and stop, and finite time and correction budgets. Use one native outcome
 checkbox. Keep external closeout predicates outside that checkbox. If breaking
 CLI, runtime or dependency behavior is uncertain, a separately scoped local
-scratch probe before contract lock can inform the contract. [Goal Contract and authority fields](../skills/software-development/openspec-delivery/references/delivery-policy.md#mode-selection-and-local-result), [scratch discovery](../skills/software-development/openspec-delivery/references/external-verification.md#scratch-discovery).
+scratch probe before contract lock can inform the contract. [Goal Contract and authority fields](../skills/software-development/openspec-delivery/references/delivery-policy.md#mode-selection-and-local-result), [scratch discovery](../skills/software-development/openspec-delivery/references/operator-workflow.md#scratch-discovery).
 
 After approval of the exact committed contract and digest, the same next or
 delivery invocation grants the bounded local run. The agent uses one dedicated
@@ -645,7 +645,7 @@ Before closing the change:
    project-owned `spec`/capability frontmatter to a newly created current spec.
    Use the packaged stamping command where the project adopts this metadata
    schema. Keep deltas frontmatter-free and validate links from their final
-   document base. [Promoted spec identity](../skills/software-development/openspec-delivery/references/delivery-runtime.md#promoted-spec-identity).
+   document base. [Promoted spec identity](../skills/software-development/openspec-delivery/references/guard.md#promoted-spec-identity).
    Run the target project's metadata check and `openspec validate --all --strict`.
    `npm run validate:openspec` is this distribution's check, not a script installed
    into field-notes by copying a skill.
@@ -835,7 +835,7 @@ outside the exposure. Reserve the separate grant before activation. Tear down
 the tunnel immediately on success or failure and retain the cleanup. A retry
 requires a new grant. Before any separately authorized push, verify the trigger
 inventory and obtain additional consent for any external app run. Vendor
-defaults do not authorize runs or retries. [External and UI request schemas](../skills/software-development/openspec-delivery/references/external-verification.md).
+defaults do not authorize runs or retries. [External and UI request schemas](../skills/software-development/openspec-delivery/references/operator-workflow.md#discovery-external-verification-and-optional-ui-acceptance).
 
 ## Metadata and vault views
 
@@ -849,7 +849,7 @@ not another task authority or proof of client filesystem synchronization.
 
 ## Guard
 
-The [delivery runtime](../skills/software-development/openspec-delivery/references/delivery-runtime.md)
+The [delivery runtime](../skills/software-development/openspec-delivery/references/guard.md#delivery-runtime)
 exposes read-only policy, preflight, workspace reconciliation, handover, status,
 decision and finish readiness. The preflight subcommand reports P1–P8 observations
 and missing or drifted evidence without starting a reviewer probe. For a selected change,
@@ -862,7 +862,7 @@ subject to the separate named finish grant.
 `/openspec-delivery` ships the read-only package-relative `scripts/change-guard.mjs`
 helper. Its [guard](../skills/software-development/openspec-delivery/references/guard.md),
 [integration](../skills/software-development/openspec-delivery/references/integration.md)
-and [recovery](../skills/software-development/openspec-delivery/references/continuation.md#recovery)
+and [recovery](../skills/software-development/openspec-delivery/references/operator-workflow.md#recovery)
 references own the commands and recovery table.
 
 The helper validates committed identities, plan continuity, review binding and
@@ -875,7 +875,7 @@ The packaged Git environment contract governs allowlisted paths, explicit
 config selectors, protected object topology and Windows path handling.
 [Git child environment](../skills/software-development/openspec-delivery/references/workspace.md#git-environment).
 
-The separate `references/evidence-retention.md` and
+The separate `references/integration.md#lossless-evidence-retention` and
 `scripts/evidence-retention.mjs` pair is local representation support, not a Git
 helper or runtime lifecycle validator. Ship both complete in well-known output,
 skill/plugin ZIPs and native copies. Stored/original hashes, wrapper round-trips,
@@ -947,10 +947,10 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.4 and `openspec-next` 0.11.0 in
-`openspec-development` 1.24.4, and core skill 0.38.3 in
-`autonomous-orchestration` 1.28.3. The `delivery-operations` bundle is 1.16.1,
-Supervisor is 1.11.0, and wiki sync is 1.10.2. Claim-enabled wiki projects use
+Current source versions are delivery 1.24.5 and `openspec-next` 0.11.1 in
+`openspec-development` 1.24.5, and core skill 0.38.3 in
+`autonomous-orchestration` 1.28.3. The `delivery-operations` bundle is 1.16.2,
+Supervisor is 1.11.1, and wiki sync is 1.10.2. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
 before publication. OpenSpec task and phase authority retain their own gates.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
@@ -960,7 +960,7 @@ authorization for vault and target-repository writes.
 The delivery PR watcher can settle required checks or use `--settle-all` to
 wait for optional active checks at the same head. Review operators with held
 token-budget authority can use `--admit` to author and check the admission in
-one offline command. [PR watch](../skills/software-development/openspec-delivery/references/delivery-runtime.md#bounded-driver-observations), [Review admission](claude-reviewer.md#prepare-and-launch).
+one offline command. [PR watch](../skills/software-development/openspec-delivery/references/guard.md#bounded-driver-observations), [Review admission](claude-reviewer.md#prepare-and-launch).
 Representation support adds no upstream workflow, runtime dependency or
 installation route. Package availability/byte checks do not establish account
 sync, host execution, native client discovery, Desktop acceptance or scanner approval.
