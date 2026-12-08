@@ -137,6 +137,7 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** partitioning the six Windows jobs for the current inventory
 - **THEN** use the midpoint of each available Windows duration range from Wave 25 runs `48051278185` and `48053480759`, retaining Wave 24 weights for files without supplied measurements
+- **AND** replace the protected finish, low-touch delivery and Direct-CLI review receipts estimates with their Wave 26 Windows timings of 222, 141 and 62 seconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
@@ -147,8 +148,8 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** the project assesses the 270-second native job wall-time target
-- **THEN** it credits the target only after comparable hosted wall-clock measurements
+- **WHEN** the project assesses the 270-second native job wall-time target or the Wave 26 five-minute matrix target
+- **THEN** it credits the target only after comparable hosted wall-clock measurements. The matrix target requires all ten jobs below five minutes
 
 ### Requirement: Superseded verification cancellation
 
@@ -244,4 +245,10 @@ The shard command SHALL assign whole files in descending estimated duration to t
 - **WHEN** partitioning the current native CI inventory
 - **THEN** Windows places delivery-operations briefs apart from Task-Guided PR-fix lineage and gate capture
 - **AND** macOS places incremental review apart from low-touch delivery and delivery-operations briefs
+- **AND** regression tests assert those placements independently of the scheduler
+
+#### Scenario: Separate the Wave 26 Windows tail
+
+- **WHEN** partitioning the current inventory for six Windows jobs
+- **THEN** protected finish, low-touch delivery and Direct-CLI review receipts occupy three distinct shards
 - **AND** regression tests assert those placements independently of the scheduler
