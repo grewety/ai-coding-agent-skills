@@ -125,7 +125,7 @@ matrix job to pass when the native route is selected.
 - **WHEN** the current Windows test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.10 times the lowest
 - **AND** the six heaviest files occupy distinct shards
-- **AND** at most one shard contains a file above 270 seconds, with a maximum per-file estimate of 280 seconds
+- **AND** at most one shard contains a file above 270 seconds, with a maximum per-file estimate of 282 seconds
 
 #### Scenario: Balanced macOS CI estimates
 
@@ -136,13 +136,13 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the six Windows jobs for the current inventory
-- **THEN** each weight is the mean of the file's measured Windows durations in Wave 24 runs `48039067160` and `48043005806`, rounded to the nearest 100 milliseconds
+- **THEN** use the midpoint of each available Windows duration range from Wave 25 runs `48051278185` and `48053480759`, retaining Wave 24 weights for files without supplied measurements
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the three macOS jobs for the current inventory
-- **THEN** each weight is the mean of the file's measured macOS durations in the same two Wave 24 runs, rounded to the nearest 100 milliseconds
+- **THEN** use the midpoint of each available macOS duration range from the same two Wave 25 runs, retaining Wave 24 weights for files without supplied measurements
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Credit the hosted performance target
@@ -222,7 +222,7 @@ The shard command SHALL assign whole files in descending estimated duration to t
 - **WHEN** the current test inventory is partitioned into three macOS shards
 - **THEN** the two PR-fix lineage suites occupy different shards
 - **AND** the two Direct-CLI review suites occupy different shards
-- **AND** delivery runtime occupies a different shard from each PR-fix lineage suite and Direct-CLI review runtime
+- **AND** delivery runtime occupies a different shard from Goal-First PR-fix lineage and Direct-CLI review runtime
 
 #### Scenario: Refuse an invalid shard
 
@@ -238,3 +238,10 @@ The shard command SHALL assign whole files in descending estimated duration to t
 - **AND** on macOS, incremental review, protected finish, and Goal-First PR-fix lineage occupy three distinct shards
 - **AND** on macOS, Task-Guided PR-fix lineage and incremental review occupy different shards
 - **AND** regression tests name the cohorts independently of the scheduler's hotspot groups
+
+#### Scenario: Separate Wave 25 tail cohorts
+
+- **WHEN** partitioning the current native CI inventory
+- **THEN** Windows places delivery-operations briefs apart from Task-Guided PR-fix lineage and gate capture
+- **AND** macOS places incremental review apart from low-touch delivery and delivery-operations briefs
+- **AND** regression tests assert those placements independently of the scheduler
