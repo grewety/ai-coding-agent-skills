@@ -19,7 +19,7 @@ Both roots SHALL use portable `AGENTS.md` and verify reciprocal identity via ign
 - AND resolve same notes/lane/brief flow at either root; reuse matching briefs
 #### Scenario: Untrusted or conflicting discovery
 - WHEN missing/stale/tracked pointer or conflict with peer repo/project
-- THEN keep both roots; pre-write verification required; never execute pointers or infer authority
+- THEN keep both roots; verify pre-write; never execute pointers or infer authority
 
 ### Requirement: Keep release lanes and stable brief identity
 One-page briefs in `briefs/{now,next,later,parked}` and `briefs/shipped/YYYY-MM` SHALL keep one lowercase ULID name through moves, proposal, issue and shipment.
@@ -31,7 +31,7 @@ One-page briefs in `briefs/{now,next,later,parked}` and `briefs/shipped/YYYY-MM`
 #### Scenario: Propose from a brief
 - WHEN operator authorizes proposal for pre-minted new ID
 - THEN verify filename/frontmatter/ULID, no active/archive conflicts; pass exact name
-- AND bind issue after verified readback; null pending; halt on ID/issue conflict
+- AND bind verified issue after readback; null pending; halt on ID/issue conflict
 
 ### Requirement: Distil verified closeout
 Wiki SHALL verify integration/receipt/archive before closeout, retain identity, stamp shipment and promote only durable decisions. OpenSpec SHALL retain progress/specs/evidence.
@@ -113,7 +113,7 @@ Starter/guide SHALL orient humans/agents to repo, shared wiki and private record
 - THEN <250-word intro, architecture/delivery/routing diagrams, relative Markdown links, copyable single-repo setup/optional multi-project wiki/reviewer qualification prompts
 - AND prompts require per-root preview/confirmation; explain intent-first routing; link deeper guidance
 #### Scenario: Check navigation and authority
-- WHEN strict validation of static starter docs
+- WHEN strict static starter doc validation
 - THEN check relative Markdown/change-ID wikilinks; only OpenSpec tasks own mutable task state
 
 ### Requirement: Preserve checked scaffold content
@@ -123,7 +123,7 @@ Lifecycle writes SHALL preserve concurrent edits and verify repo identity. Migra
 - THEN stop with deterministic error; keep edits through write boundary
 - AND no replacement without proven atomic conditional replace
 #### Scenario: Distinct host-qualified identities
-- WHEN repos share owner/name across effective hosts
+- WHEN repos share owner/name on different effective hosts
 - THEN permit both
 #### Scenario: Duplicate host-qualified identity
 - WHEN effective host and owner/name match
@@ -144,7 +144,7 @@ Overlap checks SHALL verify identity and all matching verified proposal evidence
 - WHEN verified worktrees disagree on proposal
 - THEN reject or require explicit authoritative pick; order grants no authority
 #### Scenario: Spec scope and path scope overlap
-- WHEN `scope_specs` matches edit in canonical `openspec/specs/<capability>/`
+- WHEN `scope_specs` matches another edit in canonical `openspec/specs/<capability>/`
 - THEN report overlap
 #### Scenario: Remote candidate conflicts
 - WHEN online preflight finds open PR edits in scoped files/dirs/skills/capabilities
@@ -175,8 +175,8 @@ Reconciliation SHALL distinguish host-qualified queries, checkout availability a
 - WHEN dirty primary, symlink/junction traversal or selected active change lacks matching worktree/HEAD
 - THEN report drift even when scoped
 #### Scenario: Relevant online references
-- WHEN online reconcile finds declared active-brief issues/PRs plus unrelated open items
-- THEN verify declared repo/ref state/PR branch/applicable HEAD; flag unlinked open PRs on claimed branches without global issue/PR equality
+- WHEN online reconcile finds declared active-brief issues/PRs and unrelated open items
+- THEN verify declared repo/ref state/PR branch/applicable HEAD; flag unlinked open PRs on claimed branches without requiring global issue/PR equality
 
 ### Requirement: Report unsafe vault entries without losing findings
 Vault inspection SHALL validate project keys and report tracked symlinks as structured unsafe paths.
@@ -206,7 +206,7 @@ Deterministic `wave-plan` SHALL offer project, driver cap, JSON, prompt and help
 - WHEN Next empty or blocked
 - THEN no recommendation; give reason
 #### Scenario: Unmet dependency
-- WHEN unmet dep or proposed Driver briefs depend on one another
+- WHEN unmet dep or one proposed Driver brief depends on another
 - THEN bar concurrent launch; explain blocker
 #### Scenario: Read-only operation
 - WHEN supported output/help mode, even on error
@@ -270,15 +270,15 @@ Wiki lifecycle SHALL record portable secret-free baseline provenance and report 
 - THEN keep provenance absent despite runtime upgrade
 #### Scenario: Establish a legacy baseline separately
 - WHEN preview pins installed skill version/deterministic manifest/revision, checks runtime-only ownership/hashes, compares candidate paths to vault bytes
-- THEN non-runtime starter docs (e.g. `README.md`, `_meta/voice.md`) stay user-owned/unmanaged even on byte match; accept acknowledged differences as customizations
+- THEN non-runtime starter docs (e.g. `README.md`, `_meta/voice.md`) stay user-owned/unmanaged even on byte match; accept acknowledged differences as preserved customizations
 - AND establishment needs separate candidate confirmation, resolved runtime/evidence conflicts, locked package/ownership/vault recheck
-- AND on cancellation/drift/missing evidence/snapshot change keep original metadata; reconcile and re-preview
+- AND on cancellation/drift/missing evidence/snapshot change keep original metadata; reconcile, re-preview
 #### Scenario: Reconcile a customized legacy starter document
 - WHEN verified clean owned runtime, customized `README.md`, operator acknowledgment of customization and separate preview confirmation
 - THEN establish baseline; keep unmanaged bytes; cancellation or unresolved runtime drift preserves original metadata
 #### Scenario: Deterministic baseline revision
 - WHEN filesystem enumerates identical bytes in varied orders
-- THEN versioned canonical manifest of `a.txt` = `alpha` + LF and `z.txt` = `zeta` + LF yields `8cb41043e24a3c74a0ed7e06e2fdb6af954132fcf5a7770bf7205227f8faa3d5`
+- THEN versioned canonical manifest of `a.txt` = `alpha` + LF, `z.txt` = `zeta` + LF yields `8cb41043e24a3c74a0ed7e06e2fdb6af954132fcf5a7770bf7205227f8faa3d5`
 #### Scenario: Upgrade updates provenance
 - WHEN confirmed upgrade with verified provenance passes preview/source recheck
 - THEN record new verified baseline/upgrade time; claim no migration success on failure
@@ -309,7 +309,7 @@ Static/versioned distributions SHALL ship POSIX/PowerShell installers verifying 
 #### Scenario: Install from Pages or a pinned release
 - WHEN supported platform with default source, valid `vX.Y.Z` pin or explicit base URL
 - THEN check Node 22+/Git; stage `delivery-wiki-starter.zip`/checksums outside target
-- AND require exactly one SHA-256 match before private scratch extraction; canonical runtime runs vault actions
+- AND require one exact SHA-256 match before private scratch extraction; canonical runtime runs vault actions
 #### Scenario: Reject invalid prerequisites or assets
 - WHEN failed prerequisites, missing/malformed/ambiguous checksum entry, digest mismatch or unsafe ZIP paths
 - THEN report actionable failure; no target writes/downloaded execution; no extraction on absent/mismatched checksum
@@ -317,7 +317,7 @@ Static/versioned distributions SHALL ship POSIX/PowerShell installers verifying 
 - WHEN installer gets supported flags/env values/interactive settings
 - THEN resolve target; canonical init dry run previews Git init/hooks/first-project actions
 - AND pre-write explicit confirmation/affirmative option tied to canonical init preview
-- AND keep target on dry run/refusal or unavailable input without explicit affirmation
+- AND keep target on dry run/refusal or unavailable input absent explicit affirmation
 #### Scenario: Configure hooks and register a first project
 - WHEN authorized bootstrap supplies project key/repo identity/checkout root and optional provider host
 - THEN preview/delegate registration to canonical runtime; separate target onboarding grant
@@ -378,7 +378,7 @@ Doctor SHALL flag missing Git author identity/deps and distinguish offline auth 
 - THEN no network; doctor skips `gh`, reports auth skipped, suggests `--online`
 #### Scenario: Offline baseline object is missing
 - WHEN offline partial-clone doctor lacks tracked baseline blob
-- THEN report baseline unverifiable without Git transport
+- THEN report unverifiable baseline without Git transport
 #### Scenario: Requested GitHub authentication check
 - WHEN doctor with `--online`
 - THEN report `gh auth status` success or actionable failure/startup warning
@@ -396,7 +396,7 @@ Wiki hygiene SHALL flag machine-local absolute paths and allow slash-separated p
 Guide SHALL cover change worktrees, clean primary and lane/companion rebases on verified Git evidence. Issues/PRs are observations; OpenSpec tasks alone own progress.
 #### Scenario: Concurrent wiki lane updates
 - WHEN operators move/ship disjoint briefs against shared remote
-- THEN before lane edits refresh/rebase; expected Git HEAD detects stale updates; stop on ambiguous conflicts before either claims success
+- THEN pre-lane edit refresh/rebase; expected Git HEAD detects stale updates; stop on ambiguous conflicts before either claims success
 
 ### Requirement: Protected brief claim leases
 Wiki SHALL store public-identity claim records/authors/committers on canonical wiki remote `refs/heads/claims` at `claims/<change_id>/<epoch>-<nonce>-<seq>.json`; highest `(epoch, seq)` wins.

@@ -18,13 +18,13 @@ Supervisor SHALL verify phase grant/worktree, use only configured auth, confirm 
 #### Scenario: Unproved delivery
 - WHEN host can't confirm correct launch/delivery or capable monitoring
 - THEN assume no start; no duplicates
-- AND retain verified recovery observations
+- AND keep verified recovery observations
 
 ### Requirement: Maintain reactive monitoring
 Supervisor SHALL arm a launch/unblock one-shot, check bound Driver and relevant repo evidence on wake, rearm while active and retain ownership until verified completion or governance stop.
 #### Scenario: Routine progress
 - WHEN work continues or routine in-scope failure recoverable
-- THEN diagnose internally; report progress; rearm before yield
+- THEN diagnose internally; report progress; rearm pre-yield
 #### Scenario: Monitoring failure
 - WHEN active Driver can't attach to intended timer
 - THEN use available verified in-session monitor
@@ -48,10 +48,10 @@ Supervisor reference SHALL cover local verifier trust triage and targeted PR-fix
 #### Scenario: Verifier finding
 - WHEN assessing local verifier finding
 - THEN Local-CLI Trust-Boundary Filter separates verifier logic/integrity/custody defects from out-of-model remote trust objections
-- AND keep evidence; regression-test genuine fixes; use existing disposition authority. Trust objections cannot clear genuine findings
+- AND keep evidence; fix genuine defects with regression tests; use existing disposition authority. Trust objections can't clear genuine findings
 #### Scenario: Packet spillover
 - WHEN scoped PR-fix review may need two delta packets
-- THEN show ≤2-packet request under original scoped grant and cap/review/finish rules
+- THEN show ≤2-packet request under original scoped grant & cap/review/finish rules
 - AND keep exact scope, spend reservation, proof, separate retry authority
 
 ### Requirement: Explicit Orca adapter binding
@@ -69,25 +69,25 @@ Supervisor SHALL require explicit adapter selection and verify Orca executable/r
 ### Requirement: Bound Driver requests and recovery
 Orca actions SHALL bind exact worktree/runtime/native session/phase/request to held authority. Reconcile ambiguous/stale observations before resend/relaunch. Journal and authority SHALL bind original literal request SHA-256.
 #### Scenario: Uncertain submission
-- WHEN submission fails or acceptance is uncertain
+- WHEN submission fails or acceptance uncertain
 - THEN original may be active; inspect native evidence; reconcile same request without blind duplication
-- AND retry only with supported `--retry-request` plus verified original ID/literal bytes
+- AND retry only with supported `--retry-request`, verified original ID/literal bytes
 #### Scenario: Stale runtime/handle
 - WHEN stale handle record or runtime ID changes
 - THEN rediscover; verify same Driver owns handle pre-send; stop on conflict/uncertainty
 #### Scenario: Input acknowledged
 - WHEN Orca 1.4.251 terminal-send confirms original request ID
-- THEN classify by nested send/mutation evidence; keep provider/warnings and `input_accepted` vs `turn_started`
+- THEN classify by nested send/mutation evidence; keep provider/warnings, `input_accepted` vs `turn_started`
 - AND phase acceptance needs matching native request/phase evidence
 #### Scenario: Launch/recovery
 - WHEN authorized terminal-bound Driver launch or ambiguous terminal launch reconciliation
 - THEN select `--surface terminal` explicitly
-- AND verify Driver absent pre-launch; reconciled `--retry-launch` needs verified original op ID and unchanged agent/request
+- AND verify Driver absent pre-launch; reconciled `--retry-launch` needs verified original op ID, unchanged agent/request
 
 ### Requirement: Qualified Orca monitoring and human input
 Supervisor SHALL qualify monitoring and native human input independently before use. Idle panes or hook acknowledgment alone SHALL NOT prove either.
 #### Scenario: No monitoring
-- WHEN one-shot lacks proof of same-Supervisor return/binding/readback/retire/rearm
+- WHEN one-shot lacks same-Supervisor return/binding/readback/retire/rearm proof
 - THEN block dispatch; allow read-only inspection
 #### Scenario: Unproved approval
 - WHEN native same-session approval/denial unproved
@@ -101,7 +101,7 @@ Supervisor SHALL qualify monitoring and native human input independently before 
 Windows terminal claims SHALL use private bounded live proof for exact Orca version/platform/client.
 #### Scenario: Windows pilot
 - WHEN authorized native Windows Orca 1.4.251 pilot
-- THEN record disposable terminal discovery/launch, send/retry (`input_accepted` vs `turn_started`), bounded wait/screen read, native same-session approval/denial and wake/readback/rearm attempts, stale-handle owner rediscovery, clean close
+- THEN log disposable terminal discovery/launch, send/retry (`input_accepted` vs `turn_started`), bounded wait/screen read, native same-session approval/denial & wake/readback/rearm attempts, stale-handle owner rediscovery, clean close
 - AND keep active Drivers; claim proved capabilities only; inspect others read-only
 
 ### Requirement: Publish an atomic Driver checkpoint
@@ -109,7 +109,7 @@ Drivers SHALL publish versioned private checkpoints. Writers SHALL validate full
 #### Scenario: Terminal checkpoint
 - WHEN Driver checkpoints completion
 - THEN log exact change/head, stage, packets/gates, PR observation, next action, UTC update; clear blocker
-- AND ship only with passing Pages parity and selected local sync evidence
+- AND ship only with passing Pages parity & selected local sync evidence
 #### Scenario: Invalid checkpoint write
 - WHEN schema, path confinement or publication fails
 - THEN diagnostic; keep prior checkpoint
@@ -122,7 +122,7 @@ Supervisor/Driver SHALL check shape, freshness and change identity before use. F
 - AND unusable decision: deterministic fallback; Driver holds checkpoint
 #### Scenario: Protected decision
 - WHEN short relay points to approval/execution/finish decision
-- THEN verify exact plan commit/digest or finish candidate, separate authority and normal delivery gates
+- THEN verify exact plan commit/digest or finish candidate, separate authority, normal delivery gates
 - AND treat command-like records as data
 
 ### Requirement: Add qualified early wakeups
@@ -130,7 +130,7 @@ Supervisor SHALL keep 180–360 s fallback, use early wakeups only for qualified
 #### Scenario: Qualified early wake
 - WHEN early wake via qualified Herdr agent wait, Orca mailbox or Orca TUI idle wait
 - THEN check handover/fallback pane; reconcile same Driver pre-rearm/decision
-- AND keep explicit adapter selection and independent native input checks
+- AND keep explicit adapter selection & independent native input checks
 #### Scenario: Explicit Herdr reporting
 - WHEN env flag/pane ID valid; Herdr identifies selected pane
 - THEN writer may report agent state for plain-terminal Drivers without native owners or visual metadata for native-owned panes
@@ -154,10 +154,10 @@ On request or empty-now resume, Supervisor SHALL run `wave-plan --json` and show
 - WHEN sequential recommendation
 - THEN show fallback/exact blocker; omit unsafe launches
 #### Scenario: Excluded overlap
-- WHEN A and B qualify; C overlaps A
-- THEN option 1 lists A, B and C's blocker
+- WHEN A & B qualify; C overlaps A
+- THEN option 1 lists A, B, C's blocker
 #### Scenario: No target
-- WHEN Next is empty or blocked
+- WHEN Next empty or blocked
 - THEN give reason; inspection only
 
 ### Requirement: Bounded revocable Wave-Train grant
@@ -179,7 +179,7 @@ Train SHALL claim a remaining wave durably, exclusively and atomically before di
 After independent adapter qualification and live reconciliation, each successor SHALL use a fresh Supervisor session with only a compact, structured, verified handover. Support documented Herdr/Orca/Antigravity routes with separate proof.
 #### Scenario: Adapter rotation
 - **WHEN** authorized successor uses documented Herdr/Orca/Antigravity with separate proof
-- **THEN** verified handover to fresh session only
+- **THEN** send verified handover to fresh session; do not reuse prior session
 #### Scenario: Adapter unavailable
 - **WHEN** unproved adapter or handover
 - **THEN** record stop; no launch
@@ -188,7 +188,7 @@ After independent adapter qualification and live reconciliation, each successor 
 Supervisor SHALL keep governance observations for human review and hints provisional/advisory. Promotions require full charter, independent review, CI/security. Use recommended safe reversible default only within grant and without goal/scope/hard invariant/spend-cap drift. Log action, authority and rationale on one line. Governance gates SHALL require Decision Cards. Adopted trains run Friction Miner.
 #### Scenario: Governance without stop
 - WHEN miner finds possible hard-governance improvement without governance stop
-- THEN log human-required Later observation; otherwise authorized safe waves may proceed without adopting it
+- THEN log human-required Later observation; otherwise authorized safe waves may proceed without adoption
 #### Scenario: Operational hint
 - WHEN miner finds operational speedup
 - THEN add provisional handover hint/Later candidate; keep all gates
@@ -219,19 +219,19 @@ Supervisor SHALL accept explicit `wave-train` with optional project and bounded 
 - THEN apply project policy bounds; keep explicit long-form overrides
 #### Scenario: Rejected overrides
 - WHEN invalid values (e.g. `auto-promote=flase`), conflicting/duplicate flags or unknown keys
-- THEN reject before dispatch
+- THEN reject pre-dispatch
 
 ### Requirement: Resolve train context before authority
 Before forming grant/pause path, Supervisor SHALL unambiguously resolve project, vault and private records root from verified context; verify repo reciprocity for explicit/automatic selection. Ambiguity SHALL trigger manual Decision Card without launch/promotion.
 #### Scenario: One eligible project
-- WHEN verified vault has one non-wiki project and no explicit selection
+- WHEN verified vault has exactly one non-wiki project & no explicit selection
 - THEN select only after verifying repo reciprocity
 #### Scenario: Explicit project
 - WHEN operator names eligible project in verified vault with multiple non-wiki projects
 - THEN select only with verified repo reciprocity
 #### Scenario: Stale association
-- WHEN vault entry points to repo with unconfirmed reciprocity
-- THEN manual Decision Card before grant/pause path; no launch/promotion
+- WHEN selected project's vault points to repo with unconfirmed reciprocity
+- THEN manual Decision Card pre-grant/pause path; no launch/promotion
 #### Scenario: Ambiguous context
 - WHEN missing/conflicting/ambiguous project/vault/pause root, incl. multiple eligible unselected projects
 - THEN manual Decision Card; infer no train or dispatch
@@ -240,12 +240,12 @@ Before forming grant/pause path, Supervisor SHALL unambiguously resolve project,
 Short entry SHALL preserve lifecycle bounds, live safety checks, recap, qualified fresh sessions, valid grants, pause-file conventions and structured startup handover.
 #### Scenario: Start/continue train
 - WHEN verified context/authority
-- THEN get `wave-plan --emit-handover`; pre-dispatch check pause file/live evidence ; verify exclusive claim/separate phase grant
+- THEN get `wave-plan --emit-handover`; before dispatch check pause file/live evidence, verify exclusive claim & separate phase grant
 - AND `wave-recap` at exit; rotate to fresh qualified Supervisor pre-successor
 #### Scenario: Stop or governance
 - WHEN pause file, expired/exhausted bounds, goal/scope/invariant drift, CI/security failure or unresolved evidence
 - THEN halt before further dispatch
-- AND governance stays human-required; eligible promotions need flag/all delivery gates
+- AND governance human-required; promote only eligible operations under flag and all delivery gates
 #### Scenario: Existing grant
 - WHEN valid long-form grant uses `pause-<id>`
 - THEN honor original bounds/pause path
@@ -254,8 +254,8 @@ Short entry SHALL preserve lifecycle bounds, live safety checks, recap, qualifie
 Claims/settlement SHALL use exclusive hard links on Linux, macOS and native Windows, with POSIX directory durability on Linux/macOS.
 #### Scenario: Windows claim race
 - WHEN two Supervisors claim one successor on supported Windows FS
-- THEN one claim; only owner settles
-- AND no POSIX dir fsync for Windows claim/settlement
+- THEN exactly one claim succeeds; only its owner settles
+- AND claim/settlement need no POSIX dir fsync on Windows
 #### Scenario: POSIX sync failure
 - WHEN required Linux/macOS dir sync fails
 - THEN report failure; keep original claim ID to reconcile
@@ -272,7 +272,7 @@ Windows native freeze SHALL use the guarded OpenSpec proposal and the exact Linu
 #### Scenario: Windows planning paths
 - WHEN native status/apply: exact validated plan files in registered Windows worktree
 - THEN normal plan-only freeze uses retained repo-relative inventory
-- AND bar out-of-scope paths and changed hashes/modes
+- AND bar out-of-scope paths & changed hashes/modes
 
 ### Requirement: Document concurrent runtime checkout isolation
 Guidance SHALL document single-clone linked worktrees for disjoint changes under one Supervisor and runtime isolation.
@@ -289,11 +289,11 @@ Supervisor SHALL explicitly select Herdr Core/standalone and verify executable/r
 - **AND** reconcile uncertain creation read-only pre-retry
 #### Scenario: Explicit Core on PowerShell
 - **WHEN** selected Core client/named pipe/scope/terminal match exact Driver/worktree
-- **THEN** use qualified Core commands for session
+- **THEN** use session's qualified Core commands
 - **AND** verified Driver checkpoint governs phase acceptance
 #### Scenario: Standalone failure
 - **WHEN** unverified standalone attachment incl. Core-only `server_not_running`
-- **THEN** report missing standalone attachment and supported explicit recovery
+- **THEN** report missing standalone attachment & supported explicit recovery
 - **AND** bar automatic Core selection, Driver launch or prompt
 #### Scenario: Uncertain handover/output
 - **WHEN** terminal identity/delivery/handover evidence ambiguous, mismatched or unavailable
@@ -305,11 +305,11 @@ Windows PowerShell Herdr SHALL prove exact versions live, preserve literal input
 #### Scenario: Disposable Core pilot
 - **WHEN** separately authorized on pinned Windows/PowerShell/Herdr Core
 - **THEN** keep private status/discovery, disposable launch/exact cwd, literal dollar/USD receipt, bounded wait/readback, authoritative handover reconciliation, owned terminal cleanup
-- **AND** preserve live Core and unrelated terminals
+- **AND** preserve live Core & unrelated terminals
 #### Scenario: Unverified capability
 - **WHEN** exact standalone/Core capability untestable or unproved
 - **THEN** report observed limits; only verified fallback/read-only inspection
-- **AND** keep qualified Linux/macOS Herdr and Orca routes
+- **AND** keep qualified Linux/macOS Herdr & Orca routes
 
 ### Requirement: Verify Windows Herdr runtime before agent launch
 Harness SHALL verify explicit supported profile/runtime, executable/version, attachment/interaction before launch. It SHALL fail closed without Orca, bare shell or other fallback.
@@ -323,8 +323,8 @@ Harness SHALL verify explicit supported profile/runtime, executable/version, att
 ### Requirement: Bind regular Windows Herdr agent runs to approved worktrees
 The Supervisor SHALL expose explicit regular/test profiles on native Windows Core, bind regular Drivers/implementers to approved linked worktrees and exact owned terminals, and isolate tests.
 #### Scenario: Authorized regular run
-- **WHEN** regular Driver/implementer has approved registered linked worktree and role/launch/input grants
-- **THEN** check canonical cwd/worktree; create one unique owned background terminal; log Core ID/address/creation time/PID, directory device/file ID
+- **WHEN** regular Driver/implementer has approved registered linked worktree & role/launch/input grants
+- **THEN** check canonical cwd/worktree; create one unique owned background terminal; log Core ID/address/creation time/PID, dir device/file ID
 - **AND** keep approved records/cache/agent state/worktree; run Core Codex no-daemon; reverify before input, bounded observation or cleanup
 - **AND** long prompts via verified attempt-bound private file, outside native argv
 #### Scenario: Replaced regular resources
@@ -348,7 +348,7 @@ Both profiles SHALL send bounded literal prompts to verified owned terminals, ob
 #### Scenario: Test observation
 - WHEN owned terminal starts supported integrated/plain-terminal/detached agent
 - THEN preserve PowerShell dollars/USD text/apostrophes in supported ≤650-char prompts
-- AND bound native/outer waits with explicit deadlines
+- AND bound native/outer waits by explicit deadlines
 - AND bind transcript/completion evidence to exact terminal/attempt
 - AND known-agent idle fallback alone can't prove success
 #### Scenario: Regular input then idle
@@ -380,7 +380,7 @@ Both profiles SHALL verify settlement and remove only owned terminal resources, 
 Project SHALL distinguish offline fixtures from bounded Windows live proof; publish only evidence-backed exact Herdr/agent qualifications.
 #### Scenario: Native Windows qualification
 - WHEN assessing Core delivery matrix
-- THEN exact-version private proof of both profiles' launch/prompt/observation/capture/teardown for ≥1 integrated and ≥1 plain-terminal/detached agent
+- THEN exact-version private proof of both profiles' launch/prompt/observation/capture/teardown for ≥1 integrated & ≥1 plain-terminal/detached agent
 - AND flag unproved combinations unqualified; qualify standalone interaction separately
 - AND no live agents in default cross-platform offline tests
 
@@ -407,7 +407,7 @@ Qualified argv-capable Codex launches SHALL default to `check_for_update_on_star
 - **THEN** reject pre-spawn/custody mutation
 #### Scenario: Startup default
 - **WHEN** qualified argv launch on Windows/macOS/Linux
-- **THEN** default to `-c check_for_update_on_startup=false`
+- **THEN** default `-c check_for_update_on_startup=false`
 - **AND** keep explicit supported override
 #### Scenario: Orca without argv passthrough
 - **WHEN** qualified Orca 1.4.251 launches Codex Driver
@@ -453,7 +453,7 @@ Supervisor SHALL dispatch via private disk-backed brief and bounded trigger.
 #### Scenario: Dispatch
 - WHEN authority/custody/transport pass
 - THEN four blocks: goal, exact scope/companions, constraints/token caps, exact checks
-- AND prefer ≤300 chars; cap at 500 and qualified limit
+- AND prefer ≤300 chars; cap pointer at 500 & qualified limit
 
 ### Requirement: Bound iterative verification output
 Guidance SHALL require targeted iteration checks, all final-candidate gates and full evidence with bounded output.
@@ -475,5 +475,5 @@ Supervisor SHALL publish discoverable Antigravity/Codex/Claude Code/Grok efficie
 For N ≥ 2, Supervisor SHALL publish in order and reconcile one protected archive after all merges.
 #### Scenario: Wave closeout
 - WHEN wave candidates ready
-- THEN rebase on verified target; renew exact-head gates/review; publish with `Refs #<issue>`; verify merge before advancing
+- THEN rebase on verified target; renew exact-head gates/review; publish with `Refs #<issue>`; verify merge then advance
 - AND require batch authority, fresh independent read-only Direct-CLI worktree review of exact closure SHA, per-member acceptance
