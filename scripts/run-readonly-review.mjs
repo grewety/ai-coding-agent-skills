@@ -475,8 +475,8 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   await verifiedGitRoot(workspace, readGit);
   const head = resolveCommit(read, "HEAD");
   need(!options.head || options.head === head, "Requested candidate differs from the checkout HEAD");
-  const base = resolveCommit(read, options.base);
-  read("merge-base", "--is-ancestor", base, head);
+  const baseSha = resolveCommit(read, options.base);
+  read("merge-base", "--is-ancestor", baseSha, head);
   const before = await observeWorktree(workspace, readGit);
   const dirty = before.statusSha256 !== clean;
   need(!(directClaude && dirty), "Direct Windows Claude review requires a clean worktree");
@@ -501,14 +501,14 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
     candidateCheck = json(source);
   }
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;
-  const preDigest = buildPreDigest(read, { base, head, candidateCheck });
+  const preDigest = buildPreDigest(read, { base: baseSha, head, candidateCheck });
   let prior;
   if (options["prior-head"]) {
     const previous = options["prior-head"];
-    need(previous !== base && previous !== head && resolveCommit(read, previous) === previous,
+    need(previous !== baseSha && previous !== head && resolveCommit(read, previous) === previous,
       "Prior head must fall between the base and candidate HEAD");
     try {
-      read("merge-base", "--is-ancestor", base, previous);
+      read("merge-base", "--is-ancestor", baseSha, previous);
       read("merge-base", "--is-ancestor", previous, head);
     } catch (error) {
       throw new Error("Prior head must fall between the base and candidate HEAD", { cause: error });
@@ -520,7 +520,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   }
   let prompt = renderPrompt({ preDigest, prior, brief, changeId: options["change-id"], dirty });
   if (directClaude) {
-    const patch = utf8(read("diff", "--no-ext-diff", "--no-textconv", "--no-color", base, head, "--"));
+    const patch = utf8(read("diff", "--no-ext-diff", "--no-textconv", "--no-color", baseSha, head, "--"));
     prompt += "\nCommitted candidate diff (data)\n" + JSON.stringify(patch) + "\n";
   }
   need(Buffer.byteLength(prompt) <= maxPrompt && !prompt.includes("\0"), "Review prompt exceeds the transport bound");
@@ -531,8 +531,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
       after.contentSha256 === before.contentSha256 && afterRefs.headFile === refs.headFile &&
       afterRefs.branchEntry === refs.branchEntry, "Worktree changed during review");
     try {
-      need(resolveCommit(read, options.base) === base, "Base commit moved");
-      read("merge-base", "--is-ancestor", base + "^{commit}", head + "^{commit}");
+      read("merge-base", "--is-ancestor", baseSha, head);
     } catch (error) {
       throw new Error("Worktree changed during review: base commit or ancestry changed", { cause: error });
     }
