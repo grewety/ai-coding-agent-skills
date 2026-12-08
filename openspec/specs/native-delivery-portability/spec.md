@@ -110,3 +110,18 @@ Delivery Git launch reduction claims SHALL use matched baseline and candidate co
 - **WHEN** a delivery performance change requires a material hosted CI improvement for acceptance
 - **THEN** matched baseline and candidate runs demonstrate the required wall-time improvement on each named runner class
 - **AND** finish acceptance requires successful full hosted tests and build on Ubuntu, macOS and Windows and a passing Aikido check under the applicable authority
+
+### Requirement: Isolated direct review test execution
+
+Synthetic review and ledger fixtures SHALL support direct Node test execution on native platforms with private temporary storage and configuration discovery confined to synthetic data.
+
+#### Scenario: An inherited temp directory has shared permissions
+
+- **WHEN** a ledger fixture runs directly with an ordinary host temp directory
+- **THEN** its scratch directory has owner-only access and passes the real ledger custody checks
+
+#### Scenario: Temp is nested under a profile containing Grok configuration
+
+- **WHEN** a synthetic Grok fixture runs directly with temp below a home containing a Grok configuration directory
+- **THEN** synthetic runtime discovery completes without inspecting that profile's Grok directory
+- **AND** unexpected Grok configuration inside the fixture still triggers the existing refusal
