@@ -110,8 +110,13 @@ export function createWorktree({
   const fastForward = prepareFastForward(repo, skipFf);
   fastForward();
   clean(repo);
-  git(repo, "worktree", "add", "-b", branch, "--", worktree, resolveBase());
+  const commit = resolveBase();
+  if (target && git(repo, "ls-tree", "-z", commit, "--", "node_modules")) {
+    throw new Error("Worktree base already contains node_modules");
+  }
+  git(repo, "worktree", "add", "-b", branch, "--", worktree, commit);
   if (target) {
+    checkoutRoot(worktree);
     const link = path.join(worktree, "node_modules");
     if (exists(link)) throw new Error("Worktree created, but node_modules already exists in the checkout");
     symlinkSync(target, link, windows ? "junction" : "dir");

@@ -2,7 +2,8 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  constants, lstatSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
+  closeSync, constants, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync,
+  unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -111,11 +112,11 @@ function promotedSource(source, capability) {
 function replaceFile(repo, file, source, mode) {
   if (!within(repo, file) || !checkedPath(file).isFile()) throw new Error("Unsafe promoted spec path");
   const temporary = path.join(path.dirname(file), `.archive-${randomUUID()}.tmp`);
-  writeFileSync(temporary, source, {
-    flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
-    mode: mode & 0o777,
-  });
+  const flags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
+  const descriptor = openSync(temporary, flags, mode & 0o777);
   try {
+    try { writeFileSync(descriptor, source); }
+    finally { closeSync(descriptor); }
     checkedPath(file);
     renameSync(temporary, file);
   } finally {

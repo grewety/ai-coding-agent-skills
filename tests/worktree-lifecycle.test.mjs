@@ -73,6 +73,16 @@ test("retirement refuses a real dependency directory and preserves both checkout
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
 });
 
+test("creation refuses a dependency path already tracked by the base before adding a worktree", async t => {
+  const { repo, worktree } = fixture(t);
+  const { createWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  git(repo, "add", "-f", "--", "node_modules");
+  commit(repo);
+  assert.throws(() => createWorktree({ repo, worktree, branch: "topic" }), /base already contains node_modules/);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+});
+
 test("retirement stops on unlink refusal or a surviving link", async t => {
   const { repo, worktree, link, manifest } = fixture(t);
   const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
