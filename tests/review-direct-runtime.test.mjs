@@ -13,7 +13,7 @@ import { observeSupervisor, superviseReview, supervisorCommand, supervisorScript
 import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture, macosOriginalChild, session, windowsDescendant } from "./review-direct-fixture.mjs";
-import { makePrivateTempDir, withPrivateFixtureParent } from "./helpers/private-temp.mjs";
+import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
 
@@ -645,7 +645,7 @@ test("fallback checks the primary postflight before provider launch", { skip: pr
 });
 
 test("synthetic Grok discovery is isolated from a profile above temp", async (t) => {
-  const profile = await withPrivateFixtureParent(t, () => makePrivateTempDir("grok-profile-", t));
+  const profile = makePrivateTempDir("grok-profile-", t);
   const temp = path.join(profile, "temp");
   await Promise.all([mkdir(temp), mkdir(path.join(profile, ".grok"))]);
   await t.test("the probe ignores the parent profile and rejects configuration inside the fixture", async (fixtureTest) => {
