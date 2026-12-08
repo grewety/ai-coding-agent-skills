@@ -258,6 +258,7 @@ async function readRuns(api, prefix, head, now) {
         if (failed.length) {
           const failure = { ...detail, steps: failed };
           failures.push(failure);
+          // Only the exact case-sensitive Actions job name "verify" is an aggregate.
           if (job.name === "verify" && jobStatus === "FAILURE") aggregates.add(failure);
         } else stopped.push({ detail, job });
       }
@@ -270,17 +271,20 @@ async function readRuns(api, prefix, head, now) {
   return { count: runs.length, counts, active, failures, aggregates, stopped };
 }
 
-async function runnerOutage(checks, runs, api, prefix, head) {
-  // A failed aggregate can be explained only by an outage in its own run.
+function hasUnexplainedFailedSteps(runs) {
+  if (runs.failures.length !== runs.aggregates.size) return true;
   const aggregateRuns = new Set(runs.failures.map(({ runId }) => runId));
   const stoppedRuns = new Set(runs.stopped.map(({ detail }) => detail.runId));
-  if (aggregateRuns.size !== runs.failures.length ||
-    [...aggregateRuns].some(runId => !stoppedRuns.has(runId))) return null;
+  return aggregateRuns.size !== runs.failures.length ||
+    [...aggregateRuns].some(runId => !stoppedRuns.has(runId));
+}
 
+async function runnerOutage(checks, runs, api, prefix, head) {
   const repository = prefix.slice("repos/".length);
   const explained = [...runs.stopped.map(({ detail }) => detail), ...runs.aggregates];
   const jobUrls = new Set(explained.map(({ runId, jobId }) =>
     `https://github.com/${repository}/actions/runs/${runId}/job/${jobId}`.toLowerCase()));
+  // Accepting ACTIVE here relies on classify returning RUNNING before this gate.
   if (!checks.every(check => checkPassed(check) || ACTIVE.has(check.status) ||
     typeof check.detailsUrl === "string" && jobUrls.has(check.detailsUrl.toLowerCase()))) {
     if (runs.failures.length) return null;
@@ -305,19 +309,17 @@ async function runnerOutage(checks, runs, api, prefix, head) {
 }
 
 async function classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now) {
-  let outage;
-  if (runs.failures.length) {
-    if (runs.failures.length === runs.aggregates.size) {
-      outage = await runnerOutage(checks, runs, api, prefix, pr.headRefOid);
-    }
-    if (!outage) return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
+  if (runs.failures.length && hasUnexplainedFailedSteps(runs)) {
+    return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
   }
   if (threads.length) return { state: "AIKIDO_THREAD", threads };
   if (runs.counts.active || runs.active.length || checks.some(check => ACTIVE.has(check.status))) {
     return { state: "RUNNING", jobs: runs.active, activeRuns: runs.counts.active };
   }
-  if (outage) return outage;
-  if (runs.stopped.length) return runnerOutage(checks, runs, api, prefix, pr.headRefOid);
+  if (runs.stopped.length) {
+    return (await runnerOutage(checks, runs, api, prefix, pr.headRefOid)) ??
+      { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
+  }
   const checksPassed = checks.every(checkPassed);
   if (checks.length && checksPassed && pr.mergeStateStatus === "CLEAN") return { state: "CLEAN" };
   if (!runs.count && checksPassed) {

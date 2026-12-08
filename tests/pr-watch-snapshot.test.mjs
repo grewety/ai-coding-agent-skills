@@ -121,10 +121,12 @@ test("exact-head snapshots remain running while a matrix check precedes the aggr
   assert.equal(report.calls.length, 1);
 });
 
-function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp = "github-actions", siblings = [] } = {}) {
+function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp = "github-actions",
+  siblings = [], threads } = {}) {
   return fixture({
     runs: [run("completed", "failure")],
     jobs: [job("completed", "cancelled", steps, { check_run_url: "https://api.github.com/" + checkPath }), ...siblings],
+    threads,
     checks: checks ?? [check("CANCELLED", true, {
       detailsUrl: "https://github.com/example/project/actions/runs/100/job/200",
     })],
@@ -167,6 +169,43 @@ test("failed verify aggregate with a bound runner-acquisition outage advises a r
     runId: 100, command: "gh run rerun 100 --failed",
     jobs: [{ runId: 100, jobId: 200, name: "test (windows-latest, 1)", os: "windows", status: "CANCELLED" }],
   }]);
+});
+
+test("unresolved review threads preempt a possible aggregate runner outage without annotation reads", async () => {
+  const mock = runnerFixture({ siblings: [aggregate], checks: aggregateChecks, threads: connection({
+    isResolved: false, path: "src/index.js", line: 12, comments: { nodes: [{ bodyText: "Review this" }] },
+  }) });
+  assert.equal((await mock.observe()).state, "AIKIDO_THREAD");
+  assert.ok(mock.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
+});
+
+test("active checks preempt a possible aggregate runner outage without annotation reads", async () => {
+  for (const status of ["QUEUED", "IN_PROGRESS"]) {
+    const active = check(null, false, { name: "Another check", status });
+    const mock = runnerFixture({ siblings: [aggregate], checks: [...aggregateChecks, active] });
+    assert.equal((await mock.observe()).state, "RUNNING");
+    assert.ok(mock.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
+  }
+});
+
+test("two failed verify jobs in one run remain real failures without annotation reads", async () => {
+  const second = { ...aggregate, id: 203 };
+  const secondCheck = check("FAILURE", false, {
+    name: "Second aggregate", detailsUrl: "https://github.com/example/project/actions/runs/100/job/203",
+  });
+  const mock = runnerFixture({ siblings: [aggregate, second], checks: [...aggregateChecks, secondCheck] });
+  const report = await mock.observe();
+  assert.equal(report.state, "REAL_CI_FAILURE");
+  assert.deepEqual(report.failures.map(({ jobId }) => jobId), [202, 203]);
+  assert.ok(mock.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
+});
+
+test("aggregate recognition requires the exact case-sensitive verify job name", async () => {
+  for (const name of ["Verify", "verify ", "ci / verify"]) {
+    const mock = runnerFixture({ siblings: [{ ...aggregate, name }], checks: aggregateChecks });
+    assert.equal((await mock.observe()).state, "REAL_CI_FAILURE");
+    assert.ok(mock.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
+  }
 });
 
 test("a failed matrix step takes precedence over an aggregate failure and runner outage", async () => {
