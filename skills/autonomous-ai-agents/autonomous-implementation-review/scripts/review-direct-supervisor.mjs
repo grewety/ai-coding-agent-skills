@@ -50,11 +50,14 @@ export async function superviseReview(python, launch, { cwd, timeoutMs, signal, 
   need(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= maximum, "Invalid reviewer wall-clock bound");
   if (signal?.aborted) return { ...unavailableProcess, outcome: "canceled", quiescent: true, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
   const { executable, args, env, input } = launch;
-  const nativeCwd = supervisorScriptPath(cwd, platform);
-  // CreateProcess can reject a long explicit cwd even when namespaced.
-  // Let the reviewer inherit the cwd that Node established for the helper.
-  const inheritCwd = platform === "win32" && nativeCwd.length >= 240;
-  const payload = { argv: [supervisorScriptPath(executable, platform), ...args], cwd: inheritCwd ? null : nativeCwd,
+  // Windows SetCurrentDirectory and legacy Win32/.NET tools accept plain cwds
+  // up to MAX_PATH - 1 (258 chars) and reject \\?\ in cwd below that boundary.
+  // Namespace cwd only when a plain directory path exceeds Windows MAX_PATH.
+  const longCwd = platform === "win32" && cwd.length >= 259;
+  const nativeCwd = longCwd ? supervisorScriptPath(cwd, platform) : cwd;
+  const nativeExecutable = platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)
+    ? executable : supervisorScriptPath(executable, platform);
+  const payload = { argv: [nativeExecutable, ...args], cwd: longCwd ? null : nativeCwd,
     env, timeoutMs, stdoutLimit, stderrLimit, noFork,
     input: Buffer.from(input).toString("base64") };
   return new Promise((resolve) => {

@@ -29,29 +29,34 @@ test("the native supervisor applies Windows long paths and settles cancellation 
   const prefix = "C:\\fixture\\";
   const short = prefix + "s".repeat(239 - prefix.length);
   const long = short + "s";
+  const maxCwd = prefix + "c".repeat(258 - prefix.length);
+  const overMaxCwd = maxCwd + "c";
   const unc = path.win32.join("\\\\server\\share", "s".repeat(240));
   assert.equal(supervisorScriptPath(short, "win32"), short);
   assert.equal(supervisorScriptPath(namespace + long, "win32"), namespace + long);
   assert.equal(supervisorScriptPath(unc, "win32"), namespace + "UNC\\" + unc.slice(2));
   assert.equal(supervisorScriptPath(long, "linux"), long);
-  for (const timeoutMs of [600000, 1800000]) {
+  for (const [timeoutMs, cwd, expectedCwd, expectedPayloadCwd, executable, expectedExecutable] of [
+    [600000, maxCwd, maxCwd, maxCwd, long + ".cmd", long + ".cmd"],
+    [1800000, overMaxCwd, namespace + overMaxCwd, null, long + ".exe", namespace + long + ".exe"],
+  ]) {
     const controller = new AbortController();
-    const launch = { executable: long + ".exe", args: ["--review"], env: {}, input: "review prompt" };
-    const bounds = { cwd: long, timeoutMs, signal: controller.signal };
+    const launch = { executable, args: ["--review"], env: {}, input: "review prompt" };
+    const bounds = { cwd, timeoutMs, signal: controller.signal };
     const result = await superviseReview("python", launch, bounds, {
       platform: "win32",
       script: long + ".py",
-      start(executable, args, options) {
-        assert.equal(executable, "python");
+      start(python, args, options) {
+        assert.equal(python, "python");
         assert.deepEqual(args, ["-I", "-B", namespace + long + ".py"]);
-        assert.equal(options.cwd, namespace + long);
+        assert.equal(options.cwd, expectedCwd);
         const child = new EventEmitter();
         child.stdin = new PassThrough();
         child.stdout = new PassThrough();
         child.stdin.once("data", bytes => {
           const request = JSON.parse(bytes);
-          assert.deepEqual(request.argv, [namespace + launch.executable, "--review"]);
-          assert.equal(request.cwd, null);
+          assert.deepEqual(request.argv, [expectedExecutable, "--review"]);
+          assert.equal(request.cwd, expectedPayloadCwd);
           assert.equal(request.timeoutMs, timeoutMs);
           assert.equal(Buffer.from(request.input, "base64").toString(), "review prompt");
           queueMicrotask(() => controller.abort());
