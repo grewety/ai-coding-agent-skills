@@ -459,8 +459,12 @@ export const watchStates = new Set(["pending", "success", "failure", "skipped"])
 export function selectChecks(named, head, requiredChecks, all) {
   if (!Array.isArray(named) || !named.length || named.some((check) => !check || !text(check.name))) return null;
   const grouped = Map.groupBy(named, (check) => check.name);
-  if (requiredChecks.some((name) => !grouped.has(name))) return null;
-  const selected = requiredChecks.flatMap((name) => grouped.get(name));
+  const mayBePending = all && named.some((check) => check.state === "pending");
+  if (requiredChecks.some((name) => {
+    const count = grouped.get(name)?.length ?? 0;
+    return count === 0 ? !mayBePending : all && count > 1;
+  })) return null;
+  const selected = requiredChecks.flatMap((name) => grouped.get(name) ?? []);
   const checked = all ? named : selected;
   if (checked.some((check) => !watchStates.has(check.state) || (check.head !== undefined && check.head !== head))) return null;
   for (const matches of all ? grouped.values() : Map.groupBy(selected, (check) => check.name).values()) {

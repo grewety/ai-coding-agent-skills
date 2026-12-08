@@ -282,7 +282,9 @@ It verifies the paginated check-run inventory even when the rollup contains
 only legacy statuses, and repeats the observation if final confirmation shows
 the inventory or states changed on the same head.
 It continues checking after a failure or an unresolved thread while another
-check is pending. A non-complete result exits nonzero. The result is a
+check is pending. A required name may be absent only while an observed check
+is pending. Multiple matches for a required name return `unverified` immediately.
+A non-complete result exits nonzero. The result is a
 read-only observation and grants no remote authority.
 
 #### Promoted spec identity

@@ -22,10 +22,10 @@ const SNAPSHOT_QUERY = `
               nodes {
                 __typename
                 ... on CheckRun {
-                  status conclusion detailsUrl isRequired(pullRequestNumber: $pr)
+                  name status conclusion detailsUrl isRequired(pullRequestNumber: $pr)
                 }
                 ... on StatusContext {
-                  state isRequired(pullRequestNumber: $pr)
+                  context state isRequired(pullRequestNumber: $pr)
                 }
               }
             }
@@ -158,8 +158,13 @@ function actionsStatus(item) {
 
 function readChecks(commit) {
   if (commit.statusCheckRollup === null) return [];
-  return connection(commit.statusCheckRollup?.contexts).map(check => {
+  const checks = connection(commit.statusCheckRollup?.contexts);
+  const names = Map.groupBy(checks, check => check.name ?? check.context);
+  return checks.map(check => {
     requireEvidence(typeof check.isRequired === "boolean", "Check requirement status is missing");
+    const name = check.__typename === "CheckRun" ? check.name : check.context;
+    requireEvidence(typeof name === "string" && name.trim(), "Check name is missing");
+    requireEvidence(!check.isRequired || names.get(name)?.length === 1, "Required check name is ambiguous");
     if (check.__typename === "CheckRun") {
       return { required: check.isRequired, status: checkStatus(check.status, check.conclusion),
         detailsUrl: check.detailsUrl };

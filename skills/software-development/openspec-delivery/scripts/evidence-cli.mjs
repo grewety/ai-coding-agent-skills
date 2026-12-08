@@ -88,7 +88,9 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
       return report("unverified", { detail: "Review threads unavailable" });
     if (!settleAll && threads?.totalUnresolved > 0) return report("unresolved-threads", { reviewThreads: threads });
     const required = requiredChecks ? selectChecks(result.namedChecks, head, requiredChecks, settleAll) : null;
-    if (requiredChecks && !required) return report("unverified", { detail: "Check missing or ambiguous" });
+    if (requiredChecks && !required) return report("unverified", {
+      detail: settleAll ? "Required check inventory missing or ambiguous" : "Check missing or ambiguous",
+    });
     const states = required ? required.map((check) => check.state) : result.checks;
     if (settleAll) {
       if (result.namedChecks.length !== result.checks.length) return report("unverified");
