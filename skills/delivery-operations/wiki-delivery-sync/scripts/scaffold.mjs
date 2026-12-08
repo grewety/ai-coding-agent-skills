@@ -1,29 +1,33 @@
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertUnlinkedPath, localGitEnv, parseFrontmatter, projectRepository, resumeLine, sameNativePath, slugPattern } from "./lib.mjs";
+import { parseFrontmatter, projectRepository, resumeLine, sameNativePath } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
+import { boundRepository, git, nodeInfo, privateSafe, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
+
+export { boundRepositoryState, portableAbsolute, privateSafe, readBindings, validateProject, verifyBoundRepository } from "./scaffold-paths.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const scriptsV16 = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
 const claimsPath = "scripts/wiki-claims.mjs";
 const hygieneScripts = ["record-io.mjs", "wiki-help.mjs", "wiki-runtime.mjs", "wiki-transition.mjs"];
-const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts];
+const extractedScripts = ["scaffold-paths.mjs", "wiki-briefs.mjs", "wiki-publication-evidence.mjs"];
+const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts];
 const bootstrapPath = "scripts/bootstrap.mjs";
 const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
 const runtimePreClaims = [...runtimeV16, bootstrapPath];
 const runtimePreHygiene = [...runtimePreClaims, claimsPath];
-const runtimeNames = [...runtimePreHygiene, ...hygieneScripts.map((name) => `scripts/${name}`)];
+const runtimePreExtraction = [...runtimePreHygiene, ...hygieneScripts.map((name) => `scripts/${name}`)];
+const runtimeNames = [...runtimePreExtraction, ...extractedScripts.map((name) => `scripts/${name}`)];
 const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
 const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
 const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.10.1";
+const skillVersion = "1.10.2";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hexHash = /^[a-f0-9]{64}$/;
 const portablePath = (name) => typeof name === "string" &&
@@ -43,48 +47,6 @@ export function canonicalBaseline(entries) {
     .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
   const baseline_revision = hash(manifest.map(({ path, sha256 }) => `${path}\0${sha256}\n`).join(""));
   return { manifest, baseline_revision };
-}
-
-function nodeInfo(file) {
-  try { return lstatSync(file, { bigint: true }); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
-}
-
-function safeTarget(root, name) {
-  const parts = name.split("/");
-  if (!name || path.isAbsolute(name) || parts.some((part) => !part || part === "." || part === ".." || part.includes("\\"))) throw new Error("Unsafe vault path");
-  let current = root;
-  for (const [index, part] of parts.entries()) {
-    current = path.join(current, part);
-    const info = nodeInfo(current);
-    if (info?.isSymbolicLink() || (info && index < parts.length - 1 && !info.isDirectory())) throw new Error(`Unsafe path: ${name}`);
-  }
-  return current;
-}
-
-function git(root, args, encoding = "utf8") {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding, env: localGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
-  if (result.error) throw result.error;
-  return result;
-}
-
-function verifyRoot(root) {
-  assertUnlinkedPath(root);
-  if (!nodeInfo(root)?.isDirectory()) throw new Error("Select a canonical vault directory");
-  const canonical = realpathSync.native(root);
-  if (process.platform !== "win32" && !sameNativePath(canonical, root)) throw new Error("Select a canonical vault directory");
-  const result = git(root, ["rev-parse", "--show-toplevel"]);
-  if (result.status !== 0) throw new Error("Vault must be a Git root");
-  const top = result.stdout.trim();
-  assertUnlinkedPath(top);
-  if (!sameNativePath(realpathSync.native(top), canonical)) throw new Error("Vault must be a Git root");
-  return canonical;
-}
-
-export function privateSafe(root, name = "_meta/local.md") {
-  safeTarget(root, name);
-  const tracked = git(root, ["ls-files", "--stage", "--", name]);
-  const ignored = git(root, ["check-ignore", "--quiet", "--", name]);
-  if (tracked.status !== 0 || tracked.stdout || ignored.status !== 0) throw new Error("Private note must be ignored and untracked");
 }
 
 function text(value) { return Buffer.from(value.endsWith("\n") ? value : `${value}\n`); }
@@ -212,8 +174,9 @@ function baselineHistory(root) {
         !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
           !manifest.some(({ path }) => path === entry.path) ||
           (record.skill_version === "1.6.0" ? runtimeV16 :
-            manifest.some(({ path }) => path === "scripts/wiki-runtime.mjs") ? runtimeNames :
-              manifest.some(({ path }) => path === claimsPath) ? runtimePreHygiene : runtimePreClaims).includes(entry.path) ||
+            manifest.some(({ path }) => path === "scripts/scaffold-paths.mjs") ? runtimeNames :
+              manifest.some(({ path }) => path === "scripts/wiki-runtime.mjs") ? runtimePreExtraction :
+                manifest.some(({ path }) => path === claimsPath) ? runtimePreHygiene : runtimePreClaims).includes(entry.path) ||
           !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
           (entry.sha256 !== undefined && (entry.status !== "differs" ||
             typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
@@ -276,10 +239,6 @@ function inspect(root, files) {
     const current = info ? readFileSync(target) : null;
     return current?.equals(bytes) ? [] : [{ path: name, action: info ? "replace" : "create", ...(current ? { beforeSha256: hash(current) } : {}) }];
   });
-}
-
-function sameNode(left, right) {
-  return Boolean(left && right && left.dev === right.dev && left.ino === right.ino);
 }
 
 function assertDirectory(directory, expected) {
@@ -604,7 +563,7 @@ function runtimeOwnership(root, recorded) {
     const sorted = [...inventory].sort();
     return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
   };
-  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimeNames];
+  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction, runtimeNames];
   // A reconciled vault can retain its baseline-verified bootstrap while restoring
   // a pre-wave or pre-recap runtime. Historical manifests never claim it.
   if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
@@ -704,155 +663,6 @@ export function upgradeVault(root, options = {}, hooks = {}) {
     return { ...result, changes: applied.changes, recorded: update.record };
   }
   return result;
-}
-
-export function portableAbsolute(value) { return typeof value === "string" && (path.posix.isAbsolute(value) || path.win32.isAbsolute(value)); }
-
-export function validateProject(project, repository, repositoryRoot) {
-  if (!slugPattern.test(project ?? "") || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? "")) throw new Error("Invalid project identity");
-  if (!portableAbsolute(repositoryRoot) || /[\r\n`]/.test(repositoryRoot)) throw new Error("Repository root must be an absolute path");
-}
-
-export function readBindings(contents) {
-  const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(contents.replace(/\r\n/g, "\n"));
-  if (!front) throw new Error("Private bindings have an unsupported or ambiguous format");
-  const lines = front[1].split("\n");
-  let projects;
-  if (/^projects: \[/.test(lines[0]) && lines.length === 1) {
-    const value = lines[0].slice(10);
-    projects = JSON.parse(value);
-    if (JSON.stringify(projects) !== value) throw new Error("Private bindings must use canonical JSON");
-  } else {
-    if (lines.shift() !== "projects:") throw new Error("Private bindings have an unsupported or ambiguous format");
-    projects = [];
-    for (const line of lines) {
-      const match = /^(  - |    )([a-z_]+):\s*(.+)$/.exec(line);
-      if (!match) throw new Error("Invalid private bindings YAML");
-      if (match[1] === "  - ") projects.push({});
-      const entry = projects.at(-1);
-      if (!entry || Object.hasOwn(entry, match[2])) throw new Error("Duplicate or misplaced private binding key");
-      let value = match[3].trim();
-      if (/^(?:null|~)$/i.test(value)) value = null;
-      else if (value.startsWith('"')) value = JSON.parse(value);
-      else if (value.startsWith("'")) {
-        if (!value.endsWith("'")) throw new Error("Invalid private binding scalar");
-        value = value.slice(1, -1).replace(/''/g, "'");
-      } else if (/[#{}\[\]&*!|>'"%@\x60]/.test(value)) throw new Error("Invalid private binding scalar");
-      if (typeof value !== "string") throw new Error("Invalid private binding scalar");
-      entry[match[2]] = value;
-    }
-  }
-  if (!Array.isArray(projects) || projects.some((entry) => !entry || !["project_key,project_path,repository,repository_root", "project_key,project_path,repository,repository_host,repository_root"].includes(Object.keys(entry).sort().join(",")))) throw new Error("Invalid private bindings");
-  const seen = new Set();
-  for (const entry of projects) {
-    validateProject(entry.project_key, entry.repository, entry.repository_root);
-    if (Object.hasOwn(entry, "repository_host") && !validHost(entry.repository_host)) throw new Error("Invalid repository host");
-    if (entry.project_path !== `projects/${entry.project_key}` || seen.has(entry.project_key.toLowerCase())) throw new Error("Conflicting private bindings");
-    seen.add(entry.project_key.toLowerCase());
-  }
-  return projects;
-}
-
-function validHost(host) {
-  return typeof host === "string" && host.length <= 253 &&
-    host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
-}
-
-function remoteIdentity(value, host) {
-  const match = /^(?:https:\/\/([^\/:@]+)\/|ssh:\/\/git@([^\/:@]+)\/|git@([^\/:@]+):)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(value.trim());
-  return match && (match[1] ?? match[2] ?? match[3]).toLowerCase() === host ? match[4] : null;
-}
-
-export function boundRepositoryState(root, repository, host = "github.com") {
-  return boundRepository(root, repository, host).state;
-}
-
-function boundRepository(root, repository, host) {
-  try {
-    return inspectBoundRepository(root, repository, host);
-  } catch (error) {
-    if (["EACCES", "EPERM"].includes(error.code)) return { state: "access denied" };
-    if (["ENOENT", "ENOTDIR"].includes(error.code)) return { state: "missing path" };
-    if (error.code === "WIKI_SYMLINK") return { state: "unsafe checkout path" };
-    if (error.code === "WIKI_INVALID_PATH") return { state: "invalid binding" };
-    throw error;
-  }
-}
-
-function canonicalCheckoutPath(name) {
-  assertUnlinkedPath(name);
-  if (!nodeInfo(name)?.isDirectory()) return null;
-  const canonical = realpathSync.native(name);
-  if (process.platform !== "win32") return sameNativePath(canonical, name) ? canonical : null;
-
-  const original = path.normalize(name);
-  const originalRoot = path.parse(original).root;
-  const canonicalRoot = path.parse(canonical).root;
-  const originalParts = original.slice(originalRoot.length).split(path.sep).filter(Boolean);
-  const canonicalParts = canonical.slice(canonicalRoot.length).split(path.sep).filter(Boolean);
-  const unsafe = () => Object.assign(new Error("Checkout crosses a Windows volume or reparse point"), { code: "WIKI_SYMLINK" });
-  if (!sameNativePath(originalRoot, canonicalRoot) || originalParts.length !== canonicalParts.length) throw unsafe();
-  const volume = statSync(originalRoot, { bigint: true });
-  let originalPrefix = originalRoot, canonicalPrefix = canonicalRoot;
-  const shortName = /^[^ .\\/:*?"<>|+,;=\[\]]{1,8}(?:\.[^ .\\/:*?"<>|+,;=\[\]]{1,3})?$/u;
-  for (const [index, spelling] of originalParts.entries()) {
-    const expanded = canonicalParts[index];
-    if (spelling.toUpperCase() !== expanded.toUpperCase() && !shortName.test(spelling)) throw unsafe();
-    originalPrefix = path.join(originalPrefix, spelling);
-    canonicalPrefix = path.join(canonicalPrefix, expanded);
-    const entry = nodeInfo(originalPrefix);
-    const followed = statSync(originalPrefix, { bigint: true });
-    const canonicalEntry = nodeInfo(canonicalPrefix);
-    // Some Windows volume mounts appear as directories in lstat. Check the
-    // followed entry even when native realpath returns the same spelling.
-    if (!entry?.isDirectory() || !canonicalEntry?.isDirectory() || followed.dev !== volume.dev ||
-        !followed.ino || followed.ino === volume.ino || !sameNode(entry, followed) ||
-        !sameNode(followed, canonicalEntry) || !sameNativePath(realpathSync.native(originalPrefix), canonicalPrefix)) {
-      throw unsafe();
-    }
-  }
-  return canonical;
-}
-
-function inspectBoundRepository(root, repository, host) {
-  if (!validHost(host) || !root || !path.isAbsolute(root)) return { state: "invalid binding" };
-  const canonicalRoot = canonicalCheckoutPath(root);
-  if (!canonicalRoot) return { state: "missing or unsafe path" };
-  const top = git(canonicalRoot, ["rev-parse", "--show-toplevel"]);
-  const remote = git(canonicalRoot, ["remote", "get-url", "origin"]);
-  if ([top, remote].some((result) => result.status !== 0 && /permission denied|access is denied|operation not permitted|dubious ownership/i.test(result.stderr))) {
-    return { state: "access denied" };
-  }
-  const topPath = top.stdout.trim();
-  if (top.status !== 0 || !path.isAbsolute(topPath)) return { state: "checkout identity unavailable" };
-  if (!sameNativePath(canonicalCheckoutPath(topPath), canonicalRoot)) return { state: "checkout identity unavailable" };
-  if (remote.status !== 0) return { state: "remote identity unavailable" };
-  const observed=remoteIdentity(remote.stdout,host);
-  const caseInsensitive=host==="github.com"||host.endsWith(".ghe.com");
-  const matches=caseInsensitive ? observed?.toLowerCase()===repository.toLowerCase() : observed===repository;
-  return matches ? { state: "verified", root: canonicalRoot } : { state: "repository identity mismatch" };
-}
-
-export function verifyBoundRepository(root, repository, host = "github.com") {
-  return boundRepositoryState(root, repository, host) === "verified";
-}
-
-function verifiedProjectBinding(root, { project, repository, repositoryRoot, repositoryHost }) {
-  validateProject(project, repository, repositoryRoot);
-  const selectedHost = repositoryHost === undefined ? "github.com" : repositoryHost;
-  if (!validHost(selectedHost)) throw new Error("Invalid repository host");
-  const observation = boundRepository(repositoryRoot, repository, selectedHost);
-  if (observation.state !== "verified") throw new Error(`Repository identity could not be verified (${observation.state})`);
-  validateProject(project, repository, observation.root);
-  const contains = (parent, child) => {
-    const relative = path.relative(parent, child);
-    return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
-  };
-  if (contains(root, observation.root) || contains(observation.root, root)) {
-    throw new Error("Vault and repository roots must differ and cannot be nested");
-  }
-  return { repository, project_key: project, project_path: `projects/${project}`, repository_root: observation.root,
-    ...(repositoryHost ? { repository_host: selectedHost } : {}) };
 }
 
 function registrationFiles(project, repository) {
