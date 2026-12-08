@@ -7,89 +7,28 @@ import { lstat, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
-import { admitReceipt, candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
+import { candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
 import { buildExport, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
   git, prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, utf8, uuid, validateReviewRequest } from "./review-inputs.mjs";
-import { loadInputs, validateRuntime, observeDirectRuntime, prepareDirectExport, reviewExportPreflight, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
+import { attemptNames, attemptRuntime, audit, capture, inspectPacket, replayCapture,
+  checkPacketInputs, loadInputs, validateRuntime, observeDirectRuntime, prepareDirectExport, reviewExportPreflight, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
 import { autoDetachedWorkspace, mixedReviewerExecution, reviewClock, trustedJson } from "./review-preflight.mjs";
 import { tokenLaunchIdentity, checkProbeSpend, checkReviewSpend, writeReviewAdmission, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
 import { upstreamClasses } from "./review-preflight.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
-import { auditClaudeStream, auditPiStream } from "./review-preflight.mjs";
 import { createAttempt, legacyReviewIdentity, publishResult, readClosed, readHandoff, requestBytes as workerRequestBytes, withReviewGitSnapshot, writeClosed } from "./worker-handoff.mjs";
 import { packetConcurrency, replayPacketSchedule, schedulePackets } from "./review-preflight.mjs";
 
 import { directReviewSettings } from "./agent-role-adapters.mjs";
 import { directReviewHost, reviewerAuthHome, reviewerHelp, reviewerProvider } from "./review-direct-adapters.mjs";
-import { checkPacketInputs, directPacketPrompt, ReceiptFramingError, verifyDirectPacket } from "./review-direct-receipt.mjs";
+import { directPacketPrompt, ReceiptFramingError, verifyDirectPacket } from "./review-direct-receipt.mjs";
 import { reviewProofLevels, usdMicros } from "./low-touch-policy.mjs";
 import { citationReview, retainedLocalFix, retainedPacketRetry } from "./review-direct-worktree.mjs";
 
 const probePrompt = "Do not call any tools. Reply with exactly REVIEW_PROBE_OK.";
-const supervisorFields = ["code", "signal", "outcome", "quiescent"];
 const writeJson = (dir, name, value) => writeClosed(path.join(dir, name), jsonBytes(value), true);
 const readSealed = (dir, name, limit) => readClosed(path.join(dir, name), limit, true);
-
-function attemptRuntime(runtime) {
-  const client = runtime.explicit?.client ?? "claude-code";
-  return { adapter: client, client, version: runtime.version,
-    session: runtime.session, provider: runtime.explicit?.provider ?? "anthropic", model: runtime.model,
-    ...legacyReviewIdentity(runtime), configurationSource: runtime.configurationSha256, configurationScope: "contained-review", readOnly: true };
-}
-
-function attemptNames(index) {
-  return ["stdout.jsonl", "stderr.txt", "capture.json"].map((name) => `${index}-${name}`);
-}
-
-async function capture(dir, index, observation) {
-  const [out, err, metadata] = attemptNames(index);
-  const { runtime, proc } = observation;
-  const supervisor = Object.fromEntries(supervisorFields.map((name) => [name, proc[name]]));
-  const { upstreamStatus, runtimeFailure } = observation;
-  need(upstreamStatus === undefined || upstreamClasses.includes(upstreamStatus), "Invalid private upstream status");
-  const captures = { [out]: proc.stdout, [err]: proc.stderr, [metadata]: jsonBytes({ runtime, supervisor,
-    ...(upstreamStatus ? { upstreamStatus } : {}), ...(runtimeFailure ? { runtimeFailure } : {}) }) };
-  for (const [name, bytes] of Object.entries(captures)) await writeClosed(path.join(dir, name), bytes, true);
-}
-
-async function replayCapture(directory, index, expect) {
-  const [out, err, metadata] = attemptNames(index);
-  const files = await Promise.all([readSealed(directory, out, totalLimit), readSealed(directory, err, 128 * 1024),
-    readSealed(directory, metadata, 4096)]);
-  const value = await readJson(path.join(directory, metadata), 4096, true);
-  need(files[2].equals(jsonBytes(value)), "Noncanonical capture metadata");
-  fields(value, ["runtime", "supervisor"], "capture metadata", ["upstreamStatus", "runtimeFailure"]);
-  need(value.runtimeFailure === undefined || packetConcurrency(expect.packetConcurrency) > 1 && value.runtimeFailure === true,
-    "Invalid private runtime failure");
-  need(value.upstreamStatus === undefined || upstreamClasses.includes(value.upstreamStatus), "Invalid private upstream status");
-  fields(value.supervisor, supervisorFields, "supervisor observation");
-  validateRuntime(value.runtime, expect);
-  return { runtime: value.runtime, upstreamStatus: value.upstreamStatus, runtimeFailure: value.runtimeFailure,
-    proc: { ...value.supervisor, stdout: files[0], stderr: files[1] },
-    descriptors: [out, err, metadata].map((name, i) => describeFile(directory, name, files[i])) };
-}
-
-function audit(observation, paths, probe, files) {
-  if (observation.upstreamStatus || observation.runtimeFailure) return null;
-  const verifier = observation.runtime.explicit?.client === piReviewer.client ? auditPiStream : auditClaudeStream;
-  try { return verifier(observation.proc, observation.runtime, paths, probe, files); }
-  catch { return null; }
-}
-
-function inspectPacket(observation, request, context, prepared, index, reference) {
-  const packet = prepared.manifest.packets[index - 1];
-  const report = audit(observation, packet.paths, false, prepared.files);
-  if (report === null) return { failure: "runtime-failed" };
-  try {
-    return { report, receipt: admitReceipt(request, context, report, index - 1, reference, packet,
-      { framedOnly: Boolean(observation.runtime.explicit) }) };
-  } catch {
-    if (request.mode === "approach") return { report, failure: "invalid-receipt" };
-    return { report, failure: "receipt-invalid", rejection: { packet: index, packetSha256: hash(jsonBytes(packet)),
-      target: context.target, session: observation.runtime.session } };
-  }
-}
 
 async function replay(directory, request, expect, prepared, count, schedule) {
   const raw = path.join(directory, "raw");

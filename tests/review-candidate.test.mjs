@@ -6,6 +6,8 @@ import path from "node:path";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { hash, jsonBytes, buildExport, prepareExport, checkExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +21,64 @@ import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skill
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
+import { superviseReview, supervisorScriptPath }
+  from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+
+test("the native supervisor applies Windows long paths and settles cancellation at both timeout ranges", async () => {
+  const namespace = ["", "", "?", ""].join(path.win32.sep);
+  const prefix = "C:\\fixture\\";
+  const short = prefix + "s".repeat(239 - prefix.length);
+  const long = short + "s";
+  const maxCwd = prefix + "c".repeat(258 - prefix.length);
+  const overMaxCwd = maxCwd + "c";
+  const unc = path.win32.join("\\\\server\\share", "s".repeat(240));
+  assert.equal(supervisorScriptPath(short, "win32"), short);
+  assert.equal(supervisorScriptPath(namespace + long, "win32"), namespace + long);
+  assert.equal(supervisorScriptPath(unc, "win32"), namespace + "UNC\\" + unc.slice(2));
+  assert.equal(supervisorScriptPath(long, "linux"), long);
+  for (const [timeoutMs, cwd, expectedCwd, expectedPayloadCwd, executable, expectedExecutable] of [
+    [600000, maxCwd, maxCwd, maxCwd, long + ".cmd", long + ".cmd"],
+    [1800000, overMaxCwd, namespace + overMaxCwd, null, long + ".exe", namespace + long + ".exe"],
+  ]) {
+    const controller = new AbortController();
+    const launch = { executable, args: ["--review"], env: {}, input: "review prompt" };
+    const bounds = { cwd, timeoutMs, signal: controller.signal };
+    const result = await superviseReview("python", launch, bounds, {
+      platform: "win32",
+      script: long + ".py",
+      start(python, args, options) {
+        assert.equal(python, "python");
+        assert.deepEqual(args, ["-I", "-B", namespace + long + ".py"]);
+        assert.equal(options.cwd, expectedCwd);
+        const child = new EventEmitter();
+        child.stdin = new PassThrough();
+        child.stdout = new PassThrough();
+        child.stdin.once("data", bytes => {
+          const request = JSON.parse(bytes);
+          assert.deepEqual(request.argv, [expectedExecutable, "--review"]);
+          assert.equal(request.cwd, expectedPayloadCwd);
+          assert.equal(request.timeoutMs, timeoutMs);
+          assert.equal(Buffer.from(request.input, "base64").toString(), "review prompt");
+          queueMicrotask(() => controller.abort());
+        });
+        child.stdin.once("end", () => {
+          child.stdout.end(JSON.stringify({
+            code: null, signal: null, outcome: "canceled", quiescent: true, stdout: "", stderr: "",
+          }));
+          child.emit("close", 0);
+        });
+        return child;
+      },
+    });
+    assert.equal(result.outcome, "canceled");
+    assert.equal(result.quiescent, true);
+    assert.deepEqual(result.stdout, Buffer.alloc(0));
+    const canceled = await superviseReview("python", launch, bounds, {
+      platform: "win32", start: () => assert.fail("pre-canceled review started"),
+    });
+    assert.equal(canceled.outcome, "canceled");
+  }
+});
 
 test("offline --admit binds runtime limits and ledger, publishes privately and replays --check", async (t) => {
   const fixture = await directFixture(t, "ok", { standalone: true });

@@ -1,4 +1,5 @@
 import { relocatedPlan } from "./review-direct-worktree.mjs";
+import { reviewDiff } from "./review-direct-supervisor.mjs";
 export { relocatedPlan, scanExport, packetize };
 import { privatePath } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
@@ -6,7 +7,7 @@ import { customPlanningPath, intentAdrAdopted, planningBudget, planningLayout, v
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
@@ -404,68 +405,6 @@ function exportable(name, change) {
   return !archive || archive[1] !== change || customPlanningPath(archive[2]);
 }
 
-function attributeFreeDiffStore(workspace, base, target, oldTree, newTree) {
-  if (!sha(base) || !sha(target)) return null;
-  const store = verifiedStore(workspace);
-  if (!store || [...oldTree.keys(), ...newTree.keys()].some(name => !relative(name) || name.split("/").at(-1) === ".gitattributes")) return null;
-  try {
-    const marker = path.join(workspace, ".git");
-    let gitDir = marker;
-    if (lstatSync(marker).isFile()) {
-      const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(marker, "utf8"));
-      if (!match) return null;
-      gitDir = path.resolve(workspace, match[1]);
-    }
-    let common = gitDir;
-    try { common = path.resolve(gitDir, readFileSync(path.join(gitDir, "commondir"), "utf8").trim()); }
-    catch (error) { if (error.code !== "ENOENT") return null; }
-    const indexPath = path.join(gitDir, "index"), indexStat = lstatSync(indexPath, { bigint: true });
-    if (!indexStat.isFile() || indexStat.size > 32n * 1024n * 1024n) return null;
-    let index, fd;
-    try {
-      fd = openSync(indexPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const opened = fstatSync(fd, { bigint: true });
-      if (opened.dev !== indexStat.dev || opened.ino !== indexStat.ino || opened.size !== indexStat.size) return null;
-      index = Buffer.alloc(Number(indexStat.size));
-      let offset = 0;
-      while (offset < index.length) { const n = readSync(fd, index, offset, index.length - offset, null); if (!n) return null; offset += n; }
-      const readStat = fstatSync(fd, { bigint: true });
-      if (readStat.size !== indexStat.size || readStat.mtimeNs !== indexStat.mtimeNs || readStat.ctimeNs !== indexStat.ctimeNs) return null;
-    } finally { if (fd !== undefined) closeSync(fd); }
-    const indexAfter = lstatSync(indexPath, { bigint: true });
-    if (index.length < 32 || index.toString("ascii", 0, 4) !== "DIRC" || index.readUInt32BE(4) !== 2 ||
-        index.readUInt32BE(8) > Math.floor((index.length - 32) / 64) ||
-        !createHash("sha1").update(index.subarray(0, -20)).digest().equals(index.subarray(-20)) ||
-        index.includes(Buffer.from(".gitattributes")) || index.includes(Buffer.from("link")) ||
-        indexStat.dev !== indexAfter.dev || indexStat.ino !== indexAfter.ino || indexStat.size !== indexAfter.size ||
-        indexStat.mtimeNs !== indexAfter.mtimeNs || indexStat.ctimeNs !== indexAfter.ctimeNs) return null;
-    const files = new Set([path.join(gitDir, "info/attributes"), path.join(common, "info/attributes"), path.join(workspace, ".gitattributes")]);
-    const changed = [];
-    for (const name of new Set([...oldTree.keys(), ...newTree.keys()])) {
-      if (oldTree.get(name)?.oid === newTree.get(name)?.oid && oldTree.get(name)?.mode === newTree.get(name)?.mode) continue;
-      changed.push(name);
-      let dir = path.dirname(name);
-      while (dir !== ".") { files.add(path.join(workspace, dir, ".gitattributes")); dir = path.dirname(dir); }
-    }
-    for (const file of files) {
-      try { lstatSync(file); return null; } catch (error) { if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return null; }
-    }
-    if (!changed.length || changed.length > 512 || changed.reduce((sum, name) => sum + Buffer.byteLength(name) + 1, 0) > 65536 ||
-        git(workspace, "check-attr", "--all", "-z", "--", ...changed).length) return null;
-    return `${store}:${indexStat.dev}:${indexStat.ino}:${indexStat.size}:${indexStat.mtimeNs}:${indexStat.ctimeNs}`;
-  } catch { return null; }
-}
-
-function reviewDiff(workspace, args, base, target, oldTree, newTree) {
-  const store = attributeFreeDiffStore(workspace, base, target, oldTree, newTree);
-  const key = store && `${store}\0${JSON.stringify(args)}`;
-  const cached = snapshotGitBytes(key);
-  if (cached) return cached;
-  const bytes = git(workspace, ...args);
-  if (key && attributeFreeDiffStore(workspace, base, target, oldTree, newTree) === store) snapshotGitBytes(key, bytes);
-  return bytes;
-}
-
 export function changedEntries(workspace, base, target, oldTree, newTree, change) {
   const options = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames=50%", "--diff-algorithm=myers", "--no-indent-heuristic"];
   const excluded = change ? [...new Set([...oldTree.keys(), ...newTree.keys()])].filter((name) => {
@@ -476,7 +415,7 @@ export function changedEntries(workspace, base, target, oldTree, newTree, change
   need(excluded.length <= 512 && excluded.reduce((n, name) => n + Buffer.byteLength(name) + 20, 0) <= 64 * 1024,
     "Excluded review diff inventory exceeds the bound");
   const filters = excluded.length ? [".", ...excluded.map((name) => ":(exclude,literal)" + name)] : [];
-  const raw = utf8(reviewDiff(workspace, ["diff", ...options, "--raw", "-z", base, target, "--", ...filters], base, target, oldTree, newTree)).split("\0");
+  const raw = utf8(reviewDiff(workspace, ["diff", ...options, "--raw", "-z", base, target, "--", ...filters], base, target, oldTree, newTree, verifiedStore, git)).split("\0");
   const entries = [];
   for (let i = 0; i < raw.length - 1;) {
     const header = /^:[0-7]{6} [0-7]{6} [a-f0-9]+ [a-f0-9]+ ([AMDRT])\d*$/.exec(raw[i++]);
@@ -492,7 +431,7 @@ export function changedEntries(workspace, base, target, oldTree, newTree, change
     need((status === "A" || oldTree.has(before)) && (status === "D" || newTree.has(after)), "Diff tree mismatch");
   }
   const diff = utf8(reviewDiff(workspace, ["diff", ...options, "--patch", "--text", "--full-index", "--unified=3",
-    "--src-prefix=a/", "--dst-prefix=b/", base, target, "--", ...filters], base, target, oldTree, newTree));
+    "--src-prefix=a/", "--dst-prefix=b/", base, target, "--", ...filters], base, target, oldTree, newTree, verifiedStore, git));
   return { diff, entries };
 }
 

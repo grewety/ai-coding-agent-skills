@@ -3,10 +3,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseVerdict, runReview, superviseExtendedReview, supervisorScriptPath } from "../scripts/run-readonly-review.mjs";
+import { parseVerdict, runReview } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable }
@@ -290,11 +289,12 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
   const { root, repo, head, args, put } = await fixture(t);
   const token = "fixture-host-token";
   const advisory = { ...approve(head), findings: [{ ...finding, severity: "low" }] };
+  const { signal } = new AbortController();
   const requested = [...args, "--client", "claude", "--host-auth", "--out", path.join(root, "review.json")];
   const supervise = (change = async () => {}) => async (python, launch, bounds) => {
     assert.equal(python, process.execPath);
     assert.equal(launch.executable, process.execPath);
-    assert.deepEqual(bounds, { cwd: repo, timeoutMs: 1200000 });
+    assert.deepEqual(bounds, { cwd: repo, timeoutMs: 1200000, signal });
     assert.equal(launch.args[launch.args.indexOf("--permission-mode") + 1], "plan");
     assert.equal(launch.args[launch.args.indexOf("--tools") + 1], "Read,Glob,Grep");
     assert.ok(launch.args.includes("Edit,Write,NotebookEdit"));
@@ -308,7 +308,7 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
       stdout: Buffer.from(JSON.stringify(claudeTranscript(advisory, session_id))) };
   };
   const controls = {
-    platform: "win32", hostEnv: { CLAUDE_CODE_OAUTH_TOKEN: token },
+    platform: "win32", signal, hostEnv: { CLAUDE_CODE_OAUTH_TOKEN: token },
     launch: () => assert.fail("Windows Claude OAuth used the packaged sandbox"),
     resolveExecutable(program) {
       assert.equal(program, "claude");
@@ -481,36 +481,37 @@ test("review transport uses the read-only adapters and validates mock subprocess
   });
 });
 
-test("extended timeout uses the native supervisor protocol and preserves settlement evidence", {
-  skip: !["win32", "linux"].includes(process.platform),
-}, async () => {
-  const cwd = process.cwd();
-  const result = await superviseExtendedReview("python", {
-    executable: "sandbox", args: ["--permission-profile", "review"], env: {}, input: "review prompt",
-  }, { cwd, timeoutMs: 1800000 }, {
-    execute(executable, args, options, report) {
-      assert.equal(executable, "python");
-      assert.deepEqual(args.slice(0, 2), ["-I", "-B"]);
-      assert.equal(path.basename(args[2]), "review-direct-supervisor.py");
-      assert.equal(options.shell, false);
-      assert.equal(options.timeout, 1815000);
-      const stdin = new PassThrough();
-      stdin.once("data", (bytes) => {
-        const request = JSON.parse(bytes);
-        assert.deepEqual(request.argv, ["sandbox", "--permission-profile", "review"]);
-        assert.equal(request.timeoutMs, 1800000);
-        assert.equal(Buffer.from(request.input, "base64").toString(), "review prompt");
-        assert.equal(stdin.writableEnded, false);
-        report(null, JSON.stringify({
-          code: null, signal: null, outcome: "timeout", quiescent: true, stdout: "", stderr: "",
-        }));
-      });
-      return { stdin };
-    },
-  });
-  assert.equal(result.outcome, "timeout");
-  assert.equal(result.quiescent, true);
-  assert.deepEqual(result.stdout, Buffer.alloc(0));
+test("extended and standard repository review routes forward cancellation for every client", async t => {
+  const { args, root, head } = await fixture(t);
+  const { signal } = new AbortController();
+  for (const client of ["claude", "codex", "agy"]) {
+    for (const timeoutMs of [600000, 1800000]) {
+      await runReview([...args, "--client", client, "--timeout-ms", String(timeoutMs)], {
+        signal,
+        async launch(request, controls) {
+          assert.equal(request.settings.client, client);
+          assert.equal(controls.signal, signal);
+          if (timeoutMs > 600000) {
+            for (const timeout of [10000, request.settings.timeoutMs]) {
+              await controls.supervise("python", {}, { cwd: root, timeoutMs: timeout, signal });
+            }
+          } else {
+            assert.equal(controls.supervise, undefined);
+            assert.equal(request.settings.timeoutMs, timeoutMs);
+          }
+          throw new Error("transport observed " + head);
+        },
+        supervise(_python, _command, bounds) {
+          assert.equal(bounds.timeoutMs, 10000);
+          assert.equal(bounds.signal, signal);
+        },
+        superviseExtended(_python, _command, bounds) {
+          assert.equal(bounds.timeoutMs, 1800000);
+          assert.equal(bounds.signal, signal);
+        },
+      }).then(() => assert.fail("successful synthetic transport"), error => assert.equal(error.message, "transport observed " + head));
+    }
+  }
 });
 
 test("CLI help exits successfully without resolving a review checkout", () => {
@@ -519,19 +520,6 @@ test("CLI help exits successfully without resolving a review checkout", () => {
   assert.equal(result.stderr, "");
   assert.match(result.stdout, /^Usage: node scripts\/run-readonly-review\.mjs --base/);
   assert.match(result.stdout, /--host-auth/);
-});
-
-test("native Python supervisor uses Windows namespaced paths at 240 characters", () => {
-  const separator = path.win32.sep;
-  const namespace = ["", "", "?", ""].join(separator);
-  const short = ["C:", "a".repeat(233) + ".py"].join(separator);
-  const long = ["C:", "a".repeat(234) + ".py"].join(separator);
-  const unc = ["", "", "server", "share", "a".repeat(235) + ".py"].join(separator);
-  assert.equal(supervisorScriptPath(short, "win32"), short);
-  assert.equal(supervisorScriptPath(long, "win32"), namespace + long);
-  assert.equal(supervisorScriptPath(namespace + long, "win32"), namespace + long);
-  assert.equal(supervisorScriptPath(unc, "win32"), namespace + "UNC" + separator + unc.slice(2));
-  assert.equal(supervisorScriptPath(long, "linux"), long);
 });
 
 test("CLI exits nonzero and withholds output for a mismatched HEAD", async (t) => {

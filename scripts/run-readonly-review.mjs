@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { privateTemporaryDirectory } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
@@ -48,16 +47,6 @@ const usage = `Usage: node scripts/run-readonly-review.mjs --base <ref> [options
   --check-candidate <path>      Include a candidate-check summary
   --help                        Show this usage summary
 `;
-const nativeSupervisor = fileURLToPath(new URL(
-  "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
-
-export function supervisorScriptPath(script, platform = process.platform) {
-  return platform === "win32" && script.length >= 240 ? path.win32.toNamespacedPath(script) : script;
-}
-
-const nativeSupervisorArgument = supervisorScriptPath(nativeSupervisor);
-const needsNamespacedSupervisor = nativeSupervisorArgument !== nativeSupervisor;
-
 function json(source) {
   const body = (typeof source === "string" ? source : utf8(source)).trim();
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$/i.exec(body);
@@ -324,49 +313,8 @@ async function outputPaths(options, read, roots) {
   return files;
 }
 
-export function superviseExtendedReview(python, { executable, args, env, input }, { cwd, timeoutMs },
-  { execute = execFile } = {}) {
-  need(["win32", "linux"].includes(process.platform) && Number.isSafeInteger(timeoutMs) &&
-    timeoutMs > (needsNamespacedSupervisor ? 0 : packagedTimeoutMs) && timeoutMs <= maxTimeoutMs,
-  "Invalid extended review supervision request");
-  const stdoutLimit = 4 * 1024 * 1024;
-  const stderrLimit = 128 * 1024;
-  const payload = { argv: [executable, ...args], cwd, env, timeoutMs, stdoutLimit, stderrLimit,
-    noFork: false, input: Buffer.from(input).toString("base64") };
-  return new Promise((resolve, reject) => {
-    const child = execute(python, ["-I", "-B", nativeSupervisorArgument], {
-      cwd, env: process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : { PATH: "/usr/bin:/bin" },
-      shell: false, windowsHide: true, timeout: timeoutMs + 15000, killSignal: "SIGKILL",
-      maxBuffer: Math.ceil((stdoutLimit + stderrLimit) * 4 / 3) + 8192,
-    }, (error, output) => {
-      if (error) {
-        reject(new Error("Native reviewer supervisor failed without settlement evidence", { cause: error }));
-        return;
-      }
-      try {
-        const result = parseStrictJson(Buffer.from(output));
-        fields(result, ["code", "signal", "outcome", "quiescent", "stdout", "stderr"], "supervisor result");
-        for (const [stream, limit] of [["stdout", stdoutLimit], ["stderr", stderrLimit]]) {
-          need(typeof result[stream] === "string", "Invalid supervisor capture");
-          const bytes = Buffer.from(result[stream], "base64");
-          need(bytes.toString("base64") === result[stream] && bytes.length <= limit, "Invalid supervisor capture");
-          result[stream] = bytes;
-        }
-        need(typeof result.quiescent === "boolean", "Invalid supervisor settlement evidence");
-        resolve(result);
-      } catch (failure) {
-        reject(failure);
-      }
-    });
-    // EOF on the control pipe cancels the native review. Keep it open until
-    // the supervisor has reported settlement and exited.
-    child.stdin.on("error", () => {});
-    child.stdin.write(JSON.stringify(payload) + "\n");
-  });
-}
-
-function launchControls({ executable, client, timeoutMs }, superviseExtended, supervise, oauthToken, resolveExecutable) {
-  const controls = {};
+function launchControls({ executable, client, timeoutMs }, superviseExtended, supervise, oauthToken, resolveExecutable, signal) {
+  const controls = signal ? { signal } : {};
   if (executable) {
     const file = path.resolve(executable);
     const extension = path.extname(file);
@@ -412,7 +360,7 @@ function launchControls({ executable, client, timeoutMs }, superviseExtended, su
 }
 
 async function launchWindowsHostClaude({ workspace, gitDir, common, settings, session, prompt },
-  { resolveExecutable, resolvePython, supervise, oauthToken, timeoutMs }) {
+  { resolveExecutable, resolvePython, supervise, oauthToken, timeoutMs, signal }) {
   const excluded = [workspace, gitDir, common];
   const executable = resolveExecutable("claude", { excluded });
   const python = resolvePython(excluded);
@@ -435,7 +383,7 @@ async function launchWindowsHostClaude({ workspace, gitDir, common, settings, se
     args.splice(allowed, nextFlag - allowed, "Read", "Glob", "Grep");
     const env = { ...reviewerEnvironmentRoots(executable, python), ...adapter.env, CLAUDE_CODE_OAUTH_TOKEN: oauthToken };
     settled = false;
-    const result = await supervise(python, { executable, args, env, input: adapter.input }, { cwd: workspace, timeoutMs });
+    const result = await supervise(python, { executable, args, env, input: adapter.input }, { cwd: workspace, timeoutMs, ...(signal ? { signal } : {}) });
     settled = result.quiescent;
     need(settled && result.outcome === "exit" && result.code === 0,
       `Worktree review client failed (${result.outcome}, status ${result.code ?? "unknown"})`);
@@ -468,8 +416,8 @@ async function hostOAuthToken(hostEnv, now) {
   return token;
 }
 
-export async function runReview(argv, { launch = launchWorktreeReview, superviseExtended = superviseExtendedReview,
-  supervise = superviseReview, hostEnv = process.env, now = Date.now, platform = process.platform,
+export async function runReview(argv, { launch = launchWorktreeReview, supervise = superviseReview,
+  superviseExtended = supervise, signal, hostEnv = process.env, now = Date.now, platform = process.platform,
   resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand } = {}) {
   const options = parseOptions(argv);
   if (options.help) return usage;
@@ -547,7 +495,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
       timeoutMs: Math.min(options.timeoutMs, packagedTimeoutMs),
     };
     const controls = launchControls({ ...options, client: settings.client }, superviseExtended, supervise,
-      directClaude ? undefined : oauthToken, resolveExecutable);
+      directClaude ? undefined : oauthToken, resolveExecutable, signal);
     const session = randomUUID();
     let sample;
     for (const file of gitRecords(read("ls-files", "-z"))) {
@@ -564,8 +512,8 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
       outcome = directClaude
         ? await launchWindowsHostClaude(request, {
           resolveExecutable: controls.resolveExecutable ?? resolveExecutable, resolvePython,
-          supervise: options.timeoutMs > packagedTimeoutMs || needsNamespacedSupervisor ? superviseExtended : supervise,
-          oauthToken, timeoutMs: options.timeoutMs,
+          supervise: options.timeoutMs > packagedTimeoutMs ? superviseExtended : supervise,
+          oauthToken, timeoutMs: options.timeoutMs, signal,
         })
         : await launch(request, controls);
     } catch (error) {

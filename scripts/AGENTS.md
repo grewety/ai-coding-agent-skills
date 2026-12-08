@@ -6,7 +6,7 @@ Generate and verify the static well-known skill endpoint and Claude upload packa
 
 ## Ownership
 
-- `check-candidate.mjs` owns the read-only local candidate gate and scratch build and scanner orchestration.
+- `check-candidate.mjs` owns the read-only local candidate gate, active delta spec byte projections, native CI matrix parity, and scratch build and scanner orchestration.
 - `build-well-known-skills.mjs` owns discovery, metadata validation, package inventory, and site generation.
 - `test-shard.mjs` owns deterministic, duration-weighted test-file partitioning for `npm run test:shard`. It supports inspection with `--list` and `--json` and rejects invalid selections before executing tests.
 - `validate-openspec-metadata.mjs` owns read-only validation of native OpenSpec Markdown identity frontmatter, including staged ADR manifests, archive/path consistency and optional proposal issue readiness. `tests/openspec-cli-compatibility.mjs` owns the opt-in pinned upstream validation/spec-update/archive probe in scratch; neither modifies a real vault or creates tickets.

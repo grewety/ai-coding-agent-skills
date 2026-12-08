@@ -6,6 +6,8 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
 import { reviewAuthority, reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
+import { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-runtime.mjs";
+export { checkConcurrencyQualification } from "./review-runtime.mjs";
 import { verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
 import { extensionCaps, plannedReviewCost, publishPreparedAdmission, timestamp, trustedJson, verifyExtension } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
@@ -514,53 +516,6 @@ async function publishSettlement({ root, excluded, scope, identityPin }, statusS
     await rmdir(lock);
     await syncDirectory(directory);
   }
-}
-
-export function checkConcurrencyQualification(request, expect, config, qualification, admission = {}) {
-  if (request.reviewProtocol !== "incremental-v1" || config.packetConcurrency < 3) {
-    need(qualification === undefined, "Unexpected concurrency qualification");
-    return;
-  }
-  fields(qualification, ["schemaVersion", "kind", "verified", "reference", "configurationSha256", "runtimeSha256",
-    "packetConcurrency", "containmentReference", "rateLimitsReference"], "review concurrency qualification");
-  need(qualification.schemaVersion === 1 && qualification.kind === "review-concurrency-qualification" &&
-    qualification.verified === true && [qualification.reference, qualification.containmentReference,
-      qualification.rateLimitsReference].every(text) &&
-    new Set([qualification.reference, qualification.containmentReference, qualification.rateLimitsReference]).size === 3 &&
-    ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference]
-      .includes(qualification.reference) &&
-    qualification.configurationSha256 === expect.configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
-    qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
-}
-
-function qualifiedTokenLimits(admission, expect, budget) {
-  if (budget?.mode !== "tokens") {
-    need(admission.tokenQualification === undefined, "Unexpected token runtime qualification");
-    return;
-  }
-  const qualification = admission.tokenQualification;
-  fields(qualification, ["schemaVersion", "kind", "reference", "enforcementReference", "verified",
-    "configurationSha256", "runtimes"], "token runtime qualification");
-  const runtime = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
-  need(qualification.schemaVersion === 1 && qualification.kind === "bounded-review-tokens" &&
-    qualification.verified === true && text(qualification.reference) && text(qualification.enforcementReference) &&
-    ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference].includes(qualification.reference) &&
-    qualification.configurationSha256 === expect.configurationSha256 && Array.isArray(qualification.runtimes) &&
-    qualification.runtimes.length === runtime.length, "Token invocation bound lacks independent runtime enforcement evidence");
-  return runtime.map((binding, index) => {
-    const limits = qualification.runtimes[index];
-    fields(limits, ["runtimeSha256", "maxInputTokens", "maxOutputTokens", "maxRequests", "overheadTokens", "tokensPerByte"],
-      "token runtime limits");
-    const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits;
-    // The pinned enforcement limits every provider request, including tool
-    // turns, retries, repeated context and all generated/reasoning output.
-    const total = maxRequests * (maxInputTokens + maxOutputTokens);
-    need(binding && limits.runtimeSha256 === hash(jsonBytes(binding)) &&
-      [maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte, total].every(positive) &&
-      overheadTokens < maxInputTokens && total <= budget.maxInvocationTokens,
-    "Verified runtime usage exceeds the invocation token cap");
-    return limits;
-  });
 }
 
 export async function checkReviewSpend({ file, excluded, ...context }) {
