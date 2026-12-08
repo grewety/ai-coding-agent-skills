@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Validate record and staging path containment in `release-train-supervisor`
+  1.10.0 and `wiki-delivery-sync` 1.10.1. Document the Supervisor's
+  zero-confirmation default and mandatory end-of-wave retrospective in
+  `delivery-operations` 1.15.0.
 - Add a read-only exact-head PR, CI, review and Actions health snapshot in
   `release-train-supervisor` 1.9.1 (`delivery-operations` 1.14.1).
 - Consolidate private reviewer and worker helpers and retain review package

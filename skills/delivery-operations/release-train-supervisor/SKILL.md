@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.9.1
+version: 1.10.0
 ---
 
 # Supervise a release train
@@ -105,6 +105,7 @@ Use the [CLI efficiency playbooks](references/cli-efficiency.md) to write the bo
 
 ## 5. Stop with an exact decision or completion
 
+- Apply the [zero-confirmation default](references/self-improvement-loop.md#zero-confirmation-approach-default) within existing grants.
 - Stop advancement at a decision that requires fresh authority (plan approval, bounded local execution, protected finish, spend/external action when required), a material scope or safety change, exhausted budget, an operator stop, or an unresolved identity, ownership, evidence or monitoring conflict. Verify the exact guard/observation that reached the boundary and distinguish missing approval from an approval already held. Retain the remaining grant and any narrower restrictions. If authorized work is still active and a verified monitor remains available, maintain observation until it settles or the operator explicitly takes over.
 - Use the [Decision Card](templates/decision-card.md) with exact change, phase, plan/digest or candidate as applicable, evidence, current authority, remaining restrictions and numbered choices. Put the recommendation first. Relay only the chosen, unambiguous reply against the same still-current identity. Recheck evidence and authority before relaying; material drift requires a new decision. After an authorized unblock, rearm in the same turn.
 - Claim terminal completion only when applicable delivery evidence, integrated/archived state and required cleanup readback agree. If cleanup or acceptance is pending, retain the exact pending phase. Retire the exact timer and read back its absence on terminal completion. At a governance stop with no active authorized work, retire the exact timer and read back its disposition.
@@ -125,6 +126,8 @@ Drivers may prepare concurrently. Publish one reviewed implementation at a time
 and reconcile one protected archive PR after at least two implementation merges.
 Verify each member's receipt, archive, promoted specs and explicit issue closure
 before treating the wave as accepted.
+
+Run the [mandatory seven-question retrospective](references/self-improvement-loop.md#mandatory-end-of-wave-retrospective) after every wave.
 
 Follow the [bounded Wave-Train contract](references/wave-train.md) from an
 explicit train entrypoint or separately authorized train continuation. For an
