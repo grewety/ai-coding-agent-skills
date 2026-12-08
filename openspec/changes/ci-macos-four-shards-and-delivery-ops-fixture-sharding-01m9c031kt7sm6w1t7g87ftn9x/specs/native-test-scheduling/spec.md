@@ -4,17 +4,16 @@
 
 The native verification route SHALL cover every file in the discovered
 `tests/*.test.mjs` inventory exactly once per operating system, using one
-Ubuntu job, two macOS jobs and eight Windows jobs. Each job SHALL execute its
+Ubuntu job, four macOS jobs and eight Windows jobs. Each job SHALL execute its
 selected files through the existing platform fixture scheduler and run the
 distribution build. The required `verify` check SHALL require every native
 matrix job to pass when the native route is selected.
-
-The macOS count above applies to historical replay.
 
 #### Scenario: Complete native matrix
 
 - **WHEN** a pull request or push takes the native route
 - **THEN** each operating system runs its complete test inventory across its jobs
+- **AND** macOS verification runs shards 1/4 through 4/4
 - **AND** the required check fails if any selected matrix job fails
 
 #### Scenario: Balanced Windows CI estimates
@@ -136,14 +135,3 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **WHEN** partitioning the current inventory for eight Windows jobs
 - **THEN** protected finish, low-touch delivery and Direct-CLI review receipts occupy three distinct shards
 - **AND** regression tests assert those placements independently of the scheduler
-
-## ADDED Requirements
-
-### Requirement: Four macOS native CI jobs
-
-The current native verification matrix SHALL use four macOS jobs.
-
-#### Scenario: Schedule the macOS matrix
-
-- **WHEN** a pull request or push takes the native route
-- **THEN** macOS verification runs shards 1/4 through 4/4
