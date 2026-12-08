@@ -124,7 +124,7 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** the current Windows test inventory is partitioned for native CI
 - **THEN** the four shards use Windows-specific duration estimates
-- **AND** the estimated heaviest shard takes at most 420 seconds and at most 1.25 times the estimated lightest shard's duration
+- **AND** the estimated heaviest shard takes at most 360 seconds and at most 1.10 times the estimated lightest shard's duration
 - **AND** the wall-clock target is credited only after comparable hosted measurements
 
 ### Requirement: Duration-weighted test-file partitioning
