@@ -114,3 +114,17 @@ The local candidate gate SHALL check the operations version pins in the workflow
 - **WHEN** an operations version pin diverges from its canonical version or a checked documentation or skill contract changes
 - **THEN** the gate identifies the affected file and fails before review or publication
 - **AND** the static checks read source without running candidate test code or writing to the worktree
+
+### Requirement: Static filesystem sink candidate check
+
+The local gate SHALL inspect added or modified top-level repository scripts for direct raw Node filesystem path-sink calls with a dynamic first argument. It SHALL cover committed, staged, unstaged and untracked paths, skip the named build and preflight helpers, and report violations with file and line information without executing candidate code.
+
+#### Scenario: A candidate introduces a dynamic raw path sink
+
+- **WHEN** a changed script calls a raw filesystem reader, writer, or opener with a dynamic path
+- **THEN** the gate fails the script sink check and identifies a guarded I/O alternative
+
+#### Scenario: A candidate uses literal or guarded I/O
+
+- **WHEN** a script uses guarded I/O, a string literal, or a numeric file descriptor
+- **THEN** the gate reports no violation for that call
