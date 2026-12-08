@@ -180,7 +180,7 @@ Automatic continuation SHALL require explicit valid Wave-Train grant binding max
 Train SHALL claim a remaining wave durably, exclusively and atomically before dispatch. Allow at most one successor per claim; reconcile uncertain launches first.
 #### Scenario: Final-wave race
 - WHEN two continuations race for last wave
-- THEN one durable winner; only claimant may dispatch one successor
+- THEN only one wins durable claim; only claimant may dispatch one successor
 #### Scenario: Lost acknowledgement
 - WHEN adapter loses dispatch-attempt acknowledgment
 - THEN hold unresolved claim; block dispatch until actual launch reconciled
@@ -235,7 +235,7 @@ Supervisor SHALL accept explicit `wave-train` with optional project and bounded 
 Before forming grant/pause path, Supervisor SHALL unambiguously resolve project, vault and private records root from verified context; verify repo reciprocity for explicit/automatic selection. Ambiguity SHALL trigger manual Decision Card without launch/promotion.
 #### Scenario: One eligible project
 - WHEN verified vault has exactly one non-wiki project & no explicit selection
-- THEN select only after verifying repo reciprocity
+- THEN Supervisor may select it only after verifying repo reciprocity
 #### Scenario: Explicit project
 - WHEN operator names eligible project in verified vault with multiple non-wiki projects
 - THEN select only with verified repo reciprocity

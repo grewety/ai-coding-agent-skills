@@ -130,9 +130,9 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced macOS CI estimates
 
 - **WHEN** the current macOS test inventory is partitioned for native CI
-- **THEN** the highest sum of per-file weights is at most 1.10 times the lowest
+- **THEN** the highest sum of per-file weights is at most 1.01 times the lowest
 - **AND** the two heaviest files occupy distinct shards
-- **AND** each shard estimates less than 360 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 460 seconds in the two-lane whole-file model
 
 #### Scenario: Calibrate Windows shard estimates
 
@@ -143,7 +143,7 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two macOS jobs for the current inventory
-- **THEN** use file wall times from the same Wave 27 runs in a 1:3 ratio favoring `48073800005`, rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 31 run `48170911092`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Current shard calibration coverage
@@ -155,7 +155,7 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** the project assesses the 270-second native job wall-time target or the Wave 26 five-minute matrix target
 - **THEN** it credits the target only after comparable hosted wall-clock measurements. The matrix target requires all eleven jobs below five minutes. Model each shard with the two-lane schedule that assigns files from heaviest to lightest to the lane with the least accumulated weight. The model excludes setup, build and contention
-- **AND** two macOS jobs reduce overlap between contending macOS runners at the cost of more work per job. The approximately 338-second two-lane estimate and its guard are separate from the 270-second job and 300-second matrix hosted targets
+- **AND** two macOS jobs reduce overlap between contending macOS runners at the cost of more work per job. The approximately 454-second two-lane estimate and its guard are separate from the 270-second job and 300-second matrix hosted targets
 
 ### Requirement: Superseded verification cancellation
 
@@ -229,7 +229,8 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **WHEN** the current test inventory is partitioned into two macOS shards
 - **THEN** the two PR-fix lineage suites occupy different shards
 - **AND** the two Direct-CLI review suites occupy different shards
-- **AND** delivery runtime occupies a different shard from Goal-First PR-fix lineage and Direct-CLI review runtime
+- **AND** delivery runtime occupies a different shard from Direct-CLI review runtime
+- **AND** low-touch delivery occupies a different shard from Task-Guided PR-fix lineage
 
 #### Scenario: Refuse an invalid shard
 
@@ -241,8 +242,8 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **WHEN** the current Windows or macOS CI inventory is partitioned
 - **THEN** on Windows, delivery-operations briefs, Direct-CLI review receipts, and delivery operations occupy three distinct shards, and delivery runtime and delivery-operations supervisor occupy different shards
 - **AND** on Windows, delivery-operations briefs and Direct-CLI review runtime occupy different shards, and low-touch delivery and delivery-operations supervisor occupy different shards
-- **AND** on macOS, Direct-CLI review runtime occupies a different shard from Task-Guided PR-fix lineage and low-touch delivery
-- **AND** on macOS, incremental review occupies a different shard from protected finish and Task-Guided PR-fix lineage
+- **AND** on macOS, Direct-CLI review runtime occupies a different shard from low-touch delivery
+- **AND** on macOS, incremental review occupies a different shard from protected finish
 - **AND** regression tests name the cohorts independently of the scheduler's hotspot groups
 
 #### Scenario: Separate Wave 25 tail cohorts

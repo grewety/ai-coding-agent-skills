@@ -253,7 +253,7 @@ Wiki runtime SHALL audit retained wave verification/friction for structured reca
 Valid explicit `scope_paths` SHALL define path scope. Conceptual code tokens are never unresolved paths. Distinguish generic Windows env examples from concrete private AppData paths.
 #### Scenario: Explicit scope and generic example
 - WHEN valid `scope_paths` with conceptual code tokens or docs use generic Windows env vars
-- THEN skip related unresolved-scope or AppData flags; still block unsafe explicit and concrete private paths
+- THEN skip unresolved-scope or AppData flags for those tokens; still block unsafe explicit and concrete private paths
 
 ### Requirement: Minimal train invocation guidance
 New train guidance SHALL link short Wave-Train invocation and retain manual resume/authority. Vault edits require authorized wiki operations.
@@ -268,7 +268,7 @@ New train guidance SHALL link short Wave-Train invocation and retain manual resu
 Wiki lifecycle SHALL record portable secret-free baseline provenance and report verifiable baseline/drift offline.
 #### Scenario: Initialize provenance
 - WHEN confirmed clean vault init
-- THEN record skill version, deterministic baseline revision/init time with package-relative paths; no local absolute/host paths, usernames, hostnames, secrets
+- THEN track skill version, deterministic baseline revision and init time with package-relative paths; no local absolute/host paths, usernames, hostnames, secrets
 #### Scenario: Inspect and preview offline
 - WHEN offline doctor/upgrade dry-run inspects vault
 - THEN report recorded/installed baselines, verifiable drift/customizations; flag unknown/unavailable history, no writes
