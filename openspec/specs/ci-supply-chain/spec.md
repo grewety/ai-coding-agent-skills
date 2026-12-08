@@ -230,3 +230,14 @@ The Pages parity CLI SHALL compare every built file using 1–32 concurrent work
 
 - **WHEN** files fail out of order
 - **THEN** report failures in path order
+
+#### Scenario: Read built Pages files through the guarded reader
+
+- **WHEN** parity checks a file using the default reader
+- **THEN** resolve the distribution root to its canonical path and enforce a 100 MiB read limit per file
+- **AND** accept a directory alias for the distribution root and reject oversized artifacts before fetching the corresponding URL
+
+#### Scenario: Audit Pages parity filesystem reads
+
+- **WHEN** the local candidate gate checks a changed Pages parity script
+- **THEN** include it in the dynamic filesystem sink audit and reject a direct read from a dynamic path
