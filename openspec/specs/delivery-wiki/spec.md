@@ -427,7 +427,7 @@ Wiki SHALL store public-identity claim records/authors/committers on canonical w
 #### Scenario: An append competes for the ledger tip
 - WHEN acquire/renew/steal/revoke/release/GC loses remote append CAS
 - THEN retry with bounded jitter only if change path is unchanged; same-change contention is `claim-lost`
-- AND keep every record, including terminal events
+- AND retain all records and terminal events
 #### Scenario: A holder resumes after a lost acknowledgment
 - WHEN holder replays private Git common-directory checkpoint and exact nonce/epoch
 - THEN adopt uncertain push only when observed tip equals pending OID
@@ -441,7 +441,7 @@ Wiki SHALL store public-identity claim records/authors/committers on canonical w
 - WHEN claim expires in Now/after unpublished shipment, is revoked or ends in Now with push/open PR
 - THEN require operator card tied to observed OID, successor, branch and PR evidence
 - AND log/recover from pushed state, reuse open PRs and rebuild local evidence
-- AND log automatic replacement only of expired Parked/Later/Next leases with no work in flight
+- AND automatically replace only expired Parked/Later/Next leases with no work in flight and log it
 
 ### Requirement: Roster-backed custody and publication
 Wiki SHALL verify roster handles/brief owner on canonical default branch. Supervisor renews for holder; Drivers lack claim authority.
