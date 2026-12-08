@@ -98,7 +98,6 @@ The repository runner SHALL verify the reviewed worktree HEAD, checked-out branc
 - **THEN** the runner fails the review and withholds the verdict
 
 ### Requirement: Explicit Claude host OAuth
-
 The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimmed environment token over host file credentials and validate any file expiry before launching. It SHALL preserve the isolated profile, plan mode and pre- and post-review checkout integrity checks.
 
 #### Scenario: Run Claude OAuth on Windows
@@ -125,6 +124,7 @@ The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimm
 
 - **WHEN** the file token is whitespace-only or the expiry is invalid or at or before the current time
 - **THEN** the runner rejects the credentials before launching and reports the cause without exposing credential contents
+- **AND** an expired credential reports `claude -p "ok" --max-turns 1` as a refresh step
 
 ### Requirement: Prior approval advisories
 
@@ -161,12 +161,13 @@ The repository runner SHALL verify permission and tool flags before rewriting th
 
 ### Requirement: Windows native Python supervisor path
 The repository runner SHALL use the native extended-length namespace for Windows Python supervisor script paths of 240 characters or longer.
-The shared supervisor SHALL apply the same handling to working directories and
-reviewer executable paths for all transports and deadlines. It SHALL forward
-cancellation and require native settlement before reporting quiescence.
+The shared supervisor SHALL keep working directories below 259 characters plain and use the extended-length namespace for longer drive and UNC paths. Reviewer executables follow the shared supervisor's executable rules. The supervisor SHALL forward cancellation and require native settlement.
 #### Scenario: Long script path
 - WHEN the repository runner invokes its Windows Python supervisor with a long script path
 - THEN use the namespaced path, preserving an existing namespace and valid UNC form
+#### Scenario: Resolve a Windows working directory
+- WHEN a Windows review uses a working directory
+- THEN keep it plain below 259 characters and use the extended-length form at or above 259 characters
 #### Scenario: Cancel a live Windows review
 - WHEN a live Claude, Codex or AgY review uses a long path and receives cancellation
 - THEN the native supervisor cancels and settles the process tree at standard or extended deadlines
