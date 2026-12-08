@@ -6,4 +6,4 @@ change: ci-mac2-win1-balance-and-review-runner-ergonomics-01m9a1qs57t354zjc54tdb
 
 ## 1. Local candidate
 
-- [ ] Rebalance macOS and Windows shards, implement review runner help and transport/verdict changes, and cover late-reader reservation refusal. Run all six fast local verification gates.
+- [x] Rebalance macOS and Windows shards, implement review runner help and transport/verdict changes, and cover late-reader reservation refusal. Run all six fast local verification gates.

@@ -148,12 +148,15 @@ test("verdict parser enforces exact JSON and the narrow verdict schema", () => {
   assert.throws(() => parseVerdict(JSON.stringify({ ...envelope(vote), is_error: true }), target,
     { format: "claude-json" }), /unsuccessful result/);
   assert.throws(() => parseVerdict(JSON.stringify(vote), "b".repeat(40)), /target differs/);
-  const advisory = { ...vote, findings: [{ ...finding, severity: "low" }] };
-  assert.throws(() => parseVerdict(JSON.stringify(advisory), target), /Invalid verdict disposition/);
-  assert.throws(() => parseVerdict(JSON.stringify(envelope(advisory)), target, { format: "claude-json" }),
-    /Invalid verdict disposition/);
-  assert.throws(() => parseVerdict(JSON.stringify({ ...vote, findings: [finding] }), target,
-    { format: "prior-review" }), /Invalid verdict disposition/);
+  const low = { ...finding, severity: "low" };
+  for (const [format, wrap] of [["text", value => value], ["claude-json", envelope], ["prior-review", envelope]]) {
+    const parse = (findings) => parseVerdict(JSON.stringify(wrap({ ...vote, findings })), target, { format });
+    assert.deepEqual(parse([]), vote);
+    assert.deepEqual(parse([low, low]).findings, [low, low]);
+    for (const severity of ["medium", "high", "critical", "unknown"]) {
+      assert.throws(() => parse([low, { ...finding, severity }]), /Invalid verdict disposition|Invalid finding/);
+    }
+  }
 });
 
 test("review watches the current worktree and base while a sibling worktree commits", async t => {
@@ -211,7 +214,7 @@ test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode",
   ]) await t.test(label, async () => {
     let calls = 0;
     assert.deepEqual(await runReview([...args, "--host-auth", "--timeout-ms", "10000"], {
-      hostEnv, now: () => now,
+      hostEnv, now: () => now, platform: "linux",
       async launch({ settings, session, prompt }, controls) {
         assert.ok(!prompt.includes(token));
         const { args: claudeArgs } = worktreeReviewAdapter(settings, session, prompt, root);
@@ -239,6 +242,46 @@ test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode",
     }), approve(head));
     assert.equal(calls, 2);
   });
+});
+
+test("Windows Claude OAuth launches directly in plan mode and checks worktree integrity", async (t) => {
+  const { root, repo, head, args, put } = await fixture(t);
+  const token = "fixture-host-token";
+  const advisory = { ...approve(head), findings: [{ ...finding, severity: "low" }] };
+  const requested = [...args, "--client", "claude", "--host-auth", "--out", path.join(root, "review.json")];
+  const supervise = (change = async () => {}) => async (python, launch, bounds) => {
+    assert.equal(python, process.execPath);
+    assert.equal(launch.executable, process.execPath);
+    assert.deepEqual(bounds, { cwd: repo, timeoutMs: 1200000 });
+    assert.equal(launch.args[launch.args.indexOf("--permission-mode") + 1], "plan");
+    assert.equal(launch.args[launch.args.indexOf("--tools") + 1], "Read,Glob,Grep");
+    assert.ok(launch.args.includes("Edit,Write,NotebookEdit"));
+    assert.ok(!launch.args.some(arg => arg.includes("Bash")));
+    assert.equal(launch.env.CLAUDE_CODE_OAUTH_TOKEN, token);
+    assert.ok(!launch.args.includes(token) && !launch.input.includes(token));
+    assert.match(launch.input, /Committed candidate diff[\s\S]*export const example = 20/);
+    const session_id = launch.args[launch.args.indexOf("--session-id") + 1];
+    await change();
+    return { quiescent: true, outcome: "exit", code: 0,
+      stdout: Buffer.from(JSON.stringify({ ...envelope(advisory), session_id })) };
+  };
+  const controls = {
+    platform: "win32", hostEnv: { CLAUDE_CODE_OAUTH_TOKEN: token },
+    launch: () => assert.fail("Windows Claude OAuth used the packaged sandbox"),
+    resolveExecutable(program) {
+      assert.equal(program, "claude");
+      return process.execPath;
+    },
+    resolvePython: () => process.execPath,
+    supervise: () => assert.fail("Used the normal supervisor for an extended timeout"),
+  };
+  const run = (options, change) => runReview([...options, "--timeout-ms", "1200000"], {
+    ...controls, superviseExtended: supervise(change),
+  });
+  await assert.rejects(run(requested, () => put("README.md", "Changed during review\n")), /Worktree changed during review/);
+  await assert.rejects(readFile(path.join(root, "review.json")), { code: "ENOENT" });
+  await put("README.md", "Baseline\n");
+  assert.deepEqual(await run(requested), advisory);
 });
 
 test("host OAuth fails closed on invalid or linked credentials", async t => {
@@ -424,6 +467,14 @@ test("extended timeout uses the native supervisor protocol and preserves settlem
   assert.equal(result.outcome, "timeout");
   assert.equal(result.quiescent, true);
   assert.deepEqual(result.stdout, Buffer.alloc(0));
+});
+
+test("CLI help exits successfully without resolving a review checkout", () => {
+  const result = spawnSync(process.execPath, [cli, "--help", "--repo", "missing-review-checkout"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.match(result.stdout, /^Usage: node scripts\/run-readonly-review\.mjs --base/);
+  assert.match(result.stdout, /--host-auth/);
 });
 
 test("CLI exits nonzero and withholds output for a mismatched HEAD", async (t) => {
