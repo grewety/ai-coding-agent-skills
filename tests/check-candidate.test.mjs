@@ -94,8 +94,15 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.equal((await run()).checks.find(check => check.name === "script_sast_sinks")?.status, "passed");
 
   await put("scripts/oversized.mjs", " ".repeat(55_001));
-  assert.match((await run()).failures.find(({ check }) => check === "script_sast_sinks")?.message ?? "",
-    /scripts\/oversized\.mjs:.*55000 bytes/);
+  // Git reports the tracked script as removed, but a directory now occupies its path.
+  await rm(path.join(repo, "scripts/committed.mjs"));
+  await mkdir(path.join(repo, "scripts/committed.mjs"));
+  const messages = (await run()).failures.filter(({ check }) => check === "script_sast_sinks")
+    .map(({ message }) => message);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /^scripts\/committed\.mjs: .*regular file/);
+  assert.doesNotMatch(messages[0], /\(limit \d+ bytes\)/);
+  assert.match(messages[1], /^scripts\/oversized\.mjs: .*\(limit 55000 bytes\)$/);
 });
 
 test("package checks enforce file, character and byte boundaries and resolve transitive loads", async t => {

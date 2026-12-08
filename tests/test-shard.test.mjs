@@ -55,6 +55,16 @@ test("the four Windows CI shards cover the full inventory within the estimated t
   const directReview = shards.find(files => files.includes("review-direct.test.mjs"));
   assert.ok(!directReview.includes("delivery-operations.test.mjs"));
   assert.ok(!directReview.includes("low-touch-review.test.mjs"));
+  const formerFourthShardHotspots = [
+    "delivery-operations.test.mjs",
+    "delivery-runtime.test.mjs",
+    "low-touch-delivery.test.mjs",
+    "operator-workflow.test.mjs",
+  ];
+  assert.ok(formerFourthShardHotspots.some(name => shards[0].includes(name)),
+    "The first Windows shard must absorb a hotspot from the former fourth shard");
+  assert.ok(shards.filter(files => formerFourthShardHotspots.some(name => files.includes(name))).length >= 3,
+    "Former fourth-shard hotspots must be distributed across at least three jobs");
 });
 
 test("the two macOS CI shards separate the Wave 17 hotspots and balance estimated loads", () => {
@@ -62,6 +72,7 @@ test("the two macOS CI shards separate the Wave 17 hotspots and balance estimate
   assert.deepEqual(shards.flat().sort(), allTestFiles);
   assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), 2, "darwin"));
   const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, "darwin"), 0));
+  assert.ok(Math.max(...loads) <= 420_000, `macOS estimated loads: ${loads.join(", ")}`);
   assert.ok(Math.max(...loads) <= 1.05 * Math.min(...loads), `macOS estimated loads: ${loads.join(", ")}`);
   const directReview = shards.find(files => files.includes("review-direct.test.mjs"));
   for (const name of ["item55-pr-fix-lineage", "protected-finish", "review-incremental"]) {
@@ -71,6 +82,7 @@ test("the two macOS CI shards separate the Wave 17 hotspots and balance estimate
 
 test("the Ubuntu CI job retains the full inventory", () => {
   assert.deepEqual(partitionTestFiles(allTestFiles, 1, "linux"), [allTestFiles]);
+  assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 1, "linux"), [allTestFiles]);
 });
 
 test("the shard CLI lists filenames without running tests", () => {

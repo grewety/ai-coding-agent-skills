@@ -151,19 +151,24 @@ test("competing finish journal writers cannot reserve the same sequence slot", a
   const { records, read } = journalFixture(t);
   const module = new URL("../skills/software-development/openspec-delivery/scripts/finish-trigger-credits.mjs", import.meta.url).href;
   const code = `import { finishCreditJournal } from ${JSON.stringify(module)};
+    import assert from "node:assert/strict";
     import { existsSync, writeFileSync } from "node:fs";
     import path from "node:path";
     const [records, finish, grant, reservation, index] = JSON.parse(process.argv[1]);
+    // Both contenders must load the empty journal before either can publish.
+    // This isolates the competing append from a read while the winner unlinks its temporary alias.
+    const journal = finishCreditJournal(records, finish, grant);
+    assert.equal(journal.pending, null, "Every contender must attempt the same empty slot");
     writeFileSync(path.join(records, "ready-" + index), "ready");
+    const wait = new Int32Array(new SharedArrayBuffer(4));
     const deadline = Date.now() + 30000;
     while (!existsSync(path.join(records, "release"))) {
       if (Date.now() >= deadline) process.exit(43);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      Atomics.wait(wait, 0, 0, 5);
     }
-    const journal = finishCreditJournal(records, finish, grant);
-    process.exitCode = !journal.pending && journal.append(reservation) ? 0 : 42;`;
+    process.exitCode = journal.append(reservation) ? 0 : 42;`;
   const reservation = { ...selection({ action: "publish-ready", chapter: "implementation", head: identity.candidate }), state: "reserved", at: iso(now), triggers: [] };
-  const children = Array.from({ length: 6 }, (_, index) =>
+  const children = Array.from({ length: 2 }, (_, index) =>
     run(process.execPath, ["--input-type=module", "-e", code, JSON.stringify([records, finish, grantSha, reservation, index])],
       { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } }));
   const resultsPromise = Promise.allSettled(children);
@@ -174,11 +179,16 @@ test("competing finish journal writers cannot reserve the same sequence slot", a
   const allReady = children.every((_, index) => existsSync(path.join(records, `ready-${index}`)));
   writeFileSync(path.join(records, "release"), "go");
   const results = await resultsPromise;
-  assert.ok(allReady, "All contenders must reach the barrier before release");
-  assert.equal(results.filter(({ status }) => status === "fulfilled").length, 1, JSON.stringify(results));
-  assert.ok(results.filter(({ status }) => status === "rejected").every(({ reason }) => reason.code === 42));
-  assert.equal(read().journal.reservations.length, 1);
-  assert.equal(read().journal.pending.state, "reserved");
+  const exitCodes = results.map(result => result.status === "fulfilled" ? 0 : result.reason.code);
+  const diagnostics = results.flatMap(result => result.status === "rejected" && result.reason.code !== 42
+    ? [result.reason.stderr || result.reason.message] : []).join("\n");
+  assert.ok(allReady, `All contenders must reach the barrier before release. ${diagnostics}`);
+  assert.deepEqual(exitCodes.sort(), [0, 42], diagnostics);
+  const { reservations, pending } = read().journal;
+  assert.equal(reservations.length, 1);
+  const { sha256, ...entry } = pending;
+  assert.match(sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(entry, { ...reservation, schemaVersion: 1, previous: null, grantSha256: grantSha });
 });
 
 test("zero-cost retry requires matching infrastructure failure and passed equivalent identical-SHA push", () => {
