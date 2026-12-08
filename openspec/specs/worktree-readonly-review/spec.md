@@ -71,7 +71,7 @@ The repository runner SHALL require a read-only launch and a structured verdict 
 
 ### Requirement: Claude transcript overage and diagnostics
 
-The runner SHALL accept a rejected Claude rate-limit event only when its overage status is allowed, overage is in use, and the transcript ends in a successful result that passes existing verdict checks. Event rejection diagnostics SHALL include only recognized protocol metadata for type, subtype, rate-limit status and available overage flags. Unknown values SHALL be withheld.
+The runner SHALL accept a rejected Claude rate-limit event only during allowed overage followed by a valid successful result. Rejection diagnostics SHALL report only bounded protocol metadata and SHALL withhold transcript contents and credentials. Unsuccessful result diagnostics SHALL include `is_error`, `stop_reason`, and `terminal_reason` using booleans, allowlisted protocol literals, or fixed labels.
 
 #### Scenario: Explicit overage transition
 
@@ -81,7 +81,13 @@ The runner SHALL accept a rejected Claude rate-limit event only when its overage
 #### Scenario: Unrecovered rejection
 
 - **WHEN** any required overage flag is absent or mismatched on a rejected event
-- **THEN** the runner withholds the verdict and reports bounded event metadata without exposing transcript contents or credentials
+- **THEN** the runner withholds the verdict and reports bounded type, subtype, rate-limit status, and available overage flags
+
+#### Scenario: Unsuccessful Claude result
+
+- **WHEN** a Claude result fails protocol validation, including a success subtype with `is_error` set to true
+- **THEN** the runner withholds the verdict and reports bounded `is_error`, `stop_reason`, and `terminal_reason` metadata
+- **AND** missing or unrecognized fields use fixed labels, with arbitrary strings, objects, and result contents withheld
 
 ### Requirement: Worktree-scoped checkout integrity
 
