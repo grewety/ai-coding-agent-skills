@@ -6,7 +6,8 @@ import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Windows and
 // macOS use Wave 25 range midpoints (runs 48051278185 and 48053480759),
-// with Wave 24 estimates retained for other files. Sums model concurrent load.
+// with Wave 24 estimates retained for other files and Wave 26 timings for the
+// three Windows shard 3/6 hotspots. Sums model concurrent load.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -29,6 +30,7 @@ const hotspotGroups = new Map([
     ["delivery-operations-briefs.test.mjs", "review-direct-receipts.test.mjs", "delivery-operations.test.mjs"],
     ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
+    ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"],
   ]],
   ["darwin/3", [
     lineageSuites, reviewSuites,
