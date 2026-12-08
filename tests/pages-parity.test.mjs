@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { verifyPagesParity } from '../scripts/verify-pages-parity.mjs';
+import { MAX_PAGES_FILE_BYTES, verifyPagesParity } from '../scripts/verify-pages-parity.mjs';
 
 const cli = fileURLToPath(new URL('../scripts/verify-pages-parity.mjs', import.meta.url));
 
@@ -31,16 +31,23 @@ test('default Pages reader accepts an aliased distribution root', async (t) => {
   assert.deepEqual(result, { ok: true, files: 1, matched: 1, failures: [] });
 });
 
-test('default Pages reader rejects a file over 100 MiB before fetching', async (t) => {
+test('default Pages reader rejects a file over the configured limit before fetching', async (t) => {
+  assert.equal(MAX_PAGES_FILE_BYTES, 100 * 1024 * 1024);
   const directory = await mkdtemp(path.join(tmpdir(), 'parity-size-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const file = path.join(directory, 'oversized.zip');
-  await writeFile(file, '');
-  await truncate(file, 100 * 1024 * 1024 + 1);
+  await writeFile(path.join(directory, 'oversized.zip'), Buffer.alloc(17));
   await assert.rejects(verifyPagesParity({
-    directory, base: 'https://example.invalid/', retries: 0,
+    directory, base: 'https://example.invalid/', retries: 0, maxFileBytes: 16,
     fetcher: () => assert.fail('Oversized artifact reached the fetcher'),
   }), { message: 'Unsafe or oversized artifact' });
+});
+
+test('invalid API file size limits fail before parity work', async () => {
+  const directory = path.resolve('unused');
+  const base = 'https://example.invalid/';
+  for (const maxFileBytes of [0, -1, 1.5, MAX_PAGES_FILE_BYTES + 1, '16', Number.NaN]) {
+    await assert.rejects(verifyPagesParity({ directory, base, maxFileBytes }), /maxFileBytes/);
+  }
 });
 
 test('Pages parity checks encoded paths, missing responses and byte mismatches', async (t) => {
