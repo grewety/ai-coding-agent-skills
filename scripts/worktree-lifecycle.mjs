@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import { lstatSync, readFileSync, readdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
+import {
+  closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync,
+  symlinkSync, unlinkSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -128,8 +131,15 @@ function packageWitness(target) {
   if (!target) return null;
   const file = path.join(target, "yaml", "package.json");
   if (!checkedPath(file).isFile()) throw new Error("Expected a primary yaml package manifest");
-  const { dev, ino, mtimeMs } = lstatSync(file);
-  return { dev, ino, mtimeMs, bytes: readFileSync(file, "base64") };
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) throw new Error("Expected a primary yaml package manifest");
+    const { dev, ino, mtimeMs } = info;
+    return { dev, ino, mtimeMs, bytes: readFileSync(fd, "base64") };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function checkRemovalTree(directory, link) {
