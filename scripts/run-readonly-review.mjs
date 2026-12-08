@@ -439,7 +439,7 @@ async function hostOAuthToken(hostEnv, now) {
     "--host-auth needs CLAUDE_CODE_OAUTH_TOKEN or a valid host ~/.claude/.credentials.json (or CLAUDE_CONFIG_DIR/.credentials.json)");
   if (Object.hasOwn(oauth, "expiresAt")) {
     need(Number.isFinite(oauth.expiresAt), "Invalid host OAuth credential expiry: expected epoch milliseconds");
-    need(oauth.expiresAt > now(), "Expired host OAuth credentials");
+    need(oauth.expiresAt > now(), 'Expired host OAuth credentials. Run claude -p "ok" --max-turns 1 to refresh them.');
   }
   return token;
 }

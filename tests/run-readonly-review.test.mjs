@@ -405,17 +405,23 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
   const now = 1_796_700_000_000;
   await mkdir(config);
   for (const [expiresAt, diagnostic] of [
-    [String(now - 1), /expired host OAuth credentials/i],
-    [String(now), /expired host OAuth credentials/i],
+    [String(now - 1), /expired host OAuth credentials.*claude -p "ok" --max-turns 1/i],
+    [String(now), /expired host OAuth credentials.*claude -p "ok" --max-turns 1/i],
     ['"1796700060000"', /invalid host OAuth credential expiry/i],
     ["null", /invalid host OAuth credential expiry/i],
     ["1e999", /invalid host OAuth credential expiry/i],
   ]) {
-    await writeFile(file, `{"claudeAiOauth":{"accessToken":"synthetic-token","expiresAt":${expiresAt}}}`);
+    const credentials = `{"claudeAiOauth":{"accessToken":"synthetic-access-token","refreshToken":"synthetic-refresh-token","expiresAt":${expiresAt}}}`;
+    await writeFile(file, credentials);
     await assert.rejects(runReview([...args, "--host-auth"], {
       hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now,
       launch: () => assert.fail("launched with expired or invalid credentials"),
-    }), diagnostic);
+    }), error => {
+      const message = String(error);
+      assert.match(message, diagnostic);
+      assert.doesNotMatch(message, /synthetic-(?:access|refresh)-token|claudeAiOauth|\.credentials\.json/);
+      return true;
+    });
   }
 });
 

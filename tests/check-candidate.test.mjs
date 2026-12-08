@@ -103,6 +103,27 @@ test("archive projection catches an overflow shared by individually admissible d
   assert.equal(records[2].projectedBytes, records[0].projectedBytes + records[1].projectedBytes - records[0].currentBytes);
 });
 
+test("archive projection combines only deltas that passed their individual checks", async t => {
+  const { repo, put } = await fixture(t);
+  const spec = "openspec/specs/example/spec.md";
+  await put(spec, "# Example\n\n## Purpose\n\nExample.\n\n## Requirements\n\n" +
+    "### Requirement: Base\nThe system SHALL keep the baseline.\n");
+  const putDelta = (change, source) => put(`openspec/changes/${change}/specs/example/spec.md`, source);
+  const added = (title, body) => `## ADDED Requirements\n\n### Requirement: ${title}\nThe system SHALL ${body}.\n`;
+  await putDelta("broken", "## MODIFIED Requirements\n\n### Requirement: Missing\nThe system SHALL fail.\n");
+  await putDelta("oversized", added("Too large", "x".repeat(45000)));
+  await putDelta("valid-a", added("First", "add one"));
+  await putDelta("valid-b", added("Second", "add two"));
+  const result = report();
+  const records = [];
+  result.record = value => records.push(value);
+  checkArchiveProjection(repo, result);
+  assert.equal(result.failures.length, 2);
+  assert.match(result.failures[0], /broken.*Missing/);
+  assert.match(result.failures[1], /^oversized:.*45,000-byte cap/);
+  assert.ok(records.some(({ change }) => change === "Combined (valid-a, valid-b)"));
+});
+
 test("documentation gate reports stale test paths only in active guides", async t => {
   const { repo, put } = await fixture(t);
   const guide = "docs/example.md";
@@ -120,6 +141,17 @@ test("documentation gate reports stale test paths only in active guides", async 
   const repaired = report();
   checkDocTestPaths(repo, repaired);
   assert.deepEqual(repaired.failures, []);
+});
+
+test("relative documentation links use the referencing guide's directory", async t => {
+  const { repo, put } = await fixture(t);
+  const guide = "docs/example.md";
+  await put(guide, "[local](./tests/local.test.mjs) [root](../tests/root.test.mjs) [missing](./tests/root.test.mjs)");
+  await put("docs/tests/local.test.mjs", "");
+  await put("tests/root.test.mjs", "");
+  const result = report();
+  checkDocTestPaths(repo, result);
+  assert.deepEqual(result.failures, [`${guide} references missing repository test docs/tests/root.test.mjs`]);
 });
 
 test("native matrix checks publishing pins and hardening coverage independently", async t => {
@@ -140,6 +172,18 @@ test("native matrix checks publishing pins and hardening coverage independently"
     'of [\n  ["ubuntu-latest",\n "linux",],\n').replace('"win32"]])', '"win32"],\n])'));
   checkMatrixParity(repo, multiline);
   assert.deepEqual(multiline.failures, []);
+  const quoted = report();
+  const fakePin = 'assert.deepEqual(macosShards.map(({ shard, total_shards }) => [shard, total_shards]), [[99, 99]]);';
+  const noise = [
+    '// a stray " followed by a plausible assertion: ' + fakePin,
+    '/* another " followed by: ' + fakePin + ' */',
+    "const singleQuoted = 'a stray \"';",
+    'const template = `a stray " followed by ' + fakePin + ' ${`nested "`}`;',
+  ].join("\n") + "\n";
+  await put(files[1], noise + publishing.replaceAll(/"(ubuntu-latest|macos-latest|windows-latest)"/g, "'$1'"));
+  await put(files[2], noise + hardening);
+  checkMatrixParity(repo, quoted);
+  assert.deepEqual(quoted.failures, []);
   await put(files[2], hardening);
   // A stale publishing expectation can disagree even when matrix coverage is complete.
   await put(files[1], publishing.replace(/(\[\[1, )\d+/g, "$199"));

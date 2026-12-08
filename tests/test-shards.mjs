@@ -184,7 +184,7 @@ function scratchRoots() {
   return roots;
 }
 
-function testFiles(filenames, root) {
+function testFiles(filenames, root, timings) {
   const weight = new Map([
     ["delivery-runtime.test.mjs", 111], ["operator-workflow.test.mjs", 64],
     ["protected-finish.test.mjs", 63], ["implementer-runtime.test.mjs", 105],
@@ -195,7 +195,7 @@ function testFiles(filenames, root) {
   const standalone = new Set([...inheritPath, "local-profile-installation.test.mjs", "native-installation.test.mjs", "agent-setup.test.mjs"]);
   const sources = new Map(filenames.map(name => [name, readFileSync(path.join(directory, name), "utf8")]));
   const fileDuration = name => sourceDuration(sources.get(name));
-  const small = filenames.filter(name => !shardCounts.has(name) && !standalone.has(name) &&
+  const small = timings ? [] : filenames.filter(name => !shardCounts.has(name) && !standalone.has(name) &&
     !/(?:delete\s+)?process\.env(?:\.[A-Za-z_][\w]*|\[[^\]]+\])?\s*=|delete\s+process\.env|process\.chdir\(|globalThis|process\.on\(|process\.once\(/.test(sources.get(name)));
   const batches = Array.from({ length: Math.min(3, parallelism) }, () => ({ names: [], duration: 0 }));
   for (const name of small.sort((a, b) => fileDuration(b) - fileDuration(a))) {
@@ -233,6 +233,7 @@ function testFiles(filenames, root) {
       // Preserve the native test reporter's parent/child protocol.
       'for (const key of Object.keys(process.env)) if (key !== "NODE_TEST_CONTEXT") delete process.env[key];',
       `Object.assign(process.env, ${JSON.stringify(env)});`,
+      ...recordTiming(timings, name, wrapper),
       ...(sharded ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : []),
       ...sources.map(source => `await import(${JSON.stringify(pathToFileURL(source).href)});`),
       ...(sharded ? [`(await import(${JSON.stringify(import.meta.url)})).registerFixtureShard();`] : []),
@@ -240,6 +241,34 @@ function testFiles(filenames, root) {
     ].join("\n"), { mode: 0o600, flag: "wx" });
     return wrapper;
   });
+}
+
+function recordTiming(timings, name, wrapper) {
+  if (!timings) return [];
+  const timingFile = wrapper + ".timing.json";
+  timings.get(name).push(timingFile);
+  return [
+    'import { writeFileSync as writeTiming } from "node:fs";',
+    'import { performance as fixtureClock } from "node:perf_hooks";',
+    `process.once("exit", () => writeTiming(${JSON.stringify(timingFile)}, JSON.stringify([
+      fixtureClock.timeOrigin, fixtureClock.timeOrigin + fixtureClock.now()
+    ]), { flag: "wx", mode: 0o600 }));`,
+  ];
+}
+
+function printTimings(timings) {
+  const durations = [...timings].map(([name, files]) => {
+    let start = Infinity;
+    let end = -Infinity;
+    for (const file of files) {
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [name, null];
+      const [from, to] = JSON.parse(readFileSync(file, "utf8"));
+      start = Math.min(start, from);
+      end = Math.max(end, to);
+    }
+    return [name, files.length ? Math.round(end - start) : null];
+  });
+  console.log("TEST_SHARD_TIMINGS_MS " + JSON.stringify(Object.fromEntries(durations)));
 }
 
 function runTests(args, options = {}) {
@@ -265,7 +294,7 @@ function unlockDirectory(dir) {
   }
 }
 
-async function runNativeFixtures(filenames, args, { serial = false, sharded = false } = {}) {
+async function runNativeFixtures(filenames, args, { serial = false, sharded = false, timings } = {}) {
   const root = privateTemporaryDirectory("st-");
   try {
     const config = path.join(root, "gitconfig");
@@ -301,6 +330,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       const file = path.join(root, ordinal + "-" + name);
       writeFileSync(file, [
         `Object.assign(process.env, ${JSON.stringify(env)});`,
+        ...recordTiming(timings, name, file),
         ...(count > 1 ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index: shard, count })};`] : []),
         `await import(${JSON.stringify(pathToFileURL(path.join(directory, name)).href)});`,
         ...(count > 1 ? [`(await import(${JSON.stringify(import.meta.url)})).registerFixtureShard();`] : []),
@@ -308,15 +338,20 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       ].join("\n"));
       return file;
     });
-    return await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
+    const status = await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
+    if (timings) printTimings(timings);
+    return status;
   } finally {
     if (process.platform !== "win32") unlockDirectory(path.join(root, "templates"));
     rmSync(root, { recursive: true, force: true });
   }
 }
 
-export async function runTestFiles(filenames, args = [], { serial = false, portable = false } = {}) {
-  const native = (sharded = false) => runNativeFixtures(filenames, args, { serial, sharded });
+export async function runTestFiles(filenames, args = [], {
+  serial = false, portable = false, timings: reportTimings = process.env.TEST_SHARD_TIMINGS === "1",
+} = {}) {
+  const timings = reportTimings ? new Map([...filenames].sort().map(name => [name, []])) : undefined;
+  const native = (sharded = false) => runNativeFixtures(filenames, args, { serial, sharded, timings });
   if (portable || serial || args.length || availableParallelism() < 2) return native();
   if (process.platform !== "linux") return native(true);
 
@@ -333,10 +368,11 @@ export async function runTestFiles(filenames, args = [], { serial = false, porta
       throw new Error("Fixture shard directory is not owner-private");
     }
     // Node sorts file paths, so ordinal wrapper paths preserve the job order.
-    shardFiles = testFiles(filenames, root);
+    shardFiles = testFiles(filenames, root, timings);
   } catch (error) {
     if (root) rmSync(root, { recursive: true, force: true });
     process.stderr.write(`Using unsharded fixtures. ${error.message}\n`);
+    for (const files of timings?.values() ?? []) files.length = 0;
     return native();
   }
 
@@ -344,7 +380,9 @@ export async function runTestFiles(filenames, args = [], { serial = false, porta
     // Prevent Node options or preloads from changing test-file process isolation.
     const env = isolatedRunnerEnvironment();
     const parallelism = availableParallelism();
-    return await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
+    const status = await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
+    if (timings) printTimings(timings);
+    return status;
   } finally {
     unlockDirectory(path.join(root, "git-templates"));
     rmSync(root, { recursive: true, force: true });
