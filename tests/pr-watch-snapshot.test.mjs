@@ -188,6 +188,25 @@ test("active checks preempt a possible aggregate runner outage without annotatio
   }
 });
 
+test("active checks defer outage assessment and settled unexplained checks fail closed", async () => {
+  const [cancelled, failedAggregate] = aggregateChecks;
+  const active = { ...cancelled, status: "IN_PROGRESS", conclusion: null };
+  const unrelatedFailure = check("FAILURE", false, { name: "Unrelated check" });
+  const observations = [
+    runnerFixture({ checks: [active, unrelatedFailure] }),
+    runnerFixture({ checks: [cancelled, unrelatedFailure] }),
+    runnerFixture({ checks: [cancelled, failedAggregate, unrelatedFailure], siblings: [aggregate] }),
+  ];
+  assert.equal((await observations[0].observe()).state, "RUNNING");
+  await assert.rejects(observations[1].observe(), /Additional check failures/u);
+  const report = await observations[2].observe();
+  assert.equal(report.state, "REAL_CI_FAILURE");
+  assert.deepEqual(report.failures.map(({ jobId }) => jobId), [202]);
+  for (const mock of observations) {
+    assert.ok(mock.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
+  }
+});
+
 test("two failed verify jobs in one run remain real failures without annotation reads", async () => {
   const second = { ...aggregate, id: 203 };
   const secondCheck = check("FAILURE", false, {
