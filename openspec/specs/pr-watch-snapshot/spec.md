@@ -41,7 +41,7 @@ The CLI SHALL validate the repository and PR selector, use only read operations,
 
 ### Requirement: Seven classified snapshot states
 
-The CLI SHALL report one state from the evidence. It SHALL evaluate definitive CI step failures, unresolved review threads and active work before verifying runner outages. It SHALL fetch runner-acquisition annotations only after ruling out `AIKIDO_THREAD` and `RUNNING`. The outage check gate accepts active statuses because the earlier `RUNNING` decision already intercepts them.
+The CLI SHALL report one state from the evidence. It SHALL evaluate definitive CI step failures, unresolved review threads and active work before verifying runner outages. It SHALL fetch runner-acquisition annotations only after ruling out `AIKIDO_THREAD` and `RUNNING`. A definitive CI step failure excludes a single failed job named exactly `verify` in a run with a possible runner-acquisition outage in that same run.
 
 #### Scenario: A PR is clean
 

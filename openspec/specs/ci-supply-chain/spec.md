@@ -112,7 +112,7 @@ The release workflow SHALL accept only numeric `vX.Y.Z` tags, verify release inp
 
 ### Requirement: Avoid duplicate and superseded verification runs
 
-The `Verify skills` workflow SHALL verify pushes to `main` and unfiltered `pull_request` events. Workflow-level concurrency SHALL group runs by workflow and Git ref and cancel superseded pending or running verification in the same group.
+The `Verify skills` workflow SHALL verify pushes to `main` and unfiltered `pull_request` events. Workflow-level concurrency SHALL group pull-request runs by workflow and Git ref and cancel superseded pending or running verification in the same group. It SHALL group main-push runs by workflow, Git ref and head SHA and leave in-progress main-push runs active.
 
 #### Scenario: An open pull request receives a new commit
 
@@ -123,8 +123,8 @@ The `Verify skills` workflow SHALL verify pushes to `main` and unfiltered `pull_
 
 #### Scenario: Main receives consecutive pushes
 
-- **WHEN** multiple pushes reach `main` while a prior verification is pending or running
-- **THEN** the newer push launches verification and supersedes the older main run
+- **WHEN** a push reaches `main` at a distinct head SHA while a prior main-push run is pending or running
+- **THEN** the newer run enters its own concurrency group and the prior run keeps its slot
 - **AND** verification for pull requests is unaffected
 
 ### Requirement: Preserve the required aggregate verification check
@@ -169,7 +169,9 @@ The release scan SHALL resolve the scanner and its sibling `tools.*` imports fro
 
 ### Requirement: Route eligible pull requests to focused verification
 
-The workflow SHALL select fast verification only for a successfully classified, nonempty pull-request diff confined to `README.md`, `AGENTS.md`, `.github/AGENTS.md`, `openspec/` descendants or `docs/` descendants, matched case-sensitively. It SHALL classify the complete NUL-delimited diff from the verified event commits' merge base to their head. Main pushes SHALL select native verification.
+For pull requests, the workflow SHALL select fast verification only for a successfully classified, nonempty pull-request diff confined to `README.md`, `AGENTS.md`, `.github/AGENTS.md`, `openspec/` descendants or `docs/` descendants, matched case-sensitively. It SHALL classify the complete NUL-delimited diff from the verified event commits' merge base to their head.
+
+Main pushes SHALL select native verification unless verified as eligible for focused verification under the same allowlist.
 
 #### Scenario: An archive-only pull request qualifies
 
@@ -199,10 +201,17 @@ The workflow SHALL select fast verification only for a successfully classified, 
 
 #### Scenario: A main push changes documentation only
 
-- **WHEN** a push to `main` changes only allowlisted paths
-- **THEN** the full native matrix runs and the fast job is skipped
+- **WHEN** a non-force push to `refs/heads/main` has valid nonzero 40-character hexadecimal previous and head SHAs
+- **AND** the checkout matches the event head and Git verifies that the previous SHA is its ancestor
+- **AND** the complete NUL-delimited `before..sha` diff is nonempty and confined to the same case-sensitive allowlist
+- **THEN** the classifier outputs `true` and only the Ubuntu fast verification job runs
+
+#### Scenario: A main push cannot qualify for fast verification
+
+- **WHEN** a push fails any eligibility check, checkout or Git fails, or diff output is malformed or incomplete
+- **THEN** the classifier outputs `false` and the full eleven-job native matrix runs
 
 #### Scenario: Fast verification executes the local checks
 
-- **WHEN** an eligible pull request reaches fast verification
-- **THEN** Ubuntu installs locked repository dependencies, runs OpenSpec 2.3.0 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation and CI supply-chain suites, and builds the distribution
+- **WHEN** an eligible pull request or main push reaches fast verification
+- **THEN** Ubuntu installs locked repository dependencies, runs OpenSpec 2.3.0 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
