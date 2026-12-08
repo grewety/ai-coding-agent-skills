@@ -453,3 +453,37 @@ export function publication(identity, grant, remote, chapter, head, retained, no
   }
   return { decision: protectedDecision };
 }
+
+export const watchStates = new Set(["pending", "success", "failure", "skipped"]);
+
+export function selectChecks(named, head, requiredChecks, all) {
+  if (!Array.isArray(named) || !named.length || named.some((check) => !check || !text(check.name))) return null;
+  const grouped = Map.groupBy(named, (check) => check.name);
+  if (requiredChecks.some((name) => !grouped.has(name))) return null;
+  const selected = requiredChecks.flatMap((name) => grouped.get(name));
+  const checked = all ? named : selected;
+  if (checked.some((check) => !watchStates.has(check.state) || (check.head !== undefined && check.head !== head))) return null;
+  for (const matches of all ? grouped.values() : Map.groupBy(selected, (check) => check.name).values()) {
+    if (matches.length < 2) continue;
+    const identities = matches.map((check) => check.detailsUrl || check.runId);
+    if (matches.some((check) => check.head !== head) || !identities.every(text) ||
+      new Set(identities).size !== matches.length) return null;
+  }
+  return selected;
+}
+
+export function closureReviewPass(review, identity, grant, closure, implementationReview) {
+  return bound(review, identity, grant) && review.kind === "independent-closure-review" &&
+    review.head === closure.head && review.gateSha256 === closure.gate.sha256 &&
+    review.verdict === "pass" && review.factual === true && Array.isArray(review.findings) && !review.findings.length &&
+    time(review.observedAt) >= time(closure.gateObservedAt) &&
+    text(review.session) && review.session !== implementationReview.session && review.reference !== implementationReview.reference;
+}
+
+export function approvedParentGates(completion, childCommands, grant) {
+  const commands = completion.reviewedGateCommands;
+  need(Array.isArray(commands) && commands.length > 0 &&
+    commands.every(argv => Array.isArray(argv) && argv.length > 0 && argv.every(text)) &&
+    !same(commands, childCommands) && same(commands, grant.integratedGates), "Approved parent gate inventory mismatch");
+  return commands;
+}

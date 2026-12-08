@@ -12,7 +12,7 @@ import { parseStrictJson } from "./agent-configuration.mjs";
 import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { directEditReview, finishReadiness } from "./finish-readiness.mjs";
 import { finishObservationBound as bound, finishReadbackWindow as readbackWindow, finishTimestamp as time, prUrl,
-  protectedFinishResult as result, protectedFinishStop as stop, publication } from "./external-verification.mjs";
+  approvedParentGates, closureReviewPass, protectedFinishResult as result, protectedFinishStop as stop, publication } from "./external-verification.mjs";
 import { finishCreditDecision, finishCreditGrant, finishCreditJournal, settleFinishCredit } from "./finish-trigger-credits.mjs";
 import { need, observed, privateRecords, same, sealedObservation, text } from "./operator-records.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
@@ -64,14 +64,6 @@ function gatePass(ref, records, identity, head, gates) {
   const run = JSON.parse(bytes);
   return { ...verifyGateRun(run, { implementation: workspace, plan, planDigest, mode, change, head,
     tree: exactTree(repo, head), gates }), observedAt: run.kind === "exact-gate-bundle" ? run.results.map(({ record }) => record.observedAt).sort().at(-1) : run.commands.at(-1).observedAt };
-}
-
-function closureReviewPass(review, identity, grant, closure, implementationReview) {
-  return bound(review, identity, grant) && review.kind === "independent-closure-review" &&
-    review.head === closure.head && review.gateSha256 === closure.gate.sha256 &&
-    review.verdict === "pass" && review.factual === true && Array.isArray(review.findings) && !review.findings.length &&
-    time(review.observedAt) >= time(closure.gateObservedAt) &&
-    text(review.session) && review.session !== implementationReview.session && review.reference !== implementationReview.reference;
 }
 
 async function protectedEvidence(pr, records) {
@@ -182,14 +174,6 @@ async function verifyGovernedReview({ policy, identity, records, readback, hando
     return { proof, findings: reviewed.findings };
   }
   return proof;
-}
-
-function approvedParentGates(completion, childCommands, grant) {
-  const commands = completion.reviewedGateCommands;
-  need(Array.isArray(commands) && commands.length > 0 &&
-    commands.every(argv => Array.isArray(argv) && argv.length > 0 && argv.every(text)) &&
-    !same(commands, childCommands) && same(commands, grant.integratedGates), "Approved parent gate inventory mismatch");
-  return commands;
 }
 
 async function verifyGovernedImplementation(state, policy, anchor, implementationGate, fix, verifyHandover) {

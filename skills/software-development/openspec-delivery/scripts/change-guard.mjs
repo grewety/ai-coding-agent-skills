@@ -3,19 +3,19 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, opendirSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { parseArgs } from "node:util";
 import { childEnv, fullOid, git, immutableReads, inspectAttributeFree, inspectImmutableStore,
   rememberImmutable, repositoryTopology, runGit, scopedGit, verifyCommit as commit } from "./git-environment.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { planningBudget, planningLayout, planningLimits, safePlanningPath, intentAdrAdopted } from "./planning-inventory.mjs";
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { createPrFixRange } from "./pr-fix-lineage.mjs";
-import { createPlanningInventory, verifyMechanicalCompanions } from "./delivery-preflight.mjs";
+import { createPlanningInventory, guardReceiptOptions, parseGuardArguments, verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 import { goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 
 import { checkoutObservation, ignoredOutputs } from "./change-workspace.mjs";
 export { checkoutObservation, standaloneCheckoutObservation } from "./change-workspace.mjs";
 
+import { archivePattern, archivesIn, isRegular, verifyArchiveEdge } from "./records-maintenance.mjs";
 import { confineAdrDraft, createAdrGuard } from "./adr-guard.mjs";
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
@@ -61,9 +61,6 @@ function entries(repo, ref, paths, shallow = false) {
 }
 function root(change) {
   return `${planningLayout(change).directory}/`;
-}
-function archivePattern(change) {
-  return new RegExp(`^openspec/changes/archive/\\d{4}-\\d{2}-\\d{2}-${change}/`);
 }
 export const planning = scopedGit(planningImpl);
 function planningImpl(repo, ref, change, custom = false) {
@@ -306,38 +303,6 @@ function review(value, snapshot, o) {
   requireThat(text(value.reviewer) && text(value.reference), "Missing independent review references");
   if (!o.directGates) gates(value.gates, snapshot.head);
 }
-const sameEntry = (a, b) => Boolean(a && b && a.oid === b.oid && a.mode === b.mode && a.type === b.type);
-const isEvidence = (relative) => relative.startsWith("evidence/") && /\.(?:json|md|txt|log)$/.test(relative);
-const isRegular = (entry) => entry?.mode === "100644" && entry.type === "blob";
-function archivesIn(tree, change) {
-  const pattern = archivePattern(change);
-  return [...new Set([...tree.keys()].filter((file) => pattern.test(file)).map((file) => file.match(pattern)[0]))];
-}
-// One commit edge may only add new evidence or move the package into one archive.
-function delta(before, after, change, label) {
-  const active = root(change);
-  const pattern = archivePattern(change);
-  for (const file of new Set([...before.keys(), ...after.keys()])) {
-    const old = before.get(file);
-    const current = after.get(file);
-    if (sameEntry(old, current)) continue;
-    const reject = () => { throw new Error(`Unverified target content: ${file} (${label})`); };
-    if (file.startsWith(active)) {
-      const relative = file.slice(active.length);
-      if (!current) {
-        requireThat(archivesIn(after, change).some((prefix) => sameEntry(old, after.get(prefix + relative))), `Unverified target content: ${file} (${label})`);
-        continue;
-      }
-      requireThat(!old && isRegular(current) && isEvidence(relative), `Unverified target content: ${file} (${label})`);
-      continue;
-    }
-    const archive = pattern.test(file) ? file.match(pattern)[0] : null;
-    if (!archive) reject();
-    const relative = file.slice(archive.length);
-    requireThat(!old, `Unverified target content: ${file} (${label})`);
-    requireThat((isRegular(current) && isEvidence(relative)) || sameEntry(current, before.get(active + relative)), `Unverified target content: ${file} (${label})`);
-  }
-}
 // Check every in-range closure edge, not only the net diff.
 function fresh(repo, verified, target, change, limit) {
   const commits = git(repo, "rev-list", `${verified}..${target}`).trim().split("\n").filter(Boolean);
@@ -351,9 +316,9 @@ function fresh(repo, verified, target, change, limit) {
   for (const sha of commits) {
     const [current, ...parents] = git(repo, "rev-list", "--parents", "-n", "1", sha).trim().split(/\s+/);
     requireThat(current === sha && parents.length > 0, "Closure history contains an unrelated root commit");
-    for (const parent of parents.filter((value) => known.has(value))) delta(tree(parent), tree(sha), change, `commit ${sha}`);
+    for (const parent of parents.filter((value) => known.has(value))) verifyArchiveEdge(tree(parent), tree(sha), change, `commit ${sha}`);
   }
-  delta(tree(verified), tree(target), change, `verified..target ${target}`);
+  verifyArchiveEdge(tree(verified), tree(target), change, `verified..target ${target}`);
   const after = tree(target);
   const archives = archivesIn(after, change);
   requireThat(archives.length <= 1, "Duplicate canonical change archives");
@@ -610,22 +575,7 @@ function draftPolicyContextImpl(o) {
 
 async function main() {
   childEnv();
-  const command = process.argv[2];
-  requireThat(["planning", "planning-worktree", "policy-context", "candidate", "review", "receipt"].includes(command), "Expected planning, planning-worktree, policy-context, candidate, review or receipt command");
-  const args = process.argv.slice(3);
-  const receiptRefs = ["pr-fix-lineage", "finish-checkpoint", "finish-readback", "direct-edit-custody", "direct-edit-closure"];
-  const receiptOptions = receiptRefs.flatMap((key) => [key, `${key}-sha256`]);
-  const names = ["repo", "change", ...(command === "planning-worktree" ? ["parent", "target"] : command === "policy-context" ? ["plan", "target"] : command === "planning" ? ["head", "plan", "target"] : command === "receipt" ? ["target", "receipt", "issue", "receipt-path", "policy-target", "max-closure-commits", ...receiptOptions] : ["base", "head", "plan", "expect-plan", "gate-run", "gate-run-sha256", "mode", "target", ...(command === "review" ? ["issue", "review"] : [])])];
-  const seen = new Set();
-  for (const arg of args) {
-    const match = /^--([A-Za-z][A-Za-z-]*)(?:=|$)/.exec(arg);
-    if (!match) continue;
-    requireThat(!seen.has(match[1]), `Duplicate option --${match[1]}`);
-    seen.add(match[1]);
-  }
-  const { values: o } = parseArgs({ args, options: Object.fromEntries(names.map((key) => [key, { type: "string" }])), strict: true, allowPositionals: false });
-  for (const key of names.filter((key) => !["parent", ...(command === "planning" ? ["plan"] : []), "expect-plan", "gate-run", "gate-run-sha256", "mode", "target", "receipt-path", "policy-target", "max-closure-commits", ...receiptOptions].includes(key))) requireThat(text(o[key]), `Missing --${key}`);
-  if (o["expect-plan"] !== undefined) requireThat(/^[a-f0-9]{64}$/.test(o["expect-plan"]), "Expected a full plan digest");
+  const { command, options: o } = parseGuardArguments(process.argv.slice(2));
   repository(o.repo);
   if (command === "planning-worktree") {
     requireThat(Boolean(o.parent) === Boolean(o.target), "Provide both draft parent and integrated target");
@@ -653,14 +603,7 @@ async function main() {
     review(evidence(o.review).value, snapshot, o);
     return writeFileSync(1, `${JSON.stringify({ ok: true, ...snapshot })}\n`);
   }
-  const limit = o["max-closure-commits"] === undefined ? MAX_CLOSURE_COMMITS : Number(o["max-closure-commits"]);
-  requireThat(Number.isInteger(limit) && limit > 0 && limit <= MAX_CLOSURE_COMMITS, `--max-closure-commits must be an integer from 1 to ${MAX_CLOSURE_COMMITS}`);
-  const [prFixLineage, finishCheckpoint, finishRemote, directEditCustody, directClosure] = receiptRefs.map((key) => {
-    const file = o[key];
-    const sha256 = o[`${key}-sha256`];
-    requireThat(Boolean(file) === Boolean(sha256), `Supply both --${key} and --${key}-sha256`);
-    return file && { file, sha256 };
-  });
+  const { limit, prFixLineage, finishCheckpoint, finishRemote, directEditCustody, directClosure } = guardReceiptOptions(o, MAX_CLOSURE_COMMITS);
   const verifyHandover = prFixLineage || finishCheckpoint || directEditCustody ? (await import("./delivery-cli.mjs")).verifyHandover : undefined;
   writeFileSync(1, `${JSON.stringify({ ok: true, ...await receipt({ ...o, limit, prFixLineage, verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }) })}\n`);
 }

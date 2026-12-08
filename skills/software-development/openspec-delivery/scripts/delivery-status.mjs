@@ -281,3 +281,26 @@ export async function runPrePrHook(input, capture) {
     environmentScope: 'authorized-detached-checkout' });
   return { ...result, authorityReference: authority.reference };
 }
+
+export function closeoutStatus(change, closeout) {
+  const id = closeout.identity;
+  const next = !["closed", "sync-assessment"].includes(closeout.action) || closeout.sync && closeout.sync.action !== "sync-verified";
+  return { ...deliveryStatus({ change }), state: closeout.archiveAccepted ?
+    ((closeout.cleanupAction ?? closeout.action) === "closed" ? "closed" : "cleanup-pending") : "protected-closeout",
+    mode: id?.mode ?? null, candidateSha: id?.candidate ?? null, planDigest: id?.planDigest ?? null,
+    ...(closeout.proofLevel ? { proofLevel: closeout.proofLevel, reviewProof: closeout.reviewProof,
+      closureReviewProof: closeout.closureReviewProof ?? null } : {}),
+    stopPredicate: closeout.reason ?? closeout.sync?.reason ?? null,
+    recommendedNextAction: next ? { code: "PROTECTED_CLOSEOUT_NEXT", subject: change } : null };
+}
+
+export function proposalStatus(change, result) {
+  const base = deliveryStatus({ change });
+  if (result.policy) base.mode = result.policy.mode;
+  if (result.policy?.proofLevel) {
+    base.proofLevel = result.policy.proofLevel;
+    base.reviewProof = result.charter?.reviewProof ?? result.reviewProof ?? null;
+  }
+  if (result.reason) base.stopPredicate = /^[A-Z_]+$/.test(result.reason) ? result.reason : "PLANNING_CONVERGENCE_STOPPED";
+  return base;
+}

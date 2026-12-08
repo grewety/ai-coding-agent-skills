@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { createRepresentation, verifyRepresentation, assertCloseoutReadbacks, maxInput, maxCommands, maxStream,
-  readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyCapture, verifyGateRun, verifyGateBundle } from "./evidence-retention.mjs";
+  portableGateCommands, readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyCapture, verifyGateRun, verifyGateBundle } from "./evidence-retention.mjs";
 export { sha256 } from "./evidence-retention.mjs";
 import os from "node:os";
 import { candidate, checkoutObservation, standaloneCheckoutObservation, proveTaskCompletion } from "./change-guard.mjs";
@@ -14,6 +14,7 @@ import { gitEnvironment } from "./git-environment.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
+import { selectChecks, watchStates } from "./external-verification.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
@@ -21,22 +22,6 @@ const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{6
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const noNul = (value) => typeof value === "string" && !value.includes("\0");
-// Host-private paths are not portable gate evidence and can disclose profile state.
-function privateGatePath(arg, previous) {
-  const selector = arg.replace(/^--[\w-]+[=:]/, "");
-  const inlineCode = previous === "-e" || previous === "--eval";
-  if (/file:\/\//i.test(arg) || /(?:^|[=:+,\s"'])file:/i.test(arg) || /^-[A-Za-z]+file:/i.test(arg)) return true;
-  const networkUrl = /^(?:https?|ssh):\/\//i.test(selector);
-  const nonportable = /^(?:[A-Za-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
-  return !inlineCode && !networkUrl && nonportable.test(selector) ||
-    /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
-}
-function portableGateCommands(commands) {
-  requireThat(commands.every(({ argv }) => Array.isArray(argv) && argv.every((arg, index) => typeof arg === "string" &&
-    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg, argv[index - 1])))),
-    "Gate command contains a private absolute host path or escaping selector. Use repository-relative paths such as tests/fixture.json.");
-}
-
 function portableGeneratedPaths(repo, generated) {
   requireThat(Array.isArray(generated) && generated.every(safePlanningPath) &&
     new Set(generated).size === generated.length, "Generated selectors must use repository-relative paths such as dist/report.json");
@@ -56,24 +41,6 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const runFile = promisify(execFile);
 const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
-
-const watchStates = new Set(["pending", "success", "failure", "skipped"]);
-
-function selectChecks(named, head, requiredChecks, all) {
-  if (!Array.isArray(named) || !named.length || named.some((check) => !check || !text(check.name))) return null;
-  const grouped = Map.groupBy(named, (check) => check.name);
-  if (requiredChecks.some((name) => !grouped.has(name))) return null;
-  const selected = requiredChecks.flatMap((name) => grouped.get(name));
-  const checked = all ? named : selected;
-  if (checked.some((check) => !watchStates.has(check.state) || (check.head !== undefined && check.head !== head))) return null;
-  for (const matches of all ? grouped.values() : Map.groupBy(selected, (check) => check.name).values()) {
-    if (matches.length < 2) continue;
-    const identities = matches.map((check) => check.detailsUrl || check.runId);
-    if (matches.some((check) => check.head !== head) || !identities.every(text) ||
-      new Set(identities).size !== matches.length) return null;
-  }
-  return selected;
-}
 
 // This observes an already existing PR. It never starts checks or changes remote state.
 export async function watchPullRequest(input, { observe = observePullRequest, now = Date.now,

@@ -583,3 +583,19 @@ export function verifyChildGatePolicy({ integratedSpec, childArgv }) {
     ["npm", "run", "validate:openspec", "--", "--require-issue"]]),
   "The checkbox child requires strict OpenSpec and issue-required metadata checks");
 }
+
+// Host-private paths are not portable gate evidence and can disclose profile state.
+function privateGatePath(arg, previous) {
+  const selector = arg.replace(/^--[\w-]+[=:]/, "");
+  const inlineCode = previous === "-e" || previous === "--eval";
+  if (/file:\/\//i.test(arg) || /(?:^|[=:+,\s"'])file:/i.test(arg) || /^-[A-Za-z]+file:/i.test(arg)) return true;
+  const networkUrl = /^(?:https?|ssh):\/\//i.test(selector);
+  const nonportable = /^(?:[A-Za-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
+  return !inlineCode && !networkUrl && nonportable.test(selector) ||
+    /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
+}
+export function portableGateCommands(commands) {
+  requireThat(commands.every(({ argv }) => Array.isArray(argv) && argv.every((arg, index) => typeof arg === "string" &&
+    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg, argv[index - 1])))),
+    "Gate command contains a private absolute host path or escaping selector. Use repository-relative paths such as tests/fixture.json.");
+}
