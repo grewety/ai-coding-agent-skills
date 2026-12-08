@@ -19,6 +19,17 @@ export function supervisorScriptPath(script, platform = process.platform) {
   return platform === "win32" && script.length >= 240 ? path.win32.toNamespacedPath(script) : script;
 }
 
+export function supervisorWorkingDirectory(cwd, platform = process.platform) {
+  // Legacy Windows tools accept a plain cwd through 258 characters.
+  return platform === "win32" && cwd.length >= 259 ? path.win32.toNamespacedPath(cwd) : cwd;
+}
+
+export function supervisorExecutablePath(executable, platform = process.platform) {
+  // Windows treats trailing periods and spaces as part of batch name normalization.
+  return platform === "win32" && /\.(?:cmd|bat)[.\s]*$/i.test(executable)
+    ? executable : supervisorScriptPath(executable, platform);
+}
+
 export function supervisorCommand(excluded = []) {
   need(Object.hasOwn(reviewBackends, process.platform), "Unsupported native reviewer supervision platform");
   return resolveNativePython({ excluded });
@@ -50,13 +61,9 @@ export async function superviseReview(python, launch, { cwd, timeoutMs, signal, 
   need(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= maximum, "Invalid reviewer wall-clock bound");
   if (signal?.aborted) return { ...unavailableProcess, outcome: "canceled", quiescent: true, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
   const { executable, args, env, input } = launch;
-  // Windows SetCurrentDirectory and legacy Win32/.NET tools accept plain cwds
-  // up to MAX_PATH - 1 (258 chars) and reject \\?\ in cwd below that boundary.
-  // Namespace cwd only when a plain directory path exceeds Windows MAX_PATH.
   const longCwd = platform === "win32" && cwd.length >= 259;
-  const nativeCwd = longCwd ? supervisorScriptPath(cwd, platform) : cwd;
-  const nativeExecutable = platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)
-    ? executable : supervisorScriptPath(executable, platform);
+  const nativeCwd = supervisorWorkingDirectory(cwd, platform);
+  const nativeExecutable = supervisorExecutablePath(executable, platform);
   const payload = { argv: [nativeExecutable, ...args], cwd: longCwd ? null : nativeCwd,
     env, timeoutMs, stdoutLimit, stderrLimit, noFork,
     input: Buffer.from(input).toString("base64") };

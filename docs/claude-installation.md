@@ -198,8 +198,8 @@ disposable detached checkouts use the cache root. Installation and account sync
 leave these project locations to the operator.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-The source catalog's `openspec-development` 1.24.5 includes `openspec-delivery`
-1.24.5 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.24.6 includes `openspec-delivery`
+1.24.6 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -209,15 +209,15 @@ skill/plugin ZIP exports. The evidence command supports authorized exact-SHA gat
 capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
-`autonomous-orchestration` is 1.28.4 (core skill 0.38.4) and `openspec-next` is
-0.11.1. The current source version of `delivery-operations` is 1.16.2, wiki sync is
+`autonomous-orchestration` is 1.28.5 (core skill 0.38.5) and `openspec-next` is
+0.11.2. The current source version of `delivery-operations` is 1.16.2, wiki sync is
 1.10.2, and Supervisor is 1.11.1. Check the public marketplace and downloads for published versions.
 After installing the wiki skill, use the [wiki bootstrap and upgrade
 prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki) to preview
 vault changes with the installed runtime.
 Preserve delivery's policy/task-authoring references and `delivery-policy.mjs`,
-and orchestration's `references/portable-core.md`, `scripts/orchestration-core.mjs`,
-`references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
+and orchestration's `references/worker-handoff.md`, `scripts/orchestration-core.mjs`,
+`scripts/worker-handoff.mjs`,
 `references/terminal-adapters.md` and `scripts/terminal-adapters.mjs` in full copies and
 generated skill/plugin packages. The terminal-adapters reference includes profile preparation. Keep `scripts/run-implementer.mjs`, the
 worker supervision helpers and `scripts/review-preflight.mjs` in the

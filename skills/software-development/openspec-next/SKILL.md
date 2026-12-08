@@ -1,7 +1,7 @@
 ---
 name: openspec-next
 description: Inspect or advance an approved OpenSpec goal or task group.
-version: 0.11.1
+version: 0.11.2
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -144,4 +144,4 @@ approval/dependency checks and exact verification and review identities or block
 In inspect mode report no mutations. In execution mode preserve uncompleted work,
 keep `tasks.md` as the sole task authority and stop at the authorized boundary.
 
-For parent-selected charter-v1 convergence, follow delivery policy and the bounded operator procedure in `autonomous-implementation-review/references/portable-core.md`; stop at a decision card when its limits or authority require it. Readiness is not freeze, approval, execution or remote authority.
+For parent-selected charter-v1 convergence, follow delivery policy and the bounded operator procedure in `autonomous-implementation-review/references/worker-handoff.md`; stop at a decision card when its limits or authority require it. Readiness is not freeze, approval, execution or remote authority.

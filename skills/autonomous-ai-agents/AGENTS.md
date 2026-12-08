@@ -12,12 +12,12 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 | Path | Owns |
 | --- | --- |
 | `autonomous-implementation-review/SKILL.md` | Bounded implementation, review, and verification loop. |
-| `autonomous-implementation-review/references/portable-core.md` | Client-neutral outcome, approach-review, review-record continuity and candidate-review procedure. |
+| `autonomous-implementation-review/references/worker-handoff.md` | Client-neutral outcome, approach-review, review-record continuity and candidate-review procedure. |
 | `autonomous-implementation-review/scripts/orchestration-core.mjs` | Pure packet and retained-observation checks; no launch, progress writes or authority authentication. |
-| `autonomous-implementation-review/scripts/worker-handoff.mjs` and `references/worker-handoff.md` | Portable strict request/result schemas, adapter-only local publication, complete retained-artifact admission, and bounded review Git batch verification and snapshots with an injected runner. |
+| `autonomous-implementation-review/scripts/worker-handoff.mjs` and `references/worker-handoff.md#artifact-first-worker-handoff` | Portable strict request/result schemas, adapter-only local publication, complete retained-artifact admission, and bounded review Git batch verification and snapshots with an injected runner. |
 | `autonomous-implementation-review/scripts/terminal-adapters.mjs`, `references/terminal-adapters.md` and `references/terminal-adapters.md#profile-preparation` | Candidate qualification records, terminal worker adapters (`hermes`, `claude-code`, `codex`, `grok-build`), role/model bindings, non-argv transport, process supervision, same-session interaction exposure, bootstrap-exception expiry, Hermes profile preparation and legacy-route retirement. |
-| `autonomous-implementation-review/scripts/review-candidate.mjs`, `scripts/review-*.mjs` in that package, and `references/review-candidate.md` | Direct-CLI review, exact host admission, candidate and charter-v1 exports, native process settlement, private authentication, bounded compatibility probes and sealed proof replay. |
-| `autonomous-implementation-review/scripts/run-implementer.mjs`, its `implementer-*.mjs`, `implementer-supervisor.py` and `worker-runtime-policy.mjs` helpers, and `references/run-implementer.md` and `references/run-implementer.md#worker-runtime` | Exclusive Linux runtime, host assignment and physical slot ownership, pinned role pairs, native Codex and Antigravity preflight, durable supervision and original handover recovery. |
+| `autonomous-implementation-review/scripts/review-candidate.mjs`, `scripts/review-*.mjs` in that package, and `references/worker-handoff.md#direct-cli-candidate-and-approach-review` | Direct-CLI review, exact host admission, candidate and charter-v1 exports, native process settlement, private authentication, bounded compatibility probes and sealed proof replay. |
+| `autonomous-implementation-review/scripts/run-implementer.mjs`, its `implementer-*.mjs`, `implementer-supervisor.py` and `worker-runtime-policy.mjs` helpers, and `references/terminal-adapters.md#packaged-implementer-command` and `references/terminal-adapters.md#worker-runtime` | Exclusive Linux runtime, host assignment and physical slot ownership, pinned role pairs, native Codex and Antigravity preflight, durable supervision and original handover recovery. |
 | `autonomous-implementation-review/scripts/worker-handoff.mjs` and `scripts/bounded-worker.py` in that package | Shared bounded process-tree supervision and stream capture. |
 | `autonomous-implementation-review/scripts/herdr_panes.py` | Read-only overview and fail-closed validation of supplied operator selection against fresh pane JSON. |
 | `autonomous-implementation-review/scripts/herdr_lifecycle_watch.mjs` | Passive output-based Herdr lifecycle watcher, read-only inspection and arming gate; never sends pane input. |
@@ -44,7 +44,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 - The explicit pilot admission reports exact unsupported predicates before dispatch or review export exposure. Preserve legacy frozen bindings and sealed offline review replay.
 
-- Portable core work follows `references/portable-core.md` without Hermes or Herdr. Delivery owns integrated-parent policy, contributor-contract alignment and continuation; qualified terminal adapters (`hermes`, `claude-code`, `codex`, `grok-build`) in `references/terminal-adapters.md` and `scripts/terminal-adapters.mjs` own native worker processes, non-argv prompt transport, process supervision and same-session interaction. Core artifact checks require independently retained request/runtime bindings and protected publisher roots; they never grant worker writes or qualification. With `replacementReadiness` verified, `resolveLegacyRouteRequest` retires `code-tab-phase-roles` and operator-selected Herdr pane dispatch (`status: "retired-route"`), without fallback or `.claude/agents` edits.
+- Portable core work follows `references/worker-handoff.md` without Hermes or Herdr. Delivery owns integrated-parent policy, contributor-contract alignment and continuation; qualified terminal adapters (`hermes`, `claude-code`, `codex`, `grok-build`) in `references/terminal-adapters.md` and `scripts/terminal-adapters.mjs` own native worker processes, non-argv prompt transport, process supervision and same-session interaction. Core artifact checks require independently retained request/runtime bindings and protected publisher roots; they never grant worker writes or qualification. With `replacementReadiness` verified, `resolveLegacyRouteRequest` retires `code-tab-phase-roles` and operator-selected Herdr pane dispatch (`status: "retired-route"`), without fallback or `.claude/agents` edits.
 
 - The exclusive worker runtime requires separate exact qualification of the runtime and both roles. It retains assignment and physical slot ownership until authorized release with original process-tree settlement. Bootstrap and synthetic fixture evidence cannot qualify the candidate. The orchestration package owns launch and recovery observations. Delivery owns task order, exact candidate gates, independent acceptance and Git.
 - The Antigravity implementer is explicit and single-worker. `implementer-sandbox.mjs` owns the pinned Bubblewrap boundary and native file tool policy. Recheck the exact workspace and allowlist after original process settlement. Keep Codex as the default and preserve original frozen package pins.
@@ -73,12 +73,13 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 - `scripts/review-preflight.mjs` owns pinned concurrency, launch pacing, sibling settlement, review-request validation and probe and retry helpers with packet-bound replay. `scripts/review-spend.mjs` owns atomic reservations, per-change ledger directory custody, invocation-bound token settlement and exact signed extensions within integrated ceilings. Supervisor recovery owns identity-bound timeout settlement and progress evidence. Delivery applies the remaining grant, scope and continuation bounds before a successor can launch.
 - The review spend ledger retains immutable worst-case holds and append-only reported-cost settlements. Verified eligible automatic recoveries use their own finite count while retaining the shared spend cap and process-settlement boundary.
 - Assigned generated export attachments may be cited as findings against the current review. Git-backed carryover requires repository postimages and excludes those attachments. Windows review probes and packet copies use disposable owner-private directories and enforce ACL custody on long paths.
+- Use the same Windows launch path rules for the native supervisor and worktree launcher. Keep working directories plain through 258 characters, convert longer drive and UNC paths, and preserve plain batch names with mixed case or trailing dots or whitespace.
 
 ## Verification
 
 Run `npm test` and `npm run build`. Confirm the generated package advertises
-`SKILL.md`, `references/portable-core.md`, `references/terminal-adapters.md`,
-`references/worker-handoff.md`, `scripts/orchestration-core.mjs`,
+`SKILL.md`, `references/worker-handoff.md`, `references/terminal-adapters.md`,
+`scripts/orchestration-core.mjs`,
 `scripts/terminal-adapters.mjs`, `scripts/worker-handoff.mjs`, `scripts/herdr_panes.py`,
 `scripts/herdr_lifecycle_watch.mjs`, `scripts/herdr-pane-state.mjs`,
 `scripts/adapter-qualification.mjs`, `scripts/agent-configuration.mjs`,
@@ -87,7 +88,7 @@ Run `npm test` and `npm run build`. Confirm the generated package advertises
 `scripts/detect-agents.mjs`, `scripts/role-config.mjs`,
 `scripts/runtime-version.mjs`, and `scripts/setup.mjs`.
 
-Verify the implementer CLI, runtime helpers and references alongside the
+Verify the 42-file package, implementer CLI, runtime helpers and references alongside the
 Direct-CLI reviewer. They must be
 byte-identical in the individual skill and optional orchestration bundle,
 with nine skills and four bundles advertised. Synthetic tests cover

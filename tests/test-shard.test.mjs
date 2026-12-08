@@ -50,6 +50,19 @@ const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
   darwin: lineageSuites.map(name => [name, "delivery-runtime.test.mjs"]),
 };
+// The leading suites on Wave 22's recurring Windows tails and the macOS
+// 5m56s job. These cohorts come from the old assignment and timing record.
+const formerTailCohorts = {
+  win32: [
+    ["delivery-operations-briefs.test.mjs", "review-direct-runtime.test.mjs"],
+    ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
+  ],
+  darwin: [[
+    "item55-pr-fix-lineage-task-guided.test.mjs",
+    "review-incremental.test.mjs",
+    "review-direct-receipts.test.mjs",
+  ]],
+};
 
 for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
   test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
@@ -72,6 +85,11 @@ for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
     for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
       assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
+    }
+    for (const cohort of formerTailCohorts[platform]) {
+      const placements = cohort.map(shardOf);
+      assert.ok(placements.every(index => index >= 0), `Missing former hotspot: ${cohort.join(", ")}`);
+      assert.equal(new Set(placements).size, cohort.length, `Co-located former hotspots: ${cohort.join(", ")}`);
     }
   });
 }

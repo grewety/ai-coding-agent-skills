@@ -119,12 +119,12 @@ a separate bounded local grant and one native outcome checkbox. Task-Guided
 preserves frozen SHA and plan-digest approval for ordered, prescribed or staged
 work and when the verified parent has no opt-in. It defaults to one eligible group.
 Pre-execution approach review and continuous-goal continuation require explicit
-parent selection and the optional orchestration package. Its [portable core](skills/autonomous-ai-agents/autonomous-implementation-review/references/portable-core.md)
+parent selection and the optional orchestration package. Its [portable core](skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md)
 checks outcome/review evidence without Hermes or Herdr; it does not qualify a
 client or retire a legacy route. Terminal adapter qualification remains a separate
 prerequisite for new role dispatch. Minimum-outcome authoring accompanies workflow
 adoption for unfrozen plans, without rewriting already-approved plans.
-The [artifact-first handoff](skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md)
+The [artifact-first handoff](skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#artifact-first-worker-handoff)
 binds immutable requests, complete native reports/captures and atomic adapter-only
 results. Execution completion never grants delivery acceptance. Routine corrections
 use the permitted writer and retained budget; one verified iteration-cap continuation
@@ -915,9 +915,9 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.5 and its affected
-`openspec-development` plugin 1.24.5; `openspec-next` is 0.11.1 and
-`autonomous-orchestration` is 1.28.4 (core skill 0.38.4). The `delivery-operations`
+Current source versions are delivery 1.24.6 and its affected
+`openspec-development` plugin 1.24.6; `openspec-next` is 0.11.2 and
+`autonomous-orchestration` is 1.28.5 (core skill 0.38.5). The `delivery-operations`
 bundle is 1.16.2, wiki sync is 1.10.2, and Supervisor is 1.11.1. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
@@ -942,9 +942,8 @@ authoring, Mermaid C4, state projection and counterexample replay guidance.
 
 For an adopting integrated parent, select the installed Direct-CLI reviewer and bind exact phase authority, packet evidence and offline replay. Earlier parents use their original pinned verifier. [Reviewer setup](docs/claude-reviewer.md)
 
-Preserve orchestration's complete `references/portable-core.md`,
-`scripts/orchestration-core.mjs`, `references/worker-handoff.md`,
-`scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
+Preserve orchestration's complete `references/worker-handoff.md`,
+`scripts/orchestration-core.mjs`, `scripts/worker-handoff.mjs`, `references/terminal-adapters.md`,
 `scripts/terminal-adapters.mjs` in well-known output, skill/plugin ZIPs and native
 copies. The terminal-adapters reference includes profile preparation. The artifact publisher/reader is part of the portable core, not optional
 adapter scratch or a qualification result. Keep delivery's `references/delivery-policy.md` and `scripts/delivery-policy.mjs` as well.

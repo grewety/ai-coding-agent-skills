@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.38.4
+version: 0.38.5
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -25,20 +25,20 @@ One authorized change, one task group per worker; no GitHub writes.
 
 ## Portable core
 
-Use [portable core](references/portable-core.md) without Hermes or Herdr.
-Integrated-parent charter-v1 readiness grants no freeze, approval, execution or remote writes.
+Use [portable core](references/worker-handoff.md) without Hermes or Herdr.
+Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
 ## Optional worker runtime and reviewer
 
-Bind roles with `scripts/detect-agents.mjs` and `scripts/setup.mjs`.
-[Worker runtime](references/run-implementer.md#worker-runtime) and [Direct-CLI review](references/review-candidate.md)
+Use `scripts/detect-agents.mjs` and `scripts/setup.mjs` to bind roles.
+[Worker runtime](references/terminal-adapters.md#worker-runtime) and [Direct-CLI review](references/worker-handoff.md#direct-cli-candidate-and-approach-review)
 require qualification and inference authority. Codex Auto-review uses retained admission:
 
 ```text
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 ```
 
-Authorized Windows/Linux [worktree review](references/review-candidate.md#read-only-worktree-review) (`worktree_review_cli=scripts/review-direct-worktree.mjs`):
+Authorized [Windows/Linux worktree review](references/worker-handoff.md#read-only-worktree-review) (`worktree_review_cli=scripts/review-direct-worktree.mjs`):
 
 ```text
 node "$worktree_review_cli" --repo WORKTREE --base BASE_SHA --head HEAD_SHA --implementer-family openai --client claude --model claude-opus-5-5 --prompt-file PROMPT
@@ -59,10 +59,10 @@ the orchestrator does not edit worker code; the orchestrator alone decides conti
 
 - Read the contract, change, checkout, gates and authority. A planning-only request stops after proposal/spec/design/tasks.
 - Driver owns source, tests, docs, Git and `tasks.md` in its isolated worktree; Independent Reviewer is fresh, read-only and separate. Earlier frozen plans keep their role bindings.
-- Exclusive runtime requires a pinned, qualified `codex` or `agy` binding ([Runtime contract](references/run-implementer.md)).
+- Exclusive runtime requires a pinned, qualified `codex` or `agy` binding ([Runtime contract](references/terminal-adapters.md#packaged-implementer-command)).
 - Terminal execution requires a qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`); see `references/terminal-adapters.md#openspec`.
 - Enforce session, provider and model independence. Sub-workers must not edit `tasks.md`. No implicit consent, `delegate_task`, subagent, or multiplexer fallback.
-- Use model keys as session selectors. Follow [session preconditions](references/portable-core.md#session-preconditions).
+- Use model keys as session selectors. Follow [session preconditions](references/worker-handoff.md#session-preconditions).
 
 ## Goal and repository truth
 
@@ -83,10 +83,10 @@ For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume
 ## Procedure
 
 1. Reconcile the isolated checkout via `openspec-delivery`; keep one writer. Stop discovery once context is bound. Reuse verified evidence.
-2. Check installed version against source and verify integrated-parent authority before edits. Driver writes source unless a sub-worker is assigned; follow [worker launch and settlement](references/portable-core.md#worker-launch-and-settlement).
+2. Check installed version against source and verify integrated-parent authority before edits. Driver writes source unless a sub-worker is assigned; follow [worker launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
 3. Verify sealed settlement and exact-path output before gates. On waiting sessions use `readHandoff` and `exposeOperatorInteraction` (Herdr fallback, one `--resume-from` on `inconclusive`). Apply turn-cap recovery below.
 4. Freeze the committed candidate via `openspec-delivery`; send review packet and gate evidence to a fresh read-only reviewer.
-5. Apply `references/portable-core.md` criteria: require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
+5. Apply `references/worker-handoff.md` criteria: require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
 6. Reproduce and fix confirmed findings under the original contract; rerun gates and review (cap 8 cycles, 2 for legacy frozen work).
 7. Delivery owns publication. Use `git-commit-message` and verify separate push/PR/merge authority and remote refs.
 8. Stop at the task-group boundary or a blocker.
@@ -98,7 +98,7 @@ The Driver decides via delivery's `workerContinuationDecision`
 before every cap handoff: once per native task in the existing checkout.
 Never split, relabel or change sessions to reset it; a second cap stops.
 Preserve identity, budget, review and native-input gates; follow
-`references/portable-core.md`. Legacy handoff approvals still apply.
+`references/worker-handoff.md`. Legacy handoff approvals still apply.
 
 ## Pitfalls and verification
 

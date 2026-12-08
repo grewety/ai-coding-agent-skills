@@ -10,7 +10,7 @@ import { readClosed, safePath } from "./worker-handoff.mjs";
 import { privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { authenticationInputs, reviewerEnvironmentRoots, worktreeReviewAdapter, worktreeReviewerFamily } from "./review-direct-adapters.mjs";
-import { launchSource, superviseReview, supervisorCommand, supervisorScriptPath, worktreeGitArgs } from "./review-direct-supervisor.mjs";
+import { launchSource, superviseReview, supervisorCommand, supervisorExecutablePath, supervisorWorkingDirectory, worktreeGitArgs } from "./review-direct-supervisor.mjs";
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
@@ -102,7 +102,7 @@ export async function observeWorktree(workspace, readGit = git) {
     contentSha256: hash(jsonBytes({ symbolic: before.symbolic, stage: before.stage, index, files })) };
 }
 
-export { worktreeGitArgs } from "./review-direct-supervisor.mjs";
+export { worktreeGitArgs };
 
 const reviewCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const cleanStatus = createHash("sha256").digest("hex");
@@ -200,7 +200,7 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     const environment = { ...adapter.env, ...gitEnvironment, CODEX_HOME: path.join(state, "codex"), PATH: runtimePath,
       TMPDIR: stateTemp, TMP: stateTemp, TEMP: stateTemp, OPENSPEC_TELEMETRY: "0", DO_NOT_TRACK: "1" };
     await writeFile(request, JSON.stringify({
-      executable: supervisorScriptPath(executable), args: adapter.args, cwd: supervisorScriptPath(workspace), environment,
+      executable: supervisorExecutablePath(executable), args: adapter.args, cwd: supervisorWorkingDirectory(workspace), environment,
     }));
     return { stdout: await run("client", adapter.input, settings.timeoutMs, credential), format: adapter.format };
   } finally {

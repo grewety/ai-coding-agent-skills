@@ -49,17 +49,20 @@ test("well-known build publishes every skill and all advertised files", async ()
         assert.ok(skill.files.includes("scripts/waived-receipt.mjs"));
         assert.ok(skill.files.length <= 50);
       }
-      if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 45);
+      if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 42);
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
+        if (skill.name === "autonomous-implementation-review" && file.startsWith("scripts/")) {
+          assert.ok(info.size < 46_000, `${file} is ${info.size} bytes`);
+        }
       }
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.5");
-      if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.1");
-      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.4");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.6");
+      if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.2");
+      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.5");
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
         assert.deepEqual(await readFile(path.join(endpoint, skill.name, file)), await readFile(path.join(root, "skills", category, skill.name, file)));
@@ -142,7 +145,6 @@ test("well-known build publishes every skill and all advertised files", async ()
     assert.ok(generatedList, "category contract owns the complete generated-package list");
     const declaredFiles = [...generatedList.matchAll(/`((?:references|scripts|templates)\/[^`]+|SKILL\.md)`/g)].map((m) => m[1]);
     const reviewerFiles = [
-      "references/review-candidate.md",
       "scripts/bounded-worker.py",
       "scripts/harness-result.mjs",
       "scripts/low-touch-policy.mjs",
@@ -159,7 +161,6 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/review-spend.mjs",
     ];
     const implementerFiles = [
-      "references/run-implementer.md",
       "scripts/implementer-bindings.mjs",
       "scripts/implementer-recovery.mjs",
       "scripts/implementer-runtime.mjs",
@@ -179,14 +180,13 @@ test("well-known build publishes every skill and all advertised files", async ()
       [...autonomous.files].sort(),
       "generated package must include exactly the declared files and worker support files",
     );
-    assert.ok(autonomous.files.length <= 45);
+    assert.ok(autonomous.files.length <= 42);
     assert.deepEqual(autonomous?.files, [
       ...reviewerFiles,
       ...implementerFiles,
       ...roleFiles,
-      "references/portable-core.md",
-      "references/terminal-adapters.md",
       "references/worker-handoff.md",
+      "references/terminal-adapters.md",
       "scripts/herdr_lifecycle_watch.mjs",
       "scripts/herdr_panes.py",
       "scripts/herdr-pane-state.mjs",
@@ -247,7 +247,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       assert.ok((await stat(path.join(endpoint, "openspec-delivery", file))).isFile());
       assert.deepEqual(await readFile(path.join(endpoint, "openspec-delivery", file)), await readFile(path.join(root, "skills/software-development/openspec-delivery", file)));
     }
-    for (const file of ["references/portable-core.md", "scripts/orchestration-core.mjs", "references/worker-handoff.md", "scripts/worker-handoff.mjs", "references/terminal-adapters.md", "scripts/terminal-adapters.mjs"]) {
+    for (const file of ["references/worker-handoff.md", "scripts/orchestration-core.mjs", "scripts/worker-handoff.mjs", "references/terminal-adapters.md", "scripts/terminal-adapters.mjs"]) {
       assert.deepEqual(await readFile(path.join(endpoint, "autonomous-implementation-review", file)), await readFile(path.join(root, "skills/autonomous-ai-agents/autonomous-implementation-review", file)));
     }
   } finally {

@@ -1,7 +1,7 @@
 # Qualified terminal worker adapters
 
 Use `scripts/terminal-adapters.mjs` (re-exported by `scripts/orchestration-core.mjs`)
-with [portable-core.md](portable-core.md) and [worker-handoff.md](worker-handoff.md).
+with [worker-handoff.md](worker-handoff.md) and [artifact-first handoff](worker-handoff.md#artifact-first-worker-handoff).
 Every worker runs as a supervised native terminal process in the assigned
 dedicated worktree. Neither `delegate_task` nor client-native subagents execute
 an implementation or review role, and workers must not start `tmux`, `screen`,
@@ -262,7 +262,7 @@ input (`approval`, `credentials`, `clarify`, `input`):
 ## Artifact-first assignments, publication, and recovery
 
 `executeTerminalAdapterAttempt` integrates with `scripts/worker-handoff.mjs`
-([worker-handoff.md](worker-handoff.md)):
+([artifact-first handoff](worker-handoff.md#artifact-first-worker-handoff)):
 
 - **Locations and bindings:** Each attempt writes outside the repository
   checkout in a unique attempt directory (`0700`): `createAttempt` writes
@@ -309,8 +309,8 @@ the bound same-session interaction fallback.
 
 ## Exclusive candidate runtime
 
-[run-implementer.md](run-implementer.md) uses the existing adapter role
-and stdin transport checks, and [run-implementer.md#worker-runtime](run-implementer.md#worker-runtime)
+[terminal-adapters.md#packaged-implementer-command](#packaged-implementer-command) uses the existing adapter role
+and stdin transport checks, and [runtime bindings](#worker-runtime)
 defines its host claim, slot and supervisor bindings. Require independent
 qualification for that exact packaged runtime and both roles before use.
 Legacy adapter records and bootstrap evidence do not transfer qualification.
@@ -508,7 +508,7 @@ with the reviewed inventory after any approved update.
 ## Dedicated Codex and contained Claude
 
 For the pending exclusive route, use the separate
-[worker bindings](run-implementer.md#worker-runtime). An operator prepares the persistent,
+[worker bindings](#worker-runtime). An operator prepares the persistent,
 pre-authenticated dedicated Codex home and isolated HOME/XDG directories
 under separate setup authority. Package pins point to reviewed complete
 bytes outside the mutable workspace. Preserve any replaced Codex package in
@@ -601,7 +601,7 @@ Load this when the operator has authorized execution of one OpenSpec change.
 Selecting or approving a change grants nothing by itself.
 
 For projects selecting exclusive delegation, use the
-[packaged runtime](run-implementer.md) and its [role binding](run-implementer.md#worker-runtime).
+[packaged runtime](#packaged-implementer-command) and its [role binding](#worker-runtime).
 The pinned Linux pair passed sealed synthetic Task-Guided and Goal-First
 trials. Delivery owns readback of the original claim and session, exact file
 allowlist admission for settled outputs, exact gates and sealed independent
@@ -610,7 +610,7 @@ Goal-First binds the approved Goal Contract digest and single outcome to the
 exact candidate. Require the bounded local grant and separate per-run inference
 authority. This route blocks on missing qualification or uncertain ownership.
 
-For agent-neutral packets and review, use [portable-core.md](portable-core.md),
+For agent-neutral packets and review, use [worker-handoff.md](worker-handoff.md),
 [terminal-adapters.md](terminal-adapters.md), and
 [terminal-adapters.md#profile-preparation](terminal-adapters.md#profile-preparation).
 It follows delivery-owned policy selection and continuation, with one group per
@@ -794,3 +794,310 @@ resumed twice. Any new role attempt is launched through a qualified terminal
 adapter after factual verification.
 
 For every non-`settled` outcome, read the recorded events first: a transient unreadable frame is already preserved there with its excerpt, and a later `agent read` cannot reproduce it. Then capture `herdr agent get`, `herdr agent read`, and external artifacts. Never inject a status request while watching. Waiting is an external process, so it spends neither executor tokens nor goal turns. A deadline bounds polling and debounce; it cannot become a late `settled`.
+
+## Packaged implementer command
+
+[Historical qualification](#worker-runtime) covers its exact launcher
+and original dedicated Codex and contained Claude bindings. Schema 2 admits
+explicit configurations only when separate offline and bounded live evidence
+matches the selected package bytes, settings, executable, containment and
+relay. The local grant and provider-run authority remain separate.
+
+Use Node 22 or later on Linux with Python 3, procfs and pidfds. Run the pinned
+package outside the mutable checkout and supply protected records from the
+orchestrator. Each absolute JSON input is a single-link sealed file under an
+owner-private directory. Retain its expected SHA-256 independently. Hash
+record bytes directly. Generated record hashes use compact, recursively
+key-sorted JSON followed by a final LF. The portable request hash covers
+the exact Markdown envelope generated by `requestBytes` in
+`scripts/worker-handoff.mjs`.
+
+On Windows, select Core with the assignment's `windowsCore` locator and
+the matching `windowsCoreSha256` in its execution grant. Use a single
+Codex assignment and separately qualified native `hc.exe`, Windows
+PowerShell and Python executables. The qualification pins the installed
+runtime, worker binding, Core executable, version, Core ID and canonical
+linked worktree. Pin the exact host qualification outside all mutable
+and worker-owned roots. The original Core terminal keeps its private
+request and native Windows Job settlement bound to the held claim.
+Codex CLI 0.172.0 requires its separately provisioned elevated Windows
+sandbox for restricted-read and workspace-write containment checks.
+The Core transport and Job settlement pilot verifies the outer transport.
+Require the native sandbox smoke check before delivering a worker request.
+
+```text
+node run-implementer.mjs --runtime-identity
+node run-implementer.mjs --inspect INPUT INPUT_SHA256
+node run-implementer.mjs --run INPUT INPUT_SHA256
+node run-implementer.mjs --run-standalone INPUT INPUT_SHA256
+node run-implementer.mjs --recover INPUT INPUT_SHA256
+node run-implementer.mjs --cancel INPUT INPUT_SHA256
+node run-implementer.mjs --release-slot INPUT INPUT_SHA256 RELEASE RELEASE_SHA256
+node run-implementer.mjs --release-claim INPUT INPUT_SHA256 RELEASE RELEASE_SHA256
+```
+
+- `--runtime-identity` hashes the exact launcher and supporting runtime files.
+  `--inspect` reads the original attempt without starting a worker or
+  publishing a handover.
+- `--run-standalone` selects one schema 2 assignment under a Goal-First
+  grant. It uses the same host claim, physical slot, native preflight, bounded
+  supervisor and sealed handover as `--run`.
+- `--run` checks bounded local delegation authority and checkout admission,
+  reserves the slot, publishes the initial claim with its launch record,
+  and runs native preflight before foreground launch. The selected
+  provider route uses a separate single-run inference record. A batch
+  admits up to four independent assignments, subject to every grant’s
+  narrower batch bound. Output remains in input order and names each attempt.
+  Dependent groups and corrections require separate, ordered invocations.
+- `--recover` observes the same original process or verifies and publishes
+  its settled handover if necessary. It never sends the original prompt again.
+- `--cancel` records a stop request for the positively identified original
+  supervisor and worker. The supervisor owns signals and descendant
+  settlement. The original claim and slot remain held pending readback.
+- `--release-slot` requires the latest attempt’s exact settlement and a separate
+  protected release receipt. `--release-claim` requires the same settlement,
+  slot release and verified assignment closure. Both retire records under
+  the host registry for later audit. Neither gives Git, task update, profile
+  provisioning, publication or delivery acceptance authority.
+
+Stdout contains the JSON outcome. A foreground run emits structured milestone
+and heartbeat JSON lines on stderr. Use `readHandoff` with the retained expected
+request and runtime to validate the final result. Treat running, unknown,
+incomplete, blocked, capped and stopped states according to the retained
+authority and [runtime bindings](#worker-runtime).
+
+### Input and authority
+
+The input has `schemaVersion: 1` and `assignments`. Each entry has `request`
+(the [portable worker request](worker-handoff.md#artifact-first-worker-handoff)), `approval`, `grant` and
+`host`. The last three are `{ path, sha256 }` locators. The approval and grant
+paths also appear in the portable authority object. The implementer uses
+one fresh evidence root, exact mutable file paths, a positive budget in
+minutes and the required captures `native.txt`, `lifecycle.jsonl`,
+`stdout.jsonl`, `stderr.log` and `launch.json`. The native write roots are the
+containing directories of the allowed files. Delivery enforces the exact file
+allowlist when admitting settled outputs.
+
+Each assignment may include `implementer`. It defaults to `"codex"` and
+must match the selected host pair. Use `"agy"` with exactly one assignment
+and its qualified schema 4 pair.
+
+Approval and execution grant both carry `schemaVersion: 1`, `kind`,
+`workspace`, `change`, normalized `repository`, exact `plan`, `planDigest`,
+`orchestrator`, `authorSession`, `mode` (`task-guided` or `goal-first`),
+`policyRevision` (integrated policy commit) and attached `branch`
+(`refs/heads/...`). Approval is `exact-plan-approval` for Task-Guided or
+`exact-goal-approval` for Goal-First and carries `approved: true` and
+`approvedAt` (Unix milliseconds).
+
+The separate `local-execution-grant` adds these fields.
+
+| Fields | Binding |
+| --- | --- |
+| `approvalSha256`, `hostSha256`, `requestSha256` | Exact approval, host config and portable Markdown request. |
+| `localOnly`, `stop`, `mutablePaths`, `restrictions` | True, matching stop and scoped output paths, and retained restrictions. |
+| `commits` | Optional boolean for the orchestrator's delivery decision. Omission grants no local commits. |
+| `head`, `checkoutIdentity` | Exact clean launch HEAD and checkout device/inode as decimal strings under `device` and `inode`. |
+| `eligibleTasks`, `accepted`, `knownWorkspaces` | Eligible native task IDs, ordered accepted predecessors, and explicitly known sibling clones. |
+| `issuedAt`, `expiresAt`, `limits` | Grant time fence in Unix milliseconds and positive `stdoutBytes`, `stderrBytes`, `maxTurns`, `totalMs`, `groupMs`, `batchSize`, plus nonnegative `corrections`. The per-attempt `timeoutMs` is required for frozen policy and optional under the prospective Goal-First rule. |
+| `inference` | Protected locator for the separate one-run provider authorization. |
+| `overrideSha256`, `continuation` | Null unless independently authorized. Overrides pin canonical override bytes. Continuations pin a protected record. |
+| `normalizedPlanDigest` | Additional task-normalized Git plan digest for Goal-First. |
+
+The verified integrated policy revision selects the prospective rule when its
+current exclusive worker runtime spec contains both deadline and continuation
+requirements. The Goal-First default is 30 minutes. The independently pinned
+host binding can set an integer `goalFirstTimeoutMs` from 1 to 10,800,000.
+The effective limit fits the request, any explicit grant `limits.timeoutMs`,
+and the remaining grant, group, assignment, role and inference windows after
+reserving native preflight. The `supervisor-armed` milestone reports the
+admitted `timeoutMs`. Task-Guided and earlier Goal-First approvals retain
+their explicit limit up to 600,000 ms. Shared ceilings are 8 MiB per stream,
+128 native turns, 180 minutes per assignment, eight corrections and four batch members.
+Native sandbox preflight consumes the held wall-clock grant. Successors
+inherit the original time fence and can narrow limits. Each accepted
+predecessor is `{ task, candidate, receipt }`. Its `accepted-dependency`
+record binds `task`, `change`, `candidate`, `plan`, `planDigest` and
+`verdict: "pass"`. The runtime checks real Git ancestry, the planning bytes
+and current native checkbox order under the repository lock before publishing
+an initial claim or successor launch. Admission failures before publication
+leave the active claim or attempt history intact. The runtime checks known
+worktrees and clones for overlap. The orchestrator supplies accepted evidence
+from the delivery gates and records the actual approved authority.
+The inference record has `schemaVersion: 1`,
+`kind: "worker-inference-authority"`, `attempt`, `requestSha256`,
+`hostSha256`, `orchestrator`, `maxRuns: 1` and `expiresAt`.
+Its time fence fits inside the local execution grant.
+
+The independent `host` locator pins a `schemaVersion: 1` host binding with
+`runtimeSha256`, `pair`, `override` and `restrictions`. A complete pair has
+`implementer` and `reviewer`. Restrictions enumerate `allowedClients`,
+`allowedModels` and `allowedProviders` and set `requireDistinctModels`.
+An override is null or `{ attempt, expiresAt, pair }` and passes the same
+checks as a default pair. See [runtime bindings](#worker-runtime) for
+role, supervisor and release record details.
+
+
+<a id="worker-runtime"></a>
+
+## Exclusive worker runtime bindings and recovery
+
+[terminal-adapters.md#packaged-implementer-command](#packaged-implementer-command) describes the local implementation
+assignment and authority. A verified adopting parent binds the qualified
+Codex or Antigravity Implementer and independently selected Direct-CLI Reviewer. Older
+frozen assignments use the pinned original runtime and retained evidence.
+
+### Pair and sandbox
+
+Use a schema 4 paired host with `runtimeSha256`, `pair`, `override`, `restrictions`
+and a pinned schema 2 `roleBindings` record. A bounded override names the exact
+attempt, approved expiry, complete pair and role binding pin. Each role provides
+client, model, provider, version, route, configuration and pinned file inventory.
+
+- The Implementer uses route `codex-native-named-workspace-write`, the
+  exact approved native executable, `codexHome`, isolated `home` and `xdg`,
+  and independent offline and live qualification. The physical `slot` equals
+  `codexHome`. Its configuration enables dedicated auth, suppressed ambient
+  discovery and named workspace-write.
+- The Reviewer uses route `direct-cli`, the effective selected client and
+  exact independently pinned configuration, minimum two inventory pins and a fresh
+  `session` UUID. Keep reviewer and implementer evidence and grants independent.
+  [Review launch and replay](worker-handoff.md#direct-cli-candidate-and-approach-review).
+
+Provision the worker authentication separately. Keep the dedicated Codex home
+free of ambient `config.toml`, rules and skill discovery. The runner executes
+the pinned native binary directly with `exec --json --ephemeral`,
+`--ignore-user-config`, `--ignore-rules` and
+`--enable skip_host_skill_discovery`. The named profile `worker` uses the containing
+directories of allowed files as workspace write roots, denies writes to frozen
+tasks and protects Git, publisher and profile locations. After settlement,
+delivery admits changes against the exact file allowlist. The launch clears
+inherited session, Python, provider and publishing variables and uses a fixed
+PATH and isolated HOME and XDG config.
+The controller never opens the worker’s credential file. An authentication
+failure stays on the selected dedicated route and requires operator handling.
+Do not share `CODEX_HOME` with a parent session or copy credentials into
+a package or handover.
+
+Selection of the native named profile requires its configuration to
+take precedence over legacy `-s workspace-write`. The runtime passes
+the named settings explicitly. Its preflight checks version, read-only
+write denial, disposal of a writable workspace control, and denied
+access to protected benign paths. It compares checkout status before and
+after. Unsupported namespaces, path resolution, UID or capability settings
+block launch. Keep the tested security controls at the operator boundary.
+Other hosts, clients, versions and routes require independent qualification.
+Hermes `advanced-delegation` is unqualified for this runtime and ineligible
+for contained review.
+
+### Antigravity implementer
+
+Use the `agy-bubblewrap-workspace-write` route with `home` and `xdg` as
+distinct owner-private directories and `slot` equal to `home`. The
+independently pinned role configuration has `schemaVersion: 1`,
+`role: "implementer"`, `auth: "dedicated-native-home"`,
+`disableHostDiscovery: true`, `permissionMode: "strict-file-tools"`, and
+a `bubblewrap` executable locator. The `roles.json` binding names
+`client: "agy"`, `provider: "google"`, the model and effort, the pinned
+native executable and an exact checked version. The route uses stdin.
+
+The existing `explicit-route-qualification` record pins separate offline
+and live controls. For Antigravity the subject also carries
+`hostIdentitySha256`. Compute it from canonical JSON plus LF of
+`{ machineId, profileIds }`, where `machineId` is the Linux machine ID
+and `profileIds` is the ordered HOME and XDG device/inode inventory. Both
+reports must prove the shared controls plus `exactWorkspace`,
+`exactPathAllowlist`, `newNativeSession`, `fileToolsOnly`, and
+`serviceConnectivity`. Keep the bounded live grant and the positive and
+negative control evidence with the independent supervisor. A synthetic
+run exercises the route using fixture identities and pins.
+
+The linked worktree must have canonical paths that can be represented in
+native file permission rules. A parent directory must already exist for
+each allowed new file. The runtime protects the top-level OpenSpec
+directory and active changes. Worktree Git state stays outside the mount
+set. The worker starts one fresh conversation without resume, inherited
+profile variables or shell tools. The settled stream must match the
+requested worktree, model, strict policy and native conversation ID.
+Automatic progress continuation after a supervisor timeout remains a
+Codex route.
+
+### Ownership and replay
+
+The fixed registry is `~/.exclusive-worker-runtime-v1` under the OS account’s
+passwd home. Every worktree and clone on the qualified host must see
+the same private registry. SSH and HTTPS origin spellings normalize to
+one repository key, with the full change name as the other claim component.
+Physical slots separately fence canonical profile paths and device/inode
+identities. The shared admission lock serializes checkout identity checks.
+Claims record the checkout device and inode to fence aliases. An active
+older claim without that identity blocks new admission until reconciled
+through its original pinned runtime. Initial admission reserves the slot
+before publishing the claim and its launch record together. A busy slot
+leaves the claim available for retry.
+A published claim remains occupied until a verified explicit release.
+An incomplete published record or unknown owner blocks reuse. Preserve the registry
+and handover bytes for read-only diagnosis and any separately authorized
+repair. Designate one OS user and shared host registry per qualification.
+
+The original attempt has a protected launch record, preflight proof,
+native leader and supervisor birth identities, delivery and session markers,
+and the bounded supervisor’s raw settlement. OS process birth includes PID,
+session ID, kernel boot ID, namespace and start time. A supervisor arms
+this binding before streaming the request over stdin. The supervisor
+records natural exit, timeout, quotas, cancellation and descendant
+settlement separately from native report status. Recovery can observe the
+original attempt after interruption and replay a late sealed result.
+Process, scope or handover drift blocks admission. A process observed as
+waiting may only receive an operator decision through its verified
+original native surface. If that surface is unavailable, let the bound
+expire or use authorized cancellation. The runner sends no credentials
+or approval input.
+
+For a successor, `continuation` pins an
+`exclusive-runtime-continuation` record with `schemaVersion: 1`, `change`,
+`plan`, `planDigest`, `orchestrator`, `previousAttempt`, `attempt`, `task`,
+`priorResultSha256`, `priorSettlementSha256` and `reason`. Use the same
+pinned role configurations, a fresh reviewer session and verified slot release. A `native-turn-cap` continuation
+needs `verifiedProgress: true` and the matching `progressSha256` of the
+retained native progress capture. A `review-correction` names the exact
+`rejectedCandidate`, `reviewSha256` and `inScopeFinding: true`.
+An `ordered-successor` names the `acceptedCandidate` for its predecessor.
+Delivery replays the ordered predecessor's exact gate and review observations
+or the correction's exact failure before advising dispatch. Native cap
+continuation also requires delivery's once-only policy check. Keep the
+new role attempt bounded and verify its distinct returned session.
+One native cap continuation is available per native task. Wall-clock or
+supervisor-limit stops cannot supply a native-cap continuation.
+
+Release uses an `exclusive-runtime-release` record with
+`schemaVersion: 1`, `action` (`release-slot` or `release-claim`),
+`claimId`, `change`, `attempt`, `orchestrator`, `settlementSha256`,
+`quiescent: true` and `falloutVerified: true`. Claim release also requires
+`assignmentClosed: true` after a verified slot release. A process that
+survived leader exit, unsettled probe or unknown identity requires
+reconciliation before any replacement. Result publication records the
+original association and never advances tasks or delivery state.
+
+### Goal-First supervisor timeout
+
+Under the prospective integrated policy, read back the original delivery
+boundary and sealed handover. A productive timeout has a protected
+`timeout-progress.json` with the exact checkout HEAD, settlement hash, and
+before and after output fingerprints. The runtime verifies those bytes, the
+sealed result, Git state and current output scope again before dispatch.
+
+Use the existing protected slot-release receipt and retain the assignment
+claim. The successor's `exclusive-runtime-continuation` record uses
+`reason: "supervisor-timeout"`, `verifiedProgress: true`, and
+`progressSha256` over the protected progress record. Include the existing
+prior result and settlement hashes and exact attempt, action, plan and
+orchestrator bindings. The same checkout and qualified role bindings must
+pass fresh native preflight. A fresh attempt and independently bounded
+inference grant are still required.
+
+The launch record retains its predecessor, progress seal, elapsed and
+remaining wall time, and consumed correction count. A second supervisor
+timeout stops. Native turn-cap recovery remains separate and shares held
+correction authority in an assignment that uses timeout continuation.
+A timeout or checkpoint leaves the native outcome pending.

@@ -1,6 +1,6 @@
 # Direct-CLI independent review
 
-The optional [read-only worktree runner](../skills/autonomous-ai-agents/autonomous-implementation-review/references/review-candidate.md#read-only-worktree-review)
+The optional [read-only worktree runner](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#read-only-worktree-review)
 uses a native Codex sandbox on Linux or the previously provisioned elevated
 Windows backend, an isolated reviewer profile,
 and stdin or a private prompt file. It can select Claude Code, Codex, Grok,
@@ -33,7 +33,7 @@ The runner checks the worktree before and after launch and accepts only a strict
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.38.4 from the optional `autonomous-orchestration` 1.28.4 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.38.5 from the optional `autonomous-orchestration` 1.28.5 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Versioned admission binds the trusted tools and fixed launch roots. Shell PATH reordering preserves admission when it resolves the same tools and roots. Changing the resolved reviewer, supervisor or authentication root still invalidates admission. The repository's integrated token policy allows 20 cumulative packets across planning and candidate reviews. A signed extension can raise a lower held packet allowance within the verified integrated ceiling on the same ledger.
 
@@ -165,7 +165,7 @@ budget and runtime qualifications. It derives runtime pins and checks the ledger
 against the identity retained at authorization,
 creates `ADMISSION` as a new mode-0600 `admission.json`, and runs the same
 offline check. Supply independently verified token limits with positive
-`overheadTokens`. [Admission template fields](../skills/autonomous-ai-agents/autonomous-implementation-review/references/portable-core.md#offline-token-admission).
+`overheadTokens`. [Admission template fields](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#offline-token-admission).
 
 Use `--mode approach` for an authorized charter-bound review. Use the [operator runbook](openspec-operator-runbook.md#launch-independent-review) and the [review configuration](openspec-review-configuration.md) for exact phase authority, pacing, retries and signed caps. Scope checks and worktree snapshots run on failed launches and timeouts. Preserve any changed checkout for the operator.
 
@@ -188,7 +188,7 @@ For future plans, the verified integrated root contract may opt in with
 `<!-- openspec-review-protocol: incremental-v1 -->`. A candidate request then
 selects `reviewProtocol: "incremental-v1"`. Exact framing retries and local
 fix reviews require independently retained original evidence and a separately
-admitted run. The [candidate reference](../skills/autonomous-ai-agents/autonomous-implementation-review/references/review-candidate.md#incremental-v1) describes their request and declaration fields. Replay verifies the parent or original attempt as well as the fresh packet; incomplete proof, findings, waivers, drift or non-framing failures require full review. The local fix does not replace exact-child gates.
+admitted run. The [candidate reference](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#incremental-v1) describes their request and declaration fields. Replay verifies the parent or original attempt as well as the fresh packet; incomplete proof, findings, waivers, drift or non-framing failures require full review. The local fix does not replace exact-child gates.
 
 Concurrency defaults to one; the current runner accepts at most three. For
 `incremental-v1`, selecting three requires a separate exact host and runtime

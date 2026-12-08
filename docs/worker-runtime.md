@@ -50,9 +50,9 @@ claim and does not deliver the implementation request.
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.24.5 and next 0.11.1 packages from the
-   `openspec-development` 1.24.5 bundle and the separately selected
-   orchestration 0.38.4 package from `autonomous-orchestration` 1.28.4.
+   complete delivery 1.24.6 and next 0.11.2 packages from the
+   `openspec-development` 1.24.6 bundle and the separately selected
+   orchestration 0.38.5 package from `autonomous-orchestration` 1.28.5.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.
@@ -70,7 +70,7 @@ claim and does not deliver the implementation request.
    executable, qualification, authority and evidence outside the mutable
    checkout. The separately bound Direct-CLI reviewer uses the installed client and its
    normal authentication.
-   [Role binding schema](../skills/autonomous-ai-agents/autonomous-implementation-review/references/run-implementer.md#worker-runtime),
+   [Role binding schema](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#worker-runtime),
    [reviewer setup](claude-reviewer.md).
 3. Pin the exact package inventories, role client, version, generating
    model, provider, native route and effective settings. Select an explicit
@@ -106,7 +106,7 @@ and a pinned Bubblewrap executable with user namespace, PID isolation and
 capability controls. Configure a dedicated native authentication home and XDG
 directory outside the mutable checkout. Keep ambient agent settings out of
 the dedicated profile and checkout. The controller does not read or copy
-credential contents. [Role and qualification fields](../skills/autonomous-ai-agents/autonomous-implementation-review/references/run-implementer.md#antigravity-implementer).
+credential contents. [Role and qualification fields](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#antigravity-implementer).
 
 Bubblewrap exposes the exact worktree at its original path and mounts the
 directories needed for edits. Native file permissions name the exact
@@ -156,7 +156,7 @@ separate permission. Branch publication and closeout require a named finish
 grant. [Review and finish configuration](openspec-review-configuration.md).
 
 Use the pinned CLI with protected assignment and hash inputs.
-[Implementer command](../skills/autonomous-ai-agents/autonomous-implementation-review/references/run-implementer.md).
+[Implementer command](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#packaged-implementer-command).
 
 | Action | Effect |
 | --- | --- |
@@ -179,7 +179,7 @@ has adopted the new requirements, Goal-First defaults to 30 minutes subject to
 the pinned host setting and tighter held limits. One productive supervisor
 timeout can lead to a fresh attempt after sealed checkout progress, original
 process settlement and slot release are verified. The assignment retains its
-wall-clock and correction usage. See the [timeout evidence contract](../skills/autonomous-ai-agents/autonomous-implementation-review/references/run-implementer.md#goal-first-supervisor-timeout).
+wall-clock and correction usage. See the [timeout evidence contract](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#goal-first-supervisor-timeout).
 
 The selected sub-worker makes the scoped edits. Delivery checks sealed output
 scope before the Driver prepares the exact candidate. The Driver alone owns
