@@ -93,6 +93,10 @@ test("metadata checker validates every native artifact without writes", async (t
 test("scenario lint accepts plain and bold bullets and ignores fenced examples and archived deltas", async (t) => {
   const { repo, files } = await fixture(t);
   const scenario = [
+    "### Requirement: Example",
+    "The fixture SHALL work",
+    "when inputs are valid",
+    "and prerequisites are present.",
     "#### Scenario: Example",
     "- WHEN the example runs",
     "- THEN it returns",
@@ -100,9 +104,11 @@ test("scenario lint accepts plain and bold bullets and ignores fenced examples a
     "- **WHEN** the bold example runs",
     "- **THEN** it returns",
     "- **AND** the process exits",
+    "  and the output is retained as part of the same bullet",
     "",
     "  ````markdown",
     "WHEN example text is fenced",
+    "* WHEN: fenced alternative list marker",
     "```",
     "**THEN** a shorter marker leaves the fence open",
     "~~~~",
@@ -111,6 +117,7 @@ test("scenario lint accepts plain and bold bullets and ignores fenced examples a
     "~~~text",
     "**WHEN** a tilde example is fenced",
     "THEN it is ignored",
+    "+ **THEN**: this malformed example is ignored too",
     "**AND** the tilde fence closes",
     "~~~~",
     "- THEN a scenario bullet follows",
@@ -121,24 +128,68 @@ test("scenario lint accepts plain and bold bullets and ignores fenced examples a
   }
   const archived = "openspec/changes/archive/2026-03-10-historical/specs/example/spec.md";
   await mkdir(path.dirname(path.join(repo, archived)), { recursive: true });
-  await writeFile(path.join(repo, archived), "WHEN historical syntax is used\n**THEN** it stays valid\nAND it remains indexed\n");
+  await writeFile(path.join(repo, archived), "when historical syntax is used\n**THEN**: it stays valid\n1. AND it remains indexed\n");
   const result = await validateMetadata({ root: repo });
   assert.ok(result.files.includes(archived));
 });
 
-test("scenario lint rejects each bare keyword in current specs and active deltas", async (t) => {
+test("scenario lint ignores requirement prose before and after a scenario", async (t) => {
+  const { repo, files } = await fixture(t);
+  const source = [
+    "### Requirement: Operator instructions",
+    "1. When the operator opens the page, read the status.",
+    "When: after reviewing the prior result.",
+    "* WHEN a prerequisite is listed here.",
+    "+ **THEN**: this remains prose.",
+    "#### Scenario: Operator checks status",
+    "- **WHEN** the operator opens the page",
+    "- **THEN** the page shows the current status",
+    "### Requirement: Operator follow-up",
+    "2) **WHEN** reporting the result, include the status.",
+    "THEN use the value shown on the page.",
+    "**AND** retain the original result.",
+    "",
+  ].join("\n");
+  for (const [relative, content] of Object.entries(files).filter(([relative]) => relative.endsWith("/spec.md"))) {
+    await writeFile(path.join(repo, relative), content + source);
+  }
+  await validateMetadata({ root: repo });
+});
+
+test("scenario lint rejects dash bullets without a space", async (t) => {
   const { repo, files } = await fixture(t);
   for (const [relative, content] of Object.entries(files).filter(([relative]) => relative.endsWith("/spec.md"))) {
     const file = path.join(repo, relative);
-    const prefix = content + "~~~text\nWHEN an example is fenced\n~~~\n";
-    for (const keyword of ["WHEN", "THEN", "AND"]) {
-      for (const token of [keyword, `**${keyword}**`]) {
-        await writeFile(file, `${prefix}  ${token} the bullet is missing\n`);
-        await assert.rejects(validateMetadata({ root: repo }), {
-          message: `${relative}:${prefix.split("\n").length}: ${keyword} scenario line must start with a '- ' list bullet`,
-        });
-      }
+    for (const [bullet, keyword] of [["-WHEN", "WHEN"], ["-**WHEN**", "WHEN"], ["-THEN", "THEN"], ["-AND", "AND"]]) {
+      await writeFile(file, content + `#### Scenario: Example\n${bullet} the fixture runs\n`);
+      await assert.rejects(validateMetadata({ root: repo }), {
+        message: `${relative}:${content.split("\n").length + 1}: ${keyword} scenario line must use a '- ' list bullet and an unsuffixed keyword`,
+      }, bullet);
     }
+    await writeFile(file, content);
+  }
+});
+
+test("scenario lint rejects missing bullets, alternative markers and colon suffixes in current specs and active deltas", async (t) => {
+  const { repo, files } = await fixture(t);
+  const invalid = [
+    ["* WHEN", "WHEN"], ["+ THEN", "THEN"], ["1. AND", "AND"], ["2) **WHEN**", "WHEN"], ["1. When", "WHEN"],
+    ["**WHEN**:", "WHEN"], ["WHEN:", "WHEN"], ["- **WHEN**:", "WHEN"], ["- WHEN:", "WHEN"],
+    ...["WHEN", "THEN", "AND"].flatMap(keyword => [
+      [keyword, keyword], [`**${keyword}**`, keyword], [keyword.toLowerCase(), keyword],
+    ]),
+  ];
+  for (const [relative, content] of Object.entries(files).filter(([relative]) => relative.endsWith("/spec.md"))) {
+    const file = path.join(repo, relative);
+    const prefix = content + "#### Scenario: Example\n~~~text\nWHEN an example is fenced\n~~~\n";
+    for (const [token, keyword] of invalid) {
+      await writeFile(file, `${prefix}  ${token} malformed clause\n`);
+      await assert.rejects(validateMetadata({ root: repo }), {
+        message: `${relative}:${prefix.split("\n").length}: ${keyword} scenario line must use a '- ' list bullet and an unsuffixed keyword`,
+      }, token);
+    }
+    await writeFile(file, `${prefix}- WHEN the fixture runs\nthen an unbulleted clause starts\n`);
+    await assert.rejects(validateMetadata({ root: repo }), /THEN scenario line must use a '- ' list bullet/);
     await writeFile(file, content);
   }
 });

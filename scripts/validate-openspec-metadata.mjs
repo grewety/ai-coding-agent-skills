@@ -54,6 +54,8 @@ function yamlMapping(source, relative) {
 
 function validateScenarioBullets(source, relative) {
   let fence;
+  let inScenario = false;
+  let continuationIndent = Infinity;
   for (const [index, line] of source.split(/\r?\n/).entries()) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
@@ -66,8 +68,26 @@ function validateScenarioBullets(source, relative) {
       fence = marker[1];
       continue;
     }
-    const bare = /^\s*(?:\*\*)?(WHEN|THEN|AND)(?:\*\*)?\s+/.exec(line);
-    if (bare) throw new Error(`${relative}:${index + 1}: ${bare[1]} scenario line must start with a '- ' list bullet`);
+    const heading = /^ {0,3}#{1,6}[ \t]+/.exec(line);
+    if (heading) {
+      inScenario = /^ {0,3}####[ \t]+Scenario:/.test(line);
+      continuationIndent = Infinity;
+      continue;
+    }
+    if (!inScenario) continue;
+
+    const listItem = /^[ \t]*- +/.exec(line);
+    if (listItem) continuationIndent = listItem[0].length;
+    else if (!line.trim()) continuationIndent = Infinity;
+    const scenario = /^([ \t]*)(?:([-*+]|\d{1,9}[.)])([ \t]*))?(\*\*)?(WHEN|THEN|AND)(?:\*\*)?(?:(:)|(?=[ \t]|$))/i.exec(line);
+    if (!scenario) continue;
+    const [, indent, markerType, spacing, bold, keyword, colon] = scenario;
+    // Unindented when/then/and lines need a bullet in a scenario. Indent wrapped list continuations.
+    const plainLowercase = !markerType && !bold && !colon && keyword !== keyword.toUpperCase();
+    if (plainLowercase && indent.length >= continuationIndent) continue;
+    if (markerType !== "-" || !spacing.startsWith(" ") || colon) {
+      throw new Error(`${relative}:${index + 1}: ${keyword.toUpperCase()} scenario line must use a '- ' list bullet and an unsuffixed keyword`);
+    }
   }
 }
 

@@ -91,8 +91,8 @@ const wave25TailCohorts = {
   ],
 };
 
-// The two macOS jobs each carry about 675 seconds of calibrated file weights.
-for (const [platform, total, wallLimit] of [["win32", 8, 270_000], ["darwin", 2, 340_000]]) {
+// The macOS model estimates about 338 seconds per job before hosted overhead.
+for (const [platform, total, wallLimit] of [["win32", 8, 270_000], ["darwin", 2, 360_000]]) {
   test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     assert.deepEqual(shards.flat().sort(), allTestFiles);
@@ -148,7 +148,9 @@ test("fixture split estimates and platform job weights have separate inventories
     assert.ok(estimates.every(estimate => Number.isSafeInteger(estimate) && estimate > 0), file);
   }
   assert.deepEqual(Object.keys(shardWeights).sort(), ["darwin", "win32"]);
-  for (const [platform, weights] of Object.entries(shardWeights)) {
+  for (const platform of ["darwin", "win32"]) {
+    const weights = shardWeights[platform];
+    assert.deepEqual(Object.keys(weights).sort(), [...allTestFiles].sort(), `${platform} calibration inventory`);
     for (const [file, weight] of Object.entries(weights)) {
       assert.ok(allTestFiles.includes(file), file);
       assert.ok(Number.isSafeInteger(weight) && weight > 0 && weight % 100 === 0, file);

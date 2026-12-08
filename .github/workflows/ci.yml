@@ -6,8 +6,8 @@ on:
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'push' && format('{0}-{1}-{2}', github.workflow, github.ref, github.sha) || format('{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -21,7 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         id: checkout
-        if: github.event_name == 'pull_request'
         continue-on-error: true
         with:
           ref: ${{ github.sha }}
@@ -36,14 +35,18 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_SHA: ${{ github.sha }}
+          PUSH_REF: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PUSH_FORCED: ${{ github.event.forced }}
         shell: bash
         run: |
           node <<'NODE'
           const { execFileSync } = require('node:child_process');
           const { appendFileSync } = require('node:fs');
           const { EVENT_NAME, CHECKOUT_OUTCOME, BASE_SHA, HEAD_SHA, MERGE_SHA, GITHUB_OUTPUT } = process.env;
+          const { PUSH_REF, BEFORE_SHA, PUSH_FORCED } = process.env;
           function fullSha(value) {
-            return value?.length === 40 && /^[0-9a-f]{40}$/.test(value);
+            return value?.length === 40 && /^[0-9a-f]{40}$/.test(value) && value !== '0'.repeat(40);
           }
           const exactPaths = new Set(['README.md', 'AGENTS.md', '.github/AGENTS.md']);
 
@@ -58,20 +61,36 @@ jobs:
             return exactPaths.has(path) || path.startsWith('openspec/') || path.startsWith('docs/');
           }
 
-          function useFastPath() {
-            if (EVENT_NAME !== 'pull_request' || CHECKOUT_OUTCOME !== 'success') return false;
-            if (![BASE_SHA, HEAD_SHA, MERGE_SHA].every(fullSha)) return false;
-            if (git('rev-parse', '--is-shallow-repository').toString('latin1') !== 'false\n') return false;
+          function pullRequestRange() {
+            if (![BASE_SHA, HEAD_SHA, MERGE_SHA].every(fullSha)) return null;
 
             const merge = git('rev-list', '--parents', '-n', '1', 'HEAD').toString('latin1');
-            if (merge !== `${MERGE_SHA} ${BASE_SHA} ${HEAD_SHA}\n`) return false;
+            if (merge !== `${MERGE_SHA} ${BASE_SHA} ${HEAD_SHA}\n`) return null;
 
             const mergeBases = git('merge-base', '--all', BASE_SHA, HEAD_SHA).toString('latin1');
             const mergeBase = mergeBases.slice(0, -1);
-            if (!mergeBases.endsWith('\n') || !fullSha(mergeBase)) return false;
+            return mergeBases.endsWith('\n') && fullSha(mergeBase) ? [mergeBase, HEAD_SHA] : null;
+          }
+
+          function mainPushRange() {
+            if (PUSH_REF !== 'refs/heads/main' || PUSH_FORCED !== 'false') return null;
+            const before = BEFORE_SHA?.toLowerCase();
+            const head = MERGE_SHA?.toLowerCase();
+            if (![before, head].every(fullSha)) return null;
+            if (git('rev-parse', 'HEAD').toString('latin1') !== `${head}\n`) return null;
+            git('merge-base', '--is-ancestor', before, head);
+            return [`${before}..${head}`];
+          }
+
+          function useFastPath() {
+            if (CHECKOUT_OUTCOME !== 'success') return false;
+            if (EVENT_NAME !== 'pull_request' && EVENT_NAME !== 'push') return false;
+            if (git('rev-parse', '--is-shallow-repository').toString('latin1') !== 'false\n') return false;
+            const range = EVENT_NAME === 'pull_request' ? pullRequestRange() : mainPushRange();
+            if (!range) return false;
 
             const paths = git('diff', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
-              '--name-only', '-z', mergeBase, HEAD_SHA, '--');
+              '--name-only', '-z', ...range, '--');
             if (paths.length === 0 || paths[paths.length - 1] !== 0) return false;
 
             // Latin-1 maps each byte to a distinct code unit for exact delimiter and prefix checks.
@@ -90,7 +109,7 @@ jobs:
     name: Verify documentation and OpenSpec
     runs-on: ubuntu-latest
     needs: classify
-    if: ${{ github.event_name == 'pull_request' && needs.classify.result == 'success' && needs.classify.outputs.fast_path == 'true' }}
+    if: ${{ needs.classify.result == 'success' && needs.classify.outputs.fast_path == 'true' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -108,12 +127,12 @@ jobs:
           test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.3.0
           "$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict
       - run: npm run validate:openspec -- --require-issue
-      - run: node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs
+      - run: node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs
       - run: npm run build
   verify-native:
     name: Verify skills (${{ matrix.label }})
     needs: classify
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}
+    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
