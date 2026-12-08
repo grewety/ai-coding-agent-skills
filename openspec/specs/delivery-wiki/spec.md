@@ -11,25 +11,25 @@ Markdown release lanes and verified shipping history for Obsidian or text editor
 ## Requirements
 
 ### Requirement: Scaffold a portable vault
-Scaffolding SHALL manage lanes, derived views, voice guidance, private settings and navigation, keeping user content and untracked local values.
+Scaffolding SHALL manage lanes, derived views, voice guidance, private settings and navigation. Keep user content and untracked local values.
 #### Scenario: New project vault
 - WHEN operator selects an empty vault root and project
 - THEN scaffold `index.md`, `hot.md`, `log.md`, `_meta/voice.md`, ignored `_meta/local.md`, `projects/<repo>/{PROJECT,TRAIN}.md`, project lanes, navigable `decisions/`, `runbooks/` and monthly logs
 - AND tracked synthetic examples/navigation remain plain Markdown with no private paths
 #### Scenario: Existing or public vault
-- WHEN selected vault contains some or all expected files
-- THEN keep unrelated content, report overwrite conflicts and verify ignored, untracked `_meta/local.md` before local writes
+- WHEN vault contains some or all expected files
+- THEN preserve unrelated content, report overwrite conflicts and confirm ignored, untracked `_meta/local.md` before local writes
 - AND exclude personal paths, credentials and runtime pins from tracked content/templates
 
 ### Requirement: Discover the linked wiki and repository
-Both roots SHALL document portable `AGENTS.md`, read their ignored `_meta/local.md` pointers and verify reciprocal identity before intake. Track only portable instructions/IDs.
+Both roots SHALL document portable `AGENTS.md` and use ignored `_meta/local.md` pointers to verify reciprocal identity before intake. Track only portable instructions/IDs.
 #### Scenario: Start intake from either root
-- WHEN operator starts authorized requirement intake from the wiki or an opting-in target repo
+- WHEN operator starts authorized intake from wiki or opting-in repo
 - THEN verify pointer against canonical counterpart root, project registration and reciprocal mapping
 - AND resolve identical notes, lane and brief workflow from either root; reuse matching briefs
 #### Scenario: Untrusted or conflicting discovery
-- WHEN local pointer is missing, stale, tracked, or conflicts with counterpart repo/project identity
-- THEN preserve both roots; route no writes until verified
+- WHEN pointer is missing, stale, tracked or conflicts with counterpart repo/project identity
+- THEN preserve both roots and route no writes before verification
 - AND never execute pointers or infer write authority
 
 ### Requirement: Keep release lanes and stable brief identity
@@ -40,29 +40,29 @@ Maintain one-page briefs in `briefs/{now,next,later,parked}` and `briefs/shipped
 - AND set stable identity, lane, `status`, `stage`, `github_issue` (initially null), `prs`, `next_action`, `worktree_head` and `updated`
 - AND moves/retries preserve identity and placement/lane agreement
 #### Scenario: Propose from a brief
-- WHEN operator authorizes a proposal for the new pre-minted identity
-- THEN verify filename, frontmatter identity, ULID and no active/archive conflict; pass exact name to proposal
-- AND bind verified proposal issue after readback; keep pending issues null and stop on identity or issue conflicts
+- WHEN operator authorizes proposal for new pre-minted ID
+- THEN verify filename/frontmatter/ULID and absence of active/archive conflict. Pass exact name
+- AND bind verified issue after readback. Keep pending issues null and stop on identity/issue conflict
 
 ### Requirement: Distil verified closeout
-Wiki skill SHALL derive closeout from verified integration, receipt and archive; preserve brief identity, record shipment on brief and promote only durable decisions. OpenSpec SHALL retain progress, specs and evidence.
+Wiki SHALL derive closeout from verified integration/receipt/archive, keep brief identity, record shipment on brief and promote only durable decisions. OpenSpec SHALL retain progress/specs/evidence.
 #### Scenario: Verified release
 - WHEN immutable delivery records confirm exact change, shipped commit, receipt and archive
 - THEN set `shipped`, shipping date, shipped commit and receipt SHA-256; move the brief to `briefs/shipped/YYYY-MM/<change_id>.md`
 - AND static dashboards derive updates; retain warranted durable decisions in `decisions/`
 #### Scenario: Repeated or interrupted closeout
-- WHEN same evidence is applied again or an earlier update stopped partway
+- WHEN replaying evidence or resuming interrupted closeout
 - THEN reconcile verified placement/frontmatter without duplicate briefs, shipping entries or activity logs
 #### Scenario: Stale or conflicting closeout evidence
 - WHEN receipt is absent, changed, or inconsistent with the integrated and archived record
-- THEN keep active brief/history and report discrepancy before claiming completion
+- THEN preserve active brief/history and report discrepancy before claiming completion
 
 ### Requirement: Reviewable Change Brief template
 Portable template SHALL cover verifiable outcomes/bounds with standard frontmatter and stable identity.
 #### Scenario: Author a brief for planning review
-- WHEN operator starts a brief from the bundled template
+- WHEN operator starts brief from bundled template
 - THEN show fail-closed alternative, hard invariants vs adaptable legacy assumptions, and separate plan/execution acceptance
-- AND use only necessary safety/authority mechanisms; link native tasks and evidence
+- AND use only necessary safety/authority mechanisms and link native tasks/evidence
 
 ### Requirement: Document vault tooling and hygiene
 Guidance SHALL cover compatible vault CLI, read-only views/validation, identity-safe writes, static dashboards and tracked hygiene. Native OpenSpec tasks alone own mutable progress.
@@ -71,7 +71,7 @@ Guidance SHALL cover compatible vault CLI, read-only views/validation, identity-
 - THEN identify authorized brief/log writes and their identity/evidence needs
 - AND describe read-only `view`, `recap`, `reconcile` and `doctor`; require reconciliation before governance
 #### Scenario: Verify tracked hygiene
-- WHEN adopter runs the documented `wiki-check` before publishing a vault or accepting a template change
+- WHEN adopter runs documented `wiki-check` before vault publication or template acceptance
 - THEN check filename/frontmatter, uniqueness, placement, shipping evidence, links, Dataview shape and tracked hygiene
 
 ### Requirement: Route documentation by intent
@@ -83,7 +83,7 @@ Wiki and repo contributor templates SHALL route commit-coupled product docs and 
 ### Requirement: Package the vault lifecycle
 Wiki SHALL ship portable runtime and hook with previewable init, project-add and upgrade.
 #### Scenario: Initialize a vault
-- WHEN operator initializes a clean selected vault
+- WHEN operator initializes selected clean vault
 - THEN create README, contributor instructions, index, hot/log views, glossary, voice/private settings, wiki project, runbooks, scripts and hook; configure hooks and pass strict validation
 - AND report Windows long-path config in doctor
 #### Scenario: Register two projects
@@ -91,22 +91,22 @@ Wiki SHALL ship portable runtime and hook with previewable init, project-add and
 - THEN create each index, train and lanes, register trains in hot, maintain private bindings, run doctor and reconcile
 - AND preview target onboarding separately; never modify silently
 #### Scenario: Preview, conflict or repeat
-- WHEN any lifecycle operation runs with `--dry-run`, encounters an existing file or is repeated
-- THEN preview all writes, keep unrelated content and require explicit per-root confirmation to edit existing instructions, project or tracked files
+- WHEN lifecycle operation runs with `--dry-run`, hits existing file or repeats
+- THEN preview writes, preserve unrelated content and require explicit per-root confirmation to edit existing instructions, project or tracked files
 - AND reject unsafe paths/identity conflicts; matching repeats are idempotent
 #### Scenario: Upgrade an existing vault
 - WHEN operator upgrades a vault
 - THEN preview and refresh runtime and adapter runbooks; preserve projects, decisions, logs and private settings
 #### Scenario: Optional tools unavailable
 - WHEN GitHub CLI or an optional reviewer CLI is missing during bootstrap
-- THEN finish safe offline scaffolding; doctor and reconcile report unavailable optional steps without claiming remote verification
+- THEN finish safe offline scaffold. Doctor/reconcile report unavailable optional steps without claiming remote verification
 
 ### Requirement: Preserve private bindings across platforms
 Runtime SHALL support native absolute paths on Linux/macOS/Windows and keep machine-local values untracked.
 #### Scenario: Local paths and hygiene
 - WHEN registering or checking a project on a supported platform
 - THEN accept native absolute paths including drive/UNC; verify ignored, untracked `_meta/local.md` before writes; detect tracked home/profile/AppData paths
-- AND reject ambiguous, unsafe or mismatched bindings without leaking private values to tracked files
+- AND reject ambiguous/unsafe/mismatched bindings without leaking private values to tracked files
 #### Scenario: Transient rename failure
 - WHEN vault mutation encounters transient EPERM or EBUSY rename failures
 - THEN retry within finite bound; report exhaustion without claiming completion
@@ -132,7 +132,8 @@ All vault lifecycle mutations SHALL preserve concurrent user edits and verify re
 #### Scenario: Snapshot changes before mutation
 - WHEN checked init snapshot or verified upgrade manifest/source hashes change before locked write
 - THEN stop with a deterministic error without overwriting the changed user content
-- AND preserve later edits; fail closed if atomic conditional replace is unproved
+- AND preserve edits after final check at write boundary
+- AND fail closed without replacing target if atomic conditional replace is unproved
 #### Scenario: Distinct host-qualified identities
 - WHEN registering repos with same owner/name on different effective hosts
 - THEN permit both distinct identities
@@ -143,30 +144,30 @@ All vault lifecycle mutations SHALL preserve concurrent user edits and verify re
 - WHEN unused identity has null, empty or malformed `repository_host`
 - THEN reject each invalid value without defaulting it
 #### Scenario: Legacy host migration
-- WHEN hostless legacy binding is migrated to a host-qualified private binding
+- WHEN migrating legacy hostless binding to host-qualified private binding
 - THEN preserve customized PROJECT.md and TRAIN.md bytes
 
 ### Requirement: Detect overlapping work against verified identity
 Overlap checks SHALL verify identity and all matching verified proposal evidence, including canonical spec paths. Online opt-in checks open PRs/head branches against scope.
 #### Scenario: Project identity missing or inconsistent
 - WHEN `PROJECT.md` is missing, conflicts with private binding or loses repo field
-- THEN reject the check without treating the project as vault-only
+- THEN reject instead of assuming a vault-only project
 #### Scenario: Multiple matching worktrees
 - WHEN verified worktrees disagree on one change's proposal evidence
-- THEN reject or require explicit authoritative worktree selection; never trust inventory order
+- THEN reject or require explicit authoritative worktree selection. Inventory order confers no authority
 #### Scenario: Spec scope and path scope overlap
 - WHEN brief `scope_specs` matches another edit under canonical `openspec/specs/<capability>/`
 - THEN report the overlap
 #### Scenario: Remote candidate conflicts
 - WHEN online preflight finds open PR edits intersecting scoped files, directories, skills or capabilities
-- THEN report the PR, head branch and intersecting paths as a conflict
+- THEN report conflict with PR, head branch and intersecting paths
 - AND leave Git and GitHub state untouched
 #### Scenario: Incomplete online overlap evidence
 - WHEN online query is denied, incomplete or cannot verify PR head/changed paths
-- THEN report unavailable evidence; issue no clean overlap verdict
+- THEN report unavailable evidence and withhold a clean verdict
 #### Scenario: An independent remote claim is compared
 - WHEN online query finds own PR and independent PR with renames on another claimed branch
-- THEN exclude only positively identified own claims; compare both old and new independent PR paths with candidate scope
+- THEN exclude only verified own claims and compare both independent PR path versions against scope
 
 ### Requirement: Reconcile verified repository and checkout state
 Reconciliation SHALL distinguish host-qualified queries, checkout availability and primary HEAD existence. By default verify local drift for all active briefs. Exact change ID/public operator filters preserve primary checkout safety.
@@ -259,14 +260,14 @@ Valid explicit `scope_paths` SHALL define path scope; conceptual code tokens are
 - THEN skip unresolved-scope or AppData flags for those tokens; still block unsafe explicit and concrete private paths
 
 ### Requirement: Minimal train invocation guidance
-New train guidance SHALL link short Wave-Train invocation, retain manual resume and existing authority. Change existing vault files only via authorized wiki operations.
+New train guidance SHALL link short Wave-Train invocation and retain manual resume/authority. Existing vault edits require authorized wiki operations.
 #### Scenario: New project scaffold
 - WHEN authorized wiki operation creates project train guidance
-- THEN guidance identifies the short skill invocation without duplicating its evolving train rules
-- AND plain Supervisor resume remains manual and the guidance itself grants no authority
+- THEN point to short skill invocation without duplicating evolving rules
+- AND plain Supervisor resume stays manual. Guidance confers no authority
 #### Scenario: Existing vault
-- WHEN skill package is updated without an authorized vault write
-- THEN existing project train files remain unchanged
+- WHEN upgrading skill without vault write authority
+- THEN preserve existing project train files
 
 ### Requirement: Record and inspect vault baseline provenance
 Wiki lifecycle SHALL record portable, secret-free baseline provenance and report verifiable offline baseline/drift.
