@@ -302,6 +302,7 @@ function scriptTokens(source) {
     let value = match[0];
     if (!match[1]) {
       const depth = interpolationDepths.length - 1;
+      const template = depth >= 0 || value === "`";
       if (value === "`" || (value === "}" && interpolationDepths[depth] === 0)) {
         if (value === "}") interpolationDepths.pop();
         templateChunk.lastIndex = next.lastIndex;
@@ -326,7 +327,7 @@ function scriptTokens(source) {
           next.lastIndex = regexLiteral.lastIndex;
         }
       }
-      tokens.push({ value, line });
+      tokens.push({ value, line, template });
     }
     line += value.split(/\r\n|[\n\r\u2028\u2029]/u).length - 1;
   }
@@ -567,8 +568,12 @@ export function checkArchiveProjection(repo, { record, fail, warn }) {
     const projectedBytes = Buffer.byteLength(projected);
     record({ change, spec, currentBytes: Buffer.byteLength(current ?? ""), projectedBytes });
     const message = change + ': ' + spec + ' projects to ' + projectedBytes + ' bytes after archive';
-    if (projectedBytes > 45000) fail(message + ' (45,000-byte cap)');
-    else if (projectedBytes >= 38250) warn(message + ' (38,250-byte headroom threshold)');
+    if (projectedBytes > 45000) {
+      fail(message + ' (45,000-byte cap)');
+      return false;
+    }
+    if (projectedBytes >= 38250) warn(message + ' (38,250-byte headroom threshold)');
+    return true;
   };
   for (const change of changes) {
     if (change.isSymbolicLink()) throw new Error("Unsupported active OpenSpec change entry: " + change.name);
@@ -584,10 +589,11 @@ export function checkArchiveProjection(repo, { record, fail, warn }) {
       try {
         const current = lstatSync(safePath(repo, spec), { throwIfNoEntry: false }) ? read(repo, spec) : undefined;
         const delta = read(repo, deltaPath);
+        const projected = projectSpec(current, delta, change.name, capability);
+        if (!measure(change.name, spec, current, projected)) continue;
         const group = bySpec.get(spec) ?? { current, capability, deltas: [] };
         group.deltas.push({ name: change.name, delta });
         bySpec.set(spec, group);
-        measure(change.name, spec, current, projectSpec(current, delta, change.name, capability));
       } catch (error) {
         fail(deltaPath + ': ' + error.message);
       }
@@ -614,10 +620,12 @@ export function checkDocTestPaths(repo, { fail }) {
     guides.push(...readdirSync(docs).filter(file => file.endsWith(".md")).sort().map(file => "docs/" + file));
   }
   for (const file of guides) {
-    const refs = read(repo, file).matchAll(/(?<![\w./\\-])(?:\.{1,2}\/)?(tests\/[\w.-]+\.test\.mjs)\b/g);
-    for (const target of new Set(Array.from(refs, ([, name]) => name))) {
-      const testPath = safePath(repo, target);
-      if (!lstatSync(testPath, { throwIfNoEntry: false })?.isFile() || !inside(repo, realpathSync(testPath))) {
+    const refs = read(repo, file).matchAll(/(?<![\w./\\-])((?:\.{1,2}\/(?:[\w.-]+\/)*)?tests\/[\w.-]+\.test\.mjs)\b/g);
+    const targets = new Set(Array.from(refs, ([, name]) =>
+      name.startsWith(".") ? path.posix.join(path.posix.dirname(file), name) : name));
+    for (const target of targets) {
+      const testPath = target.startsWith("../") ? undefined : safePath(repo, target);
+      if (!testPath || !lstatSync(testPath, { throwIfNoEntry: false })?.isFile() || !inside(repo, realpathSync(testPath))) {
         fail(`${file} references missing repository test ${target}`);
       }
     }
@@ -630,8 +638,12 @@ export function checkMatrixParity(repo, { fail }) {
   const include = parseYaml(read(repo, ci))?.jobs?.["verify-native"]?.strategy?.matrix?.include;
   if (!Array.isArray(include)) throw new Error(ci + " is missing the verify-native include matrix");
   // Match the static assertions independent of line breaks, indentation and trailing commas.
-  const staticSource = file => read(repo, file).replace(/"(?:\\.|[^"\\])*"|\s+|,(?=\s*[\])}])/g,
-    token => token.startsWith('"') ? token : "");
+  const staticSource = file => scriptTokens(read(repo, file)).map(({ value, template }, index, tokens) => {
+    if (template || (value.startsWith("/") && value.length > 1)) return "#";
+    if (value === "," && /^[\])}]$/.test(tokens[index + 1]?.value)) return "";
+    if (/^'[\w-]+'$/.test(value)) return JSON.stringify(unquote(value));
+    return value.startsWith("'") ? "#" : value;
+  }).join("");
   const publishing = staticSource("tests/publishing.test.mjs");
   const hardening = staticSource("tests/workflow-hardening.test.mjs");
   const publishingOS = /newSet\(native\.strategy\.matrix\.include\.map\(\(\{os\}\)=>os\)\)\],(\["[^\r\n]*?"\])\)/.exec(publishing);

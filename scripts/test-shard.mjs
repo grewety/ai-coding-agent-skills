@@ -2,30 +2,30 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../tests/test-shards.mjs";
 
-import fixtureEstimates from "../tests/fixture-shards.json" with { type: "json" };
+import shardWeights from "./shard-weights.json" with { type: "json" };
 
-// Wave 22 runs 48017184500 and 48020854526 report job totals and slow
-// cases, without complete per-file totals.
-// Adjust each Wave 21 file weight halfway toward its former shard's
-// mean elapsed time relative to the platform mean. Keeping half of the
-// prior weight limits attribution of runner and concurrency effects to
-// individual files. Round to 100 ms and preserve the 100 ms floor.
-const windowsJobFileDurations = new Map(Object.entries(fixtureEstimates.win32));
-const macosJobFileDurations = new Map(Object.entries(fixtureEstimates.darwin));
-
-const jobFileDurations = new Map([
-  ["win32", windowsJobFileDurations],
-  ["darwin", macosJobFileDurations],
-]);
+// Schedule the heaviest file on the least-loaded eligible shard. Windows and
+// macOS use job weights calibrated from Wave 23 run 48033461598. These are
+// estimates derived from job totals, with hotspot constraints for the CI matrices.
+// Other platforms and files without a job weight use the fixture estimator.
+const jobFileDurations = new Map(Object.entries(shardWeights)
+  .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
 
 const lineageSuites = [
   "item55-pr-fix-lineage-goal-first.test.mjs",
   "item55-pr-fix-lineage-task-guided.test.mjs",
 ];
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
-const hotspotPairs = new Map([
-  ["win32/6", [lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]]],
-  ["darwin/3", [lineageSuites, reviewSuites, ...lineageSuites.map(name => [name, "delivery-runtime.test.mjs"])]],
+const hotspotGroups = new Map([
+  ["win32/6", [
+    lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
+    ["delivery-operations-briefs.test.mjs", "review-direct-receipts.test.mjs", "delivery-operations.test.mjs"],
+    ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
+  ]],
+  ["darwin/3", [
+    lineageSuites, reviewSuites, ...lineageSuites.map(name => [name, "delivery-runtime.test.mjs"]),
+    ["review-incremental.test.mjs", "protected-finish.test.mjs", "item55-pr-fix-lineage-goal-first.test.mjs"],
+  ]],
 ]);
 
 export function estimateShardFileDuration(name, platform) {
@@ -44,12 +44,10 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   // search breaks equal-load ties by shard index.
   jobs.sort((a, b) => b.duration - a.duration);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
-  const separate = hotspotPairs.get(`${platform}/${total}`) ?? [];
+  const separate = hotspotGroups.get(`${platform}/${total}`) ?? [];
   for (const { name, duration } of jobs) {
-    // At most two pair constraints apply to a file, so a native shard
-    // remains eligible even if the other member of each pair was placed.
-    const pairs = separate.filter(pair => pair.includes(name));
-    const eligible = bins.filter(bin => !pairs.some(pair => pair.some(file => bin.files.includes(file))));
+    const groups = separate.filter(group => group.includes(name));
+    const eligible = bins.filter(bin => !groups.some(group => group.some(file => bin.files.includes(file))));
     if (eligible.length === 0) throw new Error(`No eligible shard for ${name} with ${platform}/${total} hotspot constraints`);
     const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ? candidate : lightest);
     bin.files.push(name);
@@ -75,7 +73,7 @@ async function main(args) {
     console.log(flags.has("--json") ? JSON.stringify(filenames) : filenames.join("\n"));
     return 0;
   }
-  return runTestFiles(filenames);
+  return runTestFiles(filenames, [], { timings: true });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
