@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
-  readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+  readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -791,13 +791,20 @@ async function reportPath(value) {
 async function writeReport(file, json) {
   const stage = mkdtempSync(path.join(path.dirname(file), ".candidate-report-"));
   const stagedFile = path.join(stage, "report.tmp");
+  let primaryError;
   try {
     await writeClosed(stagedFile, Buffer.from(json, "utf8"));
     await safeArtifactPath(file, true);
     renameSync(stagedFile, file);
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
-    rmSync(stagedFile, { force: true });
-    rmdirSync(stage);
+    try {
+      rmSync(stage, { recursive: true, force: true });
+    } catch (cleanupError) {
+      if (!primaryError) throw cleanupError;
+    }
   }
 }
 

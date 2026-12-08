@@ -20,6 +20,7 @@ Pages parity checks fetch files serially. Candidate reports redirected from Powe
 
 - `ci-supply-chain` covers concurrent Pages parity and names both focused verification routes.
 - `openspec-integration` compacts scenario prose.
+- `worktree-readonly-review` updates the expired OAuth refresh guidance.
 
 ## Impact
 

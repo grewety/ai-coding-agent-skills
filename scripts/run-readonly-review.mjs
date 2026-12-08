@@ -29,7 +29,6 @@ const maxInput = 256 * 1024;
 const maxPrompt = 1024 * 1024;
 const packagedTimeoutMs = 600000;
 const maxTimeoutMs = 1800000;
-const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]);
 const usage = `Usage: node scripts/run-readonly-review.mjs --base <ref> [options]
 
   --repo <path> or --cwd <path>   Review checkout (default: current directory)
@@ -496,9 +495,10 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const readInput = (flag) => readClosed(path.resolve(options[flag]), maxInput);
   let candidateCheck = null;
   if (options["check-candidate"]) {
-    const bytes = await readInput("check-candidate");
-    const hasBom = bytes.subarray(0, utf8Bom.length).equals(utf8Bom);
-    candidateCheck = parseStrictJson(hasBom ? bytes.subarray(utf8Bom.length) : bytes);
+    const source = utf8(await readInput("check-candidate")).replace(/^\uFEFF/u, "");
+    // json() trims whitespace, so reject a second or misplaced BOM first.
+    need(!/^\s*\uFEFF/u.test(source), "Invalid or duplicate JSON fields");
+    candidateCheck = json(source);
   }
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;
   const preDigest = buildPreDigest(read, { base, head, candidateCheck });

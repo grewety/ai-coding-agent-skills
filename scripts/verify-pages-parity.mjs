@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readdir, readFile } from "node:fs/promises";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -14,7 +14,7 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
   if (!root.pathname.endsWith('/')) root.pathname += '/';
   const files = [];
   async function walk(dir, parts = []) {
-    const entries = await readdir(dir, { withFileTypes: true });
+    const entries = await fs.readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     for (const entry of entries) {
       const next = [...parts, entry.name];
@@ -27,7 +27,7 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
   if (!files.length) throw new Error("Distribution is empty");
   const failures = [];
   async function verifyFile(parts) {
-    const expected = await readFile(path.join(directory, ...parts));
+    const expected = await fs.readFile(path.join(directory, ...parts));
     const url = new URL(parts.map(encodeURIComponent).join('/'), root);
     let failure;
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -42,10 +42,17 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
     if (failure) failures.push({ file: parts.join('/'), reason: failure });
   }
   let next = 0;
+  let fatal;
   async function worker() {
-    while (next < files.length) await verifyFile(files[next++]);
+    try {
+      while (!fatal && next < files.length) await verifyFile(files[next++]);
+    } catch (error) {
+      fatal ??= { error };
+      throw error;
+    }
   }
-  await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, worker));
+  await Promise.allSettled(Array.from({ length: Math.min(concurrency, files.length) }, worker));
+  if (fatal) throw fatal.error;
   failures.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
   return { ok: failures.length === 0, files: files.length, matched: files.length - failures.length, failures };
 }

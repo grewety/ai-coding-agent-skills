@@ -5,10 +5,10 @@ change: cli-speed-pages-parity-concurrency-and-review-ergonomics-01m9bpe5d13d218
 ---
 ## Decisions
 
-- Give each Pages worker one file at a time, including its retries. Report failures in path order and default to eight workers. Keep the existing positional arguments and accept either a fifth positional value or `--concurrency`.
+- Give each Pages worker one file at a time, including its retries. After a fatal error, stop assigning files and wait for active workers to settle before reporting it. Report failures in path order and default to eight workers. Keep the existing positional arguments and accept either a fifth positional value or `--concurrency`.
 - Stage candidate JSON beside the requested destination and rename it atomically. Use the same JSON for the file and JSON stdout, and preserve human-readable stdout by default.
-- Strip at most one leading UTF-8 BOM before strict candidate JSON parsing. Point expired OAuth users to the two-turn Claude command or login.
-- Preserve requirement prose and scenario titles while shortening scenario text. Record the CI heading rename with OpenSpec's rename and modify operations.
+- Strip at most one leading UTF-8 BOM before parsing raw or fenced candidate JSON. Keep strict JSON validation for both forms. Update the `worktree-readonly-review` OAuth scenario to point users to the two-turn Claude command or login.
+- Preserve `openspec-integration` requirement prose and scenario titles while shortening scenario text. Record the `ci-supply-chain` heading rename with OpenSpec's rename and modify operations.
 
 ## Verification
 

@@ -72,6 +72,8 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   const result = await runReview([...dryArgs, "--prompt-out", promptFile, "--out", resultFile], failLaunch);
   await writeFile(checkFile, '\uFEFF{"ok":true,"checks":{"specs":"pass"}}');
   assert.deepEqual(result, await runReview(dryArgs, failLaunch));
+  await writeFile(checkFile, '\uFEFF```json\n{"ok":true,"checks":{"specs":"pass"}}\n```');
+  assert.deepEqual(result, await runReview(dryArgs, failLaunch));
   assert.equal(await readFile(promptFile, "utf8"), result.prompt);
   assert.deepEqual(JSON.parse(await readFile(resultFile, "utf8")), result);
   const { preDigest } = result;
@@ -93,7 +95,10 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   const dirty = await runReview([...dryArgs, "--allow-dirty"], failLaunch);
   assert.deepEqual(dirty.preDigest, preDigest);
   assert.match(dirty.prompt, /committed Git objects only/);
-  for (const invalid of ['\uFEFF\uFEFF{"ok":true}', '\uFEFF{"ok":false,"ok":true}', ' \uFEFF{"ok":true}']) {
+  for (const invalid of [
+    '\uFEFF\uFEFF{"ok":true}', ' \uFEFF{"ok":true}', '\uFEFF{"ok":false,"ok":true}',
+    '\uFEFF```json\n{"ok":false,"ok":true}\n```',
+  ]) {
     await writeFile(checkFile, invalid);
     await assert.rejects(runReview([...dryArgs, "--allow-dirty"], failLaunch), /Invalid or duplicate JSON fields/);
   }
