@@ -32,6 +32,27 @@
 - Automate promotion detection and current-spec identity stamping in
   `openspec-delivery` 1.24.0 (`openspec-development` 1.24.0).
 
+## v1.10.2
+
+### Features
+
+- Ship the extracted scaffold path, brief lifecycle and publication evidence
+  modules in the skill, Claude bundle, npm package and starter vault.
+
+### Fixes
+
+- Keep wiki runtime scripts below 46,000 bytes and retain upgrade previews for
+  older vault inventories.
+
+### Documentation
+
+- Synchronize version references and document runtime ownership of new modules.
+
+### Operations and governance
+
+- Advance `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.10.2 and the
+  `delivery-operations` bundle to 1.16.1.
+
 ## v1.10.1
 
 ### Features

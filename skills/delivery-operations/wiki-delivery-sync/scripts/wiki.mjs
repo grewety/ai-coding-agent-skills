@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -11,13 +11,9 @@ import {
   gitAbsolutePath,
   observeRegisteredWorktree,
   verifyRegisteredWorktree,
-  assertFileSnapshot,
-  fileSnapshot,
-  generateChangeId,
   git,
   lanes,
   monthUtc,
-  moveFile,
   nativePathKey,
   parseFrontmatter,
   projectRepository,
@@ -29,7 +25,6 @@ import {
   todayUtc,
   ulidPattern,
   upsertField,
-  validCalendarDate,
   vaultRoot,
   wikiSubcommands,
   withLock,
@@ -37,7 +32,7 @@ import {
 import { doctor } from "./wiki-check.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
 import { canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
-import { checkLaneCustody, claimProjectConfigured, claimProjection, requireIntakeOwner, runClaim } from "./wiki-claims.mjs";
+import { claimProjectConfigured, claimProjection, runClaim } from "./wiki-claims.mjs";
 export { doctor } from "./wiki-check.mjs";
 import { overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
 import { planWave, renderRecap, renderView, renderWavePlan, waveHandover, watchClaim } from "./wiki-wave.mjs";
@@ -47,7 +42,13 @@ export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
+import {
+  briefMove, briefNew, briefShip, locateActiveBrief, projectFile, readLaneBriefs,
+  requireChangeId, requireDate, requireProject, requireSingleLine,
+} from "./wiki-briefs.mjs";
 import { help, subcommandHelp } from "./wiki-help.mjs";
+
+export { briefMove, briefNew, briefShip, locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 
 function parseWikiArgs(args) {
   const config = {
@@ -367,184 +368,6 @@ function main() {
   }
 }
 
-export function briefNew(root, values, { fixture, mint = generateChangeId } = {}) {
-  const project = requireProject(root, values.project, "brief-new");
-  const lane = requireLane(values.lane, "brief-new");
-  if (!["later", "parked"].includes(lane)) throw new Error("New briefs must enter Later or Parked");
-  const owner = requireIntakeOwner(root, project, values.owner, fixture);
-  const title = requireSingleLine(values.title, "Title", "brief-new");
-  if (!values.slug) {
-    throw new Error('Missing --slug.\nHint: run "node scripts/wiki.mjs brief-new --help" for an example.');
-  }
-  const changeId = mint(values.slug);
-  const destination = activeBriefPath(root, project, lane, changeId);
-  if (existsSync(destination)) throw new Error(`Brief already exists: ${changeId}`);
-  const commit = prepareTransition(root, values, [destination], `wiki: create ${changeId}`, null, fixture);
-  const written = atomicWrite(destination, briefTemplate(project, changeId, values.slug, title, lane, owner),
-    { createOnly: true, captureIdentity: Boolean(commit) });
-  commit?.(written);
-  return changeId;
-}
-
-export function briefMove(root, values, { dryRun = false, fixture } = {}) {
-  const project = requireProject(root, values.project, "brief-move");
-  const lane = requireLane(values.lane, "brief-move");
-  const changeId = requireChangeId(values["change-id"], "brief-move");
-  const source = locateActiveBrief(root, project, changeId);
-  const checkRevision = () => verifyLaneRevision(root, values);
-  const original = fileSnapshot(source);
-  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
-  const destination = activeBriefPath(root, project, lane, changeId);
-  const relFrom = path.relative(root, source);
-  const relTo = path.relative(root, destination);
-  if (path.resolve(source) === path.resolve(destination)) {
-    checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
-    return `[dry-run] brief-move: no-op (${relFrom} is already in ${lane})`;
-  }
-  if (existsSync(destination)) {
-    throw new Error(`Destination already exists: ${relTo}`);
-  }
-  const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: move ${changeId} to ${lane}`, original, fixture);
-  checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
-  if (dryRun) {
-    return `[dry-run] brief-move: ${relFrom} -> ${relTo}`;
-  }
-  let text = original.bytes.toString("utf8");
-  text = upsertField(text, "project", project);
-  text = upsertField(text, "lane", lane);
-  text = upsertField(text, "updated", todayUtc());
-  const written = updateAndMove(root, source, destination, original, text, checkRevision, Boolean(commit));
-  commit?.(written, checkRevision);
-  return `brief-move ok`;
-}
-
-export function briefShip(root, values, { dryRun = false, fixture } = {}) {
-  const project = requireProject(root, values.project, "brief-ship");
-  const changeId = requireChangeId(values["change-id"], "brief-ship");
-  const summary = requireSingleLine(values.summary, "Summary", "brief-ship");
-  if (!values.commit) {
-    throw new Error('brief-ship requires --commit <sha>.\nHint: run "node scripts/wiki.mjs brief-ship --help" for an example.');
-  }
-  const date = requireDate(values.date ?? todayUtc());
-  const source = locateActiveBrief(root, project, changeId);
-  const checkRevision = () => verifyLaneRevision(root, values);
-  const original = fileSnapshot(source);
-  const originalText = original.bytes.toString("utf8");
-  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
-  const identity = parseFrontmatter(originalText).data;
-  if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
-  const destination = shippedBriefPath(root, project, monthUtc(date), changeId);
-  const relFrom = path.relative(root, source);
-  const relTo = path.relative(root, destination);
-  if (existsSync(destination)) {
-    throw new Error(`Destination already exists: ${relTo}`);
-  }
-  if (!/^(?:[a-f0-9]{7,40}|[a-f0-9]{64})$/i.test(values.commit) ||
-      !/^(?:none|[a-f0-9]{64})$/i.test(values.receipt ?? "none")) throw new Error("Invalid shipment commit or receipt");
-  const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: ship ${changeId}`, original, fixture);
-  const custody = checkLaneCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
-  if (dryRun) {
-    return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
-  }
-  let text = originalText;
-  text = upsertField(text, "project", project);
-  text = upsertField(text, "lane", "shipped");
-  text = upsertField(text, "status", "shipped");
-  text = upsertField(text, "shipped_date", date);
-  text = upsertField(text, "shipped_commit", values.commit);
-  text = upsertField(text, "receipt_sha256", values.receipt || "none");
-  if (values.issue) text = upsertField(text, "github_issue", values.issue);
-  if (values.prs) text = upsertField(text, "prs", values.prs.split(",").map((p) => p.trim()).filter(Boolean).join(", "));
-  text = upsertField(text, "summary", summary);
-  text = upsertField(text, "updated", date);
-  try {
-    const written = updateAndMove(root, source, destination, original, text, checkRevision, Boolean(commit));
-    commit?.(written, checkRevision);
-  } catch (error) {
-    throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment. ${error.message}`, { cause: error });
-  }
-  return `brief-ship ok`;
-}
-
-function verifyLaneRevision(root, values) {
-  const head = values["expected-head"];
-  const ref = values["upstream-ref"];
-  const upstream = values["expected-upstream"];
-  if ((ref === undefined) !== (upstream === undefined) ||
-      (ref !== undefined && (!ref.startsWith("refs/remotes/") ||
-        git(root, ["check-ref-format",ref], {allowFailure:true}).status !== 0))) {
-    throw new Error("Use a valid remote-tracking --upstream-ref with --expected-upstream");
-  }
-  for (const [label, revision, expected] of [["HEAD","HEAD",head], ["upstream",ref,upstream]]) {
-    if (expected === undefined) continue;
-    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expected)) throw new Error(`Expected a full wiki ${label} commit ID`);
-    const observed = git(root, ["rev-parse","--verify",`${revision}^{commit}`], {allowFailure:true});
-    if (observed.status !== 0 || observed.stdout.trim() !== expected) {
-      throw new Error(`Wiki ${label} changed or could not be verified. Refresh Git state and revalidate the lane decision.`);
-    }
-  }
-  if (upstream !== undefined && git(root, ["merge-base","--is-ancestor",upstream,"HEAD"], {allowFailure:true}).status !== 0) {
-    throw new Error("Wiki HEAD does not contain the verified upstream. Rebase and revalidate the lane decision.");
-  }
-}
-
-function verifyExpectedSha(root, file, actual, expectedSha) {
-  if (!expectedSha) return;
-  if (!/^[0-9a-f]{64}$/i.test(expectedSha)) {
-    throw new Error(`Invalid --expected-sha "${expectedSha}". Hint: pass a 64-character hex SHA-256 digest of the source brief.`);
-  }
-  if (actual.toLowerCase() !== expectedSha.toLowerCase()) {
-    const rel = path.relative(root, file);
-    throw new Error(
-      `CAS conflict: ${rel} sha256 is ${actual}, expected ${expectedSha.toLowerCase()}.\nHint: re-read the brief (it may have been edited in Obsidian) and retry with its current SHA-256.`,
-    );
-  }
-}
-
-function updateAndMove(root, source, destination, original, updatedText, checkRevision, commit) {
-  if (path.resolve(source) !== path.resolve(destination) && existsSync(destination)) {
-    throw new Error(`Destination already exists: ${path.relative(root, destination)}`);
-  }
-  const checkSource = (snapshot) => {
-    safeVaultPath(root, path.relative(root, source));
-    assertFileSnapshot(source, snapshot);
-  };
-  if (commit) {
-    checkRevision();
-    checkSource(original);
-    const written = atomicWrite(destination, updatedText, { createOnly: true, captureIdentity: true });
-    try {
-      checkRevision();
-      checkSource(original);
-      unlinkSync(source);
-    } catch (error) {
-      try {
-        safeVaultPath(root, path.relative(root, destination));
-        assertFileSnapshot(destination, written);
-        unlinkSync(destination);
-      } catch (rollback) {
-        throw new Error(`Wiki destination needs reconciliation: ${rollback.message}`, { cause: error });
-      }
-      throw error;
-    }
-    return written;
-  }
-  const staged = atomicWrite(source, updatedText, {captureIdentity:true,beforeAttempt() {
-    checkRevision();
-    checkSource(original);
-  }});
-  try {
-    moveFile(root, source, destination, {source:staged,beforeAttempt:checkRevision});
-  } catch (error) {
-    try {
-      atomicWrite(source, original.bytes, {beforeAttempt() { checkSource(staged); }});
-    } catch (rollbackError) {
-      throw new Error(`Brief move could not be rolled back safely. Reconcile source and destination (${rollbackError.message})`, {cause:error});
-    }
-    throw error;
-  }
-}
-
 function logNew(root, values) {
   const project = requireProject(root, values.project, "log-new");
   const slug = values.slug;
@@ -574,44 +397,6 @@ function logNew(root, values) {
   ].join("\n"), { createOnly: true, captureIdentity: Boolean(commit) });
   commit?.(written);
   return rel;
-}
-
-export function readLaneBriefs(root, project, lane, { includeInvalid = false } = {}) {
-  const dir = safeVaultPath(root, `projects/${project}/briefs/${lane}`);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => (entry.isFile() || includeInvalid) && entry.name.endsWith(".md"))
-    .map((entry) => {
-      const file = path.join(dir, entry.name);
-      try {
-        if (!entry.isFile()) throw new Error("Non-regular brief entry");
-        if (path.sep === "/" && entry.name.includes("\\")) throw new Error("Unsupported filename in brief lane");
-        safeVaultPath(root, path.relative(root, file));
-        return { file, data: parseFrontmatter(readText(file)).data };
-      } catch (error) {
-        if (!includeInvalid) throw error;
-        return { file, data: {}, invalid: true };
-      }
-    })
-    .sort((a, b) => String(b.data.updated ?? "").localeCompare(String(a.data.updated ?? "")) || a.file.localeCompare(b.file));
-}
-
-export function readShippedBriefs(root, project) {
-  const base = safeVaultPath(root, `projects/${project}/briefs/shipped`);
-  if (!existsSync(base)) return [];
-  const items = [];
-  for (const month of readdirSync(base, { withFileTypes: true })) {
-    if (!month.isDirectory()) continue;
-    if (path.sep === "/" && month.name.includes("\\")) throw new Error("Unsupported filename in shipped lane");
-    const dir = safeVaultPath(root, path.relative(root, path.join(base, month.name)));
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-      if (path.sep === "/" && entry.name.includes("\\")) throw new Error("Unsupported filename in shipped lane");
-      const file = safeVaultPath(root, path.relative(root, path.join(dir, entry.name)));
-      items.push({ file, data: parseFrontmatter(readText(file)).data });
-    }
-  }
-  return items.sort((a, b) => String(b.data.shipped_date ?? "").localeCompare(String(a.data.shipped_date ?? "")) || b.file.localeCompare(a.file));
 }
 
 export function localWikiBindings(root, inventory = checkoutInventory(root)) {
@@ -1017,96 +802,6 @@ function classifyCommitRelation(cwd, expectedHead, actualHead) {
     return `behind ${count || "?"}`;
   }
   return "not_ancestor";
-}
-
-function briefTemplate(project, changeId, slug, title, lane, owner) {
-  return [
-    "---",
-    `title: Change Brief — ${title}`,
-    "type: brief",
-    `project: ${project}`,
-    `slug: ${slug}`,
-    `change_id: ${changeId}`,
-    "github_issue: null",
-    `lane: ${lane}`,
-    `owner: ${owner}`,
-    "status: brief",
-    `updated: ${todayUtc()}`,
-    "---",
-    "",
-    `# Change Brief: ${title}`,
-    "",
-    "## Goal",
-    "",
-    "## Scope",
-    "",
-    "## Hard Invariants",
-    "",
-    "## Non-Goals",
-    "",
-    "## Done Looks Like",
-    "",
-  ].join("\n");
-}
-
-function activeBriefPath(root, project, lane, changeId) {
-  return safeVaultPath(root, `projects/${project}/briefs/${lane}/${changeId}.md`);
-}
-
-function shippedBriefPath(root, project, yearMonth, changeId) {
-  return safeVaultPath(root, `projects/${project}/briefs/shipped/${yearMonth}/${changeId}.md`);
-}
-
-export function locateActiveBrief(root, project, changeId) {
-  const matches = lanes
-    .map((lane) => activeBriefPath(root, project, lane, changeId))
-    .filter((file) => existsSync(file));
-  if (matches.length === 0) {
-    throw new Error(`Missing active brief ${changeId}.\nHint: run "node scripts/wiki.mjs view --project ${project}" to list active briefs.`);
-  }
-  if (matches.length > 1) throw new Error(`Duplicate active brief ${changeId}`);
-  return matches[0];
-}
-
-export function projectFile(root, project, name) {
-  return safeVaultPath(root, `projects/${project}/${name}`);
-}
-
-export function requireProject(root, project, command) {
-  const available = projectNames(root);
-  if (!project || !available.includes(project)) {
-    const list = available.length > 0 ? available.join(", ") : "(none)";
-    throw new Error(
-      `Unknown project ${project ?? "(missing)"}.\nHint: available projects: ${list}. Run "node scripts/wiki.mjs ${command} --help" for usage.`,
-    );
-  }
-  return project;
-}
-
-function requireLane(lane, command) {
-  if (!lanes.includes(lane)) {
-    throw new Error(`lane must be now, next, later, or parked.\nHint: run "node scripts/wiki.mjs ${command} --help" for usage.`);
-  }
-  return lane;
-}
-
-function requireChangeId(changeId, command) {
-  if (!changeId || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(changeId)) {
-    throw new Error(`Invalid --change-id.\nHint: run "node scripts/wiki.mjs ${command} --help" for usage.`);
-  }
-  return changeId;
-}
-
-function requireSingleLine(value, label, command) {
-  if (!value || /[\]|\n\r]/.test(value)) {
-    throw new Error(`${label} must be a single line without ] or |.\nHint: run "node scripts/wiki.mjs ${command} --help" for usage.`);
-  }
-  return value;
-}
-
-function requireDate(value) {
-  if (!validCalendarDate(value)) throw new Error("date must be a valid YYYY-MM-DD");
-  return value;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

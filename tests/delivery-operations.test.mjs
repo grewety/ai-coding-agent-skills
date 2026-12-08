@@ -587,6 +587,31 @@ test("publication-pending custody survives transitive prerequisite regression", 
   assert.equal(action("release").record.state, "released");
 });
 
+test("1.10.1 runtime ownership allows only absent paths for newly extracted modules", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-qb", "main");
+  const { canonicalBaseline, initVault, upgradeVault } = await loadWiki("scaffold");
+  boot(initVault, root);
+  const runtimePath = "scripts/runtime-manifest.json";
+  const baselinePath = "_meta/baseline/1.json";
+  const additions = ["scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs"];
+  const ownership = JSON.parse(await read(root, runtimePath));
+  const baseline = JSON.parse(await read(root, baselinePath));
+  for (const file of additions) {
+    delete ownership[file];
+    await rm(path.join(root, file));
+  }
+  await write(root, runtimePath, JSON.stringify(ownership) + "\n");
+  const previous = canonicalBaseline(baseline.manifest.filter(({ path }) => !additions.includes(path)));
+  await write(root, baselinePath, JSON.stringify({ ...baseline, skill_version: "1.10.1", ...previous }, null, 2) + "\n");
+  const preview = upgradeVault(root, { dryRun: true });
+  assert.equal(preview.baseline.recorded.skill_version, "1.10.1");
+  assert.deepEqual(preview.changes.filter(({ action }) => action === "create").map(({ path }) => path), additions);
+  await write(root, additions[0], "// local content\n");
+  assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path: scripts\/scaffold-paths\.mjs/);
+  assert.equal(await read(root, additions[0]), "// local content\n");
+});
+
 test("1.8.1 pre-claims baseline remains upgradeable with local content intact", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-qb", "main");
@@ -597,7 +622,8 @@ test("1.8.1 pre-claims baseline remains upgradeable with local content intact", 
   const baselinePath = "_meta/baseline/1.json";
   const previous = JSON.parse(await read(root, baselinePath));
   const runtime = JSON.parse(await read(root, runtimePath));
-  const additions = new Set([claimPath, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs"]);
+  const additions = new Set([claimPath, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
+    "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs"]);
   for (const file of additions) {
     delete runtime[file];
     await rm(path.join(root, file));
@@ -617,7 +643,7 @@ test("1.8.1 pre-claims baseline remains upgradeable with local content intact", 
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.10.1");
+  assert.equal(upgraded.recorded.skill_version, "1.10.2");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
