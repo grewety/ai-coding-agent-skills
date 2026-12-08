@@ -33,8 +33,10 @@ The command reports compact JSON for the observed head. `CLEAN` requires
 passing required checks, passing or skipped optional checks such as Aikido Deep
 Review, no unresolved threads and a clean GitHub merge state. Failed CI steps
 take precedence over unresolved threads and active work. A runner outage emits
-a suggested rerun command only when GitHub confirms the failed jobs never
-acquired a runner. With zero workflow runs and missing CI evidence, the public
+a suggested rerun command when GitHub confirms the failed jobs never acquired a
+runner. A failed `verify` aggregate can share that disposition when its own run
+has confirmed runner-acquisition failures and all other failures are accounted
+for. With zero workflow runs and missing CI evidence, the public
 Actions component distinguishes an outage from a possible missed trigger. The
 90-second grace period starts at the latest observed timestamp among PR creation,
 the head commit, and a force-push to that head. Insufficient evidence,
@@ -46,8 +48,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.16.4, wiki sync
-  is 1.10.3, and Supervisor is 1.11.2. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.16.5, wiki sync
+  is 1.10.3, and Supervisor is 1.11.3. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).

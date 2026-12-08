@@ -121,10 +121,10 @@ test("exact-head snapshots remain running while a matrix check precedes the aggr
   assert.equal(report.calls.length, 1);
 });
 
-function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp = "github-actions" } = {}) {
+function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp = "github-actions", siblings = [] } = {}) {
   return fixture({
     runs: [run("completed", "failure")],
-    jobs: [job("completed", "cancelled", steps, { check_run_url: "https://api.github.com/" + checkPath })],
+    jobs: [job("completed", "cancelled", steps, { check_run_url: "https://api.github.com/" + checkPath }), ...siblings],
     checks: checks ?? [check("CANCELLED", true, {
       detailsUrl: "https://github.com/example/project/actions/runs/100/job/200",
     })],
@@ -149,6 +149,50 @@ test("RUNNER_OUTAGE_RERUNNABLE requires empty steps and a bound GitHub annotatio
   await assert.rejects(runnerFixture({ steps: [step("Set up job", "completed", "success")] }).observe(), /runner acquisition/u);
   await assert.rejects(runnerFixture({ checkApp: "other-app" }).observe(), /provenance/u);
   await assert.rejects(runnerFixture({ checks: [check("FAILURE")] }).observe(), /Additional check failures/u);
+});
+
+const aggregate = job("completed", "failure", [step("Evaluate verification results", "completed", "failure")], {
+  id: 202, name: "verify", labels: ["ubuntu-latest"],
+});
+const aggregateChecks = [
+  check("CANCELLED", false, { name: "Verify skills (windows-latest, 1)",
+    detailsUrl: "https://github.com/example/project/actions/runs/100/job/200" }),
+  check("FAILURE", true, { detailsUrl: "https://github.com/example/project/actions/runs/100/job/202" }),
+];
+
+test("failed verify aggregate with a bound runner-acquisition outage advises a rerun", async () => {
+  const report = await runnerFixture({ siblings: [aggregate], checks: aggregateChecks }).observe();
+  assert.equal(report.state, "RUNNER_OUTAGE_RERUNNABLE");
+  assert.deepEqual(report.reruns, [{
+    runId: 100, command: "gh run rerun 100 --failed",
+    jobs: [{ runId: 100, jobId: 200, name: "test (windows-latest, 1)", os: "windows", status: "CANCELLED" }],
+  }]);
+});
+
+test("a failed matrix step takes precedence over an aggregate failure and runner outage", async () => {
+  const matrix = job("completed", "failure", [step("Run tests", "completed", "failure")], {
+    id: 203, name: "Verify skills (macos-latest, 2)", labels: ["macos-latest"],
+  });
+  const mock = runnerFixture({ siblings: [aggregate, matrix], checks: aggregateChecks });
+  const report = await mock.observe();
+  assert.equal(report.state, "REAL_CI_FAILURE");
+  assert.deepEqual(report.failures.map(({ jobId, steps }) => ({ jobId, steps })), [
+    { jobId: 202, steps: ["Evaluate verification results"] }, { jobId: 203, steps: ["Run tests"] },
+  ]);
+  assert.ok(!mock.calls.some(args => args[5] === checkPath));
+});
+
+test("failed verify aggregate stays a real failure without a verified outage sibling", async () => {
+  const observations = [
+    fixture({ runs: [run("completed", "failure")], jobs: [aggregate], checks: [aggregateChecks[1]] }),
+    runnerFixture({ siblings: [aggregate], checks: aggregateChecks, annotation: "Cancelled by user" }),
+    runnerFixture({ siblings: [aggregate], checks: [...aggregateChecks, check("FAILURE", false)] }),
+  ];
+  for (const mock of observations) {
+    const report = await mock.observe();
+    assert.equal(report.state, "REAL_CI_FAILURE");
+    assert.deepEqual(report.failures.map(({ jobId }) => jobId), [202]);
+  }
 });
 
 test("GITHUB_ACTIONS_OUTAGE uses the Actions component when exact-head runs are absent", async () => {
