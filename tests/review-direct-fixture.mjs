@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import fsPromises, { chmod, copyFile, mkdir, rename, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, copyFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -177,7 +177,9 @@ async function withSyntheticGrokDiscovery(t, root, run) {
   });
   syncBuiltinESMExports();
   try {
-    return await run();
+    // POSIX os.tmpdir() reads the native environment, so replacing process.env
+    // in the in-process CLI fixture does not set the probe's scratch parent.
+    return await withFixtureTempDir(t, root, run);
   } finally {
     stat.mock.restore();
     syncBuiltinESMExports();

@@ -40,7 +40,13 @@ export function withPrivateFixtureParent(t, run) {
   if (!privateFixtureParent) {
     privateFixtureParent = makePrivateTempDir("fixtures-");
     // The Git fixture cache removes its read-only entries in an earlier exit handler.
-    process.once("exit", () => rmSync(privateFixtureParent, { recursive: true, force: true }));
+    process.once("exit", () => {
+      try {
+        rmSync(privateFixtureParent, { recursive: true, force: true });
+      } catch {
+        // Cleanup is best effort once the process is exiting.
+      }
+    });
   }
   return withFixtureTempDir(t, privateFixtureParent, run);
 }

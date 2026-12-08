@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, realpathSync } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, installedReviewer, invocation, staticAgyArgv,
@@ -1172,23 +1172,20 @@ test("fallback checks the primary postflight before provider launch", { skip: pr
 });
 
 test("synthetic Grok discovery is isolated from a profile above temp", async (t) => {
-  const profile = makePrivateTempDir("grok-profile-");
+  const profile = makePrivateTempDir("grok-profile-", t);
   const temp = path.join(profile, "temp");
   await Promise.all([mkdir(temp), mkdir(path.join(profile, ".grok"))]);
-  let f;
-  try {
-    f = await directFixture(t, "ok", { client: "grok", proofLevel: "receipt-only", tempParent: temp });
-  } finally {
-    t.after(() => rm(profile, { recursive: true, force: true }));
-  }
-  assert.equal(path.dirname(f.root), temp);
-  const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
-  await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
-  const args = ["--probe-check", ...f.hostFlags];
-  const result = await runFixture(f, ...args);
-  assert.match(result.explicitRuntimeSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(result));
-  await mkdir(f.file(".grok"));
-  assert.match((await runFixture(f, ...args)).error ?? "", /unmanaged configuration source/);
+  await t.test("the probe ignores the parent profile and rejects configuration inside the fixture", async (fixtureTest) => {
+    const f = await directFixture(fixtureTest, "ok", { client: "grok", proofLevel: "receipt-only", tempParent: temp });
+    assert.equal(path.dirname(f.root), temp);
+    const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
+    await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
+    const args = ["--probe-check", ...f.hostFlags];
+    const result = await runFixture(f, ...args);
+    assert.match(result.explicitRuntimeSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(result));
+    await mkdir(f.file(".grok"));
+    assert.match((await runFixture(f, ...args)).error ?? "", /unmanaged configuration source/);
+  });
 });
 
 test("Grok Level 1 pins both auth routes and exact parallel packet settings", async (t) => {
