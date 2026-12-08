@@ -58,6 +58,12 @@ The CLI SHALL report a single one of the following states from the observed evid
 - **WHEN** failed or cancelled jobs have empty step lists and GitHub runner-acquisition failure annotations and there is no competing failure or active work
 - **THEN** the snapshot reports `RUNNER_OUTAGE_RERUNNABLE` with literal `gh run rerun <id> --failed` advice for each affected run
 
+#### Scenario: A verification aggregate fails after a runner acquisition outage
+
+- **WHEN** a single failed `verify` aggregate in a run has one or more failed or cancelled siblings with empty steps and bound GitHub Actions runner-acquisition failure annotations
+- **AND** all other job and check failures are accounted for by verified runner outages or their affected aggregates, and no active work or unresolved threads take precedence
+- **THEN** the snapshot reports `RUNNER_OUTAGE_RERUNNABLE` with the run ID, the verified outage jobs and literal `gh run rerun <id> --failed` advice for each affected run
+
 #### Scenario: Actions reports service degradation
 
 - **WHEN** the exact head has zero Actions runs, CI evidence is missing, and GitHub Status reports Actions degradation or outage
@@ -80,7 +86,7 @@ The CLI SHALL report a single one of the following states from the observed evid
 
 #### Scenario: A measured CI step fails
 
-- **WHEN** a terminal CI job has failing steps
+- **WHEN** a non-aggregate job has a failing step or a failed `verify` aggregate lacks verified same-run runner-outage evidence that accounts for the failures
 - **THEN** the snapshot reports `REAL_CI_FAILURE` with the job and failed step names
 
 ### Requirement: PR snapshot CLI help
