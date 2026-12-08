@@ -143,3 +143,8 @@ The local gate SHALL inspect added or modified top-level repository scripts for 
 
 - **WHEN** a changed script exceeds the bounded read limit
 - **THEN** the gate reports the script path and byte limit
+
+#### Scenario: A changed script fails inspection for a reason other than size
+
+- **WHEN** guarded reading fails because the changed path is unsafe, non-regular, unreadable, or changed during the read
+- **THEN** the gate identifies the script path and inspection failure without attaching the byte-limit diagnostic

@@ -90,6 +90,11 @@ A separate named finish grant SHALL support finite selected credit reservations 
 - WHEN the grant includes `maxZeroCostCiRetries: 1`, a known zero-cost check has a verified transient failure, and a verified equivalent push run for the identical expected SHA has passed
 - **THEN** reserve and perform one specifically scoped retry of that check and verify exact-head results before progress. A changed SHA, unknown cost, exceeded balance, repeated retry, missing evidence or deterministic test failure blocks the bundled action.
 
+#### Scenario: Competing writers attempt the same sequence slot
+
+- **WHEN** two contenders attempt to reserve the same slot from empty journal snapshots
+- **THEN** one contender publishes a valid reservation, the other reports a conflict, and the reopened journal contains exactly one reservation
+
 ### Requirement: Verified post-review PR-fix lineage
 Protected finish SHALL verify post-review PR corrections through exact non-waived review coverage, Git ancestry and candidate evidence. The reviewed SHA SHALL remain truthful through finish readiness, protected finish and archived receipt readback.
 #### Scenario: Exact-head disposition or delta re-review
