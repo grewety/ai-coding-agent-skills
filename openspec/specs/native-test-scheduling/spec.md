@@ -107,7 +107,12 @@ conditions for the candidate.
 
 ### Requirement: Deterministic native CI job shards
 
-The native verification route SHALL cover every file in the discovered `tests/*.test.mjs` inventory exactly once per operating system, using one Ubuntu job, two macOS jobs and four Windows jobs. Each job SHALL execute its selected files through the existing platform fixture scheduler and run the distribution build. The required `verify` check SHALL require every native matrix job to pass when the native route is selected.
+The native verification route SHALL cover every file in the discovered
+`tests/*.test.mjs` inventory exactly once per operating system, using one
+Ubuntu job, three macOS jobs and six Windows jobs. Each job SHALL execute its
+selected files through the existing platform fixture scheduler and run the
+distribution build. The required `verify` check SHALL require every native
+matrix job to pass when the native route is selected.
 
 #### Scenario: Complete native matrix
 
@@ -118,19 +123,16 @@ The native verification route SHALL cover every file in the discovered `tests/*.
 #### Scenario: Balanced Windows CI estimates
 
 - **WHEN** the current Windows test inventory is partitioned for native CI
-- **THEN** the four shards use Windows-specific estimate weights calibrated from PR #313
-- **AND** the four heaviest suites land on distinct shards
-- **AND** delivery operations runs apart from OpenSpec integration, and direct review runs apart from delivery operations and low-touch review
-- **AND** the highest estimated load is at most 1.02 times the lowest
-- **AND** the six-minute wall-clock target is credited only after comparable hosted measurements
+- **THEN** the six shards use platform weights calibrated from Wave 20 and the local delivery-operations split timings
+- **AND** the highest estimated load is at most 1.02 times the lowest and at most 300 seconds
+- **AND** the five-minute wall-clock target is credited only after comparable hosted measurements
 
 #### Scenario: Balanced macOS CI estimates
 
 - **WHEN** the current macOS test inventory is partitioned for native CI
-- **THEN** the two shards use macOS-specific estimate weights calibrated from PR #313
-- **AND** PR-fix lineage runs apart from delivery runtime and direct review
-- **AND** the highest estimated load is at most 1.02 times the lowest
-- **AND** the six-minute wall-clock target is credited only after comparable hosted measurements
+- **THEN** the three shards use platform weights calibrated from Wave 20 and the local delivery-operations split timings
+- **AND** the highest estimated load is at most 1.02 times the lowest and at most 300 seconds
+- **AND** the five-minute wall-clock target is credited only after comparable hosted measurements
 
 ### Requirement: Duration-weighted test-file partitioning
 
@@ -164,6 +166,18 @@ The verification workflow SHALL group runs by workflow and Git ref and cancel su
 
 #### Scenario: Calibrate Windows shard estimates
 
-- **WHEN** partitioning the four Windows jobs for the current inventory
-- **THEN** the test-file estimates account for the Wave 15 job timings
+- **WHEN** partitioning the six Windows jobs for the current inventory
+- **THEN** the estimates account for Wave 20 job timings and the local delivery-operations split timings
 - **AND** the existing exact-coverage, determinism, time and spread requirements still apply
+
+### Requirement: Independently scheduled delivery-operations suites
+
+The delivery-operations tests SHALL run through three independently scheduled
+test files and preserve each existing test and its eligibility to run on
+each platform.
+
+#### Scenario: Discover delivery-operations coverage
+
+- **WHEN** the native test inventory is discovered and assigned to CI jobs
+- **THEN** it includes all three delivery-operations suite files
+- **AND** each existing test is registered once with its existing platform and opt-in guards
