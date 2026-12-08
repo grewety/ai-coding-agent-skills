@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
@@ -55,6 +56,7 @@ const FAILED_STEPS = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"
 const RUNNER_ERROR = /^The job was not acquired by Runner of type (?:hosted|self-hosted) even after multiple attempts[.!]?$/iu;
 
 class ObservationError extends Error {}
+class RetryableObservationError extends ObservationError {}
 
 function requireEvidence(condition, message) {
   if (!condition) throw new ObservationError(message);
@@ -65,13 +67,16 @@ function positiveId(value) {
 }
 
 export function parseArgs(args) {
-  const [repoFlag, repository, prFlag, number] = args;
+  const jsonIndex = args.indexOf("--json");
+  const selectors = jsonIndex === -1 ? args : args.toSpliced(jsonIndex, 1);
+  const [repoFlag, repository, prFlag, number] = selectors;
   const match = typeof repository === "string" &&
     /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_.-]{1,100})$/u.exec(repository);
-  requireEvidence(args.length === 4 && repoFlag === "--repo" && prFlag === "--pr" &&
+  requireEvidence((jsonIndex === -1 || jsonIndex % 2 === 0) &&
+    selectors.length === 4 && repoFlag === "--repo" && prFlag === "--pr" &&
     match && match[0] === repository && ![".", ".."].includes(match[2]) &&
     /^[1-9][0-9]{0,9}$/u.test(number) && String(Number(number)) === number && Number(number) <= 2147483647,
-  "Usage: pr-watch-snapshot.mjs --repo OWNER/REPO --pr NUMBER");
+  "Usage: pr-watch-snapshot.mjs --repo OWNER/REPO --pr NUMBER [--json]");
   return { owner: match[1], repo: match[2], pr: Number(number) };
 }
 
@@ -303,11 +308,10 @@ async function classify({ pr, commit }, checks, threads, runs, api, prefix, tran
       }
     }
   }
-  throw new ObservationError("Evidence does not support a PR snapshot state");
+  throw new RetryableObservationError("Evidence does not support a PR snapshot state");
 }
 
-export async function snapshot(args, transport = liveTransport(), now = Date.now()) {
-  const { owner, repo, pr: number } = parseArgs(args);
+async function observe({ owner, repo, pr: number }, transport, now) {
   const api = endpoint => transport.gh(["api", "--hostname", "github.com", "--method", "GET", endpoint]);
   // GitHub serves GraphQL queries over POST. Both operation documents are fixed queries.
   const query = async document => {
@@ -330,8 +334,9 @@ export async function snapshot(args, transport = liveTransport(), now = Date.now
   const runs = await readRuns(api, prefix, pr.headRefOid, now);
   const result = await classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now);
   const current = await query(HEAD_QUERY);
-  requireEvidence(current.headRefOid === pr.headRefOid && current.mergeStateStatus === pr.mergeStateStatus,
-    "PR head or merge state changed during observation");
+  if (current.headRefOid !== pr.headRefOid || current.mergeStateStatus !== pr.mergeStateStatus) {
+    throw new RetryableObservationError("PR head or merge state changed during observation");
+  }
   const output = { ...result, repository: `${owner}/${repo}`, pr: number,
     head: pr.headRefOid, mergeStateStatus: pr.mergeStateStatus, unresolvedThreads: threads.length,
     workflowRuns: runs.count };
@@ -339,9 +344,20 @@ export async function snapshot(args, transport = liveTransport(), now = Date.now
   return output;
 }
 
-export async function main(args, transport, { stdout, stderr } = process) {
+export async function snapshot(args, transport = liveTransport(), now, waitForRetry = () => delay(1_500)) {
+  const selector = parseArgs(args);
   try {
-    stdout.write(JSON.stringify(await snapshot(args, transport)) + "\n");
+    return await observe(selector, transport, now ?? Date.now());
+  } catch (error) {
+    if (!(error instanceof RetryableObservationError)) throw error;
+    await waitForRetry();
+    return observe(selector, transport, now ?? Date.now());
+  }
+}
+
+export async function main(args, transport, { stdout, stderr, waitForRetry } = process) {
+  try {
+    stdout.write(JSON.stringify(await snapshot(args, transport, undefined, waitForRetry)) + "\n");
     return 0;
   } catch (error) {
     const message = error instanceof ObservationError ? error.message : "PR snapshot transport or response failed";

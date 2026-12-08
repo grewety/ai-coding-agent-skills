@@ -221,6 +221,19 @@ Driver repair genuine logic, integrity or custody defects with regression
 coverage, then reverify and obtain the applicable independent disposition.
 A trust-model objection gives no clearance for a concrete defect.
 
+## Retire Supervisor panes on rotation
+
+Follow the [Wave-Train retirement procedure](wave-train.md#retire-old-supervisor-panes)
+on the selected qualified Herdr route. Bind `prior_supervisor_handle` to the
+retiring pane, verified wiki workspace and native Supervisor session. Verify
+live turn startup and exact prompt ingestion in the visible successor pane,
+then focus it and read back focus before closing anything. By default close
+only verified stale Supervisor panes in that workspace. On boot the successor
+uses the passed handle to close the retiring predecessor after verifying the
+bindings. Preserve active Driver panes, unrelated operator shells and panes
+with missing identity or workspace evidence. Keep the predecessor open
+whenever successor startup, ingestion or focus is uncertain.
+
 ## Plan for a second PR-fix review packet
 
 If an eligible targeted PR-fix delta review might need a second packet, ask

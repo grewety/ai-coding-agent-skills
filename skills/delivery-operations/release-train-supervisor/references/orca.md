@@ -30,3 +30,16 @@ live Git and GitHub before a governance action.
 For a live qualification, pin the Orca, host and native client versions and demonstrate a fresh terminal launch, request acceptance, working and waiting, same-session approval and denial, wake-up and rearm, completion and stale or lost transport recovery. Distinguish Orca and native evidence; do not patch vendor hooks or treat fixtures as a live pilot. A stopped runtime is an observation, not authorization to open a GUI. Orca same-session worker interaction requires a separate worker qualification; Direct-CLI remains available.
 
 The native Windows pilot used Orca 1.4.251 and Codex CLI 0.172.0 in a disposable terminal. It verified executable discovery, terminal launch, `input_accepted` with a request ID, same-ID receipt replay, rendered screen readback, rediscovery after a stale-handle probe, and close. A real handle rotation was outside the observed rediscovery. The pilot returned no `turn_started` observation or `agentWait` verdict. The bounded exit wait timed out and Codex ran without a native approval prompt. Keep early wake, wait success, same-session approval and denial, and real handle rotation unqualified on this route. Use read-only inspection until the required dispatch and interaction capabilities are independently qualified on the selected host and session.
+
+## Retire Supervisor panes on rotation
+
+Use the [Wave-Train retirement procedure](wave-train.md#retire-old-supervisor-panes)
+only on an Orca route qualified for startup, exact prompt ingestion, pane
+focus and close. Bind `prior_supervisor_handle` to the retiring terminal and
+its native Supervisor session in the wiki workspace. After verifying the
+live turn and prompt in the visible successor pane, focus it and verify focus.
+Close verified stale Supervisor panes in that workspace by default. On boot
+the successor uses the passed handle to close the retiring predecessor after
+the same checks. A transport receipt by itself leaves cleanup pending.
+Keep Driver panes, operator shells and any pane with uncertain identity or
+workspace open. Neither default cleanup nor a stale handle extends qualification.
