@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const lifecycleCli = fileURLToPath(new URL("../scripts/worktree-lifecycle.mjs", import.meta.url));
+const archiveCli = fileURLToPath(new URL("../scripts/archive-change.mjs", import.meta.url));
+const yamlPackage = '{"name":"yaml","version":"0.0.0-fixture"}\n';
+const run = (cwd, executable, ...args) => execFileSync(executable, args, {
+  cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+});
+const git = (repo, ...args) => run(repo, "git", ...args).trim();
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lifecycle-"));
+  const repo = path.join(root, "primary");
+  const worktree = path.join(root, "linked checkout");
+  const link = path.join(worktree, "node_modules");
+  t.after(() => {
+    if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  fs.mkdirSync(repo);
+  git(repo, "init", "-b", "main");
+  git(repo, "config", "user.name", "Lifecycle Fixture");
+  git(repo, "config", "user.email", "fixture@example.invalid");
+  fs.writeFileSync(path.join(repo, ".gitignore"), "/node_modules\n");
+  git(repo, "add", ".gitignore");
+  commit(repo);
+  const manifest = path.join(repo, "node_modules", "yaml", "package.json");
+  fs.mkdirSync(path.dirname(manifest), { recursive: true });
+  fs.writeFileSync(manifest, yamlPackage);
+  return { repo, worktree, link, manifest };
+}
+
+function commit(repo) {
+  git(repo, "commit", "--no-gpg-sign", "-m", "fixture");
+}
+
+function lifecycle(repo, worktree, action, ...args) {
+  return JSON.parse(run(repo, process.execPath, lifecycleCli, action,
+    "--repo", repo, "--worktree", worktree, "--skip-ff", "--json", ...args));
+}
+
+test("lifecycle CLI retires a native directory link and preserves the primary package", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const before = fs.statSync(manifest, { bigint: true });
+  assert.equal(lifecycle(repo, worktree, "create", "--branch", "topic").linkedNodeModules, true);
+  assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+  assert.equal(fs.realpathSync(link), fs.realpathSync(path.dirname(path.dirname(manifest))));
+  assert.equal(lifecycle(repo, worktree, "retire").deletedBranch, true);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+  const after = fs.statSync(manifest, { bigint: true });
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.mtimeNs, before.mtimeNs);
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+test("retirement refuses a real dependency directory and preserves both checkouts", async t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  createWorktree({ repo, worktree, branch: "topic", linkNodeModules: false });
+  fs.mkdirSync(link);
+  const witness = path.join(link, "witness");
+  fs.writeFileSync(witness, "keep");
+  assert.throws(() => retireWorktree({ repo, worktree }), /not a symlink or junction/);
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
+  assert.equal(fs.readFileSync(witness, "utf8"), "keep");
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+test("retirement stops on unlink refusal or a surviving link", async t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  createWorktree({ repo, worktree, branch: "topic" });
+  const refused = () => { throw new Error("unlink refused"); };
+  assert.throws(() => retireWorktree({ repo, worktree, unlink: refused }), /unlink refused/);
+  assert.throws(() => retireWorktree({ repo, worktree, unlink: () => {} }), /still exists/);
+  assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+const currentSpec = (repo, capability) => path.join(repo, "openspec", "specs", capability, "spec.md");
+const metadata = capability => `---\nmetadata_version: 1\nartifact: spec\ncapability: ${capability}\n---\n`;
+const requirements = "## Requirements\n\n### Requirement: Fixture\n\nThe system SHALL keep the fixture.\n\n"
+  + "#### Scenario: Fixture exists\n\n- **WHEN** validation runs\n- **THEN** the fixture remains\n";
+
+function spec(repo, capability, source) {
+  const file = currentSpec(repo, capability);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, source);
+  return file;
+}
+
+test("archive CLI repairs a new current spec and preserves existing frontmatter byte for byte", t => {
+  const { repo } = fixture(t);
+  const existing = capability => metadata(capability) + "# Existing Specification\n\n"
+    + "## Purpose\n\nPreserve the current fixture capability.\n\n";
+  spec(repo, "existing", existing("existing") + requirements);
+  git(repo, "add", "openspec");
+  commit(repo);
+  const modifiedContent = existing("existing") + requirements + "\nAdditional text.\n";
+  const modified = spec(repo, "existing", modifiedContent);
+  const fresh = spec(repo, "promoted", "# Promoted Specification\n\n" + requirements);
+  const native = spec(repo, "native", metadata("native") + "# Native Specification\n\n## Purpose\n\n"
+    + "TBD - created by archiving change add-fixture. Update Purpose after archive.\n\n" + requirements);
+  const result = JSON.parse(run(repo, process.execPath, archiveCli, "--repo", repo,
+    "--change-id", "add-fixture", "--skip-openspec-cli", "--json"));
+  assert.deepEqual(result.repaired, ["openspec/specs/native/spec.md", "openspec/specs/promoted/spec.md"]);
+  const repaired = fs.readFileSync(fresh, "utf8");
+  assert.ok(repaired.startsWith(metadata("promoted")));
+  assert.match(repaired, /\n## Purpose\n\n[^\n]{50,}\n/);
+  assert.ok(repaired.endsWith(requirements));
+  assert.equal(fs.readFileSync(modified, "utf8"), modifiedContent);
+  const repairedNative = fs.readFileSync(native, "utf8");
+  assert.ok(repairedNative.startsWith(metadata("native")));
+  assert.match(repairedNative, /\n## Purpose\n\n[^\n]{50,}\n/);
+  assert.doesNotMatch(repairedNative, /TBD/);
+});
+
+test("archive rejects out-of-scope Git paths before and after the archive runner", async t => {
+  const { repo } = fixture(t);
+  const { archiveChanges } = await import("../scripts/archive-change.mjs");
+  const outside = path.join(repo, "unexpected.txt");
+  fs.writeFileSync(outside, "untracked");
+  await assert.rejects(archiveChanges({
+    repo, changeIds: ["fixture"], runOpenSpec: () => assert.fail("runner was called"),
+  }), /outside openspec/);
+  fs.unlinkSync(outside);
+  fs.mkdirSync(path.join(repo, "openspec", "changes", "fixture"), { recursive: true });
+  await assert.rejects(archiveChanges({
+    repo, changeIds: ["fixture"], runOpenSpec: () => fs.writeFileSync(outside, "from runner"),
+  }), /outside openspec/);
+});
+
+test("archive refuses oversized promoted specs before rewriting them", async t => {
+  const { repo } = fixture(t);
+  const { archiveChanges } = await import("../scripts/archive-change.mjs");
+  const original = "# Oversized\n\n" + "é".repeat(22500);
+  const file = spec(repo, "oversized", original);
+  await assert.rejects(archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true }), /45000 bytes/);
+  assert.equal(fs.readFileSync(file, "utf8"), original);
+});

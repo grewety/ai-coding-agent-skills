@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  constants, lstatSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { stringify } from "yaml";
+import { git } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
+import { validCapabilityPath } from "../skills/software-development/openspec-delivery/scripts/planning-inventory.mjs";
+import { checkedPath, checkoutRoot, within } from "./worktree-lifecycle.mjs";
+import { validateMetadata } from "./validate-openspec-metadata.mjs";
+
+const specLimit = 45000;
+const specPath = /^openspec\/specs\/(.+)\/spec\.md$/;
+const frontmatter = /^---\r?\n[\s\S]*?\r?\n---\r?\n/;
+const generatedPurpose = /^(## Purpose[ \t]*\r?\n(?:[ \t]*\r?\n)*)TBD - created by archiving change [a-z0-9-]+\. Update Purpose after archive\.[ \t]*(?=\r?$)/m;
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function openSpecCommand() {
+  if (process.platform !== "win32") return ["openspec"];
+  const isFile = file => statSync(file, { throwIfNoEntry: false })?.isFile();
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter).filter(path.isAbsolute)) {
+    const executable = path.join(dir, "openspec.exe");
+    if (isFile(executable)) return [executable];
+    if (!["openspec.cmd", "openspec.ps1"].some(name => isFile(path.join(dir, name)))) continue;
+    const modules = path.basename(dir).toLowerCase() === ".bin" ? path.dirname(dir) : path.join(dir, "node_modules");
+    const entry = path.join(modules, "@fission-ai", "openspec", "bin", "openspec.js");
+    if (isFile(entry)) return [process.execPath, entry];
+  }
+  throw new Error("OpenSpec executable or npm Node entry point not found on PATH");
+}
+
+function nativeRunner(args, repo) {
+  const [command, ...prefix] = openSpecCommand();
+  return execFileSync(command, [...prefix, ...args], {
+    cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000,
+    env: { ...process.env, OPENSPEC_TELEMETRY: "0" },
+  });
+}
+
+function bindNativeChange(repo, changeId, active) {
+  const status = JSON.parse(nativeRunner(["status", "--change", changeId, "--json"], repo));
+  if (status.planningHome?.kind !== "repo" || typeof status.root?.path !== "string" ||
+      typeof status.changeRoot !== "string" || path.relative(repo, status.root.path) ||
+      path.relative(active, status.changeRoot)) {
+    throw new Error(`OpenSpec resolved ${changeId} outside the selected repository change directory`);
+  }
+}
+
+function scopedChanges(repo, head) {
+  if (git(repo, "rev-parse", "--verify", "HEAD").trimEnd() !== head) {
+    throw new Error("Git HEAD changed during archive");
+  }
+  // Disable rename detection so moves across the scope expose both paths.
+  const records = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+    "--no-renames", "--ignore-submodules=none").split("\0").filter(Boolean);
+  if (git(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", "openspec")) {
+    throw new Error("Ignored OpenSpec files cannot be included in the archive diff");
+  }
+  return records.map(record => {
+    const name = record.slice(3);
+    if (!name.startsWith("openspec/")) throw new Error(`Change outside openspec/: ${name}`);
+    return name;
+  });
+}
+
+function checkOpenSpecTree(directory) {
+  const info = checkedPath(directory);
+  if (info.isDirectory()) {
+    for (const name of readdirSync(directory)) checkOpenSpecTree(path.join(directory, name));
+  } else if (!info.isFile() || info.nlink !== 1) {
+    throw new Error(`Expected an ordinary OpenSpec file: ${directory}`);
+  }
+}
+
+function assertArchived(openspec, id) {
+  const changes = path.join(openspec, "changes");
+  const archive = path.join(changes, "archive");
+  if (lstatSync(path.join(changes, id), { throwIfNoEntry: false }) ||
+      !checkedPath(archive, { allowMissing: true })?.isDirectory() ||
+      !readdirSync(archive).some(name => /^\d{4}-\d{2}-\d{2}-/.test(name) && name.slice(11) === id &&
+        lstatSync(path.join(archive, name)).isDirectory())) {
+    throw new Error(`OpenSpec did not move ${id} to a dated archive directory`);
+  }
+}
+
+function promotedSource(source, capability) {
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const header = frontmatter.exec(source)?.[0];
+  if (!header && /^\uFEFF?---(?:\r?\n|$)/.test(source)) {
+    throw new Error(`Malformed frontmatter on promoted spec: ${capability}`);
+  }
+  const identity = stringify({ metadata_version: 1, artifact: "spec", capability }).replaceAll("\n", eol);
+  const purpose = `Define the requirements and acceptance scenarios for the ${capability} capability.`;
+  let body = source.slice(header?.length ?? 0);
+  if (!/^## Purpose[ \t]*\r?$/m.test(body)) {
+    const title = /^# [^\r\n]+(?:\r?\n|$)/m.exec(body);
+    if (!title) throw new Error(`Expected an OpenSpec title on promoted spec: ${capability}`);
+    const position = title.index + title[0].length;
+    body = body.slice(0, position) + `${eol}## Purpose${eol}${eol}${purpose}${eol}${eol}`
+      + body.slice(position);
+  } else {
+    body = body.replace(generatedPurpose, (_, heading) => heading + purpose);
+  }
+  return (header ?? `---${eol}${identity}---${eol}`) + body;
+}
+
+function replaceFile(repo, file, source, mode) {
+  if (!within(repo, file) || !checkedPath(file).isFile()) throw new Error("Unsafe promoted spec path");
+  const temporary = path.join(path.dirname(file), `.archive-${randomUUID()}.tmp`);
+  writeFileSync(temporary, source, {
+    flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
+    mode: mode & 0o777,
+  });
+  try {
+    checkedPath(file);
+    renameSync(temporary, file);
+  } finally {
+    if (lstatSync(temporary, { throwIfNoEntry: false })) unlinkSync(temporary);
+  }
+}
+
+function repairPromotedSpecs(repo, head, changes) {
+  const tracked = new Set(git(repo, "ls-tree", "-r", "--name-only", "-z", head, "--", "openspec/specs").split("\0"));
+  const repairs = [];
+  for (const name of new Set(changes)) {
+    const spec = specPath.exec(name);
+    if (!spec) continue;
+    const [, capability] = spec;
+    if (!validCapabilityPath(capability)) throw new Error(`Invalid capability path: ${name}`);
+    const file = path.resolve(repo, name);
+    if (!within(path.join(repo, "openspec", "specs"), file)) throw new Error(`Unsafe spec path: ${name}`);
+    const info = checkedPath(file, { allowMissing: true });
+    if (!info) continue; // Removed specs have no postimage.
+    if (!info.isFile()) throw new Error(`Expected a spec file: ${name}`);
+    if (info.size > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes`);
+    if (tracked.has(name)) continue;
+    const source = decoder.decode(readFileSync(file));
+    const repaired = promotedSource(source, capability);
+    if (Buffer.byteLength(repaired) > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes with metadata`);
+    if (repaired !== source) repairs.push({ name, file, repaired, mode: info.mode });
+  }
+  for (const { file, repaired, mode } of repairs) replaceFile(repo, file, repaired, mode);
+  return repairs.map(({ name }) => name).sort();
+}
+
+export async function archiveChanges({
+  repo: repoInput, changeIds, skipOpenSpecCli = false, runOpenSpec = nativeRunner,
+}) {
+  if (!Array.isArray(changeIds) || !changeIds.length || new Set(changeIds).size !== changeIds.length ||
+      changeIds.some(id => typeof id !== "string" || id.length > 200 ||
+        !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(id) || id === "archive")) {
+    throw new Error("Expected one or more distinct OpenSpec change IDs");
+  }
+  const repo = checkoutRoot(repoInput);
+  const openspec = path.join(repo, "openspec");
+  const head = git(repo, "rev-parse", "--verify", "HEAD").trimEnd();
+  let changes = scopedChanges(repo, head);
+  checkOpenSpecTree(openspec);
+  if (!skipOpenSpecCli) {
+    // Validate all selected directories before archiving the first change.
+    for (const id of changeIds) {
+      const active = path.join(openspec, "changes", id);
+      if (!checkedPath(active).isDirectory()) throw new Error(`Expected an active change directory: ${id}`);
+      if (runOpenSpec === nativeRunner) bindNativeChange(repo, id, active);
+    }
+    for (const id of changeIds) {
+      await runOpenSpec(["archive", id, "--yes"], repo);
+      changes = scopedChanges(repo, head);
+      checkOpenSpecTree(openspec);
+      assertArchived(openspec, id);
+    }
+  }
+  const repaired = repairPromotedSpecs(repo, head, changes);
+  if (!skipOpenSpecCli) await runOpenSpec(["validate", "--all", "--strict"], repo);
+  await validateMetadata({ root: repo, requireIssue: true });
+  scopedChanges(repo, head);
+  return { ok: true, changeIds, repaired, skippedOpenSpecCli: skipOpenSpecCli };
+}
+
+async function main(args) {
+  const { values } = parseArgs({ args, options: {
+    repo: { type: "string" },
+    "change-id": { type: "string", multiple: true },
+    "skip-openspec-cli": { type: "boolean" },
+    json: { type: "boolean" },
+  } });
+  const result = await archiveChanges({
+    repo: values.repo, changeIds: values["change-id"], skipOpenSpecCli: values["skip-openspec-cli"],
+  });
+  console.log(values.json ? JSON.stringify(result) : result.skippedOpenSpecCli
+    ? "Validated the existing OpenSpec diff"
+    : `Archived and validated: ${result.changeIds.join(", ")}`);
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch(error => {
+    console.error(process.argv.includes("--json") ? JSON.stringify({ ok: false, error: error.message }) : error.message);
+    process.exitCode = 1;
+  });
+}
