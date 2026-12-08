@@ -201,6 +201,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     // remains eligible even if the other member of each pair was placed.
     const pairs = separate.filter(pair => pair.includes(name));
     const eligible = bins.filter(bin => !pairs.some(pair => pair.some(file => bin.files.includes(file))));
+    if (eligible.length === 0) throw new Error(`No eligible shard for ${name} with ${platform}/${total} hotspot constraints`);
     const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ? candidate : lightest);
     bin.files.push(name);
     bin.duration += duration;
