@@ -1,12 +1,11 @@
 import path from "node:path";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
 import { directAdapter, invocation } from "./review-direct-adapters.mjs";
-import { digest, equal, fields, fileLimit, hash, maxPackets, jsonBytes, need, parseStrictJson, relative, text, utf8, uuid } from "./review-inputs.mjs";
+import { digest, equal, fields, hash, jsonBytes, need, parseStrictJson, relative, text, utf8, uuid } from "./review-inputs.mjs";
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream, boundModel, evidenceForReport, jsonl, reviewAnswer, safeReport } from "./review-direct-supervisor.mjs";
 export { sanitizeNative } from "./review-direct-supervisor.mjs";
 import { directRuntime, mixedReviewerExecution, packetConcurrency } from "./review-preflight.mjs";
-import { legacyReviewIdentity } from "./worker-handoff.mjs";
 
 // Only errors emitted by the receipt frame parser qualify for a framing retry.
 // Proof, process, binding, JSON and coverage failures must never be retried as
@@ -424,37 +423,9 @@ export function candidateResult(expected, runtime, attempts, files, describe) {
 
 export const describeFile = (directory, name, bytes) => ({ path: path.join(directory, name), sha256: hash(bytes), bytes: bytes.length });
 
-export function deduplicateAttachments(request, files, common) {
-  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
-    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
-    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
-  const removed = [];
-  for (const name of Object.keys(request.attachments).sort()) {
-    const context = `context/${name}`;
-    const covered = ['target/', 'base/', 'plan/'].map((prefix) => prefix + name).find((candidate) => files.has(candidate) &&
-      files.get(context)?.equals(files.get(candidate)));
-    if (!protectedPaths.has(name) && covered) {
-      const index = common.indexOf(context);
-      need(index >= 0, "Deduplication target is missing from the common inventory");
-      common.splice(index, 1, covered); files.delete(context); removed.push(name);
-    }
-  }
-  return removed;
-}
-
-export function scanExport(name, bytes) {
-  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
-    "Suspect export path");
-  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
-  const source = utf8(bytes);
-  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
-    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
-    "Suspect export content");
-}
-
-export function legacyReviewStatus(directory, expect, count, outcome, resultBytes, requestBytes) {
+export function legacyReviewStatus(directory, expect, identity, count, outcome, resultBytes, requestBytes) {
   return {
-    schemaVersion: 1, ...legacyReviewIdentity(expect), requestSha256: expect.requestSha256, exportSha256: expect.exportSha256,
+    schemaVersion: 1, ...identity, requestSha256: expect.requestSha256, exportSha256: expect.exportSha256,
     configurationSha256: expect.configurationSha256, model: expect.model, phase: outcome.observed.phase, count,
     ...(packetConcurrency(expect.packetConcurrency) > 1 ?
       { packetConcurrency: expect.packetConcurrency, schedule: outcome.observed.schedule } : {}),
@@ -523,29 +494,57 @@ export function directReviewArtifacts({ directory, request, expect, launches, sc
   return { coverage, proof, runtime, reviewerExecution, handoff, approach, result, files, status };
 }
 
-export function packetize(diff, entries, limit, fits = () => true) {
-  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
-  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
-  const result = [];
-  let current = { diff: "", paths: [], units: [] };
-  for (const [file, section] of sections.entries()) {
-    const [header, ...hunks] = section.split(/(?=^@@ )/m);
-    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
-    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
-    for (const [part, unit] of units.entries()) {
-      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
-      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
-        !fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit))) {
-        result.push(current);
-        current = { diff: "", paths: [], units: [] };
+export function validateExportHostPaths(prepared, protectedRoots, tempDirectory, username) {
+  const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
+  const temp = normalize(tempDirectory).replace(/\/+$/, "");
+  const privateTemp = /^\/(?:private\/)?(?:var\/)?tmp$/.test(temp) ? "" : temp;
+  username = username.toLowerCase();
+  const roots = [...protectedRoots, privateTemp]
+    .filter((root) => typeof root === "string").map(normalize).filter((root) => root.length > 3);
+  const syntheticOwner = /^(?:alice|bob|example|fixture|synthetic|u|%username%)$/;
+  const syntheticHome = (owner, location) => syntheticOwner.test(owner) ||
+    /^(?:\/home\/operator\/\.hermes|(?:c:)?\/users\/public(?:\/shared)?)$/.test(location);
+  const unclassified = "Review export contains an unclassified host path";
+  const operatorPath = "Review export contains an operator host path";
+  for (const [name, bytes] of prepared.files) {
+    const raw = utf8(bytes);
+    const source = normalize(raw);
+    const trackedTest = /^(base|target)\/tests\//.test(name);
+    need(roots.every((root) => !source.includes(root)), operatorPath);
+    if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
+    for (const [, location, owner] of source.matchAll(/(?:^|[^a-z0-9_/-]|file:\/\/\/?)((?:[a-z]:)?\/(?:users|home)\/([^/\s"'`<>()[\],;]+)[^\s"'`<>]*)/g)) {
+      need(owner !== username, operatorPath);
+      need(!trackedTest || syntheticHome(owner, location.replace(/[)\]},;]+$/, "")),
+        unclassified);
+    }
+    for (const [, location] of raw.matchAll(/(?:^|[\s"'`([{=,])((?:\\{2}|\\{4}|\/\/)[a-z0-9][a-z0-9._-]+[\\/]+[a-z0-9][^\s"'`<>]*)/gim)) {
+      need(trackedTest && (/^\\{2}tools\\{2}herdr\.exe$/i.test(location) ||
+        /^\/+(?:server\/share(?:\/(?:project|rules|\$\{prefix\}\/proposal\.md))?|fixture\/share\/\.codex\/config\.toml|files\.example\/shared)$/.test(normalize(location))),
+      unclassified);
+    }
+    if (!trackedTest) {
+      need(!/(?:^|[\s"'`(=,])(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+/m.test(source),
+        unclassified);
+      continue;
+    }
+    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])([c]:\/program files\/orca ide\/orca\.exe(?=["'`]|$)|(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[^\s"'`<>]*)/gm)) {
+      const fixturePath = location.replace(/[)\]},;]+$/, "");
+      // Check the normalization fixture's resolved root.
+      if (/^c:\/fixture\/\.\.\/\.codex\/config\.toml$/.test(fixturePath) &&
+          name.slice(name.indexOf("/")) === "/tests/implementer-observations.test.mjs") {
+        need(roots.every((root) => !path.posix.normalize(fixturePath).includes(root)), operatorPath);
+        continue;
       }
-      need(fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit), "Whole packet Read budget exceeded");
-      current.diff += unit;
-      current.paths = [...new Set([...current.paths, ...entries[file].paths])].sort();
-      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
+      const homes = [...fixturePath.matchAll(/\/(?:users|home)\/([^/]+)/g)];
+      need(homes.every(([, owner]) => owner !== username), operatorPath);
+      const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
+        /^(?:[a-z]:)?\/(?:users|home)\//.test(fixturePath) ||
+        /^[cd]:\/workspace(?:\/|$)/.test(fixturePath) ||
+        /^c:\/(?:sibling|work|worktree|pilot|tools|standalone)(?:\/|$)/.test(fixturePath) ||
+        /^(?:c:\/(?:a|repo\/linked|program files\/orca ide\/orca\.exe|other(?:\/config\.toml)?|private(?:\/(?:records(?:\/changes)?|sibling))?)|d:\/(?:private\/rules|alice\/(?:roaming|local)|unrelated|project\/\.git\/worktrees\/review(?:\/n)?)|\/private\/rules)$/.test(fixturePath);
+      need(synthetic && !fixturePath.split("/").includes("..") &&
+        homes.every(([, owner]) => syntheticHome(owner, fixturePath)),
+        unclassified);
     }
   }
-  result.push(current);
-  need(result.length <= maxPackets, "Diff packet count limit exceeded");
-  return result;
 }

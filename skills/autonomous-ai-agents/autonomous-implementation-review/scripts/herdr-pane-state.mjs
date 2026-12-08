@@ -327,5 +327,3 @@ export function cleanupInteractionView({
   }
   return { removed: true, preserved: false, viewId };
 }
-
-const streamLimits = Object.freeze({ stdoutLimit: 4 * 1024 * 1024, stderrLimit: 1024 * 1024 });

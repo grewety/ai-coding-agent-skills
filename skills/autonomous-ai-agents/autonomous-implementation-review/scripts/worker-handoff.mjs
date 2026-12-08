@@ -11,7 +11,7 @@ import { chmod, lstat, mkdir, mkdtemp, open, link, realpath, statfs, unlink } fr
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { validateExportHostPaths } from "./review-preflight.mjs";
+import { validateExportHostPaths } from "./review-direct-receipt.mjs";
 
 const reviewSnapshots = new AsyncLocalStorage();
 

@@ -559,6 +559,8 @@ export function resolveLegacyRouteRequest({ route, records = CANDIDATE_RECORDS, 
   throw new Error(`Unknown legacy route: ${route}`);
 }
 
+const streamLimits = Object.freeze({ stdoutLimit: 4 * 1024 * 1024, stderrLimit: 1024 * 1024 });
+
 export async function executeTerminalAdapterAttempt(options) {
   const { directory, request, excludedRoots, roleBinding, scratchRoot, runtime } = options;
   const protectedRoots = [directory, request.identity.workspace, ...excludedRoots];

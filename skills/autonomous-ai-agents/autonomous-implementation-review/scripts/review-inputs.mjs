@@ -1,6 +1,6 @@
 import { relocatedPlan } from "./review-direct-worktree.mjs";
 import { reviewDiff } from "./review-direct-supervisor.mjs";
-export { relocatedPlan, scanExport, packetize };
+export { deduplicateAttachments, relocatedPlan, scanExport, packetize };
 import { privatePath } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { customPlanningPath, intentAdrAdopted, planningBudget, planningLayout, validatePlanningInputs, verifyAdrInventory } from "./planning-inventory.mjs";
@@ -11,10 +11,8 @@ import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSy
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
-import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter, simpleGitConfig, scanExport, packetize } from "./review-preflight.mjs";
+import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter, deduplicateAttachments, simpleGitConfig, scanExport, packetize } from "./review-preflight.mjs";
 export { normalizeTasks } from "./worker-handoff.mjs";
-import { deduplicateAttachments } from "./review-direct-receipt.mjs";
-export { deduplicateAttachments } from "./review-direct-receipt.mjs";
 
 export const need = (condition, message) => { if (!condition) throw new Error(message); };
 export const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");

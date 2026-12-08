@@ -140,7 +140,7 @@ async function verify(directory, request, expect, prepared) {
   for (const [name, bytes] of Object.entries(reconstructed.files)) {
     need((await readSealed(directory, name, totalLimit)).equals(bytes), "Extracted report or lifecycle differs from raw capture");
   }
-  need(statusBytes.equals(jsonBytes(legacyReviewStatus(directory, expect, status.count, reconstructed, resultBytes, requestBytes))),
+  need(statusBytes.equals(jsonBytes(legacyReviewStatus(directory, expect, legacyReviewIdentity(expect), status.count, reconstructed, resultBytes, requestBytes))),
     "Status differs from verified handover");
   need(equal((await readdir(directory)).sort(), ["raw", "status.json", "request.md", "result.json",
     ...Object.keys(reconstructed.files)].sort()), "Handover inventory mismatch");
@@ -241,7 +241,7 @@ export async function runReview({ request, expect, prepared, directory, excluded
     for (const [name, bytes] of Object.entries(reconstructed.files)) await writeClosed(path.join(directory, name), bytes, true);
     await writeClosed(path.join(directory, "result.json"), reconstructed.resultBytes, true);
   }
-  const status = jsonBytes(legacyReviewStatus(directory, expect, count, reconstructed,
+  const status = jsonBytes(legacyReviewStatus(directory, expect, legacyReviewIdentity(expect), count, reconstructed,
     await readSealed(directory, "result.json", totalLimit), await readSealed(directory, "request.md", totalLimit)));
   await writeClosed(path.join(directory, "status.json"), status, true);
   await sealDirectories(directory);
