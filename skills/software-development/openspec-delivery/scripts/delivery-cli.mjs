@@ -5,8 +5,8 @@ import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
 import { contractChangePaths, resolveDeliveryPolicy } from "./delivery-policy.mjs";
-import { deliveryDecision, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
-import { deliveryStatus, preflight } from "./delivery-status.mjs";
+import { admissionDecision, deliveryDecision, deliveryObservations, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
+import { closeoutStatus, deliveryStatus, preflight, proposalStatus } from "./delivery-status.mjs";
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
@@ -278,23 +278,9 @@ async function deliveryEvaluation(input, options) {
     try { handoff = await readDeliveryHandover(input, reviewContext); }
     catch { invalidHandover = true; }
   }
-  let decision;
-  if (input.restrictions?.inspect === true) decision = { action: "inspect", reason: null };
-  else if (shortFailure) decision = shortFailure;
-  else if (awaitingApproval) decision = { action: "queue", reason: "EXACT_APPROVAL_PENDING" };
-  else if (input.shortDecision && !shortAuthority?.grant) decision = { action: "queue", reason: "LOCAL_AUTHORITY_PENDING" };
-  else if (!implementation) decision = { action: "queue", reason: "DEDICATED_WORKSPACE_PENDING" };
-  else if (input.deliveryPhase === "dispatch" && implementation.dirty && !delegation?.timeoutContinuation)
-    decision = { action: "stop", reason: "WORKSPACE_DIRTY" };
-  else if (candidateFailure) {
-    decision = /Goal Contract|Approved plan digest|Planning content|Native outcome task/.test(candidateFailure) ?
-      { action: "stop", reason: "DIRECTION_DRIFT_CHOICE", clause: /scope/.test(candidateFailure) ? "scope" :
-        policy.mode === "goal-first" ? "goal-contract" : "frozen-plan", detail: candidateFailure } :
-      { action: "stop", reason: "CANDIDATE_IDENTITY_UNVERIFIED", detail: candidateFailure };
-  } else if (delegationFailure) decision = { ...delegationFailure, commits: false, remoteWrites: false, tasksComplete: false };
-  else if (invalidHandover || (input.attempt?.id && !handoff && !(delegated && input.handover) && input.attempt.id !== delegation?.id.attempt)) {
-    decision = { action: "stop", reason: "HANDOVER_UNVERIFIED" };
-  } else {
+  let decision = admissionDecision({ input, policy, implementation, shortFailure, awaitingApproval, shortAuthority,
+    delegation, candidateFailure, delegationFailure, invalidHandover, handoff, delegated });
+  if (!decision) {
     const checked = input.deliveryPhase === "dispatch" ? checkedPreflight(input, policy, delegation) : null;
     let correctionAncestryVerified = false;
     try {
@@ -312,23 +298,8 @@ async function deliveryEvaluation(input, options) {
         correctionAncestryVerified = true;
       }
     } catch { /* A missing or repinned correction boundary fails closed. */ }
-    const active = delegation?.result?.runtime;
-    const observations = { ...input.observed, preflightReady: checked?.ready, correctionAncestryVerified,
-      humanInput: handoff?.active?.state === "waiting" ? "waiting" : input.observed?.humanInput };
-    if (delegation) {
-      observations.ownership = delegation.phase === "dispatch" ? "runtime-admission" : "exclusive";
-      if (active) observations.activeAttempt = {
-        group: groups?.find((group) => group.taskIds.includes(delegation.id.task))?.id ?? null,
-        implementerSession: active.session,
-      };
-      if (snapshot) {
-        const corrections = delegation.history.filter(({ transition }) => transition === "review-correction");
-        const history = observations.correctionHistory;
-        observations.delegatedCorrectionHistoryVerified = correctionAncestryVerified && history.length >= corrections.length &&
-          (delegation.launch?.transition !== "review-correction" || history.some(({ rejectedSha, successorSha }) =>
-            rejectedSha === delegation.grant.head && successorSha === snapshot.head));
-      }
-    }
+    const observations = deliveryObservations({ input, preflightReady: checked?.ready, correctionAncestryVerified,
+      delegation, groups, snapshot, handoff });
     let gateRun;
     try { gateRun = input.gateRun ? retainedJson(input.gateRun) : null; }
     catch (error) { if (!delegated) throw error; }
@@ -459,14 +430,7 @@ export async function deliveryCommand(command, input, options) {
           remoteWrites: false, profileWrites: false };
       }
       const id = closeout.identity;
-      const next = !["closed", "sync-assessment"].includes(closeout.action) || closeout.sync && closeout.sync.action !== "sync-verified";
-      const base = { ...deliveryStatus({ change: input.change }), state: closeout.archiveAccepted ?
-        ((closeout.cleanupAction ?? closeout.action) === "closed" ? "closed" : "cleanup-pending") : "protected-closeout",
-      mode: id?.mode ?? null, candidateSha: id?.candidate ?? null, planDigest: id?.planDigest ?? null,
-      ...(closeout.proofLevel ? { proofLevel: closeout.proofLevel, reviewProof: closeout.reviewProof,
-        closureReviewProof: closeout.closureReviewProof ?? null } : {}),
-      stopPredicate: closeout.reason ?? closeout.sync?.reason ?? null,
-      recommendedNextAction: next ? { code: "PROTECTED_CLOSEOUT_NEXT", subject: input.change } : null };
+      const base = closeoutStatus(input.change, closeout);
       return { ...closeout, status: decorateStatus(base, input, { policy: id, identity: id,
         implementation: id ? { workspace: id.workspace, branch: id.branch, head: id.candidate } : null },
       { closeout, evidence: closeout.readback, detail: closeout.detail,
@@ -475,13 +439,7 @@ export async function deliveryCommand(command, input, options) {
     case "proposal": {
       try {
         const result = await assessProposal(input);
-        const base = deliveryStatus({ change: input.change });
-        if (result.policy) base.mode = result.policy.mode;
-        if (result.policy?.proofLevel) {
-          base.proofLevel = result.policy.proofLevel;
-          base.reviewProof = result.charter?.reviewProof ?? result.reviewProof ?? null;
-        }
-        if (result.reason) base.stopPredicate = /^[A-Z_]+$/.test(result.reason) ? result.reason : "PLANNING_CONVERGENCE_STOPPED";
+        const base = proposalStatus(input.change, result);
         return { ...result, status: decorateStatus(base, input, { policy: result.policy, implementation: result.workspace },
           { proposal: result, detail: result.reason }) };
       } catch (error) {

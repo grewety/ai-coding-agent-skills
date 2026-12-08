@@ -1,4 +1,6 @@
 import { validatePlanningInputs } from "./planning-inventory.mjs";
+import path from "node:path";
+import { same } from "./operator-records.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
 // Read-only policy decisions from retained observations. No scheduler or authority service.
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
@@ -260,4 +262,66 @@ export function workerContinuationDecision({ actor, orchestrator, before, after,
     previousSession, ...(nextAttempt === undefined ? { nextSession } : { nextAttempt }),
     boundary: before, route: observed.qualifiedRoute, progressReference: observed.progressReference,
     quiescence: proof }) };
+}
+
+const canonicalPr = /^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/;
+export const hasExactFields = (value, keys) => value && same(Object.keys(value).sort(), [...keys].sort());
+
+export function validatePrFixBundle(bundle, workspace) {
+  const targeted = bundle?.schemaVersion === 2;
+  requireThat(hasExactFields(bundle, ["schemaVersion", "workspace", "reviewedAncestor", "ancestorGate", "finalGate",
+    "ancestorReview", "deltaReview", "declaration", "source",
+    ...(targeted ? ["acceptanceChild", "acceptanceGate", "acceptedTaskIds"] : [])]) &&
+    (bundle.schemaVersion === 1 || targeted && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(bundle.acceptanceChild)) &&
+    (workspace === undefined || bundle.workspace === workspace) && path.isAbsolute(bundle.workspace) &&
+    path.normalize(bundle.workspace) === bundle.workspace, "Invalid PR-fix evidence bundle");
+  return targeted;
+}
+
+export function validatePrFixSource(provenance, record, sourceSha256, input, range, declaration, expectedPr, remediation) {
+  const { pullRequest, head, checks } = record;
+  requireThat(canonicalPr.test(pullRequest) && (expectedPr === undefined || pullRequest === expectedPr) &&
+    provenance.scope === pullRequest && provenance.revision === head && head === (range.acceptanceChild ?? range.reviewedAncestor) &&
+    provenance.source === "github-check-runs" && provenance.exitStatus === 0 && provenance.pagination === "complete" &&
+    provenance.readbackType === "original-response" &&
+    Array.isArray(checks) && checks.every((check) => check.head === head && text(check.id)) &&
+    new Set(checks.map((check) => check.id)).size === checks.length,
+  "PR-fix reasons lack exact original check evidence");
+  requireThat(declaration.pullRequest === pullRequest && declaration.change === input.change &&
+    declaration.plan === input.plan && declaration.planDigest === input["expect-plan"] &&
+    declaration.sourceSha256 === sourceSha256 && same(declaration.range, range),
+  "PR-fix declaration differs from the approved plan or exact Git range");
+  const findings = declaration.findings;
+  requireThat(Array.isArray(findings) && findings.length > 0 && new Set(findings.map(({ id }) => id)).size === findings.length &&
+    findings.every((finding) => hasExactFields(finding, ["id", "kind", "reason", "disposition", "files"]) &&
+      (remediation ? ["logic", "custody"].includes(finding.kind) : ["security", "ci"].includes(finding.kind)) && text(finding.reason) && finding.disposition === "fixed" &&
+      checks.some((check) => check.id === finding.id && ["failure", "action_required"].includes(check.conclusion)) &&
+      Array.isArray(finding.files) && finding.files.length && new Set(finding.files).size === finding.files.length &&
+      finding.files.every((file) => range.files.includes(file))) &&
+    same([...new Set(findings.flatMap(({ files }) => files))].sort(), range.files),
+  "PR-fix findings are unresolved, waived or omit changed paths");
+  return pullRequest;
+}
+
+export function checkPrFixReview(handoff, snapshot, context, gate, base, host, kind) {
+  const { result, request, reviewSnapshot: review } = handoff;
+  const id = result.identity;
+  const session = result.runtime.session;
+  requireThat(handoff.phase === "complete" && result.status === "completed" && result.verdict === "no_findings" &&
+    result.nativeVerdict === "Verdict: No findings" && result.findings.length === 0 &&
+    result.coverageLimitations.length === 0 && result.waivers === undefined &&
+    result.runtime.readOnly === true && text(session) && text(id.implementerSession) &&
+    ![id.implementerSession, request.authority.authorSession, request.authority.orchestrator,
+      request.authority.writer].includes(session) &&
+    review.base === base && review.target === snapshot.head && id.candidate === snapshot.head &&
+    id.change === context.change && review.plan === snapshot.plan && review.planDigest === context.planDigest &&
+    same(id.inputs, context.inputs) && (!context.directReviewer || reviewProofMatches(context, { transport: handoff.reviewTransport,
+      coverage: handoff.reviewCoverage, proofLevel: handoff.proofLevel, proofComplete: handoff.proofComplete })) &&
+    handoff.reviewPolicyBinding?.parent === context.parent &&
+    handoff.reviewPolicyBinding.target === context.target && handoff.reviewConfigurationSha256 === host &&
+    request.acceptance.includes(`gate-run:${gate.reference}`), `Invalid zero-waiver PR-fix ${kind} review`);
+  if (context.proofLevel) requireThat(handoff.reviewProof?.zeroWaiver && handoff.reviewProof.reviewedHead === snapshot.head &&
+    handoff.reviewProof.reference === result.report.sha256 && handoff.reviewProof.session === session,
+  "PR-fix review proof does not bind the actual reviewed SHA");
+  return { session, reference: result.report.sha256, ...(handoff.reviewProof ? { reviewProof: handoff.reviewProof } : {}) };
 }

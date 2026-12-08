@@ -68,6 +68,8 @@ bind the staged manifest. The portable design guidance lives in
 
 Run the repository's `npm run check:candidate` gate before paid candidate review or PR creation. OpenSpec Delivery documents the project-specific invocation in `openspec-delivery/references/operator-workflow.md#local-candidate-self-gate`.
 
+Keep OpenSpec Delivery at 44 packaged files or fewer and each script at 42,000 bytes or fewer. Preserve existing CLI exports and keep direct CLI entrypoints safe to import.
+
 Resolve brief-continuation accounting from the integrated plan parent. PR watch accepts `--repo OWNER/REPO` alongside its input record and rejects conflicting repository identities while preserving read-only exact-head polling.
 
 The Windows shim version probe uses the same native Job Object supervisor source as independent review. Keep the two package copies byte-identical.

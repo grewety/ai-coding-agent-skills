@@ -6,22 +6,20 @@ import { ancestor, candidate, changedFiles, checkoutObservation, committedPostim
 import { withinScope } from "./delivery-control.mjs";
 import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
 import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, rebindContentAuthority, same, text } from "./operator-records.mjs";
-import { prRemediationAdmission } from "./delivery-policy.mjs";
+import { checkPrFixReview, hasExactFields, prRemediationAdmission, validatePrFixBundle, validatePrFixSource } from "./delivery-policy.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
-import { reviewAuthority, reviewPacketCount, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewPacketCount, reviewTokenReservation } from "./low-touch-policy.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 import { privatePath } from "./agent-configuration.mjs";
 
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const canonicalPr = /^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/;
 const retained = (ref, limit) => {
   const bytes = readBounded(ref?.file, limit);
   need(digest(ref.sha256) && sha256(bytes) === ref.sha256, "PR-fix evidence seal mismatch");
   return JSON.parse(decoder.decode(bytes));
 };
-const fields = (value, keys) => value && same(Object.keys(value).sort(), [...keys].sort());
 
 // Rebase comparison deliberately accepts only a complete one-to-one range
 // mapping and byte-identical aggregate patches. A clean textual merge alone is
@@ -85,13 +83,7 @@ export function compareRebasedPatches({ repo, oldPlan, oldHead, newPlan, newHead
 
 export function readPrFixBundle(ref, repo, workspace, records) {
   const bundle = retained(ref, 1024 * 1024);
-  const targeted = bundle?.schemaVersion === 2;
-  need(fields(bundle, ["schemaVersion", "workspace", "reviewedAncestor", "ancestorGate", "finalGate",
-    "ancestorReview", "deltaReview", "declaration", "source",
-    ...(targeted ? ["acceptanceChild", "acceptanceGate", "acceptedTaskIds"] : [])]) &&
-    (bundle.schemaVersion === 1 || targeted && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(bundle.acceptanceChild)) &&
-    (workspace === undefined || bundle.workspace === workspace) && path.isAbsolute(bundle.workspace) &&
-    path.normalize(bundle.workspace) === bundle.workspace, "Invalid PR-fix evidence bundle");
+  const targeted = validatePrFixBundle(bundle, workspace);
   const root = privateRecords(records ?? path.dirname(ref.file), [repo, bundle.workspace]);
   const paths = (review) => ["request", "expect", "exportDirectory", "output"].map((key) => review?.[key]);
   for (const file of [ref.file, bundle.declaration.file, bundle.source.file, bundle.ancestorGate.file, bundle.finalGate.file,
@@ -104,52 +96,7 @@ export function readPrFixBundle(ref, repo, workspace, records) {
 function verifySource(ref, input, range, declaration, expectedPr, remediation) {
   const source = retained(ref, 1024 * 1024);
   const record = JSON.parse(decoder.decode(verifyRepresentation(source)));
-  const { provenance } = source;
-  const { pullRequest, head, checks } = record;
-  need(canonicalPr.test(pullRequest) && (expectedPr === undefined || pullRequest === expectedPr) &&
-    provenance.scope === pullRequest && provenance.revision === head && head === (range.acceptanceChild ?? range.reviewedAncestor) &&
-    provenance.source === "github-check-runs" && provenance.exitStatus === 0 && provenance.pagination === "complete" &&
-    provenance.readbackType === "original-response" &&
-    Array.isArray(checks) && checks.every((check) => check.head === head && text(check.id)) &&
-    new Set(checks.map((check) => check.id)).size === checks.length,
-  "PR-fix reasons lack exact original check evidence");
-  need(declaration.pullRequest === pullRequest && declaration.change === input.change &&
-    declaration.plan === input.plan && declaration.planDigest === input["expect-plan"] &&
-    declaration.sourceSha256 === ref.sha256 && same(declaration.range, range),
-  "PR-fix declaration differs from the approved plan or exact Git range");
-  const findings = declaration.findings;
-  need(Array.isArray(findings) && findings.length > 0 && new Set(findings.map(({ id }) => id)).size === findings.length &&
-    findings.every((finding) => fields(finding, ["id", "kind", "reason", "disposition", "files"]) &&
-      (remediation ? ["logic", "custody"].includes(finding.kind) : ["security", "ci"].includes(finding.kind)) && text(finding.reason) && finding.disposition === "fixed" &&
-      checks.some((check) => check.id === finding.id && ["failure", "action_required"].includes(check.conclusion)) &&
-      Array.isArray(finding.files) && finding.files.length && new Set(finding.files).size === finding.files.length &&
-      finding.files.every((file) => range.files.includes(file))) &&
-    same([...new Set(findings.flatMap(({ files }) => files))].sort(), range.files),
-  "PR-fix findings are unresolved, waived or omit changed paths");
-  return pullRequest;
-}
-
-function checkReview(handoff, snapshot, context, gate, base, host, kind) {
-  const { result, request, reviewSnapshot: review } = handoff;
-  const id = result.identity;
-  const session = result.runtime.session;
-  need(handoff.phase === "complete" && result.status === "completed" && result.verdict === "no_findings" &&
-    result.nativeVerdict === "Verdict: No findings" && result.findings.length === 0 &&
-    result.coverageLimitations.length === 0 && result.waivers === undefined &&
-    result.runtime.readOnly === true && text(session) && text(id.implementerSession) &&
-    ![id.implementerSession, request.authority.authorSession, request.authority.orchestrator,
-      request.authority.writer].includes(session) &&
-    review.base === base && review.target === snapshot.head && id.candidate === snapshot.head &&
-    id.change === context.change && review.plan === snapshot.plan && review.planDigest === context.planDigest &&
-    same(id.inputs, context.inputs) && (!context.directReviewer || reviewProofMatches(context, { transport: handoff.reviewTransport,
-      coverage: handoff.reviewCoverage, proofLevel: handoff.proofLevel, proofComplete: handoff.proofComplete })) &&
-    handoff.reviewPolicyBinding?.parent === context.parent &&
-    handoff.reviewPolicyBinding.target === context.target && handoff.reviewConfigurationSha256 === host &&
-    request.acceptance.includes(`gate-run:${gate.reference}`), `Invalid zero-waiver PR-fix ${kind} review`);
-  if (context.proofLevel) need(handoff.reviewProof?.zeroWaiver && handoff.reviewProof.reviewedHead === snapshot.head &&
-    handoff.reviewProof.reference === result.report.sha256 && handoff.reviewProof.session === session,
-  "PR-fix review proof does not bind the actual reviewed SHA");
-  return { session, reference: result.report.sha256, ...(handoff.reviewProof ? { reviewProof: handoff.reviewProof } : {}) };
+  return validatePrFixSource(source.provenance, record, ref.sha256, input, range, declaration, expectedPr, remediation);
 }
 
 export async function verifyRebaseReview(input, ref, verifyHandover, options = {}) {
@@ -158,7 +105,7 @@ export async function verifyRebaseReview(input, ref, verifyHandover, options = {
   const bundle = retained(ref, 1024 * 1024);
   const targeted = bundle?.schemaVersion === 2;
   need([1, 2].includes(bundle?.schemaVersion) && bundle.kind === 'clean-rebase-review' &&
-    fields(bundle, ['schemaVersion', 'kind', 'workspace', 'oldPlan', 'oldBase', 'oldTarget', 'reviewedHead', 'acceptedHead',
+    hasExactFields(bundle, ['schemaVersion', 'kind', 'workspace', 'oldPlan', 'oldBase', 'oldTarget', 'reviewedHead', 'acceptedHead',
       'oldGate', 'successorGate', 'authority', 'review', 'completion', ...(targeted ? ['deltaReview'] : [])]) && path.isAbsolute(bundle.workspace) &&
     (!options.workspace || options.workspace === bundle.workspace), 'Invalid rebase review bundle');
   const records = privateRecords(options.records ?? path.dirname(ref.file), [repo, bundle.workspace]);
@@ -180,7 +127,7 @@ export async function verifyRebaseReview(input, ref, verifyHandover, options = {
   const goal = goalSnapshot(repo, plan, change, base);
   need(goal.digest === input['expect-plan'] && same(oldGoal.contract.gates, goal.contract.gates), 'Rebase goal or gates differ');
   const authority = retained(bundle.authority, 1024 * 1024);
-  need(fields(authority, ['approval', 'grant']), 'Invalid retained rebase authority');
+  need(hasExactFields(authority, ['approval', 'grant']), 'Invalid retained rebase authority');
   rebindContentAuthority({ repo, target, identity: { change, workspace: bundle.workspace, plan, planDigest: goal.digest },
     policyRevision: base, approval: authority.approval, grant: authority.grant });
   need(authority.approval.plan === bundle.oldPlan && authority.approval.planDigest === oldGoal.digest && authority.grant,
@@ -210,7 +157,7 @@ export async function verifyRebaseReview(input, ref, verifyHandover, options = {
   const host = options.hostConfigurationSha256 ?? handoff.reviewConfigurationSha256;
   need(digest(host) && [repo, bundle.workspace].every((root) => separate(root, handoff.result.identity.workspace)) &&
     handoff.request.acceptance.includes(`goal-contract:${oldGoal.digest}`), 'Rebase review scope or isolation differs');
-  const reviewed = checkReview(handoff, original, oldContext, originalGate, bundle.oldPlan, host, 'rebase ancestor');
+  const reviewed = checkPrFixReview(handoff, original, oldContext, originalGate, bundle.oldPlan, host, 'rebase ancestor');
   const comparison = compareRebasedPatches({ repo, oldPlan: bundle.oldPlan, oldHead: bundle.acceptedHead, newPlan: plan, newHead: head,
     ...(targeted ? { union: { oldParent: bundle.oldBase, newParent: base, scope: goal.contract.scope } } : {}) });
   let delta;
@@ -222,7 +169,7 @@ export async function verifyRebaseReview(input, ref, verifyHandover, options = {
     need([repo, bundle.workspace].every((root) => separate(root, rereview.result.identity.workspace)) &&
       rereview.request.acceptance.includes(`goal-contract:${goal.digest}`) &&
       comparison.mechanicalUnion.every((file) => withinScope(file, rereview.request.scope)), 'Mechanical rebase delta scope differs');
-    delta = checkReview(rereview, successor, context, finalGate, plan, host, 'rebase delta');
+    delta = checkPrFixReview(rereview, successor, context, finalGate, plan, host, 'rebase delta');
     need(Array.isArray(rereview.sessions) && rereview.sessions.length === 1 && rereview.sessions[0] === delta.session &&
       Array.isArray(handoff.sessions) && handoff.sessions.length > 0 && !handoff.sessions.includes(delta.session) &&
       reviewed.reference !== delta.reference && delta.reviewProof?.zeroWaiver === true,
@@ -259,7 +206,7 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
     final.tasksComplete && original.planDigest === final.planDigest,
     "PR-fix lineage needs an applicable integrated parent and completed native tasks");
   const declaration = retained(bundle.declaration, 65536);
-  need(fields(declaration, ["schemaVersion", "change", "plan", "planDigest", "sourceSha256", "pullRequest",
+  need(hasExactFields(declaration, ["schemaVersion", "change", "plan", "planDigest", "sourceSha256", "pullRequest",
     "range", "findings", "impacted", "postimages"]) && declaration.schemaVersion === bundle.schemaVersion, "Invalid PR-fix declaration");
   const pullRequest = verifySource(bundle.source, input, range, declaration, options.pullRequest, options.remediation === true);
   const impacted = declaration.impacted;
@@ -314,8 +261,8 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
     (mode !== "goal-first" || [parent, delta].every((review) =>
       review.request.acceptance.includes(`goal-contract:${final.planDigest}`))),
   "PR-fix scope, review isolation or retained authority differs");
-  const reviewed = checkReview(parent, original, context, originalGate, plan, host, "ancestor");
-  const reReview = checkReview(delta, final, context, finalGate, acceptanceChild ?? original.head, host, "delta");
+  const reviewed = checkPrFixReview(parent, original, context, originalGate, plan, host, "ancestor");
+  const reReview = checkPrFixReview(delta, final, context, finalGate, acceptanceChild ?? original.head, host, "delta");
   const special = delta.reviewSnapshot.prFix;
   need(special && same(special.impacted, impacted) &&
     delta.reviewAttachments[special.declaration] === bundle.declaration.sha256 &&

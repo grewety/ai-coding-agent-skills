@@ -240,3 +240,46 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
       ...(group ? { approvedTaskGates: group.gates } : {}),
       independentZeroWaiver: Boolean(handoff.reviewSnapshot) && review.waivers === undefined } : {}) });
 }
+
+export function admissionDecision({ input, policy, implementation, shortFailure, awaitingApproval, shortAuthority,
+  delegation, candidateFailure, delegationFailure, invalidHandover, handoff, delegated }) {
+  if (input.restrictions?.inspect === true) return { action: "inspect", reason: null };
+  if (shortFailure) return shortFailure;
+  if (awaitingApproval) return { action: "queue", reason: "EXACT_APPROVAL_PENDING" };
+  if (input.shortDecision && !shortAuthority?.grant) return { action: "queue", reason: "LOCAL_AUTHORITY_PENDING" };
+  if (!implementation) return { action: "queue", reason: "DEDICATED_WORKSPACE_PENDING" };
+  if (input.deliveryPhase === "dispatch" && implementation.dirty && !delegation?.timeoutContinuation)
+    return { action: "stop", reason: "WORKSPACE_DIRTY" };
+  if (candidateFailure) {
+    return /Goal Contract|Approved plan digest|Planning content|Native outcome task/.test(candidateFailure) ?
+      { action: "stop", reason: "DIRECTION_DRIFT_CHOICE", clause: /scope/.test(candidateFailure) ? "scope" :
+        policy.mode === "goal-first" ? "goal-contract" : "frozen-plan", detail: candidateFailure } :
+      { action: "stop", reason: "CANDIDATE_IDENTITY_UNVERIFIED", detail: candidateFailure };
+  }
+  if (delegationFailure) return { ...delegationFailure, commits: false, remoteWrites: false, tasksComplete: false };
+  if (invalidHandover || (input.attempt?.id && !handoff && !(delegated && input.handover) && input.attempt.id !== delegation?.id.attempt)) {
+    return { action: "stop", reason: "HANDOVER_UNVERIFIED" };
+  }
+  return null;
+}
+
+export function deliveryObservations({ input, preflightReady, correctionAncestryVerified, delegation, groups, snapshot, handoff }) {
+  const active = delegation?.result?.runtime;
+  const observations = { ...input.observed, preflightReady, correctionAncestryVerified,
+    humanInput: handoff?.active?.state === "waiting" ? "waiting" : input.observed?.humanInput };
+  if (delegation) {
+    observations.ownership = delegation.phase === "dispatch" ? "runtime-admission" : "exclusive";
+    if (active) observations.activeAttempt = {
+      group: groups?.find((group) => group.taskIds.includes(delegation.id.task))?.id ?? null,
+      implementerSession: active.session,
+    };
+    if (snapshot) {
+      const corrections = delegation.history.filter(({ transition }) => transition === "review-correction");
+      const history = observations.correctionHistory;
+      observations.delegatedCorrectionHistoryVerified = correctionAncestryVerified && history.length >= corrections.length &&
+        (delegation.launch?.transition !== "review-correction" || history.some(({ rejectedSha, successorSha }) =>
+          rejectedSha === delegation.grant.head && successorSha === snapshot.head));
+    }
+  }
+  return observations;
+}

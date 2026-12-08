@@ -599,3 +599,40 @@ export async function runDeliveryCli(deliveryCommand, argv) {
     process.exitCode = 1;
   }
 }
+
+export function archivePattern(change) {
+  return new RegExp(`^openspec/changes/archive/\\d{4}-\\d{2}-\\d{2}-${change}/`);
+}
+
+const sameEntry = (a, b) => Boolean(a && b && a.oid === b.oid && a.mode === b.mode && a.type === b.type);
+const isEvidence = (relative) => relative.startsWith("evidence/") && /\.(?:json|md|txt|log)$/.test(relative);
+export const isRegular = (entry) => entry?.mode === "100644" && entry.type === "blob";
+export function archivesIn(tree, change) {
+  const pattern = archivePattern(change);
+  return [...new Set([...tree.keys()].filter((file) => pattern.test(file)).map((file) => file.match(pattern)[0]))];
+}
+// One commit edge may only add new evidence or move the package into one archive.
+export function verifyArchiveEdge(before, after, change, label) {
+  const active = `${planningLayout(change).directory}/`;
+  const pattern = archivePattern(change);
+  for (const file of new Set([...before.keys(), ...after.keys()])) {
+    const old = before.get(file);
+    const current = after.get(file);
+    if (sameEntry(old, current)) continue;
+    const reject = () => { throw new Error(`Unverified target content: ${file} (${label})`); };
+    if (file.startsWith(active)) {
+      const relative = file.slice(active.length);
+      if (!current) {
+        need(archivesIn(after, change).some((prefix) => sameEntry(old, after.get(prefix + relative))), `Unverified target content: ${file} (${label})`);
+        continue;
+      }
+      need(!old && isRegular(current) && isEvidence(relative), `Unverified target content: ${file} (${label})`);
+      continue;
+    }
+    const archive = pattern.test(file) ? file.match(pattern)[0] : null;
+    if (!archive) reject();
+    const relative = file.slice(archive.length);
+    need(!old, `Unverified target content: ${file} (${label})`);
+    need((isRegular(current) && isEvidence(relative)) || sameEntry(current, before.get(active + relative)), `Unverified target content: ${file} (${label})`);
+  }
+}
