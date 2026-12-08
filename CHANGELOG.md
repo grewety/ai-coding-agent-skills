@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Close verified stale Supervisor panes after a focused Orca or Herdr successor
+  starts and ingests its prompt. Document the pre-push sibling update and
+  targeted Driver gates.
+- Accept `--json` in the read-only PR snapshot and retry transient observation
+  drift once. Update `release-train-supervisor` to 1.11.0 and
+  `delivery-operations` to 1.16.0.
 - Add a read-only exact-head PR, CI, review and Actions health snapshot in
   `release-train-supervisor` 1.9.1 (`delivery-operations` 1.14.1).
 - Consolidate private reviewer and worker helpers and retain review package

@@ -64,7 +64,7 @@ function fixture({
       return actions(status);
     },
   };
-  return { calls, transport, observe: () => snapshot(argv, transport, now) };
+  return { calls, transport, observe: () => snapshot(argv, transport, now, async () => {}) };
 }
 
 test("CLEAN accepts optional Deep Review success or skip and requires GitHub merge cleanliness", async () => {
@@ -195,7 +195,7 @@ test("REAL_CI_FAILURE includes failed steps, with control characters stripped fr
 
 test("CLI identifiers and argument shape are validated before transport", async () => {
   assert.deepEqual(parseArgs(argv), { owner: "example", repo: "project", pr: 42 });
-  for (const badArgs of [[], [...argv, "--extra"], ["--repo", "x/..", "--pr", "42"],
+  for (const badArgs of [[], [...argv, "--extra"], [...argv, "--json", "--json"], ["--repo", "x/..", "--pr", "42"],
     ["--repo", "example/project\n", "--pr", "42"], ["--repo", "x/y?write=1", "--pr", "42"],
     ["--repo", "\u212a/project", "--pr", "42"],
     ["--repo", "x/y", "--pr", "42\n"], ["--repo", "x/y", "--pr", "0"], ["--repo", "x/y", "--pr", "2147483648"]]) {
@@ -208,6 +208,76 @@ test("CLI identifiers and argument shape are validated before transport", async 
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
   assert.match(JSON.parse(result.stderr).error, /^Usage/u);
+});
+
+test("the optional --json flag preserves the CLI output", async () => {
+  const outputs = [];
+  for (const flags of [argv, [...argv, "--json"], ["--json", ...argv]]) {
+    const mock = fixture({ checks: [check("SUCCESS")], pr: { mergeStateStatus: "CLEAN" } });
+    const exit = await main(flags, mock.transport, {
+      stdout: { write: output => outputs.push(output) }, stderr: { write: assert.fail },
+    });
+    assert.equal(exit, 0);
+    assert.equal(mock.calls.length, 3);
+  }
+  assert.deepEqual(outputs, Array(3).fill(outputs[0]));
+});
+
+const retryCases = [
+  ["head or merge state changed during observation", {
+    checks: [check("SUCCESS")], pr: { mergeStateStatus: "CLEAN" }, current: { headRefOid: "b".repeat(40) },
+  }],
+  ["Evidence does not support a PR snapshot state", { pr: { createdAt: "2026-01-02T00:02:00Z" } }],
+];
+
+for (const [reason, input] of retryCases) {
+  test(`retries a fresh observation once after ${reason}`, async () => {
+    const first = fixture(input);
+    const fresh = fixture({ checks: [check("SUCCESS")], pr: { mergeStateStatus: "CLEAN" } });
+    let active = first.transport;
+    let delays = 0;
+    const transport = {
+      gh: args => active.gh(args),
+      status: () => active.status(),
+    };
+    const report = await snapshot(argv, transport, now, async () => {
+      assert.equal(first.calls.length, 3);
+      assert.deepEqual(fresh.calls, []);
+      delays += 1;
+      active = fresh.transport;
+    });
+    assert.equal(delays, 1);
+    assert.equal(first.calls.length, 3);
+    assert.equal(fresh.calls.length, 3);
+    assert.equal(report.state, "CLEAN");
+    assert.equal(report.head, head);
+  });
+
+  test(`fails closed after a single retry when ${reason} persists`, async () => {
+    const mock = fixture(input);
+    let delays = 0;
+    await assert.rejects(snapshot(argv, mock.transport, now, async () => { delays += 1; }),
+      new RegExp(reason, "u"));
+    assert.equal(delays, 1);
+    assert.equal(mock.calls.length, 6);
+  });
+}
+
+test("incomplete evidence and transport errors do not trigger a retry", async () => {
+  const mock = fixture({ graphErrors: [{ message: "incomplete" }] });
+  const noDelay = () => assert.fail("non-transient failure reached the retry delay");
+  await assert.rejects(snapshot(argv, mock.transport, now, noDelay), /incomplete evidence/u);
+  assert.equal(mock.calls.length, 1);
+
+  const failure = new Error("PR head or merge state changed during observation");
+  let queries = 0;
+  await assert.rejects(snapshot(argv, {
+    gh: async () => {
+      queries += 1;
+      throw failure;
+    },
+  }, now, noDelay), failure);
+  assert.equal(queries, 1);
 });
 
 test("CLI emits one compact state on success and fails closed on incomplete or changed evidence", async () => {

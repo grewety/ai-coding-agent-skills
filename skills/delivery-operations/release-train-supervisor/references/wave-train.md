@@ -139,10 +139,13 @@ named implementation and closure phases separately. A one-member wave uses
 the existing single-change two-PR procedure.
 
 1. Retain the approved ordered members and companion scope. Drivers can
-   prepare in parallel. Ask the next authorized Driver to verify its
-   predecessor's protected merge and rebase its unpublished candidate onto
-   verified `origin/main` before first publication. Union-merge only approved
-   `parallel_companions`, verifying literal pins and semantic spec overlap.
+   prepare in parallel. Before first push for the second or any later sibling
+   PR, have the authorized Driver verify its predecessor's protected merge and
+   rebase its unpublished candidate onto verified `origin/main` after refreshing
+   the ref. Fast-forward instead if the candidate's lineage allows it. This
+   avoids starting hosted checks on a candidate already `BEHIND`.
+   Union-merge only approved `parallel_companions`, verifying literal pins and
+   semantic spec overlap.
    Gate and independently review the exact rebased SHA before push. Use
    `Refs #<issue>` on implementation PRs. If a published PR becomes behind
    or a publication is ambiguous, reconcile its exact remote state and retained
@@ -190,3 +193,21 @@ Qualify the pinned adapter and client before launch, including a fresh-session
 identity check, exact handover readback and lost-ack reconciliation. Rotate only
 when the selected route passes. Keep terminal and conversation identities
 separate, and reevaluate the same grant after rotation.
+
+### Retire old Supervisor panes
+
+For qualified Orca and Herdr rotation, bind the retiring Supervisor's exact
+terminal handle to its native agent identity and verified wiki workspace.
+Pass the handle as `prior_supervisor_handle` in the private successor prompt.
+Before closing any pane, verify live turn startup and ingestion of that exact
+prompt in the visible successor pane. Focus it and read back focus.
+
+After those checks, close verified stale predecessor Supervisor panes in that
+wiki workspace by default. The successor closes the retiring predecessor named
+by `prior_supervisor_handle` on boot after repeating the binding checks. It
+confirms absence if the old handle is already gone. Use exact handles, avoid
+concurrent closes, and read back each closure. Preserve active Driver panes,
+unrelated operator shells, panes outside the wiki workspace, and any pane
+without independently verified Supervisor and native agent identity. Keep
+the predecessor open whenever successor startup, prompt ingestion, or focus
+is uncertain.
