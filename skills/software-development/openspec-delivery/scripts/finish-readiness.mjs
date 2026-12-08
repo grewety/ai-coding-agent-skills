@@ -1,19 +1,19 @@
-import { candidate, commit, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion, repository, verifyCandidateAdrs } from "./change-guard.mjs";
+import { candidate, commit, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion, verifyCandidateAdrs } from "./change-guard.mjs";
 import { verifyPrFixLineage, verifyRebaseReview, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
-import { capabilitySpec, planningLayout, validCapabilityPath } from "./planning-inventory.mjs";
+import { capabilitySpec, planningLayout } from "./planning-inventory.mjs";
 import { readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { privateRecords, sealedObservation } from "./operator-records.mjs";
-import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
-import { renameRecordsFileSync } from "./agent-configuration.mjs";
+import { linkSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { git, gitEnvironment } from "./git-environment.mjs";
+import { gitEnvironment } from "./git-environment.mjs";
 import { verifyWaivedReceiptAuthority, waivedReceiptKind, waivedReceiptProvenance, verifyWaivedFindings } from "./waived-receipt.mjs";
+import { checkPromotion } from "./records-maintenance.mjs";
+
+export { archivePromotionState, checkPromotion, stampPromotedSpecs } from "./records-maintenance.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
-const requirementMark = /^### Requirement: (\S.*)$/;
-const operationMark = /^## (ADDED|MODIFIED|REMOVED|RENAMED) Requirements$/;
 
 // Compare the entire committed trees, not a path-limited diff. Only an exact
 // relocation and the one independently pinned receipt can be record-only.
@@ -67,190 +67,6 @@ export function verifyRecordOnlyClosure({ repo, change, verified, head, archive,
   }
   need(!before.has(active + receiptPath.slice(archivePrefix.length)) && after.has(receiptPath), 'Receipt is not a new archive record');
   return true;
-}
-
-// Match only real headings. Fenced examples may contain OpenSpec-like headings.
-function headings(source) {
-  const lines = source.replace(/\r\n/g, "\n").split("\n");
-  const found = [];
-  let fence = null;
-  let comment = false;
-  for (const [index, line] of lines.entries()) {
-    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
-      continue;
-    }
-    if (comment) { if (line.includes("-->")) comment = false; continue; }
-    if (line.trimStart().startsWith("<!--")) { comment = !line.includes("-->"); continue; }
-    if (mark) { fence = mark[1]; continue; }
-    if (/^#{1,3} /.test(line)) found.push({ index, heading: line.trimEnd() });
-  }
-  need(!fence && !comment, "Unclosed Markdown block");
-  return found.map(({ index, heading }, i) => ({ heading, body: lines.slice(index + 1, found[i + 1]?.index)
-    .join("\n").replace(/^\n+|\n+$/g, "").trimEnd() }));
-}
-
-function specIdentity(source, capability) {
-  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
-  need(match, "Missing current-spec identity frontmatter");
-  const entries = new Map();
-  for (const line of match[1].split(/\r?\n/)) {
-    if (!line.trim() || line.trimStart().startsWith("#")) continue;
-    const field = /^([a-z_]+):[ \t]+([a-z0-9/-]+)(?:[ \t]+#.*)?[ \t]*$/.exec(line.trimEnd());
-    need(field && !entries.has(field[1]), "Invalid or duplicate current-spec metadata field");
-    entries.set(field[1], field[2]);
-  }
-  need(entries.size === 3 && entries.get("metadata_version") === "1" && entries.get("artifact") === "spec" &&
-    entries.get("capability") === capability, "Current-spec identity metadata does not match the capability");
-  return match[0].length;
-}
-
-function currentSpec(source, capability) {
-  const requirements = new Map();
-  for (const section of headings(source.slice(specIdentity(source, capability)))) {
-    const req = requirementMark.exec(section.heading);
-    if (!req) continue;
-    need(section.body && !requirements.has(req[1]), `Empty or duplicate current requirement: ${req[1]}`);
-    requirements.set(req[1], section.body);
-  }
-  // A valid capability may have its last requirement removed.
-  return requirements;
-}
-
-// Run after native promotion, while the pre-promotion HEAD still identifies
-// the authoritative delta inventory and which current specs already existed.
-export function stampPromotedSpecs({ repo, change, base }) {
-  repository(scopedPath(repo));
-  const { specs } = planningLayout(change);
-  const verifyHead = () => need(git(repo, "rev-parse", "HEAD").trim() === base, "Promotion base differs from HEAD");
-  commit(repo, base);
-  verifyHead();
-  const tracked = (root) => git(repo, "ls-tree", "-r", "--name-only", "-z", "--full-tree", base, "--", root)
-    .split("\0").filter(Boolean);
-  const existing = new Set(tracked("openspec/specs"));
-  const deltas = tracked(specs).filter((file) => file.endsWith("/spec.md"));
-  need(deltas.length > 0, "No committed delta specs to promote");
-  const staged = [];
-  const limit = 45_000;
-  for (const delta of deltas) {
-    const capability = capabilitySpec(specs, delta);
-    need(capability, "Invalid promoted capability path");
-    const relative = `openspec/specs/${capability}/spec.md`;
-    const file = scopedPath(path.join(repo, relative));
-    need(lstatSync(file).nlink === 1, "Promoted spec is not an exclusive regular file");
-    const bytes = readBounded(file, limit);
-    const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    if (existing.has(relative) || /^(?:\s*\uFEFF)?\s*---/.test(source)) {
-      specIdentity(source, capability);
-      continue;
-    }
-    need(/^# \S/.test(source), "Expected a promoted spec with a Markdown title");
-    const header = Buffer.from(`---\nmetadata_version: 1\nartifact: spec\ncapability: ${capability}\n---\n`);
-    const content = Buffer.concat([header, bytes]);
-    need(content.length <= limit, "Promoted spec exceeds its byte limit");
-    checkPromotion({ capability, delta: committedDocument(repo, base, delta), current: header.toString() + source });
-    staged.push({ file, relative, bytes, content });
-  }
-  for (const { file, bytes, content } of staged) {
-    const temporary = path.join(path.dirname(file), `.spec-${randomUUID()}.tmp`);
-    scopedPath(temporary, true);
-    const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
-      (constants.O_NOFOLLOW ?? 0), 0o600);
-    try {
-      try {
-        const info = fstatSync(fd);
-        need(info.isFile() && info.nlink === 1, "Promoted spec staging requires an exclusive regular file");
-        for (let offset = 0; offset < content.length;) {
-          const written = writeSync(fd, content, offset, content.length - offset);
-          need(written > 0, "Promoted spec staging write did not progress");
-          offset += written;
-        }
-      } finally { closeSync(fd); }
-      renameRecordsFileSync(temporary, file, () => {
-        verifyHead();
-        need(lstatSync(file).nlink === 1 && readBounded(file, limit).equals(bytes), "Promoted spec changed during stamping");
-      });
-    } finally {
-      try { unlinkSync(temporary); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    }
-  }
-  return { stamped: staged.map(({ relative }) => relative) };
-}
-
-function operations(source) {
-  const results = [];
-  let action = null;
-  for (const section of headings(source)) {
-    const operation = operationMark.exec(section.heading);
-    if (operation) {
-      action = operation[1];
-      if (action === "RENAMED") {
-        const lines = section.body.split("\n").filter((line) => line.trim());
-        need(lines.length > 0 && lines.length % 2 === 0, "Incomplete requirement rename");
-        for (let i = 0; i < lines.length; i += 2) {
-          const from = /^[-*] FROM: `?### Requirement: ([^`]+)`?$/.exec(lines[i])?.[1]?.trim();
-          const to = /^[-*] TO: `?### Requirement: ([^`]+)`?$/.exec(lines[i + 1])?.[1]?.trim();
-          need(from && to && from !== to, "Invalid FROM/TO requirement rename");
-          results.push({ action, name: from, to });
-        }
-      } else need(!section.body.trim(), `Unexpected text in ${action} Requirements section`);
-    } else {
-      const req = requirementMark.exec(section.heading);
-      if (req) {
-        need(action && action !== "RENAMED" && (action === "REMOVED" || section.body), `Invalid delta requirement: ${req[1]}`);
-        results.push({ action, name: req[1], body: section.body });
-      } else if (section.heading.startsWith("## ")) action = null;
-    }
-  }
-  need(results.length > 0 && new Set(results.map(({ name, action }) => `${action}:${name}`)).size === results.length,
-    "Empty or duplicate delta requirements");
-  return results;
-}
-
-export function checkPromotion({ capability, delta, current, previous }) {
-  need(validCapabilityPath(capability), "Invalid capability path");
-  const actual = currentSpec(current, capability);
-  const changes = operations(delta);
-  const renamedTo = new Map(changes.filter(({ action }) => action === "RENAMED").map((entry) => [entry.to, entry.name]));
-  const renamedFrom = new Set(renamedTo.values());
-  const replaced = new Set(changes.filter(({ action }) => action === "MODIFIED").map(({ name }) => name));
-  const parent = renamedTo.size ? currentSpec(previous, capability) : null;
-  need(renamedTo.size === renamedFrom.size && changes.filter(({ action }) => action === "RENAMED").length === renamedTo.size,
-    "Ambiguous requirement rename");
-  for (const { action, name, body, to } of changes) {
-    if (action === "ADDED" || action === "MODIFIED") {
-      need(actual.get(name) === body, `Requirement ${name} is missing or differs from the delta`);
-    } else {
-      need(!actual.has(name), `Requirement ${name} still exists`);
-      if (action === "RENAMED") need(parent.has(name) && actual.has(to) &&
-        (replaced.has(to) || actual.get(to) === parent.get(name)), `Renamed requirement ${to} differs from its source`);
-    }
-  }
-  return changes.length;
-}
-
-export function archivePromotionState({ capability, delta, current, previous }) {
-  const changes = operations(delta);
-  if (current === undefined) {
-    need(changes.every(({ action }) => action === "ADDED"), "A missing current spec can only receive added requirements");
-    return "pending";
-  }
-  const actual = currentSpec(current, capability);
-  const prior = previous === undefined ? null : currentSpec(previous, capability);
-  try {
-    checkPromotion({ capability, delta, current, previous });
-    return "promoted";
-  } catch {
-    // Proceed only when the entire delta can still be applied to its expected preimages.
-    const pending = changes.every(({ action, name, to }) => {
-      if (action === "ADDED") return !actual.has(name);
-      if (action === "RENAMED" && actual.has(to)) return false;
-      return actual.has(name) && prior?.get(name) === actual.get(name);
-    });
-    need(pending, `Partially promoted, conflicting or unpinned delta: ${capability}`);
-    return "pending";
-  }
 }
 
 export function finishReadiness(input, result, completion, requireCheckout = true) {
