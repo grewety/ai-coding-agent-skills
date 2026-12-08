@@ -60,6 +60,26 @@ test("lifecycle CLI retires a native directory link and preserves the primary pa
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
 });
 
+test("retirement fast-forwards main before deleting a branch merged on origin/main", async t => {
+  const { repo, worktree } = fixture(t);
+  const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const mainBefore = git(repo, "rev-parse", "main");
+  createWorktree({ repo, worktree, branch: "topic" });
+  fs.writeFileSync(path.join(worktree, "change.txt"), "integrated on origin/main");
+  git(worktree, "add", "change.txt");
+  commit(worktree);
+  const integrated = git(worktree, "rev-parse", "HEAD");
+  git(repo, "remote", "add", "origin", path.join(path.dirname(repo), "origin.git"));
+  git(repo, "update-ref", "refs/remotes/origin/main", integrated);
+  assert.equal(git(repo, "rev-parse", "main"), mainBefore);
+  assert.notEqual(integrated, mainBefore);
+
+  assert.equal(retireWorktree({ repo, worktree }).deletedBranch, true);
+  assert.equal(git(repo, "rev-parse", "main"), integrated);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+  assert.equal(fs.existsSync(worktree), false);
+});
+
 test("retirement refuses a real dependency directory and preserves both checkouts", async t => {
   const { repo, worktree, link, manifest } = fixture(t);
   const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");

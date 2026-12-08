@@ -176,8 +176,8 @@ export function retireWorktree({
   if (exists(link)) throw new Error("Worktree node_modules still exists after unlink");
   git(repo, "worktree", "remove", "--", worktree);
   git(repo, "worktree", "prune");
-  if (deleting) git(repo, "branch", forceBranch ? "-D" : "-d", "--", branch);
   fastForward();
+  if (deleting) git(repo, "branch", forceBranch ? "-D" : "-d", "--", branch);
   if (JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
     throw new Error("Primary yaml package integrity changed during retirement");
   }
