@@ -200,6 +200,44 @@ test("Claude verbose JSON requires a single successful terminal result", () => {
   assert.throws(() => parseVerdict(JSON.stringify(transcript), target), /Invalid verdict schema/);
 });
 
+test("Claude accepts an explicit overage transition followed by a successful result", () => {
+  const session = "review-session";
+  const vote = approve(target);
+  const [init, , rateLimit, result] = claudeTranscript(vote, session);
+  const rateEvent = info => ({ ...rateLimit, rate_limit_info: { status: "rejected", ...info } });
+  const parse = (event, terminal = result) => parseVerdict(JSON.stringify([init, event, terminal]), target,
+    { format: "claude-json", session });
+  const overage = rateEvent({ overageStatus: "allowed", isUsingOverage: true });
+  assert.deepEqual(parse(overage), vote);
+  for (const info of [{}, { overageStatus: "rejected", isUsingOverage: true },
+    { overageStatus: "allowed", isUsingOverage: false }, { overageStatus: "allowed", isUsingOverage: "true" }]) {
+    assert.throws(() => parse(rateEvent(info)), /unsuccessful event.*rate_limit_info\.status=rejected/);
+  }
+  assert.throws(() => parse({ ...overage, is_error: true }), /unsuccessful event/);
+  assert.throws(() => parse(overage, { ...result, is_error: true }), /unsuccessful.*type=result, subtype=success/);
+});
+
+test("Claude transcript diagnostics expose protocol fields only", () => {
+  const session = "review-session";
+  const [init, , rateLimit, result] = claudeTranscript(approve(target), session);
+  const event = {
+    ...rateLimit, subtype: "error", error: "private-token", prompt: "private-prompt",
+    rate_limit_info: { status: "rejected", overageStatus: "allowed", isUsingOverage: false },
+  };
+  const parse = value => parseVerdict(JSON.stringify([init, value, result]), target, { format: "claude-json", session });
+  assert.throws(() => parse(event), {
+    message: "Claude transcript reported an unsuccessful event (type=rate_limit_event, subtype=error, " +
+      "rate_limit_info.status=rejected, overageStatus=allowed, isUsingOverage=false)",
+  });
+  assert.throws(() => parse({
+    ...event, type: "private-type", subtype: "private-subtype",
+    rate_limit_info: { status: "private-status", overageStatus: "private-overage", isUsingOverage: "private-flag" },
+  }), {
+    message: "Invalid Claude transcript event (type=unrecognized, subtype=unrecognized, " +
+      "rate_limit_info.status=unrecognized, overageStatus=unrecognized, isUsingOverage=unrecognized)",
+  });
+});
+
 test("review watches the current worktree and base while a sibling worktree commits", async t => {
   const { root, git, head, first, args } = await fixture(t);
   const sibling = path.join(root, "sibling");

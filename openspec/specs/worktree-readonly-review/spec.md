@@ -69,6 +69,20 @@ The repository runner SHALL require a read-only launch and a structured verdict 
 - **WHEN** the worktree is dirty without an explicit override, the worktree identity changes, the transport fails or the result is malformed, ambiguous or names a different commit
 - **THEN** the runner exits unsuccessfully and withholds the verdict
 
+### Requirement: Claude transcript overage and diagnostics
+
+The runner SHALL accept a rejected Claude rate-limit event only when its overage status is allowed, overage is in use, and the transcript ends in a successful result that passes existing verdict checks. Event rejection diagnostics SHALL include only recognized protocol metadata for type, subtype, rate-limit status and available overage flags. Unknown values SHALL be withheld.
+
+#### Scenario: Explicit overage transition
+
+- **WHEN** a Claude rate-limit event has rejected status, allowed overage and a true overage-use flag, and the transcript has a valid successful terminal result
+- **THEN** the transition does not invalidate the verdict
+
+#### Scenario: Unrecovered rejection
+
+- **WHEN** any required overage flag is absent or mismatched on a rejected event
+- **THEN** the runner withholds the verdict and reports bounded event metadata without exposing transcript contents or credentials
+
 ### Requirement: Worktree-scoped checkout integrity
 
 The repository runner SHALL verify the reviewed worktree HEAD, checked-out branch ref, status and content before and after review. The selected base commit SHALL remain unchanged and an ancestor of the candidate.

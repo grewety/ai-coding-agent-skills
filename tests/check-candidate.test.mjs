@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkArchiveProjection, checkByteCaps, checkCandidate, checkHostPaths, checkMatrixParity, checkStaticContracts,
+import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPaths, checkHostPaths, checkMatrixParity, checkStaticContracts,
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
@@ -21,7 +21,7 @@ test("candidate help exits zero without inspecting a repository", () => {
 });
 
 async function fixture(t) {
-  const repo = await mkdtemp(path.join(os.tmpdir(), "candidate-test-"));
+  const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "candidate-test-")));
   t.after(() => rm(repo, { recursive: true, force: true }));
   const put = async (name, value) => {
     const file = path.join(repo, name);
@@ -84,6 +84,44 @@ test("archive projection reports a warning at 38,250 bytes and fails above 45,00
   }
 });
 
+test("archive projection catches an overflow shared by individually admissible deltas", async t => {
+  const { repo, put } = await fixture(t);
+  const spec = "openspec/specs/example/spec.md";
+  await put(spec, "# Example\n\n## Purpose\n\nExample spec.\n\n## Requirements\n\n" +
+    "### Requirement: Base\nThe system SHALL keep " + "x".repeat(30000) + ".\n");
+  for (const change of ["first", "second"]) {
+    await put(`openspec/changes/${change}/specs/example/spec.md`,
+      `## ADDED Requirements\n\n### Requirement: ${change}\nThe system SHALL add ` + "é".repeat(3900) + ".\n");
+  }
+  const result = report();
+  const records = [];
+  result.record = value => records.push(value);
+  checkArchiveProjection(repo, result);
+  assert.deepEqual(result.warnings, []);
+  assert.equal(result.failures.length, 1);
+  assert.match(result.failures[0], /^Combined \(first, second\): openspec\/specs\/example\/spec\.md.*45,000-byte cap/);
+  assert.equal(records[2].projectedBytes, records[0].projectedBytes + records[1].projectedBytes - records[0].currentBytes);
+});
+
+test("documentation gate reports stale test paths only in active guides", async t => {
+  const { repo, put } = await fixture(t);
+  const guide = "docs/example.md";
+  const missing = "tests/retired.test.mjs";
+  await put("README.md", "Run `node --test tests/example.test.mjs`.");
+  await put("AGENTS.md", "Run `node --test ./tests/example.test.mjs`.");
+  await put(guide, `Run \`node --test ${missing} ${missing}\`.\nSee archive/tests/old.test.mjs.`);
+  await put("docs/archive/history.md", "Run `node --test tests/old.test.mjs`.");
+  await put("openspec/changes/archive/previous/proposal.md", "Run `node --test tests/old.test.mjs`.");
+  await put("tests/example.test.mjs", "");
+  const result = report();
+  checkDocTestPaths(repo, result);
+  assert.deepEqual(result.failures, [`${guide} references missing repository test ${missing}`]);
+  await put(missing, "");
+  const repaired = report();
+  checkDocTestPaths(repo, repaired);
+  assert.deepEqual(repaired.failures, []);
+});
+
 test("native matrix checks publishing pins and hardening coverage independently", async t => {
   const { repo, put } = await fixture(t);
   const files = [".github/workflows/ci.yml", "tests/publishing.test.mjs", "tests/workflow-hardening.test.mjs"];
@@ -92,6 +130,17 @@ test("native matrix checks publishing pins and hardening coverage independently"
   const matching = report();
   checkMatrixParity(repo, matching);
   assert.deepEqual(matching.failures, []);
+  const multiline = report();
+  await put(files[1], publishing
+    .replace("assert.deepEqual([...new Set(native", "assert.deepEqual(\n    [...new Set(\n      native")
+    .replace('"ubuntu-latest", "macos-latest", "windows-latest"]);', '"ubuntu-latest",\n "macos-latest",\n "windows-latest",\n ],\n);')
+    .replaceAll("Shards.map(({ shard, total_shards })", "Shards.map(\n  ({ shard,\n total_shards, })")
+    .replaceAll("], [", "],\n ["));
+  await put(files[2], hardening.replace('of [["ubuntu-latest", "linux"],',
+    'of [\n  ["ubuntu-latest",\n "linux",],\n').replace('"win32"]])', '"win32"],\n])'));
+  checkMatrixParity(repo, multiline);
+  assert.deepEqual(multiline.failures, []);
+  await put(files[2], hardening);
   // A stale publishing expectation can disagree even when matrix coverage is complete.
   await put(files[1], publishing.replace(/(\[\[1, )\d+/g, "$199"));
   const stale = report();
@@ -102,7 +151,7 @@ test("native matrix checks publishing pins and hardening coverage independently"
   await put(files[0], ci.replace(/(os: windows-latest, shard:) 2,/, "$1 1,"));
   const duplicate = report();
   checkMatrixParity(repo, duplicate);
-  assert.ok(duplicate.failures.some(message => /full, unique coverage/.test(message)));
+  assert.ok(duplicate.failures.includes(".github/workflows/ci.yml windows-latest shards do not provide full, unique coverage"));
 });
 
 test("candidate preflight reports dynamic filesystem sinks across Git change states", async t => {
@@ -365,7 +414,7 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   const git = (...args) => execFileSync("git", args, { cwd: repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
   for (const file of ["skills", "docs", "scripts", "README.md", ".claude-plugin", "openspec/specs",
     "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs",
-    "tests/documentation.test.mjs"]) {
+    "tests/documentation.test.mjs", "tests/review-direct-receipts.test.mjs", "tests/review-direct-runtime.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
   }
   const wikiManifest = "packages/delivery-wiki-cli/package.json";
@@ -398,6 +447,7 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   assert.deepEqual(result.headroomAlerts, result.warnings.filter(({ check }) => ["packages", "byte_caps"].includes(check)));
   assert.equal(result.checks.find(({ name }) => name === "build").status, "passed");
   assert.equal(result.checks.find(({ name }) => name === "static_contracts").status, "passed");
+  assert.equal(result.checks.find(({ name }) => name === "doc_test_paths").status, "passed");
   assert.equal(result.checks.find(({ name }) => name === "hermes_parity").status, "skipped");
   assert.deepEqual(await readdir(outputRoot), []);
   assert.deepEqual(git("diff", "--binary", "HEAD"), before);
