@@ -150,12 +150,14 @@ export async function inspectPackages(repo, packages, { record, fail, warn }) {
 export async function checkVersions(repo, packages, fail) {
   const catalog = JSON.parse(read(repo, ".claude-plugin/marketplace.json"));
   const versions = new Map(await Promise.all(packages.map(async ({ name, directory }) => [name, await canonicalSkillVersion(directory)])));
-  for (const plugin of catalog.plugins) versions.set(plugin.name, plugin.version);
   const pin = (file, name, actual) => {
     if (!versions.has(name) || actual !== versions.get(name)) {
       fail(`${file} pins ${name} to ${actual ?? "no version"}, expected ${versions.get(name) ?? "a catalog entry"}`);
     }
   };
+  const wikiManifest = "packages/delivery-wiki-cli/package.json";
+  pin(wikiManifest, "wiki-delivery-sync", JSON.parse(read(repo, wikiManifest)).version);
+  for (const plugin of catalog.plugins) versions.set(plugin.name, plugin.version);
   const packaging = "tests/claude-packaging.test.mjs";
   const tuple = /assert\.deepEqual\(\[deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion\], (\[[^\n]+?\])\);/.exec(read(repo, packaging));
   const pins = tuple ? JSON.parse(tuple[1]) : [];
@@ -287,14 +289,34 @@ const unquote = value => /^["']/.test(value ?? "") ? value.slice(1, -1) : value;
 
 function scriptTokens(source) {
   const tokens = [];
-  const next = /(\s+|#![^\r\n]*|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|[A-Za-z_$][\w$]*|\d[\w.]*|=>|\?\.|[^\s]/gy;
+  const next = /(\s+|#![^\r\n]*|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[A-Za-z_$][\w$]*|\d[\w.]*|=>|\?\.|&&|\|\||[^\s]/gy;
+  const templateChunk = /(?:\\[\s\S]|\$(?!\{)|[^`\\$])*(?:\$\{|`|$)/y;
+  // Each active interpolation tracks its own nested code braces.
+  const interpolationDepths = [];
   const regexLiteral = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/[\r\n\\])+\/[a-z]*/y;
-  const beforeRegex = new Set([undefined, "(", "[", "{", "=", ":", ",", ";", "!", "?", "return", "throw", "=>"]);
+  const beforeRegex = new Set([undefined, "(", "[", "{", "=", ":", ",", ";", "!", "?", "&&", "||", "return", "throw", "=>"]);
   let line = 1;
   for (let match; (match = next.exec(source));) {
     let value = match[0];
     if (!match[1]) {
-      if (value === "/" && beforeRegex.has(tokens.at(-1)?.value)) {
+      const depth = interpolationDepths.length - 1;
+      if (value === "`" || (value === "}" && interpolationDepths[depth] === 0)) {
+        if (value === "}") interpolationDepths.pop();
+        templateChunk.lastIndex = next.lastIndex;
+        const chunk = templateChunk.exec(source);
+        if (chunk) {
+          value += chunk[0];
+          next.lastIndex = templateChunk.lastIndex;
+          if (value.endsWith("${")) interpolationDepths.push(0);
+        }
+      } else if (depth >= 0 && value === "{") {
+        interpolationDepths[depth]++;
+      } else if (depth >= 0 && value === "}") {
+        interpolationDepths[depth]--;
+      }
+      const previous = tokens.at(-1)?.value;
+      const afterCase = previous === "case" && ![".", "?."].includes(tokens.at(-2)?.value);
+      if (value === "/" && (beforeRegex.has(previous) || previous?.endsWith("${") || afterCase)) {
         regexLiteral.lastIndex = match.index;
         const regex = regexLiteral.exec(source);
         if (regex) {
@@ -352,7 +374,7 @@ function lintScriptSinks(source, name, fail) {
     let argument = call + 1;
     while (at(argument) === "(") argument++;
     const first = at(argument) ?? "";
-    const literal = /^["']/.test(first) || (first.startsWith("\x60") && !first.includes("\${"));
+    const literal = /^["']/.test(first) || (first.length > 1 && first.startsWith("`") && first.endsWith("`"));
     const descriptor = /^(?:\d(?:_?\d)*|0x[\da-f](?:_?[\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|descriptor)$/i.test(first);
     const end = argument + 1 + (argument - call - 1);
     if ((literal || descriptor) && tokens.slice(argument + 1, end).every(token => token.value === ")") &&
@@ -363,6 +385,7 @@ function lintScriptSinks(source, name, fail) {
 
 async function checkScriptSinks(repo, base, timeout, fail) {
   const start = performance.now();
+  const maxBytes = 55_000;
   const committed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--", "scripts"], timeout));
   const local = list(git(repo, ["status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z", "--", "scripts"], timeout))
     .map(entry => entry.slice(3));
@@ -370,7 +393,14 @@ async function checkScriptSinks(repo, base, timeout, fail) {
     if (!/^scripts\/[^/]+\.mjs$/.test(name) || sinkExemptions.has(path.posix.basename(name))) continue;
     const file = safePath(repo, name);
     if (!lstatSync(file, { throwIfNoEntry: false })) continue;
-    lintScriptSinks((await readClosed(file, 55_000)).toString("utf8"), name, fail);
+    let source;
+    try {
+      source = await readClosed(file, maxBytes);
+    } catch (error) {
+      fail(`${name}: ${error.message} (limit ${maxBytes} bytes)`);
+      continue;
+    }
+    lintScriptSinks(source.toString("utf8"), name, fail);
   }
   return { durationMs: Math.round(performance.now() - start) };
 }
