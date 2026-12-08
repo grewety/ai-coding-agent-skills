@@ -123,9 +123,19 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced Windows CI estimates
 
 - **WHEN** the current Windows test inventory is partitioned for native CI
-- **THEN** the four shards use Windows-specific duration estimates
-- **AND** the estimated heaviest shard takes at most 360 seconds and at most 1.10 times the estimated lightest shard's duration
+- **THEN** the four shards use Windows-specific duration estimates calibrated from Wave 17 observations
+- **AND** each of the four heaviest suites lands on a distinct shard
+- **AND** direct review runs on a different shard from delivery operations and low-touch review
+- **AND** the estimated heaviest shard takes at most 360 seconds and at most 1.05 times the estimated lightest shard's duration
 - **AND** the wall-clock target is credited only after comparable hosted measurements
+
+#### Scenario: Balanced macOS CI estimates
+
+- **WHEN** the current macOS test inventory is partitioned for native CI
+- **THEN** the two shards use macOS-specific duration estimates calibrated from Wave 17 observations
+- **AND** direct review runs on a different shard from PR-fix lineage, protected finish and incremental review
+- **AND** the estimated heaviest shard takes at most 1.05 times the estimated lightest shard's duration
+- **AND** the six-minute wall-clock target per shard is credited only after comparable hosted measurements
 
 ### Requirement: Duration-weighted test-file partitioning
 
