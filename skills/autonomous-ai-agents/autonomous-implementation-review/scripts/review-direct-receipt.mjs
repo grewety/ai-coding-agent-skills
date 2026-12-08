@@ -1,9 +1,12 @@
 import path from "node:path";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
 import { directAdapter, invocation } from "./review-direct-adapters.mjs";
-import { digest, equal, fields, replyLimit, hash, jsonBytes, need, parseStrictJson, scanExport, relative, text, utf8, uuid } from "./review-inputs.mjs";
+import { digest, equal, fields, fileLimit, hash, maxPackets, jsonBytes, need, parseStrictJson, relative, text, utf8, uuid } from "./review-inputs.mjs";
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
-import { auditClaudeStream } from "./review-preflight.mjs";
+import { auditClaudeStream, boundModel, evidenceForReport, jsonl, reviewAnswer, safeReport } from "./review-direct-supervisor.mjs";
+export { sanitizeNative } from "./review-direct-supervisor.mjs";
+import { directRuntime, mixedReviewerExecution, packetConcurrency } from "./review-preflight.mjs";
+import { legacyReviewIdentity } from "./worker-handoff.mjs";
 
 // Only errors emitted by the receipt frame parser qualify for a framing retry.
 // Proof, process, binding, JSON and coverage failures must never be retried as
@@ -40,194 +43,7 @@ export function directPacketPrompt(request, context, prepared, index, session, s
         settings.client === "claude" && proofLevel === "receipt-only" });
 }
 
-function jsonl(bytes) {
-  const source = utf8(bytes).replaceAll("\r\n", "\n");
-  need(source.endsWith("\n"), "Truncated native JSONL");
-  const lines = source.slice(0, -1).split("\n");
-  need(lines.length <= 4096, "Too many native stream events");
-  return lines.map((line) => parseStrictJson(Buffer.from(line)));
-}
-
-function safeReport(value, redactions = []) {
-  need(typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= replyLimit, "Invalid native review report length");
-  const report = value.replaceAll("\r\n", "\n");
-  scanExport("native.txt", Buffer.from(report));
-  need(redactions.every((sensitive) => !sensitive || !report.includes(sensitive)) &&
-    !/(?:\b[A-Za-z]:[\\/]|(?:^|[\s"'(=])\/(?:home|Users|private|tmp|var|mnt|root)\/)/m.test(report),
-  "Native review report exposed a host path or environment value");
-  return report;
-}
-
-function reviewAnswer(events, format, { cwd, session } = {}) {
-  const first = events[0];
-  const last = events.at(-1);
-  if (format === "codex-json") {
-    const threads = events.filter((event) => event.type === "thread.started");
-    const answers = events.filter((event) => event.type === "item.completed" && event.item?.type === "agent_message");
-    need(threads.length === 1 && events[0] === threads[0] && text(threads[0].thread_id) && answers.length === 1 &&
-      last.type === "turn.completed" && events.every((event) =>
-        ["thread.started", "turn.started", "turn.completed", "item.started", "item.updated", "item.completed"].includes(event.type) &&
-        (!event.item || ["agent_message", "reasoning"].includes(event.item.type))), "Unexpected Codex session, tool, or output");
-    return { answer: answers[0].item.text, nativeSession: threads[0].thread_id };
-  }
-  if (format === "hermes-json") {
-    need(first.type === "system" && first.subtype === "init" && text(first.session_id) &&
-      last.type === "result" && last.exit_code === 0 && last.session_id === first.session_id &&
-      !last.error && !last.replay_gap && events.slice(1, -1).every((event) => event.type === "text"),
-    "Unexpected Hermes session, tool, or output");
-    return { answer: last.text, nativeSession: first.session_id, model: first.model };
-  }
-  if (format === "agy-json") {
-    const updates = events.slice(1, -1).map((event) => event.event === "step_update" && event.step_update);
-    need(first.event === "init" && text(first.conversation_id) && last.event === "result" &&
-      last.result?.status === "SUCCESS" && last.result.conversation_id === first.conversation_id &&
-      last.result.num_turns === 1 && path.normalize(first.init?.cwd ?? "") === path.normalize(cwd) &&
-      first.init.permission_mode === "strict" && text(first.init.model) &&
-      updates.every((step) => step && step.conversation_id === first.conversation_id &&
-        ["user_input", "agent_response", "checkpoint"].includes(step.step_type) && ["ACTIVE", "DONE"].includes(step.state) &&
-        !Object.hasOwn(step, "tool_name") && !Object.hasOwn(step, "tool_info") && !Object.hasOwn(step, "subagent_info")) &&
-      updates.filter((step) => step.step_type === "agent_response").map((step) => step.text_delta ?? "").join("") === last.result.response,
-    "Unexpected Antigravity session, tool, or output");
-    return { answer: last.result.response, nativeSession: first.conversation_id, model: first.init.model };
-  }
-  if (format === "pi-json") {
-    const answers = events.filter((event) => event.type === "message_end" && event.message?.role === "assistant");
-    const message = answers[0]?.message;
-    const parts = (content) => Array.isArray(content) && content.every((part) => ["text", "thinking"].includes(part.type));
-    need(first.type === "session" && first.id === session && path.normalize(first.cwd) === path.normalize(cwd) &&
-      last.type === "agent_settled" && last.aborted === false && answers.length === 1 && message.stopReason === "stop" &&
-      text(message.model) && text(message.provider) && parts(message.content) && events.slice(1, -1).every((event) =>
-        ["agent_start", "turn_start", "message_start", "message_update", "message_end", "turn_end", "agent_end"].includes(event.type) &&
-        (event.type !== "turn_end" || Array.isArray(event.toolResults) && event.toolResults.length === 0) &&
-        (event.type !== "agent_end" || event.willRetry === false && Array.isArray(event.messages) &&
-          event.messages.every((entry) => entry.role === "user" || entry.role === "assistant" && parts(entry.content))) &&
-        (event.type !== "message_update" || /^(?:text|thinking)_(?:start|delta|end)$/.test(event.assistantMessageEvent?.type)) &&
-        (!event.message || event.message.role === "user" || event.message.role === "assistant" && parts(event.message.content))),
-    "Unexpected Pi session, model, tool, or output");
-    return { answer: message.content.filter((part) => part.type === "text").map((part) => part.text).join(""),
-      nativeSession: first.id, model: message.model, provider: message.provider };
-  }
-  const answer = events.filter((event) => event.type === "text");
-  need(answer.length > 0 && text(last.sessionID) && last.type === "step_finish" && last.part?.reason === "stop" &&
-    /^[a-zA-Z0-9_.-]{1,128}$/.test(last.part.messageID ?? "") &&
-    answer.every((event) => event.part?.messageID === last.part.messageID) &&
-    events.every((event) => ["step_start", "step_finish", "text"].includes(event.type) && event.sessionID === last.sessionID &&
-      (event.type !== "text" || typeof event.part?.text === "string") &&
-      (event.part?.sessionID === undefined || event.part.sessionID === last.sessionID)), "Unexpected OpenCode or Kilo session, tool, or output");
-  return { answer: answer.map((event) => event.part.text).join(""), nativeSession: last.sessionID, messageId: last.part.messageID };
-}
-
-function evidenceForReport(format, { nativeSession, model, provider, messageId, answer }) {
-  switch (format) {
-    case "text":
-      return [{ report: answer }];
-    case "codex-json":
-      return [{ type: "thread.started", thread_id: nativeSession },
-        { type: "item.completed", item: { type: "agent_message", text: answer } }, { type: "turn.completed" }];
-    case "hermes-json":
-      return [{ type: "system", subtype: "init", session_id: nativeSession, model },
-        { type: "result", session_id: nativeSession, exit_code: 0, text: answer }];
-    case "agy-json":
-      return [{ event: "init", conversation_id: nativeSession, init: { cwd: "/review", permission_mode: "strict", model } },
-        { event: "step_update", step_update: { conversation_id: nativeSession, step_type: "agent_response", state: "DONE", text_delta: answer } },
-        { event: "result", result: { conversation_id: nativeSession, status: "SUCCESS", num_turns: 1, response: answer } }];
-    case "pi-json":
-      return [{ type: "session", id: nativeSession, cwd: "/review" },
-        { type: "message_end", message: { role: "assistant", stopReason: "stop", model, provider, content: [{ type: "text", text: answer }] } },
-        { type: "agent_settled", aborted: false }];
-    case "opencode-json":
-      return [{ type: "text", sessionID: nativeSession, part: { messageID: messageId, text: answer } },
-        { type: "step_finish", sessionID: nativeSession, part: { messageID: messageId, reason: "stop" } }];
-  }
-}
-
-function boundModel(observed, model) {
-  return observed.model === undefined || observed.model === model ||
-    (observed.provider !== undefined && `${observed.provider}/${observed.model}` === model);
-}
-
-function exactPacketPath(value, cwd, paths) {
-  for (const name of paths) if (value === path.join(cwd, name) || value === name || value === "./" + name) {
-    return "/review/" + name;
-  }
-  throw new Error("Native Read targeted an unassigned path");
-}
-
-const claudeAdvisoryTypes = new Set(["rate_limit_event", "tool_progress", "tool_use_summary"]);
-const claudeAdvisorySystemSubtypes = new Set([
-  "api_retry", "away_summary", "checkpoint_done", "compact_boundary", "file_snapshot",
-  "informational", "instruction_size_warning", "notification", "per_turn_effort_changed",
-  "post_turn_summary", "session_metadata", "session_state_changed", "session_title_changed", "status",
-  "turn_duration", "turn_starting", "ui_focus", "ui_invalidate", "ui_log", "ui_notify",
-  "ui_notify_cancel", "ui_panes", "ui_placed", "ui_scroll", "ui_status", "ui_toast", "vcs_state_changed",
-]);
 const diagnosticDetailPattern = /^[a-z0-9_/:.-]{1,64}$/;
-
-function sanitizeClaude(events, cwd, paths, redactions) {
-  const projected = [];
-  for (const event of events) {
-    const { type, subtype, session_id, parent_tool_use_id } = event;
-    const common = { type, subtype, session_id, parent_tool_use_id };
-    if (type === "system" && subtype === "init") {
-      need(event.cwd === cwd, "Native reviewer ran in an unexpected directory");
-      const { tools, mcp_servers, skills, slash_commands, plugins, permissionMode, claude_code_version, model } = event;
-      projected.push({ ...common, cwd: "/review", tools, mcp_servers, skills, slash_commands, plugins,
-        permissionMode, claude_code_version, model });
-    } else if (type === "assistant") {
-      const { id, model, content } = event.message;
-      need(Array.isArray(content), "Missing Claude assistant content");
-      projected.push({ ...common, message: { id, model, content: content.map((block) => {
-        if (block.type === "thinking") return { type: block.type, thinking: "", signature: "" };
-        if (block.type === "redacted_thinking") return { type: block.type, data: "redacted" };
-        if (block.type === "text") return { ...block, text: safeReport(block.text, redactions) };
-        fields(block.input, ["file_path"], "whole-file Read");
-        return { ...block, input: { file_path: exactPacketPath(block.input.file_path, cwd, paths) } };
-      }) } });
-    } else if (type === "user") {
-      const { type: resultType, file } = event.tool_use_result ?? {};
-      need(file, "Missing Read evidence");
-      projected.push({ ...common, isSynthetic: event.isSynthetic, message: { content: event.message?.content },
-        tool_use_result: { type: resultType, file: { ...file, filePath: exactPacketPath(file.filePath, cwd, paths) } } });
-    } else if (type === "result") {
-      const { is_error, permission_denials, num_turns, total_cost_usd } = event;
-      projected.push({ ...common, is_error, permission_denials, num_turns, total_cost_usd,
-        result: safeReport(event.result, redactions) });
-    } else if (type === "system" && subtype === "thinking_tokens") {
-      const { estimated_tokens, estimated_tokens_delta } = event;
-      projected.push({ ...common, estimated_tokens, estimated_tokens_delta });
-    } else if ((claudeAdvisoryTypes.has(type) || (type === "system" && claudeAdvisorySystemSubtypes.has(subtype))) && !parent_tool_use_id) {
-      need(session_id === undefined || session_id === events[0]?.session_id, "Unexpected Claude advisory session");
-      continue;
-    } else {
-      throw new Error("Unexpected Claude stream event");
-    }
-  }
-  return projected;
-}
-
-export function sanitizeNative({ stdout, format, cwd, files, redactions = [], launch, maxBudgetUsd, proofLevel }) {
-  if (format === "claude-read") {
-    const events = sanitizeClaude(jsonl(stdout), cwd, [...files.keys()], redactions);
-    const normalized = Buffer.concat(events.map(jsonBytes));
-    need(redactions.every((value) => !value || !normalized.includes(value)),
-      "Native structured output exposed a host path or environment value");
-    auditClaudeStream({ ...launch.process, stdout: normalized }, {
-      ...launch.runtime, session: launch.session, direct: true, maxBudgetUsd, proofLevel, maxTurns: launch.maxTurns,
-    }, [...files.keys()], false, files);
-    return normalized;
-  }
-  const observed = format === "text" ? { answer: utf8(stdout), nativeSession: null } :
-    reviewAnswer(jsonl(stdout), format, { cwd, session: launch.session });
-  if (format === "agy-json" && launch.runtime.authenticationMode === "native-home")
-    need(uuid(observed.nativeSession), "Missing Antigravity conversation identifier");
-  need(observed.nativeSession === null || /^[a-zA-Z0-9_.-]{1,128}$/.test(observed.nativeSession), "Invalid native session identifier");
-  need(!observed.nativeSession || redactions.every((value) => !value || !observed.nativeSession.includes(value)),
-    "Native session exposed a host path or environment value");
-  need(boundModel(observed, launch.runtime.model), "Native reviewer model differs");
-  const projected = Buffer.concat(evidenceForReport(format, { ...observed, answer: safeReport(observed.answer, redactions) }).map(jsonBytes));
-  need(redactions.every((value) => !value || !projected.includes(value)), "Native structured output exposed an environment value");
-  return projected;
-}
 
 export const nativeOutputReasons = Object.freeze([
   "host-path-redaction",
@@ -607,3 +423,129 @@ export function candidateResult(expected, runtime, attempts, files, describe) {
 }
 
 export const describeFile = (directory, name, bytes) => ({ path: path.join(directory, name), sha256: hash(bytes), bytes: bytes.length });
+
+export function deduplicateAttachments(request, files, common) {
+  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
+    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
+    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
+  const removed = [];
+  for (const name of Object.keys(request.attachments).sort()) {
+    const context = `context/${name}`;
+    const covered = ['target/', 'base/', 'plan/'].map((prefix) => prefix + name).find((candidate) => files.has(candidate) &&
+      files.get(context)?.equals(files.get(candidate)));
+    if (!protectedPaths.has(name) && covered) {
+      const index = common.indexOf(context);
+      need(index >= 0, "Deduplication target is missing from the common inventory");
+      common.splice(index, 1, covered); files.delete(context); removed.push(name);
+    }
+  }
+  return removed;
+}
+
+export function scanExport(name, bytes) {
+  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
+    "Suspect export path");
+  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
+  const source = utf8(bytes);
+  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
+    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
+    "Suspect export content");
+}
+
+export function legacyReviewStatus(directory, expect, count, outcome, resultBytes, requestBytes) {
+  return {
+    schemaVersion: 1, ...legacyReviewIdentity(expect), requestSha256: expect.requestSha256, exportSha256: expect.exportSha256,
+    configurationSha256: expect.configurationSha256, model: expect.model, phase: outcome.observed.phase, count,
+    ...(packetConcurrency(expect.packetConcurrency) > 1 ?
+      { packetConcurrency: expect.packetConcurrency, schedule: outcome.observed.schedule } : {}),
+    ...(outcome.observed.rejection ? { rejection: outcome.observed.rejection } : {}),
+    ...(outcome.observed.upstream.length ? { upstream: outcome.observed.upstream } : {}),
+    sessions: outcome.observed.sessions, captures: outcome.observed.captures, deliveryAccepted: false,
+    files: [...Object.entries(outcome.files), ["request.md", requestBytes], ["result.json", resultBytes]]
+      .map(([name, bytes]) => describeFile(directory, name, bytes)),
+  };
+}
+
+export function directReviewArtifacts({ directory, request, expect, launches, schedule, captures, diagnostics,
+  observations, phase, failure, sessions, citations, requestBytes, bound }) {
+  const { proofLevel } = expect;
+  const complete = phase === "complete";
+  const wholeFile = complete && observations.every((item) => item.coverage === "whole-file");
+  const coverage = proofLevel === "receipt-only" ? (complete ? "receipt-only" : null) :
+    wholeFile ? "whole-file" : proofLevel ? null : "receipt-only";
+  const proof = proofLevel ? { proofLevel, proofComplete: complete && (proofLevel === "receipt-only" || wholeFile) } : {};
+  const native = Buffer.from(observations.flatMap((item) => item?.report ? [item.report.trimEnd()] : []).join("\n\n") +
+    (observations.some((item) => item?.report) ? "\n" : ""));
+  const runtime = directRuntime(expect, request.session, observations);
+  const reviewerExecution = mixedReviewerExecution(observations);
+  const record = { schemaVersion: 2, transport: "direct-cli", requestSha256: expect.requestSha256,
+    exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256, ...proof, launches, schedule, captures };
+  const files = { "launch.json": jsonBytes(record),
+    "stdout.jsonl": Buffer.concat(captures.map(jsonBytes)), "stderr.log": Buffer.concat(diagnostics.map(jsonBytes)) };
+  const describe = (name, bytes) => describeFile(directory, name, bytes);
+  let handoff;
+  let approach;
+  let result;
+  if (phase === "complete" && request.mode === "candidate") {
+    files["native.txt"] = native;
+    files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: observations.map((item) => item.receipt),
+      ...(expect.fallbackRuntime ? { reviewers: observations.map((item) => item.reviewer) } : {}) });
+    const review = observations.map(({ receipt, coverage: packetCoverage }) => packetCoverage === "whole-file" || proofLevel === "receipt-only" ? receipt :
+      { ...receipt, coverageLimitations: [...receipt.coverageLimitations, "Receipt-only packet has no independent whole-file coverage"] });
+    if (citations.limitations.length) review[0] = { ...review[0],
+      coverageLimitations: [...review[0].coverageLimitations, ...citations.limitations] };
+    handoff = candidateResult(bound, runtime, review, files, describe);
+    result = handoff;
+  } else {
+    files["report.md"] = native;
+    if (phase === "complete") {
+      const accepted = observations[0].receipt;
+      if (wholeFile || proofLevel === "receipt-only") {
+        approach = accepted.admission;
+        if (proofLevel && approach.action === "freeze-ready" &&
+            (accepted.receipt.coverageLimitations.some(({ class: kind }) => !["declared-deferral", "containment-boundary"].includes(kind)) || approach.record.ledger.some(({ scope, status }) =>
+              scope === "in-scope" && status === "open"))) approach = { ...approach, action: "blocked" };
+      }
+      files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: [accepted.receipt] });
+      result = { schemaVersion: 2, mode: "approach", phase, coverage, ...proof, native: accepted.receipt,
+        approachAction: approach?.action ?? null, report: describe("report.md", native) };
+    } else {
+      result = { schemaVersion: 2, mode: request.mode, phase, ...(failure?.rejection ? { rejection: failure.rejection } : {}),
+        report: describe("report.md", native) };
+    }
+  }
+  const status = (resultBytes) => jsonBytes({ schemaVersion: 2, transport: "direct-cli", requestSha256: expect.requestSha256,
+    configurationSha256: expect.configurationSha256, exportSha256: expect.exportSha256, phase, sessions, coverage, ...proof,
+    ...(failure?.rejection ? { rejection: failure.rejection } : {}),
+    deliveryAccepted: false,
+    files: [...Object.entries(files), ["request.md", requestBytes], ["result.json", resultBytes]]
+      .map(([name, bytes]) => describe(name, bytes)) });
+  return { coverage, proof, runtime, reviewerExecution, handoff, approach, result, files, status };
+}
+
+export function packetize(diff, entries, limit, fits = () => true) {
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
+  const result = [];
+  let current = { diff: "", paths: [], units: [] };
+  for (const [file, section] of sections.entries()) {
+    const [header, ...hunks] = section.split(/(?=^@@ )/m);
+    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
+    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
+    for (const [part, unit] of units.entries()) {
+      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
+      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
+        !fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit))) {
+        result.push(current);
+        current = { diff: "", paths: [], units: [] };
+      }
+      need(fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit), "Whole packet Read budget exceeded");
+      current.diff += unit;
+      current.paths = [...new Set([...current.paths, ...entries[file].paths])].sort();
+      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
+    }
+  }
+  result.push(current);
+  need(result.length <= maxPackets, "Diff packet count limit exceeded");
+  return result;
+}

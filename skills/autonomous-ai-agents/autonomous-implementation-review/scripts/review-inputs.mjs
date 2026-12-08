@@ -10,8 +10,11 @@ import { execFileSync } from "node:child_process";
 import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
-import { readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
-import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter, scanExport, packetize } from "./review-preflight.mjs";
+import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
+import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter, simpleGitConfig, scanExport, packetize } from "./review-preflight.mjs";
+export { normalizeTasks } from "./worker-handoff.mjs";
+import { deduplicateAttachments } from "./review-direct-receipt.mjs";
+export { deduplicateAttachments } from "./review-direct-receipt.mjs";
 
 export const need = (condition, message) => { if (!condition) throw new Error(message); };
 export const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -29,24 +32,6 @@ export const fileLimit = 128 * 1024;
 export const replyLimit = 64 * 1024;
 export const totalLimit = 8 * 1024 * 1024;
 export const maxPackets = 32;
-
-export function deduplicateAttachments(request, files, common) {
-  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
-    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
-    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
-  const removed = [];
-  for (const name of Object.keys(request.attachments).sort()) {
-    const context = `context/${name}`;
-    const covered = ['target/', 'base/', 'plan/'].map((prefix) => prefix + name).find((candidate) => files.has(candidate) &&
-      files.get(context)?.equals(files.get(candidate)));
-    if (!protectedPaths.has(name) && covered) {
-      const index = common.indexOf(context);
-      need(index >= 0, "Deduplication target is missing from the common inventory");
-      common.splice(index, 1, covered); files.delete(context); removed.push(name);
-    }
-  }
-  return removed;
-}
 
 export function fields(value, allowed, label, optional = []) {
   need(plain(value) && allowed.every((key) => Object.hasOwn(value, key)) &&
@@ -111,27 +96,6 @@ let windowsGitVerification;
 
 // Recheck physical identity and mutable topology even when immutable objects
 // have already been read. Unusual or externally configured layouts stay live.
-function simpleGitConfig(config) {
-  let section = "", format = false;
-  for (const raw of config.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
-    const header = /^\[([A-Za-z][A-Za-z0-9.-]*)(?: "[A-Za-z0-9._/-]+")?\]$/.exec(line);
-    if (header) { section = header[1].toLowerCase(); if (!["core", "user", "commit", "remote", "branch"].includes(section)) return false; continue; }
-    const item = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*([^\\"#;]*)$/.exec(line);
-    if (!section || !item || /[\x00-\x1f\u007f]/.test(item[2])) return false;
-    const key = item[1].toLowerCase(), value = item[2].trim().toLowerCase();
-    if (section === "core" && !["repositoryformatversion", "filemode", "bare", "logallrefupdates", "hookspath",
-      "ignorecase", "symlinks", "precomposeunicode"].includes(key)) return false;
-    if (section === "core" && !["repositoryformatversion", "hookspath"].includes(key) && !["true", "false"].includes(value)) return false;
-    if (section === "commit" && (key !== "gpgsign" || !["true", "false"].includes(value))) return false;
-    if (section === "remote" && !["url", "fetch"].includes(key) || section === "branch" && !["remote", "merge"].includes(key)) return false;
-    if (section === "core" && key === "repositoryformatversion") { if (value !== "0") return false; format = true; }
-    if (section === "core" && key === "bare" && value !== "false") return false;
-  }
-  return format;
-}
-
 function inspectLocalStore(workspace) {
   try {
     if (realpathSync(workspace) !== workspace) return null;
@@ -464,38 +428,6 @@ async function readApproved(root, name, sha256) {
   need(hash(bytes) === sha256 && (await lstat(file)).nlink === 1, "Approved file identity mismatch");
   scanExport(name, bytes);
   return bytes;
-}
-
-// Canonical frozen plan digest uses the same length framing as change-guard.
-// Once frozen, task progress may change only real task checkboxes.
-export function normalizeTasks(source, onTask = () => {}) {
-  let fence = null;
-  let comment = false;
-  let count = 0;
-  const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
-  const normalized = (source.slice(bom.length).match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line) => {
-    const body = line.replace(/\r?\n$/, "");
-    const quote = /^(?: {0,3}> ?)*/.exec(body)[0];
-    const content = body.slice(quote.length);
-    const marker = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(content);
-    if (fence) {
-      if (marker && marker[2][0] === fence[0] && marker[2].length >= fence.length && !marker[3].trim()) fence = null;
-      return line;
-    }
-    if (marker && !(marker[2][0] === "`" && marker[3].includes("`"))) { fence = marker[2]; return line; }
-    if (comment) { if (content.includes("-->")) comment = false; return line; }
-    if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
-    need(!/^(?: {4,}|\t)/.test(content) || !/^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/.test(content.trimStart()), "Ambiguous task line");
-    const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
-    if (!task) return line;
-    if (!/^[ xX]$/.test(task[4]) && task[4].trim().length > 1 && /^[([]/.test(task[5])) return line;
-    need(/^[ xX]$/.test(task[4]) && (!task[5] || /^[ \t]/.test(task[5])), "Invalid task checkbox");
-    count++;
-    onTask(/^[ \t]+(\d+\.\d+)(?=\s|$)/.exec(task[5])?.[1] ?? null, task[4].toLowerCase() === "x", task[4]);
-    return `${quote}${task[1]}${task[2]}${task[3]}[ ]${task[5]}${line.slice(body.length)}`;
-  }).join("");
-  need(!fence && !comment && count > 0, "Invalid frozen task file");
-  return Buffer.from(bom + normalized);
 }
 
 // Re-read committed policy from the single frozen plan parent. A draft must

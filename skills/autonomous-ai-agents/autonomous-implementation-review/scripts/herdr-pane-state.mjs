@@ -234,3 +234,98 @@ export function inspectPane(options, run, expectedTerminal = null, timeoutMs = u
   return { pane: options.pane, workspace: options.workspace, terminal: after.terminal_id,
     source: "pane-output", ...parsed, ...(parsed.status === "unknown" ? { frame: frameExcerpt(output) } : {}) };
 }
+
+const need = (ok, message) => { if (!ok) throw new Error(message); };
+const text = (value) => typeof value === "string" && value.trim().length > 0;
+
+export function exposeOperatorInteraction({
+  attempt, session, role, boundRoute, promptKind = "approval",
+  nativeSurface = null, herdrFallback = null, decision = "pending",
+}) {
+  need(text(attempt) && text(session) && ["implementer", "reviewer", "approach-reviewer"].includes(role), "Missing attempt/session/role");
+  need(["approval", "credentials", "clarify", "input"].includes(promptKind), "Invalid native prompt kind");
+  const blocked = (reason) => ({
+    action: "stop", status: "blocked", exposed: false, preserveState: true,
+    chatNotificationSent: false, operatorAskedToOpen: false, cardAnsweredByAdapter: false,
+    taskReplayed: false, workerSubstituted: false, permissionsChanged: false,
+    groupAdvancement: "suspended", reason,
+  });
+  if (!["native-cli", "herdr-fallback"].includes(boundRoute)) {
+    return blocked("Missing prequalified interaction route; launch/exposure blocked without fallback");
+  }
+  let viewId = null;
+  let processLineage = null;
+  if (boundRoute === "native-cli") {
+    if (!nativeSurface || nativeSurface.available !== true || nativeSurface.sameSessionVerified !== true ||
+        nativeSurface.session !== session) {
+      return blocked("Qualified native same-session surface failed or drifted; no unqualified fallback permitted");
+    }
+    viewId = nativeSurface.viewId ?? `native:${session}`;
+  } else {
+    if (!herdrFallback || herdrFallback.herdrAvailable !== true || herdrFallback.freshPaneCreated !== true ||
+        herdrFallback.perPaneApprovalRequired !== false || herdrFallback.operatorSetupRequired !== false ||
+        !text(herdrFallback.paneId) || herdrFallback.historicalPaneReused === true ||
+        herdrFallback.concurrentWorker === true || herdrFallback.taskReplayed === true ||
+        herdrFallback.sameLogicalSessionVerified !== true || herdrFallback.pendingDecisionPreserved !== true ||
+        herdrFallback.session !== session) {
+      return blocked("Herdr fallback failed same-session, fresh-pane or no-replay verification");
+    }
+    if (herdrFallback.mode === "resume") {
+      if (herdrFallback.previousProcessStopped !== true ||
+          !Number.isSafeInteger(herdrFallback.oldPid) || !Number.isSafeInteger(herdrFallback.newPid) ||
+          herdrFallback.oldPid === herdrFallback.newPid) {
+        return blocked("Native resume in Herdr requires verified prior process termination and recorded old/new PIDs");
+      }
+      processLineage = { mode: "resume", oldPid: herdrFallback.oldPid, newPid: herdrFallback.newPid, session };
+    } else if (herdrFallback.mode === "attach") {
+      processLineage = { mode: "attach", pid: herdrFallback.pid ?? null, session };
+    } else {
+      return blocked("Unsupported Herdr interaction mode");
+    }
+    viewId = herdrFallback.paneId;
+  }
+  const waitingEvent = { schemaVersion: 1, attempt, session, event: "waiting", promptKind, route: boundRoute, viewId };
+  if (decision === "pending") {
+    return {
+      action: "wait-for-operator", status: "waiting", exposed: true, route: boundRoute, viewId, session,
+      processLineage, groupAdvancement: "suspended",
+      chatNotificationSent: false, operatorAskedToOpen: false, cardAnsweredByAdapter: false,
+      taskReplayed: false, workerSubstituted: false, permissionsChanged: false,
+      lifecycleEvents: [waitingEvent],
+    };
+  }
+  if (decision === "approved") {
+    const resumedEvent = { schemaVersion: 1, attempt, session, event: "resumed", decision: "approved", route: boundRoute, viewId };
+    return {
+      action: "resume-attempt", status: "resumed", exposed: true, route: boundRoute, viewId, session,
+      processLineage, groupAdvancement: "eligible-within-attempt",
+      chatNotificationSent: false, operatorAskedToOpen: false, cardAnsweredByAdapter: false,
+      taskReplayed: false, workerSubstituted: false, permissionsChanged: false,
+      lifecycleEvents: [waitingEvent, resumedEvent],
+    };
+  }
+  if (decision === "denied" || decision === "timeout") {
+    return {
+      action: "stop", status: decision === "denied" ? "blocked" : "stopped",
+      exposed: true, route: boundRoute, viewId, session, processLineage,
+      preserveState: true, reissued: false, workerSubstituted: false, permissionsChanged: false,
+      groupAdvancement: "stopped", lifecycleEvents: [waitingEvent],
+    };
+  }
+  throw new Error(`Invalid native decision state: ${decision}`);
+}
+
+export function cleanupInteractionView({
+  viewId, orchestratorViewId, ownedByAdapter, preExistingView = false,
+  activeWorkerSession = false, identityVerified = false, immediate = false,
+  operatorInputPresent = false,
+}) {
+  if (!text(viewId) || !text(orchestratorViewId) || viewId === orchestratorViewId ||
+      ownedByAdapter !== true || preExistingView !== false || activeWorkerSession !== false ||
+      identityVerified !== true || immediate !== true || operatorInputPresent !== false) {
+    return { removed: false, preserved: true, viewId: viewId ?? null };
+  }
+  return { removed: true, preserved: false, viewId };
+}
+
+const streamLimits = Object.freeze({ stdoutLimit: 4 * 1024 * 1024, stderrLimit: 1024 * 1024 });

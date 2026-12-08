@@ -10,16 +10,11 @@ import { readClosed, safePath } from "./worker-handoff.mjs";
 import { privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { authenticationInputs, reviewerEnvironmentRoots, worktreeReviewAdapter, worktreeReviewerFamily } from "./review-direct-adapters.mjs";
-import { launchSource, superviseReview, supervisorCommand, supervisorExecutablePath, supervisorWorkingDirectory, worktreeGitArgs } from "./review-direct-supervisor.mjs";
+import { launchSource, superviseReview, worktreeReviewReceipt, supervisorCommand, supervisorExecutablePath, supervisorWorkingDirectory, worktreeGitArgs, zeroRecords } from "./review-direct-supervisor.mjs";
+export { worktreeReviewReceipt } from "./review-direct-supervisor.mjs";
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
-
-function zeroRecords(bytes) {
-  const source = utf8(bytes);
-  need(!source || source.endsWith("\0"), "Incomplete Git inventory");
-  return source ? source.slice(0, -1).split("\0") : [];
-}
 
 async function fileState(file, budget, allowMissing) {
   let before;
@@ -209,71 +204,6 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
       await rm(scratch, { recursive: true, force: true });
     }
   }
-}
-
-function nativeWorktreeResult(stdout, format, session) {
-  const output = utf8(stdout).trim();
-  if (format === "text") return { answer: output, session };
-  if (format === "claude-json") {
-    const report = parseStrictJson(Buffer.from(output));
-    const value = Array.isArray(report) ? report.at(-1) : report;
-    const init = Array.isArray(report) ? report[0] : null;
-    if (init) {
-      need(init.type === "system" && init.subtype === "init" && init.session_id === session &&
-        report.filter((event) => event.type === "result").length === 1 &&
-        report.every((event) => !event.session_id || event.session_id === session),
-      "Claude review stream has inconsistent session evidence");
-    }
-    need(value.type === "result" && value.subtype === "success" && value.is_error === false &&
-      value.session_id === session && !value.permission_denials?.length, "Claude returned an unsuccessful review");
-    return { answer: value.result, session, turns: value.num_turns, cost: value.total_cost_usd,
-      model: init?.model ?? Object.keys(value.modelUsage ?? {})[0] };
-  }
-  const events = output.split(/\r?\n/).map((line) => parseStrictJson(Buffer.from(line)));
-  const first = events[0], last = events.at(-1);
-  need(!events.some((event) => ["error", "turn.failed"].includes(event.type)), "Native review stream reported an error");
-  if (format === "codex-json") {
-    const answers = events.filter(({ type, item }) => type === "item.completed" && item?.type === "agent_message");
-    const threads = events.filter(({ type }) => type === "thread.started");
-    need(threads.length === 1 && first === threads[0] && last.type === "turn.completed" && answers.length,
-      "Codex review stream is incomplete");
-    return { answer: answers.at(-1).item.text, session: first.thread_id,
-      turns: events.filter(({ type }) => type === "turn.completed").length };
-  }
-  if (format === "agy-json") {
-    need(first.event === "init" && last.event === "result" && last.result?.status === "SUCCESS" &&
-      last.result.conversation_id === first.conversation_id, "AgY review stream is incomplete");
-    return { answer: last.result.response, session: first.conversation_id, turns: last.result.num_turns, model: first.init?.model };
-  }
-  need(format === "opencode-json" && last.type === "step_finish" && last.part?.reason === "stop" &&
-    events.every(({ sessionID }) => sessionID === last.sessionID), "OpenCode or Kilo review stream is incomplete");
-  return { answer: events.filter(({ type, part }) => type === "text" && part?.messageID === last.part.messageID)
-    .map(({ part }) => part.text).join(""), session: last.sessionID,
-  turns: events.filter(({ type }) => type === "step_finish").length };
-}
-
-export function worktreeReviewReceipt({ settings, stdout, format, session, head, base }) {
-  const native = nativeWorktreeResult(stdout, format, session);
-  need(typeof native.session === "string" && /^[\w.-]{1,128}$/.test(native.session) &&
-    (native.turns === undefined || Number.isSafeInteger(native.turns) && native.turns > 0) &&
-    (native.cost === undefined || Number.isFinite(native.cost) && native.cost >= 0),
-  "Native reviewer identity or telemetry is invalid");
-  if (native.model !== undefined) {
-    need(native.model === settings.model || native.model.startsWith(settings.model + "-") ||
-      ({ opus: "claude-opus", sonnet: "claude-sonnet", haiku: "claude-haiku" })[settings.model] &&
-      native.model.startsWith(`claude-${settings.model}-`), "Native reviewer model differs from the requested model");
-  }
-  need(typeof native.answer === "string", "Native reviewer did not return a result");
-  const result = parseStrictJson(Buffer.from(native.answer.trim()));
-  const { verdict, findings, coverage_limitations } = result;
-  need(Array.isArray(findings) && Array.isArray(coverage_limitations) &&
-    coverage_limitations.every((entry) => typeof entry === "string" && entry.trim()) &&
-    verdict === (findings.length ? "findings" : "no-findings") &&
-    findings.every(({ path: file, line, severity, description }) => relative(file) &&
-      Number.isSafeInteger(line) && line > 0 && ["critical", "high", "medium", "low"].includes(severity) &&
-      typeof description === "string" && description.trim()), "Malformed worktree review verdict");
-  return { client: settings.client, model: settings.model, head, base, session_id: native.session,
-    num_turns: native.turns ?? null, total_cost_usd: native.cost ?? null, is_error: false, verdict, findings, coverage_limitations };
 }
 
 async function reviewGitIntegrity(workspace, readGit, gitDir, common) {

@@ -18,6 +18,7 @@ import { observeImplementer, recordClaimRelease, runImplementers, runtimeIdentit
 import { readState, writeState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { bindWindowsCore, cancelCoreSupervisor, coreSupervisorState, operationProcess, supervisorState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
 import { resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
+import { supervisorScriptPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
 import { privatePath, privateTemporaryDirectory } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
@@ -77,7 +78,8 @@ for (const outcome of ["valid", "multiplexer", "binding", "digest"]) {
         deadlineMs: Date.now() + 10000 };
       const spawnBytes = jsonBytes(spec);
       await writeFile(path.join(directory, "core-spawn.json"), spawnBytes, { mode: 0o400 });
-      const supervisor = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.py", import.meta.url));
+      const supervisor = supervisorScriptPath(fileURLToPath(new URL(
+        "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.py", import.meta.url)));
       const child = spawn(python, ["-I", "-B", supervisor, "--windows-core", directory, hash(spawnBytes)], {
         env: environment, stdio: "ignore", windowsHide: true,
       });

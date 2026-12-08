@@ -11,6 +11,7 @@ import { chmod, lstat, mkdir, mkdtemp, open, link, realpath, statfs, unlink } fr
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { validateExportHostPaths } from "./review-preflight.mjs";
 
 const reviewSnapshots = new AsyncLocalStorage();
 
@@ -601,110 +602,50 @@ export async function autoDetachedWorkspace(request, source, layout) {
 }
 
 export function checkExportHostPaths(prepared, protectedRoots) {
-  const normalize = (value) => value.replace(/\\+/g, "/").toLowerCase();
   const { USERPROFILE, APPDATA, LOCALAPPDATA } = process.env;
-  const temp = normalize(os.tmpdir()).replace(/\/+$/, "");
-  const privateTemp = /^\/(?:private\/)?(?:var\/)?tmp$/.test(temp) ? "" : temp;
+  const tempDirectory = os.tmpdir();
   let username;
   try { username = os.userInfo().username; } catch { /* No passwd entry. */ }
   username ||= process.env.USER || process.env.USERNAME;
   need(typeof username === "string" && username.trim(), "Review export operator identity unavailable");
-  username = username.toLowerCase();
   let home = process.env.HOME;
   try { home = os.homedir(); } catch { /* Keep explicit HOME. */ }
-  const roots = [...protectedRoots, home, USERPROFILE, APPDATA, LOCALAPPDATA, privateTemp]
-    .filter((root) => typeof root === "string").map(normalize).filter((root) => root.length > 3);
-  const syntheticOwner = /^(?:alice|bob|example|fixture|synthetic|u|%username%)$/;
-  const syntheticHome = (owner, location) => syntheticOwner.test(owner) ||
-    /^(?:\/home\/operator\/\.hermes|(?:c:)?\/users\/public(?:\/shared)?)$/.test(location);
-  const unclassified = "Review export contains an unclassified host path";
-  const operatorPath = "Review export contains an operator host path";
-  for (const [name, bytes] of prepared.files) {
-    const raw = utf8(bytes);
-    const source = normalize(raw);
-    const trackedTest = /^(base|target)\/tests\//.test(name);
-    need(roots.every((root) => !source.includes(root)), operatorPath);
-    if (/^diff\/packet-\d+\.patch$/.test(name)) continue;
-    for (const [, location, owner] of source.matchAll(/(?:^|[^a-z0-9_/-]|file:\/\/\/?)((?:[a-z]:)?\/(?:users|home)\/([^/\s"'`<>()[\],;]+)[^\s"'`<>]*)/g)) {
-      need(owner !== username, operatorPath);
-      need(!trackedTest || syntheticHome(owner, location.replace(/[)\]},;]+$/, "")),
-        unclassified);
-    }
-    for (const [, location] of raw.matchAll(/(?:^|[\s"'`([{=,])((?:\\{2}|\\{4}|\/\/)[a-z0-9][a-z0-9._-]+[\\/]+[a-z0-9][^\s"'`<>]*)/gim)) {
-      need(trackedTest && (/^\\{2}tools\\{2}herdr\.exe$/i.test(location) ||
-        /^\/+(?:server\/share(?:\/(?:project|rules|\$\{prefix\}\/proposal\.md))?|fixture\/share\/\.codex\/config\.toml|files\.example\/shared)$/.test(normalize(location))),
-      unclassified);
-    }
-    if (!trackedTest) {
-      need(!/(?:^|[\s"'`(=,])(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[\w./ -]+/m.test(source),
-        unclassified);
-      continue;
-    }
-    for (const [, location] of source.matchAll(/(?:^|[\s"'`(=,])([c]:\/program files\/orca ide\/orca\.exe(?=["'`]|$)|(?:[a-z]:\/|\/(?:home|users|private|var\/folders)\/)[^\s"'`<>]*)/gm)) {
-      const fixturePath = location.replace(/[)\]},;]+$/, "");
-      // Check the normalization fixture's resolved root.
-      if (/^c:\/fixture\/\.\.\/\.codex\/config\.toml$/.test(fixturePath) &&
-          name.slice(name.indexOf("/")) === "/tests/implementer-observations.test.mjs") {
-        need(roots.every((root) => !path.posix.normalize(fixturePath).includes(root)), operatorPath);
-        continue;
-      }
-      const homes = [...fixturePath.matchAll(/\/(?:users|home)\/([^/]+)/g)];
-      need(homes.every(([, owner]) => owner !== username), operatorPath);
-      const synthetic = /^(?:[a-z]:)?\/(?:fixtures?|synthetic|example)(?:\/|$)/.test(fixturePath) ||
-        /^(?:[a-z]:)?\/(?:users|home)\//.test(fixturePath) ||
-        /^[cd]:\/workspace(?:\/|$)/.test(fixturePath) ||
-        /^c:\/(?:sibling|work|worktree|pilot|tools|standalone)(?:\/|$)/.test(fixturePath) ||
-        /^(?:c:\/(?:a|repo\/linked|program files\/orca ide\/orca\.exe|other(?:\/config\.toml)?|private(?:\/(?:records(?:\/changes)?|sibling))?)|d:\/(?:private\/rules|alice\/(?:roaming|local)|unrelated|project\/\.git\/worktrees\/review(?:\/n)?)|\/private\/rules)$/.test(fixturePath);
-      need(synthetic && !fixturePath.split("/").includes("..") &&
-        homes.every(([, owner]) => syntheticHome(owner, fixturePath)),
-        unclassified);
-    }
-  }
+  validateExportHostPaths(prepared, [...protectedRoots, home, USERPROFILE, APPDATA, LOCALAPPDATA], tempDirectory, username);
 }
 
 const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
   info.uid === process.getuid() && (info.mode & 0o077) === 0;
 
-export function parseNativeReviewFindings(lines) {
-  const parsed = [];
-  for (const line of lines) {
-    const m = line.match(/^(critical|high|medium|low)\s+([^\s:]+):(\d+)\s+([^;]+);\s*([^;]+);\s*(.+)$/i);
-    if (m) {
-      parsed.push({
-        severity: m[1].toLowerCase(),
-        path: m[2].trim(),
-        line: Number(m[3]),
-        impact: m[4].trim(),
-        trigger: m[5].trim(),
-        remedy: m[6].trim(),
-      });
-    }
-  }
-  return parsed;
-}
+export { codexFinalMessage, parseNativeReviewFindings } from "./review-direct-supervisor.mjs";
 
-export function codexFinalMessage(stdout) {
-  let answer = null;
-  let started = false;
-  let completed = false;
-  try {
-    const source = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
-    for (const line of source.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const event = JSON.parse(line);
-      if (!text(event?.type) || completed || ["error", "turn.failed"].includes(event.type)) return null;
-      if (event.type === "turn.started") {
-        if (started) return null;
-        started = true;
-      }
-      if (event.type === "item.completed" && event.item?.type === "agent_message") {
-        if (!started) return null;
-        answer = event.item.text;
-      }
-      completed = event.type === "turn.completed";
+// Canonical frozen plan digest uses the same length framing as change-guard.
+// Once frozen, task progress may change only real task checkboxes.
+export function normalizeTasks(source, onTask = () => {}) {
+  let fence = null;
+  let comment = false;
+  let count = 0;
+  const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
+  const normalized = (source.slice(bom.length).match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line) => {
+    const body = line.replace(/\r?\n$/, "");
+    const quote = /^(?: {0,3}> ?)*/.exec(body)[0];
+    const content = body.slice(quote.length);
+    const marker = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(content);
+    if (fence) {
+      if (marker && marker[2][0] === fence[0] && marker[2].length >= fence.length && !marker[3].trim()) fence = null;
+      return line;
     }
-  } catch {
-    return null;
-  }
-  return completed && text(answer) ? Buffer.from(answer, "utf8") : null;
+    if (marker && !(marker[2][0] === "`" && marker[3].includes("`"))) { fence = marker[2]; return line; }
+    if (comment) { if (content.includes("-->")) comment = false; return line; }
+    if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
+    need(!/^(?: {4,}|\t)/.test(content) || !/^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/.test(content.trimStart()), "Ambiguous task line");
+    const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
+    if (!task) return line;
+    if (!/^[ xX]$/.test(task[4]) && task[4].trim().length > 1 && /^[([]/.test(task[5])) return line;
+    need(/^[ xX]$/.test(task[4]) && (!task[5] || /^[ \t]/.test(task[5])), "Invalid task checkbox");
+    count++;
+    onTask(/^[ \t]+(\d+\.\d+)(?=\s|$)/.exec(task[5])?.[1] ?? null, task[4].toLowerCase() === "x", task[4]);
+    return `${quote}${task[1]}${task[2]}${task[3]}[ ]${task[5]}${line.slice(body.length)}`;
+  }).join("");
+  need(!fence && !comment && count > 0, "Invalid frozen task file");
+  return Buffer.from(bom + normalized);
 }
