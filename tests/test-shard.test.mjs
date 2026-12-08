@@ -117,6 +117,10 @@ for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
     assert.equal(new Set(heaviest.map(shardOf)).size, total, `Hottest suites: ${heaviest.join(", ")}`);
     if (platform === "win32") {
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
+      const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
+      const placements = wave26Tail.map(shardOf);
+      assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
+      assert.equal(new Set(placements).size, wave26Tail.length, `Co-located hotspots: ${wave26Tail.join(", ")}`);
     }
     for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);

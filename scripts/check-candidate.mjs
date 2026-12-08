@@ -5,7 +5,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { unzipSync } from "fflate";
 import { parse as parseYaml } from "yaml";
@@ -674,7 +674,8 @@ export function checkMatrixParity(repo, { fail }) {
 }
 
 export async function checkCandidate({
-  repo = process.cwd(), base, skipBuild = false, skipOpenspec = false, skipHermes = false, timeoutMs,
+  repo = fileURLToPath(new URL("..", import.meta.url)),
+  base, skipBuild = false, skipOpenspec = false, skipHermes = false, timeoutMs,
 } = {}) {
   const start = performance.now();
   const checks = [];
@@ -699,6 +700,9 @@ export async function checkCandidate({
   await check("repository", () => {
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)) {
       throw new Error("--timeout-ms must be an integer from 1 to 2147483647");
+    }
+    if (!repo || !statSync(repo, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error("--repo must name an existing directory");
     }
     repo = realpathSync(repo);
     if (path.relative(repo, realpathSync(git(repo, ["rev-parse", "--show-toplevel"], timeoutMs).toString().trim()))) {
@@ -771,7 +775,8 @@ async function main() {
   } });
   if (values.help) {
     console.log("Usage: node scripts/check-candidate.mjs [--repo PATH] [--base REF] [--timeout-ms MS] [--json]\n" +
-      "       [--skip-build] [--skip-openspec] [--skip-hermes]");
+      "       [--skip-build] [--skip-openspec] [--skip-hermes]\n" +
+      "  --repo PATH  Git worktree root (defaults to the script's checkout)");
     return;
   }
   const result = await checkCandidate({

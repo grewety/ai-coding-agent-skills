@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,13 +11,15 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const cli = path.join(root, "scripts/check-candidate.mjs");
 
 test("candidate help exits zero without inspecting a repository", () => {
   const output = execFileSync(process.execPath, [
-    path.join(root, "scripts/check-candidate.mjs"), "--help", "--repo", "missing-checkout",
+    cli, "--help", "--repo", "missing-checkout",
   ], { encoding: "utf8" });
   assert.match(output, /^Usage: node scripts\/check-candidate\.mjs/);
   assert.match(output, /--base REF/);
+  assert.match(output, /--repo PATH.*defaults to the script's checkout/);
 });
 
 async function fixture(t) {
@@ -30,6 +32,59 @@ async function fixture(t) {
   };
   return { repo, put };
 }
+
+test("candidate CLI audits its checkout when run from outside it", async t => {
+  const { repo: cwd } = await fixture(t);
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  const output = execFileSync(process.execPath, [
+    cli, "--base", "HEAD", "--json", "--skip-build", "--skip-openspec", "--skip-hermes",
+  ], { cwd, encoding: "utf8" });
+  assert.deepEqual(JSON.parse(output).checks[0], { name: "repository", status: "passed", base });
+});
+
+test("candidate CLI honors an explicit checkout over its script checkout", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, encoding: "utf8", windowsHide: true });
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "Candidate CLI override fixture");
+  const base = git("rev-parse", "HEAD").trim();
+  const output = spawnSync(process.execPath, [
+    cli, "--repo", repo, "--base", "HEAD", "--json", "--skip-build", "--skip-openspec", "--skip-hermes",
+  ], { cwd: root, encoding: "utf8" });
+  assert.ifError(output.error);
+  assert.deepEqual(JSON.parse(output.stdout).checks[0], { name: "repository", status: "passed", base });
+
+  await put("nested/file.txt", "fixture");
+  const nested = spawnSync(process.execPath, [cli, "--json", "--repo", path.join(repo, "nested")],
+    { cwd: root, encoding: "utf8" });
+  assert.equal(nested.status, 1, nested.stderr);
+  assert.match(JSON.parse(nested.stdout).failures[0].message, /Git worktree root/);
+});
+
+test("candidate CLI rejects invalid repository overrides before auditing", async t => {
+  const { repo, put } = await fixture(t);
+  await put("file.txt", "fixture");
+  for (const [invalid, message] of [
+    ["", /existing directory/],
+    ["missing", /existing directory/],
+    ["file.txt", /existing directory/],
+    [".", /not a git repository/i],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, "--json", `--repo=${invalid}`],
+      { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.checks, [{ name: "repository", status: "failed" }]);
+    assert.match(report.failures[0].message, message);
+  }
+  const missing = spawnSync(process.execPath, [cli, "--repo"], { cwd: repo, encoding: "utf8" });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /--repo/);
+});
 
 function report() {
   const failures = [];
