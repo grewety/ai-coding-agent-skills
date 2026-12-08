@@ -3,8 +3,10 @@
 ## Unreleased
 
 - Defer PR snapshot runner-annotation reads until review threads and active
-  checks are ruled out. Recover release train supervision spec headroom.
-  Update `release-train-supervisor` to 1.11.4 and `delivery-operations` to 1.16.6.
+  checks are ruled out, and withhold rerun advice when terminal evidence leaves
+  a check failure unexplained. Recover contained review spec headroom and
+  clarify release train supervision requirements. Update
+  `release-train-supervisor` to 1.11.5 and `delivery-operations` to 1.16.7.
 
 - Classify downstream `verify` failures caused by confirmed runner-acquisition
   outages and recover delivery wiki specification headroom. Update

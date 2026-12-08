@@ -284,11 +284,11 @@ async function runnerOutage(checks, runs, api, prefix, head) {
   const explained = [...runs.stopped.map(({ detail }) => detail), ...runs.aggregates];
   const jobUrls = new Set(explained.map(({ runId, jobId }) =>
     `https://github.com/${repository}/actions/runs/${runId}/job/${jobId}`.toLowerCase()));
-  // Accepting ACTIVE here relies on classify returning RUNNING before this gate.
-  if (!checks.every(check => checkPassed(check) || ACTIVE.has(check.status) ||
-    typeof check.detailsUrl === "string" && jobUrls.has(check.detailsUrl.toLowerCase()))) {
-    if (runs.failures.length) return null;
-    requireEvidence(false, "Additional check failures prevent runner outage advice");
+  if (!checks.every(check => checkPassed(check) || (
+    CONCLUSIONS.has(check.status) && typeof check.detailsUrl === "string" &&
+    jobUrls.has(check.detailsUrl.toLowerCase())
+  ))) {
+    return { blockedBy: "Additional check failures prevent runner outage advice" };
   }
 
   const affected = new Map();
@@ -296,8 +296,7 @@ async function runnerOutage(checks, runs, api, prefix, head) {
     const verified = job && ["FAILURE", "CANCELLED"].includes(detail.status) && job.steps.length === 0 &&
       await runnerAcquisitionFailed(api, prefix, head, job);
     if (!verified) {
-      if (runs.failures.length) return null;
-      requireEvidence(false, "Terminal CI evidence does not establish a failed step or a runner acquisition error");
+      return { blockedBy: "Terminal CI evidence does not establish a failed step or a runner acquisition error" };
     }
     const entry = affected.get(detail.runId) ?? {
       runId: detail.runId, command: `gh run rerun ${detail.runId} --failed`, jobs: [],
@@ -305,7 +304,7 @@ async function runnerOutage(checks, runs, api, prefix, head) {
     entry.jobs.push(detail);
     affected.set(detail.runId, entry);
   }
-  return { state: "RUNNER_OUTAGE_RERUNNABLE", reruns: [...affected.values()] };
+  return { reruns: [...affected.values()] };
 }
 
 async function classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now) {
@@ -317,8 +316,12 @@ async function classify({ pr, commit }, checks, threads, runs, api, prefix, tran
     return { state: "RUNNING", jobs: runs.active, activeRuns: runs.counts.active };
   }
   if (runs.stopped.length) {
-    return (await runnerOutage(checks, runs, api, prefix, pr.headRefOid)) ??
-      { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
+    const outage = await runnerOutage(checks, runs, api, prefix, pr.headRefOid);
+    if (outage.blockedBy) {
+      requireEvidence(runs.failures.length > 0, outage.blockedBy);
+      return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
+    }
+    return { state: "RUNNER_OUTAGE_RERUNNABLE", reruns: outage.reruns };
   }
   const checksPassed = checks.every(checkPassed);
   if (checks.length && checksPassed && pr.mergeStateStatus === "CLEAN") return { state: "CLEAN" };
