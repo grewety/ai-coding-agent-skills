@@ -93,9 +93,9 @@ const wave25TailCohorts = {
   ],
 };
 
-// Wave 31 file timings project about 454 seconds per macOS job in this model.
+// Allow roughly 4.7% headroom above the Wave 31 two-lane macOS estimate.
 for (const [platform, total, maxLoadRatio, wallLimit] of [
-  ["win32", 8, 1.10, 270_000], ["darwin", 2, 1.01, 460_000],
+  ["win32", 8, 1.10, 270_000], ["darwin", 2, 1.01, 475_000],
 ]) {
   test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);

@@ -5,7 +5,7 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Windows uses
-// the mean from Wave 27 runs 48071126217 and 48073800005. macOS uses the
+// per-file wall times from Wave 32 run 48178527373. macOS uses the
 // per-file wall times from Wave 31 run 48170911092. Both round to 100 ms.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)

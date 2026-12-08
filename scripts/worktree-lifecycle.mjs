@@ -212,15 +212,38 @@ export function retireWorktree({
   return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting };
 }
 
+const usage = `Usage: node scripts/worktree-lifecycle.mjs <create|retire> --repo <path> --worktree <path> [options]
+
+Shared options
+  --repo <path>          Primary Git checkout
+  --worktree <path>      Linked worktree path
+  --branch <name>        New branch (create) or expected branch (retire)
+  --skip-ff              Skip fast-forwarding primary main from origin/main
+  --json                 Print the result as JSON
+  --help, -h             Show this help
+
+Create options
+  --base <revision>      Starting revision (default: main)
+  --link-node-modules    Require a link to primary node_modules (automatic when available)
+  --no-link-node-modules Skip creating the dependency link
+
+Retire options
+  --delete-branch        Delete the branch (default for a branch checkout)
+  --no-delete-branch     Keep the branch
+  --force-branch         Allow deletion of an unmerged branch when deleting
+`;
+
 const commonOptions = {
   repo: { type: "string" },
   worktree: { type: "string" },
   branch: { type: "string" },
   "skip-ff": { type: "boolean" },
   json: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
 };
 
 function main([action, ...args]) {
+  if (action === "--help" || action === "-h") return console.log(usage.trimEnd());
   if (action !== "create" && action !== "retire") {
     throw new Error("Usage: worktree-lifecycle.mjs <create|retire> --repo <path> --worktree <path>");
   }
@@ -228,6 +251,7 @@ function main([action, ...args]) {
     ? { ...commonOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" } }
     : { ...commonOptions, "delete-branch": { type: "boolean" }, "force-branch": { type: "boolean" } };
   const { values } = parseArgs({ args, options, allowNegative: true });
+  if (values.help) return console.log(usage.trimEnd());
   const shared = { repo: values.repo, worktree: values.worktree, branch: values.branch, skipFf: values["skip-ff"] };
   const result = action === "create"
     ? createWorktree({ ...shared, base: values.base, linkNodeModules: values["link-node-modules"] })

@@ -286,7 +286,7 @@ test("Claude unsuccessful results report only recognized termination metadata", 
   });
 });
 
-test("review watches the current worktree and base while a sibling worktree commits", async t => {
+test("review watches the current checkout while a sibling worktree commits", async t => {
   const { root, git, head, first, args } = await fixture(t);
   const sibling = path.join(root, "sibling");
   git("worktree", "add", "-qb", "sibling", sibling, first);
@@ -299,8 +299,27 @@ test("review watches the current worktree and base while a sibling worktree comm
     git("switch", "--quiet", "-c", "different-name", head);
     return verdict;
   } }), /changed during review/);
-  await assert.rejects(runReview(args, { launch() {
-    git("branch", "-f", "main", first);
+});
+
+test("review pins the base when its ref advances and still rejects a changed HEAD", async t => {
+  const { root, git, head, first, args } = await fixture(t);
+  const sibling = path.join(root, "sibling");
+  git("worktree", "add", "-qb", "sibling", sibling, first);
+  git("-C", sibling, "commit", "--allow-empty", "-qm", "Concurrent integration");
+  const advancedBase = git("rev-parse", "sibling");
+  const { prompt: expectedPrompt } = await runReview([...args, "--dry-run"]);
+  const verdict = { format: "text", stdout: JSON.stringify(approve(head)) };
+  assert.deepEqual(await runReview(args, { launch({ prompt }) {
+    git("branch", "-f", "main", advancedBase);
+    assert.equal(prompt, expectedPrompt);
+    return verdict;
+  } }), approve(head));
+  assert.equal(git("rev-parse", "main"), advancedBase);
+  assert.equal(git("rev-parse", "HEAD"), head);
+  assert.equal(git("status", "--porcelain"), "");
+  const pinnedCandidateArgs = [...args.slice(0, -1), first];
+  await assert.rejects(runReview(pinnedCandidateArgs, { launch() {
+    git("commit", "--allow-empty", "-qm", "Candidate advanced");
     return verdict;
   } }), /changed during review/);
 });

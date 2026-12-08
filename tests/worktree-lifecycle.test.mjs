@@ -14,6 +14,22 @@ const run = (cwd, executable, ...args) => execFileSync(executable, args, {
 });
 const git = (repo, ...args) => run(repo, "git", ...args).trim();
 
+test("lifecycle help lists shared and action options without a checkout", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lifecycle-help-"));
+  t.after(() => fs.rmdirSync(root));
+  for (const action of [[], ["create"], ["retire"]]) {
+    for (const flag of ["--help", "-h"]) {
+      const help = run(root, process.execPath, lifecycleCli, ...action, flag, "--repo", "missing-checkout");
+      assert.match(help, /^Usage: node scripts\/worktree-lifecycle\.mjs <create\|retire>/);
+      for (const option of ["repo", "worktree", "branch", "base", "link-node-modules",
+        "delete-branch", "force-branch", "skip-ff", "json"]) {
+        assert.match(help, new RegExp(`^  --${option} `, "m"));
+      }
+    }
+  }
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
 test("archive help exits zero without inspecting a repository", () => {
   const help = run(process.cwd(), process.execPath, archiveCli, "--help", "--repo", "missing-checkout");
   assert.match(help, /^Usage: node scripts\/archive-change\.mjs --change-id NAME/);
