@@ -15,7 +15,7 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-fixture-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const output = path.join(scratch, "dist");
-  const config = { root, output, tag: "v1.10.0" };
+  const config = { root, output, tag: "v1.10.1" };
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
@@ -25,8 +25,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /\| openspec-delivery \| 1\.24\.3 \| 49 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.3 \| 45 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.10.0/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.10.0"', "@grewety/delivery-wiki@1.10.0 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.10.1/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.10.1"', "@grewety/delivery-wiki@1.10.1 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }
@@ -81,7 +81,7 @@ test("release notes reject cross-category entries and plugin README drift with m
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-catalog-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const output = path.join(scratch, "dist");
-  const config = { root, output, tag: "v1.10.0" };
+  const config = { root, output, tag: "v1.10.1" };
   const { catalog } = await buildDistribution({ root, output });
   const catalogPath = path.join(output, "downloads", "index.json");
   const swapped = structuredClone(catalog);
