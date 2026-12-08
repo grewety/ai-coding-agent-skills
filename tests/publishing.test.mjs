@@ -77,9 +77,12 @@ test("the release workflow preserves least privilege across verification and pub
   for (const workflow of [ci, pages, release]) assert.deepEqual(workflow.permissions, { contents: "read" });
   const native = ci.jobs["verify-native"];
   assert.deepEqual([...new Set(native.strategy.matrix.include.map(({ os }) => os))], ["ubuntu-latest", "macos-latest", "windows-latest"]);
+  const macosShards = native.strategy.matrix.include.filter(({ os }) => os === "macos-latest");
+  assert.deepEqual(macosShards.map(({ shard, total_shards }) => [shard, total_shards]),
+    [[1, 3], [2, 3], [3, 3]]);
   const windowsShards = native.strategy.matrix.include.filter(({ os }) => os === "windows-latest");
   assert.deepEqual(windowsShards.map(({ shard, total_shards }) => [shard, total_shards]),
-    [[1, 4], [2, 4], [3, 4], [4, 4]]);
+    [[1, 6], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6]]);
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.match(native.steps[0].run, /core\.autocrlf false[\s\S]*core\.longpaths true/);
   for (const command of ["npm ci", "npm test", "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}", "npm run build"]) {
