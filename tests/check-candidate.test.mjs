@@ -34,12 +34,35 @@ async function fixture(t) {
 }
 
 test("candidate CLI audits its checkout when run from outside it", async t => {
-  const { repo: cwd } = await fixture(t);
+  const { repo: cwd, put } = await fixture(t);
+  const report = "candidate report.json";
+  await put(report, "old report");
   const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   const output = execFileSync(process.execPath, [
-    cli, "--base", "HEAD", "--json", "--skip-build", "--skip-openspec", "--skip-hermes",
+    cli, "--base", "HEAD", "--json", "--skip-build", "--skip-openspec", "--skip-hermes", "--out", report,
   ], { cwd, encoding: "utf8" });
   assert.deepEqual(JSON.parse(output).checks[0], { name: "repository", status: "passed", base });
+  const bytes = await readFile(path.join(cwd, report));
+  assert.equal(bytes[0], 0x7b);
+  assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(bytes), output);
+  assert.deepEqual(await readdir(cwd), [report]);
+});
+
+test("candidate CLI rejects malformed output destinations before auditing", async t => {
+  const { repo: cwd, put } = await fixture(t);
+  await put("directory/kept.txt", "keep");
+  for (const args of [
+    ["--out"], ["--out", "--json"], ["--out="], ["--out= "], ["--out=directory"],
+    ["--out=missing/report.json"], ["--out=report.json", "--out=other.json"],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, JSON.stringify(args));
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /--out|ENOENT/);
+  }
+  assert.deepEqual(await readdir(cwd), ["directory"]);
+  assert.equal(await readFile(path.join(cwd, "directory/kept.txt"), "utf8"), "keep");
 });
 
 test("candidate CLI honors an explicit checkout over its script checkout", async t => {

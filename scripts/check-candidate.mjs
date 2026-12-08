@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
-  readdirSync, realpathSync, rmSync, statSync, writeFileSync,
+  readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,7 +13,8 @@ import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import { projectSpec } from "./project-openspec-spec.mjs";
 import { checkExportHostPaths } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
-import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import { readClosed, safePath as safeArtifactPath, writeClosed }
+  from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const reviewer = "autonomous-implementation-review";
@@ -768,23 +769,68 @@ export async function checkCandidate({
   return { ok: !failures.length, durationMs: Math.round(performance.now() - start), checks, failures, warnings, headroomAlerts };
 }
 
+async function reportPath(value) {
+  if (!value.trim() || /[\x00-\x1f\x7f]/u.test(value) || !path.basename(value) ||
+      [".", ".."].includes(path.basename(value)) || value.endsWith(path.sep) ||
+      (process.platform === "win32" && value.endsWith("/"))) {
+    throw new Error("--out must name a report file");
+  }
+  const file = path.resolve(value);
+  const components = file.slice(path.parse(file).root.length).split(path.sep);
+  if (components.some(part => part.toLowerCase() === ".git") ||
+      (process.platform === "win32" && components.some(part =>
+        /[<>:"|?*]|[. ]$/u.test(part) || /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(part)))) {
+    throw new Error("Unsafe --out path");
+  }
+  await safeArtifactPath(file, true);
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  if (info && !info.isFile()) throw new Error("--out must name a regular file");
+  return file;
+}
+
+async function writeReport(file, json) {
+  const stage = mkdtempSync(path.join(path.dirname(file), ".candidate-report-"));
+  const stagedFile = path.join(stage, "report.tmp");
+  let primaryError;
+  try {
+    await writeClosed(stagedFile, Buffer.from(json, "utf8"));
+    await safeArtifactPath(file, true);
+    renameSync(stagedFile, file);
+  } catch (error) {
+    primaryError = error;
+    throw error;
+  } finally {
+    try {
+      rmSync(stage, { recursive: true, force: true });
+    } catch (cleanupError) {
+      if (!primaryError) throw cleanupError;
+    }
+  }
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     help: { type: "boolean" }, json: { type: "boolean" }, repo: { type: "string" }, base: { type: "string" }, "timeout-ms": { type: "string" },
     "skip-build": { type: "boolean" }, "skip-openspec": { type: "boolean" }, "skip-hermes": { type: "boolean" },
+    out: { type: "string", multiple: true },
   } });
   if (values.help) {
     console.log("Usage: node scripts/check-candidate.mjs [--repo PATH] [--base REF] [--timeout-ms MS] [--json]\n" +
-      "       [--skip-build] [--skip-openspec] [--skip-hermes]\n" +
-      "  --repo PATH  Git worktree root (defaults to the script's checkout)");
+      "       [--out PATH] [--skip-build] [--skip-openspec] [--skip-hermes]\n" +
+      "  --repo PATH  Git worktree root (defaults to the script's checkout)\n" +
+      "  --out PATH   Atomically write a UTF-8 JSON report");
     return;
   }
+  if (values.out?.length > 1) throw new Error("Specify --out only once");
+  const output = values.out ? await reportPath(values.out[0]) : undefined;
   const result = await checkCandidate({
     repo: values.repo, base: values.base, skipBuild: values["skip-build"],
     skipOpenspec: values["skip-openspec"], skipHermes: values["skip-hermes"],
     timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
   });
-  if (values.json) console.log(JSON.stringify(result, null, 2));
+  const json = JSON.stringify(result, null, 2) + "\n";
+  if (output) await writeReport(output, json);
+  if (values.json) process.stdout.write(json);
   else {
     for (const check of result.checks) console.log(`${check.name}: ${check.status}${check.reason ? ` (${check.reason})` : ""}`);
     for (const { check, message } of result.warnings) console.log(`Warning [${check}]: ${message}`);

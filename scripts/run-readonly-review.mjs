@@ -456,7 +456,7 @@ async function hostOAuthToken(hostEnv, now) {
     "--host-auth needs CLAUDE_CODE_OAUTH_TOKEN or a valid host ~/.claude/.credentials.json (or CLAUDE_CONFIG_DIR/.credentials.json)");
   if (Object.hasOwn(oauth, "expiresAt")) {
     need(Number.isFinite(oauth.expiresAt), "Invalid host OAuth credential expiry: expected epoch milliseconds");
-    need(oauth.expiresAt > now(), 'Expired host OAuth credentials. Run claude -p "ok" --max-turns 1 to refresh them.');
+    need(oauth.expiresAt > now(), 'Expired host OAuth credentials. Run claude -p "ok" --max-turns 2 or claude auth login.');
   }
   return token;
 }
@@ -493,7 +493,13 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const refs = await snapshotRefs();
   const output = await outputPaths(options, read, [workspace, gitDir, common]);
   const readInput = (flag) => readClosed(path.resolve(options[flag]), maxInput);
-  const candidateCheck = options["check-candidate"] ? json(await readInput("check-candidate")) : null;
+  let candidateCheck = null;
+  if (options["check-candidate"]) {
+    const source = utf8(await readInput("check-candidate")).replace(/^\uFEFF/u, "");
+    // json() trims whitespace, so reject a second or misplaced BOM first.
+    need(!/^\s*\uFEFF/u.test(source), "Invalid or duplicate JSON fields");
+    candidateCheck = json(source);
+  }
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;
   const preDigest = buildPreDigest(read, { base, head, candidateCheck });
   let prior;

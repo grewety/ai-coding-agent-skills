@@ -1,10 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { verifyPagesParity } from '../scripts/verify-pages-parity.mjs';
+
+const cli = fileURLToPath(new URL('../scripts/verify-pages-parity.mjs', import.meta.url));
 
 test('Pages parity checks encoded paths, missing responses and byte mismatches', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'parity-'));
@@ -22,8 +27,110 @@ test('Pages parity checks encoded paths, missing responses and byte mismatches',
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const options = { directory: dir, base: `http://127.0.0.1:${server.address().port}/base/`, retries: 0 };
   assert.deepEqual(await verifyPagesParity(options), { ok: true, files: 2, matched: 2, failures: [] });
+  for (const extra of [[], ['1'], ['--concurrency', '1']]) {
+    const { stdout } = await promisify(execFile)(process.execPath, [cli, dir, options.base, '0', '0', ...extra]);
+    assert.deepEqual(JSON.parse(stdout), { ok: true, files: 2, matched: 2, failures: [] });
+  }
   mode = 'different';
   assert.equal((await verifyPagesParity(options)).failures[0].reason, 'bytes differ');
   mode = 'missing';
   assert.equal((await verifyPagesParity(options)).failures[0].reason, 'HTTP 404');
+});
+
+test('parallel parity keeps complete file checks bounded and reports failures in path order', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'parity-pool-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const names = ['a', 'b', 'c', 'd'];
+  await Promise.all(names.map(name => writeFile(path.join(directory, name), 'expected')));
+  const completed = [];
+  let markFirstStarted;
+  const firstStarted = new Promise(resolve => { markFirstStarted = resolve; });
+  let releaseFirst;
+  const first = new Promise(resolve => { releaseFirst = resolve; });
+  let active = 0;
+  let maxActive = 0;
+  const attempts = new Map();
+  const fetcher = async (url, { signal, redirect }) => {
+    assert.equal(redirect, 'error');
+    assert.ok(signal instanceof AbortSignal);
+    const name = url.pathname.slice(1);
+    const attempt = (attempts.get(name) ?? 0) + 1;
+    attempts.set(name, attempt);
+    maxActive = Math.max(maxActive, ++active);
+    return {
+      status: 200,
+      async arrayBuffer() {
+        if (name === 'a') {
+          markFirstStarted();
+          await first;
+        } else {
+          await firstStarted;
+        }
+        if (attempt === 2) completed.push(name);
+        if (name === 'd' && attempt === 2) releaseFirst();
+        active--;
+        return Buffer.from('different');
+      },
+    };
+  };
+  const result = await verifyPagesParity({ directory, base: 'https://example.invalid/', fetcher,
+    retries: 1, delayMs: 0, concurrency: 2 });
+  assert.equal(maxActive, 2);
+  assert.equal(active, 0);
+  assert.equal(completed.at(-1), 'a');
+  assert.deepEqual(names.map(name => attempts.get(name)), [2, 2, 2, 2]);
+  assert.deepEqual(result, { ok: false, files: 4, matched: 0,
+    failures: names.map(file => ({ file, reason: 'bytes differ' })) });
+});
+
+test('invalid API and CLI concurrency fails before parity work', async () => {
+  const directory = path.resolve('unused');
+  const base = 'https://example.invalid/';
+  for (const concurrency of [0, -1, 33, 1.5, NaN, '', '2']) {
+    await assert.rejects(verifyPagesParity({ directory, base, concurrency }), /concurrency/i);
+  }
+  for (const args of [
+    ['0'], ['33'], ['1.5'], ['NaN'], [''], ['--concurrency'], ['--concurrency='],
+    ['--concurrency', '-1'], ['--concurrency', ''], ['2', '--concurrency', '2'],
+    ['--concurrency', '2', '--concurrency', '3'],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, directory, base, '0', '0', ...args], { encoding: 'utf8' });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, JSON.stringify(args));
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, false);
+    assert.match(report.error, /concurrency/i);
+  }
+});
+
+test('a fatal file read stops new work and waits for an active worker', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'parity-fatal-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await Promise.all(['a', 'b', 'c', 'd'].map(name => writeFile(path.join(directory, name), 'expected')));
+
+  const attemptedReads = [];
+  const fatal = new Error('fixture file read failed');
+  let markSiblingStarted;
+  const siblingStarted = new Promise(resolve => { markSiblingStarted = resolve; });
+  const reader = async file => {
+    const name = path.basename(file);
+    attemptedReads.push(name);
+    if (name === 'a') {
+      await siblingStarted;
+      throw fatal;
+    }
+    return readFile(file);
+  };
+  let siblingSettled = false;
+  const fetcher = async () => {
+    markSiblingStarted();
+    await new Promise(resolve => setImmediate(resolve));
+    siblingSettled = true;
+    return { status: 200, arrayBuffer: async () => Buffer.from('expected') };
+  };
+  await assert.rejects(verifyPagesParity({
+    directory, base: 'https://example.invalid/', concurrency: 2, retries: 0, fetcher, reader,
+  }), error => error === fatal);
+  assert.equal(siblingSettled, true);
+  assert.deepEqual(attemptedReads, ['a', 'b']);
 });
