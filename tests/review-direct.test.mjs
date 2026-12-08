@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, realpathSync } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, copyFile, lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, installedReviewer, invocation, staticAgyArgv,
@@ -19,6 +18,7 @@ import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-imple
 import { buildExport, changedEntries, hash, jsonBytes, prepareExport, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { spawnFixtureSync } from "./test-shards.mjs";
 import { directFixture, macosOriginalChild, session, windowsDescendant } from "./review-direct-fixture.mjs";
+import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { committedPostimages, prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
@@ -68,7 +68,7 @@ const grokHelp = { args: ["--no-auto-update", "--help"],
 async function runFixture(f, ...args) {
   const offlinePath = process.platform === "win32" ? f.gitDirs : f.file("empty-path");
   const env = args[0] === "--verify" ? { ...f.env, PATH: offlinePath } : f.env;
-  return reviewFixtureCommand(env, args);
+  return f.withDiscovery(() => reviewFixtureCommand(env, args));
 }
 
 async function prepareFixture(f) {
@@ -206,8 +206,7 @@ test("Direct-CLI preparation creates a pinned automatic detached workspace", { s
 test("versioned environment roots preserve role order and distinguish changed tools and effective homes", async (t) => {
   const config = directReviewHost({ schemaVersion: 4, reviewer: { client: "codex", model: "fixture" } });
   const python = supervisorCommand();
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "review-root-order-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = makePrivateTempDir("review-root-order-", t);
   const [primary, alternate, unused, homeA, homeB] = ["primary", "alternate", "unused", "homeA", "homeB"].map(name => path.join(root, name));
   await Promise.all([primary, alternate, unused, homeA, homeB].map(directory => mkdir(directory)));
   const command = process.platform === "win32" ? "codex.exe" : "codex";
@@ -1170,6 +1169,23 @@ test("fallback checks the primary postflight before provider launch", { skip: pr
     expectedBefore: { head: "different" }, begin: () => config.timeoutMs });
   assert.equal(launch.process.outcome, "not-started");
   assert.equal(launch.diagnostic, "integrity-failed");
+});
+
+test("synthetic Grok discovery is isolated from a profile above temp", async (t) => {
+  const profile = makePrivateTempDir("grok-profile-", t);
+  const temp = path.join(profile, "temp");
+  await Promise.all([mkdir(temp), mkdir(path.join(profile, ".grok"))]);
+  await t.test("the probe ignores the parent profile and rejects configuration inside the fixture", async (fixtureTest) => {
+    const f = await directFixture(fixtureTest, "ok", { client: "grok", proofLevel: "receipt-only", tempParent: temp });
+    assert.equal(path.dirname(f.root), temp);
+    const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
+    await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
+    const args = ["--probe-check", ...f.hostFlags];
+    const result = await runFixture(f, ...args);
+    assert.match(result.explicitRuntimeSha256 ?? "", /^[a-f0-9]{64}$/, JSON.stringify(result));
+    await mkdir(f.file(".grok"));
+    assert.match((await runFixture(f, ...args)).error ?? "", /unmanaged configuration source/);
+  });
 });
 
 test("Grok Level 1 pins both auth routes and exact parallel packet settings", async (t) => {

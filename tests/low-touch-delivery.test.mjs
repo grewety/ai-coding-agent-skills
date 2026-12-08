@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
+import { makePrivateTempDir, withPrivateFixtureParent } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, fixturePythonPath } from "./review-direct-fixture.mjs";
 import { candidate, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, policyContext, proveTaskCompletion } from
   "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
@@ -57,7 +57,7 @@ function templatePermissions(dir, writable) {
 process.once("exit", () => { for (const root of templateRoots) { templatePermissions(root, true); rmSync(root, { recursive: true, force: true }); } });
 
 function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false) {
-  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "lt-"));
+  const root = makePrivateTempDir("lt-");
   t.after(() => {
     const entries = (dir) => {
       chmodSync(dir, 0o700);
@@ -69,7 +69,7 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
   const repo = path.join(root, "repo");
   const key = JSON.stringify([adopt, direct, proofLevel ?? null, goalFirst]);
   if (!baselineTemplates.has(key)) {
-    const template = mkdtempSync(path.join(realpathSync(os.tmpdir()), "lt-tpl-"));
+    const template = makePrivateTempDir("lt-tpl-");
     templateRoots.add(template);
     const templateGit = (...args) => execFileSync((process.platform === "win32" ? "git" : "/usr/bin/git"), ["-C", template, ...args], {
       encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" },
@@ -277,7 +277,7 @@ test("versioned brief rejects incompatible budgets before sealing", (t) => {
 });
 
 test("one PR remediation requires verified scope, a genuine finding and held spend", (t) => {
-  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "pr-remediation-"));
+  const root = makePrivateTempDir("pr-remediation-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const records = path.join(root, "records");
   mkdirSync(records, { mode: 0o700 });
@@ -934,7 +934,7 @@ test("delivery admission requires the independent expectation to match the confi
 async function finishReadinessFixture(t, configured = false) {
   const { fixture, own, current, currentSpec } = await import("./delivery-runtime-setup.mjs");
   const { gateFixture, containedHandover } = await import("./delivery-runtime-fixtures.mjs");
-  const f = await fixture(t, { lowTouch: true });
+  const f = await withPrivateFixtureParent(t, () => fixture(t, { lowTouch: true }));
   await f.write(f.workspace, "widget.txt", "new");
   await f.write(f.workspace, current, currentSpec);
   const reviewedParent = f.commit(f.workspace, "Implement and promote specs");
