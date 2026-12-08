@@ -5,8 +5,8 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Windows and
-// macOS use job weights calibrated from Wave 23 run 48033461598. These are
-// estimates derived from job totals, with hotspot constraints for the CI matrices.
+// macOS use per-file means from Wave 24 runs 48039067160 and 48043005806,
+// rounded to 100 ms. Their sums measure scheduling load across concurrent files.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -19,11 +19,21 @@ const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.
 const hotspotGroups = new Map([
   ["win32/6", [
     lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
+    [
+      "delivery-operations-supervisor.test.mjs", "protected-finish.test.mjs", lineageSuites[0],
+      "review-incremental.test.mjs", "delivery-operations-briefs.test.mjs", "operator-workflow.test.mjs",
+    ],
+    ["delivery-runtime.test.mjs", lineageSuites[1]],
+    ["delivery-operations-briefs.test.mjs", "review-direct-runtime.test.mjs"],
+    ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "review-direct-receipts.test.mjs", "delivery-operations.test.mjs"],
     ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
   ]],
   ["darwin/3", [
     lineageSuites, reviewSuites, ...lineageSuites.map(name => [name, "delivery-runtime.test.mjs"]),
+    ["review-direct-runtime.test.mjs", "delivery-runtime.test.mjs"],
+    ["review-incremental.test.mjs", lineageSuites[1]],
+    ["review-direct-runtime.test.mjs", lineageSuites[1], "low-touch-delivery.test.mjs"],
     ["review-incremental.test.mjs", "protected-finish.test.mjs", "item55-pr-fix-lineage-goal-first.test.mjs"],
   ]],
 ]);

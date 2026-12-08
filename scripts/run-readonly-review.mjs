@@ -73,6 +73,16 @@ const claudeSubtypes = [
   "init", "success", "error", "failed", "error_during_execution", "error_max_turns",
   "error_max_budget_usd", "error_max_structured_output_retries", "compact_boundary", "status",
 ];
+const claudeStopReasons = [
+  null, "end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn", "refusal",
+  "model_context_window_exceeded", "tool_deferred",
+];
+const claudeTerminalReasons = [
+  "completed", "max_turns", "tool_deferred", "aborted_streaming", "aborted_tools", "hook_stopped",
+  "stop_hook_prevented", "background_requested", "blocking_limit", "rapid_refill_breaker",
+  "prompt_too_long", "image_error", "model_error", "api_error", "malformed_tool_use_exhausted",
+  "budget_exhausted", "structured_output_retry_exhausted", "tool_deferred_unavailable", "turn_setup_failed",
+];
 
 function requireClaudeEvent(condition, message, event) {
   if (condition) return;
@@ -84,6 +94,13 @@ function requireClaudeEvent(condition, message, event) {
     "subtype=" + label(event?.subtype, claudeSubtypes),
     "rate_limit_info.status=" + label(info?.status, claudeRateLimitStatuses),
   ];
+  if (event?.type === "result") {
+    metadata.push(
+      "is_error=" + label(event.is_error, [true, false]),
+      "stop_reason=" + label(event.stop_reason, claudeStopReasons),
+      "terminal_reason=" + label(event.terminal_reason, claudeTerminalReasons),
+    );
+  }
   if (info?.overageStatus !== undefined) {
     metadata.push("overageStatus=" + label(info.overageStatus, [...claudeRateLimitStatuses, "disabled"]));
   }

@@ -238,6 +238,31 @@ test("Claude transcript diagnostics expose protocol fields only", () => {
   });
 });
 
+test("Claude unsuccessful results report only recognized termination metadata", () => {
+  const session = "review-session";
+  const result = claudeTranscript(approve(target), session).at(-1);
+  const parse = fields => parseVerdict(JSON.stringify({ ...result, ...fields }), target, {
+    format: "claude-json", session,
+  });
+  assert.throws(() => parse({
+    is_error: true, stop_reason: "max_tokens", terminal_reason: "max_turns",
+    error: "private-token", result: "private-response",
+  }), {
+    message: "Claude result is missing or unsuccessful (type=result, subtype=success, " +
+      "rate_limit_info.status=missing, is_error=true, stop_reason=max_tokens, terminal_reason=max_turns)",
+  });
+  assert.throws(() => parse({
+    is_error: "private-flag", stop_reason: "private-stop", terminal_reason: { token: "private-terminal" },
+  }), {
+    message: "Claude result is missing or unsuccessful (type=result, subtype=success, " +
+      "rate_limit_info.status=missing, is_error=unrecognized, stop_reason=unrecognized, terminal_reason=unrecognized)",
+  });
+  assert.throws(() => parse({ is_error: true, stop_reason: null }), {
+    message: "Claude result is missing or unsuccessful (type=result, subtype=success, " +
+      "rate_limit_info.status=missing, is_error=true, stop_reason=null, terminal_reason=missing)",
+  });
+});
+
 test("review watches the current worktree and base while a sibling worktree commits", async t => {
   const { root, git, head, first, args } = await fixture(t);
   const sibling = path.join(root, "sibling");
