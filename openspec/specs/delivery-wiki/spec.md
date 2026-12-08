@@ -6,7 +6,7 @@ capability: delivery-wiki
 # delivery-wiki Specification
 
 ## Purpose
-Portable Markdown release lanes and evidence-bound shipping history for adopters using Obsidian or a text editor.
+Portable Markdown release lanes and verified shipping history for Obsidian or text editors.
 
 ## Requirements
 
@@ -67,7 +67,7 @@ The wiki skill SHALL derive closeout from verified integration, receipt and arch
 - THEN preserve active brief/history; report discrepancy before claiming completion
 
 ### Requirement: Reviewable Change Brief template
-The portable Change Brief template SHALL express verifiable outcomes and bounds, retaining standard frontmatter and stable identity.
+The portable template SHALL cover verifiable outcomes and bounds and retain standard frontmatter and stable identity.
 
 #### Scenario: Author a brief for planning review
 - WHEN an operator starts a brief from the bundled template
@@ -151,7 +151,7 @@ Starter and guide SHALL orient humans/agents to product repo, shared wiki and pr
 - THEN validate relative Markdown and change-identity wikilinks; guide keeps OpenSpec tasks as sole mutable task authority
 
 ### Requirement: Preserve checked scaffold content
-Vault mutations SHALL preserve concurrent edits and customized project content in migrations and verify repo identity.
+All vault lifecycle mutations SHALL preserve concurrent user edits and verify repo identity. Migrations SHALL preserve project customizations.
 
 #### Scenario: Snapshot changes before mutation
 - WHEN init's collision-checked snapshot or upgrade's verified manifest/source hashes change before the corresponding locked write
@@ -203,7 +203,7 @@ Overlap checks SHALL verify project identity and inspect all matching verified p
 - THEN exclude only positively identified own claims; compare both old and new independent PR paths with candidate scope
 
 ### Requirement: Reconcile verified repository and checkout state
-Reconciliation SHALL distinguish host-qualified remote queries, checkout availability and primary HEAD existence. Check all active local worktrees by default; exact change ID or public operator selection SHALL narrow local checks without weakening primary-checkout safety.
+Reconciliation SHALL distinguish host-qualified remote queries, checkout availability and primary HEAD existence. Verify local worktree drift for all active briefs by default. Exact change ID or public operator selection SHALL narrow checks while preserving primary-checkout safety.
 
 #### Scenario: Remote provider
 - WHEN a verified repo uses a supported GitHub host
@@ -246,12 +246,12 @@ Vault inspection SHALL validate project keys, flag tracked symlinks as structure
 CLI hardening SHALL preserve supported platform behavior and security baseline.
 
 #### Scenario: Verify hardened package
-- WHEN the changed package is verified
+- WHEN verifying the changed package
 - THEN require wiki scripts ≤55,000 bytes, focused deterministic regressions for these cases, Linux/macOS/Windows parity, zero changed-code OpenGrep findings and zero added OpenGrep or skills-guard findings against verified main
 - AND affected package/bundle version refs and inventory assertions agree
 
 ### Requirement: Read-only wave recommendations
-The wiki runtime SHALL offer deterministic `wave-plan` with project, driver cap, JSON, prompt and help options. Analyze open Next briefs, dependencies, pairwise overlap and parallel companions. Report promotable wiki Later observations separately. Propose maximal safe disjoint waves within the driver cap with stable priorities and explicit blockers. Preserve briefs, issues and authoritative Git state.
+Deterministic `wave-plan` SHALL offer project, driver cap, JSON, prompt and help. Analyze open Next briefs, dependencies, pairwise overlap and parallel companions. Report promotable wiki Later observations separately. Recommend maximal safe disjoint waves within the cap with stable priorities and explicit blockers. It SHALL leave briefs, issues and authoritative Git state unchanged.
 
 #### Scenario: Safe parallel wave
 - WHEN eligible Next briefs have full metadata, met dependencies and pairwise overlap-check passes
@@ -271,7 +271,7 @@ The wiki runtime SHALL offer deterministic `wave-plan` with project, driver cap,
 
 #### Scenario: Read-only operation
 - WHEN any supported output/help mode runs, even on error
-- THEN preserve briefs, issues and authoritative Git state; refresh private mirrors/caches only with explicit online opt-in
+- THEN leave briefs, issues and authoritative Git state unchanged. Private mirrors and caches may refresh only with explicit online opt-in
 
 ### Requirement: Priority-aware safe wave planning
 The planner SHALL prioritize eligible loop improvements within maximal disjoint, dependency-safe and overlap-safe selection, and report actionable coarse-path decoupling hints without authority.
@@ -288,11 +288,11 @@ The planner SHALL provide a compact machine-readable handover with identities, e
 - THEN include recommendation and provisional hints; grant no authority and keep all gates
 
 ### Requirement: Evidence-based wave recap
-The wiki runtime SHALL audit retained completed-wave verification and friction into a structured recap and scoped improvement candidates. Default read-only; recap or brief writes require explicit flags.
+The wiki runtime SHALL audit retained wave verification and friction into structured recaps and scoped improvements. Default read-only. Recap/brief writes require explicit flags.
 
 #### Scenario: Friction audit without write flags
 - WHEN retained evidence includes receipt retries, CLI/schema errors, shell startup races, near-cap events or overlaps
-- THEN report evidence-linked metrics and candidates without modifying Git or wiki state
+- THEN report metrics and candidates linked to evidence without Git or wiki writes
 
 #### Scenario: Governance and operational observations
 - WHEN the audit classifies governance concerns and operational friction
@@ -366,16 +366,16 @@ Wiki lifecycle SHALL record portable, secret-free baseline provenance and report
 The wiki skill SHALL ship a portable agent-executable bootstrap/migration runbook. The operations guide SHALL supply copyable prompts with explicit authority.
 
 #### Scenario: Bootstrap multiple projects
-- WHEN an operator follows bootstrap guidance
-- THEN preview and separately confirm vault writes, guide project registration and optional config, preview and authorize each repo separately, and explain local/optional online checks
+- WHEN following bootstrap guidance
+- THEN the runbook previews and separately confirms vault writes, covers registration and optional config, separately previews and obtains Operator authorization for each target repository, and explains local and optional online checks
 
 #### Scenario: Migrate a customized vault
-- WHEN an operator follows upgrade guidance
+- WHEN following upgrade guidance
 - THEN inspect baseline and dry-run drift, guide manual merges and verification, and preserve customized files, briefs, decisions and private bindings
 
 #### Scenario: Copy a prompt
-- WHEN a reader copies either user-facing prompt
-- THEN state that display grants no writes; preview first and authorize vault and repo mutations separately
+- WHEN copying either prompt
+- THEN state that display grants no writes and that vault and repo writes require separate previews and Operator authorizations
 
 ### Requirement: Preserve customization in baseline-aware upgrades
 The lifecycle SHALL refuse unsafe upgrades and preserve existing content across preview and mutation.
@@ -500,7 +500,7 @@ Wiki hygiene SHALL flag real machine-local absolute paths and allow slash-separa
 - THEN report the absolute path and allow the prose
 
 ### Requirement: Coordinate parallel changes through Git
-Guidance SHALL cover per-change worktrees, clean primary checkout and rebasing shared lane/companion edits on verified Git evidence. Issues/PRs SHALL remain shared observations; OpenSpec tasks SHALL own task state.
+Guidance SHALL cover per-change worktrees, clean primary checkout and rebasing shared lane/companion edits on verified Git evidence. Issues/PRs SHALL remain shared observations. OpenSpec tasks SHALL remain the sole task authority.
 
 #### Scenario: Concurrent wiki lane updates
 - WHEN two operators move or ship disjoint briefs against a shared remote
@@ -529,7 +529,7 @@ The wiki SHALL store public-identity claim records/authors/committers on canonic
 - WHEN validating a record or renewing a renewable state against unchanged custody
 - THEN enforce schema, ordered timestamps and versioned TTLs: 2h working/publication, ≤24h blocked
 - AND use independent remote clock with 15min skew; missing clock requires explicit override
-- AND check at least every 30min; failed renewal is at risk until expiry
+- AND the Supervisor checks on a timer at least every 30min and treats failed renewal as at risk until expiry
 
 #### Scenario: A claim needs recovery
 - WHEN claim expires in Now or after unpublished shipment, is revoked, or ends in Now with push/open PR
@@ -557,12 +557,12 @@ The wiki SHALL verify handles against roster and brief owner on canonical defaul
 - THEN immediately recheck custody/dependencies online; refuse lost or unverifiable custody
 
 ### Requirement: Claim observations and refusals
-`brief-claim` SHALL use canonical single-branch mirror with explicit coverage/time; online paths SHALL use separate network-enabled runner.
+The wiki SHALL expose `brief-claim` and use a canonical-remote single-branch mirror with explicit coverage and time. Online paths SHALL use a separate network-enabled runner.
 
 #### Scenario: Read commands inspect custody
 - WHEN reconcile, doctor, overlap-check, recap or wave-plan runs
 - THEN read mirrors by default; refresh only on online opt-in; ledger/target publication evidence is fresh for 15min
-- AND distinguish fresh absence from incomplete evidence; reconcile foreign appends; mark stale recaps; exclude live foreign claims and report expired claims in wave planning
+- AND distinguish fresh absence from incomplete evidence; report foreign path appends on reconciliation; mark stale recaps; exclude live foreign claims and report expired claims in wave planning
 
 #### Scenario: A command refuses
 - WHEN ordered admission or CAS-loss readback refuses the requested operation

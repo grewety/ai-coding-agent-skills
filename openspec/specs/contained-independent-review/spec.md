@@ -6,7 +6,7 @@ capability: contained-independent-review
 # contained-independent-review Specification
 
 ## Purpose
-Independently review exact approved exports with supported installed CLIs in disposable workspaces and verify evidence offline.
+Review exact approved exports independently with supported installed CLIs in disposable workspaces. Verify evidence offline.
 
 ## Requirements
 
@@ -92,7 +92,7 @@ Verify external host config SHA-256 and durable reservation for exact phase, inp
 - THEN refuse provider contact, retain authority mode and exclude host settings/accounting from packets
 
 ### Requirement: Packet-scoped acceptance and finding paths
-Bind file-specific acceptance to approved packet files. Prompts SHALL require canonical repo-relative assigned-path citations. Retain out-of-packet notes as warnings and continue packets; exclude unsupported citations from in-scope findings and zero-waiver acceptance.
+Bind file-specific acceptance to approved packet files. Prompts SHALL require canonical repo-relative assigned-path citations. Retain out-of-packet notes as warnings and continue packets. They SHALL NOT substantiate an in-scope finding or zero-waiver acceptance.
 
 #### Scenario: Cross-packet correction context
 - WHEN a multi-packet run includes file-specific correction criteria
@@ -132,7 +132,7 @@ Paid review SHALL reserve durable budget before launch and retain qualified host
 - THEN retain bounded failure class; exclude raw headers, bodies and credentials
 
 ### Requirement: Bounded reviewer timeout configuration
-Every invocation SHALL enforce finite wall time and verified tree settlement. Reviewer `timeoutMs` defaults to 300000 with max 600000; tighter held deadlines prevail.
+Each invocation SHALL enforce finite wall time and verified tree settlement. Set reviewer `timeoutMs` to 300000 by default, at most 600000. Tighter deadlines prevail.
 
 #### Scenario: Validate the timeout boundary
 - WHEN setup or runtime sees the default, an explicit 600000 value, or a value above the ceiling
@@ -165,7 +165,7 @@ Publish independently verifiable request/output evidence. Offline `--verify` SHA
 
 #### Scenario: Reject adverse output
 - WHEN frame is absent, repeated, malformed, truncated, ambiguous or stale, text follows the end marker, or receipt has unsafe paths or inconsistent verdict/findings
-- THEN reject offline without network/profile access. Changed bytes, unsettled process, dirty postflight, missing packets and unproved coverage also fail. Versioned candidate replay retains canonical unassigned citations as unresolved warnings.
+- THEN reject offline without network/profile access. Changed bytes, unverified settlement, dirty postflight, missing packets and unproved coverage also fail. Versioned candidate replay retains canonical unassigned citations as unresolved warnings.
 
 ### Requirement: Integrated review proof level selection
 Receipt-only SHALL be selected explicitly by verified integrated plan parent. Default to whole-file evidence; frozen reviews SHALL keep pinned interpretation.
@@ -198,7 +198,7 @@ Newly governed plans SHALL carry the original-parent proof level backed by seale
 - AND task-only/eligible PR-fix lineage retains reviewed SHA, exact final HEAD, ancestry/gate proofs and each required review level; closure keeps its own exact review
 
 #### Scenario: Reject unsupported provenance
-- WHEN newly required proof level is missing, altered, weaker or inconsistent with sealed review, finish or closeout
+- WHEN proof level is missing for a newly governed record, altered, weaker than policy, or inconsistent with sealed review, finish or closeout evidence
 - THEN admission or replay fails closed. Complete receipt-only review under Level 1 never claims whole-file evidence or waives findings.
 
 ### Requirement: Private host authentication for Direct-CLI reviewers
@@ -391,7 +391,7 @@ macOS supervisor SHALL prove process creation impossible before admitting review
 
 #### Scenario: A no-fork reviewer exceeds its deadline or is canceled
 - WHEN original child has not settled at a declared stop
-- THEN terminate only still-owned child, retain outcome, report settlement after reap and full capture
+- THEN the supervisor terminates only the still-owned child, retains the outcome and reports settlement only after reaping and complete capture
 
 #### Scenario: Required containment or settlement cannot be established
 - WHEN the process-creation denial probe or hard limit fails, original child cannot be reaped, or its capture pipes remain unsettled
@@ -432,7 +432,7 @@ Charter review SHALL classify a read-only reviewer's inability to run shell or r
 - THEN follow existing packet-gap procedure
 
 ### Requirement: Review convergence circuit breaker
-New budgets SHALL require finite packet or round termination. Default round guard stops at two and recommends cross-family second opinion or operator Decision Card.
+New budgets SHALL require finite packet or round guards. The default round guard SHALL stop after two rounds and recommend a cross-family second opinion or operator Decision Card.
 
 #### Scenario: Non-convergence
 - WHEN configured guard is reached with unresolved findings
@@ -443,7 +443,7 @@ New budgets SHALL require finite packet or round termination. Default round guar
 - THEN refuse admission before provider contact.
 
 ### Requirement: Offline review admission authoring
-The CLI SHALL provide one offline command binding retained expectation, host and ledger using existing runtime/ledger identities; create private admission and immediately verify offline normally.
+One offline CLI command SHALL bind retained expectation, host and ledger with existing runtime/ledger identities, write private admission and immediately run normal offline verification.
 
 #### Scenario: Valid token admission
 - WHEN valid schema-2 token limits include positive overhead and all retained inputs match
@@ -458,7 +458,7 @@ The reviewer SHALL support whole files ≤131,072 bytes in Direct-CLI preparatio
 
 #### Scenario: Prepare changed project files above 64 KiB
 - WHEN eligible Direct-CLI candidate changes the workflow guide and Direct-CLI review tests with exact postimages >65,536 and ≤131,072 bytes
-- THEN prepare successfully; replay sealed bytes/hashes against both full postimages
+- THEN prepare and replay sealed bytes/hashes against both full postimages
 
 #### Scenario: Seal a file at the inclusive boundary
 - WHEN preparation encounters an otherwise admissible whole file of 131,072 bytes
@@ -466,7 +466,7 @@ The reviewer SHALL support whole files ≤131,072 bytes in Direct-CLI preparatio
 
 #### Scenario: Reject the first byte above the boundary
 - WHEN a whole file is 131,073 bytes
-- THEN fail preparation before reviewer exposure
+- THEN fail before reviewer exposure
 
 #### Scenario: Enforce the independent guards for larger files
 - WHEN a whole file within the new bound fails path, secret, aggregate, packet feasibility or custody checks
@@ -476,7 +476,7 @@ The reviewer SHALL support whole files ≤131,072 bytes in Direct-CLI preparatio
 Enforce cumulative packets in one change ledger independently of per-export, token, review and round bounds. Signed extensions SHALL bind exact verified integrated policy governing plan/ledger plus base caps and integrated ceiling.
 
 #### Scenario: Default settings admit two multi-packet rounds
-- WHEN integrated delivery opens a ledger with shipped prospective settings and reserves one charter packet and candidate rounds of five and six
+- WHEN integrated delivery creates a fresh ledger with shipped prospective settings and reserves one charter packet and candidate rounds of five and six
 - THEN admit all three reservations without packet overrides/extensions, preserving other caps
 
 #### Scenario: A valid signed extension raises the allowance on the existing ledger
@@ -498,11 +498,11 @@ Admission SHALL bind trusted resolved tools and applicable config/runtime roots,
 
 #### Scenario: Equivalent launching shells
 - WHEN preparation and admission shells order PATH differently and resolve the same applicable trusted tools and roots
-- THEN ordering difference alone does not block admission
+- THEN ordering alone does not block admission
 
 #### Scenario: Effective environment changes
 - WHEN resolved tooling, config, or runtime identity changes
-- THEN mismatched admission fails closed
+- THEN fail closed on mismatched admission
 
 ### Requirement: Static-only AgY delta review
 Qualified static AgY delta review SHALL deny command tools effectively, enforce read-only containment and settle the original process.
