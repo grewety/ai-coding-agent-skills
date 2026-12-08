@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkByteCaps, checkHostPaths, checkVersions, inspectPackages } from "../scripts/check-candidate.mjs";
+import { checkByteCaps, checkHostPaths, checkStaticContracts, checkVersions, inspectPackages }
+  from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -110,7 +111,7 @@ test("spec byte headroom includes its threshold and admits the exact cap", async
 test("version checks compare canonical skills, catalog, test assertions, and guides", async t => {
   const { repo, put } = await fixture(t);
   for (const file of [".claude-plugin/marketplace.json", "README.md", "docs", "tests/claude-packaging.test.mjs",
-    "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs"]) {
+    "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs", "tests/documentation.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
   }
   const packages = await Promise.all((await discoverSkillPackages({ root })).map(async ({ name, relativePath, files }) => {
@@ -121,6 +122,25 @@ test("version checks compare canonical skills, catalog, test assertions, and gui
   const clean = report();
   await checkVersions(repo, packages, clean.fail);
   assert.deepEqual(clean.failures, []);
+  const workflow = "docs/openspec-workflow.md";
+  const documentation = "tests/documentation.test.mjs";
+  const cleanWorkflow = await readFile(path.join(repo, workflow), "utf8");
+  const cleanDocumentation = await readFile(path.join(repo, documentation), "utf8");
+  await put(workflow, cleanWorkflow
+    .replace(/(bundle is |Supervisor is |wiki sync is )\d+\.\d+\.\d+/g, (_, label) => label + "9.9.9"));
+  await put(documentation, cleanDocumentation
+    .replace(/(assert.match\(source, \/(?:Supervisor is )?)\d+\\\.\d+\\\.\d+(?=\/\))/g,
+      (_, assertion) => assertion + "9\\.9\\.9"));
+  const operations = report();
+  await checkVersions(repo, packages, operations.fail);
+  for (const name of ["delivery-operations", "release-train-supervisor", "wiki-delivery-sync"]) {
+    assert.ok(operations.failures.some(message => message.startsWith(`${workflow} pins ${name} `)), name);
+  }
+  for (const name of ["delivery-operations", "release-train-supervisor"]) {
+    assert.ok(operations.failures.some(message => message.startsWith(`${documentation} pins ${name} to 9.9.9`)), name);
+  }
+  await put(workflow, cleanWorkflow);
+  await put(documentation, cleanDocumentation);
   const file = "skills/software-development/openspec-delivery/SKILL.md";
   const original = await readFile(path.join(repo, file), "utf8");
   await put(file, original.replace(/^version: .+$/m, "version: 9.9.9"));
@@ -140,6 +160,26 @@ test("version checks compare canonical skills, catalog, test assertions, and gui
   const staleCount = report();
   await checkVersions(repo, packages, staleCount.fail);
   assert.deepEqual(staleCount.failures, [`${notes} pins openspec-delivery to ${count - 1} files, expected ${count}`]);
+});
+
+test("the static gate catches skill phrase and documentation contract regressions", async t => {
+  const { repo, put } = await fixture(t);
+  const reviewer = "skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md";
+  const integration = "skills/software-development/openspec-delivery/references/integration.md";
+  for (const file of ["skills", "docs", "README.md"]) {
+    await cp(path.join(root, file), path.join(repo, file), { recursive: true });
+  }
+  const good = report();
+  checkStaticContracts(repo, good.fail);
+  assert.deepEqual(good.failures, []);
+  const read = file => readFile(path.join(repo, file), "utf8");
+  await put(reviewer, (await read(reviewer)).replace("Iteration budget exhausted", "Continue indefinitely"));
+  await put(integration, (await read(integration)).replace("### Review before push", "### Publish"));
+  const broken = report();
+  checkStaticContracts(repo, broken.fail);
+  assert.equal(broken.failures.length, 2);
+  assert.ok(broken.failures.some(message => message.startsWith(reviewer)));
+  assert.ok(broken.failures.some(message => message.startsWith(integration)));
 });
 
 test("export smoke admits tracked test fixtures and rejects private paths on either temp root", () => {
@@ -162,7 +202,8 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   const put = (name, value) => putFixture(`worktree/${name}`, value);
   const git = (...args) => execFileSync("git", args, { cwd: repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
   for (const file of ["skills", "docs", "scripts", "README.md", ".claude-plugin", "openspec/specs",
-    "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs"]) {
+    "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs",
+    "tests/documentation.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
   }
   await mkdir(outputRoot);
@@ -191,6 +232,7 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   ], { cwd: root, env: { ...env, TEMP: outputRoot, TMP: outputRoot, TMPDIR: outputRoot }, encoding: "utf8" }));
   assert.equal(result.ok, true, JSON.stringify(result.failures));
   assert.equal(result.checks.find(({ name }) => name === "build").status, "passed");
+  assert.equal(result.checks.find(({ name }) => name === "static_contracts").status, "passed");
   assert.equal(result.checks.find(({ name }) => name === "hermes_parity").status, "skipped");
   assert.deepEqual(await readdir(outputRoot), []);
   assert.deepEqual(git("diff", "--binary", "HEAD"), before);

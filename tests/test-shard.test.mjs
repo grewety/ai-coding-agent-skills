@@ -50,6 +50,12 @@ test("the four Windows CI shards cover the full inventory within the estimated t
   assert.ok(Math.max(...loads) <= 1.25 * Math.min(...loads), `Windows estimated loads: ${loads.join(", ")}`);
 });
 
+test("Windows calibration increases the relative weight of suites from slower Wave 15 jobs", () => {
+  const estimate = name => estimateShardFileDuration(name, "win32");
+  assert.ok(estimate("item55-pr-fix-lineage.test.mjs") > estimate("delivery-runtime.test.mjs"));
+  assert.ok(estimate("review-direct.test.mjs") > 2 * estimate("review-incremental.test.mjs"));
+});
+
 test("the shard CLI lists filenames without running tests", () => {
   const { status, stderr, stdout } = runCli(["1/1", "--list"]);
   assert.equal(status, 0, stderr);

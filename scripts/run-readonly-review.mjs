@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -52,7 +52,7 @@ export function parseVerdict(source, expectedHead, { format = "text", session } 
   need(sha(value.target) && value.target === expectedHead, "Verdict target differs from the exact candidate HEAD");
   need(["approve", "changes-requested"].includes(value.verdict) &&
     Array.isArray(value.findings) && Array.isArray(value.coverage_limitations) &&
-    value.coverage_limitations.every(text) && (value.verdict !== "approve" || !value.findings.length),
+    value.coverage_limitations.every(text),
   "Invalid verdict disposition or coverage");
   for (const finding of value.findings) {
     fields(finding, ["severity", "path", "summary"], "finding", ["line"]);
@@ -60,6 +60,9 @@ export function parseVerdict(source, expectedHead, { format = "text", session } 
       (!Object.hasOwn(finding, "line") || Number.isSafeInteger(finding.line) && finding.line > 0),
     "Invalid finding severity, path, summary or line");
   }
+  need(value.verdict !== "approve" || !value.findings.length ||
+    (format === "prior-review" && value.findings.every(({ severity }) => severity === "low")),
+  "Invalid verdict disposition or coverage");
   return value;
 }
 
@@ -187,7 +190,7 @@ function parseOptions(argv) {
     "change-id", "brief", "check-candidate", "prior-review", "prior-head", "executable", "timeout-ms"];
   const options = Object.fromEntries(strings.map((name) => [name, { type: "string" }]));
   const { values } = parseArgs({ args: argv, options: {
-    ...options, "dry-run": { type: "boolean" }, "allow-dirty": { type: "boolean" },
+    ...options, "dry-run": { type: "boolean" }, "allow-dirty": { type: "boolean" }, "host-auth": { type: "boolean" },
   } });
   need(values.repo === undefined || values.cwd === undefined, "Use either --repo or --cwd");
   need((values["prior-review"] === undefined) === (values["prior-head"] === undefined),
@@ -196,6 +199,7 @@ function parseOptions(argv) {
   need(sha(values["prior-head"]) || values["prior-head"] === undefined, "--prior-head requires a full commit ID");
   need(strings.every((name) => values[name] === undefined || values[name].trim()), "Empty review option");
   need(clients.includes(values.client ?? "claude"), "Unsupported reviewer client");
+  need(!values["host-auth"] || (values.client ?? "claude") === "claude", "--host-auth requires Claude");
   need(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(values.model ?? "claude-opus-5-5"), "Invalid reviewer model");
   const timeout = values["timeout-ms"] ?? String(packagedTimeoutMs);
   const timeoutMs = Number(timeout);
@@ -275,7 +279,7 @@ export function superviseExtendedReview(python, { executable, args, env, input }
   });
 }
 
-function launchControls({ executable, client, timeoutMs }, superviseExtended) {
+function launchControls({ executable, client, timeoutMs }, superviseExtended, supervise, oauthToken) {
   const controls = {};
   if (executable) {
     const file = path.resolve(executable);
@@ -291,13 +295,42 @@ function launchControls({ executable, client, timeoutMs }, superviseExtended) {
     // Keep that bound. Apply the requested deadline only to the reviewer.
     controls.supervise = (python, launch, bounds) => bounds.timeoutMs === packagedTimeoutMs
       ? superviseExtended(python, launch, { ...bounds, timeoutMs })
-      : superviseReview(python, launch, bounds);
+      : supervise(python, launch, bounds);
+  }
+  if (oauthToken) {
+    // The pinned launcher accepts only Anthropic API variables. Its supervisor
+    // hook lets us substitute OAuth for the client phase without changing the
+    // sandbox probe, profile isolation, or process settlement.
+    const marker = "substitute-host-oauth";
+    controls.hostEnv = { ANTHROPIC_AUTH_TOKEN: marker };
+    const run = controls.supervise ?? supervise;
+    controls.supervise = async (python, launch, bounds) => {
+      if (Object.hasOwn(launch.env, "ANTHROPIC_AUTH_TOKEN")) {
+        need(launch.env.ANTHROPIC_AUTH_TOKEN === marker, "Unexpected OAuth launcher environment");
+        const requestPath = launch.args.at(-1);
+        const request = parseStrictJson(await readClosed(requestPath, maxInput));
+        const mode = request.args?.indexOf("--permission-mode");
+        need(Number.isInteger(mode) && mode >= 0 && request.args[mode + 1] === "dontAsk",
+          "Unexpected Claude launcher permission mode");
+        request.args[mode + 1] = "plan";
+        const stagedRequest = path.join(path.dirname(requestPath), `request-${randomUUID()}.tmp`);
+        await writeClosed(stagedRequest, Buffer.from(JSON.stringify(request)));
+        await rename(stagedRequest, requestPath);
+        const { ANTHROPIC_AUTH_TOKEN: _, ...env } = launch.env;
+        launch = { ...launch, env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: oauthToken } };
+      }
+      return run(python, launch, bounds);
+    };
   }
   return controls;
 }
 
-export async function runReview(argv, { launch = launchWorktreeReview, superviseExtended = superviseExtendedReview } = {}) {
+export async function runReview(argv, { launch = launchWorktreeReview, superviseExtended = superviseExtendedReview,
+  supervise = superviseReview, hostEnv = process.env } = {}) {
   const options = parseOptions(argv);
+  const oauthToken = options["host-auth"] && !options["dry-run"] ? hostEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim() : undefined;
+  need(!options["host-auth"] || options["dry-run"] || oauthToken,
+    "--host-auth requires CLAUDE_CODE_OAUTH_TOKEN from Claude's setup-token command");
   const workspace = await realpath(path.resolve(options.repo ?? options.cwd ?? "."));
   const gitArgs = worktreeGitArgs(workspace);
   const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;
@@ -312,8 +345,14 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   need(before.head === head && (!dirty || options["allow-dirty"]), "Review requires a clean worktree at the exact candidate");
   const gitDir = path.normalize(utf8(read("rev-parse", "--absolute-git-dir")).trimEnd());
   const common = path.normalize(utf8(read("rev-parse", "--path-format=absolute", "--git-common-dir")).trimEnd());
-  const snapshotRefs = () => hash(read("for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)"));
-  const refs = snapshotRefs();
+  const snapshotRefs = async () => {
+    const headFile = await readClosed(path.join(gitDir, "HEAD"), maxInput);
+    const branch = utf8(headFile).trimEnd().match(/^ref: (refs\/[^\r\n]+)$/)?.[1];
+    const branchEntry = branch && utf8(read("for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "--", branch))
+      .split("\n").find((record) => record.startsWith(branch + "\0"));
+    return { headFile: hash(headFile), branchEntry };
+  };
+  const refs = await snapshotRefs();
   const output = await outputPaths(options, read, [workspace, gitDir, common]);
   const readInput = (flag) => readClosed(path.resolve(options[flag]), maxInput);
   const candidateCheck = options["check-candidate"] ? json(await readInput("check-candidate")) : null;
@@ -339,8 +378,16 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   need(Buffer.byteLength(prompt) <= maxPrompt && !prompt.includes("\0"), "Review prompt exceeds the transport bound");
   const verifyWorkspace = async () => {
     const after = await observeWorktree(workspace, readGit);
+    const afterRefs = await snapshotRefs();
     need(after.head === head && after.statusSha256 === before.statusSha256 &&
-      after.contentSha256 === before.contentSha256 && snapshotRefs() === refs, "Worktree changed during review");
+      after.contentSha256 === before.contentSha256 && afterRefs.headFile === refs.headFile &&
+      afterRefs.branchEntry === refs.branchEntry, "Worktree changed during review");
+    try {
+      need(resolveCommit(read, options.base) === base, "Base commit moved");
+      read("merge-base", "--is-ancestor", base + "^{commit}", head + "^{commit}");
+    } catch (error) {
+      throw new Error("Worktree changed during review: base commit or ancestry changed", { cause: error });
+    }
   };
   await verifyWorkspace();
   if (output["prompt-out"]) await writeClosed(output["prompt-out"], Buffer.from(prompt));
@@ -350,7 +397,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
       client: options.client ?? "claude", model: options.model ?? "claude-opus-5-5",
       timeoutMs: Math.min(options.timeoutMs, packagedTimeoutMs),
     };
-    const controls = launchControls({ ...options, client: settings.client }, superviseExtended);
+    const controls = launchControls({ ...options, client: settings.client }, superviseExtended, supervise, oauthToken);
     const session = randomUUID();
     let sample;
     for (const file of gitRecords(read("ls-files", "-z"))) {

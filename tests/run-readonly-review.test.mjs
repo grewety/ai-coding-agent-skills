@@ -102,6 +102,11 @@ test("delta prompts accept both verdict formats and isolate follow-up changes", 
   assert.match(prompt, /regressions/);
   await writeFile(priorFile, JSON.stringify(envelope(verdict)));
   assert.equal((await runReview(options)).prompt, prompt);
+  const advisory = { ...approve(first), findings: [{ ...finding, severity: "low" }] };
+  for (const format of [advisory, envelope(advisory)]) {
+    await writeFile(priorFile, JSON.stringify(format));
+    assert.match((await runReview(options)).prompt, /1\. .*"severity":"low".*Handle an empty input/);
+  }
   await writeFile(priorFile, JSON.stringify(approve(base)));
   await assert.rejects(runReview(options), /target differs/);
   await assert.rejects(runReview([...args, "--dry-run", "--prior-head", first]), /together/);
@@ -135,6 +140,79 @@ test("verdict parser enforces exact JSON and the narrow verdict schema", () => {
   assert.throws(() => parseVerdict(JSON.stringify({ ...envelope(vote), is_error: true }), target,
     { format: "claude-json" }), /unsuccessful result/);
   assert.throws(() => parseVerdict(JSON.stringify(vote), "b".repeat(40)), /target differs/);
+  const advisory = { ...vote, findings: [{ ...finding, severity: "low" }] };
+  assert.throws(() => parseVerdict(JSON.stringify(advisory), target), /Invalid verdict disposition/);
+  assert.throws(() => parseVerdict(JSON.stringify(envelope(advisory)), target, { format: "claude-json" }),
+    /Invalid verdict disposition/);
+  assert.throws(() => parseVerdict(JSON.stringify({ ...vote, findings: [finding] }), target,
+    { format: "prior-review" }), /Invalid verdict disposition/);
+});
+
+test("review watches the current worktree and base while a sibling worktree commits", async t => {
+  const { root, git, head, first, args } = await fixture(t);
+  const sibling = path.join(root, "sibling");
+  git("worktree", "add", "-qb", "sibling", sibling, first);
+  const verdict = { format: "text", stdout: JSON.stringify(approve(head)) };
+  assert.deepEqual(await runReview(args, { launch() {
+    git("-C", sibling, "commit", "--allow-empty", "-qm", "Concurrent sibling progress");
+    return verdict;
+  } }), approve(head));
+  await assert.rejects(runReview(args, { launch() {
+    git("switch", "--quiet", "-c", "different-name", head);
+    return verdict;
+  } }), /changed during review/);
+  await assert.rejects(runReview(args, { launch() {
+    git("branch", "-f", "main", first);
+    return verdict;
+  } }), /changed during review/);
+});
+
+test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode", async t => {
+  const { root, head, args } = await fixture(t);
+  const token = "synthetic-oauth-token";
+  const hostEnv = { CLAUDE_CODE_OAUTH_TOKEN: token, ANTHROPIC_API_KEY: "unused" };
+  const verdict = { format: "text", stdout: JSON.stringify(approve(head)) };
+  await assert.rejects(runReview([...args, "--host-auth", "--client", "codex"], {
+    launch: () => assert.fail("launched a non-Claude host review"),
+  }), /requires Claude/);
+  await assert.rejects(runReview([...args, "--host-auth"], {
+    hostEnv: {}, launch: () => assert.fail("launched without OAuth"),
+  }), /CLAUDE_CODE_OAUTH_TOKEN/);
+  assert.deepEqual(await runReview(args, {
+    hostEnv, launch(_request, controls) {
+      assert.equal(controls.hostEnv, undefined);
+      assert.equal(controls.supervise, undefined);
+      return verdict;
+    },
+  }), approve(head));
+  const request = path.join(root, "request.json");
+  let calls = 0;
+  assert.deepEqual(await runReview([...args, "--host-auth", "--timeout-ms", "10000"], {
+    hostEnv,
+    async launch({ settings, session, prompt }, controls) {
+      const { args: claudeArgs } = worktreeReviewAdapter(settings, session, prompt, root);
+      const command = { executable: "sandbox", args: ["sandbox", request], input: prompt };
+      await controls.supervise("python", { ...command, env: {} }, { cwd: root, timeoutMs: 10000 });
+      await writeFile(request, JSON.stringify({ args: claudeArgs }));
+      await controls.supervise("python", { ...command, env: controls.hostEnv }, { cwd: root, timeoutMs: settings.timeoutMs });
+      return verdict;
+    },
+    async supervise(_python, command, bounds) {
+      calls++;
+      assert.equal(command.executable, "sandbox");
+      assert.equal(bounds.timeoutMs, 10000);
+      if (calls === 1) {
+        assert.deepEqual(command.env, {});
+        return;
+      }
+      assert.deepEqual(command.env, { CLAUDE_CODE_OAUTH_TOKEN: token });
+      const { args: claudeArgs } = JSON.parse(await readFile(request, "utf8"));
+      assert.equal(claudeArgs[claudeArgs.indexOf("--permission-mode") + 1], "plan");
+      assert.equal(claudeArgs[claudeArgs.indexOf("--disallowedTools") + 1], "Edit,Write,NotebookEdit");
+      assert.ok(!(await readFile(request, "utf8")).includes(token));
+    },
+  }), approve(head));
+  assert.equal(calls, 2);
 });
 
 function assertAdapter(client, adapter) {
