@@ -123,31 +123,61 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced Windows CI estimates
 
 - **WHEN** the current Windows test inventory is partitioned for native CI
-- **THEN** the six shards use platform weights calibrated from Wave 20 and the local delivery-operations split timings
-- **AND** the highest estimated load is at most 1.02 times the lowest and at most 300 seconds
-- **AND** the five-minute wall-clock target is credited only after comparable hosted measurements
+- **THEN** the highest estimated load is at most 1.10 times the lowest and at most 255 seconds
+- **AND** the six heaviest files occupy distinct shards
 
 #### Scenario: Balanced macOS CI estimates
 
 - **WHEN** the current macOS test inventory is partitioned for native CI
-- **THEN** the three shards use platform weights calibrated from Wave 20 and the local delivery-operations split timings
-- **AND** the highest estimated load is at most 1.02 times the lowest and at most 300 seconds
-- **AND** the five-minute wall-clock target is credited only after comparable hosted measurements
+- **THEN** the highest estimated load is at most 1.10 times the lowest and at most 255 seconds
+- **AND** the three heaviest files occupy distinct shards
+
+#### Scenario: Calibrate Windows shard estimates
+
+- **WHEN** partitioning the six Windows jobs for the current inventory
+- **THEN** the estimates use the Wave 21 per-file timing export and measured local split-suite proportions
+- **AND** exact coverage and determinism still apply
+
+#### Scenario: Calibrate macOS shard estimates
+
+- **WHEN** partitioning the three macOS jobs for the current inventory
+- **THEN** the estimates use the Wave 21 per-file timing export and measured local split-suite proportions
+- **AND** exact coverage and determinism still apply
+
+#### Scenario: Credit the hosted performance target
+
+- **WHEN** the project assesses the 255-second native shard target
+- **THEN** it credits the target only after comparable hosted wall-clock measurements
 
 ### Requirement: Duration-weighted test-file partitioning
 
 The shard command SHALL deterministically assign whole test files to the
-least-loaded shard in descending estimated duration order, using platform
-estimates when available. It SHALL produce disjoint and nonempty assignments
-for supported shard counts. It SHALL support inspecting a selected shard as a
-filename list or JSON without executing tests and SHALL reject invalid shard
-selections before executing tests.
+least-loaded eligible shard in descending estimated duration order, using
+platform estimates when available. The native Windows and macOS matrices
+SHALL separate the specified hotspot pairs. The command SHALL produce
+disjoint and nonempty assignments. It SHALL support inspecting a selected
+shard as a filename list or JSON without executing tests and SHALL reject
+invalid shard selections before executing tests.
 
 #### Scenario: Inspect weighted shards
 
 - **WHEN** all shards for a valid total are listed for the same platform and inventory
 - **THEN** the lists contain every discovered test file exactly once across all shards
 - **AND** repeated invocations yield the same lists
+
+#### Scenario: Separate Windows hotspots
+
+- **WHEN** the current test inventory is partitioned into six Windows shards
+- **THEN** the two PR-fix lineage suites occupy different shards
+- **AND** the two Direct-CLI review suites occupy different shards
+- **AND** delivery-operations briefs and OpenSpec integration occupy different shards
+
+#### Scenario: Separate macOS hotspots
+
+- **WHEN** the current test inventory is partitioned into three macOS shards
+- **THEN** the two PR-fix lineage suites occupy different shards
+- **AND** the two Direct-CLI review suites occupy different shards
+- **AND** delivery runtime shares a shard with neither PR-fix lineage suite
 
 #### Scenario: Refuse an invalid shard
 
@@ -164,12 +194,6 @@ The verification workflow SHALL group runs by workflow and Git ref and cancel su
 - **THEN** the newer run supersedes queued or running verification for that ref
 - **AND** verification for distinct refs remains independently scheduled
 
-#### Scenario: Calibrate Windows shard estimates
-
-- **WHEN** partitioning the six Windows jobs for the current inventory
-- **THEN** the estimates account for Wave 20 job timings and the local delivery-operations split timings
-- **AND** the existing exact-coverage, determinism, time and spread requirements still apply
-
 ### Requirement: Independently scheduled delivery-operations suites
 
 The delivery-operations tests SHALL run through three independently scheduled
@@ -180,4 +204,16 @@ each platform.
 
 - **WHEN** the native test inventory is discovered and assigned to CI jobs
 - **THEN** it includes all three delivery-operations suite files
+- **AND** each existing test is registered once with its existing platform and opt-in guards
+
+### Requirement: Independently scheduled PR-fix lineage and Direct-CLI review suites
+
+The PR-fix lineage and Direct-CLI review tests SHALL each run through two
+independently scheduled test files and preserve each existing test and its
+eligibility to run on each platform.
+
+#### Scenario: Discover the split suite coverage
+
+- **WHEN** the native test inventory is discovered and assigned to CI jobs
+- **THEN** it includes both PR-fix lineage suites and both Direct-CLI review suites
 - **AND** each existing test is registered once with its existing platform and opt-in guards

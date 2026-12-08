@@ -64,8 +64,10 @@ const shardCounts = new Map([
   ["protected-finish.test.mjs", 3],
   ["openspec-integration.test.mjs", 3],
   ["implementer-runtime.test.mjs", 5],
-  ["review-direct.test.mjs", 8],
-  ["item55-pr-fix-lineage.test.mjs", 4],
+  ["review-direct-receipts.test.mjs", 4],
+  ["review-direct-runtime.test.mjs", 4],
+  ["item55-pr-fix-lineage-goal-first.test.mjs", 2],
+  ["item55-pr-fix-lineage-task-guided.test.mjs", 2],
 ]);
 
 const durations = JSON.parse(readFileSync(new URL("./fixture-durations.json", import.meta.url), "utf8"));
@@ -184,8 +186,7 @@ function scratchRoots() {
 
 function testFiles(filenames, root) {
   const weight = new Map([
-    ["delivery-runtime.test.mjs", 111], ["review-direct.test.mjs", 88],
-    ["item55-pr-fix-lineage.test.mjs", 69], ["operator-workflow.test.mjs", 64],
+    ["delivery-runtime.test.mjs", 111], ["operator-workflow.test.mjs", 64],
     ["protected-finish.test.mjs", 63], ["implementer-runtime.test.mjs", 105],
     ["low-touch-delivery.test.mjs", 68],
   ]);

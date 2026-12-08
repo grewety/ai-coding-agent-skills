@@ -41,14 +41,38 @@ for (const total of [1, 2, 3, 4, 6]) {
   });
 }
 
+const lineageSuites = [
+  "item55-pr-fix-lineage-goal-first.test.mjs",
+  "item55-pr-fix-lineage-task-guided.test.mjs",
+];
+const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
+const hotspotPairs = {
+  win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
+  darwin: lineageSuites.map(name => [name, "delivery-runtime.test.mjs"]),
+};
+
 for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
   test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     assert.deepEqual(shards.flat().sort(), allTestFiles);
     assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total, platform));
+    assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
     const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
-    assert.ok(Math.max(...loads) <= 300_000, `Estimated loads in ms: ${loads.join(", ")}`);
-    assert.ok(Math.max(...loads) <= 1.02 * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
+    assert.ok(Math.max(...loads) <= 255_000, `Estimated loads in ms: ${loads.join(", ")}`);
+    assert.ok(Math.max(...loads) <= 1.10 * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
+  });
+
+  test(`${platform} CI shards separate the hottest suites`, () => {
+    const shards = partitionTestFiles(allTestFiles, total, platform);
+    const shardOf = name => shards.findIndex(files => files.includes(name));
+    const heaviest = [...allTestFiles]
+      .sort((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
+      .slice(0, total);
+    assert.equal(new Set(heaviest.map(shardOf)).size, total, `Hottest suites: ${heaviest.join(", ")}`);
+    for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
+      assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
+      assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
+    }
   });
 }
 
