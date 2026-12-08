@@ -41,17 +41,17 @@ Supervisor SHALL arm a launch/unblock one-shot, check bound Driver and relevant 
 - AND preserve active session; escalate if no verified monitor remains
 
 ### Requirement: Record a real stop
-Supervisor SHALL relay exact decisions and use numbered Decision Cards for material scope/authority/budget/safety and unresolved evidence conflicts. One authorized wiki writer SHALL write and verify the brief checkpoint.
+Supervisor SHALL relay exact decisions and use numbered Decision Cards for material scope/authority/budget/safety and unresolved evidence conflicts. One authorized wiki writer SHALL record and read back the selected brief's checkpoint.
 #### Scenario: Authority pending
-- WHEN Driver needs operator authority for its phase
-- THEN show exact identity/evidence and numbered choices, recommendation first
-- AND retain unused grant; record stage, observed HEAD and next action
+- **WHEN** Driver needs phase authority
+- **THEN** show exact identity/evidence and numbered choices, recommendation first
+- **AND** keep unused grant. Log stage, observed HEAD and next action
 #### Scenario: Completion
-- WHEN delivery authority matches applicable cleanup readback
-- THEN stop timer; record completion/next safe action in dashboard source brief
+- **WHEN** delivery authority matches applicable cleanup readback
+- **THEN** stop timer. Log completion/next action in dashboard source brief
 #### Scenario: Interrupted checkpoint
-- WHEN interrupted write leaves brief checkpoint inconsistent with authoritative phase/evidence
-- THEN reconcile selected brief before dispatch; preserve unrelated briefs/dashboards
+- **WHEN** interrupted write conflicts with authoritative phase/evidence
+- **THEN** reconcile selected brief before dispatch; preserve unrelated briefs/dashboards
 
 ### Requirement: Supervisor guidance for verifier findings and PR fixes
 Supervisor reference SHALL cover local verifier trust triage and targeted PR-fix delta review within existing authority.
@@ -186,13 +186,13 @@ Train SHALL claim a remaining wave durably, exclusively and atomically before di
 - THEN keep claim unresolved and block dispatch until actual launch is reconciled
 
 ### Requirement: Fresh Supervisor rotation
-Each successor SHALL use only compact structured verified handover to a fresh Supervisor after independent adapter qualification and live reconciliation. Support documented Herdr/Orca/Antigravity routes with separate proof.
+After independent adapter qualification and live reconciliation, each successor SHALL use a fresh Supervisor session with only a compact, structured, verified handover. Support documented Herdr/Orca/Antigravity routes with separate proof.
 #### Scenario: Adapter rotation
-- WHEN launching an authorized successor via documented and separately proved Herdr/Orca/Antigravity
-- THEN send verified handover to fresh session; do not reuse prior session
+- **WHEN** authorized successor uses documented, separately proved Herdr/Orca/Antigravity
+- **THEN** send verified handover to fresh session. Do not reuse prior session
 #### Scenario: Adapter unavailable
-- WHEN adapter qualification or handover verification is missing
-- THEN record stop; no successor launch
+- **WHEN** adapter or handover lacks proof
+- **THEN** record stop; no launch
 
 ### Requirement: Feedback cannot change governance
 Supervisor SHALL keep governance observations for human review and hints provisional/advisory. Promotions require full charter, independent review, CI/security. Use recommended safe reversible default only within grant and without goal/scope/hard invariant/spend-cap drift. Log action, authority and rationale on one line. Governance gates SHALL require Decision Cards. Adopted trains run Friction Miner.
@@ -294,32 +294,32 @@ Guidance SHALL document single-clone linked worktrees for disjoint changes under
 ### Requirement: Explicit native Windows Herdr binding
 Supervisor SHALL explicitly select Herdr Core/standalone and verify executable/runtime/attachment before terminal launch/interaction. Existing terminals SHALL require exact Driver/worktree binding. Windows discovery SHALL honor native paths/extensions and supported standalone override. Env only aids discovery.
 #### Scenario: Authorized launch
-- WHEN launch grant, runtime, attachment/scope and worktree cwd are verified and prior launch reconciled
-- THEN permit one terminal creation; verify exact terminal/worktree binding before prompt
-- AND reconcile uncertain creation read-only before retry
+- **WHEN** launch grant, runtime, attachment/scope and worktree cwd are verified and prior launch reconciled
+- **THEN** allow one terminal creation. Verify exact terminal/worktree binding before prompt
+- **AND** reconcile uncertain creation read-only before retry
 #### Scenario: Explicit Core on PowerShell
-- WHEN selected Core client, pipe, scope and terminal exactly match verified Driver/worktree
-- THEN use session's qualified Core commands
-- AND leave phase acceptance to verified Driver checkpoint
+- **WHEN** selected Core client, named pipe, scope and terminal match exact Driver/worktree
+- **THEN** use session's qualified Core commands
+- **AND** leave phase acceptance to verified Driver checkpoint
 #### Scenario: Standalone failure
-- WHEN standalone lacks verified attachment, including `server_not_running` in Core-only session
-- THEN report missing standalone attachment and supported explicit recovery
-- AND forbid automatic Core selection, Driver launch or prompt
+- **WHEN** standalone lacks verified attachment, including `server_not_running` in Core-only session
+- **THEN** report missing standalone attachment and supported explicit recovery
+- **AND** forbid automatic Core selection, Driver launch or prompt
 #### Scenario: Uncertain handover/output
-- WHEN terminal identity, delivery or handover evidence is ambiguous, mismatched or unavailable
-- THEN preserve checkpoint and reconcile read-only
-- AND stop before duplicate launch or prompt delivery
+- **WHEN** terminal identity, delivery or handover evidence is ambiguous, mismatched or unavailable
+- **THEN** retain checkpoint and reconcile read-only
+- **AND** stop before duplicate launch or prompt delivery
 
 ### Requirement: Qualify Windows PowerShell Herdr supervision
 Windows PowerShell Herdr SHALL prove exact versions live, preserve literal input and live sessions, bound waits and isolate profile diagnostics from structured output.
 #### Scenario: Disposable Core pilot
-- WHEN separately authorized on pinned Windows, PowerShell and Herdr Core
-- THEN privately retain status/discovery, disposable launch/exact cwd, literal dollar/USD receipt, bounded wait/readback, handover reconciliation and owned terminal cleanup
-- AND preserve live Core and unrelated terminals
+- **WHEN** separately authorized on pinned Windows, PowerShell and Herdr Core
+- **THEN** retain private status/discovery, disposable launch/exact cwd, literal dollar/USD receipt, bounded wait/readback, authoritative handover reconciliation and owned terminal cleanup
+- **AND** preserve live Core and unrelated terminals
 #### Scenario: Unverified capability
-- WHEN exact standalone/Core capability is untestable or unproved
-- THEN report observed limits; offer only verified fallback or read-only inspection
-- AND retain qualified Linux/macOS Herdr and Orca routes
+- **WHEN** exact standalone/Core capability is untestable or unproved
+- **THEN** report observed limits. Offer only verified fallback or read-only inspection
+- **AND** retain qualified Linux/macOS Herdr and Orca routes
 
 ### Requirement: Verify Windows Herdr runtime before agent launch
 Harness SHALL verify explicit supported profile/runtime, executable/version, attachment/interaction before launch. It SHALL fail closed without Orca, bare shell or other fallback.
@@ -331,27 +331,27 @@ Harness SHALL verify explicit supported profile/runtime, executable/version, att
 - THEN fail preflight without terminal creation/input
 
 ### Requirement: Bind regular Windows Herdr agent runs to approved worktrees
-Native Windows Core SHALL expose explicit regular/test profiles, bind regular Drivers/implementers to approved linked worktrees and exact owned terminals, and isolate tests.
+The Supervisor SHALL expose explicit regular/test profiles on native Windows Core, bind regular Drivers/implementers to approved linked worktrees and exact owned terminals, and isolate tests.
 #### Scenario: Authorized regular run
-- WHEN regular Driver/implementer has approved registered linked worktree and role/launch/input grants
-- THEN verify canonical cwd/worktree, create one unique owned background terminal, retain Core ID/address/creation time/PID and directory device/file ID
-- AND keep approved records/cache/agent state/worktree, use Core Codex no-daemon and reverify before prompt, bounded observation or cleanup
-- AND send longer instructions by verified attempt-bound private file, outside native argv
+- **WHEN** regular Driver/implementer has approved registered linked worktree and role/launch/input grants
+- **THEN** verify canonical cwd/worktree. Create one unique owned background terminal. Log Core ID/address/creation time/PID and directory device/file ID
+- **AND** keep approved records/cache/agent state/worktree. Run Core Codex no-daemon. Reverify before input, bounded observation or cleanup
+- **AND** send long prompts via verified attempt-bound private file outside native argv
 #### Scenario: Replaced regular resources
-- WHEN registered worktree, runtime or terminal differs before input/teardown
-- THEN fail closed; preserve replacement and unrelated terminals
+- **WHEN** registered worktree/runtime/terminal changes before input/teardown
+- **THEN** fail closed. Keep replacement/unrelated terminals
 
 ### Requirement: Isolate native Windows Herdr test-agent runs
-An opt-in PowerShell 7+ harness SHALL require explicit Herdr runtime, verified attachment and run-owned session, terminal, checkout, records/cache roots and agent profiles before launch.
+The opt-in PowerShell 7+ harness SHALL require an explicit Herdr runtime, verified attachment and a run-owned session, terminal, checkout, records/cache roots and agent profiles before launch.
 #### Scenario: Attached Core test
-- WHEN authorized test selects supported Windows Herdr Core/client
-- THEN verify exact executable/version, named pipe and test-session identity at preflight
-- AND use private session/config, isolated checkout/agent state and one unique background terminal
-- AND launch Core Codex in no-daemon mode
+- **WHEN** authorized test uses supported Windows Herdr Core/client
+- **THEN** preflight exact executable/version, named pipe and test-session identity
+- **AND** use private session/config, isolated checkout/agent state and a unique background terminal
+- **AND** launch Core Codex no-daemon
 #### Scenario: Unproved transport/isolation
-- WHEN attachment is missing, standalone reports `server_not_running`, transport is ambiguous or agent could access personal profile
-- THEN report failed prerequisite before launch/prompt
-- AND retain existing sessions; forbid implicit adapter substitution
+- **WHEN** attachment is missing, standalone reports `server_not_running`, transport is ambiguous or agent can access personal profile
+- **THEN** report failed prerequisite before launch/input
+- **AND** keep sessions and forbid implicit adapter substitution
 
 ### Requirement: Observe bounded Windows Herdr runs in both profiles
 Both profiles SHALL send bounded literal prompts to verified owned terminals, observe exact native completion and retain private transcript/lifecycle evidence by deadline.
@@ -413,16 +413,16 @@ Supervisor SHALL bind adapter/change/worktree/grant, keep oversized/multiline br
 ### Requirement: Guard Codex Driver startup
 Qualified argv-capable Codex launches SHALL default to `check_for_update_on_startup=false` with supported explicit overrides. Windows launches SHALL reject private config/records attachments. Supervisor SHALL report missing argv passthrough in Orca 1.4.251 and use host config or separately qualified argv launcher.
 #### Scenario: Private attachment
-- WHEN Codex would attach owner-private root or overlapping path
-- THEN reject before spawn or custody mutation
+- **WHEN** Codex would attach owner-private root or overlapping path
+- **THEN** reject before spawn or custody mutation
 #### Scenario: Startup default
-- WHEN launching Codex via qualified argv-capable adapter on Windows, macOS or Linux
-- THEN launch defaults to `-c check_for_update_on_startup=false`
-- AND retain explicit supported override
+- **WHEN** launching via qualified argv adapter on Windows/macOS/Linux
+- **THEN** default to `-c check_for_update_on_startup=false`
+- **AND** retain explicit supported override
 #### Scenario: Orca without argv passthrough
-- WHEN Driver launches Codex via qualified Orca 1.4.251
-- THEN omit native Codex startup args
-- AND report missing argv passthrough; use host Codex config or separately qualified argv launcher
+- **WHEN** Driver launches Codex via qualified Orca 1.4.251
+- **THEN** omit native Codex startup args
+- **AND** report argv limit and identify host Codex config or separately qualified argv launcher
 
 ### Requirement: Preserve private Supervisor file custody
 Supervisor I/O SHALL use verified descriptors, reject redirected/non-regular records and preserve private atomic publication and existing records across failure.
@@ -466,11 +466,11 @@ Supervisor SHALL dispatch via private disk-backed brief and bounded trigger.
 - AND prefer ≤300 characters; cap pointer at 500 and qualified limit
 
 ### Requirement: Bound iterative verification output
-Guidance SHALL require targeted iteration checks, all final gates and full evidence with bounded output.
+Guidance SHALL require targeted iteration checks, all final-candidate gates and full evidence with bounded output.
 #### Scenario: Noisy check
-- WHEN output is verbose
-- THEN retain output/status; report excerpts and log path
-- AND require all exact-head gates and independent review
+- **WHEN** output is verbose
+- **THEN** keep output/status. Report excerpts/log path
+- **AND** require all exact-head gates and independent review
 
 ### Requirement: Publish qualified CLI efficiency guidance
 Supervisor SHALL publish discoverable Antigravity/Codex/Claude Code/Grok efficiency guidance, distinguish advisory thresholds from supported controls and keep pins/admission in existing config and grants.

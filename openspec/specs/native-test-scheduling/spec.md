@@ -132,7 +132,7 @@ matrix job to pass when the native route is selected.
 - **WHEN** the current macOS test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.10 times the lowest
 - **AND** the two heaviest files occupy distinct shards
-- **AND** each shard estimates less than 340 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 360 seconds in the two-lane whole-file model
 
 #### Scenario: Calibrate Windows shard estimates
 
@@ -146,18 +146,24 @@ matrix job to pass when the native route is selected.
 - **THEN** use file wall times from the same Wave 27 runs in a 1:3 ratio favoring `48073800005`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
+#### Scenario: Current shard calibration coverage
+
+- **WHEN** checking the current test inventory
+- **THEN** every discovered test file has both a Windows and a macOS calibrated weight
+
 #### Scenario: Credit the hosted performance target
 
 - **WHEN** the project assesses the 270-second native job wall-time target or the Wave 26 five-minute matrix target
 - **THEN** it credits the target only after comparable hosted wall-clock measurements. The matrix target requires all eleven jobs below five minutes. Model each shard with the two-lane schedule that assigns files from heaviest to lightest to the lane with the least accumulated weight. The model excludes setup, build and contention
+- **AND** two macOS jobs reduce overlap between contending macOS runners at the cost of more work per job. The approximately 338-second two-lane estimate and its guard are separate from the 270-second job and 300-second matrix hosted targets
 
 ### Requirement: Superseded verification cancellation
 
-The verification workflow SHALL group runs by workflow and Git ref and cancel superseded runs for that group. Pull-request verification and native verification on pushes to main SHALL remain enabled.
+The verification workflow SHALL group pull-request runs by workflow and Git ref and cancel superseded runs for that group. Main-push runs SHALL use independent groups per workflow, Git ref and head SHA. Pull-request verification SHALL remain enabled. Native verification SHALL run for main pushes ineligible for the focused route defined by `ci-supply-chain`.
 
 #### Scenario: Supersede an active verification run
 
-- **WHEN** another push updates the same pull request or main
+- **WHEN** another push updates the same pull request
 - **THEN** the newer run supersedes queued or running verification for that ref
 - **AND** verification for distinct refs remains independently scheduled
 
@@ -258,8 +264,9 @@ Windows agent setup fixtures SHALL use bounded retries for transient cleanup loc
 
 #### Scenario: Locked fixture directory
 
-- **WHEN** recursive Windows fixture cleanup encounters a temporary EBUSY or EPERM
+- **WHEN** recursive Windows fixture cleanup encounters a temporary EBUSY, EPERM or ENOTEMPTY
 - **THEN** retry within a fixed budget and report a persistent error
+- **AND** restore the original PATH before removal, including when removal fails
 
 #### Scenario: Cold shim launch
 
