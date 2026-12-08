@@ -19,8 +19,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
-  assert.match(first, /\| release-train-supervisor \| 1\.11\.2 \| 21 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.16\.4 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.11\.3 \| 21 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.16\.5 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.10\.3 \| 32 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.24\.9 \| 44 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.8 \| 42 \|/);

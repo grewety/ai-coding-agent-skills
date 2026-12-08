@@ -226,6 +226,7 @@ async function readRuns(api, prefix, head, now) {
   const runs = inventory(index?.workflow_runs, index?.total_count, MAX_RUNS);
   const active = [];
   const failures = [];
+  const aggregates = new Set();
   const stopped = [];
   const counts = { active: 0, failed: 0 };
   const ids = new Set();
@@ -254,8 +255,11 @@ async function readRuns(api, prefix, head, now) {
           activeStep: steps.find(step => step.status === "IN_PROGRESS")?.name ?? null });
       } else {
         const failed = steps.filter(step => FAILED_STEPS.has(step.status)).map(step => step.name);
-        if (failed.length) failures.push({ ...detail, steps: failed });
-        else stopped.push({ detail, job });
+        if (failed.length) {
+          const failure = { ...detail, steps: failed };
+          failures.push(failure);
+          if (job.name === "verify" && jobStatus === "FAILURE") aggregates.add(failure);
+        } else stopped.push({ detail, job });
       }
     }
     if (!ACTIVE.has(status) && !failures.some(job => job.runId === run.id) &&
@@ -263,35 +267,57 @@ async function readRuns(api, prefix, head, now) {
       stopped.push({ detail: { runId: run.id }, job: null });
     }
   }
-  return { count: runs.length, counts, active, failures, stopped };
+  return { count: runs.length, counts, active, failures, aggregates, stopped };
+}
+
+async function runnerOutage(checks, runs, api, prefix, head) {
+  // A failed aggregate can be explained only by an outage in its own run.
+  const aggregateRuns = new Set(runs.failures.map(({ runId }) => runId));
+  const stoppedRuns = new Set(runs.stopped.map(({ detail }) => detail.runId));
+  if (aggregateRuns.size !== runs.failures.length ||
+    [...aggregateRuns].some(runId => !stoppedRuns.has(runId))) return null;
+
+  const repository = prefix.slice("repos/".length);
+  const explained = [...runs.stopped.map(({ detail }) => detail), ...runs.aggregates];
+  const jobUrls = new Set(explained.map(({ runId, jobId }) =>
+    `https://github.com/${repository}/actions/runs/${runId}/job/${jobId}`.toLowerCase()));
+  if (!checks.every(check => checkPassed(check) || ACTIVE.has(check.status) ||
+    typeof check.detailsUrl === "string" && jobUrls.has(check.detailsUrl.toLowerCase()))) {
+    if (runs.failures.length) return null;
+    requireEvidence(false, "Additional check failures prevent runner outage advice");
+  }
+
+  const affected = new Map();
+  for (const { detail, job } of runs.stopped) {
+    const verified = job && ["FAILURE", "CANCELLED"].includes(detail.status) && job.steps.length === 0 &&
+      await runnerAcquisitionFailed(api, prefix, head, job);
+    if (!verified) {
+      if (runs.failures.length) return null;
+      requireEvidence(false, "Terminal CI evidence does not establish a failed step or a runner acquisition error");
+    }
+    const entry = affected.get(detail.runId) ?? {
+      runId: detail.runId, command: `gh run rerun ${detail.runId} --failed`, jobs: [],
+    };
+    entry.jobs.push(detail);
+    affected.set(detail.runId, entry);
+  }
+  return { state: "RUNNER_OUTAGE_RERUNNABLE", reruns: [...affected.values()] };
 }
 
 async function classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now) {
-  if (runs.failures.length) return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
+  let outage;
+  if (runs.failures.length) {
+    if (runs.failures.length === runs.aggregates.size) {
+      outage = await runnerOutage(checks, runs, api, prefix, pr.headRefOid);
+    }
+    if (!outage) return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
+  }
   if (threads.length) return { state: "AIKIDO_THREAD", threads };
   if (runs.counts.active || runs.active.length || checks.some(check => ACTIVE.has(check.status))) {
     return { state: "RUNNING", jobs: runs.active, activeRuns: runs.counts.active };
   }
-  if (runs.stopped.length) {
-    const repository = prefix.slice("repos/".length);
-    const stoppedUrls = new Set(runs.stopped.map(({ detail }) =>
-      `https://github.com/${repository}/actions/runs/${detail.runId}/job/${detail.jobId}`.toLowerCase()));
-    requireEvidence(checks.every(check => checkPassed(check) ||
-      typeof check.detailsUrl === "string" && stoppedUrls.has(check.detailsUrl.toLowerCase())),
-    "Additional check failures prevent runner outage advice");
-    const affected = new Map();
-    for (const { detail, job } of runs.stopped) {
-      requireEvidence(job && ["FAILURE", "CANCELLED"].includes(detail.status) && job.steps.length === 0 &&
-        await runnerAcquisitionFailed(api, prefix, pr.headRefOid, job),
-      "Terminal CI evidence does not establish a failed step or a runner acquisition error");
-      const entry = affected.get(detail.runId) ?? {
-        runId: detail.runId, command: `gh run rerun ${detail.runId} --failed`, jobs: [],
-      };
-      entry.jobs.push(detail);
-      affected.set(detail.runId, entry);
-    }
-    return { state: "RUNNER_OUTAGE_RERUNNABLE", reruns: [...affected.values()] };
-  }
+  if (outage) return outage;
+  if (runs.stopped.length) return runnerOutage(checks, runs, api, prefix, pr.headRefOid);
   const checksPassed = checks.every(checkPassed);
   if (checks.length && checksPassed && pr.mergeStateStatus === "CLEAN") return { state: "CLEAN" };
   if (!runs.count && checksPassed) {

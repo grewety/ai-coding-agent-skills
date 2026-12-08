@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Classify downstream `verify` failures caused by confirmed runner-acquisition
+  outages and recover delivery wiki specification headroom. Update
+  `release-train-supervisor` to 1.11.3 and `delivery-operations` to 1.16.5.
+
 - Wait for delayed required aggregate checks while exact-head checks are
   still running and fail closed on missing terminal or ambiguous evidence.
   Update `openspec-delivery` and `openspec-development` to 1.24.9,
