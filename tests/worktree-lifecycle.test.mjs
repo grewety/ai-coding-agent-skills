@@ -14,6 +14,11 @@ const run = (cwd, executable, ...args) => execFileSync(executable, args, {
 });
 const git = (repo, ...args) => run(repo, "git", ...args).trim();
 
+test("archive help exits zero without inspecting a repository", () => {
+  assert.match(run(process.cwd(), process.execPath, archiveCli, "--help", "--repo", "missing-checkout"),
+    /^Usage: node scripts\/archive-change\.mjs --change-id NAME/);
+});
+
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lifecycle-"));
   const repo = path.join(root, "primary");

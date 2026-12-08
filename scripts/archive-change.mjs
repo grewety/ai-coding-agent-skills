@@ -184,11 +184,16 @@ export async function archiveChanges({
 
 async function main(args) {
   const { values } = parseArgs({ args, options: {
+    help: { type: "boolean" },
     repo: { type: "string" },
     "change-id": { type: "string", multiple: true },
     "skip-openspec-cli": { type: "boolean" },
     json: { type: "boolean" },
   } });
+  if (values.help) {
+    console.log("Usage: node scripts/archive-change.mjs --change-id NAME [--change-id NAME ...] [--repo PATH] [--skip-openspec-cli] [--json]");
+    return;
+  }
   const result = await archiveChanges({
     repo: values.repo, changeIds: values["change-id"], skipOpenSpecCli: values["skip-openspec-cli"],
   });

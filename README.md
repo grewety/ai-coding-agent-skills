@@ -143,7 +143,7 @@ case simulations; missing results block hardening completion, not just publicati
 
 Delivery's local evidence support captures authorized exact-SHA gates,
 preserves both streams and hashes, and checks retained readback claims offline.
-Keep `references/evidence-retention.md`, `scripts/evidence-retention.mjs` and
+Keep `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs` and
 `scripts/evidence-cli.mjs` in complete packages and copies.
 Rejected records remain distinct from successor dispositions with inherited
 two-cycle continuity. Closure requires exact closure gates and, unless the
@@ -915,10 +915,10 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.4 and its affected
-`openspec-development` plugin 1.24.4; `openspec-next` is 0.11.0 and
+Current source versions are delivery 1.24.5 and its affected
+`openspec-development` plugin 1.24.5; `openspec-next` is 0.11.1 and
 `autonomous-orchestration` is 1.28.3 (core skill 0.38.3). The `delivery-operations`
-bundle is 1.16.1, wiki sync is 1.10.2, and Supervisor is 1.11.0. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+bundle is 1.16.2, wiki sync is 1.10.2, and Supervisor is 1.11.1. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

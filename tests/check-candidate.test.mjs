@@ -11,6 +11,14 @@ import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
+test("candidate help exits zero without inspecting a repository", () => {
+  const output = execFileSync(process.execPath, [
+    path.join(root, "scripts/check-candidate.mjs"), "--help", "--repo", "missing-checkout",
+  ], { encoding: "utf8" });
+  assert.match(output, /^Usage: node scripts\/check-candidate\.mjs/);
+  assert.match(output, /--base REF/);
+});
+
 async function fixture(t) {
   const repo = await mkdtemp(path.join(os.tmpdir(), "candidate-test-"));
   t.after(() => rm(repo, { recursive: true, force: true }));
@@ -318,6 +326,7 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
     "--skip-openspec", "--skip-hermes",
   ], { cwd: root, env: { ...env, TEMP: outputRoot, TMP: outputRoot, TMPDIR: outputRoot }, encoding: "utf8" }));
   assert.equal(result.ok, true, JSON.stringify(result.failures));
+  assert.deepEqual(result.headroomAlerts, result.warnings.filter(({ check }) => ["packages", "byte_caps"].includes(check)));
   assert.equal(result.checks.find(({ name }) => name === "build").status, "passed");
   assert.equal(result.checks.find(({ name }) => name === "static_contracts").status, "passed");
   assert.equal(result.checks.find(({ name }) => name === "hermes_parity").status, "skipped");

@@ -57,8 +57,8 @@ test("well-known build publishes every skill and all advertised files", async ()
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.4");
-      if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.0");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.5");
+      if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.1");
       if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.3");
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
@@ -72,7 +72,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.11.0");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.11.1");
     assert.ok(supervisor.files.length <= 50);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
@@ -199,14 +199,9 @@ test("well-known build publishes every skill and all advertised files", async ()
     assert.deepEqual(integration?.files, [
       ...roleFiles,
       "references/delivery-policy.md",
-      "references/delivery-runtime.md",
-      "references/evidence-retention.md",
-      "references/external-verification.md",
       "references/guard.md",
       "references/integration.md",
       "references/operator-workflow.md",
-      "references/continuation.md",
-      "references/ticket.md",
       "references/workspace.md",
       "scripts/adr-guard.mjs",
       "scripts/change-guard.mjs",
@@ -247,7 +242,7 @@ test("well-known build publishes every skill and all advertised files", async ()
     const supervisorSource = await readFile(path.join(endpoint, "autonomous-implementation-review", "scripts", "review-direct-supervisor.py"), "utf8");
     const agentDiscovery = await readFile(path.join(endpoint, "openspec-delivery", "scripts", "agent-discovery.mjs"), "utf8");
     assert.ok(agentDiscovery.includes("String.raw`" + supervisorSource + "`;"), "Windows shim supervision uses the exact shared source");
-    for (const file of ["references/evidence-retention.md", "scripts/evidence-retention.mjs", "references/delivery-policy.md", "scripts/delivery-policy.mjs"]) {
+    for (const file of ["references/integration.md", "scripts/evidence-retention.mjs", "references/delivery-policy.md", "scripts/delivery-policy.mjs"]) {
       assert.ok(integration.files.includes(file), `delivery inventory omits ${file}`);
       assert.ok((await stat(path.join(endpoint, "openspec-delivery", file))).isFile());
       assert.deepEqual(await readFile(path.join(endpoint, "openspec-delivery", file)), await readFile(path.join(root, "skills/software-development/openspec-delivery", file)));

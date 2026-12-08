@@ -156,7 +156,7 @@ Reconciliation reports the registered implementation branch, any separate
 closure worktree, and detached checkout inventory. An optional
 `--verification-workspace <path> --verification-sha <sha>` binds an exact
 registered detached checkout. The equivalent JSON interface and its optional
-role selectors are in [delivery-runtime.md](delivery-runtime.md). Reuse only
+role selectors are in [guard.md#delivery-runtime](guard.md#delivery-runtime). Reuse only
 the verified dedicated implementation checkout. Resolve stale ownership
 before dispatch.
 
@@ -166,7 +166,7 @@ implementation checkout clean. In the disposable checkout, establish
 ignored-file-aware cleanliness before any bootstrap, then permit only the
 approved generated outputs. Retain the gate record outside both workspaces
 and preserve failed attempts. See [guard.md](guard.md) and
-[evidence-retention.md](evidence-retention.md) for the capture and verification
+[integration.md#lossless-evidence-retention](integration.md#lossless-evidence-retention) for the capture and verification
 commands. The Driver owns worktree provisioning and cleanup.
 
 

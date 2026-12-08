@@ -27,6 +27,8 @@ and Actions.
 node "<absolute path to release-train-supervisor>/scripts/pr-watch-snapshot.mjs" --repo OWNER/REPO --pr NUMBER
 ```
 
+Pass `--help` by itself to print usage before any GitHub reads.
+
 The command reports compact JSON for the observed head. `CLEAN` requires
 passing required checks, passing or skipped optional checks such as Aikido Deep
 Review, no unresolved threads and a clean GitHub merge state. Failed CI steps
@@ -44,8 +46,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.16.1, wiki sync
-  is 1.10.2, and Supervisor is 1.11.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.16.2, wiki sync
+  is 1.10.2, and Supervisor is 1.11.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).

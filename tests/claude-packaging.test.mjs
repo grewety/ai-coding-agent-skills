@@ -50,7 +50,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.16.1");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.16.2");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));
@@ -223,7 +223,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.24.4", "1.24.4", "0.38.3", "1.28.3"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.24.5", "1.24.5", "0.38.3", "1.28.3"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],
@@ -288,7 +288,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.ok(deliveryEntry, "individual delivery ZIP must be advertised");
   const deliveryArchive = unzipSync(await readFile(path.join(output, "downloads", deliveryEntry.file)));
   // Explicit pair checks must not depend on the generator's discovery inventory.
-  for (const file of ["references/evidence-retention.md", "scripts/evidence-retention.mjs", "scripts/delegated-delivery.mjs",
+  for (const file of ["references/integration.md", "scripts/evidence-retention.mjs", "scripts/delegated-delivery.mjs",
     "references/delivery-policy.md", "scripts/adr-guard.mjs", "scripts/gate-capture.mjs", "scripts/records-maintenance.mjs",
     "scripts/agent-discovery.mjs"]) {
     const canonical = await readFile(path.join(root, "skills/software-development/openspec-delivery", file));

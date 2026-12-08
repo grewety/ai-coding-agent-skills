@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Consolidate five delivery guides and move checkout and feasibility checks
+  into existing modules. Reduce delivery to 44 files in `openspec-delivery`
+  1.24.5 and update `openspec-next` links in 0.11.1
+  (`openspec-development` 1.24.5).
+- Add help to the archive, candidate and PR snapshot commands. Report candidate
+  headroom alerts in JSON and harden native Windows reviewer launch.
+  Update `release-train-supervisor` to 1.11.1 (`delivery-operations` 1.16.2).
+
 - Restore script headroom in `openspec-delivery` 1.24.4
   (`openspec-development` 1.24.4) by moving continuation, publication,
   and promotion logic into existing modules while preserving delivery behavior.

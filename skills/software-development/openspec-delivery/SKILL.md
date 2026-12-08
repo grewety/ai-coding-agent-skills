@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.24.4
+version: 1.24.5
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -55,11 +55,11 @@ Replay the sealed result offline before candidate readback. Follow
 for approach review and authority.
 The installed client and effective settings must match the independently retained host pin.
 Use the local capture, seal and offline readback interfaces for byte-preserving
-gate, readback and review evidence. [Evidence retention](references/evidence-retention.md).
+gate, readback and review evidence. [Evidence retention](references/integration.md#lossless-evidence-retention).
 Use `scripts/delivery-cli.mjs records-paths` to select standalone config,
 per-change state and cache paths. `scripts/gate-capture.mjs` can create the
 detached gate snapshot in cache and seal its evidence in state. See
-[records and scratch retention](references/evidence-retention.md#records-and-scratch-retention).
+[records and scratch retention](references/integration.md#records-and-scratch-retention).
 
 ## When to Use
 
@@ -104,7 +104,7 @@ detached gate snapshot in cache and seal its evidence in state. See
   authority. A project may include one issue in an authorized new proposal;
   installation alone never grants that authority. Offline work leaves the link
   pending and the proposal unready for approval. Never invent remote state. Follow
-  [references/ticket.md](references/ticket.md): one risk-focused issue, no task
+  [references/operator-workflow.md](references/operator-workflow.md#documentation-issue): one risk-focused issue, no task
   list. The full OpenSpec change name is the identity; reuse it exactly.
 
 ## Authority and writers
@@ -145,7 +145,7 @@ at that parent and the available orchestration package. Otherwise preserve
 single-group behavior and existing approval; later policy edits cannot widen it.
 Working-tree and committed unintegrated contract changes remain inert for their
 own change through integration, including authority, review, commits and continuation.
-The [delivery runtime](references/delivery-runtime.md) supplies policy, preflight,
+The [delivery runtime](references/guard.md#delivery-runtime) supplies policy, preflight,
 workspace, decision, status, handover and finish-readiness commands. Use the
 verified integrated parent to select Goal-First for eligible reversible local
 work when it explicitly opts in. Use Task-Guided for prescribed methods, ordered
@@ -185,7 +185,7 @@ GitHub issues and pull requests are documentation and review records. Proposal-t
 creation or reuse of one issue requires both explicit project adoption of that step and
 an operator-authorized proposal that includes the bounded issue write.
 Otherwise use the separately authorized `document <name>` invocation
-in `references/ticket.md`. PR creation and later issue updates need separate
+in `references/operator-workflow.md#documentation-issue`. PR creation and later issue updates need separate
 authority. Link the OpenSpec change and, for a review, the exact
 candidate SHA. Do not put the task list in the issue, and do not invent a ticket so a helper command will run. Do not write that the issue is ISO/IEC
 27001 compliant. Closing an issue does not archive a change. Archiving a change
@@ -238,7 +238,7 @@ The Hermes/direct forms show the available verbs:
 `<name>` may be the full name or an unambiguous short slug. With no name, or
 `next`, reuse only verified current-change context; otherwise select through
 `openspec-next`. A longer prompt is not required. Never ask the operator to type
-a ULID or remember a worktree path. Load [references/continuation.md](references/continuation.md).
+a ULID or remember a worktree path. Load [references/operator-workflow.md](references/operator-workflow.md#continuation-from-repository-truth).
 
 - Default / `next`: deliver the single approved Goal-First outcome or resume the
   next unfinished task group in approved Task-Guided delivery. Create/reuse its isolated checkout,
@@ -265,7 +265,7 @@ a ULID or remember a worktree path. Load [references/continuation.md](references
   desired packages. Use the separately authorized operator-controlled update
   route in [protected finish checkpoints](references/integration.md#protected-finish-checkpoints).
   The packaged helper only assesses the offer and retained verification.
-- `document`: load `references/ticket.md`, create/reuse one issue, read it back,
+- `document`: load `references/operator-workflow.md#documentation-issue`, create/reuse one issue, read it back,
   bind its verified URL, then stop. No implementation, commits or PR. Reuse
   does not authorize rewriting an existing issue. No second task list.
 
@@ -277,7 +277,7 @@ restrictions continue until explicitly lifted; a bare `next` never cancels them.
 
 If the project selected the exclusive worker runtime, use the sealed
 assignment and original-attempt readback in
-[references/delivery-runtime.md](references/delivery-runtime.md#configured-exclusive-worker-runtime).
+[references/guard.md](references/guard.md#configured-exclusive-worker-runtime).
 Proceed only with the pinned pair, atomic claim and role admission,
 native containment and verified settlement. Check the exact file allowlist
 when admitting settled worker outputs from the native containing-directory roots
@@ -297,7 +297,7 @@ otherwise.
 2. Read the contributor contract and selected native change artifacts. Confirm
    explicit authority, approved scope, dependencies, risk and gates. Do not invent
    a second task table or a GitHub ticket. The native `tasks.md` is the task authority.
-3. Check recovery first: use `references/continuation.md#recovery` for dirty/unowned work,
+3. Check recovery first: use `references/operator-workflow.md#recovery` for dirty/unowned work,
    competing activation, an existing PR, an uncertain API outcome or a prior merge.
    Preserve work; do not start another executor or replay merged implementation.
 4. Automatically prepare/reuse a separate clone/worktree through
@@ -310,7 +310,7 @@ otherwise.
    immutable plan commit and normalized digest. Goal-First approval binds the
    committed Goal Contract and its mode-specific digest, with one native local
    outcome checkbox. For uncertain breaking upgrades before contract lock, use
-   the [bounded scratch discovery procedure](references/external-verification.md)
+   the [bounded scratch discovery procedure](references/operator-workflow.md#discovery-external-verification-and-optional-ui-acceptance)
    when explicitly authorized. Before freezing, run the policy/contract checks
    above and, when selected, retain an independent approach review of the complete
    planning hash set through orchestration's `references/portable-core.md`.
@@ -347,7 +347,7 @@ otherwise.
    Confirmed defects require disposition.
 8. Before an authorized publication, load `references/integration.md` and
    require positive exact-SHA `finish-readiness` with valid promoted current
-   specs. Use the [external verification boundary](references/external-verification.md)
+   specs. Use the [external verification boundary](references/operator-workflow.md#discovery-external-verification-and-optional-ui-acceptance)
    for trigger inventory, applicable external reservations, artifact-only
    exposure and immediate teardown. Re-read the
    actual target and shared capability specs. Reconcile semantic overlap. Include

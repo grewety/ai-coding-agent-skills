@@ -6,21 +6,22 @@ import path from "node:path";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (file) => readFile(path.join(root, file), "utf8");
-const ticketPath = "skills/software-development/openspec-delivery/references/ticket.md";
+const ticketPath = "skills/software-development/openspec-delivery/references/operator-workflow.md";
 
 test("proposal issue is a stable identity and risk snapshot, not prospective lifecycle evidence", async () => {
   const source = await read(ticketPath);
-  const body = source.match(/```markdown\n([\s\S]*?)\n```/)?.[1];
+  const ticket = source.slice(source.indexOf("## Documentation issue\n"), source.indexOf("## Discovery, external verification"));
+  const body = ticket.match(/```markdown\n([\s\S]*?)\n```/)?.[1];
   assert.ok(body, "A ready-to-use issue body is required");
   assert.match(body, /OpenSpec change: <full-change-name>/);
   assert.doesNotMatch(body, /openspec\/changes\/|\[ \]|Integrated revision|Independent reviewer verdict|Closure decision|Pull request and candidate SHA|permalink of this body/);
   for (const field of [/blast radius/i, /Confidentiality/, /Integrity/, /Availability/, /Recovery/, /Authorization/, /acceptance/i]) assert.match(body, field);
-  assert.match(source, /editable issue body.*not.*immutable/i);
-  assert.match(source, /create or reuse/i);
-  assert.match(source, /multiple.*matches|ambiguous/i);
-  assert.match(source, /read.back/i);
-  assert.match(source, /github_issue/);
-  assert.match(source, /after.*occur|already.*occur|actually.*occur/i);
+  assert.match(ticket, /editable issue body.*not.*immutable/i);
+  assert.match(ticket, /create or reuse/i);
+  assert.match(ticket, /multiple.*matches|ambiguous/i);
+  assert.match(ticket, /read.back/i);
+  assert.match(ticket, /github_issue/);
+  assert.match(ticket, /after.*occur|already.*occur|actually.*occur/i);
 });
 
 test("workflow references moving changes by identity and explains path resolution boundaries", async () => {

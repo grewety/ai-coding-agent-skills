@@ -50,8 +50,8 @@ claim and does not deliver the implementation request.
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.24.4 and next 0.11.0 packages from the
-   `openspec-development` 1.24.4 bundle and the separately selected
+   complete delivery 1.24.5 and next 0.11.1 packages from the
+   `openspec-development` 1.24.5 bundle and the separately selected
    orchestration 0.38.3 package from `autonomous-orchestration` 1.28.3.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
@@ -81,7 +81,7 @@ claim and does not deliver the implementation request.
    contributor contract. Keep a selected run's binding and restrictions
    through recovery and corrections. A missing, expired, changed or
    unqualified binding blocks delivery.
-   [Delivery runtime inputs](../skills/software-development/openspec-delivery/references/delivery-runtime.md).
+   [Delivery runtime inputs](../skills/software-development/openspec-delivery/references/guard.md#delivery-runtime).
 
 Codex's ordinary CLI state stays in its own `CODEX_HOME`. Use dedicated
 pre-authentication and the pinned native executable with stdin transport,
@@ -194,7 +194,7 @@ in-scope finding within retained budgets and repeat exact-SHA verification.
 Every review needs a sealed session binding. If recording accepted native
 progress changes the SHA, bind a fresh reviewer session to the same qualified
 configuration and new candidate under a separate single-run grant.
-[Delegated review session binding](../skills/software-development/openspec-delivery/references/delivery-runtime.md#configured-exclusive-worker-runtime).
+[Delegated review session binding](../skills/software-development/openspec-delivery/references/guard.md#configured-exclusive-worker-runtime).
 Stale or missing evidence, invalid coverage, a wider correction or exhausted
 authority leaves the result pending or blocked.
 
