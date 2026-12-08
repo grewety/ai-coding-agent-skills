@@ -123,9 +123,10 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced Windows CI estimates
 
 - **WHEN** the current Windows test inventory is partitioned for native CI
-- **THEN** the four shards use Windows-specific duration estimates calibrated from Wave 17 observations
+- **THEN** the four shards use Windows-specific duration estimates calibrated from Wave 18 observations
 - **AND** each of the four heaviest suites lands on a distinct shard
 - **AND** direct review runs on a different shard from delivery operations and low-touch review
+- **AND** the first shard takes a hotspot from the former fourth shard and those hotspots are spread across at least three jobs
 - **AND** the estimated heaviest shard takes at most 360 seconds and at most 1.05 times the estimated lightest shard's duration
 - **AND** the wall-clock target is credited only after comparable hosted measurements
 
