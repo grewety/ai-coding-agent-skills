@@ -23,6 +23,27 @@
 - Automate promotion detection and current-spec identity stamping in
   `openspec-delivery` 1.24.0 (`openspec-development` 1.24.0).
 
+## v1.10.1
+
+### Features
+
+- Apply the Supervisor's zero-confirmation default for reversible engineering
+  decisions within existing grants.
+
+### Fixes
+
+- Validate record and staging path containment in `release-train-supervisor`
+  1.10.0 and `wiki-delivery-sync` 1.10.1.
+
+### Documentation
+
+- Document the mandatory seven-question end-of-wave retrospective.
+
+### Operations and governance
+
+- Synchronize the wiki npm package and runtime provenance at 1.10.1 and the
+  `delivery-operations` bundle at 1.15.0.
+
 ## v1.10.0
 
 ### Features

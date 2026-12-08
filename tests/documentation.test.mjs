@@ -265,6 +265,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   }
   const guide = await readFile(new URL("docs/delivery-operations.md", root), "utf8");
   assert.match(guide, /release-train-supervisor\/references\/driver-safeguards\.md/);
+  assert.match(guide, /release-train-supervisor\/references\/self-improvement-loop\.md/);
   const reference = "skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md";
   assert.match(supervisorSkill, /\]\(references\/cli-efficiency\.md\)/);
   for (const file of ["README.md", "docs/delivery-operations.md", "docs/claude-installation.md",
@@ -273,8 +274,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.14\.1/);
-      assert.match(source, /Supervisor is 1\.9\.1/);
+      assert.match(source, /1\.15\.0/);
+      assert.match(source, /Supervisor is 1\.10\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

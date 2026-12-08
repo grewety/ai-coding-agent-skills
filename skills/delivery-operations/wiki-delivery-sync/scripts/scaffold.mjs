@@ -23,7 +23,7 @@ const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-w
 const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.10.0";
+const skillVersion = "1.10.1";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hexHash = /^[a-f0-9]{64}$/;
 const portablePath = (name) => typeof name === "string" &&

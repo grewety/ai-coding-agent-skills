@@ -18,6 +18,27 @@ function samePath(a, b) {
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+function validPath(value) {
+  return typeof value === "string" && value.trim().length > 0 && !value.includes("\0");
+}
+
+export function assertContainedPath(root, target, { allowRoot = false } = {}) {
+  need(validPath(root) && validPath(target), "Expected valid paths for containment");
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(resolvedRoot, target);
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  if ((!allowRoot && rel === "") || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) {
+    throw new Error("Expected a contained path");
+  }
+  return resolvedTarget;
+}
+
+function recordDirectory(file) {
+  need(validPath(file) && path.isAbsolute(file) && samePath(path.resolve(file), file),
+    "Expected an absolute normalized record path");
+  return path.dirname(file);
+}
+
 export function sameNode(a, b) {
   return a && b && a.ino !== 0n && a.ino === b.ino && a.dev === b.dev;
 }
@@ -99,8 +120,9 @@ function sameBytesState(a, b) {
   return sameNode(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
-export function readBytes(file, limit, { missing = false } = {}) {
-  const directory = path.dirname(file);
+export function readBytes(target, limit, { missing = false } = {}) {
+  const directory = recordDirectory(target);
+  const file = assertContainedPath(directory, target);
   const parent = directoryIdentity(directory);
   const initial = leaf(file);
   if (!initial && missing) return null;
@@ -127,10 +149,14 @@ export function readBytes(file, limit, { missing = false } = {}) {
   }
 }
 
-export function unlinkPublishedStage(temporary, destination, expected, {
+export function unlinkPublishedStage(stage, target, expected, {
   platform = process.platform, remove = unlinkSync,
   wait = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
 } = {}) {
+  const directory = recordDirectory(target);
+  const destination = assertContainedPath(directory, target);
+  const temporary = assertContainedPath(directory, stage);
+  need(samePath(recordDirectory(stage), directory), "Expected a same-directory staging link");
   for (let attempt = 0; ; attempt++) {
     const final = lstatSync(destination, statOptions);
     const staged = lstatSync(temporary, statOptions);
@@ -152,13 +178,14 @@ export function unlinkPublishedStage(temporary, destination, expected, {
   }
 }
 
-export function recoverPublishedStage(file, pattern = /^\.[a-f0-9-]{36}\.pending$/, options) {
+export function recoverPublishedStage(target, pattern = /^\.[a-f0-9-]{36}\.pending$/, options) {
+  const directory = recordDirectory(target);
+  const file = assertContainedPath(directory, target);
   const published = lstatSync(file, statOptions);
   if (!published?.isFile() || published.nlink !== 2n) return false;
-  const directory = path.dirname(file);
   const parent = verifyPrivateDirectory(directory);
   const staged = readdirSync(directory).filter(name => pattern.test(name))
-    .map(name => path.join(directory, name)).filter(candidate =>
+    .map(name => assertContainedPath(directory, name)).filter(candidate =>
       sameNode(published, lstatSync(candidate, statOptions)));
   const current = lstatSync(file, statOptions);
   if (!staged.length && sameNode(published, current) && current.nlink === 1n) return false;
@@ -168,11 +195,12 @@ export function recoverPublishedStage(file, pattern = /^\.[a-f0-9-]{36}\.pending
   return true;
 }
 
-export function publishBytes(file, bytes, { replace = false, beforePublish } = {}) {
-  const directory = path.dirname(file);
+export function publishBytes(target, bytes, { replace = false, beforePublish } = {}) {
+  const directory = recordDirectory(target);
+  const file = assertContainedPath(directory, target);
   const parent = directoryIdentity(directory);
   const original = leaf(file);
-  const temporary = path.join(directory, "." + randomUUID() + ".pending");
+  const temporary = assertContainedPath(directory, "." + randomUUID() + ".pending");
   const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o600);
   let written;
   let linked = false;

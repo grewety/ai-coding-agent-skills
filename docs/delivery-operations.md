@@ -2,6 +2,10 @@
 
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
+The Supervisor logs safe, reversible decisions made within existing grants and
+runs a seven-question retrospective after every wave. See the
+[self-improvement loop](../skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md).
+
 Use the Supervisor's [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md) for private dispatch, worktree retirement, check settlement and planning scope review.
 
 Adopt these playbooks when an operator wants a Supervisor to coordinate an
@@ -40,8 +44,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.14.1, wiki sync
-  is 1.10.0, and Supervisor is 1.9.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.15.0, wiki sync
+  is 1.10.1, and Supervisor is 1.10.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
