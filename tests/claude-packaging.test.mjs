@@ -223,7 +223,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.24.7", "1.24.7", "0.38.7", "1.28.7"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.24.8", "1.24.8", "0.38.8", "1.28.8"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],

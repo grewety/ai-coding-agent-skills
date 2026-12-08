@@ -1,10 +1,15 @@
 #!/usr/bin/env node
-import { writeSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { realpathSync, writeSync } from "node:fs";
 import { detectAgents } from "./agent-discovery.mjs";
 import { qualificationInventory } from "./adapter-qualification.mjs";
 
-if (import.meta.main ?? (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)) {
+function isEntrypoint() {
+  if (!process.argv[1]) return false;
+  try { return realpathSync.native(process.argv[1]) === realpathSync.native(new URL(import.meta.url)); }
+  catch { return false; }
+}
+
+if (isEntrypoint()) {
   if (process.argv.length !== 2) {
     writeSync(2, "Usage: detect-agents.mjs\n");
     process.exitCode = 2;

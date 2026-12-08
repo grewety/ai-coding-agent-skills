@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, writeSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
-import { pathToFileURL } from "node:url";
 import { applySetup, previewSetup, readWorksetOpener } from "./agent-setup.mjs";
 import { parseStrictJson } from "./agent-configuration.mjs";
 import { need, sha256Pattern } from "./role-config.mjs";
@@ -41,7 +40,13 @@ function setup() {
   writeSync(1, JSON.stringify(result, null, 2) + "\n");
 }
 
-if (import.meta.main ?? (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)) {
+function isEntrypoint() {
+  if (!process.argv[1]) return false;
+  try { return realpathSync.native(process.argv[1]) === realpathSync.native(new URL(import.meta.url)); }
+  catch { return false; }
+}
+
+if (isEntrypoint()) {
   try { setup(); }
   catch (error) {
     writeSync(2, JSON.stringify({ status: "blocked", reason: error.code ?? error.message,
