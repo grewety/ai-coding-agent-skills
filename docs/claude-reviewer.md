@@ -25,11 +25,15 @@ An authorized live run uses the packaged filesystem sandbox and process supervis
 
 Use `--timeout-ms` to set the live reviewer timeout in milliseconds. It defaults to 600000 and accepts positive integers up to 1800000. Supply `--executable` to select a trusted native reviewer executable by path. On Windows, supply a native `.exe`.
 
+The shared native supervisor applies Windows extended-length paths at 240
+characters for both standard and extended deadlines. Programmatic cancellation
+uses the native control pipe so the helper can settle the review process tree.
+
 The runner checks the worktree before and after launch and accepts only a strict JSON verdict whose `target` equals HEAD. Use `--head` to require a specific full SHA. `--out` saves the JSON result to a new file outside source worktrees and shared Git metadata. The same location rule applies to `--prompt-out`. With `--allow-dirty`, compatible transports inspect the pinned Git objects. Direct Windows Claude OAuth requires a clean checkout because its read-only tools inspect worktree files.
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.38.3 from the optional `autonomous-orchestration` 1.28.3 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.38.4 from the optional `autonomous-orchestration` 1.28.4 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Versioned admission binds the trusted tools and fixed launch roots. Shell PATH reordering preserves admission when it resolves the same tools and roots. Changing the resolved reviewer, supervisor or authentication root still invalidates admission. The repository's integrated token policy allows 20 cumulative packets across planning and candidate reviews. A signed extension can raise a lower held packet allowance within the verified integrated ceiling on the same ledger.
 

@@ -1,18 +1,18 @@
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
-import { checkExportHostPaths, checkPacketTurns, packetConcurrency, trustedJson } from "./review-preflight.mjs";
+import { checkExportHostPaths, checkPacketTurns, packetConcurrency, trustedJson, auditClaudeStream, auditPiStream, upstreamClasses } from "./review-preflight.mjs";
 import { checkReviewSpend, writeReviewAdmission } from "./review-spend.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { homedir, userInfo } from "node:os";
-import { installedReviewer, invocation, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
+import { directAdapter, installedReviewer, invocation, staticAgyArgv, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
-import { checkPacketInputs, checkStaticAgyPackets, classifyNativeOutputError, directPacketPrompt, packetIdentity, sanitizeNative } from "./review-direct-receipt.mjs";
+import { admitReceipt, classifyNativeOutputError, describeFile, directPacketPrompt, packetBytes, packetIdentity, receiptContext, sanitizeNative } from "./review-direct-receipt.mjs";
 import { randomUUID } from "node:crypto";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
 import { observeWorktree } from "./review-direct-worktree.mjs";
-import { checkExport, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, prepareExport, readJson, separate, uuid, validateReviewRequest } from "./review-inputs.mjs";
+import { checkExport, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson, prepareExport, readJson, separate, text, totalLimit, utf8, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { legacyReviewFields, legacyReviewIdentity, readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import { inspectPinnedFile, privatePath, privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { auditVersion, reportedVersion } from "./runtime-version.mjs";
@@ -514,4 +514,176 @@ export async function loadInputs(requestFile, expectFile) {
   if (request.mode === "approach") need(expect.model === request.snapshot.record.binding.model, "Approach model differs from fixed binding");
   validateExplicit(expect, request);
   return { request, expect };
+}
+
+const supervisorFields = ["code", "signal", "outcome", "quiescent"];
+const readSealed = (dir, name, limit) => readClosed(path.join(dir, name), limit, true);
+
+export function attemptRuntime(runtime) {
+  const client = runtime.explicit?.client ?? "claude-code";
+  return { adapter: client, client, version: runtime.version,
+    session: runtime.session, provider: runtime.explicit?.provider ?? "anthropic", model: runtime.model,
+    ...legacyReviewIdentity(runtime), configurationSource: runtime.configurationSha256, configurationScope: "contained-review", readOnly: true };
+}
+
+export function attemptNames(index) {
+  return ["stdout.jsonl", "stderr.txt", "capture.json"].map((name) => `${index}-${name}`);
+}
+
+export async function capture(dir, index, observation) {
+  const [out, err, metadata] = attemptNames(index);
+  const { runtime, proc } = observation;
+  const supervisor = Object.fromEntries(supervisorFields.map((name) => [name, proc[name]]));
+  const { upstreamStatus, runtimeFailure } = observation;
+  need(upstreamStatus === undefined || upstreamClasses.includes(upstreamStatus), "Invalid private upstream status");
+  const captures = { [out]: proc.stdout, [err]: proc.stderr, [metadata]: jsonBytes({ runtime, supervisor,
+    ...(upstreamStatus ? { upstreamStatus } : {}), ...(runtimeFailure ? { runtimeFailure } : {}) }) };
+  for (const [name, bytes] of Object.entries(captures)) await writeClosed(path.join(dir, name), bytes, true);
+}
+
+export async function replayCapture(directory, index, expect) {
+  const [out, err, metadata] = attemptNames(index);
+  const files = await Promise.all([readSealed(directory, out, totalLimit), readSealed(directory, err, 128 * 1024),
+    readSealed(directory, metadata, 4096)]);
+  const value = await readJson(path.join(directory, metadata), 4096, true);
+  need(files[2].equals(jsonBytes(value)), "Noncanonical capture metadata");
+  fields(value, ["runtime", "supervisor"], "capture metadata", ["upstreamStatus", "runtimeFailure"]);
+  need(value.runtimeFailure === undefined || packetConcurrency(expect.packetConcurrency) > 1 && value.runtimeFailure === true,
+    "Invalid private runtime failure");
+  need(value.upstreamStatus === undefined || upstreamClasses.includes(value.upstreamStatus), "Invalid private upstream status");
+  fields(value.supervisor, supervisorFields, "supervisor observation");
+  validateRuntime(value.runtime, expect);
+  return { runtime: value.runtime, upstreamStatus: value.upstreamStatus, runtimeFailure: value.runtimeFailure,
+    proc: { ...value.supervisor, stdout: files[0], stderr: files[1] },
+    descriptors: [out, err, metadata].map((name, i) => describeFile(directory, name, files[i])) };
+}
+
+export function audit(observation, paths, probe, files) {
+  if (observation.upstreamStatus || observation.runtimeFailure) return null;
+  const verifier = observation.runtime.explicit?.client === piReviewer.client ? auditPiStream : auditClaudeStream;
+  try { return verifier(observation.proc, observation.runtime, paths, probe, files); }
+  catch { return null; }
+}
+
+export function inspectPacket(observation, request, context, prepared, index, reference) {
+  const packet = prepared.manifest.packets[index - 1];
+  const report = audit(observation, packet.paths, false, prepared.files);
+  if (report === null) return { failure: "runtime-failed" };
+  try {
+    return { report, receipt: admitReceipt(request, context, report, index - 1, reference, packet,
+      { framedOnly: Boolean(observation.runtime.explicit) }) };
+  } catch {
+    if (request.mode === "approach") return { report, failure: "invalid-receipt" };
+    return { report, failure: "receipt-invalid", rejection: { packet: index, packetSha256: hash(jsonBytes(packet)),
+      target: context.target, session: observation.runtime.session } };
+  }
+}
+
+const positive = (value) => Number.isSafeInteger(value) && value > 0;
+
+export function checkConcurrencyQualification(request, expect, config, qualification, admission = {}) {
+  if (request.reviewProtocol !== "incremental-v1" || config.packetConcurrency < 3) {
+    need(qualification === undefined, "Unexpected concurrency qualification");
+    return;
+  }
+  fields(qualification, ["schemaVersion", "kind", "verified", "reference", "configurationSha256", "runtimeSha256",
+    "packetConcurrency", "containmentReference", "rateLimitsReference"], "review concurrency qualification");
+  need(qualification.schemaVersion === 1 && qualification.kind === "review-concurrency-qualification" &&
+    qualification.verified === true && [qualification.reference, qualification.containmentReference,
+      qualification.rateLimitsReference].every(text) &&
+    new Set([qualification.reference, qualification.containmentReference, qualification.rateLimitsReference]).size === 3 &&
+    ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference]
+      .includes(qualification.reference) &&
+    qualification.configurationSha256 === expect.configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
+    qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
+}
+
+export function qualifiedTokenLimits(admission, expect, budget) {
+  if (budget?.mode !== "tokens") {
+    need(admission.tokenQualification === undefined, "Unexpected token runtime qualification");
+    return;
+  }
+  const qualification = admission.tokenQualification;
+  fields(qualification, ["schemaVersion", "kind", "reference", "enforcementReference", "verified",
+    "configurationSha256", "runtimes"], "token runtime qualification");
+  const runtime = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
+  need(qualification.schemaVersion === 1 && qualification.kind === "bounded-review-tokens" &&
+    qualification.verified === true && text(qualification.reference) && text(qualification.enforcementReference) &&
+    ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference].includes(qualification.reference) &&
+    qualification.configurationSha256 === expect.configurationSha256 && Array.isArray(qualification.runtimes) &&
+    qualification.runtimes.length === runtime.length, "Token invocation bound lacks independent runtime enforcement evidence");
+  return runtime.map((binding, index) => {
+    const limits = qualification.runtimes[index];
+    fields(limits, ["runtimeSha256", "maxInputTokens", "maxOutputTokens", "maxRequests", "overheadTokens", "tokensPerByte"],
+      "token runtime limits");
+    const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits;
+    // The pinned enforcement limits every provider request, including tool
+    // turns, retries, repeated context and all generated/reasoning output.
+    const total = maxRequests * (maxInputTokens + maxOutputTokens);
+    need(binding && limits.runtimeSha256 === hash(jsonBytes(binding)) &&
+      [maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte, total].every(positive) &&
+      overheadTokens < maxInputTokens && total <= budget.maxInvocationTokens,
+    "Verified runtime usage exceeds the invocation token cap");
+    return limits;
+  });
+}
+
+function claudeReadTurnBytes(files) {
+  let total = 0;
+  for (const [name, bytes] of files) {
+    const filePath = "/review/" + name;
+    const content = utf8(bytes);
+    const lines = content.split("\n");
+    const width = Math.max(6, String(lines.length).length);
+    const numbered = lines.map((line, index) => String(index + 1).padStart(width) + "\t" + line).join("\n");
+    const id = "toolu_" + "0".repeat(64);
+    total += Buffer.byteLength(JSON.stringify([
+      { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: filePath } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: numbered }],
+        tool_use_result: { type: "text", file: { filePath, content, startLine: 1, numLines: lines.length, totalLines: lines.length } } },
+    ]));
+  }
+  return total;
+}
+
+export function checkPacketInputs(request, prepared, config, limits) {
+  const context = receiptContext(request, prepared);
+  const reviewers = [config.reviewer, ...(config.fallbackReviewer ? [{ ...config.reviewer, ...config.fallbackReviewer }] : [])];
+  for (const [ordinal, reviewer] of reviewers.entries()) {
+    for (const [index] of prepared.manifest.packets.entries()) {
+      const { session } = request;
+      const options = { ...config, ...reviewer, reviewer };
+      const prompt = directPacketPrompt(request, context, prepared, index, session, reviewer, config.maxBudgetUsd, config.proofLevel);
+      const files = packetBytes(prepared, index);
+      const command = invocation({ config: options, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" });
+      if (!limits) continue;
+      const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits[ordinal];
+      const input = command.input || (command.attachment ? command.attachment + "Review the supplied packet and follow its output contract." : prompt);
+      const claudeRead = reviewer.client === "claude" && config.proofLevel !== "receipt-only";
+      const argumentRead = directAdapter(reviewer, session, config.maxBudgetUsd, config.proofLevel).transport === "argument";
+      const fileBytes = argumentRead ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
+        [name, utf8(bytes)]))) : 0;
+      // Prior requests can each read the packet in parallel. The last request
+      // can carry every prior Read result and the earlier assistant output.
+      const priorTurns = claudeRead ? Math.min(128, maxRequests) - 1 : 0;
+      const readContext = claudeRead ? priorTurns * (claudeReadTurnBytes(files) * tokensPerByte + maxOutputTokens) : 0;
+      const required = overheadTokens + (Buffer.byteLength(input) + fileBytes) * tokensPerByte + readContext;
+      need(Number.isSafeInteger(required) && required <= maxInputTokens, "Packet input exceeds the qualified invocation token cap");
+      need(!claudeRead || files.size === 0 || priorTurns >= 1, "Qualified invocation token cap allows no Read round trip");
+    }
+  }
+}
+
+export function checkStaticAgyPackets({ request, prepared, config, executable, settings, qualification }) {
+  const context = receiptContext(request, prepared);
+  const { packets, ...denial } = qualification;
+  need(Array.isArray(packets) && packets.length === prepared.manifest.packets.length,
+    "Static AgY qualification does not cover the exact packet inventory");
+  for (const [index, packet] of packets.entries()) {
+    const instructions = directPacketPrompt(request, context, prepared, index, request.session,
+      config.reviewer, config.maxBudgetUsd, config.proofLevel);
+    const prompt = instructions + "\n\nAssigned files encoded as JSON data:\n" +
+      JSON.stringify([...packetBytes(prepared, index)].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
+    staticAgyArgv({ config, executable, settings, prompt, qualification: { ...denial, promptSha256: packet } });
+  }
 }

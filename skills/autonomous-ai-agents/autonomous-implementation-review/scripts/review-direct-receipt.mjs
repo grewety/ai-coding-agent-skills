@@ -1,6 +1,6 @@
 import path from "node:path";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
-import { directAdapter, invocation, staticAgyArgv } from "./review-direct-adapters.mjs";
+import { directAdapter, invocation } from "./review-direct-adapters.mjs";
 import { digest, equal, fields, replyLimit, hash, jsonBytes, need, parseStrictJson, scanExport, relative, text, utf8, uuid } from "./review-inputs.mjs";
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream } from "./review-preflight.mjs";
@@ -8,6 +8,8 @@ import { auditClaudeStream } from "./review-preflight.mjs";
 // Only errors emitted by the receipt frame parser qualify for a framing retry.
 // Proof, process, binding, JSON and coverage failures must never be retried as
 // framing failures, even when their diagnostic happens to contain that word.
+
+export { checkPacketInputs, checkStaticAgyPackets } from "./review-runtime.mjs";
 
 export function admitDirectReceipt(request, context, report, index, reference, packet, options) {
   return admitReceipt(request, context, report, index, reference, packet, options);
@@ -19,26 +21,8 @@ export function packetIdentity(prepared, index, session) {
   return { session, inventorySha256: hash(jsonBytes(packet.paths.map((name) => inventory.get(name)))) };
 }
 
-function packetBytes(prepared, index) {
+export function packetBytes(prepared, index) {
   return new Map(prepared.manifest.packets[index].paths.map((name) => [name, prepared.files.get(name)]));
-}
-
-function claudeReadTurnBytes(files) {
-  let total = 0;
-  for (const [name, bytes] of files) {
-    const filePath = "/review/" + name;
-    const content = utf8(bytes);
-    const lines = content.split("\n");
-    const width = Math.max(6, String(lines.length).length);
-    const numbered = lines.map((line, index) => String(index + 1).padStart(width) + "\t" + line).join("\n");
-    const id = "toolu_" + "0".repeat(64);
-    total += Buffer.byteLength(JSON.stringify([
-      { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: filePath } }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: numbered }],
-        tool_use_result: { type: "text", file: { filePath, content, startLine: 1, numLines: lines.length, totalLines: lines.length } } },
-    ]));
-  }
-  return total;
 }
 
 export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel, legacyCitations = false) {
@@ -54,48 +38,6 @@ export function directPacketPrompt(request, context, prepared, index, session, s
       legacyCitations,
       inline: ["inline", "file", "agy"].includes(adapter.transport) ||
         settings.client === "claude" && proofLevel === "receipt-only" });
-}
-
-export function checkPacketInputs(request, prepared, config, limits) {
-  const context = receiptContext(request, prepared);
-  const reviewers = [config.reviewer, ...(config.fallbackReviewer ? [{ ...config.reviewer, ...config.fallbackReviewer }] : [])];
-  for (const [ordinal, reviewer] of reviewers.entries()) {
-    for (const [index] of prepared.manifest.packets.entries()) {
-      const { session } = request;
-      const options = { ...config, ...reviewer, reviewer };
-      const prompt = directPacketPrompt(request, context, prepared, index, session, reviewer, config.maxBudgetUsd, config.proofLevel);
-      const files = packetBytes(prepared, index);
-      const command = invocation({ config: options, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" });
-      if (!limits) continue;
-      const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits[ordinal];
-      const input = command.input || (command.attachment ? command.attachment + "Review the supplied packet and follow its output contract." : prompt);
-      const claudeRead = reviewer.client === "claude" && config.proofLevel !== "receipt-only";
-      const argumentRead = directAdapter(reviewer, session, config.maxBudgetUsd, config.proofLevel).transport === "argument";
-      const fileBytes = argumentRead ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
-        [name, utf8(bytes)]))) : 0;
-      // Prior requests can each read the packet in parallel. The last request
-      // can carry every prior Read result and the earlier assistant output.
-      const priorTurns = claudeRead ? Math.min(128, maxRequests) - 1 : 0;
-      const readContext = claudeRead ? priorTurns * (claudeReadTurnBytes(files) * tokensPerByte + maxOutputTokens) : 0;
-      const required = overheadTokens + (Buffer.byteLength(input) + fileBytes) * tokensPerByte + readContext;
-      need(Number.isSafeInteger(required) && required <= maxInputTokens, "Packet input exceeds the qualified invocation token cap");
-      need(!claudeRead || files.size === 0 || priorTurns >= 1, "Qualified invocation token cap allows no Read round trip");
-    }
-  }
-}
-
-export function checkStaticAgyPackets({ request, prepared, config, executable, settings, qualification }) {
-  const context = receiptContext(request, prepared);
-  const { packets, ...denial } = qualification;
-  need(Array.isArray(packets) && packets.length === prepared.manifest.packets.length,
-    "Static AgY qualification does not cover the exact packet inventory");
-  for (const [index, packet] of packets.entries()) {
-    const instructions = directPacketPrompt(request, context, prepared, index, request.session,
-      config.reviewer, config.maxBudgetUsd, config.proofLevel);
-    const prompt = instructions + "\n\nAssigned files encoded as JSON data:\n" +
-      JSON.stringify([...packetBytes(prepared, index)].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
-    staticAgyArgv({ config, executable, settings, prompt, qualification: { ...denial, promptSha256: packet } });
-  }
 }
 
 function jsonl(bytes) {

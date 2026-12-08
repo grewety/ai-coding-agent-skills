@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkByteCaps, checkCandidate, checkHostPaths, checkStaticContracts, checkVersions, inspectPackages }
+import { checkArchiveProjection, checkByteCaps, checkCandidate, checkHostPaths, checkMatrixParity, checkStaticContracts,
+  checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
 
@@ -35,6 +36,74 @@ function report() {
   const warnings = [];
   return { failures, warnings, fail: value => failures.push(value), warn: value => warnings.push(value), record() {} };
 }
+
+test("archive projection replaces and removes whole blocks and measures UTF-8 bytes", async t => {
+  const { repo, put } = await fixture(t);
+  const prefix = "# Example\n\n## Purpose\n\nA current spec.\n\n## Requirements\n\n";
+  const keep = "### Requirement: Keep\nThe system SHALL keep it.";
+  const replace = "### Requirement: Replace\nThe system SHALL replace café.\n\n~~~md\n## REMOVED Requirements\n### Requirement: Keep\n~~~";
+  const add = "### Requirement: Add\nThe system SHALL add it.";
+  const spec = "openspec/specs/example/spec.md";
+  const active = "openspec/changes/active/specs/example/spec.md";
+  const delta = "## ADDED Requirements\n\n" + add + "\n\n## MODIFIED Requirements\n\n" + replace +
+    "\n\n## REMOVED Requirements\n\n* ### Requirement: Remove\n";
+  const current = prefix + keep + "\n\n### Requirement: Replace\nOld.\n\n### Requirement: Remove\n" + "x".repeat(45000) + "\n";
+  await put(spec, current);
+  await put(active, delta);
+  await put("openspec/changes/archive/previous/specs/example/spec.md", "## ADDED Requirements\n" + "ignored".repeat(7000));
+  const result = report();
+  const records = [];
+  result.record = value => records.push(value);
+  checkArchiveProjection(repo, result);
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(result.warnings, []);
+  const expected = prefix + [keep, replace, add].join("\n\n") + "\n";
+  assert.deepEqual(records, [{ change: "active", spec, currentBytes: Buffer.byteLength(current),
+    projectedBytes: Buffer.byteLength(expected) }]);
+  // An early-synced change must retain the exact current bytes, including CRLF.
+  const synced = expected.replaceAll("\n", "\r\n");
+  await put(spec, synced);
+  checkArchiveProjection(repo, result);
+  assert.equal(records[1].projectedBytes, Buffer.byteLength(synced));
+});
+
+test("archive projection reports a warning at 38,250 bytes and fails above 45,000 bytes", async t => {
+  const { repo, put } = await fixture(t);
+  const delta = "openspec/changes/active/specs/new-cap/spec.md";
+  const heading = "# new-cap Specification\n\n## Purpose\n\nA new capability.\n\n## Requirements\n\n";
+  const requirement = "### Requirement: New\nThe system SHALL ";
+  for (const [size, warnings, failures] of [[38249, 0, 0], [38250, 1, 0], [45000, 1, 0], [45001, 0, 1]]) {
+    const body = requirement + "x".repeat(size - Buffer.byteLength(heading + requirement + "\n"));
+    await put(delta, "## Purpose\n\nA new capability.\n\n## ADDED Requirements\n\n" + body + "\n");
+    const result = report();
+    result.record = ({ projectedBytes }) => assert.equal(projectedBytes, size);
+    checkArchiveProjection(repo, result);
+    assert.equal(result.warnings.length, warnings);
+    assert.equal(result.failures.length, failures);
+    for (const message of [...result.warnings, ...result.failures]) assert.match(message, /new-cap\/spec\.md.*after archive/);
+  }
+});
+
+test("native matrix checks publishing pins and hardening coverage independently", async t => {
+  const { repo, put } = await fixture(t);
+  const files = [".github/workflows/ci.yml", "tests/publishing.test.mjs", "tests/workflow-hardening.test.mjs"];
+  const [ci, publishing, hardening] = await Promise.all(files.map(file => readFile(path.join(root, file), "utf8")));
+  await Promise.all(files.map((file, index) => put(file, [ci, publishing, hardening][index])));
+  const matching = report();
+  checkMatrixParity(repo, matching);
+  assert.deepEqual(matching.failures, []);
+  // A stale publishing expectation can disagree even when matrix coverage is complete.
+  await put(files[1], publishing.replace(/(\[\[1, )\d+/g, "$199"));
+  const stale = report();
+  checkMatrixParity(repo, stale);
+  assert.ok(stale.failures.some(message => /publishing\.test/.test(message)));
+  assert.ok(stale.failures.every(message => !/workflow-hardening/.test(message)));
+  await put(files[1], publishing);
+  await put(files[0], ci.replace(/(os: windows-latest, shard:) 2,/, "$1 1,"));
+  const duplicate = report();
+  checkMatrixParity(repo, duplicate);
+  assert.ok(duplicate.failures.some(message => /full, unique coverage/.test(message)));
+});
 
 test("candidate preflight reports dynamic filesystem sinks across Git change states", async t => {
   const { repo, put } = await fixture(t);

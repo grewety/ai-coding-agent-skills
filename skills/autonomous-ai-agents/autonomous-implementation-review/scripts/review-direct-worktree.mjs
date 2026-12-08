@@ -1,4 +1,4 @@
-import { constants, lstatSync, readFileSync } from "node:fs";
+import { constants, lstatSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,7 +10,7 @@ import { readClosed, safePath } from "./worker-handoff.mjs";
 import { privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { authenticationInputs, reviewerEnvironmentRoots, worktreeReviewAdapter, worktreeReviewerFamily } from "./review-direct-adapters.mjs";
-import { superviseReview, supervisorCommand } from "./review-direct-supervisor.mjs";
+import { launchSource, superviseReview, supervisorCommand, supervisorScriptPath, worktreeGitArgs } from "./review-direct-supervisor.mjs";
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
@@ -102,65 +102,14 @@ export async function observeWorktree(workspace, readGit = git) {
     contentSha256: hash(jsonBytes({ symbolic: before.symbolic, stage: before.stage, index, files })) };
 }
 
+export { worktreeGitArgs } from "./review-direct-supervisor.mjs";
+
 const reviewCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const cleanStatus = createHash("sha256").digest("hex");
 const promptLimit = 1024 * 1024;
-export function worktreeGitArgs(workspace, platform = process.platform, readPointer = (file) => {
-  const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!stat || stat.isDirectory()) return "";
-  need(stat.isFile() && stat.size <= 4096, "Invalid worktree Git pointer");
-  return utf8(readFileSync(file));
-}) {
-  if (platform !== "win32") return [];
-  const pointer = readPointer(path.win32.join(workspace, ".git"));
-  if (!pointer.startsWith("gitdir: /")) return [];
-  const match = /^gitdir: \/mnt\/([a-z])\/([^\r\n]+)\r?\n?$/i.exec(pointer);
-  need(match && match[2].split("/").every((part) => part && part !== "." && part !== ".." &&
-    !/[\\:*?"<>|\x00-\x1f]/.test(part)), "Unsupported WSL worktree Git pointer");
-  const directory = match[1].toUpperCase() + ":\\" + match[2].replaceAll("/", "\\");
-  return ["--git-dir", directory, "--work-tree", workspace];
-}
-
-const launchSource = `import { spawn } from "node:child_process";
-import { closeSync, openSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
-const { executable, args, cwd, environment, probe } = JSON.parse(readFileSync(process.argv[2], "utf8"));
-if (probe) {
-  const denied = (operation, hidden = false) => {
-    try { operation(); }
-    catch (error) {
-      if (["EACCES", "EPERM", "EROFS"].includes(error.code) || hidden && error.code === "ENOENT") return;
-      throw error;
-    }
-    throw new Error("Sandbox allowed a prohibited operation");
-  };
-  for (const file of probe.writes) {
-    closeSync(openSync(file, "r"));
-    denied(() => closeSync(openSync(file, "r+")));
-  }
-  for (const file of probe.creates) {
-    let created;
-    try { denied(() => { created = openSync(file, "wx", 0o600); }); }
-    finally {
-      if (created !== undefined) {
-        closeSync(created);
-        unlinkSync(file);
-      }
-    }
-  }
-  denied(() => closeSync(openSync(probe.outside, "r")), true);
-  for (const profile of probe.profiles) denied(() => readdirSync(profile), true);
-  process.stdout.write("review-sandbox-verified");
-} else {
-  const child = spawn(executable, args, { cwd, env: { ...process.env, ...environment }, shell: false,
-    stdio: "inherit", windowsHide: true });
-  child.on("error", (error) => { process.stderr.write(String(error.code)); process.exitCode = 1; });
-  child.on("exit", (code) => { process.exitCode = code ?? 1; });
-}
-`;
-
 export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs, sample, settings, session, prompt },
   { supervise = superviseReview, resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand,
-    createScratch = privateTemporaryDirectory, hostEnv = process.env } = {}) {
+    createScratch = privateTemporaryDirectory, hostEnv = process.env, signal } = {}) {
   need(["win32", "linux"].includes(process.platform), "No verified worktree sandbox and process settlement on this platform");
   const excluded = [workspace, gitDir, common];
   const executable = resolveExecutable(settings.client, { excluded });
@@ -215,7 +164,7 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
         process.execPath, launcher, request], env: { ...env, ...authentication }, input });
     const run = async (phase, input, timeoutMs, authentication = {}) => {
       settled = false;
-      const result = await supervise(python, sandboxCommand(input, authentication), { cwd: scratch, timeoutMs });
+      const result = await supervise(python, sandboxCommand(input, authentication), { cwd: scratch, timeoutMs, signal });
       settled = result.quiescent;
       need(settled && result.outcome === "exit" && result.code === 0,
         `Worktree review ${phase} failed (${result.outcome}, status ${result.code ?? "unknown"})`);
@@ -250,7 +199,9 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
       ...(gitArgs.length ? { GIT_DIR: gitArgs[1], GIT_WORK_TREE: gitArgs[3] } : {}) };
     const environment = { ...adapter.env, ...gitEnvironment, CODEX_HOME: path.join(state, "codex"), PATH: runtimePath,
       TMPDIR: stateTemp, TMP: stateTemp, TEMP: stateTemp, OPENSPEC_TELEMETRY: "0", DO_NOT_TRACK: "1" };
-    await writeFile(request, JSON.stringify({ executable, args: adapter.args, cwd: workspace, environment }));
+    await writeFile(request, JSON.stringify({
+      executable: supervisorScriptPath(executable), args: adapter.args, cwd: supervisorScriptPath(workspace), environment,
+    }));
     return { stdout: await run("client", adapter.input, settings.timeoutMs, credential), format: adapter.format };
   } finally {
     if (settled) {

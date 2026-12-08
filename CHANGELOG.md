@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Project current spec sizes after OpenSpec archive and check native CI shard
+  expectations in the local candidate gate.
+- Share Windows long-path handling and cancellation across reviewer transports
+  and timeout ranges in `autonomous-implementation-review` 0.38.4
+  (`autonomous-orchestration` 1.28.4). Keep all reviewer scripts below 46,000
+  bytes by moving helpers within the existing package.
+
 - Consolidate five delivery guides and move checkout and feasibility checks
   into existing modules. Reduce delivery to 44 files in `openspec-delivery`
   1.24.5 and update `openspec-next` links in 0.11.1
