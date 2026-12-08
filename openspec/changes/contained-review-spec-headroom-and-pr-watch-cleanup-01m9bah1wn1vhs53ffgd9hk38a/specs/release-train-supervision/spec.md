@@ -5,10 +5,10 @@ Supervisor SHALL relay exact decisions and use numbered Decision Cards for mater
 #### Scenario: Authority pending
 - **WHEN** Driver needs phase authority
 - **THEN** show exact identity/evidence and numbered choices, recommendation first
-- **AND** retain unused grant; record stage, observed HEAD and next action
+- **AND** keep unused grant. Log stage, observed HEAD and next action
 #### Scenario: Completion
 - **WHEN** delivery authority matches applicable cleanup readback
-- **THEN** stop timer and log completion/next action in dashboard source brief
+- **THEN** stop timer. Log completion/next action in dashboard source brief
 #### Scenario: Interrupted checkpoint
 - **WHEN** interrupted write conflicts with authoritative phase/evidence
 - **THEN** reconcile selected brief before dispatch; preserve unrelated briefs/dashboards
@@ -16,17 +16,17 @@ Supervisor SHALL relay exact decisions and use numbered Decision Cards for mater
 ### Requirement: Fresh Supervisor rotation
 After independent adapter qualification and live reconciliation, each successor SHALL use a fresh Supervisor session with only a compact, structured, verified handover. Support documented Herdr/Orca/Antigravity routes with separate proof.
 #### Scenario: Adapter rotation
-- **WHEN** an authorized successor uses a separately qualified adapter
-- **THEN** send verified handover to fresh session
+- **WHEN** authorized successor uses documented, separately proved Herdr/Orca/Antigravity
+- **THEN** send verified handover to fresh session. Do not reuse prior session
 #### Scenario: Adapter unavailable
 - **WHEN** adapter or handover lacks proof
-- **THEN** record stop without launching
+- **THEN** record stop; no launch
 
 ### Requirement: Explicit native Windows Herdr binding
 Supervisor SHALL explicitly select Herdr Core/standalone and verify executable/runtime/attachment before terminal launch/interaction. Existing terminals SHALL require exact Driver/worktree binding. Windows discovery SHALL honor native paths/extensions and supported standalone override. Env only aids discovery.
 #### Scenario: Authorized launch
 - **WHEN** launch grant, runtime, attachment/scope and worktree cwd are verified and prior launch reconciled
-- **THEN** permit one terminal creation; verify exact terminal/worktree binding before prompt
+- **THEN** allow one terminal creation. Verify exact terminal/worktree binding before prompt
 - **AND** reconcile uncertain creation read-only before retry
 #### Scenario: Explicit Core on PowerShell
 - **WHEN** selected Core client, named pipe, scope and terminal match exact Driver/worktree
@@ -38,7 +38,7 @@ Supervisor SHALL explicitly select Herdr Core/standalone and verify executable/r
 - **AND** forbid automatic Core selection, Driver launch or prompt
 #### Scenario: Uncertain handover/output
 - **WHEN** terminal identity, delivery or handover evidence is ambiguous, mismatched or unavailable
-- **THEN** preserve checkpoint and reconcile read-only
+- **THEN** retain checkpoint and reconcile read-only
 - **AND** stop before duplicate launch or prompt delivery
 
 ### Requirement: Qualify Windows PowerShell Herdr supervision
@@ -49,19 +49,19 @@ Windows PowerShell Herdr SHALL prove exact versions live, preserve literal input
 - **AND** preserve live Core and unrelated terminals
 #### Scenario: Unverified capability
 - **WHEN** exact standalone/Core capability is untestable or unproved
-- **THEN** report observed limits; offer only verified fallback or read-only inspection
+- **THEN** report observed limits. Offer only verified fallback or read-only inspection
 - **AND** retain qualified Linux/macOS Herdr and Orca routes
 
 ### Requirement: Bind regular Windows Herdr agent runs to approved worktrees
 The Supervisor SHALL expose explicit regular/test profiles on native Windows Core, bind regular Drivers/implementers to approved linked worktrees and exact owned terminals, and isolate tests.
 #### Scenario: Authorized regular run
 - **WHEN** regular Driver/implementer has approved registered linked worktree and role/launch/input grants
-- **THEN** verify canonical cwd/worktree. Create one unique owned background terminal. Keep Core ID/address/creation time/PID and directory device/file ID
+- **THEN** verify canonical cwd/worktree. Create one unique owned background terminal. Log Core ID/address/creation time/PID and directory device/file ID
 - **AND** keep approved records/cache/agent state/worktree. Run Core Codex no-daemon. Reverify before input, bounded observation or cleanup
 - **AND** send long prompts via verified attempt-bound private file outside native argv
 #### Scenario: Replaced regular resources
 - **WHEN** registered worktree/runtime/terminal changes before input/teardown
-- **THEN** fail closed. Preserve replacement/unrelated terminals
+- **THEN** fail closed. Keep replacement/unrelated terminals
 
 ### Requirement: Isolate native Windows Herdr test-agent runs
 The opt-in PowerShell 7+ harness SHALL require an explicit Herdr runtime, verified attachment and a run-owned session, terminal, checkout, records/cache roots and agent profiles before launch.
@@ -69,7 +69,7 @@ The opt-in PowerShell 7+ harness SHALL require an explicit Herdr runtime, verifi
 - **WHEN** authorized test uses supported Windows Herdr Core/client
 - **THEN** preflight exact executable/version, named pipe and test-session identity
 - **AND** use private session/config, isolated checkout/agent state and a unique background terminal
-- **AND** launch Core Codex in no-daemon mode
+- **AND** launch Core Codex no-daemon
 #### Scenario: Unproved transport/isolation
 - **WHEN** attachment is missing, standalone reports `server_not_running`, transport is ambiguous or agent can access personal profile
 - **THEN** report failed prerequisite before launch/input
@@ -93,5 +93,5 @@ Qualified argv-capable Codex launches SHALL default to `check_for_update_on_star
 Guidance SHALL require targeted iteration checks, all final-candidate gates and full evidence with bounded output.
 #### Scenario: Noisy check
 - **WHEN** output is verbose
-- **THEN** retain output/status. Report excerpts/log path
+- **THEN** keep output/status. Report excerpts/log path
 - **AND** require all exact-head gates and independent review
