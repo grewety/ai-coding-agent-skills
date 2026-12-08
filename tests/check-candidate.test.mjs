@@ -49,6 +49,12 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   await put("scripts/unstaged.mjs", 'import * as fs from "fs";\nfs.promises.appendFile(dynamicPath, data);\n');
   git("add", "--intent-to-add", "scripts/unstaged.mjs");
   await put("scripts/untracked.mjs", 'import fs from "node:fs";\nfs["openSync"](dynamicPath);\n');
+  await put("scripts/template.mjs", [
+    'import fs from "node:fs";',
+    'const note = `outer ${`inner` +',
+    '  fs.readFileSync(dynamicPath)',
+    '} and ${({ braces: true }).braces}`;',
+  ].join("\n"));
   await rm(path.join(repo, "scripts/removed.mjs"));
   await put("scripts/build-distribution.mjs", baseline);
   await put("scripts/nested/fixture.mjs", baseline);
@@ -59,6 +65,11 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
     '/* write(dynamicPath); */',
     'const note = "fs.readFileSync(dynamicPath)";',
     'const expression = /readFileSync(dynamicPath)/;',
+    'const noteWithTemplate = `outer ${`fs.readFileSync(dynamicPath)`} fs.readFileSync(dynamicPath)`;',
+    'const nested = `outer ${`inner ${({ matches: /}/ }).matches}`} fs.readFileSync(dynamicPath)`;',
+    'const andRegex = ready && /readFileSync(dynamicPath)/;',
+    'const orRegex = ready || /fs.readFileSync(dynamicPath)/;',
+    'switch (value) { case /readFileSync(dynamicPath)/: break; }',
     'fs.createReadStream("relative.txt");',
     'write("output.txt", data);',
     'readFileSync(0); fs.writeFileSync(1, data); fs.appendFileSync(2, data);',
@@ -73,14 +84,18 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.equal(result.checks.find(check => check.name === "script_sast_sinks")?.status, "failed");
   assert.deepEqual(result.failures.filter(failure => failure.check === "script_sast_sinks")
     .map(({ message }) => message.split(": ")[0]), [
-    "scripts/committed.mjs:2", "scripts/staged.mjs:2", "scripts/unstaged.mjs:2", "scripts/untracked.mjs:2",
+    "scripts/committed.mjs:2", "scripts/staged.mjs:2", "scripts/template.mjs:3", "scripts/unstaged.mjs:2", "scripts/untracked.mjs:2",
   ]);
   assert.deepEqual(git("status", "--porcelain=v1", "--untracked-files=all"), before);
 
-  for (const name of ["committed", "staged", "unstaged", "untracked"]) {
+  for (const name of ["committed", "staged", "template", "unstaged", "untracked"]) {
     await put(`scripts/${name}.mjs`, 'import { readClosed } from "./guarded.mjs";\nawait readClosed(dynamicPath);\n');
   }
   assert.equal((await run()).checks.find(check => check.name === "script_sast_sinks")?.status, "passed");
+
+  await put("scripts/oversized.mjs", " ".repeat(55_001));
+  assert.match((await run()).failures.find(({ check }) => check === "script_sast_sinks")?.message ?? "",
+    /scripts\/oversized\.mjs:.*55000 bytes/);
 });
 
 test("package checks enforce file, character and byte boundaries and resolve transitive loads", async t => {
@@ -174,9 +189,17 @@ test("version checks compare canonical skills, catalog, test assertions, and gui
     await put(file, await readFile(path.join(root, file), "utf8"));
     return { name, directory: path.dirname(path.join(repo, file)), files };
   }));
+  const wikiManifest = "packages/delivery-wiki-cli/package.json";
+  const manifest = JSON.parse(await readFile(path.join(root, wikiManifest), "utf8"));
+  await put(wikiManifest, JSON.stringify(manifest));
   const clean = report();
   await checkVersions(repo, packages, clean.fail);
   assert.deepEqual(clean.failures, []);
+  await put(wikiManifest, JSON.stringify({ ...manifest, version: "9.9.9" }));
+  const wiki = report();
+  await checkVersions(repo, packages, wiki.fail);
+  assert.deepEqual(wiki.failures, [`${wikiManifest} pins wiki-delivery-sync to 9.9.9, expected ${manifest.version}`]);
+  await put(wikiManifest, JSON.stringify(manifest));
   const workflow = "docs/openspec-workflow.md";
   const documentation = "tests/documentation.test.mjs";
   const cleanWorkflow = await readFile(path.join(repo, workflow), "utf8");
@@ -261,6 +284,8 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
     "tests/documentation.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
   }
+  const wikiManifest = "packages/delivery-wiki-cli/package.json";
+  await put(wikiManifest, await readFile(path.join(root, wikiManifest)));
   await mkdir(outputRoot);
   await put("scripts/build-distribution.mjs", `
     import assert from "node:assert/strict";

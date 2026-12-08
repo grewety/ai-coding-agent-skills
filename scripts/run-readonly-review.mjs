@@ -36,8 +36,20 @@ function json(source) {
   return parseStrictJson(Buffer.from(fenced ? fenced[1] : body));
 }
 
+function verdictJson(source) {
+  const body = typeof source === "string" ? source : utf8(source);
+  const fences = [...body.matchAll(/^[ \t]*```[^\r\n]*\r?$/gm)];
+  if (!fences.length) return json(body);
+  const [opening, closing] = fences;
+  need(fences.length === 2 && closing[0].trim() === "```", "Expected one complete JSON verdict fence");
+  const tag = opening[0].trim().toLowerCase();
+  if (tag === "```") return json(body);
+  need(tag === "```json", "Expected a JSON verdict fence");
+  return parseStrictJson(Buffer.from(body.slice(opening.index + opening[0].length, closing.index)));
+}
+
 export function parseVerdict(source, expectedHead, { format = "text", session } = {}) {
-  let value = json(source);
+  let value = verdictJson(source);
   if (["claude-json", "prior-review"].includes(format) && plain(value) && Object.hasOwn(value, "result")) {
     need((value.type === undefined || value.type === "result") &&
       (value.subtype === undefined || value.subtype === "success") &&
@@ -47,7 +59,7 @@ export function parseVerdict(source, expectedHead, { format = "text", session } 
     "Reviewer reported an unsuccessful result");
     need(!session || value.session_id === session, "Reviewer session differs from the launch");
     need(typeof value.result === "string", "Reviewer envelope lacks a JSON result");
-    value = json(value.result);
+    value = verdictJson(value.result);
   }
   fields(value, ["target", "verdict", "findings", "coverage_limitations"], "verdict");
   need(sha(value.target) && value.target === expectedHead, "Verdict target differs from the exact candidate HEAD");
@@ -326,27 +338,33 @@ function launchControls({ executable, client, timeoutMs }, superviseExtended, su
   return controls;
 }
 
-async function hostOAuthToken(hostEnv) {
+async function hostOAuthToken(hostEnv, now) {
   const explicit = hostEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (explicit) return explicit;
   const home = hostEnv.HOME || hostEnv.USERPROFILE || homedir();
   const config = hostEnv.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+  let oauth;
   try {
     const file = path.resolve(config, ".credentials.json");
     // readClosed checks the full path with safePath before its bounded read.
-    const credentials = parseStrictJson(await readClosed(file, maxInput));
-    const token = credentials?.claudeAiOauth?.accessToken;
-    if (typeof token === "string" && token.trim() && !token.includes("\0")) return token;
+    oauth = parseStrictJson(await readClosed(file, maxInput))?.claudeAiOauth;
   } catch {
     // Do not expose filesystem details or credential contents from this read.
   }
-  throw new Error("--host-auth needs CLAUDE_CODE_OAUTH_TOKEN or a valid host ~/.claude/.credentials.json (or CLAUDE_CONFIG_DIR/.credentials.json)");
+  const token = typeof oauth?.accessToken === "string" ? oauth.accessToken.trim() : "";
+  need(token && !token.includes("\0"),
+    "--host-auth needs CLAUDE_CODE_OAUTH_TOKEN or a valid host ~/.claude/.credentials.json (or CLAUDE_CONFIG_DIR/.credentials.json)");
+  if (Object.hasOwn(oauth, "expiresAt")) {
+    need(Number.isFinite(oauth.expiresAt), "Invalid host OAuth credential expiry: expected epoch milliseconds");
+    need(oauth.expiresAt > now(), "Expired host OAuth credentials");
+  }
+  return token;
 }
 
 export async function runReview(argv, { launch = launchWorktreeReview, superviseExtended = superviseExtendedReview,
-  supervise = superviseReview, hostEnv = process.env } = {}) {
+  supervise = superviseReview, hostEnv = process.env, now = Date.now } = {}) {
   const options = parseOptions(argv);
-  const oauthToken = options["host-auth"] && !options["dry-run"] ? await hostOAuthToken(hostEnv) : undefined;
+  const oauthToken = options["host-auth"] && !options["dry-run"] ? await hostOAuthToken(hostEnv, now) : undefined;
   const workspace = await realpath(path.resolve(options.repo ?? options.cwd ?? "."));
   const gitArgs = worktreeGitArgs(workspace);
   const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;

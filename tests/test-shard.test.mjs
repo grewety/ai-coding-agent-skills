@@ -47,14 +47,30 @@ test("the four Windows CI shards cover the full inventory within the estimated t
   assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), 4, "win32"));
   const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, "win32"), 0));
   assert.ok(Math.max(...loads) <= 360_000, `Windows estimated loads: ${loads.join(", ")}`);
-  assert.ok(Math.max(...loads) <= 1.10 * Math.min(...loads), `Windows estimated loads: ${loads.join(", ")}`);
+  assert.ok(Math.max(...loads) <= 1.05 * Math.min(...loads), `Windows estimated loads: ${loads.join(", ")}`);
   assert.ok(shards.every(files => files.length >= 5), `Windows file counts: ${shards.map(files => files.length).join(", ")}`);
+  const heavy = [...allTestFiles].sort((a, b) => estimateShardFileDuration(b, "win32") - estimateShardFileDuration(a, "win32"))
+    .slice(0, 4);
+  assert.equal(new Set(heavy.map(name => shards.findIndex(files => files.includes(name)))).size, 4);
+  const directReview = shards.find(files => files.includes("review-direct.test.mjs"));
+  assert.ok(!directReview.includes("delivery-operations.test.mjs"));
+  assert.ok(!directReview.includes("low-touch-review.test.mjs"));
 });
 
-test("Windows calibration distinguishes the fast Wave 16 job from incremental review", () => {
-  const estimate = name => estimateShardFileDuration(name, "win32");
-  assert.ok(estimate("low-touch-review.test.mjs") <= 54_000);
-  assert.ok(estimate("review-incremental.test.mjs") > estimate("low-touch-review.test.mjs"));
+test("the two macOS CI shards separate the Wave 17 hotspots and balance estimated loads", () => {
+  const shards = partitionTestFiles(allTestFiles, 2, "darwin");
+  assert.deepEqual(shards.flat().sort(), allTestFiles);
+  assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), 2, "darwin"));
+  const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, "darwin"), 0));
+  assert.ok(Math.max(...loads) <= 1.05 * Math.min(...loads), `macOS estimated loads: ${loads.join(", ")}`);
+  const directReview = shards.find(files => files.includes("review-direct.test.mjs"));
+  for (const name of ["item55-pr-fix-lineage", "protected-finish", "review-incremental"]) {
+    assert.ok(!directReview.includes(`${name}.test.mjs`), `${name} shares the direct-review shard`);
+  }
+});
+
+test("the Ubuntu CI job retains the full inventory", () => {
+  assert.deepEqual(partitionTestFiles(allTestFiles, 1, "linux"), [allTestFiles]);
 });
 
 test("the shard CLI lists filenames without running tests", () => {

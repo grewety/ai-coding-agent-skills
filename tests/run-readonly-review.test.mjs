@@ -125,11 +125,19 @@ test("verdict parser enforces exact JSON and the narrow verdict schema", () => {
   const wrapped = JSON.stringify({ result: fenced });
   assert.deepEqual(parseVerdict(wrapped, target, { format: "prior-review" }), vote);
   assert.deepEqual(parseVerdict(wrapped, target, { format: "claude-json" }), vote);
+  const withProse = `I checked the candidate.\r\n\r\n${fenced.replaceAll("\n", "\r\n")}\r\n\r\nReview complete.`;
+  assert.deepEqual(parseVerdict(withProse, target), vote);
+  for (const format of ["claude-json", "prior-review"]) {
+    assert.deepEqual(parseVerdict(JSON.stringify({ result: withProse }), target, { format }), vote);
+    assert.throws(() => parseVerdict(JSON.stringify({ result: `${withProse}\n${fenced}` }), target, { format }));
+  }
   for (const format of ["text", "codex-json", "agy-json"]) {
     assert.throws(() => parseVerdict(wrapped, target, { format }), /Invalid verdict schema/);
   }
   for (const invalid of [
-    "Here is the verdict:\n" + fenced, "{", JSON.stringify(vote) + "{}",
+    `${withProse}\n${fenced}`, withProse.replace(JSON.stringify(vote), "[]"),
+    withProse.replace(JSON.stringify(vote), "{"), withProse.replace('"approve"', '"pass"'),
+    "{", JSON.stringify(vote) + "{}",
     JSON.stringify(vote).replace('"verdict":', '"verdict":"approve","verdict":'),
     JSON.stringify({ ...vote, verdict: "pass" }),
     JSON.stringify({ ...vote, extra: true }),
@@ -169,13 +177,18 @@ test("review watches the current worktree and base while a sibling worktree comm
 
 test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode", async t => {
   const { root, head, args } = await fixture(t);
+  const now = 1_796_700_000_000;
   const config = path.join(root, "custom-config");
   const homeConfig = path.join(root, ".claude");
   for (const [directory, accessToken] of [[config, "custom-profile-token"], [homeConfig, "home-profile-token"]]) {
     await mkdir(directory);
-    await writeFile(path.join(directory, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken } }));
+    const claudeAiOauth = { accessToken: ` \t${accessToken}\r\n` };
+    if (directory === config) claudeAiOauth.expiresAt = now + 60_000;
+    await writeFile(path.join(directory, ".credentials.json"), JSON.stringify({
+      claudeAiOauth,
+    }));
   }
-  const explicit = { CLAUDE_CODE_OAUTH_TOKEN: "explicit-token", CLAUDE_CONFIG_DIR: config, ANTHROPIC_API_KEY: "unused" };
+  const explicit = { CLAUDE_CODE_OAUTH_TOKEN: " explicit-token ", CLAUDE_CONFIG_DIR: config, ANTHROPIC_API_KEY: "unused" };
   const verdict = { format: "text", stdout: JSON.stringify(approve(head)) };
   await assert.rejects(runReview([...args, "--host-auth", "--client", "codex"], {
     launch: () => assert.fail("launched a non-Claude host review"),
@@ -198,7 +211,7 @@ test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode",
   ]) await t.test(label, async () => {
     let calls = 0;
     assert.deepEqual(await runReview([...args, "--host-auth", "--timeout-ms", "10000"], {
-      hostEnv,
+      hostEnv, now: () => now,
       async launch({ settings, session, prompt }, controls) {
         assert.ok(!prompt.includes(token));
         const { args: claudeArgs } = worktreeReviewAdapter(settings, session, prompt, root);
@@ -258,6 +271,27 @@ test("host OAuth fails closed on invalid or linked credentials", async t => {
     }
     await rejectsCredentials();
   });
+});
+
+test("host OAuth refuses expired and invalid file credentials before launch", async t => {
+  const { root, args } = await fixture(t);
+  const config = path.join(root, "config");
+  const file = path.join(config, ".credentials.json");
+  const now = 1_796_700_000_000;
+  await mkdir(config);
+  for (const [expiresAt, diagnostic] of [
+    [String(now - 1), /expired host OAuth credentials/i],
+    [String(now), /expired host OAuth credentials/i],
+    ['"1796700060000"', /invalid host OAuth credential expiry/i],
+    ["null", /invalid host OAuth credential expiry/i],
+    ["1e999", /invalid host OAuth credential expiry/i],
+  ]) {
+    await writeFile(file, `{"claudeAiOauth":{"accessToken":"synthetic-token","expiresAt":${expiresAt}}}`);
+    await assert.rejects(runReview([...args, "--host-auth"], {
+      hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now,
+      launch: () => assert.fail("launched with expired or invalid credentials"),
+    }), diagnostic);
+  }
 });
 
 function assertAdapter(client, adapter) {
