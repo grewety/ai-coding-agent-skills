@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.24.5
+version: 1.24.6
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -313,7 +313,7 @@ otherwise.
    the [bounded scratch discovery procedure](references/operator-workflow.md#discovery-external-verification-and-optional-ui-acceptance)
    when explicitly authorized. Before freezing, run the policy/contract checks
    above and, when selected, retain an independent approach review of the complete
-   planning hash set through orchestration's `references/portable-core.md`.
+   planning hash set through orchestration's `references/worker-handoff.md`.
    Re-hash after approach review. Freeze readiness precedes exact approval.
    Task-Guided only normalizes native checkbox progress. Goal-First can adapt
    implementation choices and declared legacy assumptions within the approved
@@ -423,7 +423,7 @@ local `ok: true` means only that the helper's structural checks passed; incomple
 or unperformed remote steps remain explicitly pending. Stop at the operator's
 authorized boundary.
 
-Parent-selected charter-v1 convergence uses the bounded operator procedure in `autonomous-implementation-review/references/portable-core.md`; strict review remains the fallback and readiness grants no freeze, approval, execution or remote writes.
+Parent-selected charter-v1 convergence uses the bounded operator procedure in `autonomous-implementation-review/references/worker-handoff.md`; strict review remains the fallback and readiness grants no freeze, approval, execution or remote writes.
 
 ## Hermes release scan disposition
 

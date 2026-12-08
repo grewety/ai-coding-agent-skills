@@ -84,7 +84,7 @@ test("every documented cap route uses the once-only decision and forbids bypasse
     assert.match(source, /split.*relabel.*session/i, relative);
     assert.doesNotMatch(source, /split packets, do not raise caps/, relative);
   }
-  for (const relative of ["skills/software-development/openspec-delivery/references/delivery-policy.md", "skills/software-development/openspec-next/SKILL.md", "skills/autonomous-ai-agents/autonomous-implementation-review/references/portable-core.md"]) {
+  for (const relative of ["skills/software-development/openspec-delivery/references/delivery-policy.md", "skills/software-development/openspec-next/SKILL.md", "skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md"]) {
     const source = await readFile(new URL(`../${relative}`, import.meta.url), "utf8");
     for (const pattern of [/quiescence/, /immediate/i, /cannot still write/, /preserves the\s+process/, /idle/i]) assert.match(source, pattern, relative);
   }

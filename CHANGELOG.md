@@ -5,9 +5,14 @@
 - Project current spec sizes after OpenSpec archive and check native CI shard
   expectations in the local candidate gate.
 - Share Windows long-path handling and cancellation across reviewer transports
-  and timeout ranges in `autonomous-implementation-review` 0.38.4
-  (`autonomous-orchestration` 1.28.4). Keep all reviewer scripts below 46,000
-  bytes by moving helpers within the existing package.
+  and timeout ranges. Use plain working directories through 258 characters,
+  handle long UNC paths and preserve plain batch paths. Consolidate three
+  reviewer guides and ship 42 files in `autonomous-implementation-review`
+  0.38.5 (`autonomous-orchestration` 1.28.5). Update reviewer reference links
+  in `openspec-delivery` 1.24.6 and `openspec-next` 0.11.2
+  (`openspec-development` 1.24.6).
+- Rebalance Windows and macOS native test shards with Wave 22 job timings and
+  guard separation of the leading suites from the former slowest jobs.
 
 - Consolidate five delivery guides and move checkout and feasibility checks
   into existing modules. Reduce delivery to 44 files in `openspec-delivery`

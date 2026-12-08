@@ -35,11 +35,11 @@ test("minimum outcome authoring carries generated instructions and reviews fragm
 
 test("portable protocol is connected to delivery and next without retiring unqualified replacement routes", async () => {
   const orchestration = await read("skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md");
-  assert.match(orchestration, /references\/portable-core\.md/);
+  assert.match(orchestration, /references\/worker-handoff\.md/);
   assert.match(orchestration, /without Hermes or Herdr/);
   assert.match(orchestration, /Legacy host execution/);
   assert.match(orchestration, /literal `Verdict: No findings` with empty findings and\s+empty coverage limitations/);
-  const coreReference = await read("skills/autonomous-ai-agents/autonomous-implementation-review/references/portable-core.md");
+  const coreReference = await read("skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md");
   for (const term of ["outcomePacket", "approachPacket", "acceptApproachReview", "reviewReadiness", "planningCorrection", "candidateReviewPacket", "acceptCandidateReview", "approach-review.json", "eight", "per-cycle", "first plan freeze", "same-session", "qualified", "does not authenticate"]) assert.ok(coreReference.includes(term), term);
   const delivery = await read("skills/software-development/openspec-delivery/SKILL.md");
   const next = await read("skills/software-development/openspec-next/SKILL.md");
@@ -51,7 +51,7 @@ test("portable protocol is connected to delivery and next without retiring unqua
   const policyReference = await read("skills/software-development/openspec-delivery/references/delivery-policy.md");
   for (const term of ["planning-worktree", "policy-context", "resolveDeliveryPolicy", "contractChangePaths", "bindContractGrant", "verifyContractGrant", "continuationDecision", "integrated", "child-contract", "README", "legacy", "no commits", "native", "raw", "normalized", "next change"]) assert.ok(policyReference.includes(term), term);
   for (const file of ["README.md", "docs/openspec-workflow.md", "docs/openspec-installation.md", "skills/software-development/openspec-delivery/references/operator-workflow.md", "skills/software-development/openspec-delivery/references/guard.md", "skills/software-development/AGENTS.md"]) assert.match(await read(file), /delivery-policy\.md/);
-  for (const file of ["skills/AGENTS.md", "skills/autonomous-ai-agents/AGENTS.md"]) assert.match(await read(file), /portable-core\.md/);
+  for (const file of ["skills/AGENTS.md", "skills/autonomous-ai-agents/AGENTS.md"]) assert.match(await read(file), /worker-handoff\.md/);
 });
 
 test("approach review binds the complete inventory and rejects drift without approving execution", async () => {

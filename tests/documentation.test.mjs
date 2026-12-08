@@ -218,7 +218,7 @@ test("all launch examples carry the same bounded operator authorization", async 
   for (const [file, modes] of [
     [delivery + "SKILL.md", [candidate]], [reviewer + "SKILL.md", [candidate]],
     [delivery + "references/operator-workflow.md", [candidate, approach]],
-    [reviewer + "references/review-candidate.md", [candidate, approach]],
+    [reviewer + "references/worker-handoff.md", [candidate, approach]],
     ["docs/openspec-operator-runbook.md", [candidate, approach]], ["docs/claude-reviewer.md", [candidate, approach]],
   ]) {
     const source = await readFile(new URL(file, root), "utf8");
@@ -454,7 +454,9 @@ test("change naming is automatic project policy, not a second identity or instal
 test("operator configuration documentation covers every advertised client and exercises documented configuration examples with synthetic state", async () => {
   const root = new URL("../", import.meta.url);
   const { CANDIDATE_RECORDS, resolveRoleConfiguration, preparePromptTransport } = await import(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/scripts/terminal-adapters.mjs", root));
-  const adaptersDoc = await readFile(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md", root), "utf8");
+  const terminalGuide = await readFile(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md", root), "utf8");
+  const [adaptersDoc, runtimeDoc] = terminalGuide.split("\n## Packaged implementer command\n");
+  assert.ok(runtimeDoc, "terminal-adapters.md must include the exclusive implementer contract");
   const readmeSource = await readFile(new URL("README.md", root), "utf8");
 
   for (const [client, record] of Object.entries(CANDIDATE_RECORDS)) {

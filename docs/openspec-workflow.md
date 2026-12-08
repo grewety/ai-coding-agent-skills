@@ -770,7 +770,7 @@ convergence, follow the bounded operator procedure. A change introducing a new
 policy retains its inherited approach and candidate gates. After planning
 review, freeze authority, exact approval in the selected mode, the local grant
 and any qualified reviewer launch each keep their own boundary.
-[Charter-v1 procedure](../skills/autonomous-ai-agents/autonomous-implementation-review/references/portable-core.md).
+[Charter-v1 procedure](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md).
 
 GitHub is the documentation and review surface. It is not the specification
 system and not an execution lock.
@@ -947,9 +947,9 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.5 and `openspec-next` 0.11.1 in
-`openspec-development` 1.24.5, and core skill 0.38.4 in
-`autonomous-orchestration` 1.28.4. The `delivery-operations` bundle is 1.16.2,
+Current source versions are delivery 1.24.6 and `openspec-next` 0.11.2 in
+`openspec-development` 1.24.6, and core skill 0.38.5 in
+`autonomous-orchestration` 1.28.5. The `delivery-operations` bundle is 1.16.2,
 Supervisor is 1.11.1, and wiki sync is 1.10.2. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
 before publication. OpenSpec task and phase authority retain their own gates.
@@ -972,8 +972,8 @@ For an adopting integrated parent, select the installed Direct-CLI reviewer and 
 Complete copies and generated packages preserve delivery's policy/task-authoring
 references, `scripts/delivery-policy.mjs`, `scripts/delegated-delivery.mjs`,
 `scripts/finish-trigger-credits.mjs` and `scripts/pr-fix-lineage.mjs`, plus orchestration's
-`references/portable-core.md`, `scripts/orchestration-core.mjs`,
-`references/worker-handoff.md`, `scripts/worker-handoff.mjs`,
+`references/worker-handoff.md`, `scripts/orchestration-core.mjs`,
+`scripts/worker-handoff.mjs`,
 `references/terminal-adapters.md`, `scripts/terminal-adapters.mjs`,
 `scripts/run-implementer.mjs`, its runtime helpers and `scripts/review-preflight.mjs`.
 The terminal-adapters reference includes profile preparation.

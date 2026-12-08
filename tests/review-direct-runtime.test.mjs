@@ -9,13 +9,16 @@ import { directAdapter, directReviewHost, invocation, staticAgyArgv, reviewerEnv
 import { checkReviewSpend, ledgerIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { readLowTouchPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
-import { observeSupervisor, superviseReview, supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+import { observeSupervisor, superviseReview, supervisorCommand, supervisorScriptPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture, macosOriginalChild, session, windowsDescendant } from "./review-direct-fixture.mjs";
-import { makePrivateTempDir } from "./helpers/private-temp.mjs";
+import { makePrivateTempDir, withPrivateFixtureParent } from "./helpers/private-temp.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
+
+const supervisorFixture = supervisorScriptPath(fileURLToPath(new URL(
+  "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url)));
 
 test("qualified static AgY uses literal argv and rejects overlong escaped input", () => {
   const reviewer = { client: "agy", model: "claude-opus-5-5-medium", timeoutMs: 1000 };
@@ -337,7 +340,6 @@ test("native supervisor captures success, settles timeout, and rejects descendan
 });
 
 test("Windows supervisor polls access-denied Job members and terminates persistent descendants", () => {
-  const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
   const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", `
 import ctypes, runpy, sys
 from types import SimpleNamespace
@@ -394,12 +396,11 @@ for persistent in (False, True):
         kernel.TerminateJobObject.assert_not_called()
         assert now[0] > 0
     kernel.CloseHandle.assert_called_once_with(1)
-`, helper], { encoding: "utf8", timeout: 10000 });
+`, supervisorFixture], { encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
 
 test("native settlement waits for a late leader and drains pipes within separate bounds", () => {
-  const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
   const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", `
 import runpy, subprocess, sys
 settle = runpy.run_path(sys.argv[1])["settle"]
@@ -421,13 +422,12 @@ class Pipe:
 for drained in [True, False]:
     worker = Worker()
     assert settle(worker, lambda _: False, [Pipe(worker, drained)]) == (1, drained)
-`, helper], { encoding: "utf8", timeout: 10000 });
+`, supervisorFixture], { encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
 
 test("macOS no-fork supervisor settles only the original child and its capture", () => {
-  const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url));
-  const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", macosOriginalChild, helper], { encoding: "utf8", timeout: 10000 });
+  const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", macosOriginalChild, supervisorFixture], { encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
 
@@ -645,7 +645,7 @@ test("fallback checks the primary postflight before provider launch", { skip: pr
 });
 
 test("synthetic Grok discovery is isolated from a profile above temp", async (t) => {
-  const profile = makePrivateTempDir("grok-profile-", t);
+  const profile = await withPrivateFixtureParent(t, () => makePrivateTempDir("grok-profile-", t));
   const temp = path.join(profile, "temp");
   await Promise.all([mkdir(temp), mkdir(path.join(profile, ".grok"))]);
   await t.test("the probe ignores the parent profile and rejects configuration inside the fixture", async (fixtureTest) => {

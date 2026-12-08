@@ -186,8 +186,8 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.match(Buffer.from(reviewArchive[`${reviewPackage.name}/SKILL.md`]).toString(), /^version: \d+\.\d+\.\d+$/m);
   const orchestrationArchive = unzipSync(await readFile(path.join(output, "downloads", catalog.plugins[1].file)));
   const reviewFiles = [
-    "references/review-candidate.md",
-    "references/run-implementer.md",
+    "references/worker-handoff.md",
+    "references/terminal-adapters.md",
     "scripts/implementer-runtime.mjs",
     "scripts/implementer-sandbox.mjs",
     "scripts/worker-runtime-policy.mjs",
@@ -217,13 +217,13 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
     assert.deepEqual(Buffer.from(reviewArchive[key]), canonical, key);
     assert.deepEqual(Buffer.from(orchestrationArchive[`skills/${key}`]), canonical, key);
   }
-  assert.ok(Object.keys(reviewArchive).filter((key) => !key.endsWith("/")).length <= 45);
+  assert.ok(Object.keys(reviewArchive).filter((key) => !key.endsWith("/")).length <= 42);
   const deliveryVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-delivery").directory, "SKILL.md"), "utf8"))[1];
   const nextVersion = /^version: (.+)$/m.exec(await readFile(path.join(packages.find(({ name }) => name === "openspec-next").directory, "SKILL.md"), "utf8"))[1];
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.24.5", "1.24.5", "0.38.4", "1.28.4"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.24.6", "1.24.6", "0.38.5", "1.28.5"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],
@@ -277,7 +277,9 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.ok(packages.every(({ name }) => name !== "openspec"), "The upstream router is installed separately");
   const reviewerGuide = await readFile(path.join(root, reviewerGuidePath), "utf8");
   assertGuidePins(reviewerGuidePath, reviewerGuide, reviewPins);
-  const reviewerReference = await readFile(path.join(reviewPackage.directory, "references/review-candidate.md"), "utf8");
+  const reviewerReference = (await readFile(path.join(reviewPackage.directory, "references/worker-handoff.md"), "utf8"))
+    .split("## Direct-CLI candidate and approach review\n")[1]?.split("## Artifact-first worker handoff\n")[0];
+  assert.ok(reviewerReference, "the guide must include the Direct-CLI review section");
   const commandForms = (guide) => guide.split("\n")
     .filter((line) => /^(?:node "\$review_cli"|node review-candidate\.mjs) --/.test(line))
     .map((line) => line.split(" ").slice(2).join(" "));

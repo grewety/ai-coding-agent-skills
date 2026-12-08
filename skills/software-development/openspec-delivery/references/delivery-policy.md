@@ -102,7 +102,7 @@ file or permission flags. Never infer them from the working-tree contract.
 - Without explicit parent selection, use Task-Guided, single-group continuation
   and existing plan approval behavior. Later policy applies only to later plans.
 - With pre-execution review and no explicit convergence selection, retain the strict literal no-findings, empty-findings and empty-limitations gate. A working-tree edit is inert for its own change.
-- With explicit `approachConvergence: true` in the verified integrated parent and pre-execution review selected, use the charter-v1 bounded procedure in orchestration’s `references/portable-core.md`; supply its matching acceptance with `policy: "charter-v1"`. Selection never grants a launch or writes.
+- With explicit `approachConvergence: true` in the verified integrated parent and pre-execution review selected, use the charter-v1 bounded procedure in orchestration’s `references/worker-handoff.md`; supply its matching acceptance with `policy: "charter-v1"`. Selection never grants a launch or writes.
 - With pre-execution review: invoke the orchestration core's approach protocol,
   re-hash all inputs, and retain its `reviewReadiness` result. Supply the matching
   `reviewAcceptance` (`action: freeze-ready`, complete `inputs`, retained `reference`)
@@ -207,7 +207,7 @@ assignment. After verified settlement, the Driver admits the allowed output
 and remains the sole Git and native task writer.
 
 For a selected terminal route, require orchestration's `readHandoff` and
-`references/worker-handoff.md` before using worker output as evidence. Completion
+`references/worker-handoff.md#artifact-first-worker-handoff` before using worker output as evidence. Completion
 with findings is valid execution, not acceptance. Missing/invalid handoff leaves
 the group incomplete. Recheck actual output paths/hashes, approved-plan/digest,
 gates and independent review; only the Driver updates tasks.
@@ -527,7 +527,7 @@ not as a universal one-task or two-task template. Tests check the generated
 instruction text and these representative boundary examples; a planning reviewer
 still judges the actual plan's completeness and semantic minimality.
 
-When the integrated parent selects charter-v1 approach convergence, use the bounded review procedure in `autonomous-implementation-review/references/portable-core.md` before freeze. Do not rewrite frozen tasks or infer freeze, approval, execution, or remote authority from readiness. Otherwise retain the strict approach gate.
+When the integrated parent selects charter-v1 approach convergence, use the bounded review procedure in `autonomous-implementation-review/references/worker-handoff.md` before freeze. Do not rewrite frozen tasks or infer freeze, approval, execution, or remote authority from readiness. Otherwise retain the strict approach gate.
 
 ## Integrated low-touch delivery
 
@@ -670,7 +670,7 @@ operator-signed grant can raise lower caps under the original plan parent's
 ceilings. The reviewer verifies the independent operator key pin and binds
 the grant to the exact approval, execution authority, plan and existing
 ledger. Reservations and uncertain charges carry across extension and expiry.
-See `references/review-candidate.md` inside the separate
+See `references/worker-handoff.md#direct-cli-candidate-and-approach-review` inside the separate
 `autonomous-implementation-review` package.
 
 An adopting integrated parent uses Direct-CLI review. Select receipt-only proof explicitly in the integrated root contributor contract for later plans. Whole-file reads remain the default without a proof marker. Grok receipt-only hosts with concurrency 2 or 3 require exact separate qualification. Reserve every planned

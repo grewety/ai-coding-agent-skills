@@ -21,8 +21,9 @@ import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skill
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
-import { superviseReview, supervisorScriptPath }
+import { superviseReview, supervisorScriptPath, supervisorExecutablePath, supervisorWorkingDirectory }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+import { launchWorktreeReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 
 test("the native supervisor applies Windows long paths and settles cancellation at both timeout ranges", async () => {
   const namespace = ["", "", "?", ""].join(path.win32.sep);
@@ -31,13 +32,21 @@ test("the native supervisor applies Windows long paths and settles cancellation 
   const long = short + "s";
   const maxCwd = prefix + "c".repeat(258 - prefix.length);
   const overMaxCwd = maxCwd + "c";
-  const unc = path.win32.join("\\\\server\\share", "s".repeat(240));
+  const share = path.win32.join("\\\\server\\share", "s").slice(0, -1);
+  const unc = share + "u".repeat(259 - share.length);
   assert.equal(supervisorScriptPath(short, "win32"), short);
   assert.equal(supervisorScriptPath(namespace + long, "win32"), namespace + long);
   assert.equal(supervisorScriptPath(unc, "win32"), namespace + "UNC\\" + unc.slice(2));
   assert.equal(supervisorScriptPath(long, "linux"), long);
+  assert.equal(supervisorWorkingDirectory(unc.slice(0, -1), "win32"), unc.slice(0, -1));
+  assert.equal(supervisorWorkingDirectory(unc, "win32"), namespace + "UNC\\" + unc.slice(2));
+  assert.equal(supervisorWorkingDirectory(namespace + overMaxCwd, "win32"), namespace + overMaxCwd);
+  assert.equal(supervisorWorkingDirectory(overMaxCwd, "linux"), overMaxCwd);
+  assert.equal(supervisorExecutablePath(long + ".BAT . ", "win32"), long + ".BAT . ");
   for (const [timeoutMs, cwd, expectedCwd, expectedPayloadCwd, executable, expectedExecutable] of [
     [600000, maxCwd, maxCwd, maxCwd, long + ".cmd", long + ".cmd"],
+    [1800000, overMaxCwd, namespace + overMaxCwd, null, long + ".cmd", long + ".cmd"],
+    [1800000, unc, namespace + "UNC\\" + unc.slice(2), null, long + ".bAT. ", long + ".bAT. "],
     [1800000, overMaxCwd, namespace + overMaxCwd, null, long + ".exe", namespace + long + ".exe"],
   ]) {
     const controller = new AbortController();
@@ -77,6 +86,39 @@ test("the native supervisor applies Windows long paths and settles cancellation 
       platform: "win32", start: () => assert.fail("pre-canceled review started"),
     });
     assert.equal(canceled.outcome, "canceled");
+  }
+});
+
+test("the Windows worktree request preserves batch names and uses the cwd boundary", {
+  skip: process.platform !== "win32",
+}, async (t) => {
+  const root = makePrivateTempDir("review-paths-", t);
+  const nameAt = (length, suffix = "") => path.join(root, "x".repeat(length - root.length - 1 - suffix.length) + suffix);
+  const executable = nameAt(250, ".bAT");
+  await writeFile(executable, "@rem synthetic reviewer");
+  for (const length of [258, 259]) {
+    const workspace = nameAt(length);
+    const gitDir = path.join(workspace, ".git");
+    await mkdir(gitDir, { recursive: true });
+    const result = await launchWorktreeReview({
+      workspace, gitDir, common: gitDir, gitArgs: [], prompt: "Synthetic worktree review",
+      settings: { client: "claude", model: "claude-opus-5-5", timeoutMs: 2000 }, session: randomUUID(),
+    }, {
+      resolveExecutable: (client) => client === "claude" ? executable : process.execPath,
+      resolvePython: () => process.execPath,
+      createScratch: (prefix) => makePrivateTempDir(prefix),
+      hostEnv: { ANTHROPIC_API_KEY: "fixture-only" },
+      supervise: async (_python, invocation) => {
+        const request = JSON.parse(await readFile(invocation.args.at(-1), "utf8"));
+        if (request.probe) {
+          return { quiescent: true, outcome: "exit", code: 0, stdout: Buffer.from("review-sandbox-verified") };
+        }
+        assert.equal(request.executable, executable);
+        assert.equal(request.cwd, length === 259 ? path.toNamespacedPath(workspace) : workspace);
+        return { quiescent: true, outcome: "exit", code: 0, stdout: Buffer.from("synthetic result") };
+      },
+    });
+    assert.equal(result.stdout.toString(), "synthetic result");
   }
 });
 

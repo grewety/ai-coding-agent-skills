@@ -47,7 +47,7 @@ test("documented recipes copy nine complete packages to each native user locatio
     for (const name of names) {
       assert.deepEqual(await readFile(path.join(destination, name, "SKILL.md")), await readFile(path.join(root, "skills", packages[name], "SKILL.md")));
     }
-    for (const [name, file] of [["autonomous-implementation-review", "references/terminal-adapters.md"], ["autonomous-implementation-review", "references/portable-core.md"], ["autonomous-implementation-review", "references/review-candidate.md"], ["autonomous-implementation-review", "references/run-implementer.md"], ["autonomous-implementation-review", "scripts/herdr_lifecycle_watch.mjs"], ["openspec-delivery", "scripts/change-guard.mjs"], ["autonomous-implementation-review", "scripts/worker-handoff.mjs"]]) {
+    for (const [name, file] of [["autonomous-implementation-review", "references/terminal-adapters.md"], ["autonomous-implementation-review", "references/worker-handoff.md"], ["autonomous-implementation-review", "scripts/herdr_lifecycle_watch.mjs"], ["openspec-delivery", "scripts/change-guard.mjs"], ["autonomous-implementation-review", "scripts/worker-handoff.mjs"]]) {
       assert.deepEqual(await readFile(path.join(destination, name, file)), await readFile(path.join(root, "skills", packages[name], file)));
     }
     for (const name of ["release-train-supervisor", "wiki-delivery-sync", "openspec-spec-as-source", "test-driven-development"]) {
