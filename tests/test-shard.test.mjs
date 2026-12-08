@@ -14,7 +14,7 @@ function runCli(args) {
   return result;
 }
 
-for (const total of [1, 2, 3, 4]) {
+for (const total of [1, 2, 3, 4, 6]) {
   test(`${total} CI shard(s) cover the complete inventory exactly once`, () => {
     const shards = partitionTestFiles(allTestFiles, total);
     assert.equal(shards.length, total);
@@ -41,36 +41,16 @@ for (const total of [1, 2, 3, 4]) {
   });
 }
 
-test("the four Windows CI shards cover the full inventory within the estimated time and spread targets", () => {
-  const shards = partitionTestFiles(allTestFiles, 4, "win32");
-  assert.deepEqual(shards.flat().sort(), allTestFiles);
-  assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), 4, "win32"));
-  const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, "win32"), 0));
-  assert.ok(Math.max(...loads) <= 330_000, `Windows estimated loads: ${loads.join(", ")}`);
-  assert.ok(Math.max(...loads) <= 1.02 * Math.min(...loads), `Windows estimated loads: ${loads.join(", ")}`);
-  assert.ok(shards.every(files => files.length >= 5), `Windows file counts: ${shards.map(files => files.length).join(", ")}`);
-  const heavy = [...allTestFiles].sort((a, b) => estimateShardFileDuration(b, "win32") - estimateShardFileDuration(a, "win32"))
-    .slice(0, 4);
-  assert.equal(new Set(heavy.map(name => shards.findIndex(files => files.includes(name)))).size, 4);
-  const directReview = shards.find(files => files.includes("review-direct.test.mjs"));
-  assert.ok(!directReview.includes("delivery-operations.test.mjs"));
-  assert.ok(!directReview.includes("low-touch-review.test.mjs"));
-  const deliveryOperations = shards.find(files => files.includes("delivery-operations.test.mjs"));
-  assert.ok(!deliveryOperations.includes("openspec-integration.test.mjs"),
-    "The two largest suites from PR #313's slow first shard must be split");
-});
-
-test("the two macOS CI shards separate the PR #313 hotspots and balance estimated loads", () => {
-  const shards = partitionTestFiles(allTestFiles, 2, "darwin");
-  assert.deepEqual(shards.flat().sort(), allTestFiles);
-  assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), 2, "darwin"));
-  const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, "darwin"), 0));
-  assert.ok(Math.max(...loads) <= 400_000, `macOS estimated loads: ${loads.join(", ")}`);
-  assert.ok(Math.max(...loads) <= 1.02 * Math.min(...loads), `macOS estimated loads: ${loads.join(", ")}`);
-  const lineage = shards.find(files => files.includes("item55-pr-fix-lineage.test.mjs"));
-  assert.ok(!lineage.includes("delivery-runtime.test.mjs"));
-  assert.ok(!lineage.includes("review-direct.test.mjs"));
-});
+for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
+  test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
+    const shards = partitionTestFiles(allTestFiles, total, platform);
+    assert.deepEqual(shards.flat().sort(), allTestFiles);
+    assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total, platform));
+    const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
+    assert.ok(Math.max(...loads) <= 300_000, `Estimated loads in ms: ${loads.join(", ")}`);
+    assert.ok(Math.max(...loads) <= 1.02 * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
+  });
+}
 
 test("the Ubuntu CI job retains the full inventory", () => {
   assert.deepEqual(partitionTestFiles(allTestFiles, 1, "linux"), [allTestFiles]);

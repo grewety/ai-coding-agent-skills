@@ -175,12 +175,15 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
   assert.deepEqual(native.strategy.matrix, {
     include: [
       { os: "ubuntu-latest", shard: 1, total_shards: 1, label: "ubuntu-latest" },
-      { os: "macos-latest", shard: 1, total_shards: 2, label: "macos-latest (1/2)" },
-      { os: "macos-latest", shard: 2, total_shards: 2, label: "macos-latest (2/2)" },
-      { os: "windows-latest", shard: 1, total_shards: 4, label: "windows-latest (1/4)" },
-      { os: "windows-latest", shard: 2, total_shards: 4, label: "windows-latest (2/4)" },
-      { os: "windows-latest", shard: 3, total_shards: 4, label: "windows-latest (3/4)" },
-      { os: "windows-latest", shard: 4, total_shards: 4, label: "windows-latest (4/4)" },
+      { os: "macos-latest", shard: 1, total_shards: 3, label: "macos-latest (1/3)" },
+      { os: "macos-latest", shard: 2, total_shards: 3, label: "macos-latest (2/3)" },
+      { os: "macos-latest", shard: 3, total_shards: 3, label: "macos-latest (3/3)" },
+      { os: "windows-latest", shard: 1, total_shards: 6, label: "windows-latest (1/6)" },
+      { os: "windows-latest", shard: 2, total_shards: 6, label: "windows-latest (2/6)" },
+      { os: "windows-latest", shard: 3, total_shards: 6, label: "windows-latest (3/6)" },
+      { os: "windows-latest", shard: 4, total_shards: 6, label: "windows-latest (4/6)" },
+      { os: "windows-latest", shard: 5, total_shards: 6, label: "windows-latest (5/6)" },
+      { os: "windows-latest", shard: 6, total_shards: 6, label: "windows-latest (6/6)" },
     ],
   });
   assert.equal(native.strategy["fail-fast"], false);

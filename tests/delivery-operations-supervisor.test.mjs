@@ -1,0 +1,1100 @@
+import { test } from "node:test";
+import childProcess from "node:child_process";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note,
+  privateFixtureDirectory, read, registerProject, repoPair, run, scratch, setupProviderProbe, skills,
+  snapshotFiles, write,
+} from "./delivery-operations-fixture.mjs";
+import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
+
+const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
+const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
+
+test("serialized publication rebase reconciles a companion and invalidates the prepared head", async t => {
+  const repo = await scratch(t);
+  gitIn(repo, "init", "-qb", "main");
+  gitIn(repo, "config", "user.name", "Test");
+  gitIn(repo, "config", "user.email", "test@example.com");
+  await write(repo, "versions.md", "First: 1.0\nSecond: 1.0\n");
+  gitIn(repo, "add", "versions.md");
+  gitIn(repo, "commit", "-qm", "base");
+  gitIn(repo, "switch", "-qc", "wave-second");
+  await write(repo, "versions.md", "First: 1.0\nSecond: 1.1\n");
+  gitIn(repo, "commit", "-qam", "second companion");
+  const previouslyReviewed = gitIn(repo, "rev-parse", "HEAD");
+  gitIn(repo, "switch", "-q", "main");
+  await write(repo, "versions.md", "First: 1.1\nSecond: 1.0\n");
+  gitIn(repo, "commit", "-qam", "first companion");
+  const integrated = gitIn(repo, "rev-parse", "HEAD");
+  gitIn(repo, "switch", "-q", "wave-second");
+  assert.throws(() => gitIn(repo, "merge-base", "--is-ancestor", integrated, previouslyReviewed));
+  assert.throws(() => gitIn(repo, "rebase", "main"), /could not apply/);
+  await write(repo, "versions.md", "First: 1.1\nSecond: 1.1\n");
+  gitIn(repo, "add", "versions.md");
+  run("git", ["-C", repo, "-c", "core.editor=true", "rebase", "--continue"], {
+    env: { ...process.env, GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" },
+  });
+  assert.equal(gitIn(repo, "rev-parse", "HEAD^"), integrated);
+  assert.notEqual(gitIn(repo, "rev-parse", "HEAD"), previouslyReviewed);
+  assert.equal(gitIn(repo, "show", "HEAD:versions.md"), "First: 1.1\nSecond: 1.1");
+});
+
+const waveArchiveCli = process.env.OPENSPEC_WAVE_TEST_CLI;
+
+test("native wave archive preserves two members and promotes current specs in scratch", {
+  skip: waveArchiveCli ? false : "set OPENSPEC_WAVE_TEST_CLI to the pinned OpenSpec 2.3.0 JavaScript entrypoint",
+}, async t => {
+  assert.ok(path.isAbsolute(waveArchiveCli), "use an absolute CLI entrypoint");
+  const repo = await scratch(t);
+  const profile = path.join(repo, "profile");
+  await mkdir(profile);
+  const cli = (...args) => run(process.execPath, [waveArchiveCli, ...args], {
+    cwd: repo,
+    env: { ...process.env, HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: profile, DO_NOT_TRACK: "1" },
+  });
+  assert.equal(cli("--version"), "2.3.0");
+  const { stampPromotedSpecs, verifyRecordOnlyClosure } = await import(new URL(
+    "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs", import.meta.url));
+  gitIn(repo, "init", "-qb", "main");
+  gitIn(repo, "config", "user.name", "Test");
+  gitIn(repo, "config", "user.email", "test@example.com");
+  await mkdir(path.join(repo, "openspec/specs/release-train-supervision"), { recursive: true });
+  await write(repo, "openspec/config.yaml", "schema: spec-driven\n");
+  const currentPath = "openspec/specs/release-train-supervision/spec.md";
+  const current = await readFile(new URL(`../${currentPath}`, import.meta.url), "utf8");
+  await write(repo, currentPath, current);
+  const members = [
+    { change: "wave-existing", capability: "release-train-supervision", delta: current.match(
+      /^### Requirement: Operator wave decision\r?\n[\s\S]*?(?=^### Requirement:)/m)?.[0].trimEnd(), operation: "MODIFIED" },
+    {
+      change: "wave-fresh",
+      capability: "published-evidence",
+      purpose: "Define how Drivers retain factual integration evidence for a wave.",
+      delta: "### Requirement: Record verified evidence\n\nThe Driver SHALL record verified evidence.\n\n"
+        + "#### Scenario: Accepted evidence\n\n- **WHEN** a member's evidence is accepted\n- **THEN** the Driver retains the result.\n",
+      operation: "ADDED",
+    },
+  ];
+  for (const [index, member] of members.entries()) {
+    const active = `openspec/changes/${member.change}`;
+    await mkdir(path.join(repo, active, "specs", member.capability), { recursive: true });
+    await write(repo, `${active}/.openspec.yaml`, "schema: spec-driven\ncreated: 2026-01-12\n");
+    const identity = artifact => `---\nmetadata_version: 1\nartifact: ${artifact}\nchange: ${member.change}\n`;
+    await write(repo, `${active}/proposal.md`, identity("proposal")
+      + `github_issue: https://github.com/example/project/issues/${index + 1}\n---\n# Wave member\n\n## Why\n\nTest native promotion.\n\n## What Changes\n\nUpdate a capability.\n`);
+    await write(repo, `${active}/design.md`, identity("design") + "---\n# Design\n\nArchive with the native CLI.\n");
+    await write(repo, `${active}/tasks.md`, identity("tasks") + "---\n# Tasks\n\n- [x] 1.1 Complete fixture.\n");
+    assert.ok(member.delta, `missing delta for ${member.change}`);
+    const purpose = member.purpose ? `## Purpose\n\n${member.purpose}\n\n` : "";
+    await write(repo, `${active}/specs/${member.capability}/spec.md`,
+      `${purpose}## ${member.operation} Requirements\n\n${member.delta.trimEnd()}\n`);
+    member.before = await snapshotFiles(path.join(repo, active));
+  }
+  gitIn(repo, "add", "openspec");
+  gitIn(repo, "commit", "-qm", "merged wave members");
+  const verified = gitIn(repo, "rev-parse", "HEAD");
+  for (const member of members) {
+    assert.match(cli("archive", member.change, "--yes"), /archived/i);
+    stampPromotedSpecs({ repo, change: member.change, base: verified });
+    const archives = "openspec/changes/archive";
+    const destination = (await readdir(path.join(repo, archives))).filter(name => name.endsWith(`-${member.change}`));
+    assert.equal(destination.length, 1);
+    assert.match(destination[0], /^\d{4}-\d{2}-\d{2}-/);
+    member.archive = `${archives}/${destination[0]}`;
+    assert.deepEqual(await snapshotFiles(path.join(repo, member.archive)), member.before);
+    assert.equal(await exists(path.join(repo, "openspec/changes", member.change)), false);
+    const receipt = JSON.stringify({ change: member.change, verified, gate: "fixture-pass" });
+    member.receiptPath = `${member.archive}/evidence/integration.json`;
+    member.receiptSha256 = digest(receipt);
+    await mkdir(path.join(repo, member.archive, "evidence"));
+    await write(repo, member.receiptPath, receipt);
+  }
+  assert.ok((await lstat(path.join(repo, currentPath))).size <= 45_000);
+  const newSpec = await read(repo, "openspec/specs/published-evidence/spec.md");
+  assert.match(newSpec, /^---\nmetadata_version: 1\nartifact: spec\ncapability: published-evidence\n---/);
+  assert.ok(newSpec.includes(members[1].purpose), "native archive promotes the new capability's Purpose");
+  assert.match(newSpec, /### Requirement: Record verified evidence/);
+  assert.match(cli("validate", "--all", "--strict"), /0 failed/);
+  const metadata = fileURLToPath(new URL("../scripts/validate-openspec-metadata.mjs", import.meta.url));
+  assert.equal(JSON.parse(run(process.execPath, [metadata, "--root", repo, "--require-issue"])).ok, true);
+
+  gitIn(repo, "add", "openspec");
+  gitIn(repo, "commit", "-qm", "archive wave");
+  const head = gitIn(repo, "rev-parse", "HEAD");
+  const paths = gitIn(repo, "diff", "--name-only", "--no-renames", verified, head).split(/\r?\n/);
+  assert.ok(paths.every(file => file.startsWith("openspec/")));
+  for (const { before, ...member } of members) {
+    assert.ok(paths.includes(member.receiptPath));
+    assert.throws(() => verifyRecordOnlyClosure({ repo, verified, head, ...member }), /Non-archive content changed/);
+  }
+});
+
+test("the Supervisor CLI playbooks use portable examples and external model selection", async () => {
+  const reference = await readFile(new URL("release-train-supervisor/references/cli-efficiency.md", skills), "utf8");
+  const modelAlias = /\b(?:claude-(?:opus|sonnet|haiku)|gpt|gemini|grok)[-\w.]*-?\d+(?:[-.][\w]+)*\b|\b(?:opus|sonnet|haiku|o[34](?:-mini)?|(?:gpt|gemini|grok)-latest)\b/i;
+  const localIdentity = /\b[a-z]:(?:\\|\/(?!\/))|\\\\\w[\w.-]*\\|\/(?:home|Users)\/[^\s/]+|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;
+  for (const [pattern, fixtures] of [
+    [modelAlias, ["claude-opus-9-9", "gpt-99-preview", "grok-latest", "opus", "sonnet", "haiku", "o3", "o4-mini"]],
+    [localIdentity, ["Q:\\Users\\example\\state", "/home/example/state", "example-user@example.test"]],
+  ]) {
+    for (const fixture of fixtures) assert.match(fixture, pattern);
+    assert.doesNotMatch(reference, pattern);
+  }
+  for (const heading of [/^## Antigravity CLI \(`agy`\)\r?$/m, /^## Codex CLI\r?$/m,
+    /^## Claude Code CLI\r?$/m, /^## Grok CLI\r?$/m]) {
+    assert.match(reference, heading);
+  }
+  assert.match(reference, /500 characters or the\s+tighter qualified transport limit/);
+});
+
+test("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {
+  const { prepareDriverPrompt } = await loadSupervisor("driver-prompt");
+  const root = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "brief-$'")));
+  privateFixtureDirectory(root);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, "changes", exampleId);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const options = { recordsRoot: root, change: exampleId, request: "request-1",
+    quoting: "powershell", verifyWindows: candidate => candidate === directory };
+  const payload = "Price is $5. 'Retain it.'\r\nNext line.";
+  const pointer = prepareDriverPrompt(payload, options);
+  assert.match(pointer, /brief-\$''/);
+  assert.ok(pointer.length <= 500);
+  assert.equal(prepareDriverPrompt(payload, options), pointer);
+  const [filename] = await readdir(directory);
+  assert.equal(await readFile(path.join(directory, filename), "utf8"), payload);
+  assert.throws(() => prepareDriverPrompt(payload + "\nextra", options), /bytes differ/);
+  const long = "x".repeat(501);
+  assert.match(prepareDriverPrompt(long, { ...options, request: "request-2" }), /^Read and follow/);
+  const nested = path.join(root, ...Array.from({ length: 5 }, () => "a".repeat(100)));
+  assert.throws(() => prepareDriverPrompt(long, { ...options, recordsRoot: nested,
+    verifyWindows: () => { throw new Error("Overflow reached directory verification"); } }), /rendered pointer exceeds/);
+  assert.equal(prepareDriverPrompt("literal $5", options), "literal $5");
+});
+
+test("descriptor publication preserves destination and rejects hard-linked records", async t => {
+  const { publishBytes, readBytes, unlinkPublishedStage } = await loadSupervisor("record-io");
+  const directory = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "record-")));
+  privateFixtureDirectory(directory);
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "record");
+  const alias = path.join(directory, "alias");
+  publishBytes(file, Buffer.from("original"));
+  fs.linkSync(file, alias);
+  assert.throws(() => readBytes(file, 64), /remove only its verified same-directory staging link/);
+  assert.throws(() => publishBytes(file, Buffer.from("replacement"), { replace: true }), /confined regular file/);
+  let attempts = 0;
+  unlinkPublishedStage(alias, file, await lstat(file, { bigint: true }), { platform: "win32", wait: () => {},
+    remove: stage => {
+      if (++attempts === 1) throw Object.assign(new Error("locked"), { code: "EPERM" });
+      fs.unlinkSync(stage);
+    } });
+  assert.equal(attempts, 2);
+  assert.throws(() => publishBytes(file, Buffer.from("replacement"), { replace: true,
+    beforePublish: () => fs.writeFileSync(file, "other writer") }), /Destination changed/);
+  assert.equal((readBytes(file, 64)).toString(), "other writer");
+});
+
+test("Wave-Train recovers its interrupted claim and settlement staging links", async t => {
+  const { claimWave, settleWave, grantDigest } = await loadSupervisor("wave-train");
+  const directory = privateFixtureDirectory(await scratch(t));
+  const grant = { schema_version: 1, grant_id: "train-one", project: "alpha", issued_at_ms: 1000,
+    expires_at_ms: 7200000, max_waves: 2, max_wall_hours: 1, pause_file: "pause-train-one",
+    auto_promote_loop_improvements: false };
+  const settlementKey = generateKeyPairSync("ed25519").privateKey;
+  const proposal = value => ({ directory, grant, handoverSha256: value, clock: () => 2000, settlementKey,
+    readLive: () => ({ grant_sha256: grantDigest(grant), handover_sha256: value,
+      phase_authority: true, live_scope_verified: true, adapter: "herdr", adapter_qualified: true,
+      revoked: false, goal_drift: false, scope_drift: false, invariant_drift: false,
+      ci_failure: false, security_finding: false }) });
+  const claim = claimWave(proposal("a".repeat(64)));
+  const orphan = path.join(directory, ".00000000-0000-4000-8000-000000000001.pending");
+  const claimFile = path.join(directory, "train-one-wave-1.claim.json");
+  const settledFile = path.join(directory, "train-one-wave-1.settled.json");
+  fs.linkSync(claimFile, orphan);
+  const disposition = { directory, grant, wave: 1, settlementKey,
+    settlement: { claim_id: claim.claim_id, outcome: "never_launched", evidence_sha256: "c".repeat(64),
+      no_pending_launch_verified: true } };
+  settleWave(disposition);
+  assert.equal((await lstat(claimFile)).nlink, 1);
+  fs.linkSync(settledFile, orphan);
+  settleWave(disposition);
+  assert.equal(await exists(orphan), false);
+  assert.equal((await lstat(settledFile)).nlink, 1);
+  assert.equal(claimWave(proposal("b".repeat(64))).wave, 2);
+});
+
+test("Orca orchestration reuses an exactly settled terminal and routes literal mail by identity", async () => {
+  const { commandFor, orchestrationStartFor, orchestrationMailFor } = await loadSupervisor("orca-driver-adapter");
+  const requestText = "literal $5 and 'quotes'";
+  const bodySha256 = createHash("sha256").update(requestText).digest("hex");
+  const binding = { runtime: "runtime", run: "run-id", worktree: path.resolve("fixture-worktree"),
+    driver: "driver", change: exampleId, phase: "apply", request: "request", agent: "codex" };
+  const reuse = { ...binding, terminal: "term-id", dispatch: "ctx-id", verified: true,
+    settled: true, keptOpen: true };
+  const input = {
+    adapter: "orca", action: "launch", agent: "codex", binding, requestText, reuse,
+    current: { ...binding, verified: true, driverState: "absent", reuse },
+    authority: { ...binding, verified: true, action: "launch", reuse, requestSha256: bodySha256 },
+    journal: { ...binding, verified: true, launchState: "absent", requestSha256: bodySha256, reuse },
+    qualification: { ...binding, verified: true, adapter: "orca", shellFree: true, orchestrationStart: true,
+      monitor: { verified: true, returnsToSupervisor: true, readback: true, retirement: true,
+        readyToArm: true, reference: "fixture" },
+      nativeApproval: { verified: true, approval: true, denial: true, sameSessionVerified: true, reference: "fixture" } },
+  };
+  const { argv, codexStartup } = orchestrationStartFor(input);
+  assert.ok(argv.includes("--terminal"));
+  assert.ok(argv.includes("--keep-open"));
+  assert.ok(["--repo", "--name", "--agent"].every(flag => !argv.includes(flag)));
+  assert.equal(argv.at(-2), requestText);
+  assert.deepEqual(codexStartup, { nativeArgumentsSupported: false,
+    configurationRoutes: ["host Codex configuration", "qualified argv-capable launcher"] });
+  assert.ok(!argv.includes("-c"));
+  const ordinaryLaunch = commandFor(input);
+  assert.equal(ordinaryLaunch.allowed, true);
+  assert.deepEqual(ordinaryLaunch.codexStartup, codexStartup);
+  assert.ok(!ordinaryLaunch.argv.includes("-c"));
+  for (const mismatch of [{ dispatch: "wrong" }, { terminal: "wrong" }, { worktree: path.resolve("elsewhere") },
+    { verified: false }, { settled: false }]) {
+    assert.throws(() => orchestrationStartFor({ ...input, reuse: { ...reuse, ...mismatch } }), /reuse/);
+  }
+  const fresh = orchestrationStartFor({ ...input, reuse: undefined }).argv;
+  assert.equal(fresh[fresh.indexOf("--agent") + 1], "codex");
+  assert.ok(["--repo", "--name", "--terminal"].every(flag => !fresh.includes(flag)));
+  const mail = { binding: reuse, current: { ...reuse, message: "msg-id" },
+    qualification: { ...reuse, adapter: "orca", shellFree: true } };
+  assert.deepEqual(orchestrationMailFor({ ...mail, mail: { action: "reply", body: requestText, message: "msg-id" },
+    authority: { ...reuse, action: "reply", message: "msg-id", bodySha256 } }),
+  ["orchestration", "reply", "--id", "msg-id", "--run", "run-id", "--body", requestText, "--json"]);
+  assert.deepEqual(orchestrationMailFor({ ...mail, mail: { action: "send", body: requestText, subject: "$5" },
+    authority: { ...reuse, action: "send", subject: "$5", bodySha256 } }),
+  ["orchestration", "send", "--run", "run-id", "--to", "term-id", "--dispatch-id", "ctx-id",
+    "--subject", "$5", "--body", requestText, "--json"]);
+  for (const action of ["reply", "send"]) {
+    assert.throws(() => orchestrationMailFor({ ...mail,
+      mail: { action, message: "msg-id", subject: "$5", body: "different" },
+      authority: { ...reuse, action, message: "msg-id", subject: "$5", bodySha256 } }), /Unqualified/);
+  }
+  assert.throws(() => orchestrationMailFor({ ...mail,
+    mail: { action: "reply", body: requestText, message: "msg-other" },
+    authority: { ...reuse, action: "reply", message: "msg-id", bodySha256 } }), /identity differs/);
+});
+
+test("retirement retries after an ambiguous terminal close and never falls back from Orca", async () => {
+  const { retireDriver } = await loadSupervisor("driver-retirement");
+  const binding = { adapter: "orca", runtime: "runtime", terminal: "term-id", dispatch: "ctx-id",
+    worktree: path.resolve("fixture-worktree"), head: "a".repeat(40), branch: "change/fixture", change: exampleId };
+  const state = { ...binding, verified: true, ownerVerified: true, linked: true, clean: true,
+    git: "present", orca: "present", branchRetention: true, terminalState: "present", worker: "running" };
+  const calls = [];
+  const options = { binding, authority: { ...binding, verified: true, action: "retire" },
+    observe: () => ({ ...state }), run: argv => {
+      calls.push(argv);
+      if (argv[2] === "worker-stop") state.worker = "settled";
+      else if (argv[2] === "close") {
+        state.terminalState = "absent";
+        throw new Error("transport lost");
+      } else {
+        state.orca = "absent";
+        state.git = "absent";
+      }
+    } };
+  state.clean = false;
+  await assert.rejects(() => retireDriver(options), /cleanliness/);
+  assert.deepEqual(calls, []);
+  state.clean = true;
+  await assert.rejects(() => retireDriver(options), /transport lost/);
+  assert.equal((await retireDriver(options)).retired, true);
+  assert.equal((await retireDriver(options)).retired, true);
+  assert.deepEqual(calls.map(argv => argv.slice(0, 3)), [
+    ["orca", "orchestration", "worker-stop"], ["orca", "terminal", "close"], ["orca", "worktree", "rm"],
+  ]);
+});
+
+test("Core retirement removes only the owned terminal and quarantines eligible scratch", async t => {
+  const { retireDriver } = await loadSupervisor("driver-retirement");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "retirement-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "active", "attempt");
+  const destination = path.join(root, "quarantine", "attempt");
+  for (const directory of [path.dirname(source), path.dirname(destination), source]) {
+    await mkdir(directory, { mode: 0o700 });
+  }
+  const scratchIdentity = await lstat(source, { bigint: true });
+  const binding = { adapter: "herdr-core", runtime: "runtime", terminal: "owned",
+    worktree: path.join(root, "linked"), head: "a".repeat(40), branch: "change/fixture", change: exampleId };
+  const state = { ...binding, verified: true, ownerVerified: true, linked: true, clean: true,
+    git: "present", terminalState: "running" };
+  const calls = [];
+  const request = { binding, authority: { ...binding, action: "retire", verified: true,
+    quarantine: { source, destination, device: String(scratchIdentity.dev), inode: String(scratchIdentity.ino) } },
+    quarantine: { source, destination, verifyWindows: () => true }, observe: () => ({ ...state }),
+    run: argv => {
+      calls.push(argv);
+      if (argv[1] === "kill") state.terminalState = "stopped";
+      else if (argv[1] === "rm") state.terminalState = "absent";
+      else state.git = "absent";
+    } };
+  await writeFile(path.join(source, "evidence"), "retained");
+  state.clean = false;
+  await assert.rejects(() => retireDriver(request), /cleanliness/);
+  state.clean = true;
+  state.ownerVerified = false;
+  await assert.rejects(() => retireDriver(request), /custody/);
+  state.ownerVerified = true;
+  await assert.rejects(() => retireDriver({ ...request, authority: { ...request.authority,
+    quarantine: { ...request.authority.quarantine, inode: String(scratchIdentity.ino + 1n) } } }), /Scratch custody/);
+  assert.deepEqual(calls, []);
+  assert.equal(await readFile(path.join(source, "evidence"), "utf8"), "retained");
+  await retireDriver(request);
+  await retireDriver(request);
+  assert.deepEqual(calls, [["hc", "kill", "owned"], ["hc", "rm", "owned"],
+    ["git", "worktree", "remove", "--", binding.worktree]]);
+  assert.equal(await readFile(path.join(destination, "evidence"), "utf8"), "retained");
+  const gitBinding = { ...binding, adapter: "git-only", terminal: undefined };
+  const gitOnly = { binding: gitBinding, authority: { ...gitBinding, action: "retire", verified: true },
+    observe: () => ({ ...state, ...gitBinding, nonOrcaHost: false }), run: request.run };
+  await assert.rejects(() => retireDriver(gitOnly), /registry is unverified/);
+  assert.equal(calls.length, 3);
+  state.git = "present";
+  await retireDriver({ ...gitOnly, observe: () => ({ ...state, ...gitBinding, nonOrcaHost: true }) });
+  assert.deepEqual(calls.at(-1), ["git", "worktree", "remove", "--", binding.worktree]);
+});
+
+test("companion preflight retains literal coupling and blocks unresolved plan scope", async t => {
+  const { companionPreflight } = await loadSupervisor("companion-preflight");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "companion-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectFile = path.join(root, "PROJECT.md");
+  await writeFile(projectFile, "---\nparallel_companions: README.md\n---\n");
+  const repo = fileURLToPath(new URL("../", import.meta.url)).replace(/[\\/]$/, "");
+  const trackedPaths = ["AGENTS.md", ".claude-plugin/marketplace.json", "README.md",
+    "docs/claude-installation.md", "docs/openspec-installation.md", "docs/delivery-operations.md",
+    "docs/openspec-workflow.md", "tests/well-known-skills.test.mjs", "tests/claude-packaging.test.mjs",
+    "tests/documentation.test.mjs", "tests/release-notes.test.mjs",
+    "skills/delivery-operations/release-train-supervisor/SKILL.md"];
+  const input = { repo, projectFile, trackedPaths, scope: trackedPaths.filter(file => file !== "README.md"),
+    skill: "skills/delivery-operations/release-train-supervisor", distribution: true,
+    parallel: [{ path: "docs/openspec-workflow.md", owner: "parallel-driver" }] };
+  const result = companionPreflight(input);
+  assert.equal(result.ready, false);
+  assert.equal(result.observations.find(item => item.file === "README.md").scoped, false);
+  assert.deepEqual(result.observations.find(item => item.file === "docs/openspec-workflow.md").conflicts,
+    ["parallel-driver"]);
+  assert.equal(result.observations.some(item => item.file === "docs/openspec-installation.md"), false);
+  assert.equal(companionPreflight({ ...input, scope: trackedPaths }).ready, false);
+  assert.equal(companionPreflight({ ...input, scope: trackedPaths,
+    parallel: [{ ...input.parallel[0], resolved: true, reference: "verified union merge" }] }).ready, true);
+  const portableSkill = "skills/local/portable";
+  await mkdir(path.join(root, portableSkill), { recursive: true });
+  await writeFile(path.join(root, portableSkill, "SKILL.md"), "---\nname: portable\nversion: 2.3.4\n---\n");
+  await writeFile(path.join(root, "usage.md"), "Install portable 2.3.4.");
+  await writeFile(projectFile, "---\nproject: portable\n---\n");
+  const portable = companionPreflight({ repo: root, projectFile, skill: portableSkill,
+    trackedPaths: [portableSkill + "/SKILL.md", "usage.md"], scope: [portableSkill + "/"],
+    testFiles: [], guideFiles: ["usage.md"] });
+  assert.equal(portable.ready, false);
+  assert.equal(portable.observations[0].file, "usage.md");
+  await writeFile(projectFile, "---\nparallel_companions:\n  - usage.md\n---\n");
+  assert.throws(() => companionPreflight({ repo: root, projectFile, skill: portableSkill,
+    trackedPaths: [portableSkill + "/SKILL.md", "usage.md"], scope: [portableSkill + "/"],
+    testFiles: [], guideFiles: ["usage.md"] }), /explicit inline/);
+});
+
+test("linked scanning uses only the approved fallback and checkout scope", async () => {
+  const { scanLinkedCheckout } = await loadSupervisor("driver-closeout");
+  const binding = { worktree: path.resolve("fixture-worktree"), head: "a".repeat(40), files: ["src/main.mjs"] };
+  const calls = [];
+  const options = {
+    binding, grant: { ...binding, verified: true, aikido: true, openGrep: true },
+    observe: () => ({ ...binding, verified: true, linked: true, clean: true, confinedFiles: true }),
+    scanAikido: () => ({ exitCode: 2, diagnostic: "linked worktree .git is not a directory" }),
+    scanOpenGrep: scope => {
+      calls.push(scope);
+      return { exitCode: 0, findings: [] };
+    },
+  };
+  assert.equal((await scanLinkedCheckout(options)).backend, "opengrep");
+  assert.deepEqual(calls, [{ cwd: binding.worktree, head: binding.head, files: binding.files }]);
+  assert.equal((await scanLinkedCheckout({ ...options, scanAikido: () => ({ exitCode: 2, diagnostic: "offline" }) })).verdict, "failed");
+  assert.equal((await scanLinkedCheckout({ ...options, scanOpenGrep: () =>
+    ({ exitCode: 2, findings: [{ file: "src/main.mjs" }] }) })).verdict, "failed");
+  await assert.rejects(() => scanLinkedCheckout({ ...options, grant: { ...options.grant, files: ["other.mjs"] } }), /authority/);
+  assert.equal(calls.length, 1);
+});
+
+test("exact-head watch waits for a late Deep Review and squash refuses drifting verified identities", async () => {
+  const { settleExactPullRequest, verifiedSquashArguments } = await loadSupervisor("driver-closeout");
+  const binding = { repository: "fixture/project", number: 12, head: "a".repeat(40) };
+  const name = "Aikido Security: Deep Review";
+  const settled = { ...binding, state: "complete", checks: [{ name, state: "success" }],
+    reviewThreads: { totalUnresolved: 0 } };
+  let time = 1;
+  const options = { binding, deadline: 5000, requiredChecks: [], requireDeepReview: true, now: () => time,
+    runtime: { verified: true, entrypoint: path.resolve("delivery.mjs"), sha256: "b".repeat(64) },
+    pause: ms => { time += ms; },
+    runWatch: ({ args, input }) => {
+      assert.deepEqual(args, ["pr-watch", "--settle-all"]);
+      assert.deepEqual(input.requiredChecks, [name]);
+      return time === 1 ? { ...binding, state: "unverified", detail: "Check missing or ambiguous" } : settled;
+    } };
+  assert.deepEqual(await settleExactPullRequest(options), settled);
+  assert.equal((await settleExactPullRequest({ ...options, runWatch: () => ({ ...binding, state: "changed-head" }) })).state, "changed-head");
+  const identity = { ...binding, verified: true, accountId: 7, gitEmail: "fixture@example.com",
+    emails: [{ email: "fixture@example.com", verified: true }] };
+  const squash = { binding, settlement: settled,
+    authority: { ...binding, verified: true, action: "protected-squash", accountId: 7,
+      requiredChecks: [], requireDeepReview: true },
+    readIdentity: () => identity };
+  assert.deepEqual((await verifiedSquashArguments(squash)).slice(-4),
+    ["--match-head-commit", binding.head, "--author-email", identity.gitEmail]);
+  await assert.rejects(() => verifiedSquashArguments({ ...squash,
+    settlement: { ...settled, checks: [{ name: "Build", state: "success" }] } }), /adopted exact-head check inventory/);
+  await assert.rejects(() => verifiedSquashArguments({ ...squash,
+    readIdentity: () => ({ ...identity, emails: [] }) }), /unverified/);
+  for (const change of [{ gitEmail: "other@example.com" }, { accountId: 8 }]) {
+    await assert.rejects(() => verifiedSquashArguments({ ...squash,
+      readIdentity: () => ({ ...identity, ...change }) }), /unverified/);
+  }
+  for (const change of [{ state: "pending" }, { head: "c".repeat(40) }]) {
+    await assert.rejects(() => verifiedSquashArguments({ ...squash,
+      settlement: { ...settled, ...change } }), /settlement is missing/);
+  }
+  await assert.rejects(() => verifiedSquashArguments({ ...squash, authority: null }), /authority/);
+});
+
+test("delivery watch runs from a private copy and rejects a drifted dependency", async t => {
+  const { invokeDeliveryWatch } = await loadSupervisor("driver-closeout");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "watch-copy-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const pkg = path.join(root, "package");
+  const records = path.join(root, "records");
+  await mkdir(pkg, { mode: 0o700 });
+  await mkdir(records, { mode: 0o700 });
+  privateFixtureDirectory(records);
+  const entrypoint = path.join(pkg, "entry.mjs");
+  const dependency = path.join(pkg, "dependency.mjs");
+  const entrySource = 'import { state } from "./dependency.mjs"; import { readFileSync } from "node:fs";' +
+    'const input = JSON.parse(readFileSync(process.argv[process.argv.indexOf("--input")+1]));' +
+    'console.log(JSON.stringify({repository:input.repository,number:input.number,head:input.head,state,path:import.meta.url}));';
+  const dependencySource = 'export const state = "complete";';
+  await writeFile(entrypoint, entrySource);
+  await writeFile(dependency, dependencySource);
+  const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+  const runtime = { verified: true, packageRoot: pkg, entrypoint, recordsDirectory: records, sha256: digest(entrySource),
+    files: { "entry.mjs": digest(entrySource), "dependency.mjs": digest(dependencySource) } };
+  const input = { repository: "fixture/project", number: 12, head: "a".repeat(40), timeoutMs: 10000 };
+  const options = { runtime, input, args: ["pr-watch", "--settle-all"] };
+  const result = invokeDeliveryWatch(options);
+  assert.equal(result.state, "complete");
+  assert.match(result.path, /\/records\/pr-watch-/);
+  assert.deepEqual(await readdir(records), []);
+  await writeFile(dependency, 'export const state = "unverified";');
+  assert.throws(() => invokeDeliveryWatch(options), /Pinned delivery package bytes changed/);
+  assert.deepEqual(await readdir(records), []);
+});
+
+test("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "herdr-stdin-")));
+  privateFixtureDirectory(root);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runner = fileURLToPath(new URL("release-train-supervisor/scripts/herdr-windows-run.mjs", skills));
+  const attempt = "fixture-attempt";
+  const promptFile = path.join(root, "instruction.txt");
+  const childExit = path.join(root, "exit.json");
+  const childPid = path.join(root, "process.json");
+  const manifest = path.join(root, "launch.json");
+  const prompt = Buffer.from("First line: $USD and 'quotes'\r\n" + "é".repeat(800));
+  await mkdir(path.join(root, "changes", exampleId), { recursive: true, mode: 0o700 });
+  const { storeDriverBrief } = await loadSupervisor("driver-prompt");
+  const brief = storeDriverBrief(prompt.toString(), { recordsRoot: root, change: exampleId,
+    request: attempt, quoting: "powershell", verifyWindows: () => true });
+  await writeFile(promptFile, await readFile(brief.file));
+  await writeFile(manifest, JSON.stringify({
+    cwd: root, route: "plain", attempt, readyMarker: "READY", promptFile, childExit, childPid,
+    promptTrigger: brief.pointer,
+    argv: [process.execPath, "-e", "process.stdin.pipe(process.stdout)"],
+  }));
+  const result = childProcess.spawnSync(process.execPath, [runner, "--child", manifest], {
+    cwd: root, input: brief.pointer + "\n", timeout: 10000,
+  });
+  assert.equal(result.status, 0, String(result.stderr));
+  const newline = result.stdout.indexOf(10);
+  assert.equal(result.stdout.subarray(0, newline).toString().trimEnd(), "READY");
+  assert.ok(result.stdout.subarray(newline + 1).equals(prompt), "agent stdin must contain the exact file bytes");
+  assert.deepEqual(JSON.parse(await readFile(childExit, "utf8")), { attempt, code: 0 });
+});
+
+test("Windows handover reporting requires explicit verified Core identity and remains read-only", async () => {
+  const { reportHerdr } = await import(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
+  const coreId = "c".repeat(32), routed = [];
+  const fixture = {
+    platform: "win32", adapter: "core", terminal: "t11", cwd: "C:\\Pilot", coreId, coreVersion: "0.1.23",
+    createdMs: 1, pid: 2, directoryId: "1:2",
+    directoryIdentity: dir => ["C:\\Pilot", "c:\\Pilot"].includes(dir) ? "1:2" : "1:3",
+    env: { HC_SCOPE: "local", HC_TERMINAL_ID: "t11", HC_TERMINAL_SOCKET: "fixture" },
+    lookup(command) { assert.equal(command, "hc"); return "C:\\Tools\\hc.exe"; },
+    run(bin, args, options) {
+      assert.equal(bin, "C:\\Tools\\hc.exe");
+      assert.deepEqual(options.stdio, ["ignore", "pipe", "pipe"]);
+      routed.push(args);
+      if (args[0] === "--version") return "hc 0.1.23\n";
+      return JSON.stringify(args[0] === "server" ? { core: { id: coreId }, version: "0.1.23" } :
+        { address: "t11", cwd: "c:\\Pilot", state: "live", created_ms: 1, pid: 2 });
+    },
+  };
+  const readOnlyCommands = [["--version"], ["server", "status"], ["get", "t11", "--json"]];
+  assert.deepEqual(reportHerdr({}, fixture), { herdr: "observed" });
+  assert.deepEqual(routed.splice(0), readOnlyCommands);
+  for (const mismatch of [{ cwd: "C:\\Other" }, { cwd: "C:\\pilot" }, { directoryIdentity: () => "1:3" }, { pid: 3 }]) {
+    assert.equal(reportHerdr({}, { ...fixture, ...mismatch }).herdr, "unavailable");
+    assert.deepEqual(routed.splice(0), readOnlyCommands);
+  }
+  const upgraded = { ...fixture, coreVersion: "0.1.24", run(bin, args) {
+    routed.push(args);
+    if (args[0] === "--version") return "hc 0.1.24\n";
+    return JSON.stringify({ core: { id: coreId }, version: "0.1.24" });
+  } };
+  assert.match(reportHerdr({}, upgraded).herdrDiagnostic, /version is unqualified/);
+  assert.deepEqual(routed.splice(0), []);
+  const noLookup = () => assert.fail("route ambiguity must stop before discovery");
+  assert.equal(reportHerdr({}, { ...fixture, adapter: undefined, lookup: noLookup }).herdr, "skipped");
+  assert.deepEqual(routed.splice(0), []);
+  assert.match(reportHerdr({}, { ...fixture, adapter: "standalone", lookup: noLookup }).herdrDiagnostic, /explicitly select Core/);
+  assert.deepEqual(routed.splice(0), []);
+  const standalone = { ...fixture, adapter: "standalone",
+    env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_BIN_PATH: "C:\\Standalone\\herdr.exe" },
+    lookup(command) { assert.equal(command, "C:\\Standalone\\herdr.exe"); return command; },
+    run(bin, args) { routed.push(args); throw Object.assign(new Error("profile diagnostic"), {
+      stderr: "Starship profile skipped in a dumb terminal", stdout: '{"error":{"code":"server_not_running"}}',
+    }); } };
+  assert.match(reportHerdr({}, standalone).herdrDiagnostic, /server_not_running.*explicitly select Core/);
+  assert.deepEqual(routed.splice(0), [["agent", "get", "w1:p1"]]);
+  assert.match(reportHerdr({}, { ...standalone, platform: "linux" }).herdrDiagnostic, /Restore the standalone Herdr attachment\.$/);
+  assert.deepEqual(routed.splice(0), [["agent", "get", "w1:p1"]]);
+  assert.match(reportHerdr({}, { ...standalone, env: { ...standalone.env, HERDR_BIN_PATH: "\\Tools\\herdr.exe" },
+    lookup() { assert.fail("current-drive relative override must not resolve"); } }).herdrDiagnostic, /executable is unavailable/);
+  assert.deepEqual(routed.splice(0), []);
+  const reused = reportHerdr({}, { ...standalone, run(bin, args) {
+    routed.push(args);
+    return JSON.stringify({ result: { agent: { pane_id: "w1:p1", terminal_id: "replacement", agent: "codex" } } });
+  } });
+  assert.equal(reused.herdr, "unavailable");
+  assert.match(reused.herdrDiagnostic, /retained Windows Driver worktree binding/);
+  assert.deepEqual(routed.splice(0), [["agent", "get", "w1:p1"]]);
+});
+
+async function waveFixture(t) {
+  const { root, vault: primary, repo } = await repoPair(t);
+  gitIn(repo, "symbolic-ref", "HEAD", "refs/heads/main");
+  gitIn(primary, "symbolic-ref", "HEAD", "refs/heads/main");
+  commitFixture(repo);
+  const { initVault, addProject } = await loadWiki("scaffold");
+  boot(initVault, primary);
+  await registerProject(root, primary, () => addProject(primary, {
+    project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true,
+  }));
+  gitIn(primary, "add", "--all");
+  commitFixture(primary);
+  const vault = path.join(root, "linked-wiki");
+  gitIn(primary, "worktree", "add", "-qb", "wave-fixture", vault);
+  const cli = path.join(vault, "scripts/wiki.mjs");
+  const invoke = (...args) => run(process.execPath, [cli, "--root", vault, ...args]);
+  const id = (slug) => `${slug}-01arz3ndektsv4rrffq69g5fav`;
+  const put = async (slug, props = {}, placement = {}) => {
+    const { project = "alpha", lane = "next", body = "# Test brief\n" } = placement;
+    const changeId = id(slug);
+    const file = `projects/${project}/briefs/${lane}/${changeId}.md`;
+    await mkdir(path.dirname(path.join(vault, file)), { recursive: true });
+    await write(vault, file, markdown({
+      data: { type: "brief", project, slug, change_id: changeId, lane, status: "ready",
+        updated: date, depends_on: "none", scope_paths: `src/${slug}.mjs`, ...props },
+      body,
+    }));
+    return changeId;
+  };
+  const plan = (...args) => JSON.parse(invoke("wave-plan", "--json", ...args));
+  return { root, vault, primary, repo, cli, invoke, put, plan, id };
+}
+
+const recommendedIds = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
+const blockersFor = (plan, changeId) => plan.excluded.find(({ brief }) => brief.changeId === changeId)?.blockers ?? [];
+
+test("wiki and Supervisor ship identical private record I/O", async () => {
+  const scripts = ["wiki-delivery-sync", "release-train-supervisor"].map((name) =>
+    readFile(new URL(`${name}/scripts/record-io.mjs`, skills)));
+  const [wikiBytes, supervisorBytes] = await Promise.all(scripts);
+  assert.deepEqual(wikiBytes, supervisorBytes);
+});
+
+test("wiki CLI recognizes both shipment SHA forms with a scoped commit", async (t) => {
+  const { vault, invoke, put } = await waveFixture(t);
+  const id = await put("shipment", {}, { lane: "now" });
+  const args = ["brief-ship", "--project", "alpha", "--change-id", id, "--summary", "Ship fixture"];
+  for (const shaFlag of ["--shipped-commit", "--commit"]) {
+    assert.throws(() => invoke(...args, shaFlag, "a".repeat(40), "--commit"), /existing staged, unstaged, untracked/);
+  }
+  assert.throws(() => invoke("log-new", "--project", "alpha", "--slug", "fixture", "--title", "brief-ship",
+    "--summary", "Record fixture", "--commit=abc1234"), /does not take an argument/);
+  assert.match(gitIn(vault, "status", "--porcelain"), /shipment/);
+});
+
+test("wiki log commits stay path-scoped and roll back strict validation failures", async (t) => {
+  const { vault, primary, invoke } = await waveFixture(t);
+  gitIn(vault, "config", "user.name", "Wiki Fixture");
+  gitIn(vault, "config", "user.email", "wiki@example.com");
+  await write(vault, "unrelated.md", "Already staged\n");
+  gitIn(vault, "add", "--", "unrelated.md");
+  await write(vault, "unrelated.md", "Unstaged follow-up\n");
+  const pending = gitIn(vault, "status", "--porcelain");
+  const staged = gitIn(vault, "show", ":unrelated.md");
+  invoke("log-new", "--project", "wiki", "--slug", "checked", "--summary", "Completed a check", "--date", date, "--commit", "--message", "docs: record a check");
+  assert.equal(gitIn(vault, "log", "-1", "--format=%s"), "docs: record a check");
+  assert.equal(gitIn(vault, "show", "--format=", "--name-only", "HEAD"), "logs/2026-01/2026-01-12-checked.md");
+  const last = gitIn(vault, "rev-parse", "HEAD");
+  assert.throws(() => invoke("log-new", "--project", "wiki", "--slug", "bad",
+    "--summary", "local path /home/example/file", "--date", date, "--commit"), /Strict wiki-check rejected/);
+  assert.equal(gitIn(vault, "rev-parse", "HEAD"), last);
+  assert.equal(await exists(path.join(vault, "logs/2026-01/2026-01-12-bad.md")), false);
+  assert.equal(gitIn(vault, "status", "--porcelain"), pending);
+  assert.equal(gitIn(vault, "show", ":unrelated.md"), staged);
+  assert.equal(await read(vault, "unrelated.md"), "Unstaged follow-up\n");
+  assert.equal(gitIn(primary, "status", "--porcelain"), "");
+});
+
+test("linked wiki surfaces private runtime state and gates on both primary checkouts", async (t) => {
+  const { root, vault, primary, repo, invoke, put, plan } = await waveFixture(t);
+  gitIn(primary, "config", "extensions.worktreeConfig", "true");
+  const id = await put("runtime", {}, { lane: "now" });
+  const linkedProduct = path.join(root, "linked-product");
+  gitIn(repo, "worktree", "add", "-qb", `change/${id}`, linkedProduct);
+  const records = path.join(root, "records");
+  await mkdir(records, { mode: 0o700 });
+  privateFixtureDirectory(records);
+  const args = ["--project", "alpha", "--change-id", id, "--records-root", records];
+  const liveHead = gitIn(linkedProduct, "rev-parse", "HEAD");
+  const state = { worktree_head: liveHead, prs: "7", checks: "verify running", next_action: "Read original check result" };
+  const snapshot = gitIn(vault, "status", "--porcelain");
+  const cli = path.join(vault, "scripts/wiki.mjs");
+  run(process.execPath, [cli, "--root", vault, "runtime-state", ...args], {
+    input: JSON.stringify(state), stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, LANG: "de_DE.UTF-8", LC_ALL: "de_DE.UTF-8" },
+  });
+  assert.throws(() => invoke("view", "--project", "alpha", "--records-root", "records"), /must be an absolute path/);
+  assert.deepEqual(JSON.parse(await read(records, `changes/${id}/runtime-state.json`)).state, state);
+  assert.match(invoke("view", "--project", "alpha", "--records-root", records), /verify running/);
+  const report = JSON.parse(invoke("reconcile", "--change-id", id, "--records-root", records, "--json"));
+  assert.deepEqual(report.runtime[id], state);
+  assert.equal(report.drift, false);
+  const { reconcile } = await loadWiki("wiki");
+  const repository = { full_name: "team/alpha", html_url: "https://github.com/team/alpha" };
+  const pull = { number: 7, state: "open", html_url: `${repository.html_url}/pull/7`,
+    head: { ref: `change/${id}`, sha: liveHead, repo: repository }, base: { ref: "main", sha: liveHead, repo: repository } };
+  const remote = reconcile(vault, { changeId: id, recordsRoot: records, online: true, githubApi(host, endpoint) {
+    assert.equal(host, "github.com");
+    if (endpoint === "repos/team/alpha/pulls?state=open&per_page=100") return [[pull]];
+    if (endpoint === "repos/team/alpha/pulls/7") return pull;
+    assert.fail(endpoint);
+  } });
+  assert.equal(remote.online, "verified");
+  assert.equal(remote.drift, false);
+  assert.ok(remote.messages.some((message) => message.includes(`live PR #7 ${id}: ${liveHead}`)));
+  assert.equal(gitIn(vault, "status", "--porcelain"), snapshot);
+  const doctor = JSON.parse(invoke("doctor", "--json"));
+  assert.ok(doctor.checks.some(({ name, status }) => name === "local:alpha:repo" && status === "ok"));
+  const alias = path.join(root, "workspace-alias");
+  await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+  const aliasedVault = path.join(alias, path.basename(vault));
+  const aliasReport = JSON.parse(run(process.execPath, [cli, "--root", aliasedVault, "reconcile", "--change-id", id, "--json"]));
+  assert.equal(aliasReport.drift, false);
+  assert.throws(() => invoke("view", "--project", "alpha", "--records-root", path.join(alias, "records")), /must use its canonical path/);
+  gitIn(repo, "branch", "-m", "trunk");
+  gitIn(repo, "update-ref", "refs/remotes/origin/trunk", liveHead);
+  gitIn(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+  assert.doesNotThrow(() => plan("--project", "alpha"));
+  assert.match(invoke("reconcile", "--change-id", id), /reconcile ok \(alpha trunk /);
+  await write(primary, "dirty.md", "dirty wiki primary");
+  assert.throws(() => plan("--project", "alpha"), /Wiki primary checkout dirty/);
+  assert.throws(() => invoke("reconcile", "--change-id", id), (error) => /Wiki primary checkout dirty/.test(error.stdout));
+  await rm(path.join(primary, "dirty.md"));
+  await write(repo, "dirty.md", "dirty product primary");
+  assert.throws(() => plan("--project", "alpha"), /alpha primary checkout dirty/);
+  await rm(path.join(repo, "dirty.md"));
+  await rename(linkedProduct, path.join(root, "unregistered-product"));
+  assert.throws(() => plan("--project", "alpha"), /alpha stale or orphaned worktree registration/);
+});
+
+testWaveTrain({
+  async loadWiki(script) {
+    const module = await loadWiki(script);
+    return script === "scaffold" ? { ...module, initVault: (root) => boot(module.initVault, root) } : module;
+  },
+  waveFixture, recommendedIds, blockersFor,
+});
+
+test("wave-plan keeps a maximal safe wave alongside excluded overlap, with companions and limits", async (t) => {
+  const { vault, invoke, put, plan } = await waveFixture(t);
+  const a = await put("a", { priority: 8, scope_paths: "src/one, README.md" });
+  const b = await put("b", { priority: 4, scope_paths: "src/two, README.md", updated: "2026-03-02" });
+  const c = await put("c", { priority: 5, scope_paths: "src/one/sub.mjs" });
+  const d = await put("d", { priority: 4, scope_paths: "src/three", updated: "2026-03-01" });
+  const projectFile = "projects/alpha/PROJECT.md";
+  const project = note(await read(vault, projectFile));
+  project.data.parallel_companions = "README.md";
+  project.body += "\n## Parallelism & Conflict Playbook\n\nReconcile README.md on rebase.\n";
+  await write(vault, projectFile, markdown(project));
+  const observation = await put("wiki-note", {}, { project: "wiki", lane: "later" });
+  const alreadyShipped = await put("already-shipped", {}, { project: "wiki", lane: "later" });
+  await put("already-shipped", { lane: "shipped", status: "shipped" }, { project: "wiki", lane: "shipped/2026-01" });
+  await put("wiki-draft", { status: "brief" }, { project: "wiki", lane: "later" });
+  await put("product-later", { priority: 20 }, { lane: "later" });
+  const result = plan("--project", "alpha", "--emit-prompt");
+  assert.deepEqual(result, plan("--project", "alpha", "--emit-prompt"));
+  assert.deepEqual(recommendedIds(result), [a, b, d]);
+  assert.equal(result.recommendation.mode, "parallel");
+  assert.deepEqual(result.recommendation.sharedCompanions, ["README.md"]);
+  assert.equal(result.topSingle.changeId, a);
+  assert.ok(blockersFor(result, c).some(({ type }) => type === "path_overlap"));
+  assert.deepEqual(result.observations.map(({ changeId }) => changeId), [observation]);
+  assert.ok(result.observationDiagnostics.some(({ brief, detail }) => brief.changeId === alreadyShipped && /Duplicate.*shipped/.test(detail)));
+  assert.match(result.prompt, /^1\. Recommended parallel wave — .*\/a-.*\/b-.*\/d-/m);
+  assert.match(result.prompt, /^2\. Top single brief — alpha\/a-/m);
+  assert.match(result.prompt, /^3\. Inspect or adjust the plan\./m);
+  assert.match(result.prompt, /explicit confirmation.*phase grant/);
+  const playbook = /Shared companions — README\.md.*Parallelism & Conflict Playbook in projects\/alpha\/PROJECT\.md/;
+  assert.match(result.prompt, playbook);
+  assert.equal(invoke("wave-plan", "--project", "alpha", "--emit-prompt"), result.prompt);
+  assert.match(invoke("wave-plan"), playbook);
+  assert.match(invoke("overlap-check", "--project", "alpha", a, b), /overlap-check ok/);
+
+  const limited = plan("--max-drivers", "2");
+  assert.deepEqual(recommendedIds(limited), [a, b]);
+  assert.equal(blockersFor(limited, d)[0].type, "driver_limit");
+  assert.deepEqual(recommendedIds(plan("--max-drivers", "1")), [a]);
+  project.body = project.body.replace("Reconcile README.md", "Reconcile the shared file");
+  await write(vault, projectFile, markdown(project));
+  assert.match(blockersFor(plan(), a)[0].detail, /Missing playbook entries for: README.md/);
+});
+
+test("wave-plan finds a safe pair when the top single overlaps all other candidates", async (t) => {
+  const { plan, put } = await waveFixture(t);
+  const top = await put("top", { priority: 2, scope_paths: "src" });
+  const b = await put("b", { priority: "unranked", updated: null });
+  const a = await put("a", { updated: null });
+  const result = plan();
+  assert.equal(result.topSingle.changeId, top);
+  assert.deepEqual(recommendedIds(result), [a, b]);
+  assert.equal(blockersFor(result, top).length, 2);
+});
+
+test("wave-plan verifies prerequisites, rejects cycles and ambiguous identities, and reports empty targets", async (t) => {
+  const { vault, plan, put, id } = await waveFixture(t);
+  const empty = plan("--emit-prompt");
+  assert.equal(empty.recommendation.mode, "empty");
+  assert.match(empty.recommendation.reason, /next lane is empty/i);
+  assert.equal(empty.topSingle, null);
+  assert.match(empty.prompt, /^3\. Inspect/m);
+  assert.doesNotMatch(empty.prompt, /^[12]\./m);
+  const first = await put("first", { depends_on: id("second") });
+  const second = await put("second", { depends_on: id("first") });
+  const self = await put("self", { depends_on: id("self") });
+  const unknown = await put("unknown", { depends_on: id("missing") });
+  const linkBody = (project) => `## Dependencies\n- [[projects/${project}/briefs/shipped/2026-01/${id("missing")}.md]]\n`;
+  const linked = await put("linked", {}, { body: linkBody("alpha") });
+  const foreign = await put("foreign", { depends_on: id("missing") }, { body: linkBody("other") });
+  const mistyped = await put("mistyped", {}, { body: `## Prerequisites\n\n- [[${id("missing")}i|Typo]]\n` });
+  const suffixed = await put("suffixed", {}, { body: `## Dependencies\n\n- [[path/${id("missing")}-draft.md#Scope]]\n` });
+  const bad = await put("bad", { depends_on: "not-an-id" });
+  const invalid = await put("invalid", { scope_paths: "../private" });
+  const closed = await put("closed", { status: "blocked" });
+  const duplicate = await put("duplicate");
+  await put("duplicate", {}, { lane: "parked" });
+  const identity = await put("moved", { project: "different" });
+  const wrongType = await put("an-activity", { type: "log-entry" });
+  const allBlocked = plan("--emit-prompt");
+  assert.deepEqual(recommendedIds(allBlocked), []);
+  assert.match(allBlocked.recommendation.reason, /all next briefs are blocked/i);
+  assert.doesNotMatch(allBlocked.prompt, /^[12]\./m);
+  assert.match(blockersFor(allBlocked, first)[0].detail, new RegExp(second));
+  assert.match(blockersFor(allBlocked, second)[0].detail, new RegExp(first));
+  assert.equal(blockersFor(allBlocked, self)[0].type, "self_dependency");
+  assert.match(blockersFor(allBlocked, unknown)[0].detail, /no verified shipped brief/);
+  assert.match(blockersFor(allBlocked, linked)[0].detail, /section "dependencies"/);
+  assert.match(blockersFor(allBlocked, bad)[0].detail, /Invalid depends_on/);
+  assert.match(blockersFor(allBlocked, invalid)[0].detail, /Unsafe scope path/);
+  assert.equal(blockersFor(allBlocked, closed)[0].type, "brief_status");
+  assert.match(blockersFor(allBlocked, duplicate)[0].detail, /Duplicate active brief/);
+  assert.equal(blockersFor(allBlocked, identity)[0].type, "brief_identity");
+  assert.match(blockersFor(allBlocked, wrongType)[0].detail, /type: brief/);
+  assert.equal(blockersFor(allBlocked, mistyped)[0].type, "unresolved_prerequisite");
+  assert.match(blockersFor(allBlocked, suffixed)[0].detail, /-draft\.md/);
+
+  const shipped = { status: "shipped", lane: "shipped", shipped_date: date, shipped_commit: "a".repeat(40),
+    receipt_sha256: "b".repeat(64), summary: "Shipped fixture prerequisite" };
+  for (const [field, value] of [
+    ["shipped_date", "2026-02-31"], ["shipped_commit", "pending"], ["receipt_sha256", "pending"],
+    ["shipped_commit", null], ["receipt_sha256", null], ["type", "log-entry"],
+  ]) {
+    const lane = field === "shipped_date" ? "shipped/2026-02" : "shipped/2026-01";
+    await put("missing", { ...shipped, [field]: value }, { lane });
+    const invalidEvidence = plan();
+    for (const dependent of [linked, unknown]) {
+      assert.match(blockersFor(invalidEvidence, dependent)[0].detail, /no verified shipped brief/, field);
+    }
+    await rm(path.join(vault, "projects/alpha/briefs", lane, `${id("missing")}.md`));
+  }
+  await put("missing", { ...shipped, receipt_sha256: "none", shipped_commit: "abc1234" }, { lane: "shipped/2026-01" });
+  assert.deepEqual(recommendedIds(plan()), [linked, unknown]);
+  const shippedId = await put("missing", shipped, { lane: "shipped/2026-01" });
+  const verified = plan();
+  assert.deepEqual(recommendedIds(verified), [linked, unknown]);
+  assert.equal(blockersFor(verified, suffixed)[0].type, "unresolved_prerequisite");
+  assert.match(blockersFor(verified, foreign)[0].detail, /unresolved prerequisite link "projects\/other\//);
+  await put("missing", { ...shipped, shipped_date: "2026-02-01" }, { lane: "shipped/2026-02" });
+  assert.deepEqual(recommendedIds(plan()), []);
+  await rm(path.join(vault, "projects/alpha/briefs/shipped/2026-02", `${shippedId}.md`));
+  await put("missing", {}, { lane: "now" });
+  assert.deepEqual(recommendedIds(plan()), []);
+});
+
+test("wave-plan explains incomplete metadata and overlap-only sequential fallback", async (t) => {
+  const { plan, put, vault } = await waveFixture(t);
+  const a = await put("a", { priority: 2 });
+  const b = await put("b", { depends_on: null });
+  const c = await put("c", { scope_paths: null });
+  const result = plan("--emit-prompt");
+  assert.deepEqual(recommendedIds(result), [a]);
+  assert.equal(result.recommendation.mode, "sequential");
+  assert.match(result.prompt, /missing depends_on/);
+  assert.match(result.prompt, /no extractable scope/);
+  assert.equal(blockersFor(result, b)[0].type, "missing_dependencies");
+  assert.equal(blockersFor(result, c)[0].type, "unknown_scope");
+  await put("b", { scope_paths: "src/a.mjs" });
+  await rm(path.join(vault, "projects/alpha/briefs/next", `${c}.md`));
+  const overlap = plan("--emit-prompt");
+  assert.deepEqual(recommendedIds(overlap), [a]);
+  assert.match(overlap.recommendation.reason, /No pair passed overlap-check/);
+  assert.match(overlap.prompt, /src\/a.mjs.*overlaps/);
+  const scope = "## Scope\n- `src/a.mjs`\n- `src/shared/*.mjs`\n";
+  await put("b", { scope_paths: "src/shared/b.mjs" });
+  await put("a", { priority: 2, scope_paths: null }, { body: scope });
+  const unresolved = plan("--emit-prompt");
+  assert.deepEqual(recommendedIds(unresolved), [a]);
+  assert.equal(unresolved.recommendation.mode, "sequential");
+  assert.match(unresolved.prompt, /unresolved scope token "src\/shared\/\*\.mjs"/);
+  await put("a", { priority: 2, scope_paths: "src/a.mjs" }, { body: scope });
+  assert.equal(plan().recommendation.mode, "parallel");
+  await put("a", { priority: 2, scope_paths: "src/spec.md", scope_specs: "delivery-wiki" }, {
+    body: "## Scope\n- `./src/spec.md`\n- `openspec/specs/delivery-wiki/spec.md#Purpose`\n",
+  });
+  assert.equal(plan().recommendation.mode, "parallel");
+});
+
+test("wave-plan is read-only across both roots in all output and error modes", async (t) => {
+  const { root, vault, repo, cli, put } = await waveFixture(t);
+  const a = await put("a", { github_issue: "https://github.com/team/alpha/issues/7" });
+  const { preload, calls } = await setupProviderProbe(root);
+  const invoke = (...args) => run(process.execPath, [...preload, cli, "--root", vault, ...args]);
+  gitIn(vault, "add", "projects");
+  const before = await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]);
+  assert.match(invoke("wave-plan"), new RegExp(a));
+  assert.match(invoke("wave-plan", "--json"), new RegExp(a));
+  assert.match(invoke("wave-plan", "--emit-prompt"), /Zero-Prompt Wave Decision Card/);
+  assert.match(invoke("wave-plan", "--help"), /--max-drivers.*--json.*--emit-prompt/);
+  assert.match(invoke("--help"), /wave-plan/);
+  for (const limit of ["0", "-1", "2.5", "bad", "9007199254740992"]) {
+    assert.throws(() => invoke("wave-plan", `--max-drivers=${limit}`), /positive safe integer/);
+  }
+  assert.throws(() => invoke("wave-plan", "--project", "missing"), /Unknown project/);
+  assert.doesNotThrow(() => invoke("wave-plan", "--online"));
+  assert.throws(() => invoke("wave-plan", "extra"), /takes no positional arguments/);
+  for (const option of ["--emit-prompt", "--max-drivers=2"]) {
+    assert.throws(() => invoke("brief-ship", "--project", "alpha", "--change-id", a, "--summary", "Fixture",
+      "--commit", "abc1234", option), /is only supported by wave-plan/);
+  }
+  assert.deepEqual(await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]), before);
+  gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/wrong.git");
+  assert.throws(() => invoke("wave-plan", "--project", "alpha", "--json"), /primary checkout binding is missing or unverified/);
+  assert.equal(await exists(calls), false, "planning makes no provider CLI calls");
+});
+
+test("Supervisor wave selection preserves the recommendation and gates all launches", async () => {
+  const skill = await readFile(new URL("release-train-supervisor/SKILL.md", skills), "utf8");
+  const [wave] = skill.split("## 2. Present a Zero-Prompt Wave Decision Card")[1].split("## 3.");
+  assert.match(wave, /operator asks to plan the next wave, or when resuming with an empty[\s\S]*?wave-plan --project <name> --json/);
+  assert.match(wave, /Keep a safe wave of A\s+and B when excluded C overlaps A/);
+  assert.match(wave, /sequential recommendation and its\s+blocker when the planner reports sequential mode/);
+  assert.match(wave, /next lane is empty or all entries are blocked[\s\S]*?only option 3 with no selectable dispatch\s+target/);
+  assert.match(wave, /single digit selects an available option on the current card/);
+  assert.match(wave, /read back the current lanes[\s\S]*?Obtain explicit confirmation and verify each\s+applicable phase grant before launch/);
+  assert.match(wave, /either dispatch option, compare each selected brief with every active Driver's\s+`briefs\/now\/` brief in the same project using `overlap-check`/);
+  assert.match(wave, /active scope cannot be verified,[\s\S]*?show the blockers and present a refreshed card/);
+  assert.match(wave, /carry no dispatch or promotion authority/);
+});
+
+test("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
+  const root = privateFixtureDirectory(await scratch(t));
+  const dir = path.join(root, exampleId);
+  await mkdir(dir, { mode: 0o700 });
+  const args = [handoverCli, "--records-dir", root, "--change-id", exampleId];
+  const head = "a".repeat(40);
+  const planDigest = "b".repeat(64);
+  const input = {
+    schema_version: 1, change_id: exampleId, state: "blocked", stage: "freeze-ready", head,
+    planCommit: head, planDigest, packets: { completed: 1, total: 1 }, gates: { test: "pass" },
+    pr: null, blocker: "Awaiting a decision", next_action: "Read Supervisor decision",
+    updated_at: "2026-01-12T12:00:00Z",
+  };
+  const publish = (record) => run(process.execPath, [...args, "--json", JSON.stringify(record)]);
+  const decision = (at = "2026-01-12T12:01:00Z", digest = planDigest) => JSON.parse(run(process.execPath, [
+    ...args, "--read-decision", "--at", at, "--max-age-seconds", "180", "--stage", "freeze-ready",
+    "--plan-commit", head, "--plan-digest", digest,
+  ]));
+  assert.equal(decision().status, "missing");
+  publish(input);
+  const original = await read(dir, "driver-handover.json");
+  assert.deepEqual(JSON.parse(original), input);
+  assert.throws(() => publish({ ...input, state: "completed", stage: "shipped" }), /pages_parity/);
+  assert.throws(() => publish({ ...input, packets: { completed: 2, total: 1 } }), /packets/);
+  assert.equal(await read(dir, "driver-handover.json"), original);
+  assert.deepEqual(await readdir(dir), ["driver-handover.json"]);
+  publish({ ...input, state: "completed", stage: "shipped", gates: { pages_parity: "pass", local_sync: "pass" } });
+  assert.equal(JSON.parse(await read(dir, "driver-handover.json")).blocker, null);
+
+  const approved = {
+    schema_version: 1, change_id: exampleId, decision_id: "example-approval", action: "approve-and-run",
+    planCommit: head, planDigest, summary: "Literal ${shell-like syntax}", issued_at: input.updated_at,
+    grants: { max_packets: 5, budget_usd: 20, change_cap_usd: 25 },
+  };
+  await write(dir, "supervisor-decision.json", JSON.stringify(approved));
+  assert.deepEqual(decision().decision, approved);
+  assert.equal(decision("2026-01-12T12:04:00Z").status, "stale");
+  assert.equal(decision(undefined, "c".repeat(64)).status, "mismatch");
+  await write(dir, "supervisor-decision.json", JSON.stringify({ ...approved, instructions: ["unexpected"] }));
+  assert.equal(decision().status, "invalid");
+  await write(dir, "supervisor-decision.json", JSON.stringify(approved).replace('"action":', '"action":"stop","action":'));
+  assert.equal(decision().status, "invalid");
+
+  const outside = path.join(root, "outside");
+  await mkdir(outside, { mode: 0o700 });
+  await write(outside, "handover.json", original);
+  await rename(path.join(dir, "driver-handover.json"), path.join(dir, "saved.json"));
+  await symlink(path.join(outside, "handover.json"), path.join(dir, "driver-handover.json"));
+  assert.throws(() => publish(input), /regular file/);
+  assert.equal(await read(outside, "handover.json"), original);
+  assert.throws(() => run(process.execPath, [handoverCli, "--records-dir", root, "--change-id", "../outside", "--read-decision"]), /change ID/);
+});
+
+test("Windows handover retries verify staged identity and bytes before publication",async(t)=>{
+  const {publishHandover}=await import(new URL("release-train-supervisor/scripts/handover-write.mjs",skills));
+  const root=privateFixtureDirectory(await scratch(t));
+  const directory=path.join(root,exampleId);
+  await mkdir(directory,{mode:0o700});
+  const final=path.join(directory,"driver-handover.json");
+  const record={schema_version:1,change_id:exampleId,state:"working",stage:"implementing",head:"a".repeat(40),
+    packets:{completed:0,total:0},gates:{},pr:null,blocker:null,next_action:"Implement",updated_at:"2026-01-12T12:00:00Z"};
+  publishHandover(root,exampleId,record);
+  const original=await readFile(final);
+  const abandoned = path.join(directory, ".driver-handover-00000000-0000-4000-8000-000000000001.tmp");
+  fs.linkSync(final, abandoned);
+  publishHandover(root, exampleId, record);
+  assert.equal(await exists(abandoned), false);
+  assert.equal((await lstat(final)).nlink, 1);
+  const next={...record,state:"ready",stage:"finish-ready",next_action:"Report"};
+  const busy=Object.assign(new Error("locked"),{code:"EPERM"});
+  for(const change of ["replace-inode","modify-bytes"]) {
+    let staging, attempts=0, changed;
+    assert.throws(()=>publishHandover(root,exampleId,next,{
+      platform:"win32",
+      rename(source){staging=source;attempts++;throw busy;},
+      wait(){
+        const bytes=fs.readFileSync(staging);
+        if(change==="replace-inode"){
+          fs.renameSync(staging,path.join(directory,"old-staging"));
+          changed=bytes;
+        }else{
+          changed=Buffer.from(bytes);
+          changed[0]=0;
+        }
+        fs.writeFileSync(staging,changed);
+      },
+    }),/Staged handover identity or bytes changed/);
+    assert.equal(attempts,1);
+    assert.deepEqual(await readFile(staging),changed);
+    assert.deepEqual(await readFile(final),original);
+  }
+  let attempts=0;
+  publishHandover(root,exampleId,next,{platform:"win32",wait(){assert.deepEqual(fs.readFileSync(final),original);},
+    rename(from,to){if(++attempts===1)throw busy;fs.renameSync(from,to);}});
+  assert.equal(attempts,2);
+  assert.deepEqual(JSON.parse(await readFile(final,"utf8")),next);
+});
+
+test("POSIX handovers bind a legacy records-root alias to its private canonical directory",
+  { skip: process.platform === "win32" }, async t => {
+    const { publishHandover } = await loadSupervisor("handover-write");
+    const root = await scratch(t);
+    const records = path.join(root, "records");
+    const alias = path.join(root, "alias");
+    await mkdir(path.join(records, exampleId), { recursive: true, mode: 0o700 });
+    await symlink(records, alias);
+    const record = { schema_version: 1, change_id: exampleId, state: "working", stage: "implementing",
+      head: "a".repeat(40), packets: { completed: 0, total: 0 }, gates: {}, pr: null, blocker: null,
+      next_action: "Implement", updated_at: "2026-01-12T12:00:00Z" };
+    publishHandover(alias, exampleId, record);
+    assert.deepEqual(JSON.parse(await readFile(path.join(records, exampleId, "driver-handover.json"), "utf8")), record);
+  });
+
+test("Driver handover reports only to the same qualified Herdr pane and preserves native ownership", { skip: process.platform === "win32" }, async (t) => {
+  const root = await scratch(t);
+  const dir = path.join(root, exampleId);
+  await mkdir(dir, { mode: 0o700 });
+  const mock = path.join(root, "herdr");
+  await writeFile(mock, [
+    "#!/usr/bin/env node",
+    'import { readFileSync, appendFileSync } from "node:fs";',
+    'const args = process.argv.slice(2);',
+    'if (JSON.parse(readFileSync(process.env.fixture_handover)).state !== "blocked") process.exit(6);',
+    'appendFileSync(process.env.fixture_calls, JSON.stringify(args) + "\\n");',
+    'const mode = process.env.fixture_owner;',
+    'const pane = { pane_id: mode === "mismatch" ? "w2:p3" : "w1:p2", terminal_id: "fixture-terminal" };',
+    'if (args[0] === "agent" && mode === "unknown") { console.error("{}"); process.exitCode = 1; }',
+    'else if (args[0] === "agent" && mode === "plain") { console.error(JSON.stringify({ error: { code: "agent_not_found" } })); process.exitCode = 1; }',
+    'else if (args[0] === "agent") console.log(JSON.stringify({ result: { agent: { ...pane, agent: mode } } }));',
+    'else if (args[1] === "get") console.log(JSON.stringify({ result: { pane } }));',
+  ].join("\n"), { mode: 0o700 });
+  const record = {
+    schema_version: 1, change_id: exampleId, state: "blocked", stage: "finish-ready", head: "a".repeat(40),
+    packets: { completed: 0, total: 0 }, gates: {}, pr: null, blocker: "Awaiting finish authority",
+    next_action: "Retain the reviewed candidate", updated_at: "2026-01-12T12:00:00Z",
+  };
+  const args = [handoverCli, "--records-dir", root, "--change-id", exampleId, "--json", JSON.stringify(record), "--report-herdr"];
+  const get = ["agent", "get", "w1:p2"];
+  const state = ["pane", "report-agent", "w1:p2", "--source", "openspec-delivery",
+    "--agent", "openspec-delivery", "--state", "blocked"];
+  const cases = [
+    ["plain", "w1:p2", "agent", [get, ["pane", "get", "w1:p2"], state]],
+    ["openspec-delivery", "w1:p2", "agent", [get, state]],
+    ["codex", "w1:p2", "metadata", [get, ["pane", "report-metadata", "w1:p2", "--source",
+      "openspec-delivery", "--token", "delivery_stage=finish-ready"]]],
+    ["unknown", "w1:p2", "unavailable", [get]],
+    ["mismatch", "w1:p2", "unavailable", [get]],
+    ["plain", "-invalid", "skipped", []],
+  ];
+  for (const [index, [owner, pane, status, expected]] of cases.entries()) {
+    const calls = path.join(root, `calls-${index}.jsonl`);
+    const env = { ...process.env, PATH: root + path.delimiter + process.env.PATH, HERDR_ENV: "1",
+      HERDR_PANE_ID: pane, HERDR_BIN_PATH: "untrusted-relative", fixture_owner: owner, fixture_calls: calls,
+      fixture_handover: path.join(dir, "driver-handover.json") };
+    assert.deepEqual(JSON.parse(run(process.execPath, args, { env })), { status: "written", herdr: status });
+    const observed = await exists(calls) ? (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse) : [];
+    assert.deepEqual(observed, expected);
+  }
+});

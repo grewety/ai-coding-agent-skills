@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse, stringify } from "yaml";
 import { execFixtureSync } from "./test-shards.mjs";
 
@@ -101,3 +101,60 @@ export async function setupProviderProbe(root) {
 }
 
 export { date, digest, exampleId, exists, gitIn, markdown, note, privateNote, read, run, scratch, shell, skills, wiki, write };
+
+export const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
+export function boot(init, root, hooks) {
+  const { previewId } = init(root, { dryRun: true });
+  return init(root, { confirm: true, previewId }, hooks);
+}
+export function commitFixture(root) {
+  gitIn(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "initial");
+}
+export async function seedExistingBrief(root, project, slug, title) {
+  const { generateChangeId } = await loadWiki("lib");
+  const id = generateChangeId(slug);
+  await write(root, `projects/${project}/briefs/now/${id}.md`, markdown({
+    data: { type: "brief", project, slug, title, change_id: id, lane: "now", status: "brief", depends_on: "none", updated: date },
+    body: "# Brief\n",
+  }));
+  return id;
+}
+export const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
+
+export async function repoPair(t, remote = "https://github.com/team/alpha.git") {
+  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
+  for (const dir of [vault, repo]) {
+    await mkdir(dir);
+    gitIn(dir, "init", "-qb", "main");
+  }
+  gitIn(repo, "remote", "add", "origin", remote);
+  return { root, vault, repo };
+}
+
+function stagedBinding(error) {
+  return String(error.stderr ?? error.message).match(/Merge the proposed binding from "([^\r\n]+)", then rerun/)?.[1];
+}
+
+export async function registerProject(root, vault, apply) {
+  const tmp = await realpath(await mkdtemp(path.join(root, "bindings-")));
+  const local = path.join(vault, privateNote);
+  const original = await readFile(local);
+  const env = ["TMPDIR", "TMP", "TEMP"].map((key) => [key, process.env[key]]);
+  let proposal;
+  try {
+    for (const [key] of env) process.env[key] = tmp;
+    assert.throws(apply, (error) => Boolean(proposal = stagedBinding(error)));
+  } finally {
+    for (const [key, value] of env) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  assert.deepEqual(await readFile(local), original);
+  assert.ok(path.isAbsolute(proposal));
+  const relative = path.relative(tmp, await realpath(proposal));
+  assert.ok(relative && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..");
+  assert.ok((await lstat(proposal)).isFile());
+  await writeFile(local, await readFile(proposal));
+  return apply();
+}

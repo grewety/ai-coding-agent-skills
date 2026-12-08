@@ -27,11 +27,16 @@ export function nativeFixtureConcurrencyFromEnv(options = {}, env = process.env)
   return nativeFixtureConcurrency({ ...options, override: env?.AI_SKILLS_TEST_CONCURRENCY });
 }
 
+const deliveryOperationsSuites = [
+  "delivery-operations-briefs.test.mjs",
+  "delivery-operations-supervisor.test.mjs",
+  "delivery-operations.test.mjs",
+];
 const PORTABLE_TEST_FILES = [
   "change-guard.test.mjs",
   "ci-supply-chain.test.mjs",
   "claude-packaging.test.mjs",
-  "delivery-operations.test.mjs",
+  ...deliveryOperationsSuites,
   "delivery-status.test.mjs",
   "evidence-retention.test.mjs",
   "executable-specs-and-tdd.test.mjs",
@@ -185,7 +190,8 @@ function testFiles(filenames, root) {
     ["low-touch-delivery.test.mjs", 68],
   ]);
   const parallelism = availableParallelism();
-  const standalone = new Set(["delivery-operations.test.mjs", "git-environment.test.mjs", "local-profile-installation.test.mjs", "native-installation.test.mjs", "agent-setup.test.mjs"]);
+  const inheritPath = new Set([...deliveryOperationsSuites, "git-environment.test.mjs"]);
+  const standalone = new Set([...inheritPath, "local-profile-installation.test.mjs", "native-installation.test.mjs", "agent-setup.test.mjs"]);
   const sources = new Map(filenames.map(name => [name, readFileSync(path.join(directory, name), "utf8")]));
   const fileDuration = name => sourceDuration(sources.get(name));
   const small = filenames.filter(name => !shardCounts.has(name) && !standalone.has(name) &&
@@ -214,7 +220,7 @@ function testFiles(filenames, root) {
     mkdirSync(home, { mode: 0o700 });
     mkdirSync(temporary, { mode: 0o700 });
     const env = {
-      PATH: ["delivery-operations.test.mjs", "git-environment.test.mjs"].includes(name) ? process.env.PATH : "/usr/bin:/bin",
+      PATH: inheritPath.has(name) ? process.env.PATH : "/usr/bin:/bin",
       LC_ALL: "C",
       HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
       XDG_CACHE_HOME: path.join(home, "cache"), XDG_STATE_HOME: path.join(home, "state"),
