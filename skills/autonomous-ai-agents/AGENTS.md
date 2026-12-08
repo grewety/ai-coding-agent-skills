@@ -77,7 +77,10 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Verification
 
-Run `npm test` and `npm run build`. Confirm the generated package advertises
+Run `npm test` and `npm run build`. Verify that the reviewer ships at most 42
+files, every script is at most 41,500 bytes, and `SKILL.md` is at most 5,800 characters.
+
+Confirm the generated package advertises
 `SKILL.md`, `references/worker-handoff.md`, `references/terminal-adapters.md`,
 `scripts/orchestration-core.mjs`,
 `scripts/terminal-adapters.mjs`, `scripts/worker-handoff.mjs`, `scripts/herdr_panes.py`,
@@ -88,9 +91,9 @@ Run `npm test` and `npm run build`. Confirm the generated package advertises
 `scripts/detect-agents.mjs`, `scripts/role-config.mjs`,
 `scripts/runtime-version.mjs`, and `scripts/setup.mjs`.
 
-Verify the 42-file package, implementer CLI, runtime helpers and references alongside the
-Direct-CLI reviewer. They must be
-byte-identical in the individual skill and optional orchestration bundle,
+Verify the implementer CLI, runtime helpers and references alongside the
+Direct-CLI reviewer. They must be byte-identical in the individual skill
+and optional orchestration bundle,
 with nine skills and four bundles advertised. Synthetic tests cover
 offline admission and containment checks. Packaged live qualification
 requires a separate grant for the exact runtime, authority and export inputs.

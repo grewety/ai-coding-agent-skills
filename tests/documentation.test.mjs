@@ -455,7 +455,7 @@ test("operator configuration documentation covers every advertised client and ex
   const root = new URL("../", import.meta.url);
   const { CANDIDATE_RECORDS, resolveRoleConfiguration, preparePromptTransport } = await import(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/scripts/terminal-adapters.mjs", root));
   const terminalGuide = await readFile(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md", root), "utf8");
-  const [adaptersDoc, runtimeDoc] = terminalGuide.split("\n## Packaged implementer command\n");
+  const [adaptersDoc, runtimeDoc] = terminalGuide.split("\n# Packaged implementer command\n");
   assert.ok(runtimeDoc, "terminal-adapters.md must include the exclusive implementer contract");
   const readmeSource = await readFile(new URL("README.md", root), "utf8");
 

@@ -54,7 +54,7 @@ test("well-known build publishes every skill and all advertised files", async ()
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
         if (skill.name === "autonomous-implementation-review" && file.startsWith("scripts/")) {
-          assert.ok(info.size < 46_000, `${file} is ${info.size} bytes`);
+          assert.ok(info.size <= 41_500, `${file} is ${info.size} bytes`);
         }
       }
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
@@ -62,7 +62,8 @@ test("well-known build publishes every skill and all advertised files", async ()
       assert.equal(frontmatterField(source, "description"), skill.description);
       if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.6");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.2");
-      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.5");
+      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.6");
+      if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= 5_800, `SKILL.md is ${source.length} characters`);
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
         assert.deepEqual(await readFile(path.join(endpoint, skill.name, file)), await readFile(path.join(root, "skills", category, skill.name, file)));

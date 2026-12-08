@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Give every reviewer script at least 4,500 bytes of headroom under the
+  46,000-byte cap in `autonomous-implementation-review` 0.38.6
+  (`autonomous-orchestration` 1.28.6). Restore the reviewer package inventory
+  checks, correct the implementer reference outline, and use long-path handling
+  in the Windows Python fixture.
 - Project current spec sizes after OpenSpec archive and check native CI shard
   expectations in the local candidate gate.
 - Share Windows long-path handling and cancellation across reviewer transports

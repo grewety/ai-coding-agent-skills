@@ -5,11 +5,11 @@ import { link, lstat, unlink } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { absolute, digest, equal, fields, fileLimit, git, hash, jsonBytes, maxPackets, need, parseStrictJson, relative, separate, sha, text, utf8, uuid } from "./review-inputs.mjs";
-import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
+import { readClosed, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
-import { charterReadOnlyBoundary } from "./orchestration-core.mjs";
-import { reviewAuthority, reviewPacketCount, reviewPacketLimit, usdMicros } from "./low-touch-policy.mjs";
+export { createReviewValidation } from "./orchestration-core.mjs";
+import { chargedTokens, reviewAuthority, reviewPacketCount, reviewPacketLimit, usdMicros } from "./low-touch-policy.mjs";
 
 export function createDirectPacket({ verifyDirectPacket, receiptContext, ReceiptFramingError }) {
   return function directPacket(request, expect, prepared, index, launch, stdout) {
@@ -88,7 +88,6 @@ export function verifyReviewContainmentPolicy(request, policy, command) {
 
 // An attachment is redundant only when the reviewed postimage is present and
 // byte-identical. Gate and targeted-fix evidence remains independently named.
-export { deduplicateAttachments } from "./review-inputs.mjs";
 
 export async function trustedJson(file, excluded, privateFile = false) {
   need(absolute(file) && excluded.every((root) => separate(file, root)), "Trusted configuration overlaps the checkout or review records");
@@ -235,137 +234,6 @@ export function replayPacketSchedule(events, concurrency, packets, probePassed) 
 
 
 export { auditClaudeStream, auditPiStream } from "./review-direct-adapters.mjs";
-
-export function createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical }) {
-function inventory(value) {
-  need(plain(value) && Object.keys(value).length <= 256 &&
-    Object.entries(value).every(([name, sha256]) => relative(name) && digest(sha256)), "Invalid approved file inventory");
-}
-
-function validateReviewRequest(request) {
-  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry", "receiptSchemaVersion", "containmentClassification", "standalone"]);
-  need(request.standalone === undefined || request.standalone === true && !request.policy && request.mode === "candidate",
-    "Invalid standalone review selection");
-  need(request.reviewProtocol === undefined || request.reviewProtocol === "incremental-v1" && request.policy,
-    "Unsupported or unbound review protocol");
-  need(request.receiptSchemaVersion === undefined || request.receiptSchemaVersion === 2 && request.mode === "approach",
-    "Unsupported receipt schema version");
-  need(request.containmentClassification === undefined || request.mode === "approach" && request.policy &&
-    request.containmentClassification === "charter-v1" &&
-    request.snapshot?.record?.charter?.boundaries?.includes(charterReadOnlyBoundary), "Unbound containment classification");
-  if (request.packetRetry !== undefined) {
-    const retry = request.packetRetry;
-    fields(retry, ["priorDirectory", "priorStatusSha256", "priorRequestPath", "priorRequestSha256", "packets"], "packet retry");
-    need(request.reviewProtocol === "incremental-v1" && request.mode === "candidate" &&
-      absolute(retry.priorDirectory) && absolute(retry.priorRequestPath) &&
-      separate(retry.priorDirectory, retry.priorRequestPath) && digest(retry.priorStatusSha256) &&
-      digest(retry.priorRequestSha256) && Array.isArray(retry.packets) && retry.packets.length > 0 &&
-      retry.packets.length <= maxPackets && retry.packets.every((packet, index) =>
-        Number.isSafeInteger(packet) && packet >= 1 && packet <= maxPackets &&
-        (index === 0 || retry.packets[index - 1] < packet)), "Invalid packet retry binding");
-  }
-  need(request.schemaVersion === 1 && ["candidate", "approach"].includes(request.mode) && uuid(request.session), "Invalid review request version, mode or session");
-  const w = request.worker;
-  validateRequest(w);
-  need(plain(w?.identity) && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(w.identity.change) &&
-    absolute(w.identity.workspace) && plain(w.authority) && w.identity.role === (request.mode === "candidate" ? "reviewer" : "approach-reviewer") &&
-    ![w.identity.implementerSession, w.authority.authorSession, w.authority.orchestrator].includes(request.session), "Invalid independent worker binding");
-  inventory(w.identity.inputs);
-  if (!request.standalone) validatePlanningInputs(w.identity.change, w.identity.inputs, undefined, Boolean(request.policy));
-  if (request.policy !== undefined) {
-    fields(request.policy, ["parent", "target"], "integrated policy binding", ["planningModes", "finishReference"]);
-    need(sha(request.policy.parent) && sha(request.policy.target) &&
-      (request.policy.finishReference === undefined || request.mode === "candidate" && text(request.policy.finishReference)),
-    "Invalid integrated policy binding");
-  }
-  if (request.fileAcceptance !== undefined) {
-    need(Array.isArray(request.fileAcceptance) && request.fileAcceptance.length > 0 && request.fileAcceptance.length <= 256,
-      "Invalid file-specific acceptance list");
-    for (const entry of request.fileAcceptance) {
-      fields(entry, ["packet", "path", "criterion"], "file-specific acceptance");
-      need(Number.isSafeInteger(entry.packet) && entry.packet > 0 && relative(entry.path) && text(entry.criterion) &&
-        !w.acceptance.includes(entry.criterion), "File-specific acceptance requires a packet and canonical path");
-    }
-    need(new Set(request.fileAcceptance.map(canonical)).size === request.fileAcceptance.length, "Duplicate file-specific acceptance");
-  }
-  inventory(request.attachments);
-  fields(request.limits, ["diffBytes"], "packet limits");
-  need(Number.isSafeInteger(request.limits.diffBytes) && request.limits.diffBytes >= 256 &&
-    request.limits.diffBytes <= 64 * 1024, "Invalid diff packet limit");
-  const s = request.snapshot;
-  if (request.mode === "candidate") {
-    fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix", "localFix", "citationPrior"]);
-    if (request.standalone) need(Object.keys(w.identity.inputs).length === 0 && s.plan === s.base &&
-      s.planDigest === hash(jsonBytes({ base: s.base })) && !s.archiveEvidence && !s.prFix && !s.localFix,
-    "Standalone identity must use the exact diff base and an empty planning inventory");
-    if (s.citationPrior !== undefined) {
-      const prior = s.citationPrior;
-      fields(prior, ["declaration", "directory", "statusSha256", "request", "requestSha256", "export", "exportSha256"],
-        "citation review predecessor");
-      need(!request.packetRetry && !s.prFix && !s.localFix && !s.archiveEvidence &&
-        relative(prior.declaration) && Object.hasOwn(request.attachments, prior.declaration) &&
-        [prior.directory, prior.request, prior.export].every(absolute) &&
-        [prior.statusSha256, prior.requestSha256, prior.exportSha256].every(digest), "Invalid citation review predecessor");
-    }
-    if (s.archiveEvidence !== undefined) inventory(s.archiveEvidence);
-    if (s.localFix !== undefined) {
-      const fix = s.localFix;
-      fields(fix, ["declaration", "parent", "parentDirectory", "parentStatusSha256", "parentRequestPath", "parentRequestSha256", "parentExport", "parentExportSha256", "impacted"], "local fix scope");
-      need(request.reviewProtocol === "incremental-v1" && !request.packetRetry && !s.prFix && !s.archiveEvidence &&
-        relative(fix.declaration) && Object.hasOwn(request.attachments, fix.declaration) && sha(fix.parent) && fix.parent === s.base &&
-        [fix.parentDirectory, fix.parentRequestPath, fix.parentExport].every(absolute) &&
-        separate(fix.parentDirectory, fix.parentRequestPath) && separate(fix.parentDirectory, fix.parentExport) &&
-        separate(fix.parentRequestPath, fix.parentExport) &&
-        [fix.parentStatusSha256, fix.parentRequestSha256, fix.parentExportSha256].every(digest) &&
-        Array.isArray(fix.impacted) && fix.impacted.length <= 256 && fix.impacted.every(relative) &&
-        equal(fix.impacted, [...new Set(fix.impacted)].sort()), "Invalid local fix scope");
-    }
-    if (s.prFix !== undefined) {
-      fields(s.prFix, ["declaration", "source", "impacted"], "PR-fix review scope", ["acceptance"]);
-      need(request.policy && s.base !== s.plan && !s.archiveEvidence && relative(s.prFix.declaration) &&
-        relative(s.prFix.source) && s.prFix.source !== s.prFix.declaration &&
-        [s.prFix.declaration, s.prFix.source].every((file) => Object.hasOwn(request.attachments, file)) && Array.isArray(s.prFix.impacted) &&
-        s.prFix.impacted.length <= 256 && s.prFix.impacted.every(relative) &&
-        equal(s.prFix.impacted, [...new Set(s.prFix.impacted)].sort()), "Invalid PR-fix review scope");
-      if (s.prFix.acceptance !== undefined) {
-        const edge = s.prFix.acceptance;
-        fields(edge, ["reviewedParent", "acceptanceChild", "taskIds"], "PR-fix acceptance edge");
-        need(sha(edge.reviewedParent) && edge.reviewedParent !== s.base && edge.acceptanceChild === s.base &&
-          Array.isArray(edge.taskIds) && edge.taskIds.length && new Set(edge.taskIds).size === edge.taskIds.length &&
-          edge.taskIds.every((id) => typeof id === "string" && /^\d+\.\d+$/.test(id)), "Invalid PR-fix acceptance edge");
-      }
-    }
-    if (s.harness !== undefined) need(relative(s.harness) && Object.hasOwn(request.attachments, s.harness), "Missing harness attachment");
-    need([s.base, s.target, s.plan].every(sha) && [s.planDigest, s.diffSha256].every(digest) &&
-      s.target === w.identity.candidate && s.plan === w.identity.plan && s.planDigest === w.identity.planDigest, "Candidate identity mismatch");
-    need(Array.isArray(s.gates) && s.gates.length > 0, "Missing retained gates");
-    for (const gate of s.gates) {
-      fields(gate, ["command", "commit", "exitCode", "evidence"], "gate");
-      need(text(gate.command) && gate.commit === s.target && gate.exitCode === 0 &&
-        Object.hasOwn(request.attachments, gate.evidence), "Invalid or unexported candidate gate evidence");
-    }
-  } else {
-    fields(s, ["record", "correction", "authority", "priorLaunches"], "approach snapshot");
-    fields(s.record, ["schemaVersion", "change", "goal", "charter", "binding", "passRule", "budget",
-      "cumulativeCycles", "entries", "ledger"], "convergence record");
-    fields(s.record.charter, ["clauses", "boundaries", "tasks", "gates"], "review charter");
-    if (s.correction !== null) fields(s.correction, ["verified", "reference", "strictExitCode", "metadataExitCode",
-      "beforeInputs", "amendedInputs"], "planning correction");
-    need(s.record?.change === w.identity.change && (s.record.binding?.client === "claude-code" || s.record.binding?.route === "direct-cli") &&
-      Array.isArray(s.priorLaunches) && s.priorLaunches.length <= 1 &&
-      (s.correction === null || plain(s.correction)), "Invalid approach identity");
-    for (const prior of s.priorLaunches) {
-      fields(prior, ["request", "expect", "export", "output"], "prior launch");
-      need(Object.values(prior).every(absolute), "Invalid retained launch references");
-    }
-    fields(s.authority, ["reference", "write", "validate", "review"], "approach authority");
-    need(text(s.authority.reference) && s.authority.review === true &&
-      [s.authority.write, s.authority.validate].every((v) => typeof v === "boolean"), "Invalid approach authority");
-  }
-}
-
-return validateReviewRequest;
-}
 
 export function createFixInputValidators({ planningPrefix, tree, blob, reviewBlobs, normalizeTasks }) {
 function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
@@ -599,43 +467,6 @@ export async function publishPreparedAdmission(temporary, file, costFile, contro
   } finally { await unlink(costStage); }
 }
 
-export function scanExport(name, bytes) {
-  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
-    "Suspect export path");
-  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
-  const source = utf8(bytes);
-  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
-    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
-    "Suspect export content");
-}
-
-export function packetize(diff, entries, limit, fits = () => true) {
-  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
-  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
-  const result = [];
-  let current = { diff: "", paths: [], units: [] };
-  for (const [file, section] of sections.entries()) {
-    const [header, ...hunks] = section.split(/(?=^@@ )/m);
-    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
-    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
-    for (const [part, unit] of units.entries()) {
-      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
-      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
-        !fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit))) {
-        result.push(current);
-        current = { diff: "", paths: [], units: [] };
-      }
-      need(fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit), "Whole packet Read budget exceeded");
-      current.diff += unit;
-      current.paths = [...new Set([...current.paths, ...entries[file].paths])].sort();
-      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
-    }
-  }
-  result.push(current);
-  need(result.length <= maxPackets, "Diff packet count limit exceeded");
-  return result;
-}
-
 const spendCaps = (policy) => ({ maxReviews: policy.maxReviews,
   ...(policy.budget ? policy.budget.mode === "tokens" ? { maxChangeTokens: policy.budget.maxChangeTokens } : {} :
     { maxTotalUsd: policy.maxTotalUsd }),
@@ -734,3 +565,127 @@ export const timestamp = (value) => {
 };
 
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
+
+export function validateSettlement(entry, record) {
+  if (record?.budget) {
+    const tokens = record.budget.mode === "tokens";
+    fields(entry, ["schemaVersion", "attempt", "requestSha256", "statusSha256", "settledAt", "openCitations", "citationResolved",
+      ...(tokens ? ["chargedTokens", "telemetry", ...(record.tokenInvocations ? ["launches"] : [])] : [])], "versioned review settlement");
+    need(entry.schemaVersion === 2 && entry.attempt === record.attempt && entry.requestSha256 === record.requestSha256 &&
+      digest(entry.statusSha256) && typeof entry.openCitations === "boolean" && typeof entry.citationResolved === "boolean" &&
+      (!entry.citationResolved || record.citationPriorStatus !== null && !entry.openCitations) && (!tokens || (record.tokenInvocations ?
+        chargedTokens(record, entry.telemetry, entry.launches) === entry.chargedTokens :
+        Number.isSafeInteger(entry.chargedTokens) && entry.chargedTokens >= 0 && entry.chargedTokens <= record.upperTokens)),
+    "Invalid retained versioned review settlement");
+    timestamp(entry.settledAt);
+    return;
+  }
+  fields(entry, ["schemaVersion", "attempt", "requestSha256", "statusSha256", "reservedUsdMicros",
+    "settledUsdMicros", "telemetry", "settledAt"], "review settlement");
+  need(record && entry.schemaVersion === 1 && entry.attempt === record.attempt &&
+    entry.requestSha256 === record.requestSha256 && digest(entry.statusSha256) &&
+    entry.reservedUsdMicros === record.upperUsdMicros && Number.isSafeInteger(entry.settledUsdMicros) &&
+    entry.settledUsdMicros >= 0 && entry.settledUsdMicros <= record.upperUsdMicros &&
+    ["reported", "partial", "absent"].includes(entry.telemetry) &&
+    (entry.telemetry !== "absent" || entry.settledUsdMicros === record.upperUsdMicros), "Invalid retained review settlement");
+  timestamp(entry.settledAt);
+}
+
+export function legacySettlement(scope, packets) {
+  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0 &&
+    Number.isSafeInteger(scope.upperUsdMicros) && scope.upperUsdMicros > 0 &&
+    scope.upperUsdMicros % scope.invocations === 0, "Invalid review reservation cost");
+  const maxPacketMicros = scope.upperUsdMicros / scope.invocations;
+  if (packets !== undefined && !Array.isArray(packets)) throw new Error("Malformed review cost telemetry");
+  if (Array.isArray(packets) && packets.length > scope.invocations) throw new Error("Malformed review cost telemetry");
+  if (Array.isArray(packets) && packets.some((packet) => packet?.state === "malformed")) {
+    throw new Error("Malformed review cost telemetry");
+  }
+  if (Array.isArray(packets) && Array.from(packets).some((packet) => !packet ||
+    !["present", "absent"].includes(packet.state) || packet.state === "present" &&
+    (!Number.isSafeInteger(packet.usdMicros) || packet.usdMicros < 0 ||
+      packet.usdMicros > maxPacketMicros))) throw new Error("Malformed review cost telemetry");
+  const hasReported = Array.isArray(packets) && packets.some((packet) => packet.state === "present");
+  const reported = hasReported && packets.every((packet) => packet.state === "present");
+  const settledUsdMicros = hasReported ? packets.reduce((total, packet) =>
+    total + (packet.state === "present" ? packet.usdMicros : maxPacketMicros), 0) : scope.upperUsdMicros;
+  const telemetry = reported ? "reported" : settledUsdMicros === scope.upperUsdMicros ? "absent" : "partial";
+  need(Number.isSafeInteger(settledUsdMicros) && settledUsdMicros <= scope.upperUsdMicros, "Malformed review cost telemetry");
+  return { schemaVersion: 1, reservedUsdMicros: scope.upperUsdMicros, settledUsdMicros, telemetry };
+}
+
+export function simpleGitConfig(config) {
+  let section = "", format = false;
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const header = /^\[([A-Za-z][A-Za-z0-9.-]*)(?: "[A-Za-z0-9._/-]+")?\]$/.exec(line);
+    if (header) { section = header[1].toLowerCase(); if (!["core", "user", "commit", "remote", "branch"].includes(section)) return false; continue; }
+    const item = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*([^\\"#;]*)$/.exec(line);
+    if (!section || !item || /[\x00-\x1f\u007f]/.test(item[2])) return false;
+    const key = item[1].toLowerCase(), value = item[2].trim().toLowerCase();
+    if (section === "core" && !["repositoryformatversion", "filemode", "bare", "logallrefupdates", "hookspath",
+      "ignorecase", "symlinks", "precomposeunicode"].includes(key)) return false;
+    if (section === "core" && !["repositoryformatversion", "hookspath"].includes(key) && !["true", "false"].includes(value)) return false;
+    if (section === "commit" && (key !== "gpgsign" || !["true", "false"].includes(value))) return false;
+    if (section === "remote" && !["url", "fetch"].includes(key) || section === "branch" && !["remote", "merge"].includes(key)) return false;
+    if (section === "core" && key === "repositoryformatversion") { if (value !== "0") return false; format = true; }
+    if (section === "core" && key === "bare" && value !== "false") return false;
+  }
+  return format;
+}
+
+export function deduplicateAttachments(request, files, common) {
+  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
+    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
+    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
+  const removed = [];
+  for (const name of Object.keys(request.attachments).sort()) {
+    const context = `context/${name}`;
+    const covered = ['target/', 'base/', 'plan/'].map((prefix) => prefix + name).find((candidate) => files.has(candidate) &&
+      files.get(context)?.equals(files.get(candidate)));
+    if (!protectedPaths.has(name) && covered) {
+      const index = common.indexOf(context);
+      need(index >= 0, "Deduplication target is missing from the common inventory");
+      common.splice(index, 1, covered); files.delete(context); removed.push(name);
+    }
+  }
+  return removed;
+}
+
+export function scanExport(name, bytes) {
+  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
+    "Suspect export path");
+  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
+  const source = utf8(bytes);
+  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
+    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
+    "Suspect export content");
+}
+
+export function packetize(diff, entries, limit, fits = () => true) {
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
+  const result = [];
+  let current = { diff: "", paths: [], units: [] };
+  for (const [file, section] of sections.entries()) {
+    const [header, ...hunks] = section.split(/(?=^@@ )/m);
+    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
+    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
+    for (const [part, unit] of units.entries()) {
+      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
+      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
+        !fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit))) {
+        result.push(current);
+        current = { diff: "", paths: [], units: [] };
+      }
+      need(fits([...new Set([...current.paths, ...entries[file].paths])], current.diff + unit), "Whole packet Read budget exceeded");
+      current.diff += unit;
+      current.paths = [...new Set([...current.paths, ...entries[file].paths])].sort();
+      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
+    }
+  }
+  result.push(current);
+  need(result.length <= maxPackets, "Diff packet count limit exceeded");
+  return result;
+}

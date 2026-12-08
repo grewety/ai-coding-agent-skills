@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { collectFallbackSession, createDirectInputLoader, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, directRuntime, pinnedFallbackRuntime, preparationSource, reviewCli, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
+import { collectFallbackSession, createDirectInputLoader, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, preparationSource, reviewCli, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import { privatePath, recordsPath, resolveRecordsLayout } from "./agent-configuration.mjs";
@@ -7,13 +7,13 @@ import { lstat, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
-import { candidateResult, describeFile, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
-import { buildExport, checkExport, checkSealedDirectory, digest, equal, fields, fileLimit, hash, jsonBytes, need, parseStrictJson,
-  git, prepareExport, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, utf8, uuid, validateReviewRequest } from "./review-inputs.mjs";
+import { candidateResult, describeFile, directReviewArtifacts, legacyReviewStatus, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
+import { buildExport, checkExport, checkSealedDirectory, digest, equal, hash, jsonBytes, need, parseStrictJson,
+  git, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, utf8, validateReviewRequest } from "./review-inputs.mjs";
 import { attemptNames, attemptRuntime, audit, capture, inspectPacket, replayCapture,
   checkPacketInputs, loadInputs, validateRuntime, observeDirectRuntime, prepareDirectExport, reviewExportPreflight, runDirectPacket, runDirectWithFallback } from "./review-runtime.mjs";
 import { reviewBackends } from "./review-direct-supervisor.mjs";
-import { autoDetachedWorkspace, mixedReviewerExecution, reviewClock, trustedJson } from "./review-preflight.mjs";
+import { autoDetachedWorkspace, reviewClock, trustedJson } from "./review-preflight.mjs";
 import { tokenLaunchIdentity, checkProbeSpend, checkReviewSpend, writeReviewAdmission, withDirectReviewSettlement, withProbeSettlement } from "./review-spend.mjs";
 import { upstreamClasses } from "./review-preflight.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
@@ -115,20 +115,6 @@ async function outcome(directory, request, expect, prepared, count, expected, sc
   return { files, observed, result, handoff, resultBytes };
 }
 
-function statusFor(directory, expect, count, outcome, resultBytes, requestBytes) {
-  return {
-    schemaVersion: 1, ...legacyReviewIdentity(expect), requestSha256: expect.requestSha256, exportSha256: expect.exportSha256,
-    configurationSha256: expect.configurationSha256, model: expect.model, phase: outcome.observed.phase, count,
-    ...(packetConcurrency(expect.packetConcurrency) > 1 ?
-      { packetConcurrency: expect.packetConcurrency, schedule: outcome.observed.schedule } : {}),
-    ...(outcome.observed.rejection ? { rejection: outcome.observed.rejection } : {}),
-    ...(outcome.observed.upstream.length ? { upstream: outcome.observed.upstream } : {}),
-    sessions: outcome.observed.sessions, captures: outcome.observed.captures, deliveryAccepted: false,
-    files: [...Object.entries(outcome.files), ["request.md", requestBytes], ["result.json", resultBytes]]
-      .map(([name, bytes]) => describeFile(directory, name, bytes)),
-  };
-}
-
 function expectedAttempt(directory, request, bytes) {
   return { directory, request: request.worker, requestSha256: hash(bytes) };
 }
@@ -154,7 +140,7 @@ async function verify(directory, request, expect, prepared) {
   for (const [name, bytes] of Object.entries(reconstructed.files)) {
     need((await readSealed(directory, name, totalLimit)).equals(bytes), "Extracted report or lifecycle differs from raw capture");
   }
-  need(statusBytes.equals(jsonBytes(statusFor(directory, expect, status.count, reconstructed, resultBytes, requestBytes))),
+  need(statusBytes.equals(jsonBytes(legacyReviewStatus(directory, expect, legacyReviewIdentity(expect), status.count, reconstructed, resultBytes, requestBytes))),
     "Status differs from verified handover");
   need(equal((await readdir(directory)).sort(), ["raw", "status.json", "request.md", "result.json",
     ...Object.keys(reconstructed.files)].sort()), "Handover inventory mismatch");
@@ -255,7 +241,7 @@ export async function runReview({ request, expect, prepared, directory, excluded
     for (const [name, bytes] of Object.entries(reconstructed.files)) await writeClosed(path.join(directory, name), bytes, true);
     await writeClosed(path.join(directory, "result.json"), reconstructed.resultBytes, true);
   }
-  const status = jsonBytes(statusFor(directory, expect, count, reconstructed,
+  const status = jsonBytes(legacyReviewStatus(directory, expect, legacyReviewIdentity(expect), count, reconstructed,
     await readSealed(directory, "result.json", totalLimit), await readSealed(directory, "request.md", totalLimit)));
   await writeClosed(path.join(directory, "status.json"), status, true);
   await sealDirectories(directory);
@@ -324,63 +310,14 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
     return ordinal < 0 ? item : replacements[ordinal];
   }) : replacements;
   const phase = failure?.failure ?? (launches.length === (retry ? request.packetRetry.packets.length : prepared.manifest.packets.length) ? "complete" : "incomplete-packets");
-  const { proofLevel } = expect;
   const complete = phase === "complete";
-  const wholeFile = complete && observations.every((item) => item.coverage === "whole-file");
-  const coverage = proofLevel === "receipt-only" ? (complete ? "receipt-only" : null) :
-    wholeFile ? "whole-file" : proofLevel ? null : "receipt-only";
-  const proof = proofLevel ? { proofLevel, proofComplete: complete && (proofLevel === "receipt-only" || wholeFile) } : {};
-  const native = Buffer.from(observations.flatMap((item) => item?.report ? [item.report.trimEnd()] : []).join("\n\n") +
-    (observations.some((item) => item?.report) ? "\n" : ""));
-  const runtime = directRuntime(expect, request.session, observations);
-  const reviewerExecution = mixedReviewerExecution(observations);
-  const record = { schemaVersion: 2, transport: "direct-cli", requestSha256: expect.requestSha256,
-    exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256, ...proof, launches, schedule, captures };
-  const files = { "launch.json": jsonBytes(record),
-    "stdout.jsonl": Buffer.concat(captures.map(jsonBytes)), "stderr.log": Buffer.concat(diagnostics.map(jsonBytes)) };
-  const requestBytes = workerRequestBytes(request.worker);
-  const bound = expectedAttempt(directory, request, requestBytes);
-  const describe = (name, bytes) => describeFile(directory, name, bytes);
-  let handoff;
-  let approach;
-  let result;
   const citations = request.mode === "candidate" && (complete || expect.maxBudgetUsd === undefined)
     ? await citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth, complete) : undefined;
-  if (phase === "complete" && request.mode === "candidate") {
-    files["native.txt"] = native;
-    files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: observations.map((item) => item.receipt),
-      ...(expect.fallbackRuntime ? { reviewers: observations.map((item) => item.reviewer) } : {}) });
-    const review = observations.map(({ receipt, coverage: packetCoverage }) => packetCoverage === "whole-file" || proofLevel === "receipt-only" ? receipt :
-      { ...receipt, coverageLimitations: [...receipt.coverageLimitations, "Receipt-only packet has no independent whole-file coverage"] });
-    if (citations.limitations.length) review[0] = { ...review[0],
-      coverageLimitations: [...review[0].coverageLimitations, ...citations.limitations] };
-    handoff = candidateResult(bound, runtime, review, files, describe);
-    result = handoff;
-  } else {
-    files["report.md"] = native;
-    if (phase === "complete") {
-      const accepted = observations[0].receipt;
-      if (wholeFile || proofLevel === "receipt-only") {
-        approach = accepted.admission;
-        if (proofLevel && approach.action === "freeze-ready" &&
-            (accepted.receipt.coverageLimitations.some(({ class: kind }) => !["declared-deferral", "containment-boundary"].includes(kind)) || approach.record.ledger.some(({ scope, status }) =>
-              scope === "in-scope" && status === "open"))) approach = { ...approach, action: "blocked" };
-      }
-      files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: [accepted.receipt] });
-      result = { schemaVersion: 2, mode: "approach", phase, coverage, ...proof, native: accepted.receipt,
-        approachAction: approach?.action ?? null, report: describe("report.md", native) };
-    } else {
-      result = { schemaVersion: 2, mode: request.mode, phase, ...(failure?.rejection ? { rejection: failure.rejection } : {}),
-        report: describe("report.md", native) };
-    }
-  }
-  const status = (resultBytes) => jsonBytes({ schemaVersion: 2, transport: "direct-cli", requestSha256: expect.requestSha256,
-    configurationSha256: expect.configurationSha256, exportSha256: expect.exportSha256, phase, sessions, coverage, ...proof,
-    ...(failure?.rejection ? { rejection: failure.rejection } : {}),
-    deliveryAccepted: false,
-    files: [...Object.entries(files), ["request.md", requestBytes], ["result.json", resultBytes]]
-      .map(([name, bytes]) => describe(name, bytes)) });
-  return { phase, sessions, coverage, proof, runtime, reviewerExecution, handoff, approach, result, files, status, failure, bound, observations, citations };
+  const requestBytes = workerRequestBytes(request.worker);
+  const bound = expectedAttempt(directory, request, requestBytes);
+  const artifacts = directReviewArtifacts({ directory, request, expect, launches, schedule, captures, diagnostics,
+    observations, phase, failure, sessions, citations, requestBytes, bound });
+  return { phase, sessions, ...artifacts, failure, bound, observations, citations };
 }
 
 async function verifyDirect(directory, request, expect, prepared, internal = false, retry = null, localParent = null, depth = 0) {

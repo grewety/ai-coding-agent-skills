@@ -4,17 +4,18 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
-import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, sha, text } from "./review-inputs.mjs";
+import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, text } from "./review-inputs.mjs";
 import { reviewAuthority, reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
 import { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-runtime.mjs";
 export { checkConcurrencyQualification } from "./review-runtime.mjs";
 import { verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
-import { extensionCaps, plannedReviewCost, publishPreparedAdmission, timestamp, trustedJson, verifyExtension } from "./review-preflight.mjs";
+import { extensionCaps, legacySettlement, plannedReviewCost, publishPreparedAdmission, timestamp, trustedJson, validateSettlement, verifyExtension } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
+export { tokenLaunchIdentity } from "./review-direct-adapters.mjs";
 
 const maximumEntries = 1024;
-const maximumInvocations = maxPackets * 2 + 1;
-const settlementLimit = 4096 + maximumInvocations * 512;
+const maximumInvocations = () => maxPackets * 2 + 1;
+const settlementLimit = () => 4096 + maximumInvocations() * 512;
 const ownedMarker = Symbol("owned review marker");
 const scopeFields = ["change", "phase", "purpose", "target", "requestSha256", "exportSha256", "configurationSha256",
   "attempt", "scopeSha256", "invocations"];
@@ -118,7 +119,7 @@ async function retainedReservations(directory, names, change) {
 async function retainedSettlements(directory, names, records) {
   const settlements = new Map();
   for (const name of names.filter((file) => file.startsWith("settlement-"))) {
-    const bytes = await readClosed(path.join(directory, name), settlementLimit, true);
+    const bytes = await readClosed(path.join(directory, name), settlementLimit(), true);
     const entry = parseStrictJson(bytes);
     const record = records.find((item) => settlementName(item) === name);
     validateSettlement(entry, record);
@@ -254,7 +255,7 @@ export async function withDirectReviewSettlement(spend, run) {
 export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, identityPin, correctionCleared = false, briefLedger, [ownedMarker]: markerHeld = false }) {
   await protectedLedger(root, excluded);
   need(!identityPin || await ledgerIdentity(root, excluded) === identityPin, "Review admission ledger identity changed");
-  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0 && (!scope.budget || scope.invocations <= maximumInvocations), "Invalid review reservation packet count");
+  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0 && (!scope.budget || scope.invocations <= maximumInvocations()), "Invalid review reservation packet count");
   need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(scope.change) && scope.change.length <= 200, "Invalid review ledger change");
   const directory = path.join(root, scope.change);
   const changePin = scope.budget ? await changeLedger(root, scope.change, excluded, {
@@ -414,35 +415,6 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
 const reservationName = (record) => hash(jsonBytes([record.change, record.attempt])) + ".json";
 const settlementName = (record) => "settlement-" + reservationName(record);
 
-export function tokenLaunchIdentity({ packet, session, fallback }) {
-  return { packet, session, ...(fallback ? { fallback: fallback.session } : {}) };
-}
-
-function validateSettlement(entry, record) {
-  if (record?.budget) {
-    const tokens = record.budget.mode === "tokens";
-    fields(entry, ["schemaVersion", "attempt", "requestSha256", "statusSha256", "settledAt", "openCitations", "citationResolved",
-      ...(tokens ? ["chargedTokens", "telemetry", ...(record.tokenInvocations ? ["launches"] : [])] : [])], "versioned review settlement");
-    need(entry.schemaVersion === 2 && entry.attempt === record.attempt && entry.requestSha256 === record.requestSha256 &&
-      digest(entry.statusSha256) && typeof entry.openCitations === "boolean" && typeof entry.citationResolved === "boolean" &&
-      (!entry.citationResolved || record.citationPriorStatus !== null && !entry.openCitations) && (!tokens || (record.tokenInvocations ?
-        chargedTokens(record, entry.telemetry, entry.launches) === entry.chargedTokens :
-        Number.isSafeInteger(entry.chargedTokens) && entry.chargedTokens >= 0 && entry.chargedTokens <= record.upperTokens)),
-    "Invalid retained versioned review settlement");
-    timestamp(entry.settledAt);
-    return;
-  }
-  fields(entry, ["schemaVersion", "attempt", "requestSha256", "statusSha256", "reservedUsdMicros",
-    "settledUsdMicros", "telemetry", "settledAt"], "review settlement");
-  need(record && entry.schemaVersion === 1 && entry.attempt === record.attempt &&
-    entry.requestSha256 === record.requestSha256 && digest(entry.statusSha256) &&
-    entry.reservedUsdMicros === record.upperUsdMicros && Number.isSafeInteger(entry.settledUsdMicros) &&
-    entry.settledUsdMicros >= 0 && entry.settledUsdMicros <= record.upperUsdMicros &&
-    ["reported", "partial", "absent"].includes(entry.telemetry) &&
-    (entry.telemetry !== "absent" || entry.settledUsdMicros === record.upperUsdMicros), "Invalid retained review settlement");
-  timestamp(entry.settledAt);
-}
-
 export async function settleReviewRun({ root, excluded, scope, identityPin }, result) {
   need(result.settled === true && digest(result.statusSha256), "Unverified review process settlement");
   const telemetry = result.tokenTelemetry === undefined ? [] : result.tokenTelemetry;
@@ -453,29 +425,6 @@ export async function settleReviewRun({ root, excluded, scope, identityPin }, re
     } : {}),
   } : legacySettlement(scope, result.costTelemetry);
   return publishSettlement({ root, excluded, scope, identityPin }, result.statusSha256, value);
-}
-
-function legacySettlement(scope, packets) {
-  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0 &&
-    Number.isSafeInteger(scope.upperUsdMicros) && scope.upperUsdMicros > 0 &&
-    scope.upperUsdMicros % scope.invocations === 0, "Invalid review reservation cost");
-  const maxPacketMicros = scope.upperUsdMicros / scope.invocations;
-  if (packets !== undefined && !Array.isArray(packets)) throw new Error("Malformed review cost telemetry");
-  if (Array.isArray(packets) && packets.length > scope.invocations) throw new Error("Malformed review cost telemetry");
-  if (Array.isArray(packets) && packets.some((packet) => packet?.state === "malformed")) {
-    throw new Error("Malformed review cost telemetry");
-  }
-  if (Array.isArray(packets) && Array.from(packets).some((packet) => !packet ||
-    !["present", "absent"].includes(packet.state) || packet.state === "present" &&
-    (!Number.isSafeInteger(packet.usdMicros) || packet.usdMicros < 0 ||
-      packet.usdMicros > maxPacketMicros))) throw new Error("Malformed review cost telemetry");
-  const hasReported = Array.isArray(packets) && packets.some((packet) => packet.state === "present");
-  const reported = hasReported && packets.every((packet) => packet.state === "present");
-  const settledUsdMicros = hasReported ? packets.reduce((total, packet) =>
-    total + (packet.state === "present" ? packet.usdMicros : maxPacketMicros), 0) : scope.upperUsdMicros;
-  const telemetry = reported ? "reported" : settledUsdMicros === scope.upperUsdMicros ? "absent" : "partial";
-  need(Number.isSafeInteger(settledUsdMicros) && settledUsdMicros <= scope.upperUsdMicros, "Malformed review cost telemetry");
-  return { schemaVersion: 1, reservedUsdMicros: scope.upperUsdMicros, settledUsdMicros, telemetry };
 }
 
 async function publishSettlement({ root, excluded, scope, identityPin }, statusSha256, value) {
@@ -498,7 +447,7 @@ async function publishSettlement({ root, excluded, scope, identityPin }, statusS
     validateSettlement(entry, record);
     const file = path.join(directory, settlementName(record));
     try {
-      const existing = await readJson(file, settlementLimit, true);
+      const existing = await readJson(file, settlementLimit(), true);
       validateSettlement(existing, record);
       need(Object.keys(entry).filter((key) => key !== "settledAt").every((key) => equal(entry[key], existing[key])),
         "Conflicting review settlement");
@@ -506,7 +455,7 @@ async function publishSettlement({ root, excluded, scope, identityPin }, statusS
     } catch (error) { if (error.code !== "ENOENT") throw error; }
     const temporary = path.join(lock, "settlement");
     const bytes = jsonBytes(entry);
-    need(bytes.length <= settlementLimit, "Review settlement exceeds its retained byte limit");
+    need(bytes.length <= settlementLimit(), "Review settlement exceeds its retained byte limit");
     await writeClosed(temporary, bytes, true);
     await link(temporary, file);
     await unlink(temporary);

@@ -795,7 +795,7 @@ adapter after factual verification.
 
 For every non-`settled` outcome, read the recorded events first: a transient unreadable frame is already preserved there with its excerpt, and a later `agent read` cannot reproduce it. Then capture `herdr agent get`, `herdr agent read`, and external artifacts. Never inject a status request while watching. Waiting is an external process, so it spends neither executor tokens nor goal turns. A deadline bounds polling and debounce; it cannot become a late `settled`.
 
-## Packaged implementer command
+# Packaged implementer command
 
 [Historical qualification](#worker-runtime) covers its exact launcher
 and original dedicated Codex and contained Claude bindings. Schema 2 admits
@@ -866,7 +866,7 @@ request and runtime to validate the final result. Treat running, unknown,
 incomplete, blocked, capped and stopped states according to the retained
 authority and [runtime bindings](#worker-runtime).
 
-### Input and authority
+## Input and authority
 
 The input has `schemaVersion: 1` and `assignments`. Each entry has `request`
 (the [portable worker request](worker-handoff.md#artifact-first-worker-handoff)), `approval`, `grant` and
@@ -940,14 +940,14 @@ role, supervisor and release record details.
 
 <a id="worker-runtime"></a>
 
-## Exclusive worker runtime bindings and recovery
+# Exclusive worker runtime bindings and recovery
 
 [terminal-adapters.md#packaged-implementer-command](#packaged-implementer-command) describes the local implementation
 assignment and authority. A verified adopting parent binds the qualified
 Codex or Antigravity Implementer and independently selected Direct-CLI Reviewer. Older
 frozen assignments use the pinned original runtime and retained evidence.
 
-### Pair and sandbox
+## Pair and sandbox
 
 Use a schema 4 paired host with `runtimeSha256`, `pair`, `override`, `restrictions`
 and a pinned schema 2 `roleBindings` record. A bounded override names the exact
@@ -990,7 +990,7 @@ Other hosts, clients, versions and routes require independent qualification.
 Hermes `advanced-delegation` is unqualified for this runtime and ineligible
 for contained review.
 
-### Antigravity implementer
+## Antigravity implementer
 
 Use the `agy-bubblewrap-workspace-write` route with `home` and `xdg` as
 distinct owner-private directories and `slot` equal to `home`. The
@@ -1022,7 +1022,7 @@ requested worktree, model, strict policy and native conversation ID.
 Automatic progress continuation after a supervisor timeout remains a
 Codex route.
 
-### Ownership and replay
+## Ownership and replay
 
 The fixed registry is `~/.exclusive-worker-runtime-v1` under the OS account’s
 passwd home. Every worktree and clone on the qualified host must see
@@ -1079,7 +1079,7 @@ survived leader exit, unsettled probe or unknown identity requires
 reconciliation before any replacement. Result publication records the
 original association and never advances tasks or delivery state.
 
-### Goal-First supervisor timeout
+## Goal-First supervisor timeout
 
 Under the prospective integrated policy, read back the original delivery
 boundary and sealed handover. A productive timeout has a protected
