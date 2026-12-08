@@ -36,6 +36,29 @@ test("archive help exits zero without inspecting a repository", () => {
   assert.match(help, /--repo defaults to the current working directory/);
 });
 
+test("lifecycle action help takes precedence over strict option validation", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lifecycle-help-"));
+  t.after(() => fs.rmdirSync(root));
+  for (const args of [
+    ["retire", "--help", "--base", "x"],
+    ["create", "--help", "--force-branch"],
+    ["retire", "-h", "--base", "x"],
+    ["retire", "-h", "--", "--help"],
+  ]) {
+    assert.match(run(root, process.execPath, lifecycleCli, ...args), /^Usage:/);
+  }
+  for (const flag of ["--help", "-h"]) {
+    assert.throws(() => run(root, process.execPath, lifecycleCli, "retire", "--", flag), error => {
+      assert.equal(error.status, 1);
+      assert.equal(error.stdout, "");
+      assert.match(error.stderr, /Unexpected argument/);
+      return true;
+    });
+  }
+  assert.throws(() => run(root, process.execPath, lifecycleCli, "retire", "--base", "x"), /Unknown option '--base'/);
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lifecycle-"));
   const repo = path.join(root, "primary");
