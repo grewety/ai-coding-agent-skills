@@ -88,6 +88,19 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   assert.deepEqual(preDigest.changedScriptSizes, [{ path: "scripts/check.mjs", bytes: 27 }]);
   assert.deepEqual(preDigest.specSizes, [{ path: "openspec/specs/example/spec.md", bytes: 13 }]);
   assert.deepEqual(preDigest.candidateCheck, { ok: true, checks: { specs: "pass" } });
+  await writeFile(checkFile, '{"ok":true,"checks":{"specs":"before\\uFEFFafter"}}');
+  const escaped = await runReview(dryArgs, failLaunch);
+  assert.deepEqual(escaped.preDigest.candidateCheck, { ok: true, checks: { specs: "before\uFEFFafter" } });
+  for (const invalid of [
+    '\uFEFF\uFEFF{"ok":true}', ' \uFEFF{"ok":true}', '{"ok":\uFEFFtrue}',
+    '{"ok":true,"checks":{"specs":"before\uFEFFafter"}}', '```json\n\uFEFF{"ok":true}\n```',
+  ]) {
+    await writeFile(checkFile, invalid);
+    await assert.rejects(runReview(dryArgs, failLaunch), {
+      message: "Unexpected UTF-8 BOM in --check-candidate JSON",
+    });
+  }
+  await writeFile(checkFile, '\uFEFF```json\n{"ok":true,"checks":{"specs":"pass"}}\n```');
   assert.match(result.prompt, /pre-verified Git inventory/);
   await assert.rejects(runReview([...dryArgs, "--out", path.join(repo, "output.json")], failLaunch), /outside/);
   await put("scripts/check.mjs", "working copy data\n");
@@ -96,7 +109,7 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   assert.deepEqual(dirty.preDigest, preDigest);
   assert.match(dirty.prompt, /committed Git objects only/);
   for (const invalid of [
-    '\uFEFF\uFEFF{"ok":true}', ' \uFEFF{"ok":true}', '\uFEFF{"ok":false,"ok":true}',
+    '\uFEFF{"ok":false,"ok":true}',
     '\uFEFF```json\n{"ok":false,"ok":true}\n```',
   ]) {
     await writeFile(checkFile, invalid);

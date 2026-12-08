@@ -4,10 +4,9 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
-// Schedule the heaviest file on the least-loaded eligible shard. Windows and
-// macOS use Wave 27 file wall times (runs 48071126217 and 48073800005),
-// rounded to 100 ms: equal weight on Windows and 1:3 on macOS to favor the
-// newer run.
+// Schedule the heaviest file on the least-loaded eligible shard. Windows uses
+// the mean from Wave 27 runs 48071126217 and 48073800005. macOS uses the
+// per-file wall times from Wave 31 run 48170911092. Both round to 100 ms.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -34,11 +33,9 @@ const hotspotGroups = new Map([
   ]],
   ["darwin/2", [
     lineageSuites, reviewSuites,
-    [lineageSuites[0], "delivery-runtime.test.mjs"],
+    ["low-touch-delivery.test.mjs", lineageSuites[1]],
     ["review-direct-runtime.test.mjs", "delivery-runtime.test.mjs"],
-    ["review-incremental.test.mjs", lineageSuites[1]],
     ["review-incremental.test.mjs", "protected-finish.test.mjs"],
-    ["review-direct-runtime.test.mjs", lineageSuites[1]],
     ["review-direct-runtime.test.mjs", "low-touch-delivery.test.mjs"],
     ["review-incremental.test.mjs", "low-touch-delivery.test.mjs"],
     ["review-incremental.test.mjs", "delivery-operations-briefs.test.mjs"],

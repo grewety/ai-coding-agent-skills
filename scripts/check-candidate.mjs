@@ -284,7 +284,7 @@ const sinkMethods = new Set([
 ]);
 const sinkExemptions = new Set([
   "check-candidate.mjs", "build-distribution.mjs", "build-well-known-skills.mjs", "build-release-notes.mjs",
-  "install-local-skills.mjs", "validate-openspec-metadata.mjs", "verify-pages-parity.mjs", "archive-change.mjs",
+  "install-local-skills.mjs", "validate-openspec-metadata.mjs", "archive-change.mjs",
 ]);
 const fsModule = /^(?:"(?:node:)?fs(?:\/promises)?"|'(?:node:)?fs(?:\/promises)?')$/;
 const identifier = /^[A-Za-z_$][\w$]*$/;

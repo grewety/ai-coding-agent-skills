@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
@@ -10,6 +10,38 @@ import { promisify } from 'node:util';
 import { verifyPagesParity } from '../scripts/verify-pages-parity.mjs';
 
 const cli = fileURLToPath(new URL('../scripts/verify-pages-parity.mjs', import.meta.url));
+
+test('default Pages reader accepts an aliased distribution root', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'parity-alias-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const site = path.join(dir, 'site');
+  const alias = path.join(dir, 'alias');
+  await mkdir(site);
+  await writeFile(path.join(site, 'index.html'), 'expected');
+  try {
+    await symlink(site, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    if (['EACCES', 'EPERM', 'ENOSYS', 'ENOTSUP'].includes(error.code)) return t.skip(error.code);
+    throw error;
+  }
+  const result = await verifyPagesParity({
+    directory: alias, base: 'https://example.invalid/',
+    fetcher: async () => ({ status: 200, arrayBuffer: async () => Buffer.from('expected') }),
+  });
+  assert.deepEqual(result, { ok: true, files: 1, matched: 1, failures: [] });
+});
+
+test('default Pages reader rejects a file over 100 MiB before fetching', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'parity-size-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'oversized.zip');
+  await writeFile(file, '');
+  await truncate(file, 100 * 1024 * 1024 + 1);
+  await assert.rejects(verifyPagesParity({
+    directory, base: 'https://example.invalid/', retries: 0,
+    fetcher: () => assert.fail('Oversized artifact reached the fetcher'),
+  }), { message: 'Unsafe or oversized artifact' });
+});
 
 test('Pages parity checks encoded paths, missing responses and byte mismatches', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'parity-'));
@@ -112,7 +144,8 @@ test('a fatal file read stops new work and waits for an active worker', async (t
   const fatal = new Error('fixture file read failed');
   let markSiblingStarted;
   const siblingStarted = new Promise(resolve => { markSiblingStarted = resolve; });
-  const reader = async file => {
+  const reader = async (file, maxBytes) => {
+    assert.equal(maxBytes, 100 * 1024 * 1024);
     const name = path.basename(file);
     attemptedReads.push(name);
     if (name === 'a') {

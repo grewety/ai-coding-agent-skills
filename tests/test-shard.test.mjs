@@ -59,7 +59,10 @@ const lineageSuites = [
 const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
-  darwin: [lineageSuites[0], "review-direct-runtime.test.mjs"].map(name => [name, "delivery-runtime.test.mjs"]),
+  darwin: [
+    ["review-direct-runtime.test.mjs", "delivery-runtime.test.mjs"],
+    ["low-touch-delivery.test.mjs", lineageSuites[1]],
+  ],
 };
 // Retained separations from the Wave 22 native tails.
 const formerTailCohorts = {
@@ -67,7 +70,7 @@ const formerTailCohorts = {
     ["delivery-operations-briefs.test.mjs", "review-direct-runtime.test.mjs"],
     ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
   ],
-  darwin: [["item55-pr-fix-lineage-task-guided.test.mjs", "review-incremental.test.mjs"]],
+  darwin: [],
 };
 const wave23TailCohorts = {
   win32: [
@@ -75,7 +78,6 @@ const wave23TailCohorts = {
     ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
   ],
   darwin: [
-    ["review-direct-runtime.test.mjs", "item55-pr-fix-lineage-task-guided.test.mjs"],
     ["review-direct-runtime.test.mjs", "low-touch-delivery.test.mjs"],
     ["review-incremental.test.mjs", "protected-finish.test.mjs"],
   ],
@@ -91,15 +93,17 @@ const wave25TailCohorts = {
   ],
 };
 
-// The macOS model estimates about 338 seconds per job before hosted overhead.
-for (const [platform, total, wallLimit] of [["win32", 8, 270_000], ["darwin", 2, 360_000]]) {
+// Wave 31 file timings project about 454 seconds per macOS job in this model.
+for (const [platform, total, maxLoadRatio, wallLimit] of [
+  ["win32", 8, 1.10, 270_000], ["darwin", 2, 1.01, 460_000],
+]) {
   test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     assert.deepEqual(shards.flat().sort(), allTestFiles);
     assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total, platform));
     assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
     const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
-    assert.ok(Math.max(...loads) <= 1.10 * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
+    assert.ok(Math.max(...loads) <= maxLoadRatio * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
     // Estimate a two-lane schedule of whole files, including the longest
     // indivisible file on each shard. Hosted wall time is measured separately.
     const wallEstimates = shards.map(files => {

@@ -496,8 +496,8 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   let candidateCheck = null;
   if (options["check-candidate"]) {
     const source = utf8(await readInput("check-candidate")).replace(/^\uFEFF/u, "");
-    // json() trims whitespace, so reject a second or misplaced BOM first.
-    need(!/^\s*\uFEFF/u.test(source), "Invalid or duplicate JSON fields");
+    // Check raw input before trimming whitespace or parsing a JSON fence.
+    need(!source.includes("\uFEFF"), "Unexpected UTF-8 BOM in --check-candidate JSON");
     candidateCheck = json(source);
   }
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;

@@ -353,6 +353,28 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.match(messages[1], /^scripts\/oversized\.mjs: .*\(limit 55000 bytes\)$/);
 });
 
+test("Pages parity source passes the sink check and a direct dynamic read fails", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, encoding: "utf8", windowsHide: true });
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "Base");
+  const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const script = "scripts/verify-pages-parity.mjs";
+  const source = await readFile(path.join(root, script), "utf8");
+  await put(script, source);
+  assert.equal((await run()).checks.find(check => check.name === "script_sast_sinks")?.status, "passed");
+
+  await put(script, source + '\nimport fs from "node:fs/promises";\nawait fs.readFile(directory);\n');
+  const result = await run();
+  assert.equal(result.checks.find(check => check.name === "script_sast_sinks")?.status, "failed");
+  const failures = result.failures.filter(({ check }) => check === "script_sast_sinks");
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /^scripts\/verify-pages-parity\.mjs:\d+: readFile uses a dynamic path\./);
+});
+
 test("package checks enforce file, character and byte boundaries and resolve transitive loads", async t => {
   const { repo, put } = await fixture(t);
   const reviewer = "skills/agents/autonomous-implementation-review";

@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
+const MAX_PAGES_FILE_BYTES = 100 * 1024 * 1024;
+
 export async function verifyPagesParity({ directory, base, retries = 2, delayMs = 250, timeoutMs = 10000, concurrency = 8, fetcher = fetch, reader = readClosed }) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 32) throw new Error("Concurrency must be an integer from 1 to 32");
   if (!path.isAbsolute(directory) || !Number.isSafeInteger(retries) || retries < 0 || retries > 10 ||
@@ -29,7 +31,7 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
   if (!files.length) throw new Error("Distribution is empty");
   const failures = [];
   async function verifyFile(parts) {
-    const expected = await reader(path.join(rootDir, ...parts));
+    const expected = await reader(path.join(rootDir, ...parts), MAX_PAGES_FILE_BYTES);
     const url = new URL(parts.map(encodeURIComponent).join('/'), root);
     let failure;
     for (let attempt = 0; attempt <= retries; attempt++) {
