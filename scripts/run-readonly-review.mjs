@@ -69,19 +69,67 @@ function verdictJson(source) {
   return parseStrictJson(Buffer.from(body.slice(opening.index + opening[0].length, closing.index)));
 }
 
-export function parseVerdict(source, expectedHead, { format = "text", session } = {}) {
-  let value = verdictJson(source);
-  if (["claude-json", "prior-review"].includes(format) && plain(value) && Object.hasOwn(value, "result")) {
-    need((value.type === undefined || value.type === "result") &&
-      (value.subtype === undefined || value.subtype === "success") &&
-      (value.is_error === undefined || value.is_error === false) &&
-      (value.permission_denials === undefined ||
-        Array.isArray(value.permission_denials) && !value.permission_denials.length),
-    "Reviewer reported an unsuccessful result");
-    need(!session || value.session_id === session, "Reviewer session differs from the launch");
-    need(typeof value.result === "string", "Reviewer envelope lacks a JSON result");
-    value = verdictJson(value.result);
+const claudeTranscriptTypes = new Set([
+  "system", "assistant", "user", "rate_limit_event", "tool_progress", "tool_use_summary",
+]);
+
+function claudeEventSucceeded(event) {
+  return (event.is_error === undefined || event.is_error === false) &&
+    (event.aborted === undefined || event.aborted === false) &&
+    event.error == null &&
+    (event.errors === undefined || Array.isArray(event.errors) && !event.errors.length) &&
+    (event.permission_denials === undefined ||
+      Array.isArray(event.permission_denials) && !event.permission_denials.length);
+}
+
+function validClaudeTranscriptEvent(event) {
+  if (!plain(event) || !claudeTranscriptTypes.has(event.type)) return false;
+  if (event.type === "system") return text(event.subtype);
+  if (event.type === "assistant" || event.type === "user") {
+    return plain(event.message) && (Array.isArray(event.message.content) ||
+      event.type === "user" && typeof event.message.content === "string");
   }
+  if (event.type === "rate_limit_event") {
+    return plain(event.rate_limit_info) && ["allowed", "allowed_warning", "rejected"].includes(event.rate_limit_info.status);
+  }
+  return true;
+}
+
+function claudeVerdict(report, session, live) {
+  const transcript = Array.isArray(report);
+  const result = transcript ? report.at(-1) : report;
+  if (live || transcript) {
+    need(plain(result) && result.type === "result" && result.subtype === "success" && result.is_error === false,
+      "Claude result is missing or unsuccessful");
+  }
+  if (!plain(result) || !Object.hasOwn(result, "result")) {
+    need(!live && !transcript, "Reviewer envelope lacks a JSON result");
+    return report;
+  }
+  need((result.type === undefined || result.type === "result") &&
+    (result.subtype === undefined || result.subtype === "success") && claudeEventSucceeded(result),
+  "Reviewer reported an unsuccessful result");
+  need(!session || result.session_id === session, "Reviewer session differs from the launch");
+  if (transcript) {
+    need(result.session_id === undefined || text(result.session_id), "Invalid Claude transcript session");
+    for (const event of report.slice(0, -1)) {
+      need(validClaudeTranscriptEvent(event), "Invalid Claude transcript event");
+      need(event.session_id === undefined || event.session_id === result.session_id,
+        "Claude transcript session differs from the result");
+      need(claudeEventSucceeded(event) && event.event !== "error" && event.rate_limit_info?.status !== "rejected" &&
+        (event.subtype === undefined || text(event.subtype) && !/(^|[_.-])(error|failed)([_.-]|$)/i.test(event.subtype)),
+      "Claude transcript reported an unsuccessful event");
+    }
+  }
+  need(typeof result.result === "string", "Reviewer envelope lacks a JSON result");
+  return verdictJson(result.result);
+}
+
+export function parseVerdict(source, expectedHead, { format = "text", session } = {}) {
+  const liveClaude = format === "claude-json" && session !== undefined;
+  const report = liveClaude ? json(source) : verdictJson(source);
+  const value = format === "claude-json" || format === "prior-review"
+    ? claudeVerdict(report, session, liveClaude) : report;
   fields(value, ["target", "verdict", "findings", "coverage_limitations"], "verdict");
   need(sha(value.target) && value.target === expectedHead, "Verdict target differs from the exact candidate HEAD");
   need(["approve", "changes-requested"].includes(value.verdict) &&
@@ -101,12 +149,7 @@ export function parseVerdict(source, expectedHead, { format = "text", session } 
 
 function transportVerdict({ stdout, format }, head, session) {
   if (format === "text") return parseVerdict(stdout, head);
-  if (format === "claude-json") {
-    const report = json(stdout);
-    need(report?.type === "result" && report.subtype === "success" && report.is_error === false,
-      "Claude result is missing or unsuccessful");
-    return parseVerdict(stdout, head, { format, session });
-  }
+  if (format === "claude-json") return parseVerdict(stdout, head, { format, session });
   const events = utf8(stdout).trim().split(/\r?\n/).map(json);
   const first = events[0];
   const last = events.at(-1);

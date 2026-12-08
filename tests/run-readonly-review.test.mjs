@@ -17,6 +17,12 @@ const target = "a".repeat(40);
 const finding = { severity: "medium", path: "scripts/check.mjs", summary: "Handle an empty input" };
 const approve = (head) => ({ target: head, verdict: "approve", findings: [], coverage_limitations: [] });
 const envelope = (verdict) => ({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(verdict) });
+const claudeTranscript = (verdict, session_id) => [
+  { type: "system", subtype: "init", session_id },
+  { type: "assistant", message: { content: [{ type: "text", text: "Review complete." }] }, session_id },
+  { type: "rate_limit_event", rate_limit_info: { status: "allowed" }, session_id },
+  { ...envelope(verdict), session_id },
+];
 const skill = "---\nname: example\nversion: 1.2.3\n---\n\nExample \u{1f331}\n";
 
 async function fixture(t) {
@@ -103,7 +109,7 @@ test("delta prompts accept both verdict formats and isolate follow-up changes", 
   await writeFile(priorFile, JSON.stringify(envelope(verdict)));
   assert.equal((await runReview(options)).prompt, prompt);
   const advisory = { ...approve(first), findings: [{ ...finding, severity: "low" }] };
-  for (const format of [advisory, envelope(advisory)]) {
+  for (const format of [advisory, envelope(advisory), claudeTranscript(advisory, "prior-session")]) {
     await writeFile(priorFile, JSON.stringify(format));
     assert.match((await runReview(options)).prompt, /1\. .*"severity":"low".*Handle an empty input/);
   }
@@ -157,6 +163,42 @@ test("verdict parser enforces exact JSON and the narrow verdict schema", () => {
       assert.throws(() => parse([low, { ...finding, severity }]), /Invalid verdict disposition|Invalid finding/);
     }
   }
+});
+
+test("Claude verbose JSON requires a single successful terminal result", () => {
+  const session = "review-session";
+  const vote = { ...approve(target), findings: [{ ...finding, severity: "low" }] };
+  const transcript = claudeTranscript(vote, session);
+  const [init, assistant, rateLimit, result] = transcript;
+  for (const format of ["claude-json", "prior-review"]) {
+    const parse = (report) => parseVerdict(JSON.stringify(report), target, { format, session });
+    assert.deepEqual(parse(result), vote);
+    assert.deepEqual(parse(transcript), vote);
+    for (const invalid of [
+      [],
+      transcript.slice(0, -1),
+      [...transcript, rateLimit],
+      [...transcript, result],
+      [init, null, result],
+      [init, {}, result],
+      [init, { type: "assistant", message: { content: false } }, result],
+      [init, { type: "rate_limit_event", rate_limit_info: {} }, result],
+      [init, { type: "unknown" }, result],
+      [init, { type: "error" }, result],
+      [init, { ...assistant, error: "server_error" }, result],
+      [init, { ...assistant, aborted: true }, result],
+      [init, { ...rateLimit, rate_limit_info: { status: "rejected" } }, result],
+      [init, { ...assistant, session_id: "other-session" }, result],
+      [init, { ...result, session_id: "other-session" }],
+      [init, { ...result, is_error: true }],
+      [init, { ...result, subtype: "error_during_execution" }],
+      [init, { ...result, permission_denials: [{ tool_name: "Write" }] }],
+      [init, { ...result, result: null }],
+      claudeTranscript({ ...vote, target: "b".repeat(40) }, session),
+      claudeTranscript({ ...vote, findings: [finding] }, session),
+    ]) assert.throws(() => parse(invalid), undefined, JSON.stringify(invalid));
+  }
+  assert.throws(() => parseVerdict(JSON.stringify(transcript), target), /Invalid verdict schema/);
 });
 
 test("review watches the current worktree and base while a sibling worktree commits", async t => {
@@ -263,7 +305,7 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
     const session_id = launch.args[launch.args.indexOf("--session-id") + 1];
     await change();
     return { quiescent: true, outcome: "exit", code: 0,
-      stdout: Buffer.from(JSON.stringify({ ...envelope(advisory), session_id })) };
+      stdout: Buffer.from(JSON.stringify(claudeTranscript(advisory, session_id))) };
   };
   const controls = {
     platform: "win32", hostEnv: { CLAUDE_CODE_OAUTH_TOKEN: token },
