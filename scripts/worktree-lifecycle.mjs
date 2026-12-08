@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync,
-  symlinkSync, unlinkSync,
-} from "node:fs";
+import { lstatSync, readdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -130,16 +127,9 @@ export function createWorktree({
 function packageWitness(target) {
   if (!target) return null;
   const file = path.join(target, "yaml", "package.json");
-  if (!checkedPath(file).isFile()) throw new Error("Expected a primary yaml package manifest");
-  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const info = fstatSync(fd);
-    if (!info.isFile()) throw new Error("Expected a primary yaml package manifest");
-    const { dev, ino, mtimeMs } = info;
-    return { dev, ino, mtimeMs, bytes: readFileSync(fd, "base64") };
-  } finally {
-    closeSync(fd);
-  }
+  const info = checkedPath(file);
+  if (!(info.isFile() && info.size > 0)) throw new Error("Expected a nonempty primary yaml package manifest");
+  return { dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs };
 }
 
 function checkRemovalTree(directory, link) {
