@@ -52,6 +52,25 @@ function yamlMapping(source, relative) {
   return doc;
 }
 
+function validateScenarioBullets(source, relative) {
+  let fence;
+  for (const [index, line] of source.split(/\r?\n/).entries()) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && /^[ \t]*$/.test(marker[2])) {
+        fence = undefined;
+      }
+      continue;
+    }
+    if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
+      fence = marker[1];
+      continue;
+    }
+    const bare = /^\s*(?:\*\*)?(WHEN|THEN|AND)(?:\*\*)?\s+/.exec(line);
+    if (bare) throw new Error(`${relative}:${index + 1}: ${bare[1]} scenario line must start with a '- ' list bullet`);
+  }
+}
+
 export async function validateMetadata({ root = defaultRoot, requireIssue = false } = {}) {
   const files = [];
   const locations = new Map();
@@ -124,6 +143,7 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     try { source = decoder.decode(await readFile(absolute)); }
     catch { throw new Error(`${relative}: expected valid UTF-8`); }
     if (expected.capability) requireThat(validCapabilityPath(expected.capability), `${relative}: invalid capability path`);
+    if (expected.capability && !relative.startsWith(archivePrefix)) validateScenarioBullets(source, relative);
     if (expected.artifact === "delta-spec") {
       requireThat(!/^\uFEFF?---(?:\r?\n|$)/.test(source), `${relative}: delta spec must not have frontmatter by repository policy`);
       requireThat(source.trim(), `${relative}: empty delta spec`);

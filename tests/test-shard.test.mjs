@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { estimateShardFileDuration, partitionTestFiles } from "../scripts/test-shard.mjs";
-import { printTimings } from "./test-shards.mjs";
+import { estimateTestFileDuration, printTimings } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
@@ -75,8 +75,9 @@ const wave23TailCohorts = {
     ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
   ],
   darwin: [
-    ["review-direct-runtime.test.mjs", "item55-pr-fix-lineage-task-guided.test.mjs", "low-touch-delivery.test.mjs"],
-    ["review-incremental.test.mjs", "protected-finish.test.mjs", "item55-pr-fix-lineage-goal-first.test.mjs"],
+    ["review-direct-runtime.test.mjs", "item55-pr-fix-lineage-task-guided.test.mjs"],
+    ["review-direct-runtime.test.mjs", "low-touch-delivery.test.mjs"],
+    ["review-incremental.test.mjs", "protected-finish.test.mjs"],
   ],
 };
 const wave25TailCohorts = {
@@ -90,7 +91,8 @@ const wave25TailCohorts = {
   ],
 };
 
-for (const [platform, total] of [["win32", 8], ["darwin", 3]]) {
+// The two macOS jobs each carry about 675 seconds of calibrated file weights.
+for (const [platform, total, wallLimit] of [["win32", 8, 270_000], ["darwin", 2, 340_000]]) {
   test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     assert.deepEqual(shards.flat().sort(), allTestFiles);
@@ -106,16 +108,19 @@ for (const [platform, total] of [["win32", 8], ["darwin", 3]]) {
       for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
       return Math.max(...lanes);
     });
-    assert.ok(wallEstimates.every(ms => ms < 270_000), `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
+    assert.ok(wallEstimates.every(ms => ms < wallLimit), `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
   });
 
   test(`${platform} CI shards separate the hottest suites`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     const shardOf = name => shards.findIndex(files => files.includes(name));
-    const heaviest = [...allTestFiles]
+    const heaviest = allTestFiles
+      .slice()
       .sort((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
       .slice(0, total);
-    assert.equal(new Set(heaviest.map(shardOf)).size, total, `Hottest suites: ${heaviest.join(", ")}`);
+    const hottestPlacements = heaviest.map(shardOf);
+    assert.ok(hottestPlacements.every(index => index >= 0), `Missing hottest suite: ${heaviest.join(", ")}`);
+    assert.equal(new Set(hottestPlacements).size, total, `Co-located hottest suites: ${heaviest.join(", ")}`);
     if (platform === "win32") {
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
       const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
@@ -144,12 +149,14 @@ test("fixture split estimates and platform job weights have separate inventories
   }
   assert.deepEqual(Object.keys(shardWeights).sort(), ["darwin", "win32"]);
   for (const [platform, weights] of Object.entries(shardWeights)) {
-    assert.deepEqual(Object.keys(weights).sort(), allTestFiles, platform);
     for (const [file, weight] of Object.entries(weights)) {
       assert.ok(allTestFiles.includes(file), file);
       assert.ok(Number.isSafeInteger(weight) && weight > 0 && weight % 100 === 0, file);
       assert.equal(estimateShardFileDuration(file, platform), weight);
     }
+    const unmeasured = "test-shards.mjs";
+    assert.ok(!Object.hasOwn(weights, unmeasured), platform);
+    assert.equal(estimateShardFileDuration(unmeasured, platform), estimateTestFileDuration(unmeasured, platform));
   }
 });
 

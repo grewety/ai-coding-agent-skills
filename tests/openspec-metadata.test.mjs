@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPromotion } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
+import { validateMetadata } from "../scripts/validate-openspec-metadata.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const script = path.join(root, "scripts/validate-openspec-metadata.mjs");
@@ -87,6 +88,59 @@ test("metadata checker validates every native artifact without writes", async (t
   assert.equal(output.ok, true);
   assert.equal(output.files.length, Object.keys(files).length);
   for (const [relative, content] of Object.entries(files)) assert.equal(await readFile(path.join(repo, relative), "utf8"), content);
+});
+
+test("scenario lint accepts plain and bold bullets and ignores fenced examples and archived deltas", async (t) => {
+  const { repo, files } = await fixture(t);
+  const scenario = [
+    "#### Scenario: Example",
+    "- WHEN the example runs",
+    "- THEN it returns",
+    "- AND the process exits",
+    "- **WHEN** the bold example runs",
+    "- **THEN** it returns",
+    "- **AND** the process exits",
+    "",
+    "  ````markdown",
+    "WHEN example text is fenced",
+    "```",
+    "**THEN** a shorter marker leaves the fence open",
+    "~~~~",
+    "AND the other marker leaves it open too",
+    "  ````",
+    "~~~text",
+    "**WHEN** a tilde example is fenced",
+    "THEN it is ignored",
+    "**AND** the tilde fence closes",
+    "~~~~",
+    "- THEN a scenario bullet follows",
+    "",
+  ].join("\r\n");
+  for (const [relative, content] of Object.entries(files).filter(([relative]) => relative.endsWith("/spec.md"))) {
+    await writeFile(path.join(repo, relative), content + scenario);
+  }
+  const archived = "openspec/changes/archive/2026-03-10-historical/specs/example/spec.md";
+  await mkdir(path.dirname(path.join(repo, archived)), { recursive: true });
+  await writeFile(path.join(repo, archived), "WHEN historical syntax is used\n**THEN** it stays valid\nAND it remains indexed\n");
+  const result = await validateMetadata({ root: repo });
+  assert.ok(result.files.includes(archived));
+});
+
+test("scenario lint rejects each bare keyword in current specs and active deltas", async (t) => {
+  const { repo, files } = await fixture(t);
+  for (const [relative, content] of Object.entries(files).filter(([relative]) => relative.endsWith("/spec.md"))) {
+    const file = path.join(repo, relative);
+    const prefix = content + "~~~text\nWHEN an example is fenced\n~~~\n";
+    for (const keyword of ["WHEN", "THEN", "AND"]) {
+      for (const token of [keyword, `**${keyword}**`]) {
+        await writeFile(file, `${prefix}  ${token} the bullet is missing\n`);
+        await assert.rejects(validateMetadata({ root: repo }), {
+          message: `${relative}:${prefix.split("\n").length}: ${keyword} scenario line must start with a '- ' list bullet`,
+        });
+      }
+    }
+    await writeFile(file, content);
+  }
 });
 
 test("intent-driven ADR manifests carry exact identity across archive moves", async (t) => {
