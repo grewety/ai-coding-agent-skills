@@ -11,6 +11,7 @@ import { unzipSync } from "fflate";
 import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import { checkExportHostPaths } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const reviewer = "autonomous-implementation-review";
@@ -272,6 +273,108 @@ function resolveBase(repo, base, timeout) {
   return sha;
 }
 
+const sinkMethods = new Set([
+  "readFile", "readFileSync", "writeFile", "writeFileSync", "appendFile", "appendFileSync",
+  "open", "openSync", "createReadStream", "createWriteStream",
+]);
+const sinkExemptions = new Set([
+  "check-candidate.mjs", "build-distribution.mjs", "build-well-known-skills.mjs", "build-release-notes.mjs",
+  "install-local-skills.mjs", "validate-openspec-metadata.mjs", "verify-pages-parity.mjs", "archive-change.mjs",
+]);
+const fsModule = /^(?:"(?:node:)?fs(?:\/promises)?"|'(?:node:)?fs(?:\/promises)?')$/;
+const identifier = /^[A-Za-z_$][\w$]*$/;
+const unquote = value => /^["']/.test(value ?? "") ? value.slice(1, -1) : value;
+
+function scriptTokens(source) {
+  const tokens = [];
+  const next = /(\s+|#![^\r\n]*|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|[A-Za-z_$][\w$]*|\d[\w.]*|=>|\?\.|[^\s]/gy;
+  const regexLiteral = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/[\r\n\\])+\/[a-z]*/y;
+  const beforeRegex = new Set([undefined, "(", "[", "{", "=", ":", ",", ";", "!", "?", "return", "throw", "=>"]);
+  let line = 1;
+  for (let match; (match = next.exec(source));) {
+    let value = match[0];
+    if (!match[1]) {
+      if (value === "/" && beforeRegex.has(tokens.at(-1)?.value)) {
+        regexLiteral.lastIndex = match.index;
+        const regex = regexLiteral.exec(source);
+        if (regex) {
+          value = regex[0];
+          next.lastIndex = regexLiteral.lastIndex;
+        }
+      }
+      tokens.push({ value, line });
+    }
+    line += value.split(/\r\n|[\n\r\u2028\u2029]/u).length - 1;
+  }
+  return tokens;
+}
+
+function lintScriptSinks(source, name, fail) {
+  const tokens = scriptTokens(source);
+  const at = index => tokens[index]?.value;
+  const namespaces = new Set();
+  const direct = new Map();
+  // Resolve direct ESM imports. This check is lexical and does not infer
+  // bindings through user-defined wrappers or runtime property lookups.
+  for (let index = 0; index < tokens.length; index++) {
+    if (at(index) !== "import" || !/^[{*A-Za-z_$]/.test(at(index + 1) ?? "")) continue;
+    let end = index + 1;
+    while (at(end) && /^(?:[{},*]|[A-Za-z_$][\w$]*)$/.test(at(end))) end++;
+    if (at(end - 1) !== "from" || !fsModule.test(at(end))) continue;
+    if (identifier.test(at(index + 1))) namespaces.add(at(index + 1));
+    for (let binding = index + 1; binding < end - 1; binding++) {
+      if (at(binding + 1) === "as" && ["*", "default", "promises"].includes(at(binding))) {
+        namespaces.add(at(binding + 2));
+      } else if (sinkMethods.has(at(binding)) && ["{", ","].includes(at(binding - 1))) {
+        direct.set(at(binding + 1) === "as" ? at(binding + 2) : at(binding), at(binding));
+      }
+    }
+  }
+  for (let index = 0; index < tokens.length; index++) {
+    if ([".", "?."].includes(at(index - 1))) continue;
+    let call = index + 1;
+    let sink = direct.get(at(index));
+    if (namespaces.has(at(index))) {
+      if ([".", "?."].includes(at(call)) && at(call + 1) === "promises") call += 2;
+      if ([".", "?."].includes(at(call)) && at(call + 1) !== "[") {
+        sink = at(call + 1);
+        call += 2;
+      } else {
+        if (at(call) === "?.") call++;
+        if (at(call) === "[" && /^["']/.test(at(call + 1) ?? "") && at(call + 2) === "]") {
+          sink = unquote(at(call + 1));
+          call += 3;
+        }
+      }
+    }
+    if (at(call) === "?.") call++;
+    if (!sinkMethods.has(sink) || at(call) !== "(" || [")", undefined].includes(at(call + 1))) continue;
+    let argument = call + 1;
+    while (at(argument) === "(") argument++;
+    const first = at(argument) ?? "";
+    const literal = /^["']/.test(first) || (first.startsWith("\x60") && !first.includes("\${"));
+    const descriptor = /^(?:\d(?:_?\d)*|0x[\da-f](?:_?[\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|descriptor)$/i.test(first);
+    const end = argument + 1 + (argument - call - 1);
+    if ((literal || descriptor) && tokens.slice(argument + 1, end).every(token => token.value === ")") &&
+        [",", ")"].includes(at(end))) continue;
+    fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. Use readClosed/writeClosed for file I/O or lstatSync for metadata.`);
+  }
+}
+
+async function checkScriptSinks(repo, base, timeout, fail) {
+  const start = performance.now();
+  const committed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--", "scripts"], timeout));
+  const local = list(git(repo, ["status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z", "--", "scripts"], timeout))
+    .map(entry => entry.slice(3));
+  for (const name of [...new Set([...committed, ...local])].sort()) {
+    if (!/^scripts\/[^/]+\.mjs$/.test(name) || sinkExemptions.has(path.posix.basename(name))) continue;
+    const file = safePath(repo, name);
+    if (!lstatSync(file, { throwIfNoEntry: false })) continue;
+    lintScriptSinks((await readClosed(file, 55_000)).toString("utf8"), name, fail);
+  }
+  return { durationMs: Math.round(performance.now() - start) };
+}
+
 export function collectExportFiles(repo, base, timeout) {
   const changed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"], timeout));
   const tracked = new Set(list(git(repo, ["ls-files", "-z", "--", "tests"], timeout)));
@@ -453,6 +556,7 @@ export async function checkCandidate({
     });
     if (packages) await check("versions", ({ fail }) => checkVersions(repo, packages, fail));
     await check("static_contracts", ({ fail }) => checkStaticContracts(repo, fail));
+    await check("script_sast_sinks", ({ fail }) => checkScriptSinks(repo, revision, timeoutMs, fail));
     await check("byte_caps", report => checkByteCaps(repo, report));
     await check("export_host_paths", ({ fail }) => {
       const files = collectExportFiles(repo, revision, timeoutMs);

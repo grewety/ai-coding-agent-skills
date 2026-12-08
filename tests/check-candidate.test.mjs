@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkByteCaps, checkHostPaths, checkStaticContracts, checkVersions, inspectPackages }
+import { checkByteCaps, checkCandidate, checkHostPaths, checkStaticContracts, checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
 
@@ -27,6 +27,61 @@ function report() {
   const warnings = [];
   return { failures, warnings, fail: value => failures.push(value), warn: value => warnings.push(value), record() {} };
 }
+
+test("candidate preflight reports dynamic filesystem sinks across Git change states", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, windowsHide: true });
+  const baseline = 'import fs from "node:fs";\nfs.readFileSync(dynamicPath);\n';
+  await put("scripts/legacy.mjs", baseline);
+  await put("scripts/removed.mjs", baseline);
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Base");
+  const base = git("rev-parse", "HEAD").toString().trim();
+  await put("scripts/committed.mjs", 'import { readFileSync as read } from "node:fs";\nread(dynamicPath);\n');
+  git("add", "scripts/committed.mjs");
+  git("commit", "--quiet", "-m", "Candidate");
+  await put("scripts/staged.mjs", 'import { writeFile } from "node:fs/promises";\nawait writeFile(dynamicPath, data);\n');
+  git("add", "scripts/staged.mjs");
+  await put("scripts/unstaged.mjs", 'import * as fs from "fs";\nfs.promises.appendFile(dynamicPath, data);\n');
+  git("add", "--intent-to-add", "scripts/unstaged.mjs");
+  await put("scripts/untracked.mjs", 'import fs from "node:fs";\nfs["openSync"](dynamicPath);\n');
+  await rm(path.join(repo, "scripts/removed.mjs"));
+  await put("scripts/build-distribution.mjs", baseline);
+  await put("scripts/nested/fixture.mjs", baseline);
+  await put("scripts/safe.mjs", [
+    'import fs, { writeFile as write, readFileSync } from "node:fs";',
+    'import { readClosed, writeClosed } from "./guarded.mjs";',
+    '// fs.readFileSync(dynamicPath);',
+    '/* write(dynamicPath); */',
+    'const note = "fs.readFileSync(dynamicPath)";',
+    'const expression = /readFileSync(dynamicPath)/;',
+    'fs.createReadStream("relative.txt");',
+    'write("output.txt", data);',
+    'readFileSync(0); fs.writeFileSync(1, data); fs.appendFileSync(2, data);',
+    'fs.writeFileSync(descriptor, data);',
+    'await readClosed(dynamicPath); await writeClosed(dynamicPath, data);',
+    'service.writeFile(dynamicPath);',
+  ].join("\n"));
+
+  const run = () => checkCandidate({ repo, base, skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const before = git("status", "--porcelain=v1", "--untracked-files=all");
+  const result = await run();
+  assert.equal(result.checks.find(check => check.name === "script_sast_sinks")?.status, "failed");
+  assert.deepEqual(result.failures.filter(failure => failure.check === "script_sast_sinks")
+    .map(({ message }) => message.split(": ")[0]), [
+    "scripts/committed.mjs:2", "scripts/staged.mjs:2", "scripts/unstaged.mjs:2", "scripts/untracked.mjs:2",
+  ]);
+  assert.deepEqual(git("status", "--porcelain=v1", "--untracked-files=all"), before);
+
+  for (const name of ["committed", "staged", "unstaged", "untracked"]) {
+    await put(`scripts/${name}.mjs`, 'import { readClosed } from "./guarded.mjs";\nawait readClosed(dynamicPath);\n');
+  }
+  assert.equal((await run()).checks.find(check => check.name === "script_sast_sinks")?.status, "passed");
+});
 
 test("package checks enforce file, character and byte boundaries and resolve transitive loads", async t => {
   const { repo, put } = await fixture(t);
