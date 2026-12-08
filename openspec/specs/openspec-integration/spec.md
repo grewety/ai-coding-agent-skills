@@ -94,6 +94,11 @@ Proposal/design/tasks/current specs SHALL use versioned YAML frontmatter. Valida
 - WHEN duplicate keys/bad types/unknown fields/path conflicts or delta frontmatter exist
 - THEN fail read-only without repair/bypass
 
+#### Scenario: Scenario list bullets
+- WHEN checking current specs and active deltas
+- THEN reject plain or bold WHEN, THEN or AND lines missing a `- ` bullet outside fenced code blocks
+- AND skip archived deltas for this check
+
 ### Requirement: Short bounded delivery invocations
 Adopters SHALL permit orchestrator setup/bootstrap/gates/task writes/previewed autonomous commits within approved local scopes and Operator limits.
 #### Scenario: Next approved local group

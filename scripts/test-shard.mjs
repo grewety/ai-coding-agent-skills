@@ -7,7 +7,7 @@ import shardWeights from "./shard-weights.json" with { type: "json" };
 // Schedule the heaviest file on the least-loaded eligible shard. Windows and
 // macOS use Wave 27 file wall times (runs 48071126217 and 48073800005),
 // rounded to 100 ms: equal weight on Windows and 1:3 on macOS to favor the
-// newer run while retaining the existing macOS hotspot separations.
+// newer run.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -32,13 +32,14 @@ const hotspotGroups = new Map([
     ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
     ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"],
   ]],
-  ["darwin/3", [
+  ["darwin/2", [
     lineageSuites, reviewSuites,
     [lineageSuites[0], "delivery-runtime.test.mjs"],
     ["review-direct-runtime.test.mjs", "delivery-runtime.test.mjs"],
     ["review-incremental.test.mjs", lineageSuites[1]],
-    ["review-direct-runtime.test.mjs", lineageSuites[1], "low-touch-delivery.test.mjs"],
-    ["review-incremental.test.mjs", "protected-finish.test.mjs", "item55-pr-fix-lineage-goal-first.test.mjs"],
+    ["review-incremental.test.mjs", "protected-finish.test.mjs"],
+    ["review-direct-runtime.test.mjs", lineageSuites[1]],
+    ["review-direct-runtime.test.mjs", "low-touch-delivery.test.mjs"],
     ["review-incremental.test.mjs", "low-touch-delivery.test.mjs"],
     ["review-incremental.test.mjs", "delivery-operations-briefs.test.mjs"],
   ]],

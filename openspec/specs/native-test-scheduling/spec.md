@@ -109,7 +109,7 @@ conditions for the candidate.
 
 The native verification route SHALL cover every file in the discovered
 `tests/*.test.mjs` inventory exactly once per operating system, using one
-Ubuntu job, three macOS jobs and eight Windows jobs. Each job SHALL execute its
+Ubuntu job, two macOS jobs and eight Windows jobs. Each job SHALL execute its
 selected files through the existing platform fixture scheduler and run the
 distribution build. The required `verify` check SHALL require every native
 matrix job to pass when the native route is selected.
@@ -131,8 +131,8 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** the current macOS test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.10 times the lowest
-- **AND** the three heaviest files occupy distinct shards
-- **AND** each shard estimates less than 270 seconds in the two-lane whole-file model
+- **AND** the two heaviest files occupy distinct shards
+- **AND** each shard estimates less than 340 seconds in the two-lane whole-file model
 
 #### Scenario: Calibrate Windows shard estimates
 
@@ -142,14 +142,14 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Calibrate macOS shard estimates
 
-- **WHEN** partitioning the three macOS jobs for the current inventory
-- **THEN** use file wall times from the same Wave 27 runs in a 1:3 ratio favoring `48073800005`, rounded to the nearest 100 milliseconds to support the existing hotspot separations
+- **WHEN** partitioning the two macOS jobs for the current inventory
+- **THEN** use file wall times from the same Wave 27 runs in a 1:3 ratio favoring `48073800005`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Credit the hosted performance target
 
 - **WHEN** the project assesses the 270-second native job wall-time target or the Wave 26 five-minute matrix target
-- **THEN** it credits the target only after comparable hosted wall-clock measurements. The matrix target requires all twelve jobs below five minutes. Model each shard with the two-lane schedule that assigns files from heaviest to lightest to the lane with the least accumulated weight. The model excludes setup, build and contention
+- **THEN** it credits the target only after comparable hosted wall-clock measurements. The matrix target requires all eleven jobs below five minutes. Model each shard with the two-lane schedule that assigns files from heaviest to lightest to the lane with the least accumulated weight. The model excludes setup, build and contention
 
 ### Requirement: Superseded verification cancellation
 
@@ -202,7 +202,7 @@ Explicit shard runs SHALL emit one final JSON timing summary in filename order. 
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
-The shard command SHALL assign whole files in descending estimated duration to the least-loaded eligible shard, using the platform job weight registry when available. Windows and macOS assignments SHALL separate the specified hotspots. Assignments SHALL be deterministic, disjoint and nonempty. The command SHALL reject malformed or out-of-range shard selections before running tests and SHALL support filename and JSON inspection without executing the selected files.
+The shard command SHALL place whole files by descending estimated duration on the least-loaded eligible shard. Files without a calibrated platform weight, including newly added files, SHALL use the fixture estimator. Windows and macOS shards SHALL separate the specified hotspots. Assignments SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before running tests and support filename and JSON inspection without execution.
 
 #### Scenario: Inspect weighted shards
 
@@ -220,7 +220,7 @@ The shard command SHALL assign whole files in descending estimated duration to t
 
 #### Scenario: Separate macOS hotspots
 
-- **WHEN** the current test inventory is partitioned into three macOS shards
+- **WHEN** the current test inventory is partitioned into two macOS shards
 - **THEN** the two PR-fix lineage suites occupy different shards
 - **AND** the two Direct-CLI review suites occupy different shards
 - **AND** delivery runtime occupies a different shard from Goal-First PR-fix lineage and Direct-CLI review runtime
@@ -235,9 +235,8 @@ The shard command SHALL assign whole files in descending estimated duration to t
 - **WHEN** the current Windows or macOS CI inventory is partitioned
 - **THEN** on Windows, delivery-operations briefs, Direct-CLI review receipts, and delivery operations occupy three distinct shards, and delivery runtime and delivery-operations supervisor occupy different shards
 - **AND** on Windows, delivery-operations briefs and Direct-CLI review runtime occupy different shards, and low-touch delivery and delivery-operations supervisor occupy different shards
-- **AND** on macOS, Direct-CLI review runtime, Task-Guided PR-fix lineage, and low-touch delivery occupy three distinct shards
-- **AND** on macOS, incremental review, protected finish, and Goal-First PR-fix lineage occupy three distinct shards
-- **AND** on macOS, Task-Guided PR-fix lineage and incremental review occupy different shards
+- **AND** on macOS, Direct-CLI review runtime occupies a different shard from Task-Guided PR-fix lineage and low-touch delivery
+- **AND** on macOS, incremental review occupies a different shard from protected finish and Task-Guided PR-fix lineage
 - **AND** regression tests name the cohorts independently of the scheduler's hotspot groups
 
 #### Scenario: Separate Wave 25 tail cohorts
