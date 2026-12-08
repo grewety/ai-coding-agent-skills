@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
-import { contractChangePaths, resolveDeliveryPolicy, workerContinuationDecision } from "./delivery-policy.mjs";
+import { contractChangePaths, resolveDeliveryPolicy } from "./delivery-policy.mjs";
 import { deliveryDecision, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 import { deliveryStatus, preflight } from "./delivery-status.mjs";
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
@@ -12,7 +12,7 @@ import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verify
 import { planningLayout } from "./planning-inventory.mjs";
 import { finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
-import { readDelegation, verifyPairedReview, verifyWorkerScope } from "./delegated-delivery.mjs";
+import { inspectPredecessor, readDelegation, verifyPairedReview, verifyWorkerScope } from "./delegated-delivery.mjs";
 import { proposalInput, charterObservation, proposalFreeze, verifyBriefContinuation } from "./operator-planning.mjs";
 import { cardDisplay, currentCard, narrowRestrictions, observed, recordCard, recordReply,
   privateRecords, readPlanningFeedback, readSeparateGrant, readShortAuthority, rebindContentAuthority, same, sealBrief, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
@@ -59,120 +59,6 @@ function inspectPolicy(input) {
 }
 
 const { operatorIdentity, assessProposal, approvalCardCommand } = createPlanningHelpers(inspectPolicy);
-
-async function inspectPredecessor(input, delegation, implementation, taskGroups, options) {
-  const { continuation: control, id, owner, directory, state, grant, request } = delegation;
-  if (id.predecessor === null) return;
-  need(control.schemaVersion === 1 && control.kind === "exclusive-runtime-continuation" &&
-    control.change === id.change && control.plan === id.plan && control.planDigest === id.planDigest &&
-    control.orchestrator === request.authority.orchestrator && control.previousAttempt === id.predecessor &&
-    control.attempt === id.attempt && control.task === id.task, "Delegated continuation identity differs");
-  const pin = input.delegation.predecessor;
-  need([input.repo, id.workspace, directory, ...request.evidenceRoots].every((root) => separate(root, pin?.path)),
-    "Predecessor observations must be independently retained");
-  const prior = await state.trustedJson(pin);
-  const cap = control.reason === "native-turn-cap";
-  const timeout = control.reason === "supervisor-timeout";
-  need(prior.deliveryPhase === (cap || timeout ? "boundary" : "result") && prior.repo === input.repo && prior.plan === id.plan &&
-    prior.target === input.target && prior.change === id.change && prior.workspace === id.workspace &&
-    prior.delegation?.runtimeSha256 === input.delegation.runtimeSha256 &&
-    prior.delegation?.verifier === input.delegation.verifier &&
-    stableJson(prior.taskGuidance?.groups) === stableJson(input.taskGuidance?.groups) &&
-    (!prior.restrictions?.noCommits || input.restrictions?.noCommits) &&
-    (prior.restrictions?.group === null || prior.restrictions?.group === input.restrictions?.group) &&
-    (cap || prior.head === implementation.head),
-  "Predecessor request differs from the retained delivery boundary");
-  const evaluated = await deliveryEvaluation(prior, options);
-  const previous = evaluated.delegation;
-  need(previous?.result && previous.verifiedApproval.reference === delegation.verifiedApproval.reference &&
-    previous.id.attempt === id.predecessor && previous.owner.claimId === owner.claimId &&
-    previous.resultSha256 === control.priorResultSha256 && previous.settlementSha256 === control.priorSettlementSha256,
-  "Predecessor has no exact verified settlement and result");
-  need(previous.release?.settlementSha256 === previous.settlementSha256 && digest(previous.release?.releaseSha256),
-    "Original role slot has no verified release");
-  const previousReviewer = previous.roles.pair.reviewer;
-  const newReviewer = delegation.roles.pair.reviewer;
-  const { session: originalSession, ...originalReviewer } = previousReviewer;
-  const { session: nextSession, ...nextReviewer } = newReviewer;
-  need(originalSession !== nextSession && stableJson(originalReviewer) === stableJson(nextReviewer) &&
-    stableJson(previous.roles.pair.implementer) === stableJson(delegation.roles.pair.implementer) &&
-    Object.entries(grant.limits).every(([key, value]) =>
-      value <= (previous.grant.limits[key] ?? (key === "timeoutMs" ? Infinity : -1))) &&
-    (!Object.hasOwn(previous.grant.limits, "timeoutMs") || Object.hasOwn(grant.limits, "timeoutMs")) &&
-    grant.expiresAt <= previous.grant.expiresAt &&
-    evaluated.policy.mode === grant.mode &&
-    ["minutesUsed", "correctionsUsed"].every((key) => input.observed?.[key] >= prior.observed?.[key]) &&
-    (previous.id.task !== id.task || input.observed?.groupMinutesUsed >= prior.observed?.groupMinutesUsed) &&
-    (!previous.verifiedGrant.commits ? !delegation.verifiedGrant.commits : true) &&
-    (previous.noCommits !== true || delegation.noCommits === true), "Successor widened its retained role, limits or restrictions");
-  if (timeout) {
-    const observed = input.observed;
-    need(delegation.timeoutContinuation && evaluated.decision.reason === "SUPERVISOR_TIMEOUT" &&
-      previous.id.task === id.task && observed?.onTrack === true && observed.failedGate === false &&
-      observed.stopReached === false && observed.correctionsUsed < grant.limits.corrections &&
-      observed.minutesUsed * 60000 < grant.limits.totalMs && observed.groupMinutesUsed * 60000 < grant.limits.groupMs,
-    "Verified timeout progress or retained execution authority is unavailable");
-  } else if (control.reason === "ordered-successor") {
-    const predecessor = taskGroups?.find((group) => group.taskIds.includes(previous.id.task));
-    const acceptance = input.taskGuidance?.acceptedGroups?.find((entry) => entry.id === predecessor?.id);
-    need(predecessor?.completed && evaluated.decision.action === "accept-result" && previous.id.task !== id.task &&
-      evaluated.decision.head === control.acceptedCandidate && acceptance?.candidateSha === control.acceptedCandidate &&
-      acceptance.gateReference === evaluated.decision.gateReference &&
-      acceptance.reviewReference === evaluated.handoff?.result.report.sha256 &&
-      grant.accepted.some((entry) => entry.task === previous.id.task && entry.candidate === control.acceptedCandidate),
-    "Accepted predecessor gates and exact independent review are required");
-  } else if (control.reason === "review-correction") {
-    const original = previous.request;
-    need(evaluated.decision.action === "correct" && previous.id.task === id.task &&
-      control.rejectedCandidate === implementation.head && control.reviewSha256 === evaluated.decision.retain &&
-      delegation.history.filter((launch) => launch.task === id.task && launch.transition === "review-correction").length < grant.limits.corrections &&
-      ["outcome", "scope", "acceptance", "stop"].every((key) => stableJson(request[key]) === stableJson(original[key])) &&
-      request.mutablePaths.every((file) => original.mutablePaths.includes(file)) &&
-      ["nonGoals", "restrictions"].every((key) => original[key].every((value) => request[key].includes(value))) &&
-      request.budget.unit === original.budget.unit && request.budget.limit <= original.budget.limit &&
-      control.inScopeFinding === true, "Exact in-scope correction evidence is missing");
-  } else {
-    need(cap && evaluated.decision.reason === "NATIVE_TURN_CAP" && previous.id.task === id.task &&
-      control.verifiedProgress === true && control.progressSha256 === previous.progressSha256 &&
-      digest(previous.progressSha256), "Original native cap and progress are unverified");
-    verifyCapContinuation(input, delegation, previous, implementation);
-  }
-}
-
-function verifyCapContinuation(input, delegated, prior, implementation) {
-  const boundary = ({ request }) => ({
-    change: request.identity.change, group: request.identity.group, task: request.identity.task,
-    action: request.identity.action, workspace: request.identity.workspace, plan: request.identity.plan,
-    planDigest: request.identity.planDigest, role: request.identity.role, outcome: request.outcome,
-    stop: request.stop, authorityReference: request.authority.approvalReference, acceptance: request.acceptance,
-    scope: request.scope, restrictions: request.restrictions, budget: request.budget,
-    mutablePaths: request.mutablePaths, nonGoals: request.nonGoals,
-  });
-  const before = boundary(prior);
-  const process = { pid: prior.process.pid, startIdentity: `${prior.process.boot}/${prior.process.namespace}/${prior.process.start}`,
-    treeIdentity: prior.launch.nonce, session: prior.result.runtime.session };
-  const quiescence = { process, reference: prior.settlementSha256, method: "terminated", terminationVerified: true,
-    identityReadback: { verified: true, immediate: true, process, reference: prior.settlementSha256 } };
-  const { observed } = input;
-  const alreadyContinued = delegated.history.some((launch) => launch.task === delegated.id.task && launch.transition === "native-turn-cap");
-  need(!alreadyContinued, "Native action continuation already consumed");
-  const decision = workerContinuationDecision({
-    actor: delegated.request.authority.orchestrator, orchestrator: prior.request.authority.orchestrator,
-    before, after: boundary(delegated),
-    nativeTasks: planning(implementation.workspace, implementation.head, delegated.id.change).taskStates
-      .map(({ id, checked }) => ({ id, group: id?.split(".")[0], completed: checked })),
-    history: [], historyVerified: true,
-    previousSession: process.session, nextAttempt: delegated.id.attempt, cappedProcess: process,
-    observed: { status: "capped", identityVerified: true, session: process.session,
-      onTrack: observed?.onTrack, unfinishedAction: delegated.id.task, nativePrompt: false, failedGate: observed?.failedGate,
-      drift: false, contradictory: false, stopReached: observed?.stopReached, progressReference: prior.progressSha256,
-      acceptance: delegated.request.acceptance, qualifiedRoute: prior.roles.pair.implementer.route,
-      nextQualifiedRoute: delegated.roles.pair.implementer.route, readOnly: false, quiescence,
-      groupBudgetRemaining: delegated.grant.limits.groupMs / 60000 - observed?.groupMinutesUsed,
-      authorityBudgetRemaining: delegated.grant.limits.totalMs / 60000 - observed?.minutesUsed },
-  });
-  need(decision.action === "continue-worker", decision.reason);
-}
 
 async function readDeliveryHandover(input, { context, policy, identity, snapshot, current, delegation }) {
   const delegated = Boolean(delegation);
@@ -363,7 +249,9 @@ async function deliveryEvaluation(input, options) {
         "Delegated runtime grant expands the short-approved local grant");
         input = { ...input, approval: delegation.verifiedApproval, grant: delegation.verifiedGrant };
       }
-      if (input.deliveryPhase === "dispatch") await inspectPredecessor(input, delegation, implementation, groups, options);
+      if (input.deliveryPhase === "dispatch") {
+        await inspectPredecessor(input, delegation, implementation, groups, (prior) => deliveryEvaluation(prior, options));
+      }
     } catch (error) {
       delegation = null;
       delegationFailure = { action: "stop", reason: "DELEGATED_RUNTIME_UNVERIFIED", detail: error.message };

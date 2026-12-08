@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Restore script headroom in `openspec-delivery` 1.24.4
+  (`openspec-development` 1.24.4) by moving continuation, publication,
+  and promotion logic into existing modules while preserving delivery behavior.
 - Close verified stale Supervisor panes after a focused Orca or Herdr successor
   starts and ingests its prompt. Document the pre-push sibling update and
   targeted Driver gates.

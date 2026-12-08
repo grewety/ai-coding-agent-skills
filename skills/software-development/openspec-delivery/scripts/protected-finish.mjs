@@ -11,24 +11,18 @@ import { validateDirectHost } from "./agent-role-adapters.mjs";
 import { parseStrictJson } from "./agent-configuration.mjs";
 import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { directEditReview, finishReadiness } from "./finish-readiness.mjs";
-import { pushTriggerDecision, standingTriggerDecision, retainedExternalReservation, uiAcceptanceDecision } from "./external-verification.mjs";
-import { finishCreditDecision, finishCreditGrant, finishCreditJournal, paidFinishTrigger,
-  settleFinishCredit, zeroCostRetryTrigger } from "./finish-trigger-credits.mjs";
+import { finishObservationBound as bound, finishReadbackWindow as readbackWindow, finishTimestamp as time, prUrl,
+  protectedFinishResult as result, protectedFinishStop as stop, publication } from "./external-verification.mjs";
+import { finishCreditDecision, finishCreditGrant, finishCreditJournal, settleFinishCredit } from "./finish-trigger-credits.mjs";
 import { need, observed, privateRecords, same, sealedObservation, text } from "./operator-records.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
 import { verifyWaivedFindings } from "./waived-receipt.mjs";
 
+export { protectedCheckDecision } from "./external-verification.mjs";
+
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-const time = (value) => {
-  const when = typeof value === "string" ? Date.parse(value) : NaN;
-  return Number.isFinite(when) && new Date(when).toISOString() === value ? when : NaN;
-};
 const maxWait = 60 * 60 * 1000;
-const readbackWindow = 60_000;
-const result = (action, reason = null, fields = {}) => ({ schemaVersion: 1, action, reason,
-  remoteWrites: false, profileWrites: false, ...fields });
-const stop = (reason, fields) => result("pause", reason, fields);
 
 function retainedPath(records, ref) {
   need(text(ref?.file) && ref.file.startsWith(records + path.sep), "Finish evidence is outside retained records");
@@ -37,57 +31,6 @@ function retainedPath(records, ref) {
 function retainedFile(records, ref) {
   retainedPath(records, ref);
   return sealedObservation(ref);
-}
-
-function bound(observation, identity, grant) {
-  return observed(observation) && observation.grantReference === grant.reference && same(observation.identity, identity);
-}
-
-function prUrl(repository, url) {
-  const prefix = "https://github.com/" + repository + "/pull/";
-  return typeof url === "string" && url.startsWith(prefix) && /^[1-9][0-9]*$/.test(url.slice(prefix.length));
-}
-
-function checkIds(entries) {
-  return Array.isArray(entries) && entries.every(text) && new Set(entries).size === entries.length;
-}
-
-// The orchestrator normalizes complete official branch protection and ruleset
-// reads. Check IDs include the app/source identity where protection names it.
-export function protectedCheckDecision({ pr, head, protection, checks, review, optionalDisposition, deadline, now }) {
-  const fields = { pr: pr.url, head, deadline, required: [], optional: [] };
-  if (pr.head !== head) return stop("PR_HEAD_CHANGED", { ...fields, observedHead: pr.head });
-  if (!Number.isFinite(time(deadline)) || !Number.isFinite(now)) return stop("PROTECTED_WAIT_UNVERIFIED", fields);
-  const current = (value) => observed(value) && value.pullRequest === pr.url && value.head === head &&
-    time(value.observedAt) >= time(pr.observedAt) && time(value.observedAt) <= now;
-  const sources = [protection?.branchProtection, protection?.rulesets];
-  if (!current(protection) || protection.target !== pr.target || protection.routeVerified !== true ||
-      !sources.every((source) => current(source) && source.complete === true && checkIds(source.required)) ||
-      !current(checks) || checks.complete !== true || !Array.isArray(checks.entries) ||
-      !checkIds(checks.entries.map((entry) => entry?.id)) ||
-      checks.entries.some((entry) => entry.head !== head ||
-        !["pending", "passed", "failed", "stalled"].includes(entry.state))) {
-    return stop("REQUIRED_PROTECTION_OR_CHECKS_UNVERIFIED", fields);
-  }
-  const required = [...new Set(sources.flatMap((source) => source.required))].sort();
-  const byId = new Map(checks.entries.map((entry) => [entry.id, entry]));
-  fields.required = required.map((id) => ({ id, state: byId.get(id)?.state ?? "missing" }));
-  fields.optional = checks.entries.filter(({ id }) => !required.includes(id)).map(({ id, state }) => ({ id, state }));
-  fields.references = [pr.reference, protection.reference, ...sources.map(({ reference }) => reference), checks.reference];
-  if (fields.required.some(({ state }) => state === "failed")) return stop("REQUIRED_CHECK_FAILED", fields);
-  if (!current(review) || review.complete !== true || !["passed", "human-required", "failed", "pending"].includes(review.state) ||
-      !["ready", "pending", "blocked"].includes(pr.mergeability)) return stop("REVIEW_OR_MERGEABILITY_UNVERIFIED", fields);
-  fields.references.push(review.reference);
-  if (["human-required", "failed"].includes(review.state) || pr.mergeability === "blocked") return stop("PROTECTED_HUMAN_ACTION_PENDING", fields);
-  const stalled = fields.optional.filter(({ state }) => state === "stalled").map(({ id }) => id).sort();
-  if (stalled.length && !(current(optionalDisposition) && optionalDisposition.decision === "proceed-without" &&
-      same(optionalDisposition.ids, stalled))) return stop("OPTIONAL_CHECK_DISPOSITION_PENDING", fields);
-  if (now >= time(deadline)) return stop("PROTECTED_WAIT_EXPIRED", fields);
-  if (fields.required.some(({ state }) => state !== "passed") || review.state === "pending" || pr.mergeability === "pending") {
-    return result("watch", "PROTECTED_CHECKS_PENDING", { ...fields,
-      pollAt: new Date(Math.min(time(deadline), time(pr.observedAt) + 15_000)).toISOString() });
-  }
-  return result("merge-ready", null, fields);
 }
 
 export function verifyReviewHostHarness(policy, options) {
@@ -129,115 +72,6 @@ function closureReviewPass(review, identity, grant, closure, implementationRevie
     review.verdict === "pass" && review.factual === true && Array.isArray(review.findings) && !review.findings.length &&
     time(review.observedAt) >= time(closure.gateObservedAt) &&
     text(review.session) && review.session !== implementationReview.session && review.reference !== implementationReview.reference;
-}
-
-function eventInventory(entry, identity, grant, head, policy, events, notBefore, now, bundledTrigger) {
-  return events.map(([event, target]) => standingTriggerDecision({ ...entry.eventInventories?.[event],
-    candidate: head, repository: identity.repository, policy, event, target, finishReference: grant.reference,
-    notBefore, now, bundledTrigger, strictInventory: !!bundledTrigger || policy.strictInventory === true }));
-}
-
-function publication(identity, grant, remote, chapter, head, retained, now, policy, credits) {
-  const entry = remote?.[chapter];
-  const state = (action, reason, fields) => ({ decision: result(action, reason, { chapter, head, prState: entry?.state, ...fields }) });
-  if (!bound(remote, identity, grant) || !bound(entry, identity, grant) || entry.complete !== true ||
-      entry.target !== identity.target || !(time(entry.observedAt) <= now && time(entry.observedAt) >= time(retained.observedAt) &&
-        now - time(entry.observedAt) <= readbackWindow)) {
-    return state("pause", "REMOTE_INVENTORY_UNVERIFIED");
-  }
-  const reservations = credits?.journal.reservations.filter((reservation) => reservation.chapter === chapter) ?? [];
-  const published = reservations.find((reservation) => reservation.operation === "publish-ready");
-  if (published && (entry.head !== published.head || entry.state === "ABSENT" || !(time(entry.observedAt) >= time(published.outcome?.at)))) {
-    return state("pause", "FINISH_TRIGGER_PUBLICATION_READBACK_REQUIRED");
-  }
-  if (entry.state === "ABSENT" && entry.head === head && entry.url === null && !retained.prs[chapter]) {
-    if (now >= time(retained.deadline)) return state("pause", "PROTECTED_WAIT_EXPIRED");
-    const target = entry.beforePublication;
-    if (!bound(target, identity, grant) || target.target !== identity.target || target.head !== head ||
-        !sha(target.targetRevision) || target.complete !== true || target.routeVerified !== true ||
-        target.specsReconciled !== true || !(time(target.observedAt) >= time(entry.observedAt) && time(target.observedAt) <= now)) {
-      return state("pause", "PUBLICATION_TARGET_UNVERIFIED");
-    }
-    ancestor(identity.repo, identity.policyRevision, target.targetRevision);
-    if (policy) {
-      need(text(entry.sourceRef) && entry.sourceRef.startsWith("refs/heads/") &&
-        target.sourceRef === entry.sourceRef && (chapter !== "implementation" || entry.sourceRef === (identity.branch.startsWith("refs/heads/") ? identity.branch : "refs/heads/" + identity.branch)),
-      "Exact protected source ref is unverified");
-      const matches = eventInventory(entry, identity, grant, head, policy,
-        [["push", entry.sourceRef], ["pull_request", identity.target]], time(target.observedAt), now,
-        credits && ((trigger, context) => paidFinishTrigger(trigger, { ...context, grant: credits.grant, chapter, candidate: head })));
-      const failure = matches.find(({ action }) => action !== "proceed");
-      return failure ? state("pause", failure.reason) : state("publish-ready", null, { triggerInventories: matches });
-    }
-    const trigger = pushTriggerDecision({ ...entry.triggers, candidate: head });
-    return trigger.action === "proceed" && entry.triggers.pushGrant.target === identity.repository &&
-      entry.triggers.pushGrant.finishReference === grant.reference ?
-      state("publish-ready", null) : state("pause", trigger.reason ?? "PUSH_AUTHORITY_PENDING");
-  }
-  if (!prUrl(identity.repository, entry.url) || (retained.prs[chapter] && entry.url !== retained.prs[chapter])) {
-    return state("pause", "PR_IDENTITY_UNVERIFIED");
-  }
-  if (entry.head !== head) return state("pause", "PR_HEAD_CHANGED", { pr: entry.url, observedHead: entry.head });
-  const checkInput = { ...entry.protectionReadback, pr: entry, head, deadline: retained.deadline, now };
-  const retried = reservations.find((reservation) => reservation.operation === "retry-check-ready");
-  if (retried) {
-    const [{ check, runId, attempt, pullRequest }] = retried.triggers;
-    const current = checkInput.checks?.entries?.find(({ id }) => id === check);
-    if (entry.url !== pullRequest || entry.head !== retried.head || !(time(checkInput.checks?.observedAt) >= time(retried.outcome?.at) && time(checkInput.checks.observedAt) <= now) ||
-        current?.runId !== runId || !Number.isSafeInteger(current.attempt) || current.attempt !== attempt + 1) {
-      return state("pause", "FINISH_TRIGGER_RETRY_READBACK_REQUIRED", { pr: entry.url });
-    }
-  }
-  if (entry.state === "MERGED" && sha(entry.mergeCommit)) {
-    if (retried) {
-      const retriedCheck = checkInput.checks.entries.find(({ id }) => id === retried.triggers[0].check);
-      if (!observed(checkInput.checks) || checkInput.checks.complete !== true || checkInput.checks.pullRequest !== entry.url ||
-          checkInput.checks.head !== head || retriedCheck.head !== head || retriedCheck.state !== "passed") {
-        return state("pause", "FINISH_TRIGGER_RETRY_READBACK_REQUIRED", { pr: entry.url });
-      }
-    }
-    return { merged: entry };
-  }
-  if (entry.state !== "OPEN") return state("pause", "PR_STATE_UNVERIFIED");
-  const checks = protectedCheckDecision(checkInput);
-  const protectedDecision = { ...checks, chapter, prState: entry.state };
-  if (checks.reason === "REQUIRED_CHECK_FAILED" && credits && !retried && now < time(retained.deadline)) {
-    const [failed, ...others] = checks.required.filter(({ state }) => state === "failed");
-    const failedCheck = checkInput.checks.entries.find(({ id }) => id === failed.id);
-    const entries = checkInput.checks.entries.map((check) => check === failedCheck ? { ...check, state: "pending" } : check);
-    if (!others.length && protectedCheckDecision({ ...checkInput, checks: { ...checkInput.checks, entries } }).action === "watch") {
-      const matches = eventInventory(entry, identity, grant, head, policy, [["retry", identity.target]],
-        time(checkInput.checks.observedAt), now, (trigger, context) => zeroCostRetryTrigger(trigger, {
-          ...context, grant: credits.grant, chapter, candidate: head, pr: entry.url, failedCheck,
-          checksReference: checkInput.checks.reference, retryEvidence: entry.retryEvidence,
-        }));
-      if (matches[0].action === "proceed" && matches[0].bundle?.length === 1) {
-        return state("retry-check-ready", null, { pr: entry.url, triggerInventories: matches });
-      }
-    }
-  }
-  if (checks.action === "pause") return { decision: protectedDecision };
-  if (chapter === "implementation" && grant.uiDeclaration !== null) {
-    let preview = remote.preview;
-    if (grant.uiDeclaration.deployPreview && (!retainedExternalReservation(preview?.reservation) ||
-        !preview.reservation.reservation.file.startsWith(retained.records + path.sep) ||
-        preview.reservation.card.kind !== "deploy-preview" || preview.reservation.card.candidate !== head ||
-        preview.authorityReference !== preview.reservation.reference || preview.authorityReference === grant.reference)) {
-      preview = null;
-    }
-    const ui = uiAcceptanceDecision({ declaration: grant.uiDeclaration, local: remote.localUI, preview,
-      candidate: head, requirePreviewUrl: true });
-    if (ui.action !== "accepted") return { decision: { ...protectedDecision, action: "pause",
-      reason: ui.reason, previewUrl: ui.previewUrl ?? null } };
-  }
-  if (policy && checks.action === "merge-ready") {
-    const matches = eventInventory(entry, identity, grant, head, policy, [["merge", identity.target], ["push", identity.target]],
-      time(entry.observedAt), now);
-    const failure = matches.find(({ action }) => action !== "proceed");
-    if (failure) return state("pause", failure.reason);
-    protectedDecision.triggerInventories = matches;
-  }
-  return { decision: protectedDecision };
 }
 
 async function protectedEvidence(pr, records) {
