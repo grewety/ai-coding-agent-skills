@@ -568,3 +568,15 @@ The wiki SHALL expose `brief-claim` and use a canonical-remote single-branch mir
 - WHEN ordered admission or CAS-loss readback refuses the requested operation
 - THEN before admission return `already-published` 1 for verified publication; otherwise applicable custody code `claimed` 2, `foreign-claim` 3, `owner-mismatch` 4, `pending-unverifiable` 5, `dependency-blocked` 6, `ttl-invalid` 7, `cas-conflict` 8, `claim-lost` 9 or `needs-operator-card` 10
 - AND leave briefs, commits and ledger unchanged
+
+### Requirement: Ship a complete modular wiki runtime
+The wiki skill SHALL distribute the complete internal module set across skill packages, npm and starter vaults. Source runtime scripts SHALL each stay below 46,000 bytes and the wiki skill SHALL contain no more than 35 files.
+
+#### Scenario: Exercise a packaged runtime
+- WHEN a user initializes a vault from a supported wiki distribution and runs wiki commands
+- THEN the runtime includes all extracted modules and preserves existing flags, output, exit codes and path validation
+
+#### Scenario: Preview an upgrade from the previous runtime inventory
+- WHEN a verified vault uses the previous runtime inventory
+- THEN the preview recognizes that inventory and identifies the new modules as managed additions
+- AND conflicts with unowned files still require reconciliation before a write
