@@ -119,8 +119,8 @@ test('settle-all waits for pending required checks after a failure', async () =>
   assert.equal(missing.state, 'unverified');
 });
 
-test('settle-all requires distinct, exact-head identities for duplicate check names', async () => {
-  const watch = (namedChecks) => watchPullRequest({ ...input, settleAll: true, requiredChecks: ['verify'] }, {
+test('required-only watch requires distinct, exact-head identities for duplicate check names', async () => {
+  const watch = (namedChecks) => watchPullRequest({ ...input, requiredChecks: ['verify'] }, {
     observe: async () => observation(['success', 'success'], { namedChecks }),
   });
   const checks = [
@@ -129,11 +129,40 @@ test('settle-all requires distinct, exact-head identities for duplicate check na
   ];
   const result = await watch(checks);
   assert.equal(result.state, 'failure');
-  assert.equal(result.checks.length, 2);
   assert.equal((await watch([checks[0], { ...checks[1], head: 'b'.repeat(40) }])).state, 'unverified');
   assert.equal((await watch([checks[0], { ...checks[1], detailsUrl: checks[0].detailsUrl }])).state, 'unverified');
   assert.equal((await watch([checks[0], { name: 'verify', state: 'success', head }])).state, 'unverified');
   assert.equal((await watch(checks.map(({ detailsUrl, ...check }, index) => ({ ...check, runId: String(index + 1) })))).state, 'failure');
+});
+
+test('settle-all defers a missing aggregate only while exact-head checks are pending', async () => {
+  const matrix = { name: 'Verify skills (windows-latest)', head };
+  const pending = [{ ...matrix, state: 'pending' }];
+  const settled = [{ ...matrix, state: 'success' }];
+  const verify = { name: 'verify', state: 'success', head, runId: '2' };
+  const watch = (...polls) => {
+    let time = 0;
+    let index = 0;
+    return watchPullRequest({ ...input, settleAll: true, requiredChecks: ['verify'] }, {
+      now: () => time, sleep: async ms => { time += ms; },
+      observe: async () => {
+        const namedChecks = polls[Math.min(index++, polls.length - 1)];
+        return observation(namedChecks.map(check => check.state), { namedChecks });
+      },
+    });
+  };
+  const complete = await watch(pending, [...settled, { ...verify, state: 'pending' }], [...settled, verify]);
+  assert.equal(complete.state, 'complete');
+  assert.equal(complete.observations, 3);
+  assert.deepEqual(complete.checks, [...settled, verify]);
+  const missing = await watch(pending, settled);
+  assert.equal(missing.state, 'unverified');
+  assert.equal(missing.observations, 2);
+  const duplicate = await watch([...pending, verify, { ...verify, runId: '3' }]);
+  assert.equal(duplicate.state, 'unverified');
+  assert.equal(duplicate.observations, 1);
+  assert.equal((await watch([{ ...pending[0], head: 'b'.repeat(40) }])).state, 'unverified');
+  assert.equal((await watch(pending)).state, 'timeout');
 });
 
 test('optional skipped checks settle but required skipped checks and unresolved threads block', async () => {

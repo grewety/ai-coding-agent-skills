@@ -102,8 +102,23 @@ test("RUNNING includes queued and running jobs with per-OS timing and active ste
     { runId: 100, jobId: 201, name: "test (macos-latest)", os: "macos",
       status: "QUEUED", elapsedMinutes: 1, activeStep: null },
   ]);
-  const pending = { __typename: "StatusContext", state: "PENDING", isRequired: true };
+  const pending = { __typename: "StatusContext", context: "verify", state: "PENDING", isRequired: true };
   assert.equal((await fixture({ checks: [pending] }).observe()).state, "RUNNING");
+});
+
+test("exact-head snapshots remain running while a matrix check precedes the aggregate", async () => {
+  const matrix = check(null, false, { name: "Verify skills (windows-latest)", status: "IN_PROGRESS" });
+  const settled = { ...matrix, status: "COMPLETED", conclusion: "SUCCESS" };
+  const security = check("SUCCESS", true, { name: "Aikido Security: check code" });
+  assert.equal((await fixture({ checks: [matrix, security] }).observe()).state, "RUNNING");
+  assert.equal((await fixture({ checks: [settled, security, check("SUCCESS")],
+    runs: [run("completed", "success")], pr: { mergeStateStatus: "CLEAN" } }).observe()).state, "CLEAN");
+  await assert.rejects(fixture({ checks: [settled, security],
+    runs: [run("completed", "success")] }).observe(), /does not support/u);
+  const duplicate = { __typename: "StatusContext", context: "verify", state: "SUCCESS", isRequired: true };
+  const report = fixture({ checks: [matrix, check("SUCCESS"), duplicate] });
+  await assert.rejects(report.observe(), /Required check name is ambiguous/u);
+  assert.equal(report.calls.length, 1);
 });
 
 function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp = "github-actions" } = {}) {

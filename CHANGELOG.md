@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Wait for delayed required aggregate checks while exact-head checks are
+  still running and fail closed on missing terminal or ambiguous evidence.
+  Update `openspec-delivery` and `openspec-development` to 1.24.9,
+  `release-train-supervisor` to 1.11.2, and `delivery-operations` to 1.16.4.
+- Clarify when expired wiki brief leases may be replaced automatically.
 - Restore wiki runtime script headroom in `wiki-delivery-sync` and
   `@grewety/delivery-wiki` 1.10.3, bundled in `delivery-operations` 1.16.3.
 - Tighten delivery wiki and release train supervision specs while retaining
@@ -76,8 +81,8 @@
 
 ### Features
 
-- Preserve the same wiki commands and starter vault inventory across the
-  skill, npm CLI and Claude bundle.
+- Preserve wiki commands and starter vault contents across the skill, npm CLI
+  and Claude bundle.
 
 ### Fixes
 

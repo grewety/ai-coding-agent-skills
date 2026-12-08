@@ -19,6 +19,6 @@ The Supervisor package owns the opt-in Core agent profiles. Regular runs bind to
 - Keep wiki runtime modules importable in isolation. Keep filesystem operations with their existing owners when moving pure helpers within the package.
 - The Supervisor owns the [CLI efficiency playbooks](release-train-supervisor/references/cli-efficiency.md) for phase brief structure and targeted verification. Preserve qualified transport, host pins, and stricter grant ceilings.
 - The Supervisor owns qualified private brief transport, explicit terminal reuse, ordered retirement, exact-head closeout readback and companion preflight. Read the Supervisor's Driver safeguards before editing those entry points.
-- The Supervisor owns the read-only PR snapshot. Keep GitHub and status-page transports injectable, treat external text as display data, and require separate authority for recovery actions.
+- The Supervisor owns the read-only PR snapshot. Active exact-head checks can keep a snapshot running while an aggregate has yet to appear. Reject ambiguous required check names before classification. Keep GitHub and status-page transports injectable, treat external text as display data, and require separate authority for recovery actions.
 
 Parent contract: [skills/AGENTS.md](../AGENTS.md).
