@@ -4,6 +4,7 @@ import path from "node:path";
 import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
+import { githubRepo, matchesHead, pullIdentity, readClaim, sameBranchClaim, sameRemote } from "./wiki-publication-evidence.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, localWikiBindings, projectFile, requireProject } from "./wiki.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
@@ -169,11 +170,6 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   };
 }
 
-const githubRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const commitSha = /^[a-f0-9]{40}$/;
-const refNumber = (value) => Number.isSafeInteger(value) && value > 0;
-const sameRemote = (left, right) => typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase();
-
 function requestGitHub(host, endpoint, paginate) {
   const command = spawnSync("gh", ["api", "--hostname", host, "--method", "GET",
     ...(paginate ? ["--paginate", "--slurp"] : []), endpoint], {
@@ -181,52 +177,6 @@ function requestGitHub(host, endpoint, paginate) {
   });
   if (command.error || command.status !== 0) throw new Error(`GitHub query unavailable for ${endpoint}`, { cause: command.error });
   return JSON.parse(command.stdout);
-}
-
-function referenceNumbers(value, identity, kind) {
-  if (!value || ["none", "null", "[]"].includes(value.trim())) return [];
-  return [...new Set(value.replace(/^\[|\]$/g, "").split(/[,\s]+/).filter(Boolean).map((token) => {
-    if (/^#?[1-9]\d*$/.test(token) && refNumber(Number(token.replace("#", "")))) return Number(token.replace("#", ""));
-    const url = new URL(token);
-    const match = /^\/([^/]+\/[^/]+)\/(issues|pull)\/([1-9]\d*)$/.exec(url.pathname);
-    if (url.protocol !== "https:" || url.host !== identity.host || url.username || url.password || url.search || url.hash ||
-        !match || !sameRemote(match[1], identity.repository) || match[2] !== kind || !refNumber(Number(match[3]))) {
-      throw new Error(`Invalid declared GitHub ${kind} reference`);
-    }
-    return Number(match[3]);
-  }))];
-}
-
-function readClaim(data, identity) {
-  const headRepo = data.head_repository ?? identity.repository;
-  const branch = data.head_branch ?? data.worktree_branch ?? data.branch ??
-    `${/closure|finish|archive/.test(data.stage ?? "") ? "closure" : "change"}/${data.change_id}`;
-  if (!validChangeId(data.change_id) || !githubRepo.test(headRepo) || !branch || /[\s\x00-\x1f]/.test(branch)) {
-    throw new Error("Unverified change branch identity");
-  }
-  const head = data.pr_head ?? data.worktree_head;
-  if (head && head !== "null" && !commitSha.test(head)) throw new Error("Invalid declared PR head");
-  return { branch, headRepo, head: commitSha.test(head ?? "") ? head : null,
-    issues: referenceNumbers(data.github_issue, identity, "issues"), pulls: referenceNumbers(data.prs, identity, "pull") };
-}
-
-function matchesHead(pull, claim) {
-  return sameRemote(pull.headRepo, claim.headRepo) && pull.headRef === claim.branch && (!claim.head || pull.headSha === claim.head);
-}
-
-function sameBranchClaim(left,right) {
-  return sameRemote(left.headRepo,right.headRepo) && left.branch === right.branch;
-}
-
-function pullIdentity(row, identity) {
-  const { base, head, html_url: url, number, state } = row ?? {};
-  const validSide = (side) => typeof side?.ref === "string" && side.ref.length > 0 && commitSha.test(side.sha) &&
-    githubRepo.test(side.repo?.full_name ?? "") && sameRemote(side.repo?.html_url, `https://${identity.host}/${side.repo?.full_name}`);
-  if (!refNumber(number) || !sameRemote(url, `https://${identity.host}/${identity.repository}/pull/${number}`) ||
-      !["open", "closed"].includes(state) || !validSide(base) || !validSide(head) || !sameRemote(base.repo.full_name, identity.repository)) {
-    throw new Error("Pull request identity or refs unavailable");
-  }
-  return { number, state, baseRef: base.ref, baseSha: base.sha, headRepo: head.repo.full_name, headRef: head.ref, headSha: head.sha };
 }
 
 export function verifyRemoteClaims(host, repository, active, api = requestGitHub) {

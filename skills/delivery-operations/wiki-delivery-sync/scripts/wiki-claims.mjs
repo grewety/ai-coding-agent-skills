@@ -11,20 +11,14 @@ import {
   withLedgerLock,
 } from "./lib.mjs";
 
-import { inFlightEvidence, publicationEvidence } from "./wiki-publication-evidence.mjs";
+import {
+  blocked, inFlightEvidence, leaseTtl, maxTtl, noncePattern, publicationEvidence, renewable, terminal, validateClaimRecord,
+} from "./wiki-publication-evidence.mjs";
 
-export { validShippedBrief } from "./wiki-publication-evidence.mjs";
+export { renewalDecision, validateClaimRecord, validShippedBrief } from "./wiki-publication-evidence.mjs";
 export { ClaimRefusal, claimSnapshot, githubClaimProtection, operatorHandle } from "./lib.mjs";
 
-const minute = 60_000;
-const workingTtl = 120 * minute;
-const maxTtl = 24 * 60 * minute;
 const objectId = wikiGitObjectId;
-const digest = /^[a-f0-9]{64}$/;
-const blocked = new Set(["awaiting-operator", "awaiting-ci", "awaiting-review"]);
-const renewable = new Set(["working", "publication-pending", ...blocked]);
-const terminal = new Set(["released", "revoked", "gc"]);
-const noncePattern = /^[a-f0-9]{32}$/;
 
 function evidenceRead(read, detail) {
   try {
@@ -33,33 +27,6 @@ function evidenceRead(read, detail) {
     if (error.result) throw error;
     refuse("pending-unverifiable", detail);
   }
-}
-
-function timestamp(value) {
-  return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
-    Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value ? Date.parse(value) : NaN;
-}
-
-function ttlLimit(state) {
-  return blocked.has(state) ? maxTtl : workingTtl;
-}
-
-export function validateClaimRecord(record, changeId, filename) {
-  requireEvidence(record?.schema === 1 && record.policy_version === 1, "Unknown or invalid claim schema or policy");
-  const { epoch, seq, nonce, state } = record;
-  const claimed = timestamp(record.claimed_at);
-  const renewed = timestamp(record.renewed_at);
-  const expires = timestamp(record.expires_at);
-  requireEvidence(record.change_id === changeId && validChangeId(changeId) && operatorHandle.test(record.owner ?? "") &&
-    noncePattern.test(nonce ?? "") && Number.isSafeInteger(epoch) && epoch > 0 && Number.isSafeInteger(seq) && seq > 0 &&
-    filename === epoch + "-" + nonce + "-" + seq + ".json" &&
-    (renewable.has(state) || terminal.has(state)) && [...lanes, "shipped"].includes(record.lane_at_claim) &&
-    digest.test(record.brief_sha256 ?? "") && claimed <= renewed && renewed <= expires &&
-    record.max_ttl === maxTtl && expires - renewed <= record.max_ttl &&
-    (renewable.has(state) ? expires > renewed && expires - renewed <= ttlLimit(state) : expires === renewed) &&
-    (state === "revoked" ? operatorHandle.test(record.revoked_by ?? "") : record.revoked_by === undefined),
-  "Malformed lease record or TTL exceeds policy");
-  return record;
 }
 
 function ledgerRecord(root, tip, id) {
@@ -269,23 +236,6 @@ function claimCard(context, operation, successor, owner, state, evidence, public
     publication: { published: publication.published, branch: publication.branch ?? null, head: publication.head ?? null },
     dependents,
   };
-}
-
-function leaseTtl(options, state, prior, now) {
-  const requested = options.ttl;
-  if (requested !== undefined && !/^[1-9]\d*(?:m|h)$/.test(requested)) refuse("ttl-invalid", "Use a bounded positive TTL such as 90m or 6h");
-  const defaultTtl = prior?.state === state && blocked.has(state)
-    ? Date.parse(prior.expires_at) - Date.parse(prior.renewed_at) : workingTtl;
-  const value = requested === undefined ? defaultTtl : Number(requested.slice(0, -1)) * (requested.endsWith("h") ? 60 : 1) * minute;
-  if (!Number.isSafeInteger(value) || value <= 0 || value > ttlLimit(state) || (requested !== undefined && !blocked.has(state))) {
-    refuse("ttl-invalid", "TTL is outside the selected lease class");
-  }
-  if (state === "working" && prior?.state !== undefined && prior.state !== "working") {
-    const remaining = Date.parse(prior.expires_at) - now;
-    if (remaining <= 0) refuse("ttl-invalid", "Renew the existing lease class before returning an expired lease to working");
-    return Math.min(value, remaining);
-  }
-  return value;
 }
 
 function leaseTerms(context, current, action, options) {
@@ -755,18 +705,4 @@ export function claimProjectConfigured(root, project) {
     Boolean(githubIdentity(gitValue(root, ["remote", "get-url", "origin"]))) ||
     Boolean(gitValue(root, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/wiki-claims/"])) ||
     (existsSync(profile) && parseFrontmatter(readFileSync(profile, "utf8")).data.owners !== undefined);
-}
-
-export function renewalDecision(record, now = Date.now()) {
-  const duration = Date.parse(record?.expires_at) - Date.parse(record?.renewed_at);
-  const remaining = Date.parse(record?.expires_at) - now;
-  const valid = renewable.has(record?.state) && Number.isFinite(duration) && duration > 0;
-  const threshold = Math.max(duration / 2, 30 * minute);
-  const renew = valid && remaining > 0 && remaining < threshold;
-  return {
-    renew,
-    warn: valid && remaining > 0 && remaining < duration / 4,
-    expired: !valid || remaining <= 0,
-    wakeInMs: valid && remaining > 0 ? Math.max(1, Math.min(30 * minute, renew ? remaining / 2 : remaining - threshold + 1)) : 0,
-  };
 }
