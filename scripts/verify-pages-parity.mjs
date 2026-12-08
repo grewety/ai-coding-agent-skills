@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import fs from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
-export async function verifyPagesParity({ directory, base, retries = 2, delayMs = 250, timeoutMs = 10000, concurrency = 8, fetcher = fetch }) {
+export async function verifyPagesParity({ directory, base, retries = 2, delayMs = 250, timeoutMs = 10000, concurrency = 8, fetcher = fetch, reader = readClosed }) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 32) throw new Error("Concurrency must be an integer from 1 to 32");
   if (!path.isAbsolute(directory) || !Number.isSafeInteger(retries) || retries < 0 || retries > 10 ||
       !Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > 10000 ||
@@ -12,9 +13,10 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
   const root = new URL(base);
   if (!['http:', 'https:'].includes(root.protocol) || root.search || root.hash || root.username || root.password) throw new Error("Invalid base URL");
   if (!root.pathname.endsWith('/')) root.pathname += '/';
+  const rootDir = await realpath(directory);
   const files = [];
   async function walk(dir, parts = []) {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const entries = await readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     for (const entry of entries) {
       const next = [...parts, entry.name];
@@ -23,11 +25,11 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
       else throw new Error(`Unsupported distribution entry: ${next.join('/')}`);
     }
   }
-  await walk(directory);
+  await walk(rootDir);
   if (!files.length) throw new Error("Distribution is empty");
   const failures = [];
   async function verifyFile(parts) {
-    const expected = await fs.readFile(path.join(directory, ...parts));
+    const expected = await reader(path.join(rootDir, ...parts));
     const url = new URL(parts.map(encodeURIComponent).join('/'), root);
     let failure;
     for (let attempt = 0; attempt <= retries; attempt++) {

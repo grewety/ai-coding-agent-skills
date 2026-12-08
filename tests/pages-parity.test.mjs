@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import fs from 'node:fs/promises';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
@@ -113,8 +112,7 @@ test('a fatal file read stops new work and waits for an active worker', async (t
   const fatal = new Error('fixture file read failed');
   let markSiblingStarted;
   const siblingStarted = new Promise(resolve => { markSiblingStarted = resolve; });
-  const readFile = fs.readFile;
-  t.mock.method(fs, 'readFile', async file => {
+  const reader = async file => {
     const name = path.basename(file);
     attemptedReads.push(name);
     if (name === 'a') {
@@ -122,7 +120,7 @@ test('a fatal file read stops new work and waits for an active worker', async (t
       throw fatal;
     }
     return readFile(file);
-  });
+  };
   let siblingSettled = false;
   const fetcher = async () => {
     markSiblingStarted();
@@ -131,7 +129,7 @@ test('a fatal file read stops new work and waits for an active worker', async (t
     return { status: 200, arrayBuffer: async () => Buffer.from('expected') };
   };
   await assert.rejects(verifyPagesParity({
-    directory, base: 'https://example.invalid/', concurrency: 2, retries: 0, fetcher,
+    directory, base: 'https://example.invalid/', concurrency: 2, retries: 0, fetcher, reader,
   }), error => error === fatal);
   assert.equal(siblingSettled, true);
   assert.deepEqual(attemptedReads, ['a', 'b']);
