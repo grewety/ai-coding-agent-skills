@@ -89,6 +89,20 @@ function prepareFastForward(repo, skip) {
   };
 }
 
+function hasRef(repo, ref) {
+  return git(repo, "for-each-ref", "--format=%(refname)", ref).split(/\r?\n/).includes(ref);
+}
+
+function assertMerged(repo, branch, integration) {
+  const target = git(repo, "rev-parse", "--verify", `${integration}^{commit}`).trimEnd();
+  try {
+    git(repo, "merge-base", "--is-ancestor", `refs/heads/${branch}`, target);
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    throw new Error(`${branch} is not an ancestor of ${integration}. For a verified squash merge, retry with --force-branch.`);
+  }
+}
+
 function dependencyDirectory(repo) {
   const target = path.join(repo, "node_modules");
   const info = checkedPath(target, { allowMissing: true });
@@ -169,7 +183,14 @@ export function retireWorktree({
     throw new Error("Worktree node_modules does not point to the primary dependency directory");
   }
   const before = packageWitness(target);
-  const fastForward = prepareFastForward(repo, skipFf);
+  const remoteMain = "refs/remotes/origin/main";
+  const primaryMain = "refs/heads/main";
+  const useRemote = !skipFf && git(repo, "remote").split(/\r?\n/).includes("origin") && hasRef(repo, remoteMain);
+  const fastForward = prepareFastForward(repo, !useRemote);
+  const usePrimaryMain = useRemote || hasRef(repo, primaryMain);
+  if (deleting && !forceBranch) {
+    assertMerged(repo, branch, useRemote ? remoteMain : usePrimaryMain ? primaryMain : "HEAD");
+  }
   clean(worktree, Boolean(info));
   checkRemovalTree(worktree, link);
   if (info) unlink(link);
@@ -177,7 +198,14 @@ export function retireWorktree({
   git(repo, "worktree", "remove", "--", worktree);
   git(repo, "worktree", "prune");
   fastForward();
-  if (deleting) git(repo, "branch", forceBranch ? "-D" : "-d", "--", branch);
+  if (deleting) {
+    // Make Git's second ancestry check use the same local integration branch,
+    // even when the topic has an upstream or primary HEAD is on another branch.
+    const upstream = forceBranch ? [] : [
+      "-c", `branch.${branch}.remote=.`, "-c", `branch.${branch}.merge=${usePrimaryMain ? primaryMain : "HEAD"}`,
+    ];
+    git(repo, ...upstream, "branch", forceBranch ? "-D" : "-d", "--", branch);
+  }
   if (JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
     throw new Error("Primary yaml package integrity changed during retirement");
   }

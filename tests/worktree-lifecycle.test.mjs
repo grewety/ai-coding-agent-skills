@@ -60,8 +60,8 @@ test("lifecycle CLI retires a native directory link and preserves the primary pa
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
 });
 
-test("retirement fast-forwards main before deleting a branch merged on origin/main", async t => {
-  const { repo, worktree } = fixture(t);
+test("retirement uses origin/main unless the caller skips the fast-forward", async t => {
+  const { repo, worktree, link } = fixture(t);
   const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
   const mainBefore = git(repo, "rev-parse", "main");
   createWorktree({ repo, worktree, branch: "topic" });
@@ -74,6 +74,8 @@ test("retirement fast-forwards main before deleting a branch merged on origin/ma
   assert.equal(git(repo, "rev-parse", "main"), mainBefore);
   assert.notEqual(integrated, mainBefore);
 
+  assert.throws(() => retireWorktree({ repo, worktree, skipFf: true }), /ancestor.*refs\/heads\/main/);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
   assert.equal(retireWorktree({ repo, worktree }).deletedBranch, true);
   assert.equal(git(repo, "rev-parse", "main"), integrated);
   assert.equal(git(repo, "branch", "--list", "topic"), "");
@@ -91,6 +93,47 @@ test("retirement refuses a real dependency directory and preserves both checkout
   assert.equal(git(worktree, "branch", "--show-current"), "topic");
   assert.equal(fs.readFileSync(witness, "utf8"), "keep");
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+for (const squash of [false, true]) {
+  test(`retirement preserves an ${squash ? "independently squash-merged" : "unmerged"} checkout until forced`, async t => {
+    const { repo, worktree, link, manifest } = fixture(t);
+    const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+    const before = fs.statSync(manifest, { bigint: true });
+    createWorktree({ repo, worktree, branch: "topic" });
+    fs.writeFileSync(path.join(worktree, "change.txt"), "feature");
+    git(worktree, "add", "change.txt");
+    commit(worktree);
+    if (squash) {
+      git(repo, "merge", "--squash", "topic");
+      git(repo, "commit", "--no-gpg-sign", "-m", "Squash topic");
+    }
+
+    assert.throws(() => retireWorktree({ repo, worktree }), /ancestor.*--force-branch/);
+    assert.equal(git(worktree, "branch", "--show-current"), "topic");
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.equal(retireWorktree({ repo, worktree, forceBranch: true }).deletedBranch, true);
+    assert.equal(fs.existsSync(worktree), false);
+    assert.equal(git(repo, "branch", "--list", "topic"), "");
+    const after = fs.statSync(manifest, { bigint: true });
+    assert.equal(after.ino, before.ino);
+    assert.equal(after.mtimeNs, before.mtimeNs);
+    assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+  });
+}
+
+test("retirement uses primary main when HEAD is on another branch and origin has no main", async t => {
+  const { repo, worktree } = fixture(t);
+  const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  createWorktree({ repo, worktree, branch: "topic" });
+  fs.writeFileSync(path.join(worktree, "change.txt"), "feature");
+  git(worktree, "add", "change.txt");
+  commit(worktree);
+  git(repo, "switch", "-c", "operator");
+  git(repo, "branch", "-f", "main", "topic");
+  git(repo, "remote", "add", "origin", path.join(path.dirname(repo), "origin.git"));
+  assert.equal(retireWorktree({ repo, worktree }).deletedBranch, true);
+  assert.equal(git(repo, "branch", "--show-current"), "operator");
 });
 
 test("creation refuses a dependency path already tracked by the base before adding a worktree", async t => {

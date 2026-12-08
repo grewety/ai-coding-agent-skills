@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -169,50 +169,95 @@ test("review watches the current worktree and base while a sibling worktree comm
 
 test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode", async t => {
   const { root, head, args } = await fixture(t);
-  const token = "synthetic-oauth-token";
-  const hostEnv = { CLAUDE_CODE_OAUTH_TOKEN: token, ANTHROPIC_API_KEY: "unused" };
+  const config = path.join(root, "custom-config");
+  const homeConfig = path.join(root, ".claude");
+  for (const [directory, accessToken] of [[config, "custom-profile-token"], [homeConfig, "home-profile-token"]]) {
+    await mkdir(directory);
+    await writeFile(path.join(directory, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken } }));
+  }
+  const explicit = { CLAUDE_CODE_OAUTH_TOKEN: "explicit-token", CLAUDE_CONFIG_DIR: config, ANTHROPIC_API_KEY: "unused" };
   const verdict = { format: "text", stdout: JSON.stringify(approve(head)) };
   await assert.rejects(runReview([...args, "--host-auth", "--client", "codex"], {
     launch: () => assert.fail("launched a non-Claude host review"),
   }), /requires Claude/);
   await assert.rejects(runReview([...args, "--host-auth"], {
-    hostEnv: {}, launch: () => assert.fail("launched without OAuth"),
-  }), /CLAUDE_CODE_OAUTH_TOKEN/);
+    hostEnv: { HOME: path.join(root, "empty-home") }, launch: () => assert.fail("launched without OAuth"),
+  }), /CLAUDE_CODE_OAUTH_TOKEN.*~\/\.claude\/\.credentials\.json/);
   assert.deepEqual(await runReview(args, {
-    hostEnv, launch(_request, controls) {
+    hostEnv: explicit, launch(_request, controls) {
       assert.equal(controls.hostEnv, undefined);
       assert.equal(controls.supervise, undefined);
       return verdict;
     },
   }), approve(head));
   const request = path.join(root, "request.json");
-  let calls = 0;
-  assert.deepEqual(await runReview([...args, "--host-auth", "--timeout-ms", "10000"], {
-    hostEnv,
-    async launch({ settings, session, prompt }, controls) {
-      const { args: claudeArgs } = worktreeReviewAdapter(settings, session, prompt, root);
-      const command = { executable: "sandbox", args: ["sandbox", request], input: prompt };
-      await controls.supervise("python", { ...command, env: {} }, { cwd: root, timeoutMs: 10000 });
-      await writeFile(request, JSON.stringify({ args: claudeArgs }));
-      await controls.supervise("python", { ...command, env: controls.hostEnv }, { cwd: root, timeoutMs: settings.timeoutMs });
-      return verdict;
-    },
-    async supervise(_python, command, bounds) {
-      calls++;
-      assert.equal(command.executable, "sandbox");
-      assert.equal(bounds.timeoutMs, 10000);
-      if (calls === 1) {
-        assert.deepEqual(command.env, {});
-        return;
-      }
-      assert.deepEqual(command.env, { CLAUDE_CODE_OAUTH_TOKEN: token });
-      const { args: claudeArgs } = JSON.parse(await readFile(request, "utf8"));
-      assert.equal(claudeArgs[claudeArgs.indexOf("--permission-mode") + 1], "plan");
-      assert.equal(claudeArgs[claudeArgs.indexOf("--disallowedTools") + 1], "Edit,Write,NotebookEdit");
-      assert.ok(!(await readFile(request, "utf8")).includes(token));
-    },
-  }), approve(head));
-  assert.equal(calls, 2);
+  for (const [label, hostEnv, token] of [
+    ["explicit token", explicit, "explicit-token"],
+    ["custom configuration", { CLAUDE_CONFIG_DIR: config, HOME: root }, "custom-profile-token"],
+    ["default home configuration", { HOME: root, USERPROFILE: path.join(root, "unused") }, "home-profile-token"],
+  ]) await t.test(label, async () => {
+    let calls = 0;
+    assert.deepEqual(await runReview([...args, "--host-auth", "--timeout-ms", "10000"], {
+      hostEnv,
+      async launch({ settings, session, prompt }, controls) {
+        assert.ok(!prompt.includes(token));
+        const { args: claudeArgs } = worktreeReviewAdapter(settings, session, prompt, root);
+        const command = { executable: "sandbox", args: ["sandbox", request], input: prompt };
+        await controls.supervise("python", { ...command, env: {} }, { cwd: root, timeoutMs: 10000 });
+        await writeFile(request, JSON.stringify({ args: claudeArgs }));
+        await controls.supervise("python", { ...command, env: controls.hostEnv }, { cwd: root, timeoutMs: settings.timeoutMs });
+        return verdict;
+      },
+      async supervise(_python, command, bounds) {
+        calls++;
+        assert.equal(command.executable, "sandbox");
+        assert.equal(bounds.timeoutMs, 10000);
+        if (calls === 1) {
+          assert.deepEqual(command.env, {});
+          return;
+        }
+        assert.deepEqual(command.env, { CLAUDE_CODE_OAUTH_TOKEN: token });
+        const payload = await readFile(request, "utf8");
+        const { args: claudeArgs } = JSON.parse(payload);
+        assert.equal(claudeArgs[claudeArgs.indexOf("--permission-mode") + 1], "plan");
+        assert.equal(claudeArgs[claudeArgs.indexOf("--disallowedTools") + 1], "Edit,Write,NotebookEdit");
+        assert.ok(!payload.includes(token));
+      },
+    }), approve(head));
+    assert.equal(calls, 2);
+  });
+});
+
+test("host OAuth fails closed on invalid or linked credentials", async t => {
+  const { root, args } = await fixture(t);
+  const config = path.join(root, "config");
+  const file = path.join(config, ".credentials.json");
+  await mkdir(config);
+  const rejectsCredentials = (directory = config) => assert.rejects(runReview([...args, "--host-auth"], {
+    hostEnv: { CLAUDE_CONFIG_DIR: directory }, launch: () => assert.fail("launched with invalid credentials"),
+  }), /CLAUDE_CODE_OAUTH_TOKEN.*~\/\.claude\/\.credentials\.json/);
+  await rejectsCredentials();
+  for (const source of ["{synthetic-secret", "{}", '{"claudeAiOauth":{"accessToken":"  "}}',
+    '{"claudeAiOauth":{"accessToken":"first","accessToken":"second"}}']) {
+    await writeFile(file, source);
+    await rejectsCredentials();
+  }
+  await writeFile(file, '{"claudeAiOauth":{"accessToken":"synthetic-secret"}}');
+  const linked = path.join(root, "linked-config");
+  await symlink(config, linked, process.platform === "win32" ? "junction" : "dir");
+  await rejectsCredentials(linked);
+
+  await t.test("linked credentials file", async t => {
+    const target = path.join(config, "real-credentials.json");
+    await writeFile(target, '{"claudeAiOauth":{"accessToken":"synthetic-secret"}}');
+    await rm(file);
+    try { await symlink(target, file, "file"); }
+    catch (error) {
+      if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+      return t.skip("Windows file symlink privilege unavailable");
+    }
+    await rejectsCredentials();
+  });
 });
 
 function assertAdapter(client, adapter) {
