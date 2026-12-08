@@ -114,8 +114,8 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     pull_request: null,
   });
   assert.deepEqual(workflow.concurrency, {
-    group: "${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}",
-    "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
+    group: "${{ github.workflow }}-${{ github.ref }}",
+    "cancel-in-progress": true,
   });
   checkVerifyPermissions(workflow);
   const { classify, "verify-fast": fast, "verify-native": native, verify } = workflow.jobs;

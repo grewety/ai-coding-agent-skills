@@ -203,6 +203,65 @@ export async function checkVersions(repo, packages, fail) {
     "delivery-operations": "delivery-operations is", "release-train-supervisor": "Supervisor is",
     "wiki-delivery-sync": "wiki sync\\s+is",
   });
+  observe("docs/openspec-workflow.md", {
+    "delivery-operations": "delivery-operations\\s+bundle\\s+is",
+    "release-train-supervisor": "Supervisor\\s+is", "wiki-delivery-sync": "wiki sync\\s+is",
+  });
+  const documentation = "tests/documentation.test.mjs";
+  const documentationSource = read(repo, documentation).replaceAll("\\.", ".");
+  pin(documentation, "delivery-operations",
+    new RegExp('assert\\.match\\(source, /' + version + '/\\)').exec(documentationSource)?.[1]);
+  pin(documentation, "release-train-supervisor",
+    new RegExp('assert\\.match\\(source, /Supervisor is ' + version + '/\\)').exec(documentationSource)?.[1]);
+}
+
+export function checkStaticContracts(repo, fail) {
+  const reviewerRoot = "skills/autonomous-ai-agents/autonomous-implementation-review";
+  const deliveryRoot = "skills/software-development/openspec-delivery";
+  const check = (file, required, forbidden = []) => {
+    const source = read(repo, file);
+    for (const pattern of required) {
+      if (!pattern.test(source)) fail(file + " is missing the contract " + pattern);
+    }
+    for (const pattern of forbidden) {
+      if (pattern.test(source)) fail(file + " violates the contract " + pattern);
+    }
+  };
+  const reviewCommand = /worktree_review_cli" --repo WORKTREE --base BASE_SHA --head HEAD_SHA --implementer-family openai --client claude --model claude-opus-5-5 --prompt-file PROMPT/;
+  check(reviewerRoot + "/SKILL.md", [
+    /Iteration budget exhausted/, /never self-continues or\s+switches role/is, /Stop discovery once/,
+    /Reuse.*evidence/, /installed.*version.*source/s, reviewCommand,
+  ]);
+  check(reviewerRoot + "/references/terminal-adapters.md", [
+    /Before reservation or any mutating pane command/, /timed.out.*cancelled.*unanswered/is,
+    /sole candidate.*exec.*never.*consent/is, /--orchestrator/, /--selection/,
+    /terminal-adapters\.md#lifecycle-watch/, /herdr_lifecycle_watch\.mjs/, /--inspect/,
+    /resolveLegacyRouteRequest/, /retired-route/, /--wait-armed/, /notify=true/, /inconclusive_fast/,
+    /--resume-from/, /never poll, run .herdr agent wait., or inject input/, /issue #141194/i,
+    /per-handoff\s+operator approval/i, /only handoff authority/i, /watcher receipt never authorizes a role handoff/i,
+  ], [/\| python3/]);
+  check(deliveryRoot + "/SKILL.md", [reviewCommand, /archive-change --input ARCHIVE_INPUT/]);
+  const integration = deliveryRoot + "/references/integration.md";
+  const source = read(repo, integration).replaceAll("\r\n", "\n");
+  const archive = source.split("## Single-change archive")[1] ?? "";
+  if (!["--skip-specs", "openspec validate --all --strict", "npm run validate:openspec -- --require-issue"]
+    .every(command => archive.includes(command))) {
+    fail(integration + " is missing the single-change archive commands");
+  }
+  const prePush = source.split("### Review before push\n")[1]?.split("\n## ")[0]?.replace(/\s+/g, " ") ?? "";
+  if (!/Before the first .*git push.* or .*gh pr create.*local gates.*independent read-only review.*exact SHA/.test(prePush) ||
+      !/Repeat the required exact-head gates and independent review.*rebase/.test(prePush)) {
+    fail(integration + " is missing the exact-head pre-push review contract");
+  }
+  check("docs/worker-runtime.md", [/## Windows Core implementer/, /windowsCoreSha256/, /Windows Job\s+Object/]);
+  check("docs/delivery-operations.md", [/worker-runtime\.md#windows-core-implementer/]);
+  for (const file of companionGuides.filter(file => file !== "docs/worker-runtime.md")) {
+    check(file, [
+      /references\/worker-handoff\.md/, /scripts\/worker-handoff\.mjs/,
+      /references\/terminal-adapters\.md/, /scripts\/terminal-adapters\.mjs/,
+      /terminal-adapters reference includes profile preparation/i,
+    ]);
+  }
 }
 
 function resolveBase(repo, base, timeout) {
@@ -393,6 +452,7 @@ export async function checkCandidate({
       await inspectPackages(repo, packages, report);
     });
     if (packages) await check("versions", ({ fail }) => checkVersions(repo, packages, fail));
+    await check("static_contracts", ({ fail }) => checkStaticContracts(repo, fail));
     await check("byte_caps", report => checkByteCaps(repo, report));
     await check("export_host_paths", ({ fail }) => {
       const files = collectExportFiles(repo, revision, timeoutMs);
