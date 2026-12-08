@@ -29,6 +29,7 @@ const maxInput = 256 * 1024;
 const maxPrompt = 1024 * 1024;
 const packagedTimeoutMs = 600000;
 const maxTimeoutMs = 1800000;
+const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]);
 const usage = `Usage: node scripts/run-readonly-review.mjs --base <ref> [options]
 
   --repo <path> or --cwd <path>   Review checkout (default: current directory)
@@ -456,7 +457,7 @@ async function hostOAuthToken(hostEnv, now) {
     "--host-auth needs CLAUDE_CODE_OAUTH_TOKEN or a valid host ~/.claude/.credentials.json (or CLAUDE_CONFIG_DIR/.credentials.json)");
   if (Object.hasOwn(oauth, "expiresAt")) {
     need(Number.isFinite(oauth.expiresAt), "Invalid host OAuth credential expiry: expected epoch milliseconds");
-    need(oauth.expiresAt > now(), 'Expired host OAuth credentials. Run claude -p "ok" --max-turns 1 to refresh them.');
+    need(oauth.expiresAt > now(), 'Expired host OAuth credentials. Run claude -p "ok" --max-turns 2 or claude auth login.');
   }
   return token;
 }
@@ -493,7 +494,12 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const refs = await snapshotRefs();
   const output = await outputPaths(options, read, [workspace, gitDir, common]);
   const readInput = (flag) => readClosed(path.resolve(options[flag]), maxInput);
-  const candidateCheck = options["check-candidate"] ? json(await readInput("check-candidate")) : null;
+  let candidateCheck = null;
+  if (options["check-candidate"]) {
+    const bytes = await readInput("check-candidate");
+    const hasBom = bytes.subarray(0, utf8Bom.length).equals(utf8Bom);
+    candidateCheck = parseStrictJson(hasBom ? bytes.subarray(utf8Bom.length) : bytes);
+  }
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;
   const preDigest = buildPreDigest(read, { base, head, candidateCheck });
   let prior;

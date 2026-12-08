@@ -2,8 +2,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 
-export async function verifyPagesParity({ directory, base, retries = 2, delayMs = 250, timeoutMs = 10000, fetcher = fetch }) {
+export async function verifyPagesParity({ directory, base, retries = 2, delayMs = 250, timeoutMs = 10000, concurrency = 8, fetcher = fetch }) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 32) throw new Error("Concurrency must be an integer from 1 to 32");
   if (!path.isAbsolute(directory) || !Number.isSafeInteger(retries) || retries < 0 || retries > 10 ||
       !Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > 10000 ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000) throw new Error("Invalid parity bounds or directory");
@@ -24,8 +26,7 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
   await walk(directory);
   if (!files.length) throw new Error("Distribution is empty");
   const failures = [];
-  for (const parts of files) {
-    const name = parts.join('/');
+  async function verifyFile(parts) {
     const expected = await readFile(path.join(directory, ...parts));
     const url = new URL(parts.map(encodeURIComponent).join('/'), root);
     let failure;
@@ -38,16 +39,37 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
       } catch (error) { failure = `network: ${error.message}`; }
       if (attempt < retries && delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
-    if (failure) failures.push({ file: name, reason: failure });
+    if (failure) failures.push({ file: parts.join('/'), reason: failure });
   }
+  let next = 0;
+  async function worker() {
+    while (next < files.length) await verifyFile(files[next++]);
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, worker));
+  failures.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
   return { ok: failures.length === 0, files: files.length, matched: files.length - failures.length, failures };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    const args = process.argv.slice(2);
-    if (args.length < 2 || args.length > 4) throw new Error('Usage: verify-pages-parity.mjs ABSOLUTE_DIRECTORY BASE_URL [RETRIES] [DELAY_MS]');
-    const result = await verifyPagesParity({ directory: args[0], base: args[1], ...(args[2] === undefined ? {} : { retries: Number(args[2]) }), ...(args[3] === undefined ? {} : { delayMs: Number(args[3]) }) });
+    const { positionals, values } = parseArgs({
+      allowPositionals: true, options: { concurrency: { type: "string", multiple: true } },
+    });
+    if (positionals.length < 2 || positionals.length > 5) throw new Error('Usage: verify-pages-parity.mjs ABSOLUTE_DIRECTORY BASE_URL [RETRIES] [DELAY_MS] [CONCURRENCY | --concurrency N]');
+    const [directory, base, retries, delayMs, positionalConcurrency] = positionals;
+    const flags = values.concurrency ?? [];
+    if (flags.length > 1 || (flags.length && positionalConcurrency !== undefined)) {
+      throw new Error("Specify concurrency only once");
+    }
+    const concurrency = positionalConcurrency ?? flags[0];
+    if (concurrency !== undefined && !/^[0-9]+$/.test(concurrency)) {
+      throw new Error("Concurrency must be an integer from 1 to 32");
+    }
+    const result = await verifyPagesParity({
+      directory, base, retries: retries === undefined ? undefined : Number(retries),
+      delayMs: delayMs === undefined ? undefined : Number(delayMs),
+      concurrency: concurrency === undefined ? undefined : Number(concurrency),
+    });
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
   } catch (error) { console.log(JSON.stringify({ ok: false, error: error.message })); process.exitCode = 1; }

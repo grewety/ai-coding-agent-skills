@@ -70,6 +70,7 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   const dryArgs = [...args, "--dry-run", "--check-candidate", checkFile];
   const failLaunch = { launch: () => assert.fail("Dry run launched a reviewer") };
   const result = await runReview([...dryArgs, "--prompt-out", promptFile, "--out", resultFile], failLaunch);
+  await writeFile(checkFile, '\uFEFF{"ok":true,"checks":{"specs":"pass"}}');
   assert.deepEqual(result, await runReview(dryArgs, failLaunch));
   assert.equal(await readFile(promptFile, "utf8"), result.prompt);
   assert.deepEqual(JSON.parse(await readFile(resultFile, "utf8")), result);
@@ -92,6 +93,10 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   const dirty = await runReview([...dryArgs, "--allow-dirty"], failLaunch);
   assert.deepEqual(dirty.preDigest, preDigest);
   assert.match(dirty.prompt, /committed Git objects only/);
+  for (const invalid of ['\uFEFF\uFEFF{"ok":true}', '\uFEFF{"ok":false,"ok":true}', ' \uFEFF{"ok":true}']) {
+    await writeFile(checkFile, invalid);
+    await assert.rejects(runReview([...dryArgs, "--allow-dirty"], failLaunch), /Invalid or duplicate JSON fields/);
+  }
 });
 
 test("delta prompts accept both verdict formats and isolate follow-up changes", async (t) => {
@@ -430,8 +435,8 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
   const now = 1_796_700_000_000;
   await mkdir(config);
   for (const [expiresAt, diagnostic] of [
-    [String(now - 1), /expired host OAuth credentials.*claude -p "ok" --max-turns 1/i],
-    [String(now), /expired host OAuth credentials.*claude -p "ok" --max-turns 1/i],
+    [String(now - 1), /expired host OAuth credentials.*claude -p "ok" --max-turns 2 or claude auth login/i],
+    [String(now), /expired host OAuth credentials.*claude -p "ok" --max-turns 2 or claude auth login/i],
     ['"1796700060000"', /invalid host OAuth credential expiry/i],
     ["null", /invalid host OAuth credential expiry/i],
     ["1e999", /invalid host OAuth credential expiry/i],
