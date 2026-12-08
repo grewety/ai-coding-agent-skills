@@ -8,12 +8,12 @@ version: 1.11.0
 # Supervise a release train
 
 Verify the adopter's OpenSpec policy and grants. Each Driver owns its phase
-and native records.
+and native records. A vault note, pane label, timer, or Driver request grants no authority.
 
 ## Choose the entrypoint
 
 Plain `/release-train-supervisor` or `$release-train-supervisor` resumes manual
-supervision at step 1.
+supervision at step 1. An empty lane, a saved handover or an earlier train grant does not switch a plain invocation to automatic continuation.
 
 Use `/release-train-supervisor wave-train [<project>]` or
 `$release-train-supervisor wave-train [<project>]` to request a bounded train.
@@ -71,7 +71,8 @@ Use [Driver safeguards](references/driver-safeguards.md) and the
 brief and submit once to the verified worktree and native session.
 Use qualified [Orca](references/orca.md), [Herdr](references/herdr.md) or
 [Windows Herdr Core profiles](references/herdr.md#windows-core-agent-profiles)
-as applicable. Retry only when positive evidence proves the action did not take effect,
+as applicable. The profile does not supply a Driver or implementer phase grant.
+Retry only when positive evidence proves the action did not take effect,
 the original request cannot still run, and the same grant permits it.
 
 ## 4. Arm and monitor in the same turn

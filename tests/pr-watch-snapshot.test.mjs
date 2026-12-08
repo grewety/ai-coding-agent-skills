@@ -196,6 +196,7 @@ test("REAL_CI_FAILURE includes failed steps, with control characters stripped fr
 test("CLI identifiers and argument shape are validated before transport", async () => {
   assert.deepEqual(parseArgs(argv), { owner: "example", repo: "project", pr: 42 });
   for (const badArgs of [[], [...argv, "--extra"], [...argv, "--json", "--json"], ["--repo", "x/..", "--pr", "42"],
+    ["--repo", "--json", "example/project", "--pr", "42"], ["--repo", "example/project", "--pr", "--json", "42"],
     ["--repo", "example/project\n", "--pr", "42"], ["--repo", "x/y?write=1", "--pr", "42"],
     ["--repo", "\u212a/project", "--pr", "42"],
     ["--repo", "x/y", "--pr", "42\n"], ["--repo", "x/y", "--pr", "0"], ["--repo", "x/y", "--pr", "2147483648"]]) {
@@ -212,7 +213,7 @@ test("CLI identifiers and argument shape are validated before transport", async 
 
 test("the optional --json flag preserves the CLI output", async () => {
   const outputs = [];
-  for (const flags of [argv, [...argv, "--json"], ["--json", ...argv]]) {
+  for (const flags of [argv, [...argv, "--json"], ["--json", ...argv], argv.toSpliced(2, 0, "--json")]) {
     const mock = fixture({ checks: [check("SUCCESS")], pr: { mergeStateStatus: "CLEAN" } });
     const exit = await main(flags, mock.transport, {
       stdout: { write: output => outputs.push(output) }, stderr: { write: assert.fail },
@@ -220,7 +221,7 @@ test("the optional --json flag preserves the CLI output", async () => {
     assert.equal(exit, 0);
     assert.equal(mock.calls.length, 3);
   }
-  assert.deepEqual(outputs, Array(3).fill(outputs[0]));
+  assert.deepEqual(outputs, Array(4).fill(outputs[0]));
 });
 
 const retryCases = [
@@ -282,10 +283,10 @@ test("incomplete evidence and transport errors do not trigger a retry", async ()
 
 test("CLI emits one compact state on success and fails closed on incomplete or changed evidence", async () => {
   const success = fixture({ checks: [check("SUCCESS")], pr: { mergeStateStatus: "CLEAN" } });
-  for (const [mock, expected] of [
+  for (const [mock, expected, retryCount = 0] of [
     [success, "CLEAN"],
     [fixture({ graphErrors: [{ message: "private token or unexpected markup" }] }), null],
-    [fixture({ current: { headRefOid: "b".repeat(40) } }), null],
+    [fixture({ current: { headRefOid: "b".repeat(40) } }), null, 1],
     [fixture({ pr: { headRefOid: head + "\n" } }), null],
     [fixture({ pr: { state: "CLOSED" } }), null],
     [fixture({ threads: { ...connection(), pageInfo: { hasNextPage: true } } }), null],
@@ -296,9 +297,12 @@ test("CLI emits one compact state on success and fails closed on incomplete or c
   ]) {
     const stdout = [];
     const stderr = [];
+    let retries = 0;
     const exit = await main(argv, mock.transport, {
       stdout: { write: output => stdout.push(output) }, stderr: { write: output => stderr.push(output) },
+      waitForRetry: async () => { retries += 1; },
     });
+    assert.equal(retries, retryCount);
     if (expected) {
       assert.equal(exit, 0);
       assert.equal(stdout.length, 1);

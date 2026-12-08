@@ -67,11 +67,13 @@ function positiveId(value) {
 }
 
 export function parseArgs(args) {
-  const selectors = args.filter(arg => arg !== "--json");
+  const jsonIndex = args.indexOf("--json");
+  const selectors = jsonIndex === -1 ? args : args.toSpliced(jsonIndex, 1);
   const [repoFlag, repository, prFlag, number] = selectors;
   const match = typeof repository === "string" &&
     /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_.-]{1,100})$/u.exec(repository);
-  requireEvidence(selectors.length === 4 && args.length <= 5 && repoFlag === "--repo" && prFlag === "--pr" &&
+  requireEvidence((jsonIndex === -1 || jsonIndex % 2 === 0) &&
+    selectors.length === 4 && repoFlag === "--repo" && prFlag === "--pr" &&
     match && match[0] === repository && ![".", ".."].includes(match[2]) &&
     /^[1-9][0-9]{0,9}$/u.test(number) && String(Number(number)) === number && Number(number) <= 2147483647,
   "Usage: pr-watch-snapshot.mjs --repo OWNER/REPO --pr NUMBER [--json]");
@@ -353,9 +355,9 @@ export async function snapshot(args, transport = liveTransport(), now, waitForRe
   }
 }
 
-export async function main(args, transport, { stdout, stderr } = process) {
+export async function main(args, transport, { stdout, stderr, waitForRetry } = process) {
   try {
-    stdout.write(JSON.stringify(await snapshot(args, transport)) + "\n");
+    stdout.write(JSON.stringify(await snapshot(args, transport, undefined, waitForRetry)) + "\n");
     return 0;
   } catch (error) {
     const message = error instanceof ObservationError ? error.message : "PR snapshot transport or response failed";
