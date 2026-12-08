@@ -5,9 +5,9 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Windows and
-// macOS use Wave 25 range midpoints (runs 48051278185 and 48053480759),
-// with Wave 24 estimates retained for other files and Wave 26 timings for the
-// three Windows shard 3/6 hotspots. Sums model concurrent load.
+// macOS use Wave 27 file wall times (runs 48071126217 and 48073800005),
+// rounded to 100 ms: equal weight on Windows and 1:3 on macOS to favor the
+// newer run while retaining the existing macOS hotspot separations.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -18,7 +18,7 @@ const lineageSuites = [
 ];
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const hotspotGroups = new Map([
-  ["win32/6", [
+  ["win32/8", [
     lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
     [
       "delivery-operations-supervisor.test.mjs", "protected-finish.test.mjs", lineageSuites[0],

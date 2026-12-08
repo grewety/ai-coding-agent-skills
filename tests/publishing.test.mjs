@@ -82,7 +82,7 @@ test("the release workflow preserves least privilege across verification and pub
     [[1, 3], [2, 3], [3, 3]]);
   const windowsShards = native.strategy.matrix.include.filter(({ os }) => os === "windows-latest");
   assert.deepEqual(windowsShards.map(({ shard, total_shards }) => [shard, total_shards]),
-    [[1, 6], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6]]);
+    [[1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [6, 8], [7, 8], [8, 8]]);
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.match(native.steps[0].run, /core\.autocrlf false[\s\S]*core\.longpaths true/);
   for (const command of ["npm ci", "npm test", "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}", "npm run build"]) {
