@@ -79,7 +79,7 @@ function validateScenarioBullets(source, relative) {
     const listItem = /^[ \t]*- +/.exec(line);
     if (listItem) continuationIndent = listItem[0].length;
     else if (!line.trim()) continuationIndent = Infinity;
-    const scenario = /^([ \t]*)(?:([-*+]|\d{1,9}[.)])([ \t]+))?(\*\*)?(WHEN|THEN|AND)(?:\*\*)?(?:(:)|(?=[ \t]|$))/i.exec(line);
+    const scenario = /^([ \t]*)(?:([-*+]|\d{1,9}[.)])([ \t]*))?(\*\*)?(WHEN|THEN|AND)(?:\*\*)?(?:(:)|(?=[ \t]|$))/i.exec(line);
     if (!scenario) continue;
     const [, indent, markerType, spacing, bold, keyword, colon] = scenario;
     // Unindented when/then/and lines need a bullet in a scenario. Indent wrapped list continuations.

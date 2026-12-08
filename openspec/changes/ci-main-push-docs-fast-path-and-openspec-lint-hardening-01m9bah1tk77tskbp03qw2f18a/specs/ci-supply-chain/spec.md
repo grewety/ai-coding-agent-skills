@@ -2,7 +2,7 @@
 
 ### Requirement: Avoid duplicate and superseded verification runs
 
-The `Verify skills` workflow SHALL verify pushes to `main` and unfiltered `pull_request` events. Workflow-level concurrency SHALL group runs by workflow and Git ref and cancel superseded pending or running verification in the same group for pull requests. Pushes to `main` SHALL leave running verification in that group active.
+The `Verify skills` workflow SHALL verify pushes to `main` and unfiltered `pull_request` events. Workflow-level concurrency SHALL group pull-request runs by workflow and Git ref and cancel superseded pending or running verification in the same group. It SHALL group main-push runs by workflow, Git ref and head SHA and leave in-progress main-push runs active.
 
 #### Scenario: An open pull request receives a new commit
 
@@ -13,9 +13,8 @@ The `Verify skills` workflow SHALL verify pushes to `main` and unfiltered `pull_
 
 #### Scenario: Main receives consecutive pushes
 
-- **WHEN** a push reaches `main` while a prior verification is running
-- **THEN** the newer run waits in the main concurrency group and the running verification continues
-- **AND** a newer push can replace a pending main run
+- **WHEN** a push reaches `main` at a distinct head SHA while a prior main-push run is pending or running
+- **THEN** the newer run enters its own concurrency group and the prior run keeps its slot
 - **AND** verification for pull requests is unaffected
 
 ### Requirement: Route eligible pull requests to focused verification
@@ -65,4 +64,4 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 #### Scenario: Fast verification executes the local checks
 
 - **WHEN** an eligible pull request or main push reaches fast verification
-- **THEN** Ubuntu installs locked repository dependencies, runs OpenSpec 2.3.0 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, CI supply-chain, skills, Claude packaging, OpenSpec Delivery and change guard suites, and builds the distribution
+- **THEN** Ubuntu installs locked repository dependencies, runs OpenSpec 2.3.0 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution

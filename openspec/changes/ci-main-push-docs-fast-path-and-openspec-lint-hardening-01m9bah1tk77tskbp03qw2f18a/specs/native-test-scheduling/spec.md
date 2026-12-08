@@ -75,7 +75,7 @@ Windows agent setup fixtures SHALL use bounded retries for transient cleanup loc
 
 ### Requirement: Superseded verification cancellation
 
-The verification workflow SHALL group runs by workflow and Git ref and cancel superseded runs for that group on pull requests. Pull-request verification and native verification on pushes to main SHALL remain enabled.
+The verification workflow SHALL group pull-request runs by workflow and Git ref and cancel superseded runs for that group. Main-push runs SHALL use independent groups per workflow, Git ref and head SHA. Pull-request verification SHALL remain enabled. Native verification SHALL run for main pushes ineligible for the focused route defined by `ci-supply-chain`.
 
 #### Scenario: Supersede an active verification run
 

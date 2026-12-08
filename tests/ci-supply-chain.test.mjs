@@ -114,9 +114,17 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     pull_request: null,
   });
   assert.deepEqual(workflow.concurrency, {
-    group: "${{ github.workflow }}-${{ github.ref }}",
+    group: "${{ github.event_name == 'push' && format('{0}-{1}-{2}', github.workflow, github.ref, github.sha) || format('{0}-{1}', github.workflow, github.ref) }}",
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
   });
+  const groupFor = (event_name, ref, sha) => runInNewContext(workflow.concurrency.group.slice(4, -3), {
+    github: { event_name, workflow: workflow.name, ref, sha },
+    format: (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => values[index]),
+  });
+  const earlier = "a".repeat(40);
+  const later = "b".repeat(40);
+  assert.notEqual(groupFor("push", "refs/heads/main", earlier), groupFor("push", "refs/heads/main", later));
+  assert.equal(groupFor("pull_request", "refs/pull/42/merge", earlier), groupFor("pull_request", "refs/pull/42/merge", later));
   checkVerifyPermissions(workflow);
   const { classify, "verify-fast": fast, "verify-native": native, verify } = workflow.jobs;
   assert.deepEqual(Object.keys(workflow.jobs).sort(), ["classify", "verify", "verify-fast", "verify-native"]);
@@ -205,7 +213,7 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     'test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.3.0',
     '"$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict',
     "npm run validate:openspec -- --require-issue",
-    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs",
+    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs",
     "npm run build",
   ]);
   assert.equal(verify.name, "verify");

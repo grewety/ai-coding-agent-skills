@@ -156,6 +156,20 @@ test("scenario lint ignores requirement prose before and after a scenario", asyn
   await validateMetadata({ root: repo });
 });
 
+test("scenario lint rejects dash bullets without a space", async (t) => {
+  const { repo, files } = await fixture(t);
+  for (const [relative, content] of Object.entries(files).filter(([relative]) => relative.endsWith("/spec.md"))) {
+    const file = path.join(repo, relative);
+    for (const [bullet, keyword] of [["-WHEN", "WHEN"], ["-**WHEN**", "WHEN"], ["-THEN", "THEN"], ["-AND", "AND"]]) {
+      await writeFile(file, content + `#### Scenario: Example\n${bullet} the fixture runs\n`);
+      await assert.rejects(validateMetadata({ root: repo }), {
+        message: `${relative}:${content.split("\n").length + 1}: ${keyword} scenario line must use a '- ' list bullet and an unsuffixed keyword`,
+      }, bullet);
+    }
+    await writeFile(file, content);
+  }
+});
+
 test("scenario lint rejects missing bullets, alternative markers and colon suffixes in current specs and active deltas", async (t) => {
   const { repo, files } = await fixture(t);
   const invalid = [

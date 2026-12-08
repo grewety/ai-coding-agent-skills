@@ -12,5 +12,5 @@ Proposal/design/tasks/current specs SHALL use versioned YAML frontmatter. Valida
 
 #### Scenario: Scenario list bullets
 - **WHEN** checking current specs and active deltas
-- **THEN** within scenario sections and outside fences, reject malformed WHEN, THEN or AND clauses, including alternate bullets, colon suffixes and unbulleted keywords
+- **THEN** within scenario sections and outside fences, reject malformed WHEN, THEN or AND clauses, including alternate bullets, missing bullet spaces, colon suffixes and unbulleted keywords
 - **AND** skip archived deltas for this check
