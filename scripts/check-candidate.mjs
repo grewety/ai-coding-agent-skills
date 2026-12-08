@@ -392,12 +392,20 @@ async function checkScriptSinks(repo, base, timeout, fail) {
   for (const name of [...new Set([...committed, ...local])].sort()) {
     if (!/^scripts\/[^/]+\.mjs$/.test(name) || sinkExemptions.has(path.posix.basename(name))) continue;
     const file = safePath(repo, name);
-    if (!lstatSync(file, { throwIfNoEntry: false })) continue;
     let source;
+    let stat;
     try {
+      stat = lstatSync(file, { throwIfNoEntry: false });
+      if (!stat) continue;
       source = await readClosed(file, maxBytes);
     } catch (error) {
-      fail(`${name}: ${error.message} (limit ${maxBytes} bytes)`);
+      let detail = error.message;
+      // readClosed shares this error between non-regular files and oversized files.
+      if (detail === "Unsafe or oversized artifact" && stat) {
+        if (!stat.isFile()) detail = "Expected a regular file";
+        else if (stat.size > maxBytes) detail = `Script exceeds the inspection size limit (limit ${maxBytes} bytes)`;
+      }
+      fail(`${name}: ${detail}`);
       continue;
     }
     lintScriptSinks(source.toString("utf8"), name, fail);
