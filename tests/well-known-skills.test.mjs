@@ -50,10 +50,11 @@ test("well-known build publishes every skill and all advertised files", async ()
         assert.ok(skill.files.length <= 50);
       }
       if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 42);
+      if (skill.name === "wiki-delivery-sync") assert.equal(skill.files.length, 32);
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
-        if (skill.name === "autonomous-implementation-review" && file.startsWith("scripts/")) {
+        if (["autonomous-implementation-review", "wiki-delivery-sync"].includes(skill.name) && file.startsWith("scripts/")) {
           assert.ok(info.size <= 41_500, `${file} is ${info.size} bytes`);
         }
       }
@@ -104,7 +105,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.10.2");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.10.3");
     assert.deepEqual([...wiki.files].sort(), [
       "SKILL.md",
       "assets/pre-commit",

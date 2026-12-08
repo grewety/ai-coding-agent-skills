@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Restore wiki runtime script headroom in `wiki-delivery-sync` and
+  `@grewety/delivery-wiki` 1.10.3, bundled in `delivery-operations` 1.16.3.
+- Tighten delivery wiki and release train supervision specs while retaining
+  their requirements, scenarios and fail-closed conditions.
 - Resolve physical CLI entrypoints across symlinked and junctioned installs.
   Ship `openspec-delivery` 1.24.8 and `autonomous-implementation-review` 0.38.8
   in `openspec-development` 1.24.8 and `autonomous-orchestration` 1.28.8.
@@ -64,6 +68,28 @@
   `autonomous-implementation-review` 0.38.0 (`autonomous-orchestration` 1.28.0).
 - Automate promotion detection and current-spec identity stamping in
   `openspec-delivery` 1.24.0 (`openspec-development` 1.24.0).
+
+## v1.10.3
+
+### Features
+
+- Preserve the same wiki commands and starter vault inventory across the
+  skill, npm CLI and Claude bundle.
+
+### Fixes
+
+- Move pure helpers into existing runtime modules. Keep all wiki scripts at or
+  below 41,500 bytes with the same CLI and package inventory.
+
+### Documentation
+
+- Condense the delivery wiki and release train supervision specs and synchronize
+  current wiki package and bundle version references.
+
+### Operations and governance
+
+- Ship `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.10.3 in the
+  `delivery-operations` 1.16.3 bundle.
 
 ## v1.10.2
 

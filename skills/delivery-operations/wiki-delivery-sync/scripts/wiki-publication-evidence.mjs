@@ -1,8 +1,126 @@
 import path from "node:path";
 import {
-  gitValue, readPrivate, requireEvidence, savePrivate, sha256Hex, validCalendarDate,
+  gitValue, lanes, operatorHandle, readPrivate, refuse, requireEvidence, savePrivate, sha256Hex, validCalendarDate, validChangeId,
   wikiClaimFreshness as freshness, wikiGitObjectId as objectId,
 } from "./lib.mjs";
+
+const minute = 60_000;
+const workingTtl = 120 * minute;
+export const maxTtl = 24 * 60 * minute;
+const digest = /^[a-f0-9]{64}$/;
+export const blocked = new Set(["awaiting-operator", "awaiting-ci", "awaiting-review"]);
+export const renewable = new Set(["working", "publication-pending", ...blocked]);
+export const terminal = new Set(["released", "revoked", "gc"]);
+export const noncePattern = /^[a-f0-9]{32}$/;
+
+function timestamp(value) {
+  return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value ? Date.parse(value) : NaN;
+}
+
+function ttlLimit(state) {
+  return blocked.has(state) ? maxTtl : workingTtl;
+}
+
+export function validateClaimRecord(record, changeId, filename) {
+  requireEvidence(record?.schema === 1 && record.policy_version === 1, "Unknown or invalid claim schema or policy");
+  const { epoch, seq, nonce, state } = record;
+  const claimed = timestamp(record.claimed_at);
+  const renewed = timestamp(record.renewed_at);
+  const expires = timestamp(record.expires_at);
+  requireEvidence(record.change_id === changeId && validChangeId(changeId) && operatorHandle.test(record.owner ?? "") &&
+    noncePattern.test(nonce ?? "") && Number.isSafeInteger(epoch) && epoch > 0 && Number.isSafeInteger(seq) && seq > 0 &&
+    filename === epoch + "-" + nonce + "-" + seq + ".json" &&
+    (renewable.has(state) || terminal.has(state)) && [...lanes, "shipped"].includes(record.lane_at_claim) &&
+    digest.test(record.brief_sha256 ?? "") && claimed <= renewed && renewed <= expires &&
+    record.max_ttl === maxTtl && expires - renewed <= record.max_ttl &&
+    (renewable.has(state) ? expires > renewed && expires - renewed <= ttlLimit(state) : expires === renewed) &&
+    (state === "revoked" ? operatorHandle.test(record.revoked_by ?? "") : record.revoked_by === undefined),
+  "Malformed lease record or TTL exceeds policy");
+  return record;
+}
+
+export function leaseTtl(options, state, prior, now) {
+  const requested = options.ttl;
+  if (requested !== undefined && !/^[1-9]\d*(?:m|h)$/.test(requested)) refuse("ttl-invalid", "Use a bounded positive TTL such as 90m or 6h");
+  const defaultTtl = prior?.state === state && blocked.has(state)
+    ? Date.parse(prior.expires_at) - Date.parse(prior.renewed_at) : workingTtl;
+  const value = requested === undefined ? defaultTtl : Number(requested.slice(0, -1)) * (requested.endsWith("h") ? 60 : 1) * minute;
+  if (!Number.isSafeInteger(value) || value <= 0 || value > ttlLimit(state) || (requested !== undefined && !blocked.has(state))) {
+    refuse("ttl-invalid", "TTL is outside the selected lease class");
+  }
+  if (state === "working" && prior?.state !== undefined && prior.state !== "working") {
+    const remaining = Date.parse(prior.expires_at) - now;
+    if (remaining <= 0) refuse("ttl-invalid", "Renew the existing lease class before returning an expired lease to working");
+    return Math.min(value, remaining);
+  }
+  return value;
+}
+
+export function renewalDecision(record, now = Date.now()) {
+  const duration = Date.parse(record?.expires_at) - Date.parse(record?.renewed_at);
+  const remaining = Date.parse(record?.expires_at) - now;
+  const valid = renewable.has(record?.state) && Number.isFinite(duration) && duration > 0;
+  const threshold = Math.max(duration / 2, 30 * minute);
+  const renew = valid && remaining > 0 && remaining < threshold;
+  return {
+    renew,
+    warn: valid && remaining > 0 && remaining < duration / 4,
+    expired: !valid || remaining <= 0,
+    wakeInMs: valid && remaining > 0 ? Math.max(1, Math.min(30 * minute, renew ? remaining / 2 : remaining - threshold + 1)) : 0,
+  };
+}
+
+export const githubRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const commitSha = /^[a-f0-9]{40}$/;
+const refNumber = (value) => Number.isSafeInteger(value) && value > 0;
+export const sameRemote = (left, right) => typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase();
+
+function referenceNumbers(value, identity, kind) {
+  if (!value || ["none", "null", "[]"].includes(value.trim())) return [];
+  return [...new Set(value.replace(/^\[|\]$/g, "").split(/[,\s]+/).filter(Boolean).map((token) => {
+    if (/^#?[1-9]\d*$/.test(token) && refNumber(Number(token.replace("#", "")))) return Number(token.replace("#", ""));
+    const url = new URL(token);
+    const match = /^\/([^/]+\/[^/]+)\/(issues|pull)\/([1-9]\d*)$/.exec(url.pathname);
+    if (url.protocol !== "https:" || url.host !== identity.host || url.username || url.password || url.search || url.hash ||
+        !match || !sameRemote(match[1], identity.repository) || match[2] !== kind || !refNumber(Number(match[3]))) {
+      throw new Error(`Invalid declared GitHub ${kind} reference`);
+    }
+    return Number(match[3]);
+  }))];
+}
+
+export function readClaim(data, identity) {
+  const headRepo = data.head_repository ?? identity.repository;
+  const branch = data.head_branch ?? data.worktree_branch ?? data.branch ??
+    `${/closure|finish|archive/.test(data.stage ?? "") ? "closure" : "change"}/${data.change_id}`;
+  if (!validChangeId(data.change_id) || !githubRepo.test(headRepo) || !branch || /[\s\x00-\x1f]/.test(branch)) {
+    throw new Error("Unverified change branch identity");
+  }
+  const head = data.pr_head ?? data.worktree_head;
+  if (head && head !== "null" && !commitSha.test(head)) throw new Error("Invalid declared PR head");
+  return { branch, headRepo, head: commitSha.test(head ?? "") ? head : null,
+    issues: referenceNumbers(data.github_issue, identity, "issues"), pulls: referenceNumbers(data.prs, identity, "pull") };
+}
+
+export function matchesHead(pull, claim) {
+  return sameRemote(pull.headRepo, claim.headRepo) && pull.headRef === claim.branch && (!claim.head || pull.headSha === claim.head);
+}
+
+export function sameBranchClaim(left,right) {
+  return sameRemote(left.headRepo,right.headRepo) && left.branch === right.branch;
+}
+
+export function pullIdentity(row, identity) {
+  const { base, head, html_url: url, number, state } = row ?? {};
+  const validSide = (side) => typeof side?.ref === "string" && side.ref.length > 0 && commitSha.test(side.sha) &&
+    githubRepo.test(side.repo?.full_name ?? "") && sameRemote(side.repo?.html_url, `https://${identity.host}/${side.repo?.full_name}`);
+  if (!refNumber(number) || !sameRemote(url, `https://${identity.host}/${identity.repository}/pull/${number}`) ||
+      !["open", "closed"].includes(state) || !validSide(base) || !validSide(head) || !sameRemote(base.repo.full_name, identity.repository)) {
+    throw new Error("Pull request identity or refs unavailable");
+  }
+  return { number, state, baseRef: base.ref, baseSha: base.sha, headRepo: head.repo.full_name, headRef: head.ref, headSha: head.sha };
+}
 
 export function validShippedBrief(item) {
   const { status, shipped_date: shipped, shipped_commit: commit, receipt_sha256: receipt, summary } = item.data;
