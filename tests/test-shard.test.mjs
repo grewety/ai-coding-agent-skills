@@ -19,7 +19,7 @@ function runCli(args) {
   return result;
 }
 
-for (const total of [1, 2, 3, 4, 6]) {
+for (const total of [1, 2, 3, 4, 8]) {
   test(`${total} CI shard(s) cover the complete inventory exactly once`, () => {
     const shards = partitionTestFiles(allTestFiles, total);
     assert.equal(shards.length, total);
@@ -90,7 +90,7 @@ const wave25TailCohorts = {
   ],
 };
 
-for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
+for (const [platform, total] of [["win32", 8], ["darwin", 3]]) {
   test(`${platform} CI shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     assert.deepEqual(shards.flat().sort(), allTestFiles);
@@ -98,14 +98,15 @@ for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
     assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
     const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
     assert.ok(Math.max(...loads) <= 1.10 * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
-    const longestFiles = shards.map(files => Math.max(...files.map(name => estimateShardFileDuration(name, platform))));
-    const longestFile = Math.max(...longestFiles);
-    // A concurrent job cannot be faster than its longest file. The Windows
-    // briefs suite alone has a measured estimate above the hosted wall-clock target.
-    const target = platform === "win32" ? 270_000 : 255_000;
-    assert.ok(longestFile <= (platform === "win32" ? 282_000 : target),
-      `Longest files in ms: ${longestFiles.join(", ")}`);
-    assert.ok(longestFiles.filter(time => time > target).length <= (platform === "win32" ? 1 : 0));
+    // Estimate a two-lane schedule of whole files, including the longest
+    // indivisible file on each shard. Hosted wall time is measured separately.
+    const wallEstimates = shards.map(files => {
+      const weights = files.map(name => estimateShardFileDuration(name, platform)).sort((a, b) => b - a);
+      const lanes = [0, 0];
+      for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
+      return Math.max(...lanes);
+    });
+    assert.ok(wallEstimates.every(ms => ms < 270_000), `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
   });
 
   test(`${platform} CI shards separate the hottest suites`, () => {
