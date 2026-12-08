@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -608,7 +608,15 @@ const wiki = (file) => readFile(new URL("wiki-delivery-sync/" + file, skills), "
 const exampleId = "pin-note-01arz3ndektsv4rrffq69g5fav";
 const run = (program, args, options = {}) =>
   execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
-const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
+function fixtureShell() {
+  if (process.platform !== "win32") return "sh";
+  const gitExecPath = run("git", ["--exec-path"]);
+  const gitShell = path.resolve(gitExecPath, "../../..", "usr", "bin", "sh.exe");
+  return existsSync(gitShell) ? gitShell : "sh";
+}
+let cachedFixtureShell;
+const shell = (code, bindings) =>
+  run(cachedFixtureShell ??= fixtureShell(), ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
 const privateNote = "_meta/local.md";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 

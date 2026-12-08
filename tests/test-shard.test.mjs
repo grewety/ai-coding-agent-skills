@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { estimateShardFileDuration, partitionTestFiles } from "../scripts/test-shard.mjs";
+import { printTimings } from "./test-shards.mjs";
+import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 
@@ -56,20 +59,15 @@ const lineageSuites = [
 const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
-  darwin: lineageSuites.map(name => [name, "delivery-runtime.test.mjs"]),
+  darwin: [...lineageSuites, "review-direct-runtime.test.mjs"].map(name => [name, "delivery-runtime.test.mjs"]),
 };
-// The leading suites on Wave 22's recurring Windows tails and the macOS
-// 5m56s job. These cohorts come from the old assignment and timing record.
+// Retained separations from the Wave 22 native tails.
 const formerTailCohorts = {
   win32: [
     ["delivery-operations-briefs.test.mjs", "review-direct-runtime.test.mjs"],
     ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
   ],
-  darwin: [[
-    "item55-pr-fix-lineage-task-guided.test.mjs",
-    "review-incremental.test.mjs",
-    "review-direct-receipts.test.mjs",
-  ]],
+  darwin: [["item55-pr-fix-lineage-task-guided.test.mjs", "review-incremental.test.mjs"]],
 };
 const wave23TailCohorts = {
   win32: [
@@ -89,8 +87,15 @@ for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
     assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total, platform));
     assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
     const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
-    assert.ok(Math.max(...loads) <= 255_000, `Estimated loads in ms: ${loads.join(", ")}`);
     assert.ok(Math.max(...loads) <= 1.10 * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
+    const longestFiles = shards.map(files => Math.max(...files.map(name => estimateShardFileDuration(name, platform))));
+    const longestFile = Math.max(...longestFiles);
+    // A concurrent job cannot be faster than its longest file. The Windows
+    // supervisor suite alone averages above the hosted wall-clock target.
+    const target = platform === "win32" ? 270_000 : 255_000;
+    assert.ok(longestFile <= (platform === "win32" ? 280_000 : target),
+      `Longest files in ms: ${longestFiles.join(", ")}`);
+    assert.ok(longestFiles.filter(time => time > target).length <= (platform === "win32" ? 1 : 0));
   });
 
   test(`${platform} CI shards separate the hottest suites`, () => {
@@ -100,6 +105,9 @@ for (const [platform, total] of [["win32", 6], ["darwin", 3]]) {
       .sort((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
       .slice(0, total);
     assert.equal(new Set(heaviest.map(shardOf)).size, total, `Hottest suites: ${heaviest.join(", ")}`);
+    if (platform === "win32") {
+      assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
+    }
     for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
       assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
@@ -121,10 +129,10 @@ test("fixture split estimates and platform job weights have separate inventories
   }
   assert.deepEqual(Object.keys(shardWeights).sort(), ["darwin", "win32"]);
   for (const [platform, weights] of Object.entries(shardWeights)) {
-    assert.ok(Object.keys(weights).length > 0, platform);
+    assert.deepEqual(Object.keys(weights).sort(), allTestFiles, platform);
     for (const [file, weight] of Object.entries(weights)) {
       assert.ok(allTestFiles.includes(file), file);
-      assert.ok(Number.isSafeInteger(weight) && weight > 0, file);
+      assert.ok(Number.isSafeInteger(weight) && weight > 0 && weight % 100 === 0, file);
       assert.equal(estimateShardFileDuration(file, platform), weight);
     }
   }
@@ -151,6 +159,42 @@ test("a timed fixture run ends with one deterministic per-file wall-time summary
   for (const duration of Object.values(timings)) {
     assert.ok(Number.isSafeInteger(duration) && duration > 0, duration);
   }
+});
+
+test("incomplete timing files leave other measurements intact", (t) => {
+  const scratch = makePrivateTempDir("shard-timings-", t);
+  const root = path.join(scratch, "timings");
+  const outside = path.join(scratch, "outside");
+  mkdirSync(path.join(root, "00001"), { recursive: true });
+  mkdirSync(outside);
+  writeFileSync(path.join(outside, "outside.timing.json"), "[100,200]");
+  symlinkSync(outside, path.join(root, "linked"), process.platform === "win32" ? "junction" : "dir");
+  const timing = (name, contents) => {
+    const file = path.join(root, name);
+    writeFileSync(file, contents);
+    return file;
+  };
+  const first = timing("first.json", "[100,200]");
+  const last = timing("last.json", "[150,325]");
+  const unreadable = path.join(root, "directory.json");
+  mkdirSync(unreadable);
+  const log = t.mock.method(console, "log", () => {});
+
+  printTimings(new Map([
+    ["complete.test.mjs", [first, last]],
+    ["escaped.test.mjs", [[root, "..", "outside", "outside.timing.json"].join(path.sep)]],
+    ["linked.test.mjs", [path.join(root, "linked", "outside.timing.json")]],
+    ["missing.test.mjs", [path.join(root, "missing.json")]],
+    ["nested.test.mjs", [timing(path.join("00001", "nested.timing.json"), "[110,245]")]],
+    ["not-a-file.test.mjs", [unreadable]],
+    ["reversed.test.mjs", [timing("reversed.json", "[200,100]")]],
+    ["truncated.test.mjs", [first, timing("truncated.json", "[150,")]],
+    ["wrong-shape.test.mjs", [timing("wrong-shape.json", '["100",200]')]],
+  ]), root);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [[
+    'TEST_SHARD_TIMINGS_MS {"complete.test.mjs":225,"escaped.test.mjs":null,"linked.test.mjs":null,"missing.test.mjs":null,' +
+    '"nested.test.mjs":135,"not-a-file.test.mjs":null,"reversed.test.mjs":null,"truncated.test.mjs":null,"wrong-shape.test.mjs":null}',
+  ]]);
 });
 
 test("the Ubuntu CI job retains the full inventory", () => {

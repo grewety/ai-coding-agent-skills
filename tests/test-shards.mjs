@@ -256,15 +256,25 @@ function recordTiming(timings, name, wrapper) {
   ];
 }
 
-function printTimings(timings) {
+export function printTimings(timings, root) {
   const durations = [...timings].map(([name, files]) => {
     let start = Infinity;
     let end = -Infinity;
     for (const file of files) {
-      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [name, null];
-      const [from, to] = JSON.parse(readFileSync(file, "utf8"));
-      start = Math.min(start, from);
-      end = Math.max(end, to);
+      try {
+        const resolved = path.resolve(file);
+        const relative = path.relative(root, resolved);
+        if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative) ||
+            !lstatSync(resolved, { throwIfNoEntry: false })?.isFile() ||
+            path.relative(root, realpathSync(resolved)) !== relative) return [name, null];
+        const span = JSON.parse(readFileSync(resolved, "utf8"));
+        if (!Array.isArray(span) || span.length !== 2 || !span.every(Number.isFinite) ||
+            span[0] < 0 || span[1] < span[0]) return [name, null];
+        start = Math.min(start, span[0]);
+        end = Math.max(end, span[1]);
+      } catch {
+        return [name, null];
+      }
     }
     return [name, files.length ? Math.round(end - start) : null];
   });
@@ -339,7 +349,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       return file;
     });
     const status = await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
-    if (timings) printTimings(timings);
+    if (timings) printTimings(timings, root);
     return status;
   } finally {
     if (process.platform !== "win32") unlockDirectory(path.join(root, "templates"));
@@ -381,7 +391,7 @@ export async function runTestFiles(filenames, args = [], {
     const env = isolatedRunnerEnvironment();
     const parallelism = availableParallelism();
     const status = await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
-    if (timings) printTimings(timings);
+    if (timings) printTimings(timings, root);
     return status;
   } finally {
     unlockDirectory(path.join(root, "git-templates"));

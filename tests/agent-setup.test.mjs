@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
@@ -17,6 +17,7 @@ import { auditVersion, reportedVersion } from "../skills/software-development/op
 
 const windowsHost = process.platform === "win32";
 const executableName = name => windowsHost ? name + ".exe" : name;
+const removeFixture = root => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 let nativeFixture;
 function executableFixture(root, name, shellBody) {
   const command = path.join(root, executableName(name));
@@ -27,6 +28,12 @@ function executableFixture(root, name, shellBody) {
 using System.IO;
 class Fixture {
   public static void Main(string[] args) {
+    if (args.Length == 2 && args[0] == "--timeout-witness") {
+      File.WriteAllText(args[1], System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+      System.Threading.Thread.Sleep(60000);
+      Console.WriteLine("2.2.0");
+      return;
+    }
     string command = Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]);
     if (args.Length != 0 && args[0] == "--version") Console.WriteLine(command == "agy" ? "1.5.21" : "codex-cli 0.172.0");
     else foreach (string arg in args) Console.WriteLine(arg);
@@ -43,7 +50,7 @@ class Fixture {
 }
 function fixture(t) {
   const root = privateTemporaryDirectory("agent-setup-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFixture(root));
   if (windowsHost) {
     const previousPath = process.env.PATH;
     process.env.PATH = root;
@@ -64,7 +71,7 @@ function fixture(t) {
 
 test("Windows verifies private ACLs beyond the legacy path limit", { skip: !windowsHost && "requires native NTFS ACLs" }, (t) => {
   const root = privateTemporaryDirectory("long-acl-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFixture(root));
   const directory = path.join(root, "a".repeat(150), "b".repeat(150));
   mkdirSync(directory, { recursive: true });
   assert.ok(directory.length > 260);
@@ -98,7 +105,7 @@ test("version audits preserve observed identity and independent checks", (t) => 
 
 test("Windows discovery validates script shims but native resolution still requires an executable", { skip: process.platform !== "win32" }, (t) => {
   const root = makePrivateTempDir("agent-shim-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFixture(root));
   for (const extension of [".cmd", ".ps1", ".bat"]) {
     const file = path.join(root, "openspec" + extension);
     writeFileSync(file, extension === ".ps1" ? '[Console]::WriteLine("2.2.0")\n' : "@echo 2.2.0\r\n");
@@ -163,23 +170,32 @@ test("Windows discovery validates script shims but native resolution still requi
 
 test("Windows shim probe settles the descendant on timeout", { skip: process.platform !== "win32" }, (t) => {
   const root = makePrivateTempDir("agent-shim-timeout-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFixture(root));
   const escape = (file) => file.replaceAll("'", "''");
-  const child = path.join(root, "wait.cjs");
-  const witness = path.join(root, "child-pid.txt");
-  writeFileSync(child, "setTimeout(() => {}, 15000);\n");
-  writeFileSync(path.join(root, "openspec.ps1"), `
-    $psi = [Diagnostics.ProcessStartInfo]::new('${escape(process.execPath)}', '"${escape(child)}"')
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $worker = [Diagnostics.Process]::Start($psi)
-    [IO.File]::WriteAllText('${escape(witness)}', [string]$worker.Id)
-    $worker.WaitForExit()
-  `);
-  assert.equal(detectAgents({ searchPath: root }).find(({ client }) => client === "openspec").status, "unavailable");
-  const pid = Number(readFileSync(witness, "utf8"));
-  assert.ok(Number.isSafeInteger(pid) && pid > 0);
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  const child = executableFixture(root, "wait", "").path;
+  // Retry only when a cold launch failed to reach the witness write.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const shimDirectory = path.join(root, "attempt-" + attempt);
+    mkdirSync(shimDirectory);
+    const witness = path.join(shimDirectory, "child-pid.txt");
+    writeFileSync(path.join(shimDirectory, "openspec.ps1"), `
+      $psi = [Diagnostics.ProcessStartInfo]::new('${escape(child)}', '--timeout-witness "${escape(witness)}"')
+      $psi.UseShellExecute = $false
+      $psi.CreateNoWindow = $true
+      $worker = [Diagnostics.Process]::Start($psi)
+      $worker.WaitForExit()
+    `);
+    const started = performance.now();
+    const record = detectAgents({ searchPath: shimDirectory }).find(({ client }) => client === "openspec");
+    assert.equal(record.status, "unavailable");
+    if (!existsSync(witness)) continue;
+    assert.ok(performance.now() - started >= 5000, "the shim probe must reach its timeout");
+    const pid = Number(readFileSync(witness, "utf8"));
+    assert.ok(Number.isSafeInteger(pid) && pid > 0);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    return;
+  }
+  assert.fail("the shim descendant must publish its PID before timing out");
 });
 test("discovery redacts raw output and keeps present pilots unsupported", (t) => {
   const { root, executable, codex } = fixture(t);
