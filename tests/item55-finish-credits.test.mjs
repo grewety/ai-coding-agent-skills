@@ -147,6 +147,23 @@ test("a paid proof reference stays unavailable to another chapter after reservat
   assert.equal(read().journal.reservations.length, 1);
 });
 
+test("a late reader refuses to reserve while the winning reservation is pending", (t) => {
+  const { read } = journalFixture(t);
+  const observation = inventory(impl, "pull_request");
+  const selected = decision(observation, checkPaid(observation));
+  const claim = selection(selected);
+  const winner = read();
+  assert.equal(winner.journal.pending, null);
+  const { finishTriggerReservation } = finishCreditDecision(winner, selected, readbackSha, claim, now);
+  assert.match(finishTriggerReservation.sha256, /^[a-f0-9]{64}$/);
+
+  const lateReader = read();
+  assert.deepEqual(lateReader.journal.pending, finishTriggerReservation);
+  assert.equal(finishCreditDecision(lateReader, selected, readbackSha, claim, now).reason,
+    "FINISH_TRIGGER_OUTCOME_PENDING");
+  assert.deepEqual(read().journal.reservations, [finishTriggerReservation]);
+});
+
 test("competing finish journal writers cannot reserve the same sequence slot", async (t) => {
   const { records, read } = journalFixture(t);
   const module = new URL("../skills/software-development/openspec-delivery/scripts/finish-trigger-credits.mjs", import.meta.url).href;
