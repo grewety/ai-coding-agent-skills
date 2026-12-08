@@ -46,14 +46,15 @@ test("the four Windows CI shards cover the full inventory within the estimated t
   assert.deepEqual(shards.flat().sort(), allTestFiles);
   assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), 4, "win32"));
   const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, "win32"), 0));
-  assert.ok(Math.max(...loads) <= 420_000, `Windows estimated loads: ${loads.join(", ")}`);
-  assert.ok(Math.max(...loads) <= 1.25 * Math.min(...loads), `Windows estimated loads: ${loads.join(", ")}`);
+  assert.ok(Math.max(...loads) <= 360_000, `Windows estimated loads: ${loads.join(", ")}`);
+  assert.ok(Math.max(...loads) <= 1.10 * Math.min(...loads), `Windows estimated loads: ${loads.join(", ")}`);
+  assert.ok(shards.every(files => files.length >= 5), `Windows file counts: ${shards.map(files => files.length).join(", ")}`);
 });
 
-test("Windows calibration increases the relative weight of suites from slower Wave 15 jobs", () => {
+test("Windows calibration distinguishes the fast Wave 16 job from incremental review", () => {
   const estimate = name => estimateShardFileDuration(name, "win32");
-  assert.ok(estimate("item55-pr-fix-lineage.test.mjs") > estimate("delivery-runtime.test.mjs"));
-  assert.ok(estimate("review-direct.test.mjs") > 2 * estimate("review-incremental.test.mjs"));
+  assert.ok(estimate("low-touch-review.test.mjs") <= 54_000);
+  assert.ok(estimate("review-incremental.test.mjs") > estimate("low-touch-review.test.mjs"));
 });
 
 test("the shard CLI lists filenames without running tests", () => {

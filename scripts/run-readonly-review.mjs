@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, realpath, rename } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -325,12 +326,27 @@ function launchControls({ executable, client, timeoutMs }, superviseExtended, su
   return controls;
 }
 
+async function hostOAuthToken(hostEnv) {
+  const explicit = hostEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  if (explicit) return explicit;
+  const home = hostEnv.HOME || hostEnv.USERPROFILE || homedir();
+  const config = hostEnv.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+  try {
+    const file = path.resolve(config, ".credentials.json");
+    // readClosed checks the full path with safePath before its bounded read.
+    const credentials = parseStrictJson(await readClosed(file, maxInput));
+    const token = credentials?.claudeAiOauth?.accessToken;
+    if (typeof token === "string" && token.trim() && !token.includes("\0")) return token;
+  } catch {
+    // Do not expose filesystem details or credential contents from this read.
+  }
+  throw new Error("--host-auth needs CLAUDE_CODE_OAUTH_TOKEN or a valid host ~/.claude/.credentials.json (or CLAUDE_CONFIG_DIR/.credentials.json)");
+}
+
 export async function runReview(argv, { launch = launchWorktreeReview, superviseExtended = superviseExtendedReview,
   supervise = superviseReview, hostEnv = process.env } = {}) {
   const options = parseOptions(argv);
-  const oauthToken = options["host-auth"] && !options["dry-run"] ? hostEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim() : undefined;
-  need(!options["host-auth"] || options["dry-run"] || oauthToken,
-    "--host-auth requires CLAUDE_CODE_OAUTH_TOKEN from Claude's setup-token command");
+  const oauthToken = options["host-auth"] && !options["dry-run"] ? await hostOAuthToken(hostEnv) : undefined;
   const workspace = await realpath(path.resolve(options.repo ?? options.cwd ?? "."));
   const gitArgs = worktreeGitArgs(workspace);
   const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;
