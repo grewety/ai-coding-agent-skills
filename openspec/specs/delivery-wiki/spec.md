@@ -268,7 +268,7 @@ New train guidance SHALL link short Wave-Train invocation and retain manual resu
 Wiki lifecycle SHALL record portable secret-free baseline provenance and report verifiable baseline/drift offline.
 #### Scenario: Initialize provenance
 - WHEN confirmed clean vault init
-- THEN track skill version, deterministic baseline revision and init time with package-relative paths; no local absolute/host paths, usernames, hostnames, secrets
+- THEN record skill version, deterministic baseline revision and init time with package-relative paths; no local absolute/host paths, usernames, hostnames, secrets
 #### Scenario: Inspect and preview offline
 - WHEN offline doctor/upgrade dry-run inspects vault
 - THEN report recorded/installed baselines, verifiable drift/customizations; flag unknown/unavailable history, no writes

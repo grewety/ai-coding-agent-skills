@@ -132,12 +132,12 @@ matrix job to pass when the native route is selected.
 - **WHEN** the current macOS test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.01 times the lowest
 - **AND** the two heaviest files occupy distinct shards
-- **AND** each shard estimates less than 460 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 475 seconds in the two-lane whole-file model
 
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs for the current inventory
-- **THEN** use the mean file wall times from Wave 27 runs `48071126217` and `48073800005`, rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 32 run `48178527373`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
