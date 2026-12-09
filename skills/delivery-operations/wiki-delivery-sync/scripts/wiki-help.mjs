@@ -209,8 +209,9 @@ for an advisory Decision Card, or combine it with --json to include the card
 in the JSON result. Use --emit-handover for compact advisory JSON. Provide
 --project, --evidence-root and --wave-record to include audited friction hints.
 Online single-project planning refreshes private evidence. Portfolio planning is
-local, uses an existing private RECORDS_ROOT outside Git, and skips repositories
-with invalid ledgers, paused budgets or quarantined work. Recommendations
+local, uses an existing private RECORDS_ROOT outside Git, counts Now briefs
+against the global Driver cap and skips repositories with invalid ledgers,
+paused budgets or quarantined work. Recommendations
 require separate confirmation and dispatch authority.`,
 
   "budget-status": `Usage:
@@ -223,7 +224,8 @@ Use --record-run <event-id> [--spend-usd <amount>] [--runs <n>] to record usage
 (default one run and zero USD). Use --record-dispatch <event-id> separately
 after an authorized dispatch to record scheduling history. Event IDs are
 unique per ledger, and retries must match the original evidence.
-Writes are private and atomic. RECORDS_ROOT supplies the default path.`,
+Writes are private and atomic. Live reads and all writes reject ledger times
+more than 60 seconds ahead of the wall clock. RECORDS_ROOT supplies the default path.`,
 
   "circuit-record": `Usage:
   node scripts/wiki.mjs circuit-record --project <name> --change <id> --event <event-id> --outcome <pass|fail> --stage <verification|review|ci> --reason <text> [--main-ci] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]

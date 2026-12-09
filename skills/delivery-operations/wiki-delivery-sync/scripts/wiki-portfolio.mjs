@@ -7,6 +7,8 @@ import { checkoutInventory, primaryCheckoutProblems } from "./wiki-runtime.mjs";
 import { findLocalBinding, localWikiBindings } from "./wiki.mjs";
 
 const day = 86_400_000;
+const clockSkew = 60_000;
+const futureEntry = "Ledger contains an event more than 60 seconds ahead of the wall clock.";
 const maxBytes = 1024 * 1024;
 const usdScale = 1_000_000;
 const windows = { daily: day, weekly: 7 * day };
@@ -89,7 +91,7 @@ function validateCircuit(limits, entries) {
   need(Object.keys(circuitDefaults).every((key) => latest[key] === limits[key]), "Circuit threshold history disagrees with current limits");
 }
 
-function validateLedger(record, project, kind) {
+function validateLedger(record, project, kind, latestAllowed) {
   need(keys(record, ["schema_version", "project", "limits", "entries"]) &&
     record.schema_version === 1 && record.project === project && Array.isArray(record.entries),
   "Invalid portfolio ledger schema or identity");
@@ -97,6 +99,7 @@ function validateLedger(record, project, kind) {
   let last = -Infinity;
   for (const entry of record.entries) {
     need(object(entry) && unsigned(entry.at) && entry.at <= 8.64e15 && entry.at >= last, "Invalid ledger event sequence");
+    need(entry.at <= latestAllowed, futureEntry);
     last = entry.at;
     if (Object.hasOwn(entry, "id")) {
       need(!ids.has(entry.id), "Duplicate ledger event");
@@ -107,11 +110,11 @@ function validateLedger(record, project, kind) {
   return record;
 }
 
-function ledger(root, project, kind, update) {
+function ledger(root, project, kind, latestAllowed, update) {
   const file = assertContainedPath(root, `portfolio-${project}-${kind}.json`);
   const read = () => {
     const record = readPrivateJson(file, maxBytes);
-    return record !== undefined ? validateLedger(record, project, kind) : {
+    return record !== undefined ? validateLedger(record, project, kind, latestAllowed) : {
       schema_version: 1, project, limits: { ...(kind === "budget" ? budgetDefaults : circuitDefaults) }, entries: [],
     };
   };
@@ -119,7 +122,7 @@ function ledger(root, project, kind, update) {
   return withPrivateRecordUpdate(file, () => {
     const record = read();
     update(record);
-    validateLedger(record, project, kind);
+    validateLedger(record, project, kind, latestAllowed);
     const bytes = Buffer.from(JSON.stringify(record) + "\n");
     need(bytes.length <= maxBytes, "Portfolio ledger exceeds 1 MiB");
     publishBytes(file, bytes, { replace: true });
@@ -138,12 +141,12 @@ function append(record, entry, explicitTime) {
   record.entries.push(entry);
 }
 
-function budgetStatus(record, now) {
+function budgetStatus(record, now, through = now) {
   const { limits } = record;
   const usage = {};
   const signals = [];
   let lastDispatch = null;
-  const entries = record.entries.filter(({ at }) => at <= now);
+  const entries = record.entries.filter(({ at }) => at <= through);
   for (const { at, dispatch } of entries) if (dispatch) lastDispatch = at;
   for (const [window, duration] of Object.entries(windows)) {
     const active = entries.filter(({ at }) => at > now - duration);
@@ -171,7 +174,7 @@ function budgetStatus(record, now) {
   last_dispatch: lastDispatch === null ? null : new Date(lastDispatch).toISOString() };
 }
 
-function circuitStatus(record, now) {
+function circuitStatus(record, now, through = now) {
   let project = null;
   let main = null;
   let limits = circuitDefaults;
@@ -183,7 +186,7 @@ function circuitStatus(record, now) {
   const next = (streak, entry, limit) => latch({ failures: (streak?.failures ?? 0) + 1,
     quarantined: streak?.quarantined ?? false, stage: entry.stage, cause: entry.reason, change_id: entry.change_id }, limit);
   for (const entry of record.entries) {
-    if (entry.at > now) break;
+    if (entry.at > through) break;
     if (entry.type === "thresholds") {
       limits = entry.limits;
       if (project) latch(project, limits.project_failures);
@@ -204,19 +207,31 @@ function circuitStatus(record, now) {
     briefs: Object.fromEntries(briefs), main_ci: main, limits };
 }
 
-function safeStatus(root, project, kind, getStatus, now) {
-  try { return getStatus(ledger(root, project, kind), now); }
-  catch {
-    return { project, error: `${kind} ledger is invalid or unreadable for ${project}. Reconcile the private record before dispatch.` };
+function safeStatus(root, project, kind, getStatus, now, realClock) {
+  const through = realClock ? now + clockSkew : now;
+  try { return getStatus(ledger(root, project, kind, realClock ? through : Infinity), now, through); }
+  catch (error) {
+    const detail = error.message === futureEntry ? ` ${futureEntry}` : "";
+    return { project, error: `${kind} ledger is invalid or unreadable for ${project}.${detail} Reconcile the private record before dispatch.` };
   }
 }
 
-export function portfolioState(recordsRoot, projects, now) {
+export function portfolioState(recordsRoot, projects, explicitNow) {
   const root = privateRecordsRoot(recordsRoot);
+  const now = portfolioClock(explicitNow);
+  const realClock = explicitNow === undefined;
   return new Map(projects.map((project) => [project, {
-    budget: safeStatus(root, project, "budget", budgetStatus, now),
-    circuit: safeStatus(root, project, "circuit", circuitStatus, now),
+    budget: safeStatus(root, project, "budget", budgetStatus, now, realClock),
+    circuit: safeStatus(root, project, "circuit", circuitStatus, now, realClock),
   }]));
+}
+
+export function portfolioUrgency(data) {
+  return {
+    urgent: data.urgent === "true" || data.priority_class === "urgent-security" ||
+      [data.classification, data.track].some((value) => value === "urgent" || value === "security"),
+    mainRecovery: data.priority_class === "main-ci" || data.track === "ci-recovery" || data.fixes_main_ci === "true",
+  };
 }
 
 export function portfolioCheckouts(vault, projects) {
@@ -303,6 +318,9 @@ export function runPortfolioCommand(vault, command, values, optionNames, positio
   const now = portfolioClock(values.now);
   const projects = projectNames(vault).filter((name) => name !== "wiki");
   const write = command !== "budget-status" || budgetOptions.some((key) => values[key] !== undefined);
+  const realClock = values.now === undefined;
+  const latestAllowed = Date.now() + clockSkew;
+  need(!write || now <= latestAllowed, "Ledger writes cannot use --now more than 60 seconds ahead of the wall clock.");
   const all = values["all-projects"];
   need(all ? !write && !values.project : projects.includes(values.project),
     "Select one registered --project or read budgets with --all-projects");
@@ -311,11 +329,12 @@ export function runPortfolioCommand(vault, command, values, optionNames, positio
   const root = privateRecordsRoot(values["records-root"] ?? process.env.RECORDS_ROOT);
   if (command === "budget-status") {
     return { now: new Date(now).toISOString(), projects: (all ? projects : [values.project]).map((project) => write
-      ? budgetStatus(ledger(root, project, "budget", (record) => updateBudget(record, values, now)), now)
-      : safeStatus(root, project, "budget", budgetStatus, now)) };
+      ? budgetStatus(ledger(root, project, "budget", latestAllowed, (record) => updateBudget(record, values, now)),
+        now, realClock ? latestAllowed : now)
+      : safeStatus(root, project, "budget", budgetStatus, now, realClock)) };
   }
-  const record = ledger(root, values.project, "circuit", (current) => updateCircuit(command, current, values, now));
-  return { now: new Date(now).toISOString(), project: values.project, circuit: circuitStatus(record, now) };
+  const record = ledger(root, values.project, "circuit", latestAllowed, (current) => updateCircuit(command, current, values, now));
+  return { now: new Date(now).toISOString(), project: values.project, circuit: circuitStatus(record, now, realClock ? latestAllowed : now) };
 }
 
 export function renderPortfolioStatus(result) {
@@ -350,9 +369,10 @@ export function recommendPortfolio(eligible, excluded, limit, state, comparePair
   const selected = [];
   const served = new Map();
   const projectCompanions = new Map();
-  const band = ({ brief, urgent }) => {
+  const band = ({ brief, urgent, mainRecovery }) => {
     const status = state.get(brief.project);
-    return [Number(urgent || Boolean(status.circuit.main_ci?.broken)), Number(brief.track === "loop-improvement"), brief.priority];
+    return [Number(urgent || Boolean(mainRecovery && status.circuit.main_ci?.broken)),
+      Number(brief.track === "loop-improvement"), brief.priority];
   };
   const ranked = eligible.map((item) => ({ ...item, band: band(item) }));
   const rank = (a, b) => {
@@ -365,7 +385,7 @@ export function recommendPortfolio(eligible, excluded, limit, state, comparePair
       compare(left.project, right.project) || compare(left.changeId, right.changeId);
   };
   ranked.sort(rank);
-  const topSingle = ranked[0]?.brief ?? null;
+  const topSingle = limit > 0 ? ranked[0]?.brief ?? null : null;
   while (ranked.length) {
     const item = ranked.shift();
     const { brief, incomplete } = item;
@@ -394,6 +414,7 @@ export function recommendPortfolio(eligible, excluded, limit, state, comparePair
     sharedCompanions: [],
     companionsByProject,
     blockers: selected.flatMap(({ incomplete }) => incomplete),
-    reason: selected.length ? "Selected within the global driver limit and same-repository overlap rules." : "No repository has dispatchable briefs.",
+    reason: selected.length ? "Selected within the global driver limit and same-repository overlap rules." :
+      limit === 0 ? "Active Now briefs occupy all global Driver slots." : "No repository has dispatchable briefs.",
   } };
 }

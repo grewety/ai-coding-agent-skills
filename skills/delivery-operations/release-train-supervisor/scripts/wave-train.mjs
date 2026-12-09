@@ -433,8 +433,10 @@ function verifyEvidence(stage, proof, state) {
 
 function validateRefinery(record, repository) {
   const stamp = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15;
+  const abandoned = record?.outcome === "abandoned";
   requireRefinery(exactKeys(record, ["schema_version", "repository", "worktree", "candidate", "claim", "initial_head",
-    "gates", "companions", "acquired_at", "merge_admitted_at", "released_at", "checklist"]) && record.schema_version === 1 &&
+    "gates", "companions", "acquired_at", "merge_admitted_at", "released_at", "checklist",
+    ...(abandoned ? ["outcome", "abandon_reason"] : [])]) && record.schema_version === 1 &&
     record.repository === repository && hexDigest(record.worktree) && typeof record.candidate === "string" &&
     identifier.test(record.candidate) && claimToken(record.claim) && objectId(record.initial_head) &&
     uniqueList(record.gates, (name) => typeof name === "string" && identifier.test(name)) && record.gates.length &&
@@ -453,8 +455,13 @@ function validateRefinery(record, repository) {
     verified && stamp(record.merge_admitted_at) && record.merge_admitted_at >= verified.at &&
       (!merged || record.merge_admitted_at <= merged.at),
   "Missing or invalid exact-head merge admission");
-  requireRefinery(record.released_at === null || (stamp(record.released_at) && record.released_at >= time &&
-    record.checklist.length === refineryStages.length), "Refinery claim was released without a complete checklist");
+  if (abandoned) {
+    requireRefinery(stamp(record.released_at) && record.released_at >= Math.max(time, record.merge_admitted_at ?? 0) &&
+      evidenceRef(record.abandon_reason), "Invalid Refinery abandonment");
+  } else {
+    requireRefinery(record.released_at === null || (stamp(record.released_at) && record.released_at >= time &&
+      record.checklist.length === refineryStages.length), "Refinery claim was released without a complete checklist");
+  }
   return record;
 }
 
@@ -497,9 +504,9 @@ function verifyLiveStage(root, stage, proof, state) {
 }
 
 export function refinery({
-  action, repo, recordsRoot, candidate, claim, stage, evidence, gates = [], companions = [],
+  action, repo, recordsRoot, candidate, claim, stage, evidence, gates = [], companions = [], reason, force = false,
 }) {
-  requireRefinery(["acquire", "inspect", "advance", "check-merge", "release"].includes(action), "Unknown Refinery action");
+  requireRefinery(["acquire", "inspect", "advance", "check-merge", "release", "abandon"].includes(action), "Unknown Refinery action");
   const { root, repository, worktree } = refineryCheckout(repo);
   const directory = privateRecordsRoot(recordsRoot);
   const file = assertContainedPath(directory, `refinery-${repository}.json`);
@@ -520,6 +527,11 @@ export function refinery({
       requireRefinery(!state || state.released_at !== null, "Another candidate holds the active repository Refinery claim");
       state = { schema_version: 1, repository, worktree, candidate, claim: randomUUID(), initial_head: cleanCandidate(root),
         gates, companions, acquired_at: now, merge_admitted_at: null, released_at: null, checklist: [] };
+    } else if (action === "abandon") {
+      requireRefinery(state && state.released_at === null, "Refinery abandonment requires an active claim");
+      requireRefinery(evidenceRef(reason), "Refinery abandonment requires a non-empty --reason");
+      if (force !== true) requireClaim(state);
+      state = { ...state, released_at: now, outcome: "abandoned", abandon_reason: reason.trim() };
     } else {
       requireClaim(state);
       if (action === "advance") {
@@ -560,11 +572,14 @@ function refineryRequest(args) {
     advance: [...shared, "claim", "stage", "evidence"],
     "check-merge": [...shared, "claim"],
     release: [...shared, "claim"],
+    abandon: [...shared, "claim", "reason", "force"],
   };
   const accepted = Object.hasOwn(allowed, action) && allowed[action];
-  requireRefinery(accepted, "Expected refinery acquire, inspect, advance, check-merge or release");
+  requireRefinery(accepted, "Expected refinery acquire, inspect, advance, check-merge, release or abandon");
   const { values, tokens } = parseArgs({ args: rest, tokens: true,
-    options: Object.fromEntries(accepted.map((name) => [name, { type: "string", multiple: ["gate", "companion"].includes(name) }])) });
+    options: Object.fromEntries(accepted.map((name) => [name, {
+      type: name === "force" ? "boolean" : "string", multiple: ["gate", "companion"].includes(name),
+    }])) });
   for (const { name } of tokens) {
     requireRefinery(["gate", "companion"].includes(name) || tokens.filter((token) => token.name === name).length === 1,
       `Duplicate Refinery option: ${name}`);
@@ -572,7 +587,7 @@ function refineryRequest(args) {
   return { action, repo: values.repo, recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT,
     candidate: values.candidate, claim: values.claim, stage: values.stage,
     evidence: values.evidence === undefined ? undefined : JSON.parse(values.evidence),
-    gates: values.gate, companions: values.companion };
+    gates: values.gate, companions: values.companion, reason: values.reason, force: values.force };
 }
 
 function canonicalEntry(file) {

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Private portfolio scheduling
-Opt-in portfolio planning SHALL rank eligible repositories by urgency, loop priority and dispatch staleness, preserve same-repo overlap checks and enforce a global cap. Private rolling budgets warn or pause, and consecutive failures quarantine briefs or projects until reset or pass.
+Portfolio planning SHALL rank urgency, loop priority and dispatch staleness, prioritizing only marked recovery for broken main CI. Count Now briefs in the global cap and preserve same-repo overlap checks. Private rolling budgets warn or pause. Consecutive failures quarantine work until reset or pass.
 #### Scenario: An affected project is isolated
-- WHEN a project ledger is corrupt, paused or quarantined
-- THEN exclude affected work and continue planning healthy repositories without writing state.
+- WHEN a ledger is invalid or a project is paused or quarantined
+- THEN exclude affected work and plan healthy repositories read-only.

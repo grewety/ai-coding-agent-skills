@@ -163,6 +163,15 @@ integration or release. If main moves before merge, reconcile the original
 claim, refresh Git, and record new rebase evidence under that claim. The new
 rebase clears the previous gates and merge admission.
 
+Use `refinery abandon --repo <absolute-checkout> --records-root <absolute-dir>
+--reason <text> --claim <id>` to close an active claim from its claimant's
+checkout when the candidate cannot proceed. An authorized operator can use
+`--force` to recover from another checkout of the same Git origin, for example
+when the claimant checkout was removed or main moved outside the Refinery.
+The released record retains the checklist, release time and reason with
+`outcome: "abandoned"`. A successor can then acquire the claim. An abandonment
+requires readable, valid state and grants no merge authority.
+
 ## Ordered publication and batched closure
 
 For adopters using portfolio integration, apply the

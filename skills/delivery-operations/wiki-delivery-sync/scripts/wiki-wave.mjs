@@ -6,7 +6,7 @@ import { locateActiveBrief, readLaneBriefs, readShippedBriefs, requireProject } 
 import { createOverlapCheck, lintNextBriefs } from "./wiki-overlap.mjs";
 import { ClaimRefusal, claimProjectConfigured, claimProjection, renewalDecision, runClaim } from "./wiki-claims.mjs";
 import { readRuntime } from "./wiki-runtime.mjs";
-import { portfolioBlockers, portfolioCheckouts, portfolioClock, portfolioState, recommendPortfolio } from "./wiki-portfolio.mjs";
+import { portfolioBlockers, portfolioCheckouts, portfolioState, portfolioUrgency, recommendPortfolio } from "./wiki-portfolio.mjs";
 
 const openStatuses = new Set(["brief", "ready"]);
 const incompleteScope = new Set(["unknown_scope", "companion_only_scope", "unresolved_scope"]);
@@ -82,7 +82,7 @@ function assessProject(root, project, next, eligible, excluded, options, claims)
         incomplete.push({ type: "missing_dependencies", detail: `${brief.changeId} is missing depends_on; declare full brief IDs or none.` });
       }
       eligible.push({ brief: { ...brief, sourceSha256: scope.sourceSha256 }, incomplete, compare,
-        urgent: [scope.sourceData.classification, scope.sourceData.track].some((value) => value === "urgent" || value === "security") });
+        ...portfolioUrgency(scope.sourceData) });
     } catch (error) {
       exclude("brief_check_failed", diagnostic(error));
     }
@@ -205,8 +205,12 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   if (portfolio && (project !== undefined || options.online)) throw new Error("Portfolio planning is local and covers all projects.");
   const projects = project === undefined ? projectNames(root).filter((name) => !portfolio || name !== "wiki") :
     [requireProject(root, project, "wave-plan")];
-  const state = portfolio && portfolioState(options.recordsRoot, projects, portfolioClock(options.now));
+  const state = portfolio && portfolioState(options.recordsRoot, projects, options.now);
   const failed = portfolio && portfolioCheckouts(root, projects);
+  // Count occupied slots even when a project's budget, circuit or binding blocks new dispatch.
+  const activeDrivers = portfolio ? projects.reduce((total, name) =>
+    total + readLaneBriefs(root, name, "now", { includeInvalid: true }).length, 0) : 0;
+  const availableSlots = Math.max(0, limit - activeDrivers);
   const eligible = [];
   const excluded = [];
   const readiness = [];
@@ -250,7 +254,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     });
   }
   candidates.sort((a, b) => rank(a.brief, b.brief));
-  const result = portfolio ? recommendPortfolio(candidates, excluded, limit, state, comparePair) :
+  const result = portfolio ? recommendPortfolio(candidates, excluded, availableSlots, state, comparePair) :
     { recommendation: recommend(candidates, excluded, limit, nextCount), topSingle: candidates[0]?.brief ?? null };
   const decouplingHints = [];
   for (const { brief, blockers } of excluded) {
@@ -264,7 +268,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     project: project ?? null,
     maxDrivers: limit,
     ...result,
-    ...(portfolio && { portfolio: { projects: Object.fromEntries(state) } }),
+    ...(portfolio && { activeDrivers, availableSlots, portfolio: { projects: Object.fromEntries(state) } }),
     excluded: excluded.sort((a, b) => rank(a.brief, b.brief)),
     decouplingHints,
     ...(Object.keys(claims).length && { claims }),
@@ -325,7 +329,9 @@ export function renderWavePlan(result, { prompt = false } = {}) {
     if (evidence.result === "expired") lines.push(`Expired claim — ${id}`);
   }
   for (const warning of result.readiness ?? []) lines.push(`Readiness (${warning.project}) — ${warning.message}`);
-  for (const [project, { budget }] of Object.entries(result.portfolio?.projects ?? {})) {
+  if (result.portfolio) lines.push(`Drivers — ${result.activeDrivers} active, ${result.availableSlots} slots available.`);
+  for (const [project, { budget, circuit }] of Object.entries(result.portfolio?.projects ?? {})) {
+    if (circuit.main_ci?.broken) lines.push(`Broken main CI (${project}) — ${circuit.main_ci.cause}`);
     for (const signal of budget.signals ?? []) lines.push(`Budget ${signal.level} (${project}) — ${signal.window} ${signal.metric} ${signal.used}/${signal.cap}`);
   }
   if (topSingle) {

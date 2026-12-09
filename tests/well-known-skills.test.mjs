@@ -50,7 +50,7 @@ test("well-known build publishes every skill and all advertised files", async ()
         assert.ok(skill.files.length <= 50);
       }
       if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 42);
-      if (skill.name === "wiki-delivery-sync") assert.equal(skill.files.length, 35);
+      if (skill.name === "wiki-delivery-sync") assert.equal(skill.files.length, 36);
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
@@ -112,6 +112,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "references/bootstrap-and-migration.md",
       "references/closeout.md",
       "references/local-environment-onboarding.md",
+      "references/runtime-provenance.md",
       "references/wave-friction.md",
       "references/workspace-multiplexer-onboarding.md",
       "scripts/bootstrap.mjs",

@@ -34,11 +34,11 @@ async function portfolioFixture(t) {
   commitFixture(primary);
   const vault = path.join(root, "linked-wiki");
   gitIn(primary, "worktree", "add", "-qb", "portfolio-fixture", vault);
-  const put = async (project, slug, props = {}) => {
+  const put = async (project, slug, props = {}, lane = "next") => {
     const id = `${slug}-01arz3ndektsv4rrffq69g5fav`;
-    const relative = `projects/${project}/briefs/next/${id}.md`;
+    const relative = `projects/${project}/briefs/${lane}/${id}.md`;
     await write(vault, relative, markdown({ data: {
-      type: "brief", project, slug, change_id: id, lane: "next", status: "ready",
+      type: "brief", project, slug, change_id: id, lane, status: "ready",
       updated: date, depends_on: "none", scope_paths: `src/${slug}.mjs`, ...props,
     }, body: "# Brief\n" }));
     return id;
@@ -46,7 +46,7 @@ async function portfolioFixture(t) {
   const at = "2026-01-12T12:00:00Z";
   const invoke = (command, ...args) => run(process.execPath, [path.join(vault, "scripts/wiki.mjs"), command, "--root", vault, ...args]);
   const portfolio = (command, args, now = at) => JSON.parse(invoke(command,
-    "--records-root", records, "--now", now, "--json", ...args));
+    "--records-root", records, ...(now === null ? [] : ["--now", now]), "--json", ...args));
   const plan = (limit = 3, now = at) => portfolio("wave-plan", ["--all-projects", "--portfolio", "--max-drivers", String(limit)], now);
   const budget = (args, now = at) => portfolio("budget-status", args, now);
   const outcome = (project, change, event, result, stage = "verification", ...flags) =>
@@ -89,12 +89,71 @@ fixtureTest("portfolio ranking rounds across repositories, honors priorities and
   await put("beta", "urgent", { classification: "security", status: "parked" });
   const urgent = await put("beta", "security", { classification: "security", priority: 4 });
   assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [urgent]);
-  // Use a current event instant for the integrated-main observation.
   outcome("alpha", alpha, "broken-main", "fail", "ci", "--main-ci");
-  assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [high]);
+  const broken = plan(1, "2026-01-12T12:02:00Z");
+  assert.equal(broken.portfolio.projects.alpha.circuit.main_ci.broken, true);
+  assert.deepEqual(scheduled(broken), [urgent]);
+  const recovery = await put("alpha", "restore-main", { priority: 5, track: "ci-recovery" });
+  assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [recovery]);
+  outcome("alpha", alpha, "green-main", "pass", "ci", "--main-ci");
+  assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [urgent]);
   await write(repositories.alpha, "dirty.md", "dirty primary\n");
   assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [urgent]);
   assert.ok(excludedBy(plan(), "alpha", "project_check_failed"));
+});
+
+fixtureTest("portfolio counts both repositories' active Now briefs against the global Driver cap", async (t) => {
+  const { put, plan, invoke, budget } = await portfolioFixture(t);
+  await put("alpha", "active-alpha", {}, "now");
+  await put("beta", "active-beta", {}, "now");
+  await put("alpha", "next-alpha");
+  const beta = await put("beta", "next-beta");
+  budget(["--project", "alpha", "--daily-runs", "1", "--record-run", "active-run"]);
+  const withSlot = plan(3);
+  assert.equal(withSlot.activeDrivers, 2);
+  assert.equal(withSlot.availableSlots, 1);
+  assert.deepEqual(scheduled(withSlot), [beta]);
+  const saturated = plan(1);
+  assert.equal(saturated.activeDrivers, 2);
+  assert.equal(saturated.availableSlots, 0);
+  assert.deepEqual(scheduled(saturated), []);
+  assert.equal(saturated.topSingle, null);
+  assert.ok(excludedBy(saturated, "beta", "driver_limit"));
+  const legacy = JSON.parse(invoke("wave-plan", "--project", "beta", "--max-drivers", "1", "--json"));
+  assert.equal(legacy.activeDrivers, undefined);
+  assert.deepEqual(scheduled(legacy), [beta]);
+});
+
+fixtureTest("portfolio rejects future writes and isolates future persisted ledger entries on live reads", async (t) => {
+  const { put, records, plan, portfolio, budget, outcome } = await portfolioFixture(t);
+  const alpha = await put("alpha", "next-alpha");
+  const beta = await put("beta", "next-beta");
+  const future = new Date(Date.now() + 86_400_000).toISOString();
+  const project = ["--project", "alpha"];
+  const usage = [...project, "--record-run", "usage"];
+  const reset = [...project, "--change", alpha];
+  const failure = [...reset, "--event", "failure", "--outcome", "fail", "--stage", "ci", "--reason", "failed checks"];
+  const clockError = /more than 60 seconds ahead/;
+  assert.throws(() => budget(usage, future), clockError);
+  assert.throws(() => portfolio("circuit-record", failure, future), clockError);
+  assert.throws(() => portfolio("circuit-reset", reset, future), clockError);
+  assert.deepEqual(await readdir(records), []);
+  budget(usage);
+  outcome("alpha", alpha, "failure", "fail", "ci");
+  for (const kind of ["budget", "circuit"]) {
+    const file = `portfolio-alpha-${kind}.json`;
+    const record = JSON.parse(await read(records, file));
+    record.entries[0].at = Date.parse(future);
+    await write(records, file, JSON.stringify(record));
+  }
+  const live = plan(3, null);
+  assert.ok(excludedBy(live, "alpha", "budget_unavailable"));
+  assert.ok(excludedBy(live, "alpha", "circuit_unavailable"));
+  assert.deepEqual(scheduled(live), [beta]);
+  assert.throws(() => budget(["--all-projects"], null), (error) => error.status === 1 && clockError.test(error.stdout));
+  assert.throws(() => budget([...project, "--record-run", "new-usage"], null), clockError);
+  assert.throws(() => portfolio("circuit-reset", reset, null), clockError);
+  assert.ok(scheduled(plan()).includes(alpha));
 });
 
 fixtureTest("portfolio rolling budgets warn, pause and isolate broken budget records", async (t) => {

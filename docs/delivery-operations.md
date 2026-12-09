@@ -219,12 +219,16 @@ for metadata and priority rules.
 From the vault, run `node scripts/wiki.mjs wave-plan --all-projects --portfolio
 --max-drivers 3 --json`. Set `RECORDS_ROOT` or pass `--records-root` with an
 existing owner-private directory outside Git. The planner checks registered
-product checkouts and Next briefs, then ranks urgent or security classification
-and recorded broken main CI first, followed by `track: loop-improvement` and
-numeric `priority`. Within a priority class it gives each repository a turn,
+product checkouts and Next briefs. Urgent and security briefs come first.
+When main CI is broken, recovery markers such as `track: ci-recovery`,
+`priority_class: main-ci`, or `fixes_main_ci: true` put the recovery brief in
+that same band. Other briefs retain their rank by loop-improvement track and
+numeric priority. Within a priority class it gives each repository a turn,
 prefers earlier dispatch times and older brief updates, and uses stable
 identifier order for ties. Same-repository selections must pass overlap checks
-and keep companion paths scoped to their project. The plan is advisory.
+and keep companion paths scoped to their project. The plan is advisory. Its
+`activeDrivers` counts all product Now briefs, including those in paused
+projects. `availableSlots` is the remaining capacity under `--max-drivers`.
 
 `budget-status --project <name>` or `budget-status --all-projects` shows rolling
 24-hour and 7-day USD and run usage. Add `--json` for structured output or
@@ -251,6 +255,9 @@ budget or circuit record is excluded. Healthy sibling repositories remain eligib
 Ledger reads and explicit updates use separate private JSON files per project.
 Events in each ledger are chronological and retained for reproducible inspection.
 Each ledger has a 1 MiB read and write limit.
+Writes reject timestamps more than 60 seconds ahead of the wall clock.
+Live planning and budget inspection block projects with entries beyond that
+tolerance and account for entries within it.
 If an interrupted write leaves an update guard, settle the original writer
 and reconcile the private record before clearing the guard.
 
@@ -265,6 +272,9 @@ protected merge. Refresh `origin/main`, record the merge and retain green CI
 evidence for the exact integrated head before releasing the claim. The
 checklist validates Git and operator-provided evidence using the adopter's
 existing integration authority.
+If the candidate cannot proceed, `refinery abandon` releases the active
+claim with a reason. The claimant can supply its claim ID, or an authorized
+operator can explicitly recover it with `--force` from the same Git origin.
 
 The [Supervisor wave procedure](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#ordered-publication-and-batched-closure)
 requires explicit adoption in the verified integrated parent and separate phase

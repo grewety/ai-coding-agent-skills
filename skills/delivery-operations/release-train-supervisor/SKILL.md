@@ -97,6 +97,8 @@ for its Git origin. Refresh and rebase, reverify the exact head, record the
 authorized merge and verify green integrated main CI before releasing the
 claim. Use the private checklist independently of terminal adapters and
 retain the adopting repository's existing protected integration grants.
+For an irrecoverable candidate, use the authorized `refinery abandon` action
+to release the active claim with a recorded reason.
 
 Apply [ordered publication and batched closure](references/wave-train.md#ordered-publication-and-batched-closure)
 under separate phase authority. Run the [mandatory seven-question retrospective](references/self-improvement-loop.md#mandatory-end-of-wave-retrospective).

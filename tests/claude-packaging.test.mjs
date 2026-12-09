@@ -36,7 +36,7 @@ const operationsFiles = {
   ],
   "wiki-delivery-sync": [
     "SKILL.md", "assets/pre-commit", "references/bootstrap-and-migration.md", "references/closeout.md",
-    "references/local-environment-onboarding.md", "references/wave-friction.md",
+    "references/local-environment-onboarding.md", "references/runtime-provenance.md", "references/wave-friction.md",
     "references/workspace-multiplexer-onboarding.md",
     "scripts/bootstrap.mjs", "scripts/lib.mjs", "scripts/record-io.mjs", "scripts/scaffold-paths.mjs", "scripts/scaffold.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-check.mjs", "scripts/wiki-claims.mjs", "scripts/wiki-env-probe.mjs", "scripts/wiki-help.mjs", "scripts/wiki-overlap.mjs",
     "scripts/wiki-publication-evidence.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
