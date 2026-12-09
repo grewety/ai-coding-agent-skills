@@ -124,27 +124,27 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced Windows CI estimates
 
 - **WHEN** the current Windows test inventory is partitioned for native CI
-- **THEN** the highest sum of per-file weights is at most 1.005 times the lowest
+- **THEN** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** the eight heaviest files occupy distinct shards
-- **AND** each shard estimates less than 252 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 161 seconds in the two-lane whole-file model
 
 #### Scenario: Balanced macOS CI estimates
 
 - **WHEN** the macOS test inventory is partitioned for historical two-shard replay
 - **THEN** the highest sum of per-file weights is at most 1.005 times the lowest
-- **AND** the two heaviest files occupy distinct shards
-- **AND** each shard estimates less than 375 seconds in the two-lane whole-file model
+- **AND** Goal-First PR-fix lineage and incremental review anchor distinct shards while preserving the historical hotspot separations
+- **AND** each shard estimates less than 325 seconds in the two-lane whole-file model
 
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs for the current inventory
-- **THEN** use file wall times from Wave 34 run `48191767778`, rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 35 run `48198929146`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use file wall times from Wave 34 run `48191767778`, rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 35 run `48198929146`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Current shard calibration coverage
@@ -161,9 +161,9 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced four-shard macOS CI estimates
 
 - **WHEN** the current macOS test inventory is partitioned for native CI
-- **THEN** the highest sum of per-file weights is at most 1.005 times the lowest
+- **THEN** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** the four heaviest files occupy distinct shards
-- **AND** each shard estimates less than 190 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 163 seconds in the two-lane whole-file model
 
 ### Requirement: Superseded verification cancellation
 
@@ -215,6 +215,12 @@ eligibility to run on each platform.
 - **WHEN** the native test inventory is discovered and assigned to CI jobs
 - **THEN** it includes both PR-fix lineage suites and both Direct-CLI review suites
 - **AND** each existing test is registered once with its existing platform and opt-in guards
+
+#### Scenario: Expand PR-fix lineage fixture capacity
+
+- **WHEN** the runner has capacity for three fixture workers
+- **THEN** each PR-fix lineage suite assigns each test to exactly one of three workers using calibrated estimates
+- **AND** standalone invocation registers each test with its existing guards
 
 ### Requirement: Measured shard file durations
 
@@ -296,6 +302,12 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **AND** macOS places incremental review apart from delivery runtime
 - **AND** the two-shard macOS replay also places incremental review apart from Direct-CLI review receipts
 
+#### Scenario: Separate the Wave 35 review hotspots
+
+- **WHEN** scheduling the eight Windows jobs or the four macOS jobs
+- **THEN** Windows places incremental review apart from Direct-CLI review receipts
+- **AND** macOS places Goal-First PR-fix lineage apart from Direct-CLI review runtime
+
 ### Requirement: Windows agent setup fixture resilience
 
 Windows agent setup fixtures SHALL use bounded retries for transient cleanup locks and missing shim PID witnesses while preserving execution and settlement checks.
@@ -323,7 +335,7 @@ Windows sharded runs that select Direct-CLI fixture consumers SHALL prepare the 
 
 #### Scenario: Prepare the shared executable
 
-- **WHEN** an affected Windows shard starts with an empty fixture cache
+- **WHEN** an affected Windows shard starts with an empty fixture cache and pre-warm succeeds
 - **THEN** the parent compiles the executable before starting its workers
 - **AND** workers copy the completed executable into their own scratch directories
 
@@ -331,8 +343,14 @@ Windows sharded runs that select Direct-CLI fixture consumers SHALL prepare the 
 
 - **WHEN** a caller must compile a missing cached executable
 - **THEN** the compiler writes to a unique staging path and the caller atomically renames the completed file
-- **AND** a concurrent publication may satisfy an already-populated rename failure
+- **AND** a concurrent publication may satisfy a rename failure with EEXIST, EPERM, EACCES or EBUSY when the destination is already a regular file
 - **AND** a failed compilation does not publish an executable
+
+#### Scenario: Recover from parent pre-warm failure
+
+- **WHEN** the first parent pre-warm attempt fails
+- **THEN** the parent retries once before starting workers
+- **AND** if the retry fails, the parent warns and starts the workers, and fixtures that need the executable compile it in their own scratch directories
 
 ### Requirement: Independently scheduled incremental review fixtures
 
@@ -342,4 +360,15 @@ The fixture runner SHALL preserve incremental review coverage and test guards wh
 
 - **WHEN** the fixture runner schedules incremental review with capacity for three fixture shards
 - **THEN** it assigns each test to exactly one of three workers using measured fixture durations
+- **AND** standalone invocation registers every test with its existing guards
+- **AND** macOS and Linux fallback replay tests use calibrated fixture estimates and retain their Windows skip guards
+
+### Requirement: Independently scheduled protected finish fixtures
+
+The fixture runner SHALL preserve protected-finish coverage and test guards while assigning tests to weighted fixture shards.
+
+#### Scenario: Expand protected finish fixture capacity
+
+- **WHEN** the runner schedules protected finish with capacity for four fixture workers
+- **THEN** each test is assigned to exactly one of four workers using calibrated fixture estimates
 - **AND** standalone invocation registers every test with its existing guards
