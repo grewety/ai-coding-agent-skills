@@ -171,7 +171,16 @@ function copyDependencies(source, destination, entries) {
     renameSync(stage, destination);
   } catch (error) {
     // The staging directory was created here, directly inside the verified worktree.
-    if (checkedPath(stage, { allowMissing: true })?.isDirectory()) rmSync(stage, { recursive: true });
+    try {
+      const info = checkedPath(stage, { allowMissing: true });
+      if (info) {
+        if (!info.isDirectory()) throw new Error("Expected a staging directory");
+        rmSync(stage, { recursive: true, maxRetries: 2 });
+      }
+    } catch (cleanupError) {
+      throw new Error(`${error.message}. Could not clean up dependency staging at ${stage}: ${cleanupError.message}`,
+        { cause: error });
+    }
     throw error;
   }
 }
@@ -200,11 +209,17 @@ export function createWorktree({
   }
   git(repo, "worktree", "add", "-b", branch, "--", worktree, commit);
   if (target) {
-    checkoutRoot(worktree);
-    const link = path.join(worktree, "node_modules");
-    if (exists(link)) throw new Error("Worktree created, but node_modules already exists in the checkout");
-    if (copyNodeModules) copyDependencies(target, link, entries);
-    else symlinkSync(target, link, windows ? "junction" : "dir");
+    try {
+      checkoutRoot(worktree);
+      const link = path.join(worktree, "node_modules");
+      if (exists(link)) throw new Error("node_modules already exists in the checkout");
+      if (copyNodeModules) copyDependencies(target, link, entries);
+      else symlinkSync(target, link, windows ? "junction" : "dir");
+    } catch (error) {
+      const action = copyNodeModules ? "copy" : "link";
+      throw new Error(`Worktree ${worktree} and branch ${branch} were created, but dependency ${action} failed: ${error.message}`,
+        { cause: error });
+    }
   }
   return { ok: true, action: "create", repo, worktree, branch,
     linkedNodeModules: Boolean(target) && !copyNodeModules, copiedNodeModules: copyNodeModules };
@@ -258,7 +273,7 @@ export function retireWorktree({
   if (info && !info.isSymbolicLink() && !copied) {
     throw new Error("Worktree node_modules is not a symlink or junction. Use --remove-copied-node-modules for a real directory.");
   }
-  const target = copied ? null : dependencyDirectory(repo);
+  const target = dependencyDirectory(repo);
   if (info?.isSymbolicLink() && (!target || !samePath(realpathSync(link), target))) {
     throw new Error("Worktree node_modules does not point to the primary dependency directory");
   }
@@ -291,7 +306,7 @@ export function retireWorktree({
     ];
     git(repo, ...upstream, "branch", forceBranch ? "-D" : "-d", "--", branch);
   }
-  if (!copied && JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
+  if (JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
     throw new Error("Primary yaml package integrity changed during retirement");
   }
   return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting };
