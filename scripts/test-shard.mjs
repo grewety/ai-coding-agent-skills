@@ -4,9 +4,9 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
-// Schedule the heaviest file on the least-loaded eligible shard. Both native
-// weight tables use Wave 45 PR #448 (run 48283298685) file spans rounded up
-// to 100 ms. The lineage weights scale each platform's hosted span by the
+// Schedule files on the least-loaded eligible shard. Both native
+// weight tables use Wave 46 PR #453 (run 48295065248) file spans rounded up
+// to 100 ms. Low-Touch Delivery scales each platform's hosted span by its
 // new-to-old four-worker peak ratio before rounding.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
@@ -18,6 +18,10 @@ const lineageSuites = [
 ];
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const readonlySuite = "run-readonly-review.test.mjs";
+const lowTouchSuite = "low-touch-delivery.test.mjs";
+// Place the four mutually exclusive macOS anchors before other placements
+// can consume the only eligible shard for the lighter Low-Touch Delivery suite.
+const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
 // The historical two-shard replay's pair constraints imply two opposite
 // cohorts. Keep either cohort together before greedy placement can split it.
 const macosReplayCohorts = [
@@ -114,15 +118,16 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   if (!Number.isSafeInteger(total) || total < 1 || total > filenames.length) {
     throw new Error(`Shard count must be between 1 and ${filenames.length}`);
   }
+  const layout = `${platform}/${total}`;
   const jobs = [...filenames].sort().map(name => ({
     name,
     duration: estimateShardFileDuration(name, platform),
   }));
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
   // search prefers an empty shard on equal loads, then breaks ties by index.
-  jobs.sort((a, b) => b.duration - a.duration);
+  const isAnchor = name => layout === "darwin/4" && macosFourShardAnchors.has(name);
+  jobs.sort((a, b) => Number(isAnchor(b.name)) - Number(isAnchor(a.name)) || b.duration - a.duration);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
-  const layout = `${platform}/${total}`;
   const separate = hotspotGroups.get(layout) ?? [];
   const together = colocatedGroups.get(layout) ?? [];
   for (const { name, duration } of jobs) {

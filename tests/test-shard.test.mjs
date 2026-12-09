@@ -61,6 +61,7 @@ const lineageSuites = [
 const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const briefsSuite = "delivery-operations-briefs.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
+const macosReplayHeadroom = 0.08;
 const readonlySuite = "run-readonly-review.test.mjs";
 const wave41TailCohorts = {
   win32: [
@@ -138,7 +139,12 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit) {
     for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
     return Math.max(...lanes);
   });
-  assert.ok(Math.max(...wallEstimates) < wallLimit, `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
+  const peak = Math.max(...wallEstimates);
+  assert.ok(peak < wallLimit, `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
+  if (platform === "darwin") {
+    assert.ok(peak <= wallLimit * (1 - macosReplayHeadroom),
+      `Estimated macOS peak of ${peak} ms leaves less than 8% headroom under ${wallLimit} ms`);
+  }
 }
 
 test("darwin/2 historical replay keeps the two original hotspot cohorts on opposite shards", () => {
@@ -153,13 +159,13 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
     "delivery-operations-briefs.test.mjs", "delivery-runtime.test.mjs"]) {
     assert.ok(lineageCohort.includes(name), name);
   }
-  assertShardBalance(shards, "darwin", 1.005, 340_000);
+  assertShardBalance(shards, "darwin", 1.005, 315_000);
 });
 
-// Wave 45 PR #448 (run 48283298685) supplies the file spans for the model.
+// Wave 46 PR #453 (run 48295065248) supplies the file spans for the model.
 for (const [platform, total, maxLoadRatio, wallLimit] of [
-  ["win32", 8, 1.002, 150_000],
-  ["darwin", 4, 1.001, 170_000],
+  ["win32", 8, 1.002, 175_000],
+  ["darwin", 4, 1.001, 160_000],
 ]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
     assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, maxLoadRatio, wallLimit);
@@ -239,15 +245,19 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-test("native job weights round Wave 45 file spans up with a 100 ms floor", () => {
-  // Representative spans from PR #448, run 48283298685.
+test("native job weights round Wave 46 hosted file spans up with a 100 ms floor", () => {
+  // Representative spans from PR #453, run 48295065248.
   for (const [platform, file, span] of [
-    ["win32", "protected-finish.test.mjs", 132_618],
-    ["win32", directReviewSuites[0], 39_261],
-    ["win32", readonlySuite, 48_634],
-    ["darwin", readonlySuite, 52_592],
-    ["darwin", "operator-workflow.test.mjs", 60_861],
-    ["darwin", "openspec-references.test.mjs", 67],
+    ["win32", briefsSuite, 162_651],
+    ["win32", "protected-finish.test.mjs", 157_229],
+    ["win32", lineageSuites[0], 86_705],
+    ["win32", lineageSuites[1], 117_140],
+    ["win32", readonlySuite, 144_286],
+    ["darwin", "protected-finish.test.mjs", 99_621],
+    ["darwin", lineageSuites[0], 85_989],
+    ["darwin", lineageSuites[1], 76_970],
+    ["darwin", readonlySuite, 57_632],
+    ["darwin", "openspec-references.test.mjs", 70],
   ]) {
     assert.equal(shardWeights[platform][file], Math.ceil(span / 100) * 100);
   }
@@ -261,17 +271,19 @@ test("read-only review fixtures preserve the Wave 44 worker peak reduction", () 
   assert.ok(currentMax <= 0.70 * previousMax);
 });
 
-test("native job weights project the lineage worker loads before rounding", () => {
-  // Wave 45 measured the previous four-worker layouts on both native platforms.
-  for (const [file, previousMax, win32Span, darwinSpan] of [
-    [lineageSuites[0], 146_436, 110_066, 96_244],
-    [lineageSuites[1], 184_642, 155_648, 76_248],
-  ]) {
-    const currentMax = Math.max(...fixtureShards[file]);
-    assert.ok(currentMax < 135_000, `${file} worker peak in ms: ${currentMax}`);
-    for (const [platform, span] of [["win32", win32Span], ["darwin", darwinSpan]]) {
-      assert.equal(shardWeights[platform][file], Math.ceil(span * currentMax / previousMax / 100) * 100);
-    }
+test("native job weights project the low-touch worker peak before rounding", () => {
+  const loads = fixtureShards[lowTouchSuite];
+  const peak = Math.max(...loads);
+  assert.ok(peak <= 5_000, `Estimated peak in ms: ${peak}`);
+  assert.ok(peak <= 1.05 * Math.min(...loads), `Estimated worker loads in ms: ${loads.join(", ")}`);
+  for (const [platform, span] of [["win32", 167_232], ["darwin", 61_834]]) {
+    assert.equal(shardWeights[platform][lowTouchSuite], Math.ceil(span * peak / 7_433 / 100) * 100);
+  }
+});
+
+test("lineage fixtures preserve the Wave 46 worker peak reductions", () => {
+  for (const file of lineageSuites) {
+    assert.ok(Math.max(...fixtureShards[file]) < 135_000, file);
   }
 });
 
@@ -289,7 +301,7 @@ for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", ...l
 }
 
 for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3],
-  [briefsSuite, 4], ...lineageSuites.map(file => [file, 4]), [readonlySuite, 4]]) {
+  [briefsSuite, 4], ...lineageSuites.map(file => [file, 4]), [readonlySuite, 4], [lowTouchSuite, 4]]) {
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
     const runner = new URL("./test-shards.mjs", import.meta.url).href;
     const suite = new URL(file, import.meta.url).href;
@@ -311,6 +323,10 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
     assert.equal(new Set(names).size, names.length, `${file} has duplicate fixture registrations`);
     if (lineageSuites.includes(file)) assert.equal(names.length, 7);
     if (file === readonlySuite) assert.equal(names.length, 23);
+    if (file === lowTouchSuite) {
+      assert.ok(names.includes("candidate export includes custom artifacts and omits reserved vault preimages and postimages"));
+      assert.ok(names.includes("configured reviewer requires an independent seal before offline or live admission"));
+    }
     const durations = names.map(name => {
       assert.ok(Object.hasOwn(fixtureDurations, name), `${file} has no recorded duration for "${name}"`);
       const duration = fixtureDurations[name];
@@ -322,7 +338,7 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
     assert.equal(workers.length, count);
     assert.equal(workers.reduce((sum, duration) => sum + duration, 0),
       durations.reduce((sum, duration) => sum + duration, 0));
-    if (file === briefsSuite || lineageSuites.includes(file) || file === readonlySuite) {
+    if (file === briefsSuite || lineageSuites.includes(file) || file === readonlySuite || file === lowTouchSuite) {
       const expectedLoads = Array(count).fill(0);
       for (const duration of durations.toSorted((a, b) => b - a)) {
         const lightest = expectedLoads.indexOf(Math.min(...expectedLoads));
