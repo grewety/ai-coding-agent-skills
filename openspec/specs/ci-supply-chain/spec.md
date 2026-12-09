@@ -218,13 +218,18 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 
 ### Requirement: Bounded Pages parity checking
 
-The Pages parity CLI SHALL compare every built file using 1–32 concurrent workers, defaulting to eight and preserving per-file retries and timeouts.
+The Pages parity CLI SHALL compare every built file using 1–32 concurrent workers, defaulting to eight and preserving per-file retries and timeouts. It SHALL treat a literal `--` as the help scan boundary when it follows the `--concurrency` option and SHALL reject the ambiguous option argument.
 
 #### Scenario: Configure the worker limit
 
 - **WHEN** running the CLI with existing positional arguments
 - **THEN** retain their meaning and accept either a fifth positional limit or `--concurrency`
 - **AND** reject missing, invalid or conflicting limits before fetching
+
+#### Scenario: Reject a literal double dash as the concurrency value
+
+- **WHEN** a caller supplies `--concurrency -- --help` to `verify-pages-parity.mjs`
+- **THEN** the CLI exits with a failure and reports an ambiguous `--concurrency` argument without printing help
 
 #### Scenario: Completion order varies
 
