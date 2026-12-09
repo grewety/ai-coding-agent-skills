@@ -5,8 +5,10 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Both native
-// weight tables use Wave 40 PR #423 (run 48247640295) file spans rounded to
-// 100 ms, including the measured Briefs span.
+// weight tables use Wave 41 PR #428 (run 48253465215) file spans rounded to
+// 100 ms, with a 100 ms minimum. Goal-First lineage was already split on
+// the measured runners. Both platform spans include the proportional
+// increase from the longest remeasured Windows fixture worker, rounded up.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -36,24 +38,27 @@ const macosHotspots = [
 const hotspotGroups = new Map([
   ["win32/8", [
     lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
+    // The two slowest jobs in Wave 41 each combined several long suites.
+    ["delivery-operations-briefs.test.mjs", "review-incremental.test.mjs",
+      "review-candidate.test.mjs", "documentation.test.mjs"],
+    ["run-readonly-review.test.mjs", "delivery-operations-supervisor.test.mjs", reviewSuites[0]],
+    ["run-readonly-review.test.mjs", "review-incremental.test.mjs"],
     [
-      "protected-finish.test.mjs", ...lineageSuites, "operator-workflow.test.mjs",
-      "delivery-runtime.test.mjs", "run-readonly-review.test.mjs",
-      "low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs",
-    ],
-    [
-      "delivery-operations-supervisor.test.mjs", "protected-finish.test.mjs", lineageSuites[0],
+      "delivery-operations-supervisor.test.mjs", lineageSuites[0],
       lineageSuites[1], "delivery-operations-briefs.test.mjs", "operator-workflow.test.mjs",
     ],
     ["delivery-runtime.test.mjs", lineageSuites[1]],
     ["delivery-operations-briefs.test.mjs", "review-direct-runtime.test.mjs"],
     ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
+    ["low-touch-delivery.test.mjs", lineageSuites[0]],
     ["low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs"],
     ["low-touch-delivery.test.mjs", "openspec-integration.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "review-direct-receipts.test.mjs", "delivery-operations.test.mjs"],
     ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
+    ["protected-finish.test.mjs", "gate-capture.test.mjs"],
+    ["protected-finish.test.mjs", reviewSuites[1]],
     ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"],
     ["review-incremental.test.mjs", "openspec-integration.test.mjs"],
     ["review-incremental.test.mjs", "review-direct-receipts.test.mjs"],
@@ -63,19 +68,15 @@ const hotspotGroups = new Map([
   ["darwin/4", [
     ...macosHotspots,
     [
-      "low-touch-delivery.test.mjs", "run-readonly-review.test.mjs",
-      reviewSuites[1], "protected-finish.test.mjs",
+      "run-readonly-review.test.mjs", "low-touch-delivery.test.mjs",
+      "review-incremental.test.mjs", reviewSuites[0],
     ],
-    [
-      reviewSuites[0], lineageSuites[1], "review-incremental.test.mjs",
-      "operator-workflow.test.mjs",
-    ],
+    // Wave 41's longest macOS job ran this group together.
+    ["low-touch-delivery.test.mjs", reviewSuites[0], lineageSuites[0]],
     ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
     [lineageSuites[0], "review-direct-runtime.test.mjs"],
     [lineageSuites[1], "delivery-runtime.test.mjs"],
-    ["run-readonly-review.test.mjs", reviewSuites[0]],
     ["run-readonly-review.test.mjs", lineageSuites[1]],
-    ["run-readonly-review.test.mjs", "review-incremental.test.mjs"],
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
     ["protected-finish.test.mjs", reviewSuites[0]],
     [lineageSuites[1], reviewSuites[1]],

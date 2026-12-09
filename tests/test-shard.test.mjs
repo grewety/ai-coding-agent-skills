@@ -62,15 +62,14 @@ const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-ru
 const briefsSuite = "delivery-operations-briefs.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
 const readonlySuite = "run-readonly-review.test.mjs";
-const wave40TailCohorts = {
-  win32: [[
-    "protected-finish.test.mjs", ...lineageSuites, "operator-workflow.test.mjs",
-    "delivery-runtime.test.mjs", readonlySuite, lowTouchSuite, briefsSuite,
-  ]],
-  darwin: [
-    [lowTouchSuite, readonlySuite, directReviewSuites[1], "protected-finish.test.mjs"],
-    [directReviewSuites[0], lineageSuites[1], "review-incremental.test.mjs", "operator-workflow.test.mjs"],
+const wave41TailCohorts = {
+  win32: [
+    // PR #428, Windows jobs 8/8 and 6/8.
+    [briefsSuite, "review-incremental.test.mjs", "review-candidate.test.mjs", "documentation.test.mjs"],
+    [readonlySuite, "delivery-operations-supervisor.test.mjs", directReviewSuites[0]],
   ],
+  // PR #428, macOS job 1/4.
+  darwin: [[lowTouchSuite, directReviewSuites[0], lineageSuites[0]]],
 };
 const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
@@ -119,16 +118,7 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit) {
     for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
     return Math.max(...lanes);
   });
-  for (const [index, duration] of wallEstimates.entries()) {
-    const longestFile = Math.max(...shards[index].map(name => estimateShardFileDuration(name, platform)));
-    if (platform === "win32" && longestFile >= wallLimit) {
-      // When one file reaches the limit, its companions must fit inside its span.
-      assert.equal(duration, longestFile, `Longest Windows file must set the modeled wall time for shard ${index + 1}`);
-      assert.ok(duration < 225_000, `Windows shard ${index + 1} estimates ${duration} ms`);
-    } else {
-      assert.ok(duration < wallLimit, `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
-    }
-  }
+  assert.ok(Math.max(...wallEstimates) < wallLimit, `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
 }
 
 test("darwin/2 historical replay keeps the two original hotspot cohorts on opposite shards", () => {
@@ -146,8 +136,7 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
   assertShardBalance(shards, "darwin", 1.005, 300_000);
 });
 
-// Wave 40 PR #423 (run 48247640295) supplies the file spans.
-// Keep the existing model limits wherever the individual spans allow them.
+// Wave 41 PR #428 (run 48253465215) supplies the file spans for the model.
 for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4, 145_000]]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
     assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, 1.001, wallLimit);
@@ -194,7 +183,7 @@ for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4,
       assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
     }
     for (const cohort of [...formerTailCohorts[platform], ...wave23TailCohorts[platform],
-      ...wave25TailCohorts[platform], ...wave40TailCohorts[platform]]) {
+      ...wave25TailCohorts[platform], ...wave41TailCohorts[platform]]) {
       const placements = cohort.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
       assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
@@ -215,28 +204,33 @@ test("fixture split estimates and platform job weights have separate inventories
     assert.deepEqual(Object.keys(weights).sort(), [...allTestFiles].sort(), `${platform} calibration inventory`);
     for (const [file, weight] of Object.entries(weights)) {
       assert.ok(allTestFiles.includes(file), file);
-      assert.ok(Number.isSafeInteger(weight) && weight >= 0 && weight % 100 === 0, file);
+      assert.ok(Number.isSafeInteger(weight) && weight >= 100 && weight % 100 === 0,
+        `${platform} has invalid calibration weight ${weight} for ${file}`);
       assert.equal(estimateShardFileDuration(file, platform), weight);
     }
     const unmeasured = "test-shards.mjs";
     assert.ok(!Object.hasOwn(weights, unmeasured), platform);
     assert.equal(estimateShardFileDuration(unmeasured, platform), estimateTestFileDuration(unmeasured, platform));
   }
+  // The fixture measurements are from Windows, so compare like platforms.
+  assert.ok(shardWeights.win32[lineageSuites[0]] >= Math.max(...fixtureShards[lineageSuites[0]]));
 });
 
-for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs"]) {
+for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", lineageSuites[0]]) {
   test(`${file} uses two workers on low-CPU Linux and four at native capacity`, () => {
     assert.equal(fixtureWorkerCount(file, "linux", 1), 1);
     for (const capacity of [2, 3, 4]) assert.equal(fixtureWorkerCount(file, "linux", capacity), 2);
     assert.equal(fixtureWorkerCount(file, "linux", 5), 4);
     for (const platform of ["darwin", "win32"]) {
+      assert.equal(fixtureWorkerCount(file, platform, 8), 4);
       assert.equal(fixtureWorkerCount(file, platform, 4), 4);
       assert.equal(fixtureWorkerCount(file, platform, 3), 3);
     }
   });
 }
 
-for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3], [briefsSuite, 4]]) {
+for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3],
+  [briefsSuite, 4], [lineageSuites[0], 4]]) {
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
     const runner = new URL("./test-shards.mjs", import.meta.url).href;
     const suite = new URL(file, import.meta.url).href;
@@ -260,11 +254,20 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
       assert.ok(Number.isSafeInteger(duration) && duration > 0, `Invalid duration for "${name}"`);
       return duration;
     });
-    assert.ok(durations.length > count);
+    if (file === lineageSuites[0]) assert.equal(durations.length, count);
+    else assert.ok(durations.length > count);
     const workers = fixtureShards[file];
     assert.equal(workers.length, count);
     assert.equal(workers.reduce((sum, duration) => sum + duration, 0),
       durations.reduce((sum, duration) => sum + duration, 0));
+    if (file === briefsSuite || file === lineageSuites[0]) {
+      const expectedLoads = Array(count).fill(0);
+      for (const duration of durations.toSorted((a, b) => b - a)) {
+        const lightest = expectedLoads.indexOf(Math.min(...expectedLoads));
+        expectedLoads[lightest] += duration;
+      }
+      assert.deepEqual(workers, expectedLoads);
+    }
     if (file === "review-incremental.test.mjs") {
       assert.ok(Math.max(...durations) <= Math.min(...workers), workers.join(", "));
       assert.ok(Math.max(...workers) <= 1.05 * Math.min(...workers), workers.join(", "));
