@@ -7,9 +7,10 @@
     9803
   ],
   "operator-workflow.test.mjs": [
-    8149,
-    8749,
-    8798
+    6796,
+    6082,
+    6155,
+    6763
   ],
   "low-touch-delivery.test.mjs": [
     7433,
@@ -66,14 +67,15 @@
     53665
   ],
   "review-incremental.test.mjs": [
-    52044,
-    51330,
-    51639
+    18977,
+    18715,
+    18827
   ],
   "delivery-operations-supervisor.test.mjs": [
-    67158,
-    67202,
-    67157
+    50371,
+    50398,
+    50371,
+    50377
   ],
   "delivery-operations.test.mjs": [
     35722,

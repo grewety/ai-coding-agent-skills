@@ -60,11 +60,11 @@ const PORTABLE_TEST_FILES = [
 const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
   ["delivery-operations-briefs.test.mjs", 3],
-  ["delivery-operations-supervisor.test.mjs", 3],
+  ["delivery-operations-supervisor.test.mjs", 4],
   ["delivery-operations.test.mjs", 3],
   ["review-incremental.test.mjs", 3],
   ["delivery-runtime.test.mjs", 5],
-  ["operator-workflow.test.mjs", 3],
+  ["operator-workflow.test.mjs", 4],
   ["low-touch-delivery.test.mjs", 4],
   ["protected-finish.test.mjs", 4],
   ["openspec-integration.test.mjs", 4],
@@ -75,8 +75,9 @@ const shardCounts = new Map([
   ["item55-pr-fix-lineage-task-guided.test.mjs", 4],
 ]);
 
-// Keep the relative cost of Windows-enabled fixtures when adding estimates
-// for platform-specific tests. Job wall times are tracked separately.
+// Incremental review's per-test estimates retain the relative costs of its
+// fixtures and use the Wave 37 PR #408 file span to scale worker start order.
+// Native job weights are tracked separately.
 const durations = JSON.parse(readFileSync(new URL("./fixture-durations.json", import.meta.url), "utf8"));
 const estimates = JSON.parse(readFileSync(new URL("./fixture-shards.json", import.meta.url), "utf8"));
 const pendingFixtures = [];
@@ -354,6 +355,8 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     const concurrency = nativeFixtureConcurrencyFromEnv({ sharded, serial });
     const jobs = filenames.flatMap(name => {
       const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
+      // Each native suite is capped by the effective fixture concurrency.
+      // The unsharded path registers the whole file in one worker.
       const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;
       const estimate = recordedFileDuration(name, process.platform) ?? 0;
       return Array.from({ length: count }, (_, shard) => ({ name, count, shard,
