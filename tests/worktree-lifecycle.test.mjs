@@ -22,6 +22,7 @@ test("lifecycle help lists shared and action options without a checkout", t => {
       const help = run(root, process.execPath, lifecycleCli, ...action, flag, "--repo", "missing-checkout");
       assert.match(help, /^Usage: node scripts\/worktree-lifecycle\.mjs <create\|retire>/);
       for (const option of ["repo", "worktree", "branch", "base", "link-node-modules",
+        "no-link-node-modules", "copy-node-modules", "remove-copied-node-modules",
         "delete-branch", "force-branch", "skip-ff", "json"]) {
         assert.match(help, new RegExp(`^  --${option} `, "m"));
       }
@@ -111,7 +112,9 @@ function lifecycle(repo, worktree, action, ...args) {
 test("lifecycle CLI retires a native directory link and preserves the primary package", t => {
   const { repo, worktree, link, manifest } = fixture(t);
   const before = fs.statSync(manifest, { bigint: true });
-  assert.equal(lifecycle(repo, worktree, "create", "--branch", "topic").linkedNodeModules, true);
+  const created = lifecycle(repo, worktree, "create", "--branch", "topic");
+  assert.equal(created.linkedNodeModules, true);
+  assert.equal(created.copiedNodeModules, false);
   assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
   assert.equal(fs.realpathSync(link), fs.realpathSync(path.dirname(path.dirname(manifest))));
   assert.equal(lifecycle(repo, worktree, "retire").deletedBranch, true);
@@ -120,6 +123,82 @@ test("lifecycle CLI retires a native directory link and preserves the primary pa
   const after = fs.statSync(manifest, { bigint: true });
   assert.equal(after.ino, before.ino);
   assert.equal(after.mtimeNs, before.mtimeNs);
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+const directoryLinkType = process.platform === "win32" ? "junction" : "dir";
+
+test("copy mode rebases contained links and retirement removes only the local copy", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const primaryAlias = path.join(path.dirname(path.dirname(manifest)), "yaml-alias");
+  fs.symlinkSync(path.dirname(manifest), primaryAlias, directoryLinkType);
+  const before = fs.statSync(manifest, { bigint: true });
+
+  const created = lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  assert.equal(created.linkedNodeModules, false);
+  assert.equal(created.copiedNodeModules, true);
+  assert.ok(fs.lstatSync(link).isDirectory());
+  const copiedAlias = path.join(link, "yaml-alias");
+  assert.ok(fs.lstatSync(copiedAlias).isSymbolicLink());
+  assert.equal(fs.realpathSync(copiedAlias), fs.realpathSync(path.join(link, "yaml")));
+  const copiedManifest = path.join(copiedAlias, "package.json");
+  assert.equal(fs.readFileSync(copiedManifest, "utf8"), yamlPackage);
+  fs.writeFileSync(copiedManifest, "changed only in the copy");
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+  assert.throws(() => lifecycle(repo, worktree, "retire"), /Use --remove-copied-node-modules/);
+  assert.equal(fs.readFileSync(copiedManifest, "utf8"), "changed only in the copy");
+
+  assert.equal(lifecycle(repo, worktree, "retire", "--remove-copied-node-modules").deletedBranch, true);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+  const after = fs.statSync(manifest, { bigint: true });
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.mtimeNs, before.mtimeNs);
+  assert.equal(fs.readFileSync(path.join(primaryAlias, "package.json"), "utf8"), yamlPackage);
+});
+
+test("copy mode preflights conflicting options, a missing source and escaping links", t => {
+  const { repo, worktree, manifest } = fixture(t);
+  const create = (...flags) => lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules", ...flags);
+  for (const flag of ["--link-node-modules", "--no-link-node-modules"]) {
+    assert.throws(() => create(flag), /mutually exclusive/);
+  }
+  const source = path.dirname(path.dirname(manifest));
+  const relocated = path.join(path.dirname(repo), "relocated-dependencies");
+  fs.renameSync(source, relocated);
+  assert.throws(() => create(), /Primary node_modules is missing/);
+  fs.renameSync(relocated, source);
+  const escape = path.join(source, "escape");
+  fs.symlinkSync(path.dirname(repo), escape, directoryLinkType);
+  try {
+    assert.throws(() => create(), /Dependency link escapes its allowed root/);
+  } finally {
+    fs.unlinkSync(escape);
+  }
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+test("opt-in retirement rejects escaping links and tracked local dependencies before deletion", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--no-link-node-modules");
+  fs.mkdirSync(link);
+  const witness = path.join(link, "witness");
+  fs.writeFileSync(witness, "local dependency");
+  const escape = path.join(link, "escape");
+  fs.symlinkSync(path.dirname(manifest), escape, directoryLinkType);
+  const retire = () => lifecycle(repo, worktree, "retire", "--remove-copied-node-modules", "--no-delete-branch");
+  try {
+    assert.throws(retire, /Dependency link escapes its allowed root/);
+    assert.equal(fs.readFileSync(path.join(escape, "package.json"), "utf8"), yamlPackage);
+  } finally {
+    fs.unlinkSync(escape);
+  }
+  git(worktree, "add", "-f", "--", "node_modules/witness");
+  commit(worktree);
+  assert.throws(retire, /Worktree node_modules is tracked/);
+  assert.equal(fs.readFileSync(witness, "utf8"), "local dependency");
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
 });
 
