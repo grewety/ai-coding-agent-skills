@@ -62,6 +62,16 @@ const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-ru
 const briefsSuite = "delivery-operations-briefs.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
 const readonlySuite = "run-readonly-review.test.mjs";
+const wave40TailCohorts = {
+  win32: [[
+    "protected-finish.test.mjs", ...lineageSuites, "operator-workflow.test.mjs",
+    "delivery-runtime.test.mjs", readonlySuite, lowTouchSuite, briefsSuite,
+  ]],
+  darwin: [
+    [lowTouchSuite, readonlySuite, directReviewSuites[1], "protected-finish.test.mjs"],
+    [directReviewSuites[0], lineageSuites[1], "review-incremental.test.mjs", "operator-workflow.test.mjs"],
+  ],
+};
 const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
   darwin: [
@@ -110,10 +120,11 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit) {
     return Math.max(...lanes);
   });
   for (const [index, duration] of wallEstimates.entries()) {
-    if (platform === "win32" && shards[index].includes(lowTouchSuite)) {
-      // This file alone exceeds the normal 185-second limit. Its companions
-      // must fit entirely inside that file's span in the model.
-      assert.equal(duration, 209_900, "Low-Touch Delivery must set its shard's modeled wall time");
+    const longestFile = Math.max(...shards[index].map(name => estimateShardFileDuration(name, platform)));
+    if (platform === "win32" && longestFile >= wallLimit) {
+      // When one file reaches the limit, its companions must fit inside its span.
+      assert.equal(duration, longestFile, `Longest Windows file must set the modeled wall time for shard ${index + 1}`);
+      assert.ok(duration < 225_000, `Windows shard ${index + 1} estimates ${duration} ms`);
     } else {
       assert.ok(duration < wallLimit, `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
     }
@@ -135,7 +146,7 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
   assertShardBalance(shards, "darwin", 1.005, 300_000);
 });
 
-// Wave 39 PR #418 (run 48241871576) supplies the file spans.
+// Wave 40 PR #423 (run 48247640295) supplies the file spans.
 // Keep the existing model limits wherever the individual spans allow them.
 for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4, 145_000]]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
@@ -157,8 +168,10 @@ for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4,
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
       assert.notEqual(shardOf("openspec-integration.test.mjs"), shardOf(directReviewSuites[0]));
-      assert.notEqual(shardOf("low-touch-delivery.test.mjs"), shardOf("operator-workflow.test.mjs"));
-      assert.notEqual(shardOf(lowTouchSuite), shardOf(briefsSuite));
+      for (const name of ["operator-workflow.test.mjs", lineageSuites[1], readonlySuite,
+        "protected-finish.test.mjs", briefsSuite, lineageSuites[0], "openspec-integration.test.mjs"]) {
+        assert.notEqual(shardOf(lowTouchSuite), shardOf(name), name);
+      }
       const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
       const placements = wave26Tail.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
@@ -169,6 +182,9 @@ for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4,
       assert.notEqual(shardOf(lineageSuites[0]), shardOf(directReviewSuites[1]));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("delivery-runtime.test.mjs"));
       assert.notEqual(shardOf(lineageSuites[1]), shardOf("delivery-runtime.test.mjs"));
+      assert.notEqual(shardOf(lowTouchSuite), shardOf("operator-workflow.test.mjs"));
+      assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf(directReviewSuites[0]));
+      assert.notEqual(shardOf(lineageSuites[1]), shardOf(directReviewSuites[1]));
       for (const name of ["review-incremental.test.mjs", lowTouchSuite, directReviewSuites[0], lineageSuites[1]]) {
         assert.notEqual(shardOf(readonlySuite), shardOf(name), name);
       }
@@ -177,10 +193,11 @@ for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4,
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
       assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
     }
-    for (const cohort of [...formerTailCohorts[platform], ...wave23TailCohorts[platform], ...wave25TailCohorts[platform]]) {
+    for (const cohort of [...formerTailCohorts[platform], ...wave23TailCohorts[platform],
+      ...wave25TailCohorts[platform], ...wave40TailCohorts[platform]]) {
       const placements = cohort.map(shardOf);
-      assert.ok(placements.every(index => index >= 0), `Missing former hotspot: ${cohort.join(", ")}`);
-      assert.equal(new Set(placements).size, cohort.length, `Co-located former hotspots: ${cohort.join(", ")}`);
+      assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
+      assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
     }
   });
 }

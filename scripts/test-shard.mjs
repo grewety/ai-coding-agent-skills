@@ -5,8 +5,8 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Both native
-// weight tables use Wave 39 PR #418 (run 48241871576) file spans rounded to
-// 100 ms, with the Briefs span projected for the new fixture split.
+// weight tables use Wave 40 PR #423 (run 48247640295) file spans rounded to
+// 100 ms, including the measured Briefs span.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -37,6 +37,11 @@ const hotspotGroups = new Map([
   ["win32/8", [
     lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
     [
+      "protected-finish.test.mjs", ...lineageSuites, "operator-workflow.test.mjs",
+      "delivery-runtime.test.mjs", "run-readonly-review.test.mjs",
+      "low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs",
+    ],
+    [
       "delivery-operations-supervisor.test.mjs", "protected-finish.test.mjs", lineageSuites[0],
       lineageSuites[1], "delivery-operations-briefs.test.mjs", "operator-workflow.test.mjs",
     ],
@@ -45,6 +50,7 @@ const hotspotGroups = new Map([
     ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
     ["low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs"],
+    ["low-touch-delivery.test.mjs", "openspec-integration.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "review-direct-receipts.test.mjs", "delivery-operations.test.mjs"],
     ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
@@ -56,11 +62,23 @@ const hotspotGroups = new Map([
   ["darwin/2", macosReplayCohorts[0].flatMap(left => macosReplayCohorts[1].map(right => [left, right]))],
   ["darwin/4", [
     ...macosHotspots,
+    [
+      "low-touch-delivery.test.mjs", "run-readonly-review.test.mjs",
+      reviewSuites[1], "protected-finish.test.mjs",
+    ],
+    [
+      reviewSuites[0], lineageSuites[1], "review-incremental.test.mjs",
+      "operator-workflow.test.mjs",
+    ],
     ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
     [lineageSuites[0], "review-direct-runtime.test.mjs"],
     [lineageSuites[1], "delivery-runtime.test.mjs"],
     ["run-readonly-review.test.mjs", reviewSuites[0]],
     ["run-readonly-review.test.mjs", lineageSuites[1]],
+    ["run-readonly-review.test.mjs", "review-incremental.test.mjs"],
+    ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
+    ["protected-finish.test.mjs", reviewSuites[0]],
+    [lineageSuites[1], reviewSuites[1]],
   ]],
 ]);
 
