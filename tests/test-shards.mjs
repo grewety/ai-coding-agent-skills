@@ -58,6 +58,8 @@ const PORTABLE_TEST_FILES = [
 ];
 const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
+  ["delivery-operations-briefs.test.mjs", 3],
+  ["delivery-operations-supervisor.test.mjs", 3],
   ["delivery-runtime.test.mjs", 5],
   ["operator-workflow.test.mjs", 3],
   ["low-touch-delivery.test.mjs", 3],

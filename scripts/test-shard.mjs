@@ -16,6 +16,15 @@ const lineageSuites = [
   "item55-pr-fix-lineage-task-guided.test.mjs",
 ];
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
+const macosHotspots = [
+  lineageSuites, reviewSuites,
+  ["low-touch-delivery.test.mjs", lineageSuites[1]],
+  ["review-direct-runtime.test.mjs", "delivery-runtime.test.mjs"],
+  ["review-incremental.test.mjs", "protected-finish.test.mjs"],
+  ["review-direct-runtime.test.mjs", "low-touch-delivery.test.mjs"],
+  ["review-incremental.test.mjs", "low-touch-delivery.test.mjs"],
+  ["review-incremental.test.mjs", "delivery-operations-briefs.test.mjs"],
+];
 const hotspotGroups = new Map([
   ["win32/8", [
     lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
@@ -31,14 +40,10 @@ const hotspotGroups = new Map([
     ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
     ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"],
   ]],
-  ["darwin/2", [
-    lineageSuites, reviewSuites,
-    ["low-touch-delivery.test.mjs", lineageSuites[1]],
-    ["review-direct-runtime.test.mjs", "delivery-runtime.test.mjs"],
-    ["review-incremental.test.mjs", "protected-finish.test.mjs"],
-    ["review-direct-runtime.test.mjs", "low-touch-delivery.test.mjs"],
-    ["review-incremental.test.mjs", "low-touch-delivery.test.mjs"],
-    ["review-incremental.test.mjs", "delivery-operations-briefs.test.mjs"],
+  ["darwin/2", macosHotspots],
+  ["darwin/4", [
+    ...macosHotspots,
+    ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
   ]],
 ]);
 
