@@ -126,8 +126,9 @@ matrix job to pass when the native route is selected.
 - **WHEN** the current Windows test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** the eight heaviest files occupy distinct shards
-- **AND** every shard outside the one containing Low-Touch Delivery estimates less than 185 seconds in the two-lane whole-file model
-- **AND** the Low-Touch Delivery shard estimates at most its 209.9-second file weight, leaving 60.1 seconds against the 270-second hosted job target
+- **AND** every shard whose individual files fit below 185 seconds estimates less than 185 seconds in the two-lane whole-file model
+- **AND** each remaining shard estimates exactly its longest file span, currently 220.5 seconds for protected finish and 187.5 seconds for Goal-First PR-fix lineage
+- **AND** all eight shards estimate less than 225 seconds in the model
 
 #### Scenario: Balanced macOS CI estimates
 
@@ -139,13 +140,13 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs for the current inventory
-- **THEN** use file wall times from Wave 39 PR #418 (run `48241871576`), rounded to the nearest 100 milliseconds, with the Briefs weight projected for four workers
+- **THEN** use file wall times from Wave 40 PR #423 (run `48247640295`), rounded to the nearest 100 milliseconds, including the measured Briefs weight
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use file wall times from Wave 39 PR #418 (run `48241871576`), rounded to the nearest 100 milliseconds, with the Briefs weight projected for four workers
+- **THEN** use file wall times from Wave 40 PR #423 (run `48247640295`), rounded to the nearest 100 milliseconds, including the measured Briefs weight
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Current shard calibration coverage
@@ -155,7 +156,7 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** the project assesses the 270-second native job wall-time target or the Wave 26 five-minute matrix target
+- **WHEN** the project assesses the 270-second native job wall-time target, the Wave 26 five-minute matrix target, or the Wave 40 recalibration goal of native jobs under 225 seconds
 - **THEN** it credits the target only after comparable hosted wall-clock measurements. The matrix target requires all thirteen current jobs below five minutes. Model each shard with the two-lane schedule that assigns files from heaviest to lightest to the lane with the least accumulated weight. The model excludes setup, build and contention
 - **AND** the four-job macOS estimate and its guard are separate from the 270-second job and 300-second matrix hosted targets
 
@@ -227,6 +228,13 @@ each platform.
 
 - **WHEN** the runner distributes Briefs, Supervisor or the remaining delivery-operations fixtures
 - **THEN** per-fixture estimates derived from measured test durations guide the distribution
+
+#### Scenario: Exercise forged events after expiry and ledger history
+
+- **WHEN** the Briefs fixture advances past a lease's expiry and the same ledger contains lost-ack recovery, revoke, steal, release, and garbage collection events
+- **THEN** a forged active append causes renewal and settlement to report claim loss
+- **AND** settlement retires the superseded checkpoint after the conflicting terminal append
+- **AND** acquisition detects claim loss after deletion of the recorded history
 
 ### Requirement: Independently scheduled PR-fix lineage and Direct-CLI review suites
 
@@ -347,8 +355,17 @@ The shard command SHALL place whole files by descending estimated duration on th
 #### Scenario: Separate the Wave 39 native tails
 
 - **WHEN** the current Windows or macOS job shards are assigned
-- **THEN** Windows assigns Low-Touch Delivery apart from Briefs and the heaviest Windows suites
+- **THEN** Windows assigns Low-Touch Delivery apart from Briefs, Operator Workflow, Task-Guided PR-fix lineage, read-only review, protected finish, Goal-First PR-fix lineage, and OpenSpec integration
 - **AND** macOS assigns the read-only review suite apart from incremental review, Low-Touch Delivery, Direct-CLI review receipts and Task-Guided PR-fix lineage
+
+#### Scenario: Separate the Wave 40 native tails
+
+- **WHEN** the current Windows or macOS job shards are assigned
+- **THEN** Windows places protected finish, Goal-First PR-fix lineage, Operator Workflow, Task-Guided PR-fix lineage, delivery runtime, read-only review, Low-Touch Delivery, and Briefs on eight distinct shards
+- **AND** macOS places Low-Touch Delivery, read-only review, Direct-CLI review runtime, and protected finish on four distinct shards
+- **AND** macOS also places Direct-CLI review receipts, Task-Guided PR-fix lineage, incremental review, and Operator Workflow on four distinct shards
+- **AND** macOS places Low-Touch Delivery apart from Operator Workflow, protected finish apart from Direct-CLI review receipts, and Task-Guided PR-fix lineage apart from Direct-CLI review runtime
+- **AND** regression tests assert the named placements independently of the scheduler
 
 ### Requirement: Windows agent setup fixture resilience
 
