@@ -5,7 +5,7 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Both native
-// weight tables use Wave 34 run 48191767778 wall times rounded to 100 ms.
+// weight tables use Wave 35 run 48198929146 wall times rounded to 100 ms.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -15,6 +15,13 @@ const lineageSuites = [
   "item55-pr-fix-lineage-task-guided.test.mjs",
 ];
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
+// The historical two-shard replay's pair constraints imply two opposite
+// cohorts. Keep either cohort together before greedy placement can split it.
+const macosReplayCohorts = [
+  ["review-incremental.test.mjs", reviewSuites[1], lineageSuites[1]],
+  ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs",
+    "delivery-runtime.test.mjs", reviewSuites[0], lineageSuites[0]],
+];
 const macosHotspots = [
   lineageSuites, reviewSuites,
   ["low-touch-delivery.test.mjs", lineageSuites[1]],
@@ -40,15 +47,13 @@ const hotspotGroups = new Map([
     ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
     ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"],
     ["review-incremental.test.mjs", "openspec-integration.test.mjs"],
-  ]],
-  ["darwin/2", [
-    ...macosHotspots,
-    // Both must leave a shard eligible for Direct-CLI review runtime.
     ["review-incremental.test.mjs", "review-direct-receipts.test.mjs"],
   ]],
+  ["darwin/2", macosReplayCohorts[0].flatMap(left => macosReplayCohorts[1].map(right => [left, right]))],
   ["darwin/4", [
     ...macosHotspots,
     ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
+    [lineageSuites[0], "review-direct-runtime.test.mjs"],
   ]],
 ]);
 
@@ -69,9 +74,13 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   jobs.sort((a, b) => b.duration - a.duration);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const separate = hotspotGroups.get(`${platform}/${total}`) ?? [];
+  const together = platform === "darwin" && total === 2 ? macosReplayCohorts : [];
   for (const { name, duration } of jobs) {
     const groups = separate.filter(group => group.includes(name));
-    const eligible = bins.filter(bin => !groups.some(group => group.some(file => bin.files.includes(file))));
+    const cohort = together.find(group => group.includes(name));
+    const assigned = cohort && bins.find(bin => cohort.some(file => bin.files.includes(file)));
+    const eligible = assigned ? [assigned] :
+      bins.filter(bin => !groups.some(group => group.some(file => bin.files.includes(file))));
     if (eligible.length === 0) throw new Error(`No eligible shard for ${name} with ${platform}/${total} hotspot constraints`);
     const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ||
       (candidate.duration === lightest.duration && !candidate.files.length && lightest.files.length) ? candidate : lightest);

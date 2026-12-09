@@ -65,13 +65,13 @@ const shardCounts = new Map([
   ["delivery-runtime.test.mjs", 5],
   ["operator-workflow.test.mjs", 3],
   ["low-touch-delivery.test.mjs", 3],
-  ["protected-finish.test.mjs", 3],
+  ["protected-finish.test.mjs", 4],
   ["openspec-integration.test.mjs", 3],
   ["implementer-runtime.test.mjs", 5],
   ["review-direct-receipts.test.mjs", 4],
   ["review-direct-runtime.test.mjs", 4],
-  ["item55-pr-fix-lineage-goal-first.test.mjs", 2],
-  ["item55-pr-fix-lineage-task-guided.test.mjs", 2],
+  ["item55-pr-fix-lineage-goal-first.test.mjs", 3],
+  ["item55-pr-fix-lineage-task-guided.test.mjs", 3],
 ]);
 
 const durations = JSON.parse(readFileSync(new URL("./fixture-durations.json", import.meta.url), "utf8"));
@@ -131,7 +131,9 @@ export function registerFixtureShard() {
   const estimate = (name) => (process.platform === "win32" ? windowsSetupDurations.get(name) : undefined) ??
     durations[name] ?? (name.startsWith("explicit receipt-only proof ") ? 3000 :
     name.startsWith("approach replay ") || name.startsWith("strict proof ") ? 2000 : 100);
-  const jobs = pendingFixtures.map((args, order) => ({ args, order, duration: estimate(args[0]) }));
+  const jobs = pendingFixtures.map((args, order) => ({
+    args, order, duration: args[1]?.skip ? 0 : estimate(args[0]),
+  }));
   jobs.sort((a, b) => b.duration - a.duration || a.order - b.order);
   for (const job of jobs) {
     const bin = bins.reduce((best, candidate) => candidate.duration < best.duration ? candidate : best);
@@ -303,7 +305,21 @@ function runTests(args, options = {}) {
 
 function isolatedRunnerEnvironment() {
   return Object.fromEntries(Object.entries(process.env)
-    .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$)/i.test(name)));
+    .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$|AI_SKILLS_WINDOWS_FIXTURE_LOCAL$)/i.test(name)));
+}
+
+export async function prepareWindowsFixtureCache(prewarm, warn = console.warn) {
+  for (const attempt of [1, 2]) {
+    try {
+      await prewarm();
+      return true;
+    } catch (error) {
+      if (attempt === 2) {
+        warn(`Windows fixture pre-warm failed after two attempts; affected workers will compile locally: ${error.message}`);
+      }
+    }
+  }
+  return false;
 }
 
 function unlockDirectory(dir) {
@@ -323,16 +339,18 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     const templates = path.join(root, "templates");
     writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
     mkdirSync(templates);
+    let fixtureCacheReady = true;
     if (sharded && process.platform === "win32" && filenames.some(name => windowsReviewSuites.has(name))) {
       const { prewarmWindowsReviewFixture } = await import("./review-direct-fixture.mjs");
-      await prewarmWindowsReviewFixture(templates);
+      fixtureCacheReady = await prepareWindowsFixtureCache(() => prewarmWindowsReviewFixture(templates));
     }
     const concurrency = nativeFixtureConcurrencyFromEnv({ sharded, serial });
     const jobs = filenames.flatMap(name => {
       const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
       const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;
       const estimate = recordedFileDuration(name, process.platform) ?? 0;
-      return Array.from({ length: count }, (_, shard) => ({ name, count, shard, duration: estimate / count }));
+      return Array.from({ length: count }, (_, shard) => ({ name, count, shard,
+        duration: count === estimates[name]?.length ? estimates[name][shard] : estimate / count }));
     });
     if (sharded) jobs.sort((a, b) => b.duration - a.duration || a.name.localeCompare(b.name) || a.shard - b.shard);
     const wrappers = jobs.map(({ name, count, shard }, index) => {
@@ -352,6 +370,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
         XDG_DATA_HOME: path.join(home, "data"), XDG_CACHE_HOME: path.join(home, "cache"),
         XDG_STATE_HOME: path.join(home, "state"), TMPDIR: temp, TMP: temp, TEMP: temp,
         GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: config, AI_SKILLS_GIT_TEMPLATES: templates,
+        ...(!fixtureCacheReady && windowsReviewSuites.has(name) ? { AI_SKILLS_WINDOWS_FIXTURE_LOCAL: "1" } : {}),
       };
       const file = path.join(root, ordinal + "-" + name);
       writeFileSync(file, [

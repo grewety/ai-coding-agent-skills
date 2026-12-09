@@ -39,18 +39,22 @@ function compileWindowsReviewFixture(executable, env) {
     { env, stdio: ["ignore", "pipe", "pipe"], timeout: 60000 });
 }
 
+export async function publishWindowsReviewFixture(staging, cached, renameFixture = rename) {
+  try {
+    await renameFixture(staging, cached);
+  } catch (error) {
+    if (!["EEXIST", "EPERM", "EACCES", "EBUSY"].includes(error.code) ||
+        !lstatSync(cached, { throwIfNoEntry: false })?.isFile()) throw error;
+  }
+}
+
 export async function prewarmWindowsReviewFixture(templateRoot, env = process.env) {
   const cached = path.join(templateRoot, "review-direct-windows-fixture.exe");
   if (lstatSync(cached, { throwIfNoEntry: false })?.isFile()) return cached;
   const staging = path.join(templateRoot, `fixture-${randomUUID()}.exe`);
   try {
     compileWindowsReviewFixture(staging, env);
-    try {
-      await rename(staging, cached);
-    } catch (error) {
-      if (!["EEXIST", "EPERM", "EACCES"].includes(error.code) ||
-          !lstatSync(cached, { throwIfNoEntry: false })?.isFile()) throw error;
-    }
+    await publishWindowsReviewFixture(staging, cached);
     return cached;
   } finally {
     await rm(staging, { force: true });
@@ -61,7 +65,9 @@ export async function buildWindowsReviewFixture(bin, client, env = process.env) 
   const executable = path.join(bin, client + ".exe");
   await writeFile(path.join(bin, "node-path.txt"), process.execPath);
   const templateRoot = process.env.AI_SKILLS_GIT_TEMPLATES;
-  if (templateRoot) await copyFile(await prewarmWindowsReviewFixture(templateRoot, env), executable);
+  if (templateRoot && process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL !== "1") {
+    await copyFile(await prewarmWindowsReviewFixture(templateRoot, env), executable);
+  }
   else compileWindowsReviewFixture(executable, env);
   return executable;
 }
