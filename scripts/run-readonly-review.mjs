@@ -57,6 +57,50 @@ function json(source) {
   return parseStrictJson(Buffer.from(jsonPayload(source)));
 }
 
+function completeCandidatePrefix(leading) {
+  leading = leading.trimStart();
+  const prefix = leading.trimEnd();
+  const arrayStart = /^\[[ \t\r\n]*(?=[[{"\d-]|true\b|false\b|null\b)/;
+  const bracketProse = /^\[[^\r\n[\]{},"]+\][ \t]+[^\s[\]{},":]/;
+  const objectStart = /^\{[ \t\r\n]*(?:["}]|\w+[ \t\r\n]*:)/;
+  const bareBanner = /^\{\s*\w+\s*:\s*[\w.-][\w.\s-]*\}$/;
+  const tokens = /"(?:\\[\s\S]|[^"\\])*"|[{}]/g;
+  const arrayTail = /[,[{]$/.test(prefix);
+  let start = 0;
+  while (start < prefix.length) {
+    const remaining = prefix.slice(start);
+    if (remaining === "[" || (arrayTail && arrayStart.test(remaining) && !bracketProse.test(remaining))) {
+      return false;
+    }
+    if (remaining === "{") return false;
+    if (objectStart.test(remaining)) {
+      tokens.lastIndex = start;
+      let depth = 0;
+      let end;
+      for (let match; (match = tokens.exec(prefix));) {
+        if (match[0] === "{") depth++;
+        if (match[0] === "}" && --depth === 0) {
+          end = tokens.lastIndex;
+          break;
+        }
+      }
+      if (end === undefined) return false;
+      const newline = leading.indexOf("\n", end);
+      if (newline === -1) return false;
+      const banner = prefix.slice(start, end);
+      if (!bareBanner.test(banner)) parseStrictJson(Buffer.from(banner));
+      const tail = leading.slice(end, newline);
+      if (tail.trim() && !/^[ \t]+[^\s[\]{},":]/.test(tail)) return false;
+      start = end;
+    }
+    const newline = prefix.indexOf("\n", start);
+    if (newline === -1) break;
+    start = newline + 1;
+    while (/\s/.test(prefix[start] ?? "")) start++;
+  }
+  return true;
+}
+
 function hasLeadingCandidateOutput(payload) {
   const end = payload.trimEnd().length - 1;
   if (payload[end] !== "}") return false;
@@ -73,19 +117,8 @@ function hasLeadingCandidateOutput(payload) {
     if (inString) continue;
     if (character === "}") depth++;
     if (character !== "{" || --depth !== 0) continue;
-    const leading = payload.slice(0, index);
-    const prefix = leading.trimEnd();
-    const arrayFragment = /^\[[ \t\r\n]*(?=[[{"\d-]|true\b|false\b|null\b)[\s\S]*[,[{]$/.test(prefix);
-    const bracketProse = /^\[[^\r\n[\]{},"]+\][ \t]+[^\s[\]{},":]/.test(prefix);
-    if (prefix === "[" || (arrayFragment && !bracketProse)) return false;
-
     try {
-      // An object-like prefix must be a complete banner on its own before the report.
-      if (/^\{[ \t\r\n]*(?:["}]|\w+[ \t\r\n]*:)/.test(prefix)) {
-        if (!leading.slice(prefix.length).includes("\n")) return false;
-        const bareBanner = /^\{[ \t]*\w+[ \t]*:[ \t]*[\w.-][\w. \t-]*\}$/.test(prefix);
-        if (!bareBanner) parseStrictJson(Buffer.from(prefix));
-      }
+      if (!completeCandidatePrefix(payload.slice(0, index))) return false;
       parseStrictJson(Buffer.from(payload.slice(index)));
       return true;
     } catch {
@@ -125,10 +158,13 @@ const claudeTerminalReasons = [
   "prompt_too_long", "image_error", "model_error", "api_error", "malformed_tool_use_exhausted",
   "budget_exhausted", "structured_output_retry_exhausted", "tool_deferred_unavailable", "turn_setup_failed",
 ];
+const claudeDiagnosticTools = new Set([
+  "Read", "Glob", "Grep", "Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch",
+]);
 
 function requireClaudeEvent(condition, message, event) {
   if (condition) return;
-  // Only print protocol literals and booleans. Any string field can carry private data.
+  // Only print fixed labels, allowlisted values and counts from untrusted events.
   const label = (value, allowed) => allowed.includes(value) ? value : value === undefined ? "missing" : "unrecognized";
   const info = event?.rate_limit_info;
   const metadata = [
@@ -149,16 +185,31 @@ function requireClaudeEvent(condition, message, event) {
   if (info?.isUsingOverage !== undefined) {
     metadata.push("isUsingOverage=" + label(info.isUsingOverage, [true, false]));
   }
+  if (event && claudeFailureFieldsPresent(event)) {
+    const count = value => Array.isArray(value) ? value.length : label(value, []);
+    metadata.push(
+      "aborted=" + label(event.aborted, [true, false]),
+      "error=" + (event.error == null ? "absent" : "present"),
+      "errors=" + count(event.errors),
+      "permission_denials=" + count(event.permission_denials),
+    );
+    if (Array.isArray(event.permission_denials)) {
+      const tools = new Set(event.permission_denials.slice(0, 16)
+        .map(denial => denial?.tool_name).filter(name => claudeDiagnosticTools.has(name)));
+      if (tools.size) metadata.push("denied_tools=" + [...tools].join("|"));
+    }
+  }
   throw new Error(message + " (" + metadata.join(", ") + ")");
 }
 
+function claudeFailureFieldsPresent(event) {
+  const failedList = value => value !== undefined && (!Array.isArray(value) || value.length > 0);
+  return (event.aborted !== undefined && event.aborted !== false) || event.error != null ||
+    failedList(event.errors) || failedList(event.permission_denials);
+}
+
 function claudeEventSucceeded(event) {
-  return (event.is_error === undefined || event.is_error === false) &&
-    (event.aborted === undefined || event.aborted === false) &&
-    event.error == null &&
-    (event.errors === undefined || Array.isArray(event.errors) && !event.errors.length) &&
-    (event.permission_denials === undefined ||
-      Array.isArray(event.permission_denials) && !event.permission_denials.length);
+  return (event.is_error === undefined || event.is_error === false) && !claudeFailureFieldsPresent(event);
 }
 
 function validClaudeTranscriptEvent(event) {

@@ -150,6 +150,11 @@ test("candidate report distinguishes empty, non-object, and invalid JSON", async
     `null result ${report}`,
     `{metadata} check complete\r\n${report}`,
     `{"level":"info"}\n${report}`,
+    `{"level":"info"}\n{"level":"debug"}\n${report}`,
+    `{"level":"info"} banner complete\n${report}`,
+    `{"level":"info"}\nlogger finished\n${report}`,
+    `{\nstatus: done}\r\n${report}`,
+    `{\n  "level": "info"\n}\n{status: done}\n${report}`,
     `{}\n${report}`,
     `{"log":{"level":"info","message":"brace }"}}\r\n${report}`,
     `{status: done}\n${report}`,
@@ -170,8 +175,13 @@ test("candidate report distinguishes empty, non-object, and invalid JSON", async
     '[1, {"ok": true}', `[1,\n${report}`,
     `[[1],\n${report}`,
     `["] checks done,\n${report}`,
+    `[1] done\n[2, 3,\n${report}`,
+    `[1] done\n[\n${report}`,
+    `[1] done\n[false,\n${report}`,
     '{"ok": true', '{"a": 1, "b": {"c": 2}', `{status: \n${report}`,
     `{"level":"info","level":"debug"}\n${report}`,
+    `{"level":"info"}\n{"level":"debug","level":"trace"}\n${report}`,
+    `{"level":"info"}\n{"unfinished":\n${report}`,
     '{"level":"info"}\n{"ok":false,"ok":true}',
     'candidate check complete\n{"ok":true,}', 'candidate check complete\n{"ok":false,"ok":true}',
     `${report}\nunexpected output`,
@@ -314,14 +324,16 @@ test("Claude transcript diagnostics expose protocol fields only", () => {
   const parse = value => parseVerdict(JSON.stringify([init, value, result]), target, { format: "claude-json", session });
   assert.throws(() => parse(event), {
     message: "Claude transcript reported an unsuccessful event (type=rate_limit_event, subtype=error, " +
-      "rate_limit_info.status=rejected, overageStatus=allowed, isUsingOverage=false)",
+      "rate_limit_info.status=rejected, overageStatus=allowed, isUsingOverage=false, " +
+      "aborted=missing, error=present, errors=missing, permission_denials=missing)",
   });
   assert.throws(() => parse({
     ...event, type: "private-type", subtype: "private-subtype",
     rate_limit_info: { status: "private-status", overageStatus: "private-overage", isUsingOverage: "private-flag" },
   }), {
     message: "Invalid Claude transcript event (type=unrecognized, subtype=unrecognized, " +
-      "rate_limit_info.status=unrecognized, overageStatus=unrecognized, isUsingOverage=unrecognized)",
+      "rate_limit_info.status=unrecognized, overageStatus=unrecognized, isUsingOverage=unrecognized, " +
+      "aborted=missing, error=present, errors=missing, permission_denials=missing)",
   });
 });
 
@@ -336,7 +348,8 @@ test("Claude unsuccessful results report only recognized termination metadata", 
     error: "private-token", result: "private-response",
   }), {
     message: "Claude result is missing or unsuccessful (type=result, subtype=success, " +
-      "rate_limit_info.status=missing, is_error=true, stop_reason=max_tokens, terminal_reason=max_turns)",
+      "rate_limit_info.status=missing, is_error=true, stop_reason=max_tokens, terminal_reason=max_turns, " +
+      "aborted=missing, error=present, errors=missing, permission_denials=missing)",
   });
   assert.throws(() => parse({
     is_error: "private-flag", stop_reason: "private-stop", terminal_reason: { token: "private-terminal" },
@@ -348,6 +361,33 @@ test("Claude unsuccessful results report only recognized termination metadata", 
     message: "Claude result is missing or unsuccessful (type=result, subtype=success, " +
       "rate_limit_info.status=missing, is_error=true, stop_reason=null, terminal_reason=missing)",
   });
+});
+
+test("Claude apparent successes identify failure fields without exposing their payloads", () => {
+  const session = "review-session";
+  const result = claudeTranscript(approve(target), session).at(-1);
+  const base = "Reviewer reported an unsuccessful result (type=result, subtype=success, " +
+    "rate_limit_info.status=missing, is_error=false, stop_reason=end_turn, terminal_reason=completed, ";
+  for (const [failure, diagnostic] of [
+    [{ aborted: true }, "aborted=true, error=absent, errors=0, permission_denials=0"],
+    [{ error: { secret: "private-token" } }, "aborted=false, error=present, errors=0, permission_denials=0"],
+    [{ errors: ["private-error", {}] }, "aborted=false, error=absent, errors=2, permission_denials=0"],
+    [{ permission_denials: [
+      { tool_name: "Write", tool_input: { text: "private-input" } },
+      { tool_name: "Edit" },
+      { tool_name: "Write" },
+      { tool_name: "Write\nprivate-escape" },
+      { tool_name: "private_valid_identifier" },
+      { tool_name: { secret: "private-tool" } },
+    ] }, "aborted=false, error=absent, errors=0, permission_denials=6, denied_tools=Write|Edit"],
+    [{ aborted: "private-abort", errors: {}, permission_denials: "private-denial" },
+      "aborted=unrecognized, error=absent, errors=unrecognized, permission_denials=unrecognized"],
+  ]) {
+    const report = { ...result, stop_reason: "end_turn", terminal_reason: "completed",
+      aborted: false, error: null, errors: [], permission_denials: [], ...failure };
+    assert.throws(() => parseVerdict(JSON.stringify(report), target, { format: "claude-json", session }),
+      { message: base + diagnostic + ")" });
+  }
 });
 
 test("review watches the current checkout while a sibling worktree commits", async t => {

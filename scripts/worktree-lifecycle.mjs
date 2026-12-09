@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import { lstatSync, readdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
+import {
+  constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync,
+  renameSync, rmSync, symlinkSync, unlinkSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -63,12 +66,13 @@ function checkBranch(repo, branch) {
   git(repo, "check-ref-format", `refs/heads/${branch}`);
 }
 
-function clean(repo, allowedLink = false) {
-  const exceptLink = allowedLink ? ["--", ".", ":(top,exclude,literal)node_modules"] : [];
-  if (allowedLink && git(repo, "ls-files", "-z", "--", "node_modules")) {
+function clean(repo, allowDependencies = false) {
+  const exceptDependencies = allowDependencies ? ["--", ".", ":(top,exclude,literal)node_modules"] : [];
+  if (allowDependencies && (git(repo, "ls-files", "-z", "--", "node_modules") ||
+      git(repo, "ls-tree", "-z", "HEAD", "--", "node_modules"))) {
     throw new Error("Worktree node_modules is tracked");
   }
-  if (git(repo, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", ...exceptLink)) {
+  if (git(repo, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", ...exceptDependencies)) {
     throw new Error(`Checkout must be clean: ${repo}`);
   }
 }
@@ -111,16 +115,82 @@ function dependencyDirectory(repo) {
   return target;
 }
 
+function containedLinkTarget(file, root) {
+  let target;
+  try { target = realpathSync(file); }
+  catch { throw new Error(`Refusing an unresolved dependency link: ${file}`); }
+  if (!within(root, target)) throw new Error(`Dependency link escapes its allowed root: ${file}`);
+  return target;
+}
+
+function dependencyEntries(root) {
+  const entries = [];
+  function walk(directory) {
+    for (const name of readdirSync(directory)) {
+      const file = path.join(directory, name);
+      const info = lstatSync(file);
+      if (info.isSymbolicLink()) {
+        const target = containedLinkTarget(file, root);
+        const targetInfo = checkedPath(target);
+        if (!targetInfo.isDirectory() && !targetInfo.isFile()) throw new Error(`Unsupported link target: ${file}`);
+        entries.push({ file, target, directory: targetInfo.isDirectory() });
+        continue;
+      }
+      if (!samePath(file, realpathSync(file)) || (!info.isDirectory() && !info.isFile())) {
+        throw new Error(`Unsupported dependency path: ${file}`);
+      }
+      entries.push({ file, directory: info.isDirectory() });
+      if (info.isDirectory()) walk(file);
+    }
+  }
+  walk(root);
+  return entries;
+}
+
+function copyDependencies(source, destination, entries) {
+  const stage = mkdtempSync(path.join(path.dirname(destination), ".node-modules-"));
+  try {
+    for (const { file, target, directory } of entries) {
+      const relative = path.relative(source, file);
+      const copy = path.join(stage, relative);
+      if (target) {
+        const mapped = path.relative(source, target);
+        const linkTarget = windows && directory
+          ? path.join(destination, mapped)
+          : path.relative(path.dirname(copy), path.join(stage, mapped));
+        symlinkSync(linkTarget || ".", copy, directory ? (windows ? "junction" : "dir") : "file");
+      } else {
+        const info = lstatSync(file);
+        if (!samePath(file, realpathSync(file))) throw new Error(`Dependency path changed during copy: ${file}`);
+        if (directory && info.isDirectory()) mkdirSync(copy);
+        else if (!directory && info.isFile()) copyFileSync(file, copy, constants.COPYFILE_EXCL);
+        else throw new Error(`Dependency path changed during copy: ${file}`);
+      }
+    }
+    if (exists(destination)) throw new Error("Worktree node_modules appeared during copy");
+    renameSync(stage, destination);
+  } catch (error) {
+    // The staging directory was created here, directly inside the verified worktree.
+    if (checkedPath(stage, { allowMissing: true })?.isDirectory()) rmSync(stage, { recursive: true });
+    throw error;
+  }
+}
+
 export function createWorktree({
   repo: repoInput, worktree: worktreeInput, branch, base = "main", skipFf = false, linkNodeModules,
+  copyNodeModules = false,
 }) {
+  if (copyNodeModules && linkNodeModules !== undefined) {
+    throw new Error("--copy-node-modules is mutually exclusive with --link-node-modules and --no-link-node-modules");
+  }
   const { repo, worktree } = lifecyclePaths(repoInput, worktreeInput, true);
   clean(repo);
   checkBranch(repo, branch);
   const resolveBase = () => git(repo, "rev-parse", "--verify", "--end-of-options", `${base}^{commit}`).trimEnd();
   resolveBase();
   const target = linkNodeModules === false ? null : dependencyDirectory(repo);
-  if (linkNodeModules === true && !target) throw new Error("Primary node_modules is missing");
+  if ((linkNodeModules === true || copyNodeModules) && !target) throw new Error("Primary node_modules is missing");
+  const entries = copyNodeModules ? dependencyEntries(target) : null;
   const fastForward = prepareFastForward(repo, skipFf);
   fastForward();
   clean(repo);
@@ -133,9 +203,11 @@ export function createWorktree({
     checkoutRoot(worktree);
     const link = path.join(worktree, "node_modules");
     if (exists(link)) throw new Error("Worktree created, but node_modules already exists in the checkout");
-    symlinkSync(target, link, windows ? "junction" : "dir");
+    if (copyNodeModules) copyDependencies(target, link, entries);
+    else symlinkSync(target, link, windows ? "junction" : "dir");
   }
-  return { ok: true, action: "create", repo, worktree, branch, linkedNodeModules: Boolean(target) };
+  return { ok: true, action: "create", repo, worktree, branch,
+    linkedNodeModules: Boolean(target) && !copyNodeModules, copiedNodeModules: copyNodeModules };
 }
 
 function packageWitness(target) {
@@ -146,21 +218,26 @@ function packageWitness(target) {
   return { dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs };
 }
 
-function checkRemovalTree(directory, link) {
+function checkRemovalTree(directory, { link, worktree, copiedRoot, containedLinks }) {
   for (const name of readdirSync(directory)) {
     const file = path.join(directory, name);
-    if (samePath(file, link)) continue;
+    if (link && samePath(file, link)) continue;
     const info = lstatSync(file);
+    if (info.isSymbolicLink() && copiedRoot && within(copiedRoot, file)) {
+      containedLinkTarget(file, worktree);
+      containedLinks.push(file);
+      continue;
+    }
     if (info.isSymbolicLink() || !samePath(file, realpathSync(file))) {
       throw new Error(`Refusing to remove a checkout containing another linked path: ${file}`);
     }
-    if (info.isDirectory()) checkRemovalTree(file, link);
+    if (info.isDirectory()) checkRemovalTree(file, { link, worktree, copiedRoot, containedLinks });
   }
 }
 
 export function retireWorktree({
   repo: repoInput, worktree: worktreeInput, branch, skipFf = false, deleteBranch, forceBranch = false,
-  unlink = unlinkSync,
+  removeCopiedNodeModules = false, unlink = unlinkSync,
 }) {
   const { repo, worktree, common } = lifecyclePaths(repoInput, worktreeInput, false);
   const registered = git(repo, "worktree", "list", "--porcelain", "-z").split("\0");
@@ -177,9 +254,12 @@ export function retireWorktree({
 
   const link = path.join(worktree, "node_modules");
   const info = exists(link);
-  if (info && !info.isSymbolicLink()) throw new Error("Worktree node_modules is not a symlink or junction");
-  const target = dependencyDirectory(repo);
-  if (info && (!target || !samePath(realpathSync(link), target))) {
+  const copied = Boolean(info && removeCopiedNodeModules && info.isDirectory() && checkedPath(link).isDirectory());
+  if (info && !info.isSymbolicLink() && !copied) {
+    throw new Error("Worktree node_modules is not a symlink or junction. Use --remove-copied-node-modules for a real directory.");
+  }
+  const target = copied ? null : dependencyDirectory(repo);
+  if (info?.isSymbolicLink() && (!target || !samePath(realpathSync(link), target))) {
     throw new Error("Worktree node_modules does not point to the primary dependency directory");
   }
   const before = packageWitness(target);
@@ -192,8 +272,13 @@ export function retireWorktree({
     assertMerged(repo, branch, useRemote ? remoteMain : usePrimaryMain ? primaryMain : "HEAD");
   }
   clean(worktree, Boolean(info));
-  checkRemovalTree(worktree, link);
-  if (info) unlink(link);
+  const containedLinks = [];
+  checkRemovalTree(worktree, { link: copied ? null : link, worktree, copiedRoot: copied ? link : null, containedLinks });
+  if (copied) {
+    for (const file of containedLinks) unlinkSync(file);
+    if (!checkedPath(link).isDirectory()) throw new Error("Worktree node_modules changed before removal");
+    rmSync(link, { recursive: true });
+  } else if (info) unlink(link);
   if (exists(link)) throw new Error("Worktree node_modules still exists after unlink");
   git(repo, "worktree", "remove", "--", worktree);
   git(repo, "worktree", "prune");
@@ -206,7 +291,7 @@ export function retireWorktree({
     ];
     git(repo, ...upstream, "branch", forceBranch ? "-D" : "-d", "--", branch);
   }
-  if (JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
+  if (!copied && JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
     throw new Error("Primary yaml package integrity changed during retirement");
   }
   return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting };
@@ -226,8 +311,10 @@ Create options
   --base <revision>      Starting revision (default: main)
   --link-node-modules    Require a link to primary node_modules (automatic when available)
   --no-link-node-modules Skip creating the dependency link
+  --copy-node-modules    Copy primary node_modules into the worktree (exclusive with link options)
 
 Retire options
+  --remove-copied-node-modules Remove a verified untracked local node_modules directory
   --delete-branch        Delete the branch (default for a branch checkout)
   --no-delete-branch     Keep the branch
   --force-branch         Allow deletion of an unmerged branch when deleting
@@ -242,7 +329,10 @@ const commonOptions = {
   help: { type: "boolean", short: "h" },
 };
 
-const createOptions = { ...commonOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" } };
+const createOptions = {
+  ...commonOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" },
+  "copy-node-modules": { type: "boolean" },
+};
 
 function hasActionHelp(args) {
   // Stop even if `--` follows a string option. Strict parsing rejects it as an ambiguous value.
@@ -265,13 +355,16 @@ function main([action, ...args]) {
   if (hasActionHelp(args)) return console.log(usage.trimEnd());
   const options = action === "create"
     ? createOptions
-    : { ...commonOptions, "delete-branch": { type: "boolean" }, "force-branch": { type: "boolean" } };
+    : { ...commonOptions, "delete-branch": { type: "boolean" }, "force-branch": { type: "boolean" },
+      "remove-copied-node-modules": { type: "boolean" } };
   const { values } = parseArgs({ args, options, allowNegative: true });
   if (values.help) return console.log(usage.trimEnd());
   const shared = { repo: values.repo, worktree: values.worktree, branch: values.branch, skipFf: values["skip-ff"] };
   const result = action === "create"
-    ? createWorktree({ ...shared, base: values.base, linkNodeModules: values["link-node-modules"] })
-    : retireWorktree({ ...shared, deleteBranch: values["delete-branch"], forceBranch: values["force-branch"] });
+    ? createWorktree({ ...shared, base: values.base, linkNodeModules: values["link-node-modules"],
+      copyNodeModules: values["copy-node-modules"] })
+    : retireWorktree({ ...shared, deleteBranch: values["delete-branch"], forceBranch: values["force-branch"],
+      removeCopiedNodeModules: values["remove-copied-node-modules"] });
   console.log(values.json ? JSON.stringify(result) : `${action === "create" ? "Created" : "Retired"} ${result.worktree}`);
 }
 
