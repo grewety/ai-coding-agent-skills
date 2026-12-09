@@ -5,9 +5,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { estimateShardFileDuration, partitionTestFiles } from "../scripts/test-shard.mjs";
-import { estimateTestFileDuration, printTimings } from "./test-shards.mjs";
+import { estimateTestFileDuration, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
-import { buildWindowsReviewFixture, prewarmWindowsReviewFixture } from "./review-direct-fixture.mjs";
+import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 
@@ -94,10 +94,10 @@ const wave25TailCohorts = {
   ],
 };
 
-// Wave 34 run 48191767778 provides the file weights. Retain the two-shard replay
-// and budget the current four-shard model separately.
+// Wave 35 run 48198929146 provides the file weights. Guard the current native
+// matrix projections separately from the historical macOS two-shard replay.
 for (const [platform, total, maxLoadRatio, wallLimit] of [
-  ["win32", 8, 1.005, 252_000], ["darwin", 2, 1.005, 375_000], ["darwin", 4, 1.005, 190_000],
+  ["win32", 8, 1.001, 161_000], ["darwin", 2, 1.005, 325_000], ["darwin", 4, 1.001, 163_000],
 ]) {
   test(`${platform}/${total} shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
@@ -120,7 +120,9 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
   test(`${platform}/${total} shards separate the hottest suites`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     const shardOf = name => shards.findIndex(files => files.includes(name));
-    const heaviest = allTestFiles
+    // Historical replay keeps the required two-shard hotspot cohorts. Their
+    // anchors can differ from the top two measured files in a later run.
+    const heaviest = total === 2 ? [lineageSuites[0], "review-incremental.test.mjs"] : allTestFiles
       .slice()
       .sort((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
       .slice(0, total);
@@ -130,6 +132,7 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
     if (platform === "win32") {
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
+      assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
       const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
       const placements = wave26Tail.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
@@ -137,6 +140,7 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
     }
     if (platform === "darwin" && total === 4) {
       assert.notEqual(shardOf("delivery-operations-briefs.test.mjs"), shardOf("delivery-operations-supervisor.test.mjs"));
+      assert.notEqual(shardOf(lineageSuites[0]), shardOf(directReviewSuites[1]));
     }
     if (platform === "darwin") {
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("delivery-runtime.test.mjs"));
@@ -176,11 +180,48 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-test("rounded zero weights can still occupy their own CI shards", () => {
-  const zero = "openspec-references.test.mjs";
-  const files = [zero, "native-test-scheduling.test.mjs"];
-  assert.equal(estimateShardFileDuration(zero, "darwin"), 0);
+test("the lightest rounded weights can still occupy their own CI shards", () => {
+  const files = Object.entries(shardWeights.darwin)
+    .sort(([, left], [, right]) => left - right)
+    .slice(0, 2).map(([file]) => file);
   assert.deepEqual(partitionTestFiles(files, files.length, "darwin").flat().sort(), files.sort());
+});
+
+test("Windows fixture publication accepts EBUSY only when a completed cache file exists", async (t) => {
+  const root = makePrivateTempDir("shard-rename-", t);
+  const cached = path.join(root, "cached.exe");
+  const staging = path.join(root, "staging.exe");
+  const busy = Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  const renameFixture = t.mock.fn(async () => { throw busy; });
+
+  await assert.rejects(publishWindowsReviewFixture(staging, cached, renameFixture), busy);
+  mkdirSync(cached);
+  await assert.rejects(publishWindowsReviewFixture(staging, cached, renameFixture), busy);
+  const completed = path.join(cached, "completed.exe");
+  writeFileSync(completed, "completed fixture");
+  await publishWindowsReviewFixture(staging, completed, renameFixture);
+  assert.deepEqual(renameFixture.mock.calls.at(-1).arguments, [staging, completed]);
+  assert.equal(readFileSync(completed, "utf8"), "completed fixture");
+});
+
+test("Windows fixture pre-warm retries once and warns only when workers must compile locally", async (t) => {
+  const failure = new Error("compiler unavailable");
+  const warn = t.mock.fn();
+  const prewarm = t.mock.fn(async () => {});
+  assert.equal(await prepareWindowsFixtureCache(prewarm, warn), true);
+  assert.equal(prewarm.mock.callCount(), 1);
+
+  const transient = t.mock.fn(async () => {});
+  transient.mock.mockImplementationOnce(async () => { throw failure; });
+  assert.equal(await prepareWindowsFixtureCache(transient, warn), true);
+  assert.equal(transient.mock.callCount(), 2);
+  assert.equal(warn.mock.callCount(), 0);
+
+  const unavailable = t.mock.fn(async () => { throw failure; });
+  assert.equal(await prepareWindowsFixtureCache(unavailable, warn), false);
+  assert.equal(unavailable.mock.callCount(), 2);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /compile locally: compiler unavailable/);
 });
 
 test("Windows fixture pre-warm publishes only a completed binary and workers reuse it",
@@ -208,6 +249,16 @@ test("Windows fixture pre-warm publishes only a completed binary and workers reu
     const executable = await buildWindowsReviewFixture(bin, "claude", missingCompiler);
     assert.deepEqual(readFileSync(executable), contents);
     assert.equal(readFileSync(path.join(bin, "node-path.txt"), "utf8"), process.execPath);
+
+    const previousLocal = process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL;
+    process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL = "1";
+    t.after(() => {
+      if (previousLocal === undefined) delete process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL;
+      else process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL = previousLocal;
+    });
+    await assert.rejects(buildWindowsReviewFixture(bin, "local", missingCompiler), { code: "ENOENT" });
+    const local = await buildWindowsReviewFixture(bin, "local");
+    assert.equal(readFileSync(local).subarray(0, 2).toString("ascii"), "MZ");
   });
 
 test("a timed fixture run ends with one deterministic per-file wall-time summary", () => {

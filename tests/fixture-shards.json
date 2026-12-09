@@ -17,9 +17,10 @@
     5412
   ],
   "protected-finish.test.mjs": [
-    4193,
-    4301,
-    4389
+    10989,
+    10933,
+    10904,
+    11024
   ],
   "openspec-integration.test.mjs": [
     5716,
@@ -34,12 +35,14 @@
     10302
   ],
   "item55-pr-fix-lineage-goal-first.test.mjs": [
-    9546,
-    5689
+    12541,
+    9822,
+    7507
   ],
   "item55-pr-fix-lineage-task-guided.test.mjs": [
-    10714,
-    9950
+    16606,
+    11451,
+    6218
   ],
   "review-direct-receipts.test.mjs": [
     10633,
@@ -59,9 +62,9 @@
     53665
   ],
   "review-incremental.test.mjs": [
-    47810,
-    47766,
-    47732
+    13474,
+    13482,
+    13423
   ],
   "delivery-operations-supervisor.test.mjs": [
     67158,
