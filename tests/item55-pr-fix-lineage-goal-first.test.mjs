@@ -122,7 +122,9 @@ async function exerciseCleanRebase(t) {
 
 fixtureTest("clean rebase retains original independent review and requires exact successor gates", (t) =>
   withPrivateFixtureParent(t, () => exerciseCleanRebase(t)));
-fixtureTest("sealed Goal-First PR-fix lineage reaches finish, rejects stale evidence and replays from committed archive", (t) =>
-  withPrivateFixtureParent(t, () => exerciseLineage(t, true)));
+fixtureTest("sealed Goal-First PR-fix lineage reaches finish readiness and rejects stale evidence", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, true, false, "readiness")));
+fixtureTest("sealed Goal-First PR-fix lineage binds the finish checkpoint and replays from committed archive", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, true, false, "receipt")));
 fixtureTest("bounded PR remediation verifies regression and independent exact-head delta review", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, true, true)));
