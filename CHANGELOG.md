@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add four portable worktree lifecycle stages and opt-in execution through
+  `scripts/worktree-lifecycle.mjs`. Extend read-only `env-probe` with Worktrunk
+  (`wt`) and `herdr-worktrunk` discovery. Update `wiki-delivery-sync` and
+  `@grewety/delivery-wiki` to 1.13.0 and `delivery-operations` to 1.19.0.
+
 - Extend `env-probe` and its Workspace & Multiplexer Setup section with
   read-only Orca and Herdr inspection and opt-in workspace onboarding. Update
   `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.12.0 and

@@ -30,9 +30,9 @@ To create a vault, choose a [wiki quick start](../README.md#start-a-delivery-wik
 > each root before writing. Keep local bindings ignored and untracked.
 > Follow [local environment onboarding](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md)
 > to inspect this host, review the private note with me and report the resulting configuration.
-> If Orca or Herdr is detected, show me Workspace & Multiplexer Setup and use
+> Show me Workspace & Multiplexer Setup, including any Worktrunk findings, and use
 > the [optional workspace playbook](../skills/delivery-operations/wiki-delivery-sync/references/workspace-multiplexer-onboarding.md)
-> only after I opt in.
+> only after I opt in. Preview the portable lifecycle hooks for my selected worktree owner.
 
 ## Stage 3: Optional review
 

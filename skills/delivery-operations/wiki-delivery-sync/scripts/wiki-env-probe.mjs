@@ -45,12 +45,12 @@ function probeContext(options) {
     "TMPDIR", "TEMP", "TMP", "HC_SESSION", "HC_SOCKET", "HERDR_SESSION", "HERDR_SOCKET_PATH",
     "CLAUDE_CONFIG_DIR", "CODEX_HOME", "HERMES_HOME", "ORCA_USER_DATA_PATH", "ORCA_DEV_REPO_ROOT",
   ].flatMap((key) => get(key) ? [[key, get(key)]] : [])) };
-  const run = (file, args, { cwd, git = false, runtime = false, core = false } = {}) => attempt(() => command(file, args, {
+  const run = (file, args, { cwd, git = false, runtime = false, core = false, captureStderr = false } = {}) => attempt(() => command(file, args, {
     // On Windows Core resolves its named pipe independently of its state directory.
     // Point state at an existing file so even an autostart attempt cannot create state.
     cwd, env: core ? { ...runtimeEnv, XDG_STATE_HOME: file } : runtime ? runtimeEnv : git ? localEnv : childEnv,
     shell: false, windowsHide: true, timeout, maxBuffer: runtime ? limit : 16 * 1024, encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", captureStderr ? "pipe" : "ignore"],
   }), {});
   const absolute = (value) => typeof value === "string" && !controls.test(value) &&
     (windows ? /^[a-z]:[\\/]/i.test(value) : paths.isAbsolute(value));
@@ -63,22 +63,27 @@ function shellName({ get, paths, windows }) {
   return /^(?:bash|zsh|fish|sh|dash|ksh|tcsh|csh|nu|pwsh|powershell|cmd|ash|elvish|xonsh)$/.test(name) ? name : null;
 }
 
-function executable(name, { get, absolute, paths, windows, filesystem }) {
-  const suffixes = windows ? [".exe", ".com", ".cmd", ".bat", ".ps1"] : [""];
+const windowsApps = /[\\/]WindowsApps(?:[\\/]|$)/i;
+
+function* executables(name, { get, absolute, paths, windows, filesystem }, directOnly = false) {
+  const suffixes = windows ? (directOnly ? [".exe"] : [".exe", ".com", ".cmd", ".bat", ".ps1"]) : [""];
   for (const raw of (get("PATH") ?? "").split(paths.delimiter)) {
     const dir = raw.replace(/^"(.*)"$/, "$1");
     // Windows Store aliases can launch an installer. Inventory real executables and shims.
-    if (!absolute(dir) || (windows && /[\\/]WindowsApps(?:[\\/]|$)/i.test(dir))) continue;
+    if (!absolute(dir) || (windows && windowsApps.test(paths.normalize(dir)))) continue;
     for (const suffix of suffixes) {
       const file = paths.join(dir, name + suffix);
       if (attempt(() => {
         if (!filesystem.statSync(file).isFile()) return false;
         if (!windows) filesystem.accessSync(file, fs.constants.X_OK);
         return true;
-      }, false)) return file;
+      }, false)) yield file;
     }
   }
-  return null;
+}
+
+function executable(name, context) {
+  return executables(name, context).next().value ?? null;
 }
 
 function directExecutable(file, context) {
@@ -123,6 +128,33 @@ function multiplexerRecord(name, context) {
     attempt(() => context.filesystem.lstatSync(socket).isSocket(), false);
   const reachable = canObserve ? context.run(entry.path, ["-N", "-S", socket, "list-sessions", "-F", "#{session_id}"]).status === 0 : null;
   return { ...entry, reachable };
+}
+
+function worktrunkRecord(context, herdrEntry) {
+  const { filesystem, windows, paths } = context;
+  const plugins = herdrEntry.path ?
+    runtimeRows(runtimeJson(herdrEntry, ["plugin", "list", "--json"], context), "plugins") : null;
+  const herdrPlugin = {
+    detected: Boolean(plugins?.some(({ plugin_id }) => ["worktrunk", "herdr-worktrunk"].includes(plugin_id))),
+    source: plugins ? "herdr-plugin-list" : null,
+  };
+  const seen = new Set();
+  // Prefer unambiguous executable names before trying the Windows Terminal alias name.
+  for (const name of ["worktrunk", "git-wt", "wt"]) {
+    for (const candidate of executables(name, context, true)) {
+      const binary = attempt(() => filesystem.realpathSync(candidate));
+      if (!context.absolute(binary) || seen.has(binary) ||
+          (windows && (windowsApps.test(binary) || /^WindowsTerminal\.exe$/i.test(paths.basename(binary))))) continue;
+      seen.add(binary);
+      const result = context.run(binary, ["--version"], { captureStderr: true });
+      if (result.status !== 0 || result.error) continue;
+      for (const output of [result.stdout, result.stderr]) {
+        const version = output?.trim().match(/^(?:worktrunk|(?:git-)?wt)[ \t]+v?(\d{1,8}\.\d{1,8}\.\d{1,8})(?=$|[\s.+(-])/)?.[1];
+        if (version) return { installed: true, binary, version, herdrPlugin };
+      }
+    }
+  }
+  return { installed: false, binary: null, version: null, herdrPlugin };
 }
 
 function sshAgent({ get, absolute, windows, filesystem }) {
@@ -457,6 +489,8 @@ export function envProbe(root, hooks = {}) {
   const orca = inspectOrca(multiplexerInventory.orca, context);
   const herdrEntry = multiplexerInventory[context.windows ? "hc" : "herdr"];
   const herdr = inspectHerdr(herdrEntry, inventory, context);
+  // Plugin listing belongs to standalone Herdr. The Windows Core CLI has a different API.
+  const worktrunk = worktrunkRecord(context, multiplexerInventory.herdr);
   const workspaces = orca.status === "missing" && herdr.status === "missing" ? null : {
     orca: { command: multiplexerInventory.orca.command, status: orca.status },
     herdr: { command: herdrEntry.command, mode: herdr.mode, status: herdr.status, integrations: herdr.integrations },
@@ -483,7 +517,7 @@ export function envProbe(root, hooks = {}) {
       hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };
   });
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },
-    vault, tools: inventory, multiplexers: { ...multiplexerInventory, workspaces },
+    vault, tools: inventory, multiplexers: { ...multiplexerInventory, workspaces, worktrunk },
     ssh: sshAgent(context), projects, localConfig: local.state, verification };
 }
 
@@ -546,7 +580,7 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
   const inventory = (rows) => Object.entries(rows).filter(([, entry]) => entry !== null)
     .map(([name, entry]) => entry.status === "missing" ? `${name} (missing)` :
       `${name}${entry.version ? " " + entry.version : ""}${entry.reachable === true ? " (reachable)" : ""}`);
-  const { workspaces } = multiplexers;
+  const { workspaces, worktrunk, ...multiplexerInventory } = multiplexers;
   return [
     "# Configuration Overview Report",
     "## Vault & Git",
@@ -559,13 +593,22 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
     `- ${platform.os}/${platform.arch}, shell: ${platform.shell ?? "unknown"}, SSH agent: ${ssh.transport ?? "unavailable"}.`,
     `- Private note: ${localConfig.bodyState}, ${localConfig.frontmatterFormat}, ${localConfig.safe ? "ignored and untracked" : "safety unverified"}.`,
     `- CLIs: ${inventory(tools).join(", ")}.`,
-    `- Multiplexers: ${inventory(multiplexers).join(", ")}.`,
+    `- Multiplexers: ${inventory(multiplexerInventory).join(", ")}.`,
     ...projects.flatMap(({ project_key, configRoot, recordsRoot, worktreesRoot, hostConfig }) => [
       `- ${project_key} standalone roots: config ${display(configRoot)}, records ${display(recordsRoot)}, worktrees ${display(worktreesRoot)}.`,
       `  host.json: ${hostConfig.schemaVersion ? `schema ${hostConfig.schemaVersion}, reviewer ${display(hostConfig.reviewerClient)}, model ${display(hostConfig.reviewerModel)}, summary SHA-256 ${hostConfig.configurationSha256}` : hostConfig.present ? "unverifiable" : "absent"}.`,
     ]),
     "## Workspace & Multiplexer Setup",
     ...workspaceOverview(workspaces, projects),
+    ...(worktrunk ? [
+      `- Worktrunk (wt): ${worktrunk.installed ? display(worktrunk.version) : "not detected"}.`,
+      `- herdr-worktrunk: ${worktrunk.herdrPlugin.detected ? "detected" : "not observed"}.`,
+      ...(multiplexerInventory.herdr?.status === "found" || workspaces?.herdr.status === "reachable" ||
+          workspaces?.herdr.status === "runtime_unavailable" ? [
+        "- Optional Herdr setup: preview wt / herdr-worktrunk bindings for post-start and pre-remove, and confirm any installation separately.",
+        "  Plain git worktree and ADR 005 can use the same lifecycle hooks.",
+      ] : []),
+    ] : []),
     "## Verification & Next Steps",
     `- Strict wiki check: ${verification.wikiCheckOk ? "passed" : "needs attention"}.`,
     ...verification.pendingActions.map((action) => `- [ ] ${action}`),
