@@ -283,6 +283,7 @@ test("copy failure refuses to remove a non-directory staging entry and preserves
     fs.writeFileSync(stage, stagingContents);
     throw copyError;
   });
+  const remove = t.mock.method(fs, "rmSync");
   syncBuiltinESMExports();
   try {
     assert.throws(() => createWorktree({ repo, worktree, branch: "topic", copyNodeModules: true }), error => {
@@ -294,8 +295,11 @@ test("copy failure refuses to remove a non-directory staging entry and preserves
     });
   } finally {
     copyFile.mock.restore();
+    remove.mock.restore();
     syncBuiltinESMExports();
   }
+  assert.equal(remove.mock.callCount(), 0);
+  assert.ok(fs.lstatSync(stage).isFile());
   assert.equal(fs.readFileSync(stage, "utf8"), stagingContents);
   assert.equal(git(worktree, "branch", "--show-current"), "topic");
   assert.equal(fs.existsSync(link), false);
