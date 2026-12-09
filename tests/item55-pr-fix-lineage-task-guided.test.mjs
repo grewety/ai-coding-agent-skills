@@ -25,11 +25,15 @@ test("propose-to-freeze admits declared mechanical companions and rejects undecl
 });
 
 test("Task-Guided PR-fix readiness preserves ordered gates and verified evidence", (t) =>
-  withPrivateFixtureParent(t, () => exerciseLineage(t, false, false, "readiness")));
+  withPrivateFixtureParent(t, () => exerciseLineage(t, false, "readiness")));
+test("Task-Guided PR-fix readiness rejects stale lineage evidence", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, false, "readiness-controls")));
 test("Task-Guided PR-fix receipt preserves ordered gates and verified evidence", (t) =>
-  withPrivateFixtureParent(t, () => exerciseLineage(t, false, false, "receipt")));
+  withPrivateFixtureParent(t, () => exerciseLineage(t, false, "receipt")));
+test("Task-Guided PR-fix receipt requires independently retained checkpoint and gate evidence", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, false, "receipt-controls")));
 test("Task-Guided PR-fix lineage rejects forged gate authority at receipt replay", (t) =>
-  withPrivateFixtureParent(t, () => exerciseLineage(t, false, false, "forged")));
+  withPrivateFixtureParent(t, () => exerciseLineage(t, false, "forged")));
 
 test("targeted Task-Guided finish accepts lowercase progress and binds only newly checked tasks to the packet", (t) =>
   withPrivateFixtureParent(t, () => exerciseTargetedFinish(t)));
