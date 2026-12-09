@@ -244,20 +244,11 @@ The worktree review CLI SHALL remove at most one optional leading UTF-8 BOM, rej
 
 #### Scenario: Reject leading output in a candidate report
 
-- **WHEN** the payload starts with non-JSON text such as an npm script banner before a JSON object
-- **THEN** the CLI rejects the report without skipping the leading text
+- **WHEN** the payload contains leading output before a valid JSON object, including output that starts with a digit, minus sign, quote, bracket, or JSON literal keyword
+- **THEN** the CLI rejects the entire payload
 - **AND** identifies the `--check-candidate` path and suggests generating the report with `node scripts/check-candidate.mjs --json`, `node scripts/check-candidate.mjs --out <path>`, or `npm run --silent check:candidate -- --json`
 
 #### Scenario: Reject malformed or duplicate JSON fields
 
-- **WHEN** the report payload starts with a JSON object or array and contains malformed JSON or duplicate keys
+- **WHEN** the payload is a malformed JSON object or array (including an unfinished container holding an otherwise valid object), malformed scalar-like input such as `tru`, non-JSON text without a valid JSON object, or JSON containing duplicate keys
 - **THEN** the CLI rejects the report with the strict JSON validation diagnostic
-
-### Requirement: Pages parity concurrency option boundary
-
-The Pages parity CLI SHALL treat a literal `--` as the help scan boundary when it follows the `--concurrency` option and SHALL reject the ambiguous option argument.
-
-#### Scenario: Reject a literal double dash as the concurrency value
-
-- **WHEN** a caller supplies `--concurrency -- --help` to `verify-pages-parity.mjs`
-- **THEN** the CLI exits with a failure and reports an ambiguous `--concurrency` argument without printing help
