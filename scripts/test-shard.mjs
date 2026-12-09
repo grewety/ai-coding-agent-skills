@@ -4,12 +4,11 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
-// Schedule files on the least-loaded eligible shard. Both native
-// weight tables use Wave 47 PR #458 (run 48302114308) hosted file spans
-// rounded up to 100 ms.
+// Schedule files on the least-loaded eligible shard. The calibration metadata
+// records the hosted inputs and rounding rule for both native weight tables.
 // Other platforms and files without a job weight use the fixture estimator.
-const jobFileDurations = new Map(Object.entries(shardWeights)
-  .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
+const jobFileDurations = new Map(["win32", "darwin"]
+  .map(platform => [platform, new Map(Object.entries(shardWeights[platform]))]));
 
 const lineageSuites = [
   "item55-pr-fix-lineage-goal-first.test.mjs",
@@ -18,6 +17,8 @@ const lineageSuites = [
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const readonlySuite = "run-readonly-review.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
+// Reserve eligible shards for these suites before other hotspot placements.
+const windowsEightShardAnchors = new Set([lowTouchSuite, "delivery-runtime.test.mjs"]);
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
@@ -51,7 +52,8 @@ const hotspotGroups = new Map([
     ["delivery-operations-briefs.test.mjs", "review-incremental.test.mjs",
       "review-candidate.test.mjs", "documentation.test.mjs"],
     [readonlySuite, "delivery-operations-supervisor.test.mjs", reviewSuites[0]],
-    [readonlySuite, "review-incremental.test.mjs"],
+    // Keep the high-variance suites from the two Wave 48 Windows tails apart.
+    ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]],
     [
       "delivery-operations-supervisor.test.mjs", lineageSuites[0],
       lineageSuites[1], "delivery-operations-briefs.test.mjs", "operator-workflow.test.mjs",
@@ -124,7 +126,8 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   }));
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
   // search prefers an empty shard on equal loads, then breaks ties by index.
-  const isAnchor = name => layout === "darwin/4" && macosFourShardAnchors.has(name);
+  const isAnchor = name => (layout === "darwin/4" && macosFourShardAnchors.has(name)) ||
+    (layout === "win32/8" && windowsEightShardAnchors.has(name));
   jobs.sort((a, b) => Number(isAnchor(b.name)) - Number(isAnchor(a.name)) || b.duration - a.duration);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const separate = hotspotGroups.get(layout) ?? [];

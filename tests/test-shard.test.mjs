@@ -91,6 +91,12 @@ const wave43TailCohorts = {
     [readonlySuite, "operator-workflow.test.mjs"],
   ],
 };
+const wave48WindowsHotspots = [
+  "operator-workflow.test.mjs",
+  "review-incremental.test.mjs",
+  readonlySuite,
+  lineageSuites[1],
+];
 const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
   darwin: [
@@ -127,18 +133,19 @@ const wave25TailCohorts = {
   ],
 };
 
+// Model two lanes of whole files. Hosted wall time is measured separately.
+function estimateLanes(files, weightOf) {
+  const weights = files.map(weightOf).sort((a, b) => b - a);
+  const lanes = [0, 0];
+  for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
+  return lanes;
+}
+
 function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadroom) {
   assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
   const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
   assert.ok(Math.max(...loads) <= maxLoadRatio * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
-  // Model two lanes of whole files. Hosted wall time is measured separately.
-  const wallEstimates = shards.map(files => {
-    const weights = files.map(name => estimateShardFileDuration(name, platform)).sort((a, b) => b - a);
-    const lanes = [0, 0];
-    for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
-    return Math.max(...lanes);
-  });
-  const peak = Math.max(...wallEstimates);
+  const peak = Math.max(...shards.flatMap(files => estimateLanes(files, name => estimateShardFileDuration(name, platform))));
   assert.ok(peak <= wallLimit * (1 - minHeadroom),
     `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
@@ -158,10 +165,8 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
   assertShardBalance(shards, "darwin", 1.005, 315_000, 0.08);
 });
 
-// Wave 47 PR #458 (run 48302114308) supplies the file spans for the model.
-// Windows Protected Finish alone contributes 203,000 ms after rounding.
 for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
-  ["win32", 8, 1.002, 225_000, 0.09],
+  ["win32", 8, 1.002, 225_000, 0.20],
   ["darwin", 4, 1.001, 160_000, 0.08],
 ]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
@@ -171,13 +176,11 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
   test(`${platform}/${total} shards separate the hottest suites`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     const shardOf = name => shards.findIndex(files => files.includes(name));
-    const anchors = platform === "win32"
-      ? allTestFiles.toSorted((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
-        .slice(0, total)
+    const anchors = platform === "win32" ? wave48WindowsHotspots
       : ["protected-finish.test.mjs", lowTouchSuite, ...directReviewSuites];
     const anchorPlacements = anchors.map(shardOf);
     assert.ok(anchorPlacements.every(index => index >= 0), `Missing anchor suite: ${anchors.join(", ")}`);
-    assert.equal(new Set(anchorPlacements).size, total, `Co-located anchor suites: ${anchors.join(", ")}`);
+    assert.equal(new Set(anchorPlacements).size, anchors.length, `Co-located suites: ${anchors.join(", ")}`);
     if (platform === "win32") {
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[0]));
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
@@ -221,6 +224,12 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
   });
 }
 
+test("the Windows Protected Finish shard keeps its companion lane below 110 seconds", () => {
+  const files = partitionTestFiles(allTestFiles, 8, "win32").find(shard => shard.includes("protected-finish.test.mjs"));
+  const [, companion] = estimateLanes(files, file => estimateShardFileDuration(file, "win32"));
+  assert.ok(companion <= 110_000, `Protected Finish companion lane: ${companion} ms`);
+});
+
 test("fixture split estimates and platform job weights have separate inventories", () => {
   assert.ok(Object.keys(fixtureShards).length > 0);
   for (const [file, estimates] of Object.entries(fixtureShards)) {
@@ -228,7 +237,7 @@ test("fixture split estimates and platform job weights have separate inventories
     assert.ok(Array.isArray(estimates) && estimates.length > 1, file);
     assert.ok(estimates.every(estimate => Number.isSafeInteger(estimate) && estimate > 0), file);
   }
-  assert.deepEqual(Object.keys(shardWeights).sort(), ["darwin", "win32"]);
+  assert.deepEqual(Object.keys(shardWeights).sort(), ["calibration", "darwin", "win32"]);
   for (const platform of ["darwin", "win32"]) {
     const weights = shardWeights[platform];
     assert.deepEqual(Object.keys(weights).sort(), [...allTestFiles].sort(), `${platform} calibration inventory`);
@@ -244,22 +253,110 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-test("native job weights round Wave 47 hosted file spans up with a 100 ms floor", () => {
-  // Representative spans from PR #458, run 48302114308.
-  for (const [platform, file, span] of [
-    ["win32", "protected-finish.test.mjs", 202_904],
-    ["win32", lineageSuites[0], 138_942],
-    ["win32", lineageSuites[1], 142_169],
-    ["win32", "delivery-runtime.test.mjs", 136_118],
-    ["win32", lowTouchSuite, 104_729],
-    ["darwin", "protected-finish.test.mjs", 64_452],
-    ["darwin", directReviewSuites[1], 121_056],
-    ["darwin", lineageSuites[0], 78_052],
-    ["darwin", lineageSuites[1], 57_144],
-    ["darwin", lowTouchSuite, 73_008],
-    ["win32", "bounded-worker.test.mjs", 93],
-  ]) {
-    assert.equal(shardWeights[platform][file], Math.ceil(span / 100) * 100);
+// Hosted file spans in ms, ordered [W46 PR #453, W47 PR #458, W48 PR #461].
+// Each row holds the Windows spans followed by the macOS spans.
+const hostedSpans = [
+  ["agent-setup.test.mjs", [14014, 17571, 15856], [500, 1017, 517]],
+  ["agy-implementer.test.mjs", [217, 294, 274], [111, 141, 178]],
+  ["approach-convergence.test.mjs", [205, 158, 149], [137, 143, 111]],
+  ["bounded-worker.test.mjs", [136, 93, 113], [68, 83, 52]],
+  ["change-guard.test.mjs", [257, 646, 344], [216, 221, 205]],
+  ["check-candidate.test.mjs", [26849, 21995, 31411], [5326, 9194, 5040]],
+  ["ci-supply-chain.test.mjs", [12518, 12102, 13970], [2129, 2657, 2116]],
+  ["claude-packaging.test.mjs", [21982, 21632, 34262], [7681, 14675, 4938]],
+  ["delivery-operations-briefs.test.mjs", [162651, 71741, 60693], [31885, 30284, 22252]],
+  ["delivery-operations-supervisor.test.mjs", [103751, 107450, 104910], [25349, 27368, 23271]],
+  ["delivery-operations.test.mjs", [57516, 74976, 80232], [24550, 17520, 29126]],
+  ["delivery-preflight.test.mjs", [31994, 38099, 30601], [22809, 12746, 15618]],
+  ["delivery-runtime.test.mjs", [92683, 136118, 59746], [32019, 38685, 65875]],
+  ["delivery-status.test.mjs", [169, 94, 123], [89, 101, 66]],
+  ["documentation.test.mjs", [35073, 49957, 40710], [18243, 9976, 12147]],
+  ["evidence-retention.test.mjs", [3176, 3564, 3278], [2380, 2035, 1793]],
+  ["executable-specs-and-tdd.test.mjs", [1305, 802, 1485], [966, 959, 999]],
+  ["external-verification.test.mjs", [3447, 5586, 3262], [2589, 3029, 2672]],
+  ["gate-capture.test.mjs", [49919, 39894, 54873], [20322, 18378, 16658]],
+  ["generator-safety.test.mjs", [488, 232, 343], [253, 246, 172]],
+  ["git-environment.test.mjs", [33599, 32128, 33144], [20098, 15313, 11227]],
+  ["herdr-lifecycle-watch.test.mjs", [312, 244, 228], [106, 83, 245]],
+  ["herdr-pane-state.test.mjs", [558, 537, 778], [48, 55, 244]],
+  ["herdr-selection.test.mjs", [2430, 3168, 1872], [1503, 1554, 2187]],
+  ["implementer-claims.test.mjs", [3326, 5492, 3869], [903, 748, 716]],
+  ["implementer-observations.test.mjs", [224, 127, 211], [62, 111, 123]],
+  ["implementer-runtime.test.mjs", [6763, 23835, 8307], [2794, 3012, 1765]],
+  ["implementer-sandbox.test.mjs", [3351, 5161, 4251], [954, 1330, 1529]],
+  ["intent-driven-adr.test.mjs", [62551, 56372, 47034], [33648, 23602, 27475]],
+  ["item55-finish-credits.test.mjs", [580, 588, 549], [220, 233, 428]],
+  ["item55-pr-fix-lineage-goal-first.test.mjs", [86705, 138942, 109278], [85989, 78052, 42041]],
+  ["item55-pr-fix-lineage-task-guided.test.mjs", [117140, 142169, 159907], [76970, 57144, 63665]],
+  ["item55-review-concurrency.test.mjs", [120, 155, 135], [98, 56, 66]],
+  ["local-profile-installation.test.mjs", [15472, 19421, 16531], [4797, 6931, 4276]],
+  ["low-touch-delivery.test.mjs", [167232, 104729, 73343], [61834, 73008, 81467]],
+  ["low-touch-review.test.mjs", [13458, 15146, 13363], [6090, 5547, 4520]],
+  ["native-installation.test.mjs", [12933, 5400, 13704], [1341, 1574, 1258]],
+  ["native-test-scheduling.test.mjs", [423, 311, 190], [122, 103, 111]],
+  ["openspec-delivery.test.mjs", [11904, 7662, 10838], [4760, 4119, 4510]],
+  ["openspec-integration.test.mjs", [82779, 90858, 66392], [48509, 30465, 27977]],
+  ["openspec-metadata.test.mjs", [13962, 12379, 8483], [8525, 7478, 7652]],
+  ["openspec-naming.test.mjs", [4576, 6727, 4669], [2684, 3018, 2649]],
+  ["openspec-orchestration-core.test.mjs", [363, 319, 285], [187, 332, 261]],
+  ["openspec-policy.test.mjs", [174, 126, 115], [102, 123, 73]],
+  ["openspec-references.test.mjs", [67, 262, 115], [70, 69, 40]],
+  ["openspec-routing.test.mjs", [3132, 2301, 1451], [1224, 1929, 1227]],
+  ["openspec-worker-continuation.test.mjs", [134, 128, 147], [92, 74, 67]],
+  ["openspec-workspace.test.mjs", [21952, 22310, 16361], [9750, 12732, 8641]],
+  ["operator-workflow.test.mjs", [94037, 91670, 163091], [63748, 77267, 44588]],
+  ["orca-environment-support.test.mjs", [149, 94, 80], [84, 74, 54]],
+  ["orchestration-corrections.test.mjs", [131, 115, 156], [63, 236, 81]],
+  ["pages-parity.test.mjs", [3639, 2674, 4027], [2813, 2051, 1571]],
+  ["planning-boundary.test.mjs", [12080, 24453, 15166], [5507, 6329, 5115]],
+  ["pr-watch-snapshot.test.mjs", [212, 242, 294], [305, 191, 132]],
+  ["pr-watch.test.mjs", [550, 449, 470], [294, 379, 206]],
+  ["protected-finish.test.mjs", [157229, 202904, 114744], [99621, 64452, 46099]],
+  ["publishing.test.mjs", [3356, 4336, 2185], [2063, 1054, 1210]],
+  ["record-io-containment.test.mjs", [137, 155, 167], [74, 116, 58]],
+  ["release-notes.test.mjs", [4658, 6353, 5479], [2546, 2664, 1437]],
+  ["review-candidate.test.mjs", [54805, 48452, 36173], [23018, 24930, 24782]],
+  ["review-direct-receipts.test.mjs", [77176, 70512, 54145], [90340, 78849, 68926]],
+  ["review-direct-runtime.test.mjs", [78949, 75253, 69581], [87388, 121056, 79499]],
+  ["review-git-safety.test.mjs", [23719, 31984, 27148], [16691, 15928, 15942]],
+  ["review-incremental.test.mjs", [79814, 43919, 139360], [81054, 81042, 77328]],
+  ["run-implementer.test.mjs", [3861, 2780, 2329], [897, 900, 918]],
+  ["run-readonly-review.test.mjs", [144286, 49263, 123766], [57632, 36526, 28878]],
+  ["skills.test.mjs", [203, 206, 152], [80, 87, 84]],
+  ["terminal-adapters.test.mjs", [217, 99, 147], [132, 105, 85]],
+  ["test-shard.test.mjs", [15657, 8486, 10182], [6611, 5815, 5249]],
+  ["well-known-skills.test.mjs", [998, 1608, 872], [826, 383, 297]],
+  ["wiki-bootstrap-installers.test.mjs", [42161, 33748, 59410], [25012, 25420, 28556]],
+  ["worker-handoff.test.mjs", [2593, 2890, 2931], [721, 640, 572]],
+  ["workflow-hardening.test.mjs", [213, 276, 269], [138, 111, 106]],
+  ["worktree-lifecycle.test.mjs", [31082, 24076, 21988], [17544, 17323, 14450]],
+  ["xdg-records.test.mjs", [168, 126, 215], [8000, 11386, 7318]],
+];
+
+test("both native job weight tables smooth the hosted spans for every file", () => {
+  assert.deepEqual(hostedSpans.map(([file]) => file), allTestFiles);
+  for (const [file, windows, macos] of hostedSpans) {
+    for (const [platform, spans] of [["win32", windows], ["darwin", macos]]) {
+      const calibration = file === lowTouchSuite ? spans.slice(1) : spans;
+      const mean = calibration.reduce((sum, span) => sum + span, 0) / calibration.length;
+      const upperSmoothed = 0.9 * mean + 0.1 * Math.max(...calibration);
+      assert.equal(shardWeights[platform][file], Math.ceil(upperSmoothed / 100) * 100, `${platform}/${file}`);
+    }
+  }
+});
+
+test("all three hosted Windows replays keep the two-lane peak at or below 205 seconds", () => {
+  const shards = partitionTestFiles(allTestFiles, 8, "win32");
+  for (const [index, wave, laneLimit] of [[0, "W46", 170_000], [1, "W47", 205_000], [2, "W48", 165_000]]) {
+    const spans = new Map(hostedSpans.map(([file, windows]) => [file, windows[index]]));
+    const peak = Math.max(...shards.flatMap(files => estimateLanes(files, file => spans.get(file))));
+    assert.ok(peak <= laneLimit, `${wave} replay peak: ${peak} ms`);
+
+    // Compare summed work for the current inventory. W46 ran the pre-split
+    // Low-Touch suite, so substitute its first post-split span for this comparison.
+    if (wave === "W46") spans.set(lowTouchSuite, hostedSpans.find(([file]) => file === lowTouchSuite)[1][1]);
+    const summedPeak = Math.max(...shards.map(files => files.reduce((sum, file) => sum + spans.get(file), 0)));
+    assert.ok(summedPeak < 300_000, `${wave} replay summed peak: ${summedPeak} ms`);
   }
 });
 
