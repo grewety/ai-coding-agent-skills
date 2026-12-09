@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
-  closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync,
-  readSync, realpathSync, renameSync, unlinkSync, writeSync,
+  closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync,
+  readSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeSync,
 } from "node:fs";
 import path from "node:path";
+import { TextDecoder } from "node:util";
 
 const noFollow = constants.O_NOFOLLOW ?? 0;
 const nonblock = constants.O_NONBLOCK ?? 0;
@@ -106,6 +107,44 @@ export function verifyPrivateDirectory(directory, verifyWindows = verifyWindowsA
   return identity;
 }
 
+export function privateRecordsRoot(directory) {
+  need(typeof directory === "string" && path.isAbsolute(directory), "Set an absolute RECORDS_ROOT outside Git");
+  const root = path.normalize(directory);
+  verifyPrivateDirectory(root);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  try {
+    execFileSync("git", ["-C", root, "rev-parse", "--git-dir"], {
+      env: { ...env, LC_ALL: "C", LANGUAGE: "" }, encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    if (error.status === 128 && /not a git repository/i.test(error.stderr)) return root;
+    throw new Error("Cannot verify that RECORDS_ROOT is outside Git", { cause: error });
+  }
+  throw new Error("RECORDS_ROOT must be outside Git");
+}
+
+// Serialize read-modify-publish across processes. An interrupted writer leaves
+// the guard in place until its owner reconciles the record and settles the writer.
+export function withPrivateRecordUpdate(target, update) {
+  const directory = recordDirectory(target);
+  const parent = verifyPrivateDirectory(directory);
+  const guard = assertContainedPath(directory, target + ".update");
+  try { mkdirSync(guard, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code === "EEXIST") throw new Error("An outstanding private record update must be reconciled");
+    throw error;
+  }
+  const identity = directoryIdentity(guard);
+  try {
+    need(sameNode(parent, directoryIdentity(directory)), "Record directory changed before updating");
+    return update();
+  } finally {
+    need(sameNode(parent, directoryIdentity(directory)) && sameNode(identity, directoryIdentity(guard)),
+      "Private record update guard changed");
+    rmdirSync(guard);
+  }
+}
+
 function leaf(file) {
   const info = lstatSync(file, statOptions);
   if (info?.isFile() && info.nlink > 1n) {
@@ -147,6 +186,25 @@ export function readBytes(target, limit, { missing = false } = {}) {
   } finally {
     closeSync(fd);
   }
+}
+
+export function readPrivateJson(file, maximum) {
+  const bytes = readBytes(file, maximum, { missing: true });
+  if (!bytes) return undefined;
+  const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const value = JSON.parse(source);
+  const stack = [];
+  for (const token of source.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]]/gs)) {
+    const [part] = token;
+    if (part === "{" || part === "[") stack.push(part === "{" ? new Set() : null);
+    else if (part === "}" || part === "]") stack.pop();
+    else if (stack.at(-1) && /^\s*:/.test(source.slice(token.index + part.length))) {
+      const key = JSON.parse(part);
+      need(!stack.at(-1).has(key), "Duplicate JSON field");
+      stack.at(-1).add(key);
+    }
+  }
+  return value;
 }
 
 export function unlinkPublishedStage(stage, target, expected, {

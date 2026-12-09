@@ -77,7 +77,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.11.5");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.12.0");
     assert.ok(supervisor.files.length <= 50);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
@@ -105,14 +105,13 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.13.0");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.14.0");
     assert.deepEqual([...wiki.files].sort(), [
       "SKILL.md",
       "assets/pre-commit",
       "references/bootstrap-and-migration.md",
       "references/closeout.md",
       "references/local-environment-onboarding.md",
-      "references/runtime-provenance.md",
       "references/wave-friction.md",
       "references/workspace-multiplexer-onboarding.md",
       "scripts/bootstrap.mjs",
@@ -126,6 +125,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/wiki-env-probe.mjs",
       "scripts/wiki-help.mjs",
       "scripts/wiki-overlap.mjs",
+      "scripts/wiki-portfolio.mjs",
       "scripts/wiki-publication-evidence.mjs",
       "scripts/wiki-runtime.mjs",
       "scripts/wiki-transition.mjs",

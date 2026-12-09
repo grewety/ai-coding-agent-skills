@@ -40,7 +40,9 @@ npx @grewety/delivery-wiki init ~/delivery-wiki \
 | `brief-claim` | Verify or update protected roster-backed custody of a wiki brief |
 | `brief-new`, `brief-move`, `brief-ship`, `log-new` | Record durable transitions with optional path-scoped `--commit` |
 | `runtime-state` | Store a complete observation from JSON on standard input in the selected private `RECORDS_ROOT` |
-| `wave-plan` | Verify clean primary checkouts and recommend a wave from the next lane |
+| `wave-plan` | Recommend a wave from Next or plan across repositories with `--all-projects --portfolio` |
+| `budget-status` | Inspect rolling spend and run usage or explicitly update project limits, usage and dispatch history |
+| `circuit-record`, `circuit-reset` | Record failures and passes, adjust thresholds or reset a quarantine |
 | `--version` / `--help` | Print CLI version or command usage |
 
 Example day-2 commands:

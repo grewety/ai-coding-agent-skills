@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.13.0
+version: 1.14.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -10,7 +10,7 @@ Use plain Markdown links and one authorized writer for affected vault records. T
 
 ## 1. Scaffold and read back the vault
 
-Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md) for entry points, vault previews, project registration, upgrades, baseline establishment and offline checks. Obtain separate confirmation for each affected root. [Runtime provenance](references/runtime-provenance.md) describes the portable baseline and ownership records.
+Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md) for entry points, vault previews, project registration, upgrades, baseline establishment and offline checks. Obtain separate confirmation for each affected root. [Runtime provenance](references/bootstrap-and-migration.md#runtime-provenance) describes the portable baseline and ownership records.
 
 Use [local environment onboarding](references/local-environment-onboarding.md) to inventory this host offline, refine the private note with the operator and report the resulting configuration.
 Offer [Workspace setup and portable lifecycle hooks](references/workspace-multiplexer-onboarding.md) when a runtime is detected and the operator opts in after reviewing the private note.
@@ -49,6 +49,14 @@ and Git evidence before retrying a conflict on the same brief.
 OpenSpec `tasks.md` remains the task authority.
 
 ### Plan a Driver wave
+
+Use `wave-plan --all-projects --portfolio --json` with an owner-private
+`RECORDS_ROOT` outside Git to plan across registered repositories. Prioritize
+urgent or security briefs and broken main CI, then loop-improvement track and
+numeric priority. Prefer the least recently dispatched repository within a
+priority class. Review the budget and circuit dispositions with the existing
+brief, overlap and authority checks before dispatch. Use `budget-status`,
+`circuit-record` and `circuit-reset` for explicitly authorized ledger updates.
 
 Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified
 vault. Omit `--project` to consider all projects. The CLI recommends one wave

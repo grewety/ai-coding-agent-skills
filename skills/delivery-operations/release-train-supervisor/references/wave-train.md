@@ -131,7 +131,43 @@ safety checks still need their own evidence.
    signature as `recoverySignature`. Recovery authorizes only the signed
    settlement. Keep the operator private key outside the shared records.
 
+## Serialized repository integration
+
+Use the Refinery when the adopter has granted protected integration for the
+named candidate. Retain the same owner-private `RECORDS_ROOT` outside Git across
+all checkouts of the repository. The CLI uses the Git origin as its lock key
+and binds mutations to the claimant's exact checkout and claim ID.
+
+Run `node <skill>/scripts/wave-train.mjs refinery <action> --repo <absolute-checkout>`
+with `--records-root <absolute-dir>` or the environment variable. Use
+`acquire --candidate <change-id> --gate <gate-name>` with one `--gate` per
+required gate and one `--companion <path>` per approved
+`parallel_companions` entry. Retain the returned claim ID. `inspect` reads
+the current record. Pass `--claim <id>` to `advance`, `check-merge` and
+`release`. Supply `advance --stage <stage> --evidence <json>` using these
+ordered stages and evidence fields.
+
+| Stage | Required action and evidence |
+|---|---|
+| `rebased` | Under the existing phase grant, fetch `origin main` after acquire and rebase cleanly onto `origin/main`. Apply the adopter's companion playbook and verify literal pins and semantic spec overlap. Provide `head`, `base`, `companions` (the approved paths), and `reference` to the retained reconciliation evidence. |
+| `verified` | Rerun the required gates on the rebased head. Provide `head` and a `gates` object keyed by the exact required names, each with `status: "passed"` and a `reference` to its evidence. |
+| `merged` | Fetch `origin main` and run `check-merge` immediately before the authorized protected merge. Fetch again after merging, then provide integrated `head`, the verified `candidate` SHA and a `reference` to the protected merge record. Git must corroborate the exact candidate by fast-forward, a two-parent merge, or a squash whose tree matches the candidate. |
+| `green` | Verify the required main CI on the exact integrated head. Provide `head`, `status: "green"` and a `reference` to the retained CI evidence. |
+
+Use `release` after the green checkpoint while `origin/main` still names
+that head. The CLI validates the supplied evidence bindings and local Git
+state. The operator verifies the underlying gate, merge and CI records and
+holds the relevant authority before carrying out each operation. Concurrent
+claims, changed heads, corrupt records and incomplete checklists block
+integration or release. If main moves before merge, reconcile the original
+claim, refresh Git, and record new rebase evidence under that claim. The new
+rebase clears the previous gates and merge admission.
+
 ## Ordered publication and batched closure
+
+For adopters using portfolio integration, apply the
+[serialized repository integration checklist](#serialized-repository-integration)
+alongside the protected publication and closure procedure.
 
 Use the adopter's protected integration procedure only when the verified
 integrated parent explicitly adopts wave batching and the Operator grants the

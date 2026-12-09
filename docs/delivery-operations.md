@@ -51,8 +51,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.19.0, wiki sync
-  is 1.13.0, and Supervisor is 1.11.5. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.20.0, wiki sync
+  is 1.14.0, and Supervisor is 1.12.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -214,7 +214,57 @@ confirmation and verifies each applicable phase grant before dispatch.
 See the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md#plan-a-driver-wave)
 for metadata and priority rules.
 
+### Plan across repositories
+
+From the vault, run `node scripts/wiki.mjs wave-plan --all-projects --portfolio
+--max-drivers 3 --json`. Set `RECORDS_ROOT` or pass `--records-root` with an
+existing owner-private directory outside Git. The planner checks registered
+product checkouts and Next briefs, then ranks urgent or security classification
+and recorded broken main CI first, followed by `track: loop-improvement` and
+numeric `priority`. Within a priority class it gives each repository a turn,
+prefers earlier dispatch times and older brief updates, and uses stable
+identifier order for ties. Same-repository selections must pass overlap checks
+and keep companion paths scoped to their project. The plan is advisory.
+
+`budget-status --project <name>` or `budget-status --all-projects` shows rolling
+24-hour and 7-day USD and run usage. Add `--json` for structured output or
+`--now <iso>` for a reproducible snapshot using the current limits. Set limits
+with `--daily-usd`, `--weekly-usd`, `--daily-runs`, and `--weekly-runs`.
+Unconfigured caps are unlimited. `--warn-pct` defaults to 80 and still permits
+dispatch. `--pause-pct` defaults to 100 and excludes the project while at least
+one metric remains at or above the limit. Use `--record-run <event-id>
+--spend-usd <amount> --runs <count>` after usage settles and
+`--record-dispatch <event-id>` after an authorized dispatch. Each event ID is
+unique within its ledger. Reuse it for retries of the same event.
+
+Use `circuit-record --project <name> --change <id> --event <event-id>
+--outcome <pass|fail> --stage <verification|review|ci> --reason <text>` for a
+settled outcome. Two consecutive failures quarantine a brief and three
+quarantine its project by default. Change these limits with `--brief-failures`
+and `--project-failures`. A pass clears the project's streak and the selected
+brief's streak. Increasing a threshold preserves any existing quarantine.
+`circuit-reset --project <name> [--change <id>] [--reason <text>]`
+clears the project or brief streak. Use `--main-ci` on an integrated main CI
+outcome to update the separate urgency signal. A project with an invalid
+budget or circuit record is excluded. Healthy sibling repositories remain eligible.
+
+Ledger reads and explicit updates use separate private JSON files per project.
+Events in each ledger are chronological and retained for reproducible inspection.
+Each ledger has a 1 MiB read and write limit.
+If an interrupted write leaves an update guard, settle the original writer
+and reconcile the private record before clearing the guard.
+
 ### Publish and close an ordered wave
+
+For portfolio integration, the Supervisor uses a private
+[Refinery checklist](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#serialized-repository-integration)
+to serialize merges per Git origin. Acquire the claim, record a clean rebase
+onto freshly fetched `origin/main` with approved `parallel_companions`, and
+rerun the exact-head gates. Confirm merge admission before the authorized
+protected merge. Refresh `origin/main`, record the merge and retain green CI
+evidence for the exact integrated head before releasing the claim. The
+checklist validates Git and operator-provided evidence using the adopter's
+existing integration authority.
 
 The [Supervisor wave procedure](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#ordered-publication-and-batched-closure)
 requires explicit adoption in the verified integrated parent and separate phase

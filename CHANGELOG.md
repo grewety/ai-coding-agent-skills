@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add private multi-repository portfolio planning, rolling spend and run budgets,
+  failure quarantine, and a serialized Refinery checklist for protected integration.
+  Update `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.14.0,
+  `release-train-supervisor` to 1.12.0, and `delivery-operations` to 1.20.0.
+
 - Add four portable worktree lifecycle stages and opt-in execution through
   `scripts/worktree-lifecycle.mjs`. Extend read-only `env-probe` with Worktrunk
   (`wt`) and `herdr-worktrunk` discovery. Update `wiki-delivery-sync` and

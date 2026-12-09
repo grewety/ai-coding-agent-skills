@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.11.5
+version: 1.12.0
 ---
 
 # Supervise a release train
@@ -90,6 +90,13 @@ and [Decision Card](templates/decision-card.md) at governance boundaries.
 Retain pending phases and verify terminal completion before retiring timers.
 
 ## 6. Close and continue a wave
+
+When the adopting repository uses portfolio integration, hold one private
+[Refinery claim](references/wave-train.md#serialized-repository-integration)
+for its Git origin. Refresh and rebase, reverify the exact head, record the
+authorized merge and verify green integrated main CI before releasing the
+claim. Use the private checklist independently of terminal adapters and
+retain the adopting repository's existing protected integration grants.
 
 Apply [ordered publication and batched closure](references/wave-train.md#ordered-publication-and-batched-closure)
 under separate phase authority. Run the [mandatory seven-question retrospective](references/self-improvement-loop.md#mandatory-end-of-wave-retrospective).
