@@ -2,7 +2,7 @@
 
 ### Requirement: Isolated worktree dependencies
 
-The lifecycle CLI SHALL support `create --copy-node-modules` as a mode mutually exclusive with either explicit dependency link option. Copying SHALL use a real primary `node_modules` directory and rebase eligible links. Copied links SHALL resolve within the copy. Dangling or escaping source links SHALL prevent copying before worktree or branch creation. Existing link and skip modes SHALL retain their behavior. Retirement in link or copy-removal mode SHALL check the primary YAML package witness.
+The lifecycle CLI SHALL support `create --copy-node-modules` as a mode mutually exclusive with either explicit dependency link option. Copying SHALL require a real primary `node_modules` directory and rebase eligible links. Copied links SHALL resolve within the copy. Dangling or escaping source links SHALL prevent copying before worktree or branch creation. Existing link and skip modes SHALL retain their behavior. Retiring in link/copy-removal mode SHALL verify the primary YAML package witness.
 
 #### Scenario: Make an isolated dependency copy
 
