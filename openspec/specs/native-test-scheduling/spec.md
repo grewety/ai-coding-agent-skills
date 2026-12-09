@@ -126,7 +126,7 @@ matrix job to pass when the native route is selected.
 - **WHEN** the current Windows test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** the eight heaviest files occupy distinct shards
-- **AND** each shard estimates less than 185 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 185 seconds in the two-lane whole-file model, leaving 85 seconds for setup, build and contention against the 270-second hosted job target
 
 #### Scenario: Balanced macOS CI estimates
 
@@ -138,13 +138,13 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs for the current inventory
-- **THEN** use file wall times from Wave 37 PR #408 (run `48209622051`), rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 38 PR #413 (run `48236377813`), rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use file wall times from Wave 37 PR #408 (run `48209622051`), rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 38 PR #413 (run `48236377813`), rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Current shard calibration coverage
@@ -198,6 +198,12 @@ each platform.
 - **WHEN** the runner schedules the Supervisor suite with capacity for four fixture workers
 - **THEN** it assigns each test to exactly one of four workers using existing per-fixture estimates
 - **AND** native runs cap the worker count at effective fixture concurrency and standalone invocation registers each test with its existing guards
+
+#### Scenario: Cap Supervisor fixtures on low-CPU Linux
+
+- **WHEN** the Linux fixture runner schedules Supervisor with two through four available CPUs
+- **THEN** it uses two workers and assigns each test to exactly one worker
+- **AND** Windows and macOS retain four-worker capacity when effective concurrency permits
 
 #### Scenario: Split the remaining delivery-operations fixtures
 
@@ -319,6 +325,12 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **WHEN** scheduling the eight Windows jobs or the four macOS jobs
 - **THEN** Windows places OpenSpec integration apart from Direct-CLI review receipts
 - **AND** macOS places Task-Guided PR-fix lineage apart from delivery runtime
+
+#### Scenario: Separate the Wave 38 Windows tail
+
+- **WHEN** the current Windows test inventory is partitioned into eight jobs
+- **THEN** Low-Touch Delivery and Operator Workflow occupy different shards
+- **AND** regression tests assert those placements independently of the scheduler
 
 ### Requirement: Windows agent setup fixture resilience
 
