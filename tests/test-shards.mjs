@@ -78,6 +78,7 @@ const shardCounts = new Map([
 const lowCpuLinuxSuites = new Set([
   "delivery-operations-briefs.test.mjs",
   "delivery-operations-supervisor.test.mjs",
+  "item55-pr-fix-lineage-goal-first.test.mjs",
   "operator-workflow.test.mjs",
   "low-touch-delivery.test.mjs",
   "protected-finish.test.mjs",

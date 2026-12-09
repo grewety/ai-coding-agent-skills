@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fixtureTest as test } from "./test-shards.mjs";
+import { fixtureTest } from "./test-shards.mjs";
 import { change, current, currentSpec, fixture, own } from "./delivery-runtime-setup.mjs";
 import { gateFixture } from "./delivery-runtime-fixtures.mjs";
+import { withPrivateFixtureParent } from "./helpers/private-temp.mjs";
 import { jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { candidate, goalContractContentDigest, goalSnapshot, policyContext } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
@@ -12,7 +13,7 @@ import { directEditReadiness } from "../skills/software-development/openspec-del
 import { verifyRebaseReview } from "../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs";
 import { exerciseLineage } from "./item55-pr-fix-lineage-fixture.mjs";
 
-test("prospective content identity binds custom frozen planning files", async (t) => {
+fixtureTest("prospective content identity binds custom frozen planning files", async (t) => {
   const f = await fixture(t, { lowTouch: { maxPackets: 10 }, proposeToFinishReady: true, planningExtra: true });
   const original = goalContractContentDigest(f.repo, f.plan, change, f.base, f.base);
   await f.write(f.workspace, `${own}/notes.md`, "changed\n");
@@ -20,7 +21,7 @@ test("prospective content identity binds custom frozen planning files", async (t
   assert.notEqual(goalContractContentDigest(f.repo, changed, change, f.base, f.base), original);
 });
 
-test("clean rebase retains original independent review and requires exact successor gates", async (t) => {
+async function exerciseCleanRebase(t) {
   const skill = 'skills/software-development/example-skill';
   const testGate = ["node", "-e", "if(!['new','bad'].includes(require('node:fs').readFileSync('widget.txt','utf8')))process.exit(8)"];
   const f = await fixture(t, { lowTouch: true, proposeToFinishReady: true, mechanicalFixture: true, extraScope: [skill], testGate });
@@ -117,7 +118,11 @@ test("clean rebase retains original independent review and requires exact succes
     { records, workspace: f.workspace, hostConfigurationSha256: host }), /fresh|review/i);
   await assert.rejects(verifyRebaseReview(unionInput, unionRef, async (item) => item.output === deltaReview.output ?
     { ...deltaHandoff, sessions: [deltaSession, 'another'] } : handoff, { records, workspace: f.workspace }), /one fresh/);
-});
+}
 
-test("sealed Goal-First PR-fix lineage reaches finish, rejects stale evidence and replays from committed archive", (t) => exerciseLineage(t, true));
-test("bounded PR remediation verifies regression and independent exact-head delta review", (t) => exerciseLineage(t, true, true));
+fixtureTest("clean rebase retains original independent review and requires exact successor gates", (t) =>
+  withPrivateFixtureParent(t, () => exerciseCleanRebase(t)));
+fixtureTest("sealed Goal-First PR-fix lineage reaches finish, rejects stale evidence and replays from committed archive", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, true)));
+fixtureTest("bounded PR remediation verifies regression and independent exact-head delta review", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, true, true)));

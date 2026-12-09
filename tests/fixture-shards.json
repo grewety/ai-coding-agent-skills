@@ -38,10 +38,10 @@
     10302
   ],
   "item55-pr-fix-lineage-goal-first.test.mjs": [
-    12541,
-    9822,
-    7000,
-    507
+    157220,
+    129496,
+    82671,
+    3948
   ],
   "item55-pr-fix-lineage-task-guided.test.mjs": [
     16606,
@@ -62,10 +62,10 @@
     8145
   ],
   "delivery-operations-briefs.test.mjs": [
-    50237,
-    49970,
-    48900,
-    49091
+    48588,
+    48794,
+    50619,
+    48997
   ],
   "review-incremental.test.mjs": [
     18977,
