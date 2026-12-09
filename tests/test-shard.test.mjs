@@ -61,7 +61,6 @@ const lineageSuites = [
 const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const briefsSuite = "delivery-operations-briefs.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
-const macosReplayHeadroom = 0.08;
 const readonlySuite = "run-readonly-review.test.mjs";
 const wave41TailCohorts = {
   win32: [
@@ -128,7 +127,7 @@ const wave25TailCohorts = {
   ],
 };
 
-function assertShardBalance(shards, platform, maxLoadRatio, wallLimit) {
+function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadroom) {
   assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
   const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
   assert.ok(Math.max(...loads) <= maxLoadRatio * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
@@ -140,11 +139,8 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit) {
     return Math.max(...lanes);
   });
   const peak = Math.max(...wallEstimates);
-  assert.ok(peak < wallLimit, `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
-  if (platform === "darwin") {
-    assert.ok(peak <= wallLimit * (1 - macosReplayHeadroom),
-      `Estimated macOS peak of ${peak} ms leaves less than 8% headroom under ${wallLimit} ms`);
-  }
+  assert.ok(peak <= wallLimit * (1 - minHeadroom),
+    `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
 
 test("darwin/2 historical replay keeps the two original hotspot cohorts on opposite shards", () => {
@@ -159,16 +155,17 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
     "delivery-operations-briefs.test.mjs", "delivery-runtime.test.mjs"]) {
     assert.ok(lineageCohort.includes(name), name);
   }
-  assertShardBalance(shards, "darwin", 1.005, 315_000);
+  assertShardBalance(shards, "darwin", 1.005, 315_000, 0.08);
 });
 
-// Wave 46 PR #453 (run 48295065248) supplies the file spans for the model.
-for (const [platform, total, maxLoadRatio, wallLimit] of [
-  ["win32", 8, 1.002, 175_000],
-  ["darwin", 4, 1.001, 160_000],
+// Wave 47 PR #458 (run 48302114308) supplies the file spans for the model.
+// Windows Protected Finish alone contributes 203,000 ms after rounding.
+for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
+  ["win32", 8, 1.002, 225_000, 0.09],
+  ["darwin", 4, 1.001, 160_000, 0.08],
 ]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
-    assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, maxLoadRatio, wallLimit);
+    assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, maxLoadRatio, wallLimit, minHeadroom);
   });
 
   test(`${platform}/${total} shards separate the hottest suites`, () => {
@@ -182,6 +179,7 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
     assert.ok(anchorPlacements.every(index => index >= 0), `Missing anchor suite: ${anchors.join(", ")}`);
     assert.equal(new Set(anchorPlacements).size, total, `Co-located anchor suites: ${anchors.join(", ")}`);
     if (platform === "win32") {
+      assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[0]));
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
@@ -203,6 +201,7 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
       assert.notEqual(shardOf(lineageSuites[1]), shardOf("delivery-runtime.test.mjs"));
       assert.notEqual(shardOf(lowTouchSuite), shardOf("operator-workflow.test.mjs"));
       assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf(directReviewSuites[0]));
+      assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf(directReviewSuites[1]));
       assert.notEqual(shardOf(lineageSuites[1]), shardOf(directReviewSuites[1]));
       for (const name of ["review-incremental.test.mjs", lowTouchSuite, directReviewSuites[0], lineageSuites[1]]) {
         assert.notEqual(shardOf(readonlySuite), shardOf(name), name);
@@ -245,19 +244,20 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-test("native job weights round Wave 46 hosted file spans up with a 100 ms floor", () => {
-  // Representative spans from PR #453, run 48295065248.
+test("native job weights round Wave 47 hosted file spans up with a 100 ms floor", () => {
+  // Representative spans from PR #458, run 48302114308.
   for (const [platform, file, span] of [
-    ["win32", briefsSuite, 162_651],
-    ["win32", "protected-finish.test.mjs", 157_229],
-    ["win32", lineageSuites[0], 86_705],
-    ["win32", lineageSuites[1], 117_140],
-    ["win32", readonlySuite, 144_286],
-    ["darwin", "protected-finish.test.mjs", 99_621],
-    ["darwin", lineageSuites[0], 85_989],
-    ["darwin", lineageSuites[1], 76_970],
-    ["darwin", readonlySuite, 57_632],
-    ["darwin", "openspec-references.test.mjs", 70],
+    ["win32", "protected-finish.test.mjs", 202_904],
+    ["win32", lineageSuites[0], 138_942],
+    ["win32", lineageSuites[1], 142_169],
+    ["win32", "delivery-runtime.test.mjs", 136_118],
+    ["win32", lowTouchSuite, 104_729],
+    ["darwin", "protected-finish.test.mjs", 64_452],
+    ["darwin", directReviewSuites[1], 121_056],
+    ["darwin", lineageSuites[0], 78_052],
+    ["darwin", lineageSuites[1], 57_144],
+    ["darwin", lowTouchSuite, 73_008],
+    ["win32", "bounded-worker.test.mjs", 93],
   ]) {
     assert.equal(shardWeights[platform][file], Math.ceil(span / 100) * 100);
   }
@@ -271,14 +271,11 @@ test("read-only review fixtures preserve the Wave 44 worker peak reduction", () 
   assert.ok(currentMax <= 0.70 * previousMax);
 });
 
-test("native job weights project the low-touch worker peak before rounding", () => {
+test("low-touch fixture workers preserve the Wave 47 peak and spread targets", () => {
   const loads = fixtureShards[lowTouchSuite];
   const peak = Math.max(...loads);
   assert.ok(peak <= 5_000, `Estimated peak in ms: ${peak}`);
   assert.ok(peak <= 1.05 * Math.min(...loads), `Estimated worker loads in ms: ${loads.join(", ")}`);
-  for (const [platform, span] of [["win32", 167_232], ["darwin", 61_834]]) {
-    assert.equal(shardWeights[platform][lowTouchSuite], Math.ceil(span * peak / 7_433 / 100) * 100);
-  }
 });
 
 test("lineage fixtures preserve the Wave 46 worker peak reductions", () => {
