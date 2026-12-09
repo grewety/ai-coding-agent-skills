@@ -949,13 +949,14 @@ quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 
 Current source versions are delivery 1.24.9 and `openspec-next` 0.11.2 in
 `openspec-development` 1.24.9, and core skill 0.38.8 in
-`autonomous-orchestration` 1.28.8. The `delivery-operations` bundle is 1.17.0,
-Supervisor is 1.11.5, and wiki sync is 1.11.0. Claim-enabled wiki projects use
+`autonomous-orchestration` 1.28.8. The `delivery-operations` bundle is 1.18.0,
+Supervisor is 1.11.5, and wiki sync is 1.12.0. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
 before publication. OpenSpec task and phase authority retain their own gates.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
 use the installed package for offline baseline previews and require separate
-authorization for vault and target-repository writes.
+authorization for vault and target-repository writes. Optional workspace setup
+follows the same [vault and product confirmation boundaries](delivery-operations.md#bootstrap-a-new-delivery-wiki).
 
 The delivery PR watcher can settle required checks or use `--settle-all` to
 wait for optional active checks at the same head. Review operators with held

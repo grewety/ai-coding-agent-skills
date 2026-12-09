@@ -184,6 +184,7 @@ function main() {
     if (command === "env-probe") {
       if (positionals.length !== 1 || optionNames.some((name) => !["root", "json", "report"].includes(name)) ||
           (values.json && values.report)) throw new Error(subcommandHelp[command]);
+      // Workspace observations share the existing private, read-only report path.
       const observation = envProbe(selectedRoot);
       console.log(values.json ? JSON.stringify(observation, null, 2) : renderOverview(observation));
       return;

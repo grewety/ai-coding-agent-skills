@@ -53,7 +53,7 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     assert.equal(observation.tools.python.command, windows ? "py" : "python");
     assert.equal(observation.multiplexers.tmux.reachable, windows ? null : true);
     assert.equal(observation.multiplexers.workspaces, null);
-    assert.equal(observation.projects[0].worktreePolicy, null);
+    assert.equal(observation.projects[0].worktreePolicy.mode, "primary-checkout");
     assert.equal(observation.ssh.transport, windows ? "windows-openssh-pipe" : "ssh-auth-sock");
     assert.equal(observation.projects[0].recordsRoot, platform === "darwin" ? "/fixture/custom-state/openspec-delivery/wiki" :
       windows ? paths.join(home, "AppData", "Local", "openspec-delivery", "wiki", "state") :
@@ -65,6 +65,136 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     for (const title of ["Vault & Git", "Registered Projects", "Local Environment & _meta/local.md",
       "Workspace & Multiplexer Setup", "Verification & Next Steps"]) assert.ok(output.includes(`## ${title}`));
     assert.match(output, /Optional — not configured/);
+  }
+});
+
+fixtureTest("env-probe reconciles workspace observations and product policies across operating systems", async () => {
+  const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
+  for (const platform of ["linux", "darwin", "win32"]) {
+    const windows = platform === "win32";
+    const paths = windows ? path.win32 : path.posix;
+    const home = windows ? "C:/Fixture" : "/fixture";
+    const bin = paths.join(home, "bin");
+    const vault = paths.join(home, "vault");
+    const repo = paths.join(home, "app");
+    const managed = paths.join(home, "managed");
+    const other = paths.join(home, "other");
+    const orca = platform === "linux" ? "orca-ide" : windows ? "orca.exe" : "orca";
+    const herdr = windows ? "hc.exe" : "herdr";
+    const installed = new Set([orca, herdr, ...(windows ? ["git.exe", "codex.cmd", "claude.exe", "herdr.exe"] :
+      ["git", "codex", "claude", "omp", "mastracode"])]);
+    const project = (key, root) => ({ project_key: key, project_path: "projects/" + key,
+      repository: "fixture/" + key, repository_root: root });
+    const localPath = paths.join(vault, privateNote);
+    const bindings = JSON.stringify([project("app", repo), project("managed", managed), project("other", other)]);
+    const configRoot = paths.join(home, "config-override");
+    const cacheRoot = paths.join(home, "cache-override");
+    const files = new Map([
+      [localPath, `---\nprojects: ${bindings}\n---\n\n## Workspace & Worktree Policy\n- app: external-adr005\n- Host label: workspace-secret\n`],
+      [paths.join(repo, "orca.yaml"), "scripts:\n  setup: |\n    never-emit-hook-secret\n"],
+      [paths.join(configRoot, "host.json"), '{"schemaVersion":1,"private":"never-emit-host-secret"}'],
+      ...["package.json", "pnpm-lock.yaml", "pyproject.toml", "Cargo.toml", "go.mod"]
+        .map((file) => [paths.join(repo, file), "never-emit-manifest-secret"]),
+      [paths.join(managed, "package-lock.json"), "{}"],
+    ]);
+    const calls = [];
+    let offline = false;
+    let invalidOrca = false;
+    const json = (value) => ({ status: 0, stdout: JSON.stringify(value) });
+    const config = {
+      platform, home,
+      env: { PATH: bin, OPENSPEC_DELIVERY_CONFIG_ROOT: configRoot, OPENSPEC_DELIVERY_CACHE_ROOT: cacheRoot,
+        OPENSPEC_DELIVERY_RECORDS_ROOT: "", API_TOKEN: "sentinel-secret" },
+      filesystem: {
+        statSync: (file) => ({ isFile: () => installed.has(paths.basename(file)) }),
+        lstatSync: (file) => files.has(file) ? { isFile: () => true } : undefined,
+        accessSync() {},
+        readdirSync: () => [],
+      },
+      containedPath: (base, leaf) => paths.join(base, leaf),
+      readFileBytes: (file) => files.has(file) ? Buffer.from(files.get(file)) : null,
+      command(file, args, options) {
+        const name = paths.basename(file);
+        calls.push({ name, args, options });
+        if (args[0] === "--version") return { status: 0, stdout: "1.2.3" };
+        if (args.includes("check-ignore") || args.includes("ls-files")) return { status: 0, stdout: "" };
+        if (name === orca) {
+          if (offline) return { status: null, error: { code: "ETIMEDOUT" } };
+          if (invalidOrca) return { status: 0, stdout: "invalid-orca-secret" };
+          if (args[0] === "repo") return json({ ok: true, result: { repos: [
+            { id: "wiki-id", path: vault, externalWorktreeVisibilityLegacy: false },
+            { id: "app-id", path: repo, externalWorktreeVisibility: "show" },
+            { id: "managed-id", path: managed, externalWorktreeVisibility: "hide", hookSettings: { scripts: { setup: "local-hook-secret" } } },
+          ] } });
+          return json({ result: { worktrees: [
+            { id: "app-id::cache", path: paths.join(cacheRoot, "worktrees", "one") },
+            { repoId: "managed-id", path: paths.join(home, "orca", "two"), ownership: "orca-managed" },
+          ] } });
+        }
+        if (name === herdr) {
+          if (offline) return windows ? json({ running: false }) : { status: 1, stderr: "offline-secret" };
+          if (windows) return args[0] === "server" ? json({ core: { id: "active-core" }, pid: 123 }) :
+            json({ terminals: [{ address: "t5", cwd: vault }, { address: "remote/t5", cwd: repo }] });
+          if (args[0] === "integration") return { status: 0, stdout: [
+            "codex: current (v2)", "claude: not installed", "omp: outdated (v1)",
+            "mastracode: not installed", "hermes: not installed", "unknown: integration-secret",
+          ].join("\n") };
+          return json({ result: { workspaces: [{ cwd: vault }, { cwd: repo, label: "workspace-label-secret" }] } });
+        }
+        return { status: 1 };
+      },
+      vaultRoot: () => vault, baseline: () => ({ status: "recorded", runtimeVerified: true }),
+      wikiCheck: () => [], verifyPrivate() {}, repositoryState: () => "verified",
+    };
+    const observation = envProbe(vault, config);
+    const [wikiProject, appProject, managedProject, otherProject] = observation.projects;
+    assert.equal(observation.schemaVersion, 1);
+    assert.equal(observation.multiplexers.workspaces.orca.command, orca.replace(/\.exe$/, ""));
+    assert.equal(observation.multiplexers.workspaces.orca.status, "reachable");
+    assert.equal(observation.multiplexers.workspaces.herdr.mode, windows ? "windows-core" : "posix-standalone");
+    assert.equal(observation.multiplexers.workspaces.herdr.status, "reachable");
+    assert.deepEqual(observation.multiplexers.workspaces.herdr.integrations, windows ?
+      { codex: "unverified", claude: "unverified" } : { codex: "installed", claude: "missing", omp: "installed", mastracode: "missing" });
+    assert.equal(wikiProject.worktreePolicy.orca.externalWorktreeVisibility, "inherit");
+    assert.equal(wikiProject.worktreePolicy.herdr.registered, windows ? null : true);
+    assert.equal(wikiProject.worktreePolicy.herdr.coreTerminalObserved, windows ? true : null);
+    assert.equal(appProject.worktreePolicy.herdr.coreTerminalObserved, windows ? false : null);
+    assert.equal(appProject.worktreePolicy.mode, "external-adr005");
+    assert.equal(appProject.worktreePolicy.modeSource, "private-note");
+    assert.equal(appProject.worktreePolicy.orca.externalWorktreeVisibility, "show");
+    assert.equal(appProject.worktreePolicy.setupHook.repoTracked, true);
+    assert.equal(appProject.configRoot, configRoot);
+    assert.equal(appProject.hostConfig.schemaVersion, 1);
+    assert.deepEqual(appProject.worktreePolicy.toolchainManifests, ["package.json", "pnpm-lock.yaml", "pyproject.toml", "Cargo.toml", "go.mod"]);
+    assert.equal(managedProject.worktreePolicy.mode, "orca-managed");
+    assert.equal(managedProject.worktreePolicy.orca.externalWorktreeVisibility, "hide");
+    assert.equal(managedProject.worktreePolicy.setupHook.localHookDetected, true);
+    assert.equal(otherProject.worktreePolicy.mode, "unconfigured");
+    assert.equal(otherProject.worktreePolicy.recommendedMode, "external-adr005");
+    assert.equal(otherProject.worktreePolicy.orca.registered, false);
+    assert.ok(calls.every(({ options }) => options.shell === false && options.timeout === 3000 && !options.env.API_TOKEN));
+    if (windows) assert.ok(calls.filter(({ name, args }) => name === herdr && args[0] !== "--version")
+      .every(({ options }) => options.env.XDG_STATE_HOME === paths.join(bin, herdr)));
+    const runtimeCalls = () => calls.filter(({ name, args }) => [orca, herdr].includes(name) && args[0] !== "--version")
+      .map(({ args }) => args.join(" "));
+    assert.deepEqual(runtimeCalls(), ["repo list --json", "worktree list --json", ...(windows ?
+      ["server status --json", "ls --json"] : ["integration status", "workspace list"])]);
+    const report = renderOverview(observation);
+    assert.match(report, /Workspace & Multiplexer Setup[\s\S]*primary-checkout[\s\S]*external-adr005[\s\S]*tracked orca\.yaml/);
+    assert.match(report, /Manual UI or host steps/);
+    if (!windows) assert.match(report, /herdr integration install claude/);
+    assert.doesNotMatch(JSON.stringify(observation) + report, /-secret/);
+    invalidOrca = true;
+    const invalid = envProbe(vault, config);
+    assert.equal(invalid.multiplexers.workspaces.orca.status, "runtime_unavailable");
+    assert.equal(invalid.projects[0].worktreePolicy.orca.registered, null);
+    offline = true;
+    calls.length = 0;
+    const unavailable = envProbe(vault, config);
+    assert.deepEqual(runtimeCalls(), ["repo list --json", ...(windows ? ["server status --json"] : ["integration status", "workspace list"])]);
+    assert.equal(unavailable.multiplexers.workspaces.herdr.status, "runtime_unavailable");
+    assert.equal(unavailable.projects[1].worktreePolicy.mode, "external-adr005");
+    assert.match(renderOverview(unavailable), /runtime_unavailable/);
   }
 });
 
@@ -84,7 +214,8 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   const configuration = { schemaVersion: 4, reviewer: { client: "claude", model: "claude-opus-5-5", token: "secret-one" },
     env: { ANTHROPIC_API_KEY: "secret-two" }, apiKey: "secret-three" };
   await writeFile(host, JSON.stringify(configuration));
-  const env = { ...process.env, XDG_CONFIG_HOME: config };
+  const env = { ...process.env, XDG_CONFIG_HOME: config, OPENSPEC_DELIVERY_CONFIG_ROOT: "",
+    OPENSPEC_DELIVERY_RECORDS_ROOT: path.join(root, "records"), OPENSPEC_DELIVERY_CACHE_ROOT: path.join(root, "cache") };
   const probe = () => envProbe(vault, { env, command: (file, args, options) =>
     args.includes("-C") ? childProcess.spawnSync(file, args, options) : {} });
   const before = await snapshotFiles(vault);
@@ -93,6 +224,9 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     frontmatterFormat: "block-yaml", bodyState: "populated", projectCount: 1 });
   const hostConfig = report.projects[1].hostConfig;
   assert.equal(report.projects[1].reciprocalPointerStatus, "verified");
+  assert.equal(report.projects[1].configRoot, hostDir);
+  assert.equal(report.projects[1].recordsRoot, env.OPENSPEC_DELIVERY_RECORDS_ROOT);
+  assert.equal(report.projects[1].worktreesRoot, path.join(env.OPENSPEC_DELIVERY_CACHE_ROOT, "worktrees"));
   assert.equal(hostConfig.reviewerModel, "claude-opus-5-5");
   assert.match(hostConfig.configurationSha256, /^[a-f0-9]{64}$/);
   assert.doesNotMatch(JSON.stringify(report), /secret-(?:one|two|three)|never-print-note-secret/);
@@ -104,8 +238,12 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   const tracked = probe();
   assert.equal(tracked.localConfig.safe, false);
   assert.equal(tracked.localConfig.untracked, false);
+  assert.equal(tracked.localConfig.bodyState, "unverified");
   assert.equal(tracked.projects.length, 1);
   gitIn(vault, "rm", "--cached", "-f", "--", privateNote);
+  await write(vault, privateNote, "invalid private binding\n");
+  assert.equal(probe().localConfig.bodyState, "unverified");
+  await write(vault, privateNote, yaml);
   await rename(path.join(vault, privateNote), path.join(root, "private-target.md"));
   await rename(host, path.join(root, "host-target.json"));
   try {
@@ -118,6 +256,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   }
   const linked = probe();
   assert.equal(linked.localConfig.safe, false);
+  assert.equal(linked.localConfig.bodyState, "unverified");
   assert.equal(linked.projects.length, 1);
   await write(vault, "replacement.md", yaml);
   await rm(path.join(vault, privateNote));
@@ -205,7 +344,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.11.0");
+  assert.equal(upgraded.recorded.skill_version, "1.12.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

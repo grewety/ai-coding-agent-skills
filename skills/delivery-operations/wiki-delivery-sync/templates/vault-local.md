@@ -27,7 +27,9 @@ projects:
 
 ## Workspace & Worktree Policy
 
-- Optional. Record approved workspace choices and worktree conventions when configured.
+- Wiki workspace: primary checkout. Record the approved runtime and workspace label if configured.
+- For each approved product policy, record one entry using the registered project key, such as `- sample-widget: external-adr005`. The other supported mode is `orca-managed`.
+- Record the active standalone or Core binding, approved hook source and pending UI steps in this private note.
 
 ## Provisioned & Pending on This Host
 
