@@ -62,6 +62,7 @@ test("lifecycle action help takes precedence over strict option validation", t =
 test("lifecycle leaves string option values and grouped short flags to strict parsing", () => {
   for (const [args, diagnostic] of [
     [["create", "--branch", "-h"], /Option '--branch' argument is ambiguous/],
+    [["create", "--branch", "--", "--help"], /Option '--branch' argument is ambiguous/],
     [["create", "--base", "--help"], /Option '--base' argument is ambiguous/],
     [["retire", "--base", "--help"], /Unknown option '--base'/],
     [["retire", "-hj"], /Unknown option '-j'/],

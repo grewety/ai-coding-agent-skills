@@ -117,6 +117,30 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   }
 });
 
+test("candidate report rejects leading output and keeps strict JSON validation", async (t) => {
+  const { root, args } = await fixture(t);
+  const checkFile = path.join(root, "candidate.json");
+  const options = [...args, "--dry-run", "--check-candidate", checkFile];
+  const report = '{"ok":true,"checks":{}}';
+  for (const invalid of [
+    `\n> ai-coding-agent-skills@1.0.0 check:candidate\n> node scripts/check-candidate.mjs --json\n\n${report}\n`,
+    `candidate check complete\n${report}`,
+    `\`\`\`json\ncandidate check complete\n${report}\n\`\`\``,
+    "[{\"ok\":true}]",
+  ]) {
+    await writeFile(checkFile, invalid);
+    await assert.rejects(runReview(options), {
+      message: `Expected a JSON object in --check-candidate ${JSON.stringify(checkFile)}. ` +
+        "Remove any leading output, such as an npm run banner, by generating the report with " +
+        "node scripts/check-candidate.mjs --json.",
+    });
+  }
+  for (const invalid of ['{"ok":false,"ok":true}', '{"ok":true,}', `${report}\nunexpected output`]) {
+    await writeFile(checkFile, invalid);
+    await assert.rejects(runReview(options), /Invalid or duplicate JSON fields/);
+  }
+});
+
 test("delta prompts accept both verdict formats and isolate follow-up changes", async (t) => {
   const { root, args, git, first, base, head } = await fixture(t);
   const priorFile = path.join(root, "prior.json");

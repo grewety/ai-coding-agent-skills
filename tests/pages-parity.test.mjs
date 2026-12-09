@@ -24,6 +24,7 @@ test('Pages parity CLI help respects string option values and the terminator', (
     [['--', '--help'], /Invalid parity bounds/],
     [['--concurrency', '-h'], /Option '--concurrency' argument is ambiguous/],
     [['--concurrency', '--help'], /Option '--concurrency' argument is ambiguous/],
+    [['--concurrency', '--', '--help'], /Option '--concurrency' argument is ambiguous/],
   ]) {
     const result = spawnSync(process.execPath, [cli, process.cwd(), 'https://example.invalid/', ...args],
       { encoding: 'utf8' });

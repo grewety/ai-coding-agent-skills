@@ -245,6 +245,7 @@ const commonOptions = {
 const createOptions = { ...commonOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" } };
 
 function hasActionHelp(args) {
+  // Stop even if `--` follows a string option. Strict parsing rejects it as an ambiguous value.
   const terminator = args.indexOf("--");
   const end = terminator === -1 ? args.length : terminator;
   for (let index = 0; index < end; index++) {
