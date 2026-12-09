@@ -242,16 +242,28 @@ const commonOptions = {
   help: { type: "boolean", short: "h" },
 };
 
+const createOptions = { ...commonOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" } };
+
+function hasActionHelp(args) {
+  const terminator = args.indexOf("--");
+  const end = terminator === -1 ? args.length : terminator;
+  for (let index = 0; index < end; index++) {
+    const arg = args[index];
+    if (arg === "--help" || arg === "-h") return true;
+    // Both actions reserve known string-option values before strict parsing.
+    if (arg.startsWith("--") && createOptions[arg.slice(2)]?.type === "string") index++;
+  }
+  return false;
+}
+
 function main([action, ...args]) {
   if (action === "--help" || action === "-h") return console.log(usage.trimEnd());
   if (action !== "create" && action !== "retire") {
     throw new Error("Usage: worktree-lifecycle.mjs <create|retire> --repo <path> --worktree <path>");
   }
-  const terminator = args.indexOf("--");
-  const optionArgs = terminator === -1 ? args : args.slice(0, terminator);
-  if (optionArgs.includes("--help") || optionArgs.includes("-h")) return console.log(usage.trimEnd());
+  if (hasActionHelp(args)) return console.log(usage.trimEnd());
   const options = action === "create"
-    ? { ...commonOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" } }
+    ? createOptions
     : { ...commonOptions, "delete-branch": { type: "boolean" }, "force-branch": { type: "boolean" } };
   const { values } = parseArgs({ args, options, allowNegative: true });
   if (values.help) return console.log(usage.trimEnd());

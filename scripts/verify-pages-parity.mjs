@@ -65,12 +65,28 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
   return { ok: failures.length === 0, files: files.length, matched: files.length - failures.length, failures };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+const usage = 'Usage: verify-pages-parity.mjs ABSOLUTE_DIRECTORY BASE_URL [RETRIES] [DELAY_MS] [CONCURRENCY | --concurrency N]';
+const options = { concurrency: { type: "string", multiple: true } };
+
+function hasHelp(args) {
+  const terminator = args.indexOf("--");
+  const end = terminator === -1 ? args.length : terminator;
+  for (let index = 0; index < end; index++) {
+    const arg = args[index];
+    if (arg === "--help" || arg === "-h") return true;
+    if (arg === "--concurrency") index++;
+  }
+  return false;
+}
+
+async function main(args) {
+  if (hasHelp(args)) {
+    console.log(usage + '\n\n  --help, -h  Show this help');
+    return;
+  }
   try {
-    const { positionals, values } = parseArgs({
-      allowPositionals: true, options: { concurrency: { type: "string", multiple: true } },
-    });
-    if (positionals.length < 2 || positionals.length > 5) throw new Error('Usage: verify-pages-parity.mjs ABSOLUTE_DIRECTORY BASE_URL [RETRIES] [DELAY_MS] [CONCURRENCY | --concurrency N]');
+    const { positionals, values } = parseArgs({ args, allowPositionals: true, options });
+    if (positionals.length < 2 || positionals.length > 5) throw new Error(usage);
     const [directory, base, retries, delayMs, positionalConcurrency] = positionals;
     const flags = values.concurrency ?? [];
     if (flags.length > 1 || (flags.length && positionalConcurrency !== undefined)) {
@@ -88,4 +104,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
   } catch (error) { console.log(JSON.stringify({ ok: false, error: error.message })); process.exitCode = 1; }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  await main(process.argv.slice(2));
 }

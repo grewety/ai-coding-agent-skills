@@ -59,6 +59,23 @@ test("lifecycle action help takes precedence over strict option validation", t =
   assert.deepEqual(fs.readdirSync(root), []);
 });
 
+test("lifecycle leaves string option values and grouped short flags to strict parsing", () => {
+  for (const [args, diagnostic] of [
+    [["create", "--branch", "-h"], /Option '--branch' argument is ambiguous/],
+    [["create", "--base", "--help"], /Option '--base' argument is ambiguous/],
+    [["retire", "--base", "--help"], /Unknown option '--base'/],
+    [["retire", "-hj"], /Unknown option '-j'/],
+  ]) {
+    assert.throws(() => run(process.cwd(), process.execPath, lifecycleCli, ...args), error => {
+      assert.equal(error.status, 1);
+      assert.equal(error.stdout, "");
+      assert.match(error.stderr, diagnostic);
+      return true;
+    });
+  }
+  assert.match(run(process.cwd(), process.execPath, lifecycleCli, "create", "--branch=-h", "--help"), /^Usage:/);
+});
+
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lifecycle-"));
   const repo = path.join(root, "primary");

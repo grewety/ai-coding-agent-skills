@@ -11,6 +11,30 @@ import { MAX_PAGES_FILE_BYTES, verifyPagesParity } from '../scripts/verify-pages
 
 const cli = fileURLToPath(new URL('../scripts/verify-pages-parity.mjs', import.meta.url));
 
+test('Pages parity CLI help respects string option values and the terminator', () => {
+  for (const flag of ['--help', '-h']) {
+    const help = spawnSync(process.execPath, [cli, flag], { encoding: 'utf8' });
+    assert.ifError(help.error);
+    assert.equal(help.status, 0);
+    assert.equal(help.stderr, '');
+    assert.match(help.stdout, /^Usage: verify-pages-parity\.mjs .*--concurrency/);
+    assert.match(help.stdout, /--help, -h/);
+  }
+  for (const [args, diagnostic] of [
+    [['--', '--help'], /Invalid parity bounds/],
+    [['--concurrency', '-h'], /Option '--concurrency' argument is ambiguous/],
+    [['--concurrency', '--help'], /Option '--concurrency' argument is ambiguous/],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, process.cwd(), 'https://example.invalid/', ...args],
+      { encoding: 'utf8' });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, JSON.stringify(args));
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, false);
+    assert.match(report.error, diagnostic);
+  }
+});
+
 test('default Pages reader accepts an aliased distribution root', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'parity-alias-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -42,10 +66,13 @@ test('default Pages reader rejects a file over the configured limit before fetch
   }), { message: 'Unsafe or oversized artifact' });
 });
 
-test('Pages parity forwards the default 100 MiB limit to the reader', async () => {
-  const directory = fileURLToPath(new URL('./fixtures/', import.meta.url));
+test('Pages parity forwards the default 100 MiB limit to the reader', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'parity-default-limit-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'index.html');
   const limits = [];
   const bytes = Buffer.from('expected');
+  await writeFile(file, bytes);
   const result = await verifyPagesParity({
     directory, base: 'https://example.invalid/',
     reader: async (_file, maxBytes) => {
@@ -55,9 +82,8 @@ test('Pages parity forwards the default 100 MiB limit to the reader', async () =
     fetcher: async () => ({ status: 200, arrayBuffer: async () => bytes }),
   });
   assert.equal(MAX_PAGES_FILE_BYTES, 100 * 1024 * 1024);
-  assert.ok(limits.length > 0);
-  assert.deepEqual(new Set(limits), new Set([MAX_PAGES_FILE_BYTES]));
-  assert.deepEqual(result, { ok: true, files: limits.length, matched: limits.length, failures: [] });
+  assert.deepEqual(limits, [MAX_PAGES_FILE_BYTES]);
+  assert.deepEqual(result, { ok: true, files: 1, matched: 1, failures: [] });
 });
 
 test('invalid API file size limits fail before parity work', async () => {

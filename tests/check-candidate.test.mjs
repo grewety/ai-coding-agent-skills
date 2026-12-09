@@ -283,6 +283,28 @@ test("native matrix checks publishing pins and hardening coverage independently"
   assert.deepEqual(legacyMac.failures, [".github/workflows/ci.yml must schedule four macos-latest shards"]);
 });
 
+test("native matrix requires eight Windows shards even when publishing agrees", async t => {
+  const { repo, put } = await fixture(t);
+  const [ciFile, publishingFile, hardeningFile] = [
+    ".github/workflows/ci.yml", "tests/publishing.test.mjs", "tests/workflow-hardening.test.mjs",
+  ];
+  const [ci, publishing, hardening] = await Promise.all(
+    [ciFile, publishingFile, hardeningFile].map(file => readFile(path.join(root, file), "utf8")),
+  );
+  await put(hardeningFile, hardening);
+  for (const count of [4, 6]) {
+    const windowsRow = /^.*os: windows-latest, shard: (\d+),.*\r?\n/gm;
+    await put(ciFile, ci.replace(windowsRow, (row, shard) =>
+      Number(shard) > count ? "" : row.replace("total_shards: 8", `total_shards: ${count}`)
+        .replace("/8)", `/${count})`)));
+    const pairs = Array.from({ length: count }, (_, index) => [index + 1, count]);
+    await put(publishingFile, publishing.replace(/\[\[1, 8\].*?\]\]/, JSON.stringify(pairs)));
+    const result = report();
+    checkMatrixParity(repo, result);
+    assert.deepEqual(result.failures, [`${ciFile} must schedule eight windows-latest shards`]);
+  }
+});
+
 test("candidate preflight reports dynamic filesystem sinks across Git change states", async t => {
   const { repo, put } = await fixture(t);
   const git = (...args) => execFileSync("git", [
