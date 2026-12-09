@@ -272,7 +272,7 @@ The worktree review CLI SHALL remove at most one optional leading UTF-8 BOM, rej
 
 ### Requirement: Isolated worktree dependencies
 
-The lifecycle CLI SHALL support `create --copy-node-modules` as a mode mutually exclusive with either explicit dependency link option. Copying SHALL require a real primary `node_modules` directory and rebase eligible links within the copy. Existing link and skip modes SHALL retain their behavior. Retirement SHALL verify the primary YAML package witness in both link and copy-removal modes.
+The CLI SHALL support `create --copy-node-modules` exclusively of explicit link options. Copying SHALL require a real primary `node_modules` directory and rebase eligible links. Copied links SHALL resolve within the copy. Dangling or escaping source links SHALL prevent copying before worktree or branch creation. Existing link and skip modes SHALL retain their behavior. Retirement SHALL verify the primary YAML witness in link and copy-removal modes.
 
 #### Scenario: Make an isolated dependency copy
 
