@@ -4,6 +4,7 @@ import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { change, current, currentSpec, fixture, gateArgv, own } from "./delivery-runtime-setup.mjs";
 import { gateFixture } from "./delivery-runtime-fixtures.mjs";
+import { withPrivateFixtureParent } from "./helpers/private-temp.mjs";
 import { jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { createRepresentation, sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { candidate, committedPostimages, policyContext, prFixRange, proveTaskCompletion } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
@@ -23,10 +24,17 @@ test("propose-to-freeze admits declared mechanical companions and rejects undecl
   assert.throws(() => candidate({ ...input, head: bad }), /scope drift/);
 });
 
-test("Task-Guided PR-fix readiness preserves ordered gates and verified evidence", (t) => exerciseLineage(t, false, false, "readiness"));
-test("Task-Guided PR-fix receipt and forged-gate controls preserve ordered gates and verified evidence", (t) => exerciseLineage(t, false, false, "receipt-and-forged"));
+test("Task-Guided PR-fix readiness preserves ordered gates and verified evidence", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, false, false, "readiness")));
+test("Task-Guided PR-fix receipt preserves ordered gates and verified evidence", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, false, false, "receipt")));
+test("Task-Guided PR-fix lineage rejects forged gate authority at receipt replay", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, false, false, "forged")));
 
-test("targeted Task-Guided finish accepts lowercase progress and binds only newly checked tasks to the packet", async (t) => {
+test("targeted Task-Guided finish accepts lowercase progress and binds only newly checked tasks to the packet", (t) =>
+  withPrivateFixtureParent(t, () => exerciseTargetedFinish(t)));
+
+async function exerciseTargetedFinish(t) {
   const f = await fixture(t, { integratedOptIn: false, lowTouch: true });
   const { repo, workspace } = f;
   const git = (...args) => f.git(workspace, ...args);
@@ -149,4 +157,4 @@ test("targeted Task-Guided finish accepts lowercase progress and binds only newl
   const changedMode = git("rev-parse", "HEAD");
   assert.throws(() => proveTaskCompletion({ ...input, head: changedMode }, reviewedAncestor, acceptedTaskIds),
     /task file mode|Planning content changed/);
-});
+}

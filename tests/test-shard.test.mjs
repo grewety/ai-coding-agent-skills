@@ -71,6 +71,13 @@ const wave41TailCohorts = {
   // PR #428, macOS job 1/4.
   darwin: [[lowTouchSuite, directReviewSuites[0], lineageSuites[0]]],
 };
+const wave42TailCohorts = {
+  win32: [
+    ["protected-finish.test.mjs", "delivery-operations-supervisor.test.mjs", "review-incremental.test.mjs"],
+    [lowTouchSuite, "delivery-runtime.test.mjs"],
+  ],
+  darwin: [["operator-workflow.test.mjs", directReviewSuites[0]]],
+};
 const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
   darwin: [
@@ -136,8 +143,8 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
   assertShardBalance(shards, "darwin", 1.005, 300_000);
 });
 
-// Wave 41 PR #428 (run 48253465215) supplies the file spans for the model.
-for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4, 145_000]]) {
+// Wave 42 PR #433 (run 48261730457) supplies the file spans for the model.
+for (const [platform, total, wallLimit] of [["win32", 8, 195_000], ["darwin", 4, 145_000]]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
     assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, 1.001, wallLimit);
   });
@@ -183,7 +190,7 @@ for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4,
       assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
     }
     for (const cohort of [...formerTailCohorts[platform], ...wave23TailCohorts[platform],
-      ...wave25TailCohorts[platform], ...wave41TailCohorts[platform]]) {
+      ...wave25TailCohorts[platform], ...wave41TailCohorts[platform], ...wave42TailCohorts[platform]]) {
       const placements = cohort.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
       assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
@@ -214,19 +221,33 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-test("Goal-First lineage weights round the measured Windows worker and proportional macOS span up to 100 ms", () => {
-  const file = lineageSuites[0];
-  const maxWorkerMs = Math.max(...fixtureShards[file]);
-  // Goal-First file spans from Wave 41 PR #428, run 48253465215.
-  const windowsSpanMs = 156_009;
-  const macosSpanMs = 56_550;
-  assert.ok(maxWorkerMs > windowsSpanMs, "Expected the Wave 41 calibration to increase the hosted spans");
-  assert.equal(shardWeights.win32[file], Math.ceil(maxWorkerMs / 100) * 100);
-  const projectedMacosMs = macosSpanMs * (maxWorkerMs / windowsSpanMs);
-  assert.equal(shardWeights.darwin[file], Math.ceil(projectedMacosMs / 100) * 100);
+test("native job weights round Wave 42 file spans up with a 100 ms floor", () => {
+  // Representative spans from PR #433, run 48261730457.
+  for (const [platform, file, span] of [
+    ["win32", "protected-finish.test.mjs", 189_490],
+    ["win32", directReviewSuites[0], 50_890],
+    ["darwin", "operator-workflow.test.mjs", 74_809],
+    ["darwin", "openspec-references.test.mjs", 45],
+  ]) {
+    assert.equal(shardWeights[platform][file], Math.ceil(span / 100) * 100);
+  }
 });
 
-for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", lineageSuites[0]]) {
+test("native job weights project the two lineage worker loads before rounding", () => {
+  // PR #433 spans and local pre-split maximum worker loads in milliseconds.
+  for (const [file, previousMax, windowsSpan, macosSpan] of [
+    [lineageSuites[0], 157_220, 90_987, 42_067],
+    [lineageSuites[1], 227_979, 171_451, 75_585],
+  ]) {
+    const currentMax = Math.max(...fixtureShards[file]);
+    assert.ok(currentMax < previousMax, `${file} worker load did not decrease`);
+    for (const [platform, span] of [["win32", windowsSpan], ["darwin", macosSpan]]) {
+      assert.equal(shardWeights[platform][file], Math.ceil(span * currentMax / previousMax / 100) * 100);
+    }
+  }
+});
+
+for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", ...lineageSuites]) {
   test(`${file} uses two workers on low-CPU Linux and four at native capacity`, () => {
     assert.equal(fixtureWorkerCount(file, "linux", 1), 1);
     for (const capacity of [2, 3, 4]) assert.equal(fixtureWorkerCount(file, "linux", capacity), 2);
@@ -240,7 +261,7 @@ for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", line
 }
 
 for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3],
-  [briefsSuite, 4], [lineageSuites[0], 4]]) {
+  [briefsSuite, 4], ...lineageSuites.map(file => [file, 4])]) {
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
     const runner = new URL("./test-shards.mjs", import.meta.url).href;
     const suite = new URL(file, import.meta.url).href;
@@ -258,19 +279,21 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
     assert.equal(status, 0, stderr);
     const frames = stdout.split(/\r?\n/).filter(line => line.startsWith(marker));
     assert.equal(frames.length, 1, stdout);
-    const durations = JSON.parse(frames[0].slice(marker.length)).map(name => {
+    const names = JSON.parse(frames[0].slice(marker.length));
+    assert.equal(new Set(names).size, names.length, `${file} has duplicate fixture registrations`);
+    if (lineageSuites.includes(file)) assert.equal(names.length, 5);
+    const durations = names.map(name => {
       assert.ok(Object.hasOwn(fixtureDurations, name), `${file} has no recorded duration for "${name}"`);
       const duration = fixtureDurations[name];
       assert.ok(Number.isSafeInteger(duration) && duration > 0, `Invalid duration for "${name}"`);
       return duration;
     });
-    if (file === lineageSuites[0]) assert.equal(durations.length, count);
-    else assert.ok(durations.length > count);
+    assert.ok(durations.length > count);
     const workers = fixtureShards[file];
     assert.equal(workers.length, count);
     assert.equal(workers.reduce((sum, duration) => sum + duration, 0),
       durations.reduce((sum, duration) => sum + duration, 0));
-    if (file === briefsSuite || file === lineageSuites[0]) {
+    if (file === briefsSuite || lineageSuites.includes(file)) {
       const expectedLoads = Array(count).fill(0);
       for (const duration of durations.toSorted((a, b) => b - a)) {
         const lightest = expectedLoads.indexOf(Math.min(...expectedLoads));

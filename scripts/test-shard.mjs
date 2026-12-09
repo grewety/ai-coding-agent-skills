@@ -5,10 +5,9 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Both native
-// weight tables use Wave 41 PR #428 (run 48253465215) file spans rounded to
-// 100 ms, with a 100 ms minimum. Goal-First lineage was already split on
-// the measured runners. Both platform spans include the proportional
-// increase from the longest remeasured Windows fixture worker, rounded up.
+// weight tables use Wave 42 PR #433 (run 48261730457) file spans rounded up
+// to 100 ms. The two lineage weights incorporate the remeasured fixture
+// layouts using the projection documented in the change design.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -65,6 +64,9 @@ const hotspotGroups = new Map([
     ["review-incremental.test.mjs", "openspec-integration.test.mjs"],
     ["review-incremental.test.mjs", "review-direct-receipts.test.mjs"],
     ["openspec-integration.test.mjs", reviewSuites[0]],
+    // Wave 42 Windows jobs 8/8 and 7/8 paired these long-running suites.
+    ["protected-finish.test.mjs", "delivery-operations-supervisor.test.mjs", "review-incremental.test.mjs"],
+    ["low-touch-delivery.test.mjs", "delivery-runtime.test.mjs"],
   ]],
   ["darwin/2", macosReplayCohorts[0].flatMap(left => macosReplayCohorts[1].map(right => [left, right]))],
   ["darwin/4", [
@@ -82,6 +84,8 @@ const hotspotGroups = new Map([
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
     ["protected-finish.test.mjs", reviewSuites[0]],
     [lineageSuites[1], reviewSuites[1]],
+    // Wave 42 macOS job 4/4 paired these suites.
+    ["operator-workflow.test.mjs", reviewSuites[0]],
   ]],
 ]);
 
