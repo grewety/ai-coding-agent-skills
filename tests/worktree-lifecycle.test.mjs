@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import * as fs from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -228,6 +229,44 @@ test("copy failure cleans partial staging and identifies the created worktree an
   assert.ok(fs.lstatSync(alias).isSymbolicLink());
 });
 
+test("copy failure reports refused staging cleanup and preserves the copy cause", async t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const { createWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const copyError = new Error("fixture copy failure");
+  const cleanupError = new Error("fixture staging removal refused");
+  let stage;
+  const copyFile = t.mock.method(fs, "copyFileSync", (_source, destination) => {
+    stage = path.dirname(path.dirname(destination));
+    throw copyError;
+  });
+  const remove = t.mock.method(fs, "rmSync", directory => {
+    assert.equal(directory, stage);
+    throw cleanupError;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => createWorktree({ repo, worktree, branch: "topic", copyNodeModules: true }), error => {
+      assert.equal(path.dirname(stage), worktree);
+      assert.match(path.basename(stage), /^\.node-modules-/);
+      assert.ok(error.message.includes(`Worktree ${worktree} and branch topic were created`));
+      const diagnostic = `${copyError.message}. Could not clean up dependency staging at ${stage}: ${cleanupError.message}`;
+      assert.ok(error.message.includes(diagnostic));
+      assert.equal(error.cause.message, diagnostic);
+      assert.equal(error.cause.cause, copyError);
+      return true;
+    });
+  } finally {
+    copyFile.mock.restore();
+    remove.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(remove.mock.callCount(), 1);
+  assert.ok(fs.lstatSync(stage).isDirectory());
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
+  assert.equal(fs.existsSync(link), false);
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
 test("copy retirement refuses a dangling link before modifying local dependencies", t => {
   const { repo, worktree, link, manifest } = fixture(t);
   lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
@@ -248,8 +287,9 @@ test("copy retirement refuses a dangling link before modifying local dependencie
   }
 });
 
-test("copy retirement allows dependency links to paths elsewhere in the verified worktree", t => {
+test("copy retirement preserves dependency link targets elsewhere in the verified worktree", async t => {
   const { repo, worktree, link, manifest } = fixture(t);
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
   fs.mkdirSync(path.join(repo, "tracked"));
   fs.writeFileSync(path.join(repo, "tracked", "witness"), "primary tracked file");
   git(repo, "add", "tracked");
@@ -258,7 +298,22 @@ test("copy retirement allows dependency links to paths elsewhere in the verified
   const alias = path.join(link, "tracked-alias");
   fs.symlinkSync(path.join(worktree, "tracked"), alias, directoryLinkType);
   assert.equal(fs.readFileSync(path.join(alias, "witness"), "utf8"), "primary tracked file");
-  assert.equal(lifecycle(repo, worktree, "retire", "--remove-copied-node-modules").deletedBranch, true);
+
+  const removeDirectory = fs.rmSync;
+  const remove = t.mock.method(fs, "rmSync", (directory, options) => {
+    assert.equal(directory, link);
+    removeDirectory(directory, options);
+    assert.equal(fs.existsSync(link), false);
+    assert.equal(fs.readFileSync(path.join(worktree, "tracked", "witness"), "utf8"), "primary tracked file");
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(retireWorktree({ repo, worktree, removeCopiedNodeModules: true }).deletedBranch, true);
+  } finally {
+    remove.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(remove.mock.callCount(), 1);
   assert.equal(fs.existsSync(worktree), false);
   assert.equal(fs.readFileSync(path.join(repo, "tracked", "witness"), "utf8"), "primary tracked file");
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
