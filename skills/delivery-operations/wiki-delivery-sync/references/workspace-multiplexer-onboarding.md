@@ -1,4 +1,4 @@
-# Optional Orca and Herdr workspace setup
+# Optional workspace setup and portable lifecycle hooks
 
 Offer this playbook only when `env-probe` finds Orca or Herdr and the operator
 opts in after reviewing the ignored, untracked `_meta/local.md`. Report an
@@ -58,6 +58,63 @@ Record a confirmed mode as `- <project-key>: external-adr005` or
 the vault's private note body. Preserve frontmatter exactly. Record workspace
 labels and the active `orca` / `orca-ide` or `herdr` / `hc.exe` binding in
 private prose. A detected worktree or visible sidebar row is an observation.
+
+## Portable worktree lifecycle
+
+Define project checks once and call them from the worktree owner or Driver
+launcher. Make each command safe to rerun for the same checkout and inputs.
+
+| Stage | Project hook responsibility |
+| --- | --- |
+| `after_create` | Verify pinned Node and OpenSpec prerequisites. Use the owner's approved dependency setup or install from the lockfile in a private worktree directory. |
+| `before_run` | Immediately before Driver launch, check base freshness against the pinned local ref, checkout cleanliness and ignored, untracked, unlinked private pointers. Keep the check read-only. |
+| `after_run` | After the Driver exits, verify evidence and handover presence and capture status without changing the checkout. |
+| `before_remove` | Check for untracked and ignored data before deregistration. Confirm required preservation or quarantine and fail if anything is unresolved. |
+
+Each hook starts in the linked checkout. The runner sets
+`DELIVERY_WORKTREE_PATH` to its canonical root, `DELIVERY_BRANCH` to the
+verified branch (empty when detached), `DELIVERY_PROJECT_KEY` and
+`DELIVERY_CHANGE_ID` to the supplied values (empty when omitted), and
+`DELIVERY_HOOK_STAGE` to the selected stage.
+
+For an approved project, define an explicit JSON file with `schemaVersion: 1`
+and a `hooks` object keyed by stage. Each value is argv, for example
+`["node", "verify-driver-inputs.mjs"]`, or an object with `command`,
+optional `args` and optional `timeoutMs`. The runner invokes argv directly with
+a 30-second default and a 300-second hard limit. Absent stages are skipped.
+Review the exact commands and their inherited environment before enabling
+them. Keep checks and prerequisites in the project scripts.
+
+For manual dispatch or an adapter wrapper, set `<lifecycle-script>` to the
+adopting repository's absolute path to `worktree-lifecycle.mjs`.
+This command runs only the configured `before_run` hook inside the checkout.
+
+```text
+node <lifecycle-script> hook --stage before_run --repo <primary> --worktree <linked> --hooks-file <reviewed-json> --project-key <key> --change-id <id> --json
+```
+
+Resolve relative config paths against the primary checkout. Use an explicit
+absolute path for a reviewed external file. The file must already exist when
+invoking `create --run-hooks`. If setup fails after creation, inspect the
+registered checkout and retry `hook --stage after_create` after correcting the
+failure. If `before_remove` fails, resolve the preservation issue before retrying.
+
+### Adapter mapping
+
+| Owner | `after_create` | `before_run` and `after_run` | `before_remove` |
+| --- | --- | --- | --- |
+| Orca | Bind the runner in Worktree Hooks or `orca.yaml` setup. Approve `--setup run` and wait for setup success. | Call the runner around the Driver turn. | Bind the archive hook and explicitly enable archive hooks for the approved removal. |
+| Herdr + Worktrunk | Bind Worktrunk `post-start` to the runner. Wait for successful completion of the background hook before launching a Driver. | Call the runner around the Driver turn in the Herdr workspace. | Bind Worktrunk's blocking `pre-remove` and confirm that the selected removal or merge route executes it. |
+| ADR 005 | `create --run-hooks --hooks-file <file>` runs after dependency preparation. | Call `hook --stage before_run` and `hook --stage after_run` in the Driver launcher. | `retire --run-hooks --hooks-file <file>` runs before retirement's final safety checks. |
+| Plain Git | Call `hook --stage after_create` after `git worktree add`. | Call the runner around the Driver turn. | Require `hook --stage before_remove` to succeed before `git worktree remove`. |
+
+For Herdr, preview the selected Worktrunk TOML bindings and confirm them with
+the operator. The optional `herdr-worktrunk` plugin delegates worktree lifecycle
+events to `wt`. Verify the installed versions and exact route before binding
+them. Confirm each installation of Worktrunk, `fzf`, or the plugin separately.
+The report observes standalone Herdr plugin registrations and verifies a
+Worktrunk version banner from a resolved executable. WindowsApps aliases are
+skipped. Verify hook execution separately from plugin registration.
 
 ## Preview a product setup hook
 
@@ -136,3 +193,4 @@ Upstream references
 
 - [Orca CLI](https://orca.dev/docs/cli/reference) and [repository hook settings](https://orca.dev/docs/model/orca-yaml)
 - [Herdr CLI](https://github.com/herdrdev/herdr/blob/master/docs/next/website/src/content/docs/cli-reference.mdx) and [Herdr Core commands](https://github.com/herdrdev/herdr-core/blob/master/docs/commands.md)
+- [Worktrunk hook reference](https://worktrunk.dev/hook/) and [herdr-worktrunk](https://github.com/devashish2203/herdr-worktrunk)

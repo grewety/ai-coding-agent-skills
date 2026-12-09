@@ -18,13 +18,14 @@ const git = (repo, ...args) => run(repo, "git", ...args).trim();
 test("lifecycle help lists shared and action options without a checkout", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lifecycle-help-"));
   t.after(() => fs.rmdirSync(root));
-  for (const action of [[], ["create"], ["retire"]]) {
+  for (const action of [[], ["create"], ["retire"], ["hook"]]) {
     for (const flag of ["--help", "-h"]) {
       const help = run(root, process.execPath, lifecycleCli, ...action, flag, "--repo", "missing-checkout");
-      assert.match(help, /^Usage: node scripts\/worktree-lifecycle\.mjs <create\|retire>/);
+      assert.match(help, /^Usage: node scripts\/worktree-lifecycle\.mjs <create\|retire\|hook>/);
       for (const option of ["repo", "worktree", "branch", "base", "link-node-modules",
         "no-link-node-modules", "copy-node-modules", "remove-copied-node-modules",
-        "delete-branch", "force-branch", "skip-ff", "json"]) {
+        "delete-branch", "force-branch", "skip-ff", "json", "run-hooks", "stage", "hooks-file",
+        "project-key", "change-id", "hook-timeout-ms"]) {
         assert.match(help, new RegExp(`^  --${option} `, "m"));
       }
     }
@@ -135,6 +136,105 @@ test("lifecycle CLI retires a native directory link and preserves the primary pa
 });
 
 const directoryLinkType = process.platform === "win32" ? "junction" : "dir";
+
+test("one explicit config drives all lifecycle stages with verified bindings", t => {
+  const { repo, worktree, link } = fixture(t);
+  const hooksFile = path.join(path.dirname(repo), "lifecycle hooks.json");
+  const stages = ["after_create", "before_run", "after_run", "before_remove"];
+  const script = `
+    const fs = require("node:fs");
+    const names = ["WORKTREE_PATH", "BRANCH", "PROJECT_KEY", "CHANGE_ID", "HOOK_STAGE"];
+    console.log(JSON.stringify({ cwd: process.cwd(), dependencies: fs.existsSync("node_modules/yaml"),
+      values: names.map(name => process.env["DELIVERY_" + name]) }));
+  `;
+  const hooks = Object.fromEntries(stages.map(stage => [stage, [process.execPath, "-e", script]]));
+  fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks }));
+  const explicit = ["--hooks-file", hooksFile, "--project-key", "fixture", "--change-id", "fixture-change"];
+  function check(hook, stage) {
+    assert.equal(hook.status, "ran");
+    assert.deepEqual(JSON.parse(hook.stdout), { cwd: worktree, dependencies: true,
+      values: [worktree, "topic", "fixture", "fixture-change", stage] });
+  }
+  check(lifecycle(repo, worktree, "create", "--branch", "topic", "--run-hooks", ...explicit).hook, "after_create");
+  for (const stage of ["before_run", "after_run"]) {
+    check(lifecycle(repo, worktree, "hook", "--stage", stage, ...explicit, "--branch", "topic"), stage);
+  }
+  assert.throws(() => lifecycle(repo, worktree, "hook", "--stage", "before_run", ...explicit,
+    "--branch", "different"), /Requested branch does not match/);
+  assert.ok(fs.existsSync(link));
+  check(lifecycle(repo, worktree, "retire", "--run-hooks", ...explicit).hook, "before_remove");
+  assert.equal(fs.existsSync(worktree), false);
+});
+
+test("hooks require opt-in and recognize detached checkouts and absent stages", t => {
+  const { repo, worktree } = fixture(t);
+  const hooksFile = path.join(path.dirname(repo), "hooks.json");
+  const marker = path.join(path.dirname(repo), "ran");
+  const action = [process.execPath, "-e", 'require("node:fs").writeFileSync(process.argv[1], "")', marker];
+  fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks: { after_create: action, before_remove: action } }));
+  const config = ["--hooks-file", hooksFile];
+  assert.equal(lifecycle(repo, worktree, "create", "--branch", "topic", ...config).hook, undefined);
+  assert.equal(lifecycle(repo, worktree, "retire", ...config).hook, undefined);
+  assert.equal(fs.existsSync(marker), false);
+
+  git(repo, "worktree", "add", "--detach", worktree, "main");
+  const detached = [process.execPath, "-e", 'console.log(JSON.stringify([process.env.DELIVERY_BRANCH, process.env.DELIVERY_PROJECT_KEY, process.env.DELIVERY_CHANGE_ID]))'];
+  fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks: { before_run: detached } }));
+  assert.deepEqual(JSON.parse(lifecycle(repo, worktree, "hook", "--stage", "before_run", ...config).stdout),
+    ["", "", ""]);
+  assert.equal(lifecycle(repo, worktree, "hook", "--stage", "after_run", ...config).status, "skipped");
+});
+
+test("lifecycle rejects invalid configs and keeps a worktree when preservation fails", t => {
+  const { repo, worktree, link } = fixture(t);
+  const configDir = path.join(path.dirname(repo), "config");
+  fs.mkdirSync(configDir);
+  const hooksFile = path.join(configDir, "hooks.json");
+  const hookCommand = { command: process.execPath, args: ["-e", "process.exit(7)"] };
+  const writeHooks = hooks => fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks }));
+  const config = ["--hooks-file", hooksFile];
+  const retire = () => lifecycle(repo, worktree, "retire", "--run-hooks", ...config);
+  writeHooks({ unknown: hookCommand });
+  assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic", "--run-hooks", ...config),
+    /known lifecycle hook stages/);
+  assert.equal(fs.existsSync(worktree), false);
+  lifecycle(repo, worktree, "create", "--branch", "topic");
+  assert.throws(() => lifecycle(repo, worktree, "hook", "--stage", "unknown", ...config), /known lifecycle hook stage/);
+  assert.throws(() => lifecycle(repo, worktree, "hook", "--stage", "before_run"), /explicit --hooks-file/);
+  for (const entry of [[], [" "], { ...hookCommand, args: "invalid" }, [process.execPath, 1], ["sh", "-c", "exit 0"]]) {
+    writeHooks({ before_remove: entry });
+    assert.throws(retire, /Expected a command|Use a direct executable/);
+  }
+  writeHooks({ before_remove: { ...hookCommand, timeoutMs: 300001 } });
+  assert.throws(retire, /Hook timeout must be an integer/);
+  writeHooks({ before_remove: hookCommand });
+  function failed(runHook, fields) {
+    assert.throws(runHook, error => {
+      assert.equal(error.status, 1);
+      const report = JSON.parse(error.stderr);
+      assert.equal(report.ok, false);
+      for (const [key, value] of Object.entries(fields)) assert.equal(report.hook[key], value);
+      return true;
+    });
+  }
+  failed(retire, { stage: "before_remove", exitCode: 7 });
+  writeHooks({ before_remove: [path.join(configDir, "missing-command")] });
+  failed(retire, { stage: "before_remove", code: "ENOENT" });
+  writeHooks({ before_remove: [process.execPath, "-e", "setTimeout(() => {}, 60000)"] });
+  failed(() => lifecycle(repo, worktree, "retire", "--run-hooks", ...config, "--hook-timeout-ms", "120"),
+    { stage: "before_remove", code: "ETIMEDOUT" });
+  const alias = path.join(path.dirname(repo), "alias");
+  fs.symlinkSync(configDir, alias, directoryLinkType);
+  try {
+    assert.throws(() => lifecycle(repo, worktree, "retire", "--run-hooks", "--hooks-file", path.join(alias, "hooks.json")),
+      /Missing or linked path/);
+    assert.throws(() => lifecycle(repo, alias, "hook", "--stage", "before_run", ...config), /Missing or linked path/);
+  } finally {
+    fs.unlinkSync(alias);
+  }
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.match(git(repo, "worktree", "list", "--porcelain"), /refs\/heads\/topic/);
+});
 
 test("copy mode rebases contained links and retirement removes only the local copy", t => {
   const { repo, worktree, link, manifest } = fixture(t);

@@ -3,6 +3,8 @@ import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync,
   renameSync, rmSync, symlinkSync, unlinkSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -59,6 +61,90 @@ function lifecyclePaths(repoInput, worktreeInput, creating) {
   const current = checkedPath(worktree, { allowMissing: creating });
   if (creating && current) throw new Error(`Worktree destination already exists: ${worktree}`);
   return { repo, worktree, common };
+}
+
+function linkedBranch({ repo, worktree, common }, expected) {
+  const registered = git(repo, "worktree", "list", "--porcelain", "-z").split("\0");
+  if (!registered.some(field => field.startsWith("worktree ") && samePath(worktree, field.slice(9))) ||
+      checkoutRoot(worktree) !== worktree || !samePath(gitDir(worktree, "--git-common-dir"), common)) {
+    throw new Error("Expected a registered linked worktree of the primary checkout");
+  }
+  const branch = git(worktree, "branch", "--show-current").trimEnd();
+  if (expected !== undefined && expected !== branch) throw new Error("Requested branch does not match the worktree");
+  return branch;
+}
+
+const hookStages = ["after_create", "before_run", "after_run", "before_remove"];
+const hookLimit = 64 * 1024;
+const hookKeys = (value, allowed) => value && typeof value === "object" && !Array.isArray(value) &&
+  Object.keys(value).every(key => allowed.includes(key));
+const argvString = value => typeof value === "string" && !value.includes("\0");
+
+function boundedTimeout(value) {
+  if (!Number.isInteger(value) || value < 1 || value > 300_000) {
+    throw new Error("Hook timeout must be an integer from 1 to 300000 milliseconds");
+  }
+  return value;
+}
+
+function loadHooks(repo, worktree, { hooksFile, hookTimeoutMs } = {}) {
+  if (!hooksFile) throw new Error("An explicit --hooks-file is required");
+  const file = path.resolve(repo, hooksFile);
+  if (!checkedPath(file).isFile()) throw new Error("Expected a regular hooks file");
+  // Explicit absolute paths may also name a checked config outside either checkout.
+  if (!path.isAbsolute(hooksFile) && !within(repo, file) && !within(worktree, file)) {
+    throw new Error("A relative hooks file must stay inside the repository or worktree");
+  }
+  // Keep the record reader off the default path used by minimal archive checkouts.
+  const require = createRequire(import.meta.url);
+  const { readBytes } = require("../skills/delivery-operations/wiki-delivery-sync/scripts/record-io.mjs");
+  const config = JSON.parse(readBytes(file, hookLimit).toString("utf8"));
+  if (!hookKeys(config, ["schemaVersion", "hooks"]) || config.schemaVersion !== 1 ||
+      !hookKeys(config.hooks, hookStages)) throw new Error("Expected schemaVersion 1 and known lifecycle hook stages");
+  const fallback = boundedTimeout(hookTimeoutMs ?? 30_000);
+  return new Map(Object.entries(config.hooks).map(([stage, entry]) => {
+    const hook = Array.isArray(entry) ? { command: entry[0], args: entry.slice(1) } : entry;
+    if (!hookKeys(hook, ["command", "args", "timeoutMs"])) throw new Error(`Invalid hook for ${stage}`);
+    const { command, args = [], timeoutMs = fallback } = hook;
+    if (!argvString(command) || !command.trim() || !Array.isArray(args) || !args.every(argvString)) {
+      throw new Error(`Expected a command and string arguments for ${stage}`);
+    }
+    const executable = command.split(/[\\/]/).at(-1);
+    if (/^(?:(?:ba|da|z|k|c|tc|fi|a)?sh|busybox|cmd|powershell|pwsh)(?:\.exe)?$|\.(?:cmd|bat)$/i.test(executable)) {
+      throw new Error(`Use a direct executable or a Node script for ${stage}`);
+    }
+    return [stage, { command, args, timeout: boundedTimeout(timeoutMs) }];
+  }));
+}
+
+function invokeHook(hooks, stage, { worktree, branch, projectKey = "", changeId = "" }) {
+  const hook = hooks.get(stage);
+  if (!hook) return { ok: true, stage, status: "skipped" };
+  if (!checkedPath(worktree).isDirectory()) throw new Error("Expected a worktree directory");
+  const { command, args, timeout } = hook;
+  const result = spawnSync(command, args, {
+    cwd: worktree, shell: false, windowsHide: true, timeout, killSignal: "SIGKILL",
+    maxBuffer: 256 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, DELIVERY_WORKTREE_PATH: worktree, DELIVERY_BRANCH: branch,
+      DELIVERY_PROJECT_KEY: projectKey, DELIVERY_CHANGE_ID: changeId, DELIVERY_HOOK_STAGE: stage },
+  });
+  const diagnostic = { stage, exitCode: result.status, signal: result.signal,
+    stdout: result.stdout, stderr: result.stderr };
+  if (result.error || result.status !== 0) {
+    const reason = result.error?.code ?? (result.signal || `exit ${result.status}`);
+    throw Object.assign(new Error(`Lifecycle hook ${stage} failed (${reason}) in ${worktree}`),
+      { hook: { ...diagnostic, code: result.error?.code ?? null } });
+  }
+  return { ok: true, status: "ran", ...diagnostic };
+}
+
+export function runWorktreeHook(options) {
+  const { stage } = options;
+  if (!hookStages.includes(stage)) throw new Error("Expected a known lifecycle hook stage");
+  const paths = lifecyclePaths(options.repo, options.worktree, false);
+  const branch = linkedBranch(paths, options.branch);
+  const hooks = loadHooks(paths.repo, paths.worktree, options);
+  return { action: "hook", ...paths, branch, ...invokeHook(hooks, stage, { ...options, ...paths, branch }) };
 }
 
 function checkBranch(repo, branch) {
@@ -187,12 +273,14 @@ function copyDependencies(source, destination, entries) {
 
 export function createWorktree({
   repo: repoInput, worktree: worktreeInput, branch, base = "main", skipFf = false, linkNodeModules,
-  copyNodeModules = false,
+  copyNodeModules = false, runHooks = false, ...hookOptions
 }) {
   if (copyNodeModules && linkNodeModules !== undefined) {
     throw new Error("--copy-node-modules is mutually exclusive with --link-node-modules and --no-link-node-modules");
   }
-  const { repo, worktree } = lifecyclePaths(repoInput, worktreeInput, true);
+  const paths = lifecyclePaths(repoInput, worktreeInput, true);
+  const { repo, worktree } = paths;
+  const hooks = runHooks ? loadHooks(repo, worktree, hookOptions) : null;
   clean(repo);
   checkBranch(repo, branch);
   const resolveBase = () => git(repo, "rev-parse", "--verify", "--end-of-options", `${base}^{commit}`).trimEnd();
@@ -221,7 +309,9 @@ export function createWorktree({
         { cause: error });
     }
   }
-  return { ok: true, action: "create", repo, worktree, branch,
+  const hook = hooks && invokeHook(hooks, "after_create",
+    { ...hookOptions, worktree, branch: linkedBranch(paths, branch) });
+  return { ok: true, action: "create", repo, worktree, branch, ...(hook && { hook }),
     linkedNodeModules: Boolean(target) && !copyNodeModules, copiedNodeModules: copyNodeModules };
 }
 
@@ -252,21 +342,20 @@ function checkRemovalTree(directory, { link, worktree, copiedRoot, containedLink
 
 export function retireWorktree({
   repo: repoInput, worktree: worktreeInput, branch, skipFf = false, deleteBranch, forceBranch = false,
-  removeCopiedNodeModules = false, unlink = unlinkSync,
+  removeCopiedNodeModules = false, unlink = unlinkSync, runHooks = false, ...hookOptions
 }) {
-  const { repo, worktree, common } = lifecyclePaths(repoInput, worktreeInput, false);
-  const registered = git(repo, "worktree", "list", "--porcelain", "-z").split("\0");
-  if (!registered.some(field => field.startsWith("worktree ") && samePath(worktree, field.slice(9))) ||
-      checkoutRoot(worktree) !== worktree || !samePath(gitDir(worktree, "--git-common-dir"), common)) {
-    throw new Error("Expected a registered linked worktree of the primary checkout");
-  }
-  const detected = git(worktree, "branch", "--show-current").trimEnd();
-  if (branch !== undefined && branch !== detected) throw new Error("Requested branch does not match the worktree");
-  branch = detected;
+  const paths = lifecyclePaths(repoInput, worktreeInput, false);
+  const { repo, worktree } = paths;
+  branch = linkedBranch(paths, branch);
   const deleting = deleteBranch ?? Boolean(branch);
   if (deleting) checkBranch(repo, branch);
   if (forceBranch && !deleting) throw new Error("--force-branch requires branch deletion");
 
+  let hook;
+  if (runHooks) {
+    hook = invokeHook(loadHooks(repo, worktree, hookOptions), "before_remove", { ...hookOptions, worktree, branch });
+    linkedBranch(paths, branch);
+  }
   const link = path.join(worktree, "node_modules");
   const info = exists(link);
   const copied = Boolean(info && removeCopiedNodeModules && info.isDirectory() && checkedPath(link).isDirectory());
@@ -309,10 +398,10 @@ export function retireWorktree({
   if (JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
     throw new Error("Primary yaml package integrity changed during retirement");
   }
-  return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting };
+  return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting, ...(hook && { hook }) };
 }
 
-const usage = `Usage: node scripts/worktree-lifecycle.mjs <create|retire> --repo <path> --worktree <path> [options]
+const usage = `Usage: node scripts/worktree-lifecycle.mjs <create|retire|hook> --repo <path> --worktree <path> [options]
 
 Shared options
   --repo <path>          Primary Git checkout
@@ -321,6 +410,14 @@ Shared options
   --skip-ff              Skip fast-forwarding primary main from origin/main
   --json                 Print the result as JSON
   --help, -h             Show this help
+
+Hook options
+  --run-hooks            Opt into after_create or before_remove on create or retire
+  --stage <stage>        Stage for hook: after_create, before_run, after_run, before_remove
+  --hooks-file <path>    Explicit schemaVersion 1 JSON config (relative to --repo or absolute)
+  --project-key <key>    Optional delivery project key
+  --change-id <id>       Optional delivery change ID
+  --hook-timeout-ms <ms> Default hook timeout (1-300000 ms, default 30000)
 
 Create options
   --base <revision>      Starting revision (default: main)
@@ -344,8 +441,14 @@ const commonOptions = {
   help: { type: "boolean", short: "h" },
 };
 
+const hookOptions = {
+  "hooks-file": { type: "string" }, "project-key": { type: "string" }, "change-id": { type: "string" },
+  "hook-timeout-ms": { type: "string" },
+};
+const explicitHookOptions = { ...commonOptions, ...hookOptions, stage: { type: "string" } };
+const lifecycleOptions = { ...commonOptions, ...hookOptions, "run-hooks": { type: "boolean" } };
 const createOptions = {
-  ...commonOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" },
+  ...lifecycleOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" },
   "copy-node-modules": { type: "boolean" },
 };
 
@@ -356,37 +459,49 @@ function hasActionHelp(args) {
   for (let index = 0; index < end; index++) {
     const arg = args[index];
     if (arg === "--help" || arg === "-h") return true;
-    // Both actions reserve known string-option values before strict parsing.
-    if (arg.startsWith("--") && createOptions[arg.slice(2)]?.type === "string") index++;
+    // Reserve known string-option values before strict parsing.
+    if (arg.startsWith("--") && (createOptions[arg.slice(2)] ?? explicitHookOptions[arg.slice(2)])?.type === "string") index++;
   }
   return false;
 }
 
 function main([action, ...args]) {
   if (action === "--help" || action === "-h") return console.log(usage.trimEnd());
-  if (action !== "create" && action !== "retire") {
-    throw new Error("Usage: worktree-lifecycle.mjs <create|retire> --repo <path> --worktree <path>");
+  if (!["create", "retire", "hook"].includes(action)) {
+    throw new Error("Usage: worktree-lifecycle.mjs <create|retire|hook> --repo <path> --worktree <path>");
   }
   if (hasActionHelp(args)) return console.log(usage.trimEnd());
   const options = action === "create"
     ? createOptions
-    : { ...commonOptions, "delete-branch": { type: "boolean" }, "force-branch": { type: "boolean" },
+    : action === "hook" ? explicitHookOptions
+    : { ...lifecycleOptions, "delete-branch": { type: "boolean" }, "force-branch": { type: "boolean" },
       "remove-copied-node-modules": { type: "boolean" } };
   const { values } = parseArgs({ args, options, allowNegative: true });
   if (values.help) return console.log(usage.trimEnd());
-  const shared = { repo: values.repo, worktree: values.worktree, branch: values.branch, skipFf: values["skip-ff"] };
+  const rawTimeout = values["hook-timeout-ms"];
+  if (rawTimeout !== undefined && !/^\d+$/.test(rawTimeout)) throw new Error("Expected an integer --hook-timeout-ms");
+  const shared = { repo: values.repo, worktree: values.worktree, branch: values.branch, skipFf: values["skip-ff"],
+    runHooks: values["run-hooks"], hooksFile: values["hooks-file"], projectKey: values["project-key"],
+    changeId: values["change-id"], hookTimeoutMs: rawTimeout === undefined ? undefined : Number(rawTimeout) };
   const result = action === "create"
     ? createWorktree({ ...shared, base: values.base, linkNodeModules: values["link-node-modules"],
       copyNodeModules: values["copy-node-modules"] })
+    : action === "hook" ? runWorktreeHook({ ...shared, stage: values.stage })
     : retireWorktree({ ...shared, deleteBranch: values["delete-branch"], forceBranch: values["force-branch"],
       removeCopiedNodeModules: values["remove-copied-node-modules"] });
-  console.log(values.json ? JSON.stringify(result) : `${action === "create" ? "Created" : "Retired"} ${result.worktree}`);
+  if (values.json) return console.log(JSON.stringify(result));
+  const hook = action === "hook" ? result : result.hook;
+  if (hook?.stdout) process.stdout.write(hook.stdout);
+  if (hook?.stderr) process.stderr.write(hook.stderr);
+  console.log(action === "hook" ? `Hook ${result.stage}: ${result.status}` :
+    `${action === "create" ? "Created" : "Retired"} ${result.worktree}`);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { main(process.argv.slice(2)); }
   catch (error) {
-    console.error(process.argv.includes("--json") ? JSON.stringify({ ok: false, error: error.message }) : error.message);
+    console.error(process.argv.includes("--json") ?
+      JSON.stringify({ ok: false, error: error.message, ...(error.hook && { hook: error.hook }) }) : error.message);
     process.exitCode = 1;
   }
 }

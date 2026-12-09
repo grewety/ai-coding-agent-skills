@@ -27,6 +27,8 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     const observation = envProbe(root, {
       platform, arch: "arm64", home,
       env: { PATH: bin, SHELL: windows ? "pwsh.exe" : "/bin/zsh", SSH_AUTH_SOCK: socket, TMUX: `${socket},1,0`,
+        USERPROFILE: "", LOCALAPPDATA: " ", APPDATA: "", OPENSPEC_DELIVERY_CONFIG_ROOT: " ",
+        OPENSPEC_DELIVERY_RECORDS_ROOT: "", OPENSPEC_DELIVERY_CACHE_ROOT: " ",
         ...(platform === "darwin" ? { XDG_STATE_HOME: "/fixture/custom-state" } : {}), API_TOKEN: "sentinel-secret" },
       filesystem: {
         statSync: (file) => ({ isFile: () => files.has(file) }),
@@ -58,6 +60,13 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     assert.equal(observation.projects[0].recordsRoot, platform === "darwin" ? "/fixture/custom-state/openspec-delivery/wiki" :
       windows ? paths.join(home, "AppData", "Local", "openspec-delivery", "wiki", "state") :
         "/fixture/.local/state/openspec-delivery/wiki");
+    assert.equal(observation.projects[0].configRoot, windows ?
+      paths.join(home, "AppData", "Roaming", "openspec-delivery", "wiki") : "/fixture/.config/openspec-delivery/wiki");
+    assert.equal(observation.projects[0].worktreesRoot, windows ?
+      paths.join(home, "AppData", "Local", "openspec-delivery", "wiki", "cache", "worktrees") :
+      "/fixture/.cache/openspec-delivery/wiki/worktrees");
+    assert.deepEqual(observation.multiplexers.worktrunk, { installed: false, binary: null, version: null,
+      herdrPlugin: { detected: false, source: null } });
     assert.ok(calls.every(({ options }) => options.shell === false && options.timeout === 3000 && !options.env.API_TOKEN));
     assert.ok(calls.every(({ file }) => !file.endsWith(".cmd")));
     assert.doesNotMatch(JSON.stringify(observation), /sentinel-secret/);
@@ -65,6 +74,67 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     for (const title of ["Vault & Git", "Registered Projects", "Local Environment & _meta/local.md",
       "Workspace & Multiplexer Setup", "Verification & Next Steps"]) assert.ok(output.includes(`## ${title}`));
     assert.match(output, /Optional — not configured/);
+  }
+});
+
+fixtureTest("env-probe discovers Worktrunk and observes the Herdr plugin without dispatching it", async () => {
+  const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
+  for (const platform of ["linux", "win32"]) {
+    const windows = platform === "win32";
+    const paths = windows ? path.win32 : path.posix;
+    const home = windows ? "C:\\Fixture" : "/fixture";
+    const vault = paths.join(home, "vault");
+    const store = paths.join(home, "AppData", "Local", "Microsoft", "wInDoWsApPs");
+    const aliasDir = paths.join(home, "alias");
+    const unrelatedDir = paths.join(home, "other");
+    const toolsDir = paths.join(home, "verified tools");
+    const executable = (dir, name) => paths.join(dir, name + (windows ? ".exe" : ""));
+    const storeWt = executable(store, "wt");
+    const alias = executable(aliasDir, "wt");
+    const other = executable(unrelatedDir, "wt");
+    const wt = executable(toolsDir, windows ? "git-wt" : "wt");
+    const herdr = executable(toolsDir, "herdr");
+    const calls = [];
+    function probe(files, plugins = []) {
+      calls.length = 0;
+      return envProbe(vault, {
+        platform, home, vaultRoot: () => vault, baseline: () => ({}), wikiCheck: () => [],
+        env: { PATH: [store, aliasDir, unrelatedDir, toolsDir].join(paths.delimiter) },
+        filesystem: {
+          statSync: file => ({ isFile: () => files.includes(file) }),
+          lstatSync: () => undefined,
+          realpathSync: file => file === alias ? storeWt : file,
+          accessSync() {},
+        },
+        command(file, args, options) {
+          calls.push({ file, args, options });
+          if (file === other) return { status: 0, stdout: "Windows Terminal 1.24.0" };
+          if (file === wt) return { status: 0, [windows ? "stderr" : "stdout"]: "wt v0.80.1\n" };
+          if (args.join(" ") === "plugin list --json") {
+            return { status: 0, stdout: JSON.stringify({ result: { plugins } }) };
+          }
+          return { status: 0, stdout: "" };
+        },
+      });
+    }
+    if (windows) {
+      assert.equal(probe([storeWt, alias]).multiplexers.worktrunk.installed, false);
+      assert.deepEqual(calls, []);
+      assert.equal(probe([storeWt, alias, other]).multiplexers.worktrunk.installed, false);
+      assert.deepEqual(calls.map(({ file }) => file), [other]);
+    }
+    const observation = probe([...(windows ? [storeWt, alias] : []), other, wt, herdr],
+      [{ plugin_id: "worktrunk", plugin_root: "private-plugin-path" }]);
+    assert.deepEqual(observation.multiplexers.worktrunk, { installed: true, binary: wt, version: "0.80.1",
+      herdrPlugin: { detected: true, source: "herdr-plugin-list" } });
+    assert.ok(calls.every(({ options, file }) => options.shell === false && options.timeout === 3000 &&
+      file !== storeWt && file !== alias));
+    assert.deepEqual(calls.filter(({ args }) => args[0] === "plugin").map(({ args }) => args), [["plugin", "list", "--json"]]);
+    assert.doesNotMatch(JSON.stringify(observation), /private-plugin-path/);
+    assert.match(renderOverview(observation),
+      /Workspace & Multiplexer Setup[\s\S]*Worktrunk \(wt\): 0\.80\.1[\s\S]*herdr-worktrunk: detected[\s\S]*preview wt \/ herdr-worktrunk bindings/);
+    assert.deepEqual(probe([herdr], [{ plugin_id: "other.worktrunk" }]).multiplexers.worktrunk.herdrPlugin,
+      { detected: false, source: "herdr-plugin-list" });
   }
 });
 
@@ -238,7 +308,7 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     const runtimeCalls = () => calls.filter(({ name, args }) => [orca, herdr].includes(name) && args[0] !== "--version")
       .map(({ args }) => args.join(" "));
     assert.deepEqual(runtimeCalls(), ["repo list --json", "worktree list --json", ...(windows ?
-      ["server status --json", "ls --json"] : ["integration status", "workspace list"])]);
+      ["server status --json", "ls --json"] : ["integration status", "workspace list", "plugin list --json"])]);
     const report = renderOverview(observation);
     assert.match(report, /Workspace & Multiplexer Setup[\s\S]*primary-checkout[\s\S]*external-adr005[\s\S]*tracked orca\.yaml/);
     assert.match(report, /Manual UI or host steps/);
@@ -275,7 +345,8 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     offline = true;
     calls.length = 0;
     const unavailable = envProbe(vault, config);
-    assert.deepEqual(runtimeCalls(), ["repo list --json", ...(windows ? ["server status --json"] : ["integration status", "workspace list"])]);
+    assert.deepEqual(runtimeCalls(), ["repo list --json", ...(windows ? ["server status --json"] :
+      ["integration status", "workspace list", "plugin list --json"])]);
     assert.equal(unavailable.multiplexers.workspaces.herdr.status, "runtime_unavailable");
     assert.equal(unavailable.projects[1].worktreePolicy.mode, "external-adr005");
     assert.match(renderOverview(unavailable), /runtime_unavailable/);
@@ -428,7 +499,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.12.0");
+  assert.equal(upgraded.recorded.skill_version, "1.13.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
