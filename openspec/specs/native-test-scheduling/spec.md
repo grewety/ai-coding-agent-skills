@@ -124,14 +124,14 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs
-- **THEN** use the Wave 41 PR #428 run `48253465215` file spans rounded to the nearest 100 ms
-- **AND** use the longest remeasured Windows fixture worker as a floor for the already sharded Goal-First lineage file span and round an increase up to 100 ms
+- **THEN** use the Wave 42 PR #433 run `48261730457` file spans rounded up to 100 ms
+- **AND** project the two lineage spans using measured fixture worker loads
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use the Wave 41 PR #428 run `48253465215` file spans rounded to the nearest 100 ms
-- **AND** apply the same proportional Goal-First lineage increase to the macOS hosted file span and round an increase up to 100 ms
+- **THEN** use the Wave 42 PR #433 run `48261730457` file spans rounded up to 100 ms
+- **AND** apply the same proportional lineage projections to the macOS spans before rounding
 
 #### Scenario: Current shard calibration coverage
 
@@ -146,7 +146,7 @@ matrix job to pass when the native route is selected.
 - **AND** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** Briefs, incremental review, candidate review, and documentation occupy distinct shards
 - **AND** read-only review, Supervisor, and Direct-CLI review receipts occupy distinct shards
-- **AND** each shard estimates less than 185 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 195 seconds in the two-lane whole-file model
 
 #### Scenario: Balanced four-shard macOS CI estimates
 
@@ -165,7 +165,7 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** the project assesses the Wave 41 targets of approximately 210 seconds for Windows and 195 seconds for macOS, the prior 270-second and 225-second hosted job targets, or the five-minute matrix target
+- **WHEN** the project assesses the Wave 43 targets of approximately 225 seconds for Windows and 195 seconds for macOS, the prior 270-second and 225-second hosted job targets, or the five-minute matrix target
 - **THEN** it credits the target only after comparable hosted wall-clock measurements cover every required job for the target
 - **AND** the five-minute matrix target requires all thirteen jobs below five minutes
 - **AND** local balancing uses two modeled lanes, assigning files from heaviest to lightest to the lane with the least accumulated weight and excluding setup, build and contention
@@ -363,9 +363,8 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate the Wave 40 native tails
 
-- **WHEN** the current Windows or macOS shard layout supersedes the Wave 40 tail cohorts
-- **THEN** the Wave 41 cohort separations apply
-- **AND** macOS still places Low-Touch Delivery apart from Operator Workflow, protected finish apart from Direct-CLI review receipts, and Task-Guided PR-fix lineage apart from Direct-CLI review runtime
+- **WHEN** the current macOS test inventory is partitioned into four jobs
+- **THEN** macOS places Low-Touch Delivery apart from Operator Workflow, protected finish apart from Direct-CLI review receipts, and Task-Guided PR-fix lineage apart from Direct-CLI review runtime
 
 #### Scenario: Separate the Wave 41 native tails
 
@@ -374,6 +373,14 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **AND** Windows places read-only review, Supervisor, and Direct-CLI review receipts on three distinct shards
 - **AND** macOS places Low-Touch Delivery, Direct-CLI review receipts, and Goal-First PR-fix lineage on three distinct shards
 - **AND** regression tests assert the named placements independently of the scheduler
+
+#### Scenario: Separate the Wave 42 native tails
+
+- **WHEN** the current Windows or macOS test inventory is partitioned for CI
+- **THEN** Windows places protected finish, Supervisor, and incremental review on three distinct shards
+- **AND** Windows places low-touch delivery apart from delivery runtime
+- **AND** macOS places operator workflow apart from Direct-CLI review receipts
+- **AND** regression tests assert those placements independently of the scheduler
 
 ### Requirement: Windows agent setup fixture resilience
 
@@ -482,17 +489,19 @@ SHALL isolate its machine-readable result from Node test reporter output.
 
 ### Requirement: Duration-weighted Goal-First lineage fixtures
 
-The fixture scheduler SHALL assign each Goal-First PR-fix lineage test to one
+The fixture scheduler SHALL assign each Goal-First and Task-Guided PR-fix lineage test to one
 worker by measured duration when running the suite in sharded mode.
 
 #### Scenario: Schedule the lineage fixtures
 
-- **WHEN** a sharded run selects the Goal-First lineage suite
+- **WHEN** a sharded run selects either lineage suite
 - **THEN** Windows and macOS use up to four workers bounded by available fixture concurrency
 - **AND** Linux uses at most two workers when it has up to four available CPUs
-- **AND** each fixture retains its existing assertions and isolation
+- **AND** Goal-First readiness and archive replay run as independent fixtures
+- **AND** Task-Guided receipt replay and forged-gate controls run as independent fixtures
+- **AND** each fixture retains its assertions and isolation
 
 #### Scenario: Run the suite directly
 
-- **WHEN** Node runs the Goal-First lineage test file directly
-- **THEN** all four tests register and execute
+- **WHEN** Node runs either lineage test file directly
+- **THEN** all five tests in the selected file register and execute
