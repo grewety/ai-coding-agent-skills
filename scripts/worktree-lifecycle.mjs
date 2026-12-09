@@ -19,7 +19,7 @@ export function within(root, file) {
 }
 
 // Inspect parents before children so resolving a path never traverses a link.
-export function checkedPath(absolute, { allowMissing = false, bigint = false } = {}) {
+export function checkedPath(absolute, { allowMissing = false } = {}) {
   const root = path.parse(absolute).root;
   let current = root;
   for (const component of path.relative(root, absolute).split(path.sep).filter(Boolean)) {
@@ -30,7 +30,7 @@ export function checkedPath(absolute, { allowMissing = false, bigint = false } =
       throw new Error(`Missing or linked path: ${current}`);
     }
   }
-  return lstatSync(absolute, { bigint });
+  return lstatSync(absolute);
 }
 
 export function checkoutRoot(input) {
@@ -75,12 +75,12 @@ function linkedBranch({ repo, worktree, common }, expected) {
 
 const hookStages = ["after_create", "before_run", "after_run", "before_remove"];
 const hookLimit = 64 * 1024;
-const hookReaderUrl = new URL("./lib/worktree-hook-file.mjs", import.meta.url);
+const hookReaderUrl = new URL("../skills/delivery-operations/wiki-delivery-sync/scripts/record-io.mjs", import.meta.url);
 let readHookBytes;
 
 async function prepareHookReader() {
   // Minimal archive checkouts can still import the synchronous path and Git helpers.
-  if (exists(hookReaderUrl)) ({ readHookFile: readHookBytes } = await import(hookReaderUrl.href));
+  if (exists(hookReaderUrl)) ({ readBytes: readHookBytes } = await import(hookReaderUrl.href));
 }
 
 const hookKeys = (value, allowed) => value && typeof value === "object" && !Array.isArray(value) &&
@@ -97,12 +97,14 @@ function boundedTimeout(value) {
 function loadHooks(repo, worktree, { hooksFile, hookTimeoutMs } = {}) {
   if (!hooksFile) throw new Error("An explicit --hooks-file is required");
   const file = path.resolve(repo, hooksFile);
+  const info = checkedPath(file);
+  if (!info.isFile() || info.size > hookLimit) throw new Error("Expected a regular hooks file within the size limit");
   // Explicit absolute paths may also name a checked config outside either checkout.
   if (!path.isAbsolute(hooksFile) && !within(repo, file) && !within(worktree, file)) {
     throw new Error("A relative hooks file must stay inside the repository or worktree");
   }
   if (!readHookBytes) throw new Error("Lifecycle hooks require the checkout's bounded config reader");
-  const config = JSON.parse(readHookBytes(file, hookLimit, checkedPath).toString("utf8"));
+  const config = JSON.parse(readHookBytes(file, hookLimit).toString("utf8"));
   if (!hookKeys(config, ["schemaVersion", "hooks"]) || config.schemaVersion !== 1 ||
       !hookKeys(config.hooks, hookStages)) throw new Error("Expected schemaVersion 1 and known lifecycle hook stages");
   const fallback = boundedTimeout(hookTimeoutMs ?? 30_000);
