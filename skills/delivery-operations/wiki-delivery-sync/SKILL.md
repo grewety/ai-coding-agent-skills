@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.10.3
+version: 1.11.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -11,6 +11,8 @@ Use plain Markdown links and one authorized writer for affected vault records. T
 ## 1. Scaffold and read back the vault
 
 Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md) for entry points, vault previews, project registration, upgrades, baseline establishment and offline checks. Obtain separate confirmation for each affected root. [Runtime provenance](references/runtime-provenance.md) describes the portable baseline and ownership records.
+
+Use [local environment onboarding](references/local-environment-onboarding.md) to inventory this host offline, refine the private note with the operator and report the resulting configuration.
 
 Shared brief writers need an operator-confirmed `owner:` on the shared
 project roster and a live protected lease. Run `node scripts/wiki.mjs brief-claim --help`

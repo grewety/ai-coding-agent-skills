@@ -8,9 +8,146 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
   boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, privateNote,
-  read, registerProject, repoPair, run, scratch, seedExistingBrief, wiki, wikiCli, write,
+  read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
+
+fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async () => {
+  const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
+  for (const platform of ["linux", "darwin", "win32"]) {
+    const windows = platform === "win32";
+    const paths = windows ? path.win32 : path.posix;
+    const home = windows ? "C:/Fixture" : "/fixture";
+    const root = paths.join(home, "vault");
+    const bin = paths.join(home, "bin");
+    const socket = paths.join(home, "agent.sock");
+    const calls = [];
+    const files = new Set((windows ? ["codex.exe", "openspec.cmd", "git.exe", "py.exe"] :
+      ["codex", "openspec", "git", "tmux"]).map((file) => paths.join(bin, file)));
+    const observation = envProbe(root, {
+      platform, arch: "arm64", home,
+      env: { PATH: bin, SHELL: windows ? "pwsh.exe" : "/bin/zsh", SSH_AUTH_SOCK: socket, TMUX: `${socket},1,0`,
+        ...(platform === "darwin" ? { XDG_STATE_HOME: "/fixture/custom-state" } : {}), API_TOKEN: "sentinel-secret" },
+      filesystem: {
+        statSync: (file) => ({ isFile: () => files.has(file) }),
+        lstatSync: (file) => file === socket && !windows ? { isSocket: () => true } : undefined,
+        accessSync() {},
+        readdirSync: () => ["openssh-ssh-agent"],
+      },
+      command(file, args, options) {
+        calls.push({ file, args, options });
+        if (args.includes("check-ignore")) return { status: 0 };
+        if (args.includes("ls-files")) return { status: 0, stdout: "" };
+        if (args.includes("core.hooksPath")) return { status: 0, stdout: ".githooks\n" };
+        if (args.includes("list-sessions")) return { status: 0, stdout: "sentinel-secret" };
+        if (file.includes("openspec")) return { status: null, error: { code: "ETIMEDOUT" } };
+        return { status: 0, stdout: "codex 1.2.3 sentinel-secret", stderr: "sentinel-secret" };
+      },
+      vaultRoot: () => root, baseline: () => ({ status: "recorded", runtimeVerified: true }),
+      wikiCheck: () => [], verifyPrivate() {},
+    });
+    assert.deepEqual(observation.platform, { os: platform, arch: "arm64", shell: windows ? "pwsh" : "zsh" });
+    assert.equal(observation.tools.codex.version, "1.2.3");
+    assert.equal(observation.tools.openspec.version, null);
+    assert.equal(observation.tools.claude.status, "missing");
+    assert.equal(observation.tools.python.command, windows ? "py" : "python");
+    assert.equal(observation.multiplexers.tmux.reachable, windows ? null : true);
+    assert.equal(observation.multiplexers.workspaces, null);
+    assert.equal(observation.projects[0].worktreePolicy, null);
+    assert.equal(observation.ssh.transport, windows ? "windows-openssh-pipe" : "ssh-auth-sock");
+    assert.equal(observation.projects[0].recordsRoot, platform === "darwin" ? "/fixture/custom-state/openspec-delivery/wiki" :
+      windows ? paths.join(home, "AppData", "Local", "openspec-delivery", "wiki", "state") :
+        "/fixture/.local/state/openspec-delivery/wiki");
+    assert.ok(calls.every(({ options }) => options.shell === false && options.timeout === 3000 && !options.env.API_TOKEN));
+    assert.ok(calls.every(({ file }) => !file.endsWith(".cmd")));
+    assert.doesNotMatch(JSON.stringify(observation), /sentinel-secret/);
+    const output = renderOverview(observation);
+    for (const title of ["Vault & Git", "Registered Projects", "Local Environment & _meta/local.md",
+      "Workspace & Multiplexer Setup", "Verification & Next Steps"]) assert.ok(output.includes(`## ${title}`));
+    assert.match(output, /Optional — not configured/);
+  }
+});
+
+fixtureTest("env-probe preserves private YAML and projects only allowed host configuration fields", async (t) => {
+  const { root, vault, repo } = await repoPair(t, "https://github.com/example/app.git");
+  const { envProbe } = await loadWiki("wiki-env-probe");
+  boot((await loadWiki("scaffold")).initVault, vault);
+  const yaml = `---\r\nprojects:\r\n  - project_key: app\r\n    repository: example/app\r\n    project_path: projects/app\r\n    repository_root: ${JSON.stringify(repo)}\r\n---\r\n\r\n# Operator notes\r\nnever-print-note-secret\r\n`;
+  await write(vault, privateNote, yaml);
+  await write(repo, ".gitignore", "/_meta/local.md\n");
+  await mkdir(path.join(repo, "_meta"));
+  await write(repo, privateNote, `---\nproject_key: app\nproject_path: projects/app\nrepository: example/app\nvault_root: ${JSON.stringify(vault)}\n---\n`);
+  const config = path.join(root, "probe-config");
+  const hostDir = path.join(config, "openspec-delivery", "app");
+  const host = path.join(hostDir, "host.json");
+  await mkdir(hostDir, { recursive: true });
+  const configuration = { schemaVersion: 4, reviewer: { client: "claude", model: "claude-opus-5-5", token: "secret-one" },
+    env: { ANTHROPIC_API_KEY: "secret-two" }, apiKey: "secret-three" };
+  await writeFile(host, JSON.stringify(configuration));
+  const env = { ...process.env, XDG_CONFIG_HOME: config };
+  const probe = () => envProbe(vault, { env, command: (file, args, options) =>
+    args.includes("-C") ? childProcess.spawnSync(file, args, options) : {} });
+  const before = await snapshotFiles(vault);
+  const report = probe();
+  assert.deepEqual(report.localConfig, { present: true, safe: true, gitignored: true, untracked: true,
+    frontmatterFormat: "block-yaml", bodyState: "populated", projectCount: 1 });
+  const hostConfig = report.projects[1].hostConfig;
+  assert.equal(report.projects[1].reciprocalPointerStatus, "verified");
+  assert.equal(hostConfig.reviewerModel, "claude-opus-5-5");
+  assert.match(hostConfig.configurationSha256, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(report), /secret-(?:one|two|three)|never-print-note-secret/);
+  assert.deepEqual(await snapshotFiles(vault), before);
+  configuration.reviewer.token = "different-secret";
+  await writeFile(host, JSON.stringify(configuration));
+  assert.equal(probe().projects[1].hostConfig.configurationSha256, hostConfig.configurationSha256);
+  gitIn(vault, "add", "-f", "--", privateNote);
+  const tracked = probe();
+  assert.equal(tracked.localConfig.safe, false);
+  assert.equal(tracked.localConfig.untracked, false);
+  assert.equal(tracked.projects.length, 1);
+  gitIn(vault, "rm", "--cached", "-f", "--", privateNote);
+  await rename(path.join(vault, privateNote), path.join(root, "private-target.md"));
+  await rename(host, path.join(root, "host-target.json"));
+  try {
+    await symlink(path.join(root, "private-target.md"), path.join(vault, privateNote), "file");
+    await symlink(path.join(root, "host-target.json"), host, "file");
+  } catch (error) {
+    if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+    t.diagnostic("File symlinks unavailable on this Windows host");
+    return;
+  }
+  const linked = probe();
+  assert.equal(linked.localConfig.safe, false);
+  assert.equal(linked.projects.length, 1);
+  await write(vault, "replacement.md", yaml);
+  await rm(path.join(vault, privateNote));
+  await rename(path.join(vault, "replacement.md"), path.join(vault, privateNote));
+  assert.equal(probe().projects[1].hostConfig.present, true);
+  assert.equal(probe().projects[1].hostConfig.configurationSha256, null);
+});
+
+fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming preexisting files", async (t) => {
+  const root = await scratch(t);
+  gitIn(root, "init", "-qb", "main");
+  const { canonicalBaseline, initVault, upgradeVault } = await loadWiki("scaffold");
+  boot(initVault, root);
+  const added = "scripts/wiki-env-probe.mjs";
+  const runtimePath = "scripts/runtime-manifest.json";
+  const baselinePath = "_meta/baseline/1.json";
+  const ownership = JSON.parse(await read(root, runtimePath));
+  const baseline = JSON.parse(await read(root, baselinePath));
+  delete ownership[added];
+  await rm(path.join(root, added));
+  const manifest = JSON.stringify(ownership, null, 2) + "\n";
+  await write(root, runtimePath, manifest);
+  const previous = canonicalBaseline(baseline.manifest.filter(({ path }) => path !== added));
+  await write(root, baselinePath, JSON.stringify({ ...baseline, skill_version: "1.10.3", ...previous }, null, 2) + "\n");
+  const preview = upgradeVault(root, { dryRun: true });
+  assert.ok(preview.previewId, preview.conflicts.join("\n"));
+  assert.deepEqual(preview.changes.filter(({ action }) => action === "create").map(({ path }) => path), [added]);
+  await write(root, added, "// independently managed\n");
+  assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path: scripts\/wiki-env-probe\.mjs/);
+});
 
 fixtureTest("1.10.1 runtime ownership allows only absent paths for newly extracted modules", async (t) => {
   const root = await scratch(t);
@@ -19,7 +156,7 @@ fixtureTest("1.10.1 runtime ownership allows only absent paths for newly extract
   boot(initVault, root);
   const runtimePath = "scripts/runtime-manifest.json";
   const baselinePath = "_meta/baseline/1.json";
-  const additions = ["scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs"];
+  const additions = ["scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs"];
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
   for (const file of additions) {
@@ -48,7 +185,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   const previous = JSON.parse(await read(root, baselinePath));
   const runtime = JSON.parse(await read(root, runtimePath));
   const additions = new Set([claimPath, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
-    "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs"]);
+    "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs"]);
   for (const file of additions) {
     delete runtime[file];
     await rm(path.join(root, file));
@@ -68,7 +205,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.10.3");
+  assert.equal(upgraded.recorded.skill_version, "1.11.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

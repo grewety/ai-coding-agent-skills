@@ -98,11 +98,16 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.10\.3\s*$/);
-  assert.match((await cli("--help")).stdout, /project-add.*upgrade.*doctor.*reconcile.*view.*brief-claim/);
+  assert.match((await cli("--version")).stdout, /^1\.11\.0\s*$/);
+  assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);
   assert.match((await cli("brief-claim", "--help")).stdout, /already-published.*lifecycle refusal/);
   const reference = await referenceVault(path.join(scratch, "canonical"), env);
-  await cli("init", "npm-vault", "--yes");
+  assert.match((await cli("init", "npm-vault", "--yes")).stdout, /Configuration Overview Report[\s\S]*env-probe --report/);
+  const report = JSON.parse((await cli("env-probe", "--root", "npm-vault", "--json")).stdout);
+  assert.equal(report.schemaVersion, 1);
+  assert.equal(report.vault.scaffolded, true);
+  assert.equal(report.verification.baselineRecorded, true);
+  assert.equal(report.localConfig.frontmatterFormat, "canonical-json");
   await assertVault(path.join(consumer, "npm-vault"), env, reference);
   if (shell) {
     const shellTarget = path.join(scratch, "shell vault");
@@ -243,7 +248,7 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
   const runtime = "scripts/runtime-manifest.json";
   const owned = JSON.parse(files[runtime]);
   for (const newer of [bootstrap, claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
-    "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs"]) {
+    "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs"]) {
     delete owned[newer];
     delete files[newer];
   }

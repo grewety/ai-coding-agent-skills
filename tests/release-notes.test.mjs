@@ -10,23 +10,43 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const tag = "v1.11.0";
+
+async function releaseSource(directory, source = root) {
+  await mkdir(directory);
+  for (const relative of ["skills", ".claude-plugin", "packages", "scripts/installers", "LICENSE", "CHANGELOG.md"]) {
+    await cp(path.join(source, relative), path.join(directory, relative), { recursive: true,
+      filter: (file) => path.basename(file) !== "dist" });
+  }
+  if (source !== root) return directory;
+  const file = path.join(directory, "CHANGELOG.md");
+  const contents = await readFile(file, "utf8");
+  const sections = contents.replace(/\r\n/g, "\n").split(/^## /m);
+  if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
+  const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
+  const entry = unreleased?.split("\n\n").find((paragraph) => /env-probe/.test(paragraph));
+  assert.match(entry ?? "", /env-probe[\s\S]*1\.11\.0[\s\S]*1\.17\.0/);
+  // Exercise the future tagged release without changing the source changelog's Unreleased section.
+  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${entry}\n\n### Fixes\n\n### Documentation\n\n### Operations and governance\n`);
+  return directory;
+}
 
 test("release notes are deterministic, complete and bind the actual assets", async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-fixture-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const output = path.join(scratch, "dist");
-  const config = { root, output, tag: "v1.10.3" };
+  const config = { root: await releaseSource(path.join(scratch, "source")), output, tag };
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
   assert.match(first, /\| release-train-supervisor \| 1\.11\.5 \| 21 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.16\.7 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.10\.3 \| 32 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.17\.0 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.11\.0 \| 34 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.24\.9 \| 44 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.8 \| 42 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.10.3/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.10.3"', "@grewety/delivery-wiki@1.10.3 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.11.0/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.11.0"', "@grewety/delivery-wiki@1.11.0 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }
@@ -44,12 +64,7 @@ test("release notes are deterministic, complete and bind the actual assets", asy
     catalog.skills.length + catalog.plugins.length + catalog.starters.length + 2);
   await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v01.8.1" }), /exact vX.Y.Z tag/);
   await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v1.8.2" }), /does not match/);
-  const changedSource = path.join(scratch, "changed-source");
-  await mkdir(changedSource);
-  for (const relative of ["skills", ".claude-plugin", "packages", "scripts/installers", "LICENSE", "CHANGELOG.md"]) {
-    await cp(path.join(root, relative), path.join(changedSource, relative), { recursive: true,
-      filter: (source) => path.basename(source) !== "dist" });
-  }
+  const changedSource = await releaseSource(path.join(scratch, "changed-source"), config.root);
   const skill = path.join(changedSource, "skills/delivery-operations/release-train-supervisor/SKILL.md");
   await writeFile(skill, (await readFile(skill, "utf8")).replace(/^version: .+$/m, "version: 9.9.9"));
   await assert.rejects(() => buildReleaseNotes({ ...config, root: changedSource }), /canonical source: release-train-supervisor\.zip/);
@@ -81,7 +96,7 @@ test("release notes reject cross-category entries and plugin README drift with m
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-catalog-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const output = path.join(scratch, "dist");
-  const config = { root, output, tag: "v1.10.3" };
+  const config = { root: await releaseSource(path.join(scratch, "source")), output, tag };
   const { catalog } = await buildDistribution({ root, output });
   const catalogPath = path.join(output, "downloads", "index.json");
   const swapped = structuredClone(catalog);

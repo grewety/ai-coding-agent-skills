@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add the offline `env-probe` inventory, agent-guided private `_meta/local.md`
+  onboarding and Configuration Overview Report. Bump `wiki-delivery-sync`
+  and `@grewety/delivery-wiki` to 1.11.0 and `delivery-operations` to 1.17.0.
+
 - Defer PR snapshot runner-annotation reads until review threads and active
   checks are ruled out, and withhold rerun advice when terminal evidence leaves
   a check failure unexplained. Recover contained review spec headroom and

@@ -14,6 +14,17 @@ import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
+test("local wiki onboarding links to the packaged protocol and preserves the private write boundary", async () => {
+  const [gettingStarted, operations, skill, protocol] = await Promise.all([
+    "../docs/getting-started.md", "../docs/delivery-operations.md",
+    "../skills/delivery-operations/wiki-delivery-sync/SKILL.md",
+    "../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md",
+  ].map((file) => readFile(new URL(file, import.meta.url), "utf8")));
+  for (const source of [gettingStarted, operations, skill]) assert.match(source, /local-environment-onboarding\.md/);
+  assert.match(protocol, /frontmatter verbatim/);
+  assert.match(protocol, /approval[\s\S]*check-ignore[\s\S]*ls-files --stage[\s\S]*wiki-check\.mjs[\s\S]*--report/);
+});
+
 test("review and archive docs use the packaged entrypoints", async () => {
   const [delivery, reviewer, integration] = await Promise.all([
     "../skills/software-development/openspec-delivery/SKILL.md",
@@ -274,7 +285,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.16\.7/);
+      assert.match(source, /1\.17\.0/);
       assert.match(source, /Supervisor is 1\.11\.5/);
     }
   }
@@ -672,6 +683,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
   assert.notEqual(previewId, previewed.previewId);
   const init = cli("init", "--confirm", "--preview-id", previewId);
   assert.equal(init.status, 0, init.stderr);
+  assert.match(init.stdout, /Configuration Overview Report[\s\S]*env-probe --report/);
   const raw = await read(root, recordPath);
   const record = JSON.parse(raw);
   assert.equal(record.event, "init");
@@ -684,7 +696,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
     "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
     ...["now", "next", "later", "parked", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
     ...["bootstrap", "lib", "record-io", "scaffold", "scaffold-paths", "wiki", "wiki-briefs", "wiki-check", "wiki-claims",
-      "wiki-help", "wiki-overlap", "wiki-publication-evidence", "wiki-runtime", "wiki-transition", "wiki-wave",
+      "wiki-env-probe", "wiki-help", "wiki-overlap", "wiki-publication-evidence", "wiki-runtime", "wiki-transition", "wiki-wave",
       "wiki-wave-recap"].map((script) => `scripts/${script}.mjs`),
   ].sort();
   assert.equal(record.schemaVersion, 1);
