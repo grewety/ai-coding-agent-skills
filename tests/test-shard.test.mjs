@@ -212,8 +212,18 @@ test("fixture split estimates and platform job weights have separate inventories
     assert.ok(!Object.hasOwn(weights, unmeasured), platform);
     assert.equal(estimateShardFileDuration(unmeasured, platform), estimateTestFileDuration(unmeasured, platform));
   }
-  // The fixture measurements are from Windows, so compare like platforms.
-  assert.ok(shardWeights.win32[lineageSuites[0]] >= Math.max(...fixtureShards[lineageSuites[0]]));
+});
+
+test("Goal-First lineage weights round the measured Windows worker and proportional macOS span up to 100 ms", () => {
+  const file = lineageSuites[0];
+  const maxWorkerMs = Math.max(...fixtureShards[file]);
+  // Goal-First file spans from Wave 41 PR #428, run 48253465215.
+  const windowsSpanMs = 156_009;
+  const macosSpanMs = 56_550;
+  assert.ok(maxWorkerMs > windowsSpanMs, "Expected the Wave 41 calibration to increase the hosted spans");
+  assert.equal(shardWeights.win32[file], Math.ceil(maxWorkerMs / 100) * 100);
+  const projectedMacosMs = macosSpanMs * (maxWorkerMs / windowsSpanMs);
+  assert.equal(shardWeights.darwin[file], Math.ceil(projectedMacosMs / 100) * 100);
 });
 
 for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", lineageSuites[0]]) {

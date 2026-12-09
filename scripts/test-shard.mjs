@@ -52,6 +52,8 @@ const hotspotGroups = new Map([
     ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
     ["low-touch-delivery.test.mjs", lineageSuites[0]],
+    ["low-touch-delivery.test.mjs", lineageSuites[1]],
+    ["low-touch-delivery.test.mjs", "run-readonly-review.test.mjs"],
     ["low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs"],
     ["low-touch-delivery.test.mjs", "openspec-integration.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "review-direct-receipts.test.mjs", "delivery-operations.test.mjs"],

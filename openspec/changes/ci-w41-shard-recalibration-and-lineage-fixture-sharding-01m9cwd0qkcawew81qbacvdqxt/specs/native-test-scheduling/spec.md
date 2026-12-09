@@ -82,6 +82,109 @@ SHALL isolate its machine-readable result from Node test reporter output.
 - **WHEN** the parent test runs fixture discovery in an evaluation child
 - **THEN** the child has no inherited Node test context and emits a framed fixture inventory
 
+### Requirement: Duration-weighted test-file partitioning with hotspot separation
+
+The shard command SHALL place whole files by descending estimated duration on the least-loaded eligible shard. Files without a calibrated platform weight, including newly added files, SHALL use the fixture estimator. Windows and macOS shards SHALL separate the specified hotspots. Assignments SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before running tests and support filename and JSON inspection without execution.
+
+#### Scenario: Inspect weighted shards
+
+- **WHEN** all shards for a valid total are listed for the same platform and inventory
+- **THEN** the lists contain every discovered test file exactly once across all shards
+- **AND** repeated invocations yield the same lists
+
+#### Scenario: Separate Windows hotspots
+
+- **WHEN** the current test inventory is partitioned into eight Windows shards
+- **THEN** the two PR-fix lineage suites occupy different shards
+- **AND** the two Direct-CLI review suites occupy different shards
+- **AND** delivery-operations briefs and OpenSpec integration occupy different shards
+- **AND** delivery runtime and Task-Guided PR-fix lineage occupy different shards
+
+#### Scenario: Separate macOS hotspots
+
+- **WHEN** the current test inventory is partitioned into two or four macOS shards
+- **THEN** the two PR-fix lineage suites occupy different shards
+- **AND** the two Direct-CLI review suites occupy different shards
+- **AND** delivery runtime occupies a different shard from Direct-CLI review runtime
+- **AND** low-touch delivery occupies a different shard from Task-Guided PR-fix lineage
+
+#### Scenario: Separate the delivery-operations macOS hotspots
+
+- **WHEN** the current inventory is partitioned into four macOS CI shards
+- **THEN** the Briefs and Supervisor suite files occupy different shards
+
+#### Scenario: Refuse an invalid shard
+
+- **WHEN** the shard index or total is malformed or out of bounds
+- **THEN** the command exits nonzero without running tests
+
+#### Scenario: Separate former native tail cohorts
+
+- **WHEN** the current Windows or macOS CI inventory is partitioned
+- **THEN** on Windows, delivery-operations briefs, Direct-CLI review receipts, and delivery operations occupy three distinct shards, and delivery runtime and delivery-operations supervisor occupy different shards
+- **AND** on Windows, delivery-operations briefs and Direct-CLI review runtime occupy different shards, and low-touch delivery and delivery-operations supervisor occupy different shards
+- **AND** on macOS, Direct-CLI review runtime occupies a different shard from low-touch delivery
+- **AND** on macOS, incremental review occupies a different shard from protected finish
+- **AND** regression tests name the cohorts independently of the scheduler's hotspot groups
+
+#### Scenario: Separate Wave 25 tail cohorts
+
+- **WHEN** partitioning the current native CI inventory
+- **THEN** Windows places delivery-operations briefs apart from Task-Guided PR-fix lineage and gate capture
+- **AND** macOS places incremental review apart from low-touch delivery and delivery-operations briefs
+- **AND** regression tests assert those placements independently of the scheduler
+
+#### Scenario: Separate the Wave 26 Windows tail
+
+- **WHEN** partitioning the current inventory for eight Windows jobs
+- **THEN** protected finish, low-touch delivery and Direct-CLI review receipts occupy three distinct shards
+- **AND** regression tests assert those placements independently of the scheduler
+
+#### Scenario: Separate the Wave 34 review cohorts
+
+- **WHEN** scheduling the eight Windows jobs or replaying the two- or four-shard macOS inventory
+- **THEN** Windows places incremental review apart from OpenSpec integration
+- **AND** macOS places incremental review apart from delivery runtime
+- **AND** the two-shard macOS replay also places incremental review apart from Direct-CLI review receipts
+
+#### Scenario: Separate the Wave 35 review hotspots
+
+- **WHEN** scheduling the eight Windows jobs or the four macOS jobs
+- **THEN** Windows places incremental review apart from Direct-CLI review receipts
+- **AND** macOS places Goal-First PR-fix lineage apart from Direct-CLI review runtime
+
+#### Scenario: Separate the Wave 36 native hotspots
+
+- **WHEN** scheduling the eight Windows jobs or the four macOS jobs
+- **THEN** Windows places OpenSpec integration apart from Direct-CLI review receipts
+- **AND** macOS places Task-Guided PR-fix lineage apart from delivery runtime
+
+#### Scenario: Separate the Wave 38 Windows tail
+
+- **WHEN** the current Windows test inventory is partitioned into eight jobs
+- **THEN** Low-Touch Delivery and Operator Workflow occupy different shards
+- **AND** regression tests assert those placements independently of the scheduler
+
+#### Scenario: Separate the Wave 39 native tails
+
+- **WHEN** the current Windows or macOS job shards are assigned
+- **THEN** Windows assigns Low-Touch Delivery apart from Briefs, Operator Workflow, Task-Guided PR-fix lineage, read-only review, protected finish, Goal-First PR-fix lineage, and OpenSpec integration
+- **AND** macOS assigns the read-only review suite apart from incremental review, Low-Touch Delivery, Direct-CLI review receipts and Task-Guided PR-fix lineage
+
+#### Scenario: Separate the Wave 40 native tails
+
+- **WHEN** the current Windows or macOS shard layout supersedes the Wave 40 tail cohorts
+- **THEN** the Wave 41 cohort separations apply
+- **AND** macOS still places Low-Touch Delivery apart from Operator Workflow, protected finish apart from Direct-CLI review receipts, and Task-Guided PR-fix lineage apart from Direct-CLI review runtime
+
+#### Scenario: Separate the Wave 41 native tails
+
+- **WHEN** the current native CI inventory is partitioned
+- **THEN** Windows places Briefs, incremental review, candidate review, and documentation on four distinct shards
+- **AND** Windows places read-only review, Supervisor, and Direct-CLI review receipts on three distinct shards
+- **AND** macOS places Low-Touch Delivery, Direct-CLI review receipts, and Goal-First PR-fix lineage on three distinct shards
+- **AND** regression tests assert the named placements independently of the scheduler
+
 ## ADDED Requirements
 
 ### Requirement: Duration-weighted Goal-First lineage fixtures
