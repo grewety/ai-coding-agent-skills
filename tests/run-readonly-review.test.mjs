@@ -117,25 +117,38 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   }
 });
 
-test("candidate report rejects leading output and keeps strict JSON validation", async (t) => {
+test("candidate report distinguishes empty, non-object, and invalid JSON", async (t) => {
   const { root, args } = await fixture(t);
   const checkFile = path.join(root, "candidate.json");
   const options = [...args, "--dry-run", "--check-candidate", checkFile];
   const report = '{"ok":true,"checks":{}}';
+  const label = `--check-candidate ${JSON.stringify(checkFile)}`;
+  for (const empty of ["", " \t\r\n", "\uFEFF \r\n", "```json\n \n```"]) {
+    await writeFile(checkFile, empty);
+    await assert.rejects(runReview(options), { message: `JSON input in ${label} is empty.` });
+  }
+  for (const value of [
+    "[]", '[{"ok":true}]', "123", '"text"', "true", "null", "\uFEFF```json\n[]\n```",
+  ]) {
+    await writeFile(checkFile, value);
+    await assert.rejects(runReview(options), { message: `${label} must contain a JSON object.` });
+  }
   for (const invalid of [
     `\n> ai-coding-agent-skills@1.0.0 check:candidate\n> node scripts/check-candidate.mjs --json\n\n${report}\n`,
     `candidate check complete\n${report}`,
     `\`\`\`json\ncandidate check complete\n${report}\n\`\`\``,
-    "[{\"ok\":true}]",
   ]) {
     await writeFile(checkFile, invalid);
     await assert.rejects(runReview(options), {
-      message: `Expected a JSON object in --check-candidate ${JSON.stringify(checkFile)}. ` +
+      message: `Expected a JSON object in ${label}. ` +
         "Remove any leading output, such as an npm run banner, by generating the report with " +
-        "node scripts/check-candidate.mjs --json.",
+        "node scripts/check-candidate.mjs --json or --out <path>, or use npm run --silent check:candidate -- --json.",
     });
   }
-  for (const invalid of ['{"ok":false,"ok":true}', '{"ok":true,}', `${report}\nunexpected output`]) {
+  for (const invalid of [
+    '{"ok":false,"ok":true}', '[{"ok":false,"ok":true}]',
+    '{"ok":true,}', "[true,]", "tru", `${report}\nunexpected output`,
+  ]) {
     await writeFile(checkFile, invalid);
     await assert.rejects(runReview(options), /Invalid or duplicate JSON fields/);
   }
