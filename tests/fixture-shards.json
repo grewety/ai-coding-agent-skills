@@ -52,5 +52,25 @@
     8151,
     8149,
     8145
+  ],
+  "delivery-operations-briefs.test.mjs": [
+    69033,
+    52990,
+    53665
+  ],
+  "review-incremental.test.mjs": [
+    47810,
+    47766,
+    47732
+  ],
+  "delivery-operations-supervisor.test.mjs": [
+    67158,
+    67202,
+    67157
+  ],
+  "delivery-operations.test.mjs": [
+    35722,
+    35619,
+    35692
   ]
 }

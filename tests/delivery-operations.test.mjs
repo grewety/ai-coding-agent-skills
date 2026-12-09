@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import {
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
 
-test("1.10.1 runtime ownership allows only absent paths for newly extracted modules", async (t) => {
+fixtureTest("1.10.1 runtime ownership allows only absent paths for newly extracted modules", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-qb", "main");
   const { canonicalBaseline, initVault, upgradeVault } = await loadWiki("scaffold");
@@ -37,7 +37,7 @@ test("1.10.1 runtime ownership allows only absent paths for newly extracted modu
   assert.equal(await read(root, additions[0]), "// local content\n");
 });
 
-test("1.8.1 pre-claims baseline remains upgradeable with local content intact", async (t) => {
+fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content intact", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-qb", "main");
   const { canonicalBaseline, initVault, starterFiles, upgradeVault } = await loadWiki("scaffold");
@@ -73,7 +73,7 @@ test("1.8.1 pre-claims baseline remains upgradeable with local content intact", 
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
 
-test("doctor skips gh offline and reports requested authentication results", async (t) => {
+fixtureTest("doctor skips gh offline and reports requested authentication results", async (t) => {
   const { vault } = await repoPair(t);
   const { initVault } = await loadWiki("scaffold");
   const { doctor } = await loadWiki("wiki");
@@ -108,7 +108,7 @@ test("doctor skips gh offline and reports requested authentication results", asy
   }
 });
 
-test("offline doctor does not fetch a missing promised baseline blob", async (t) => {
+fixtureTest("offline doctor does not fetch a missing promised baseline blob", async (t) => {
   const { root, vault } = await repoPair(t);
   const { initVault } = await loadWiki("scaffold");
   const { doctor } = await loadWiki("wiki");
@@ -160,7 +160,7 @@ function emulateWindowsAliases(spellings) {
   };
 }
 
-test("Windows checkout aliases preserve registration and custody", { skip: process.platform !== "win32" }, async (t) => {
+fixtureTest("Windows checkout aliases preserve registration and custody", { skip: process.platform !== "win32" }, async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "Delivery Vault"), repo = path.join(root, "Delivery Repository");
   for (const directory of [vault, repo]) {
@@ -230,7 +230,7 @@ test("Windows checkout aliases preserve registration and custody", { skip: proce
   }
 });
 
-test("Windows checkout verification refuses a mounted volume under either path spelling", { skip: process.platform !== "win32" }, async (t) => {
+fixtureTest("Windows checkout verification refuses a mounted volume under either path spelling", { skip: process.platform !== "win32" }, async (t) => {
   const { root, repo } = await repoPair(t);
   const mount = path.join(root, "mounted"), checkout = path.join(mount, "checkout");
   await mkdir(checkout, { recursive: true });
@@ -266,7 +266,7 @@ test("Windows checkout verification refuses a mounted volume under either path s
   }
 });
 
-test("project registration rejects nested verified roots and allows siblings with the same prefix", async (t) => {
+fixtureTest("project registration rejects nested verified roots and allows siblings with the same prefix", async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault");
   const elsewhere = path.join(root, "vault-product");
@@ -289,7 +289,7 @@ test("project registration rejects nested verified roots and allows siblings wit
   assert.throws(() => addProject(vault, { ...opts, repositoryRoot: nested }), /cannot be nested/);
 });
 
-test("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
+fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
   const { root, vault, repo } = await repoPair(t, "https://evil.example/team/alpha.git");
   commitFixture(repo);
   const { initVault, addProject, readBindings } = await loadWiki("scaffold");
@@ -436,7 +436,7 @@ test("starter runtime rejects unsafe inputs and accepts documented bindings", as
   assert.equal(ulidPattern.test(`8${"0".repeat(25)}`), false);
 });
 
-test("provider hosts and unborn checkouts are handled through project-add", async (t) => {
+fixtureTest("provider hosts and unborn checkouts are handled through project-add", async (t) => {
   const { root, vault, repo } = await repoPair(t, "https://git.example.test/team/alpha.git");
   const { initVault, readBindings, verifyBoundRepository } = await loadWiki("scaffold");
   boot(initVault, vault);
@@ -497,7 +497,7 @@ test("provider hosts and unborn checkouts are handled through project-add", asyn
   assert.equal(verifyBoundRepository(repo,"team/alpha","git.example.test"),false);
 });
 
-test("portable wiki paths, hygiene and move retry preserve custody", async (t) => {
+fixtureTest("portable wiki paths, hygiene and move retry preserve custody", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { assertUnlinkedPath, sameNativePath, moveFile } = await loadWiki("lib");
@@ -545,7 +545,7 @@ test("portable wiki paths, hygiene and move retry preserve custody", async (t) =
   assert.equal(await exists(destination),false);
 });
 
-test("project registration rejects concurrent changes and releases its lock", async (t) => {
+fixtureTest("project registration rejects concurrent changes and releases its lock", async (t) => {
   const { root, vault, repo } = await repoPair(t, "https://github.com/team/race.git");
   const { initVault, addProject } = await loadWiki("scaffold");
   boot(initVault, vault);
@@ -573,13 +573,13 @@ test("project registration rejects concurrent changes and releases its lock", as
   assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
 });
 
-test("portable wiki frontmatter rejects duplicate identity keys", async () => {
+fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async () => {
   const { parseFrontmatter } = await loadWiki("lib");
   assert.throws(() => parseFrontmatter("---\nproject: one\nproject: two\n---\n"), /Duplicate frontmatter key/);
   assert.equal(parseFrontmatter("---\nproject: one\n---\n").data.project, "one");
 });
 
-test("portable wiki checker detects Windows AppData paths in public notes", async (t) => {
+fixtureTest("portable wiki checker detects Windows AppData paths in public notes", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   await writeFile(path.join(root, "README.md"), "# Example\n\nAppData/Roaming/private-note\n");
@@ -587,7 +587,7 @@ test("portable wiki checker detects Windows AppData paths in public notes", asyn
   assert.ok(checkVault(root).some((finding) => finding.rule === "appdata-path"));
 });
 
-test("hygiene fails closed for tracked POSIX backslash filenames", { skip: process.platform === "win32" }, async (t) => {
+fixtureTest("hygiene fails closed for tracked POSIX backslash filenames", { skip: process.platform === "win32" }, async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   await writeFile(path.join(root, "private\\note.md"), "secret text\n");
@@ -596,7 +596,7 @@ test("hygiene fails closed for tracked POSIX backslash filenames", { skip: proce
   assert.ok(checkVault(root).some((item) => item.rule === "unsupported-filename"));
 });
 
-test("starter initialization previews without writes and preserves conflicting files", async (t) => {
+fixtureTest("starter initialization previews without writes and preserves conflicting files", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");
@@ -608,7 +608,7 @@ test("starter initialization previews without writes and preserves conflicting f
   assert.equal(await readFile(path.join(root, "README.md"), "utf8"), "User content\n");
 });
 
-test("starter vault initializes and registers two isolated repositories", async (t) => {
+fixtureTest("starter vault initializes and registers two isolated repositories", async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault");
   await mkdir(vault);
@@ -631,7 +631,7 @@ test("starter vault initializes and registers two isolated repositories", async 
   assert.deepEqual(checkVault(vault), []);
 });
 
-test("starter refuses linked or tracked private paths and recognizes platform paths", async (t) => {
+fixtureTest("starter refuses linked or tracked private paths and recognizes platform paths", async (t) => {
   const root = await scratch(t);
   const vault = path.join(root, "vault"), outside = path.join(root, "outside");
   await mkdir(vault); await mkdir(outside);
@@ -652,7 +652,7 @@ test("starter refuses linked or tracked private paths and recognizes platform pa
   assert.equal(portableAbsolute("relative/project"), false);
 });
 
-test("Windows rename retries are bounded and non-transient errors fail immediately", async () => {
+fixtureTest("Windows rename retries are bounded and non-transient errors fail immediately", async () => {
   const { renameWithRetry } = await loadWiki("lib");
   let attempts = 0;
   renameWithRetry("from", "to", { platform: "win32", maxRetries: 2, sleepImpl: () => {},
@@ -664,7 +664,7 @@ test("Windows rename retries are bounded and non-transient errors fail immediate
   assert.equal(attempts, 1);
 });
 
-test("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
+fixtureTest("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault, upgradeVault } = await loadWiki("scaffold");
@@ -699,7 +699,7 @@ test("runtime upgrade preserves local data and rejects unowned changes", async (
   assert.throws(() => upgradeVault(root, { confirm: true }), /Locally modified runtime/);
 });
 
-test("initializer rechecks collisions and uses exclusive creation", async (t) => {
+fixtureTest("initializer rechecks collisions and uses exclusive creation", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");
@@ -717,7 +717,7 @@ test("initializer rechecks collisions and uses exclusive creation", async (t) =>
   assert.equal(await readFile(readme, "utf8"), "Edited at creation\n");
 });
 
-test("initializer leaves Git configuration pending and rejects drift", async (t) => {
+fixtureTest("initializer leaves Git configuration pending and rejects drift", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");
@@ -730,7 +730,7 @@ test("initializer leaves Git configuration pending and rejects drift", async (t)
   assert.equal(gitIn(root, "config", "--local", "core.hooksPath"), "custom-hooks");
 });
 
-test("scaffold lock release writes only through the original owner's descriptor", async (t) => {
+fixtureTest("scaffold lock release writes only through the original owner's descriptor", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");
@@ -756,7 +756,7 @@ test("scaffold lock release writes only through the original owner's descriptor"
   assert.equal(await exists(path.join(root, "README.md")), false);
 });
 
-test("reconciliation and overlap inspect linked worktrees with an unborn primary", async (t) => {
+fixtureTest("reconciliation and overlap inspect linked worktrees with an unborn primary", async (t) => {
   const { root, vault, repo } = await repoPair(t);
   const change = exampleId;
   const checkout = path.join(root, `alpha-${change}${process.platform === "win32" ? "" : " "}`);
@@ -850,7 +850,7 @@ test("reconciliation and overlap inspect linked worktrees with an unborn primary
   try { verifyStale(); } finally { backpointer.mock.restore(); syncBuiltinESMExports(); }
 });
 
-test("vault checker reports indexed symlinks and invalid project keys alongside valid siblings", async (t) => {
+fixtureTest("vault checker reports indexed symlinks and invalid project keys alongside valid siblings", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   gitIn(root, "config", "core.symlinks", "false");
@@ -886,7 +886,7 @@ test("vault checker reports indexed symlinks and invalid project keys alongside 
   });
 });
 
-test("vault checker reports unsafe entries and continues independent findings", async (t) => {
+fixtureTest("vault checker reports unsafe entries and continues independent findings", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { checkVault } = await loadWiki("wiki-check");

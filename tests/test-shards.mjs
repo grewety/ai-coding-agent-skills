@@ -60,6 +60,8 @@ const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
   ["delivery-operations-briefs.test.mjs", 3],
   ["delivery-operations-supervisor.test.mjs", 3],
+  ["delivery-operations.test.mjs", 3],
+  ["review-incremental.test.mjs", 3],
   ["delivery-runtime.test.mjs", 5],
   ["operator-workflow.test.mjs", 3],
   ["low-touch-delivery.test.mjs", 3],
@@ -86,7 +88,15 @@ const windowsSetupDurations = new Map([
 const windowsFileDurations = new Map([
   ["agent-setup.test.mjs", 18000],
   ["low-touch-review.test.mjs", 90000],
-  ["review-incremental.test.mjs", 300000],
+]);
+
+const windowsReviewSuites = new Set([
+  "low-touch-delivery.test.mjs",
+  "review-candidate.test.mjs",
+  "review-direct-receipts.test.mjs",
+  "review-direct-runtime.test.mjs",
+  "review-git-safety.test.mjs",
+  "review-incremental.test.mjs",
 ]);
 
 export function discoverTestFiles() {
@@ -313,6 +323,10 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     const templates = path.join(root, "templates");
     writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
     mkdirSync(templates);
+    if (sharded && process.platform === "win32" && filenames.some(name => windowsReviewSuites.has(name))) {
+      const { prewarmWindowsReviewFixture } = await import("./review-direct-fixture.mjs");
+      await prewarmWindowsReviewFixture(templates);
+    }
     const concurrency = nativeFixtureConcurrencyFromEnv({ sharded, serial });
     const jobs = filenames.flatMap(name => {
       const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";

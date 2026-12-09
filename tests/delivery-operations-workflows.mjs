@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { fixtureTest } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, symlink } from "node:fs/promises";
 import path from "node:path";
@@ -96,7 +96,7 @@ async function assertNavigation(root, file) {
   }
 }
 
-test("vault templates bootstrap portable navigation and route either root with private values ignored", async (t) => {
+fixtureTest("vault templates bootstrap portable navigation and route either root with private values ignored", async (t) => {
   const f = await setupVault(t);
   for (const root of [f.vault, f.repo]) {
     assert.equal(await discoverFrom(f, root), f.project);
@@ -120,7 +120,7 @@ test("vault templates bootstrap portable navigation and route either root with p
   assert.match(log, /\]\(projects\/sample-widget\/briefs\/shipped\/\)/);
 });
 
-test("missing, stale, tracked, unsafe and conflicting reciprocal pointers preserve both roots", async (t) => {
+fixtureTest("missing, stale, tracked, unsafe and conflicting reciprocal pointers preserve both roots", async (t) => {
   const mutations = {
     missing: (f) => rm(path.join(f.repo, privateNote)),
     stale: async (f) => write(f.repo, privateNote,
@@ -146,7 +146,7 @@ test("missing, stale, tracked, unsafe and conflicting reciprocal pointers preser
   });
 });
 
-test("authorized intake mints one trusted identity, repairs a lane write, and binds only the verified provider issue", async (t) => {
+fixtureTest("authorized intake mints one trusted identity, repairs a lane write, and binds only the verified provider issue", async (t) => {
   const f = await setupVault(t);
   const { repo, vault, project } = f;
   const playbook = await wiki("SKILL.md");
@@ -223,7 +223,7 @@ test("authorized intake mints one trusted identity, repairs a lane write, and bi
   assert.equal(mintCount, 1);
 });
 
-test("closeout walkthrough verifies receipt bytes and replays one shipped brief without editing dashboards", async (t) => {
+fixtureTest("closeout walkthrough verifies receipt bytes and replays one shipped brief without editing dashboards", async (t) => {
   const { vault, project } = await setupVault(t);
   const closeout = await wiki("references/closeout.md");
   assert.match(closeout, /Compute SHA-256 of the raw bytes/);
