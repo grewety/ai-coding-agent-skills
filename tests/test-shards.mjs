@@ -75,6 +75,21 @@ const shardCounts = new Map([
   ["item55-pr-fix-lineage-task-guided.test.mjs", 4],
 ]);
 
+const lowCpuLinuxSuites = new Set([
+  "delivery-operations-supervisor.test.mjs",
+  "operator-workflow.test.mjs",
+  "low-touch-delivery.test.mjs",
+  "protected-finish.test.mjs",
+  "openspec-integration.test.mjs",
+]);
+
+export function fixtureWorkerCount(name, platform, capacity) {
+  const base = platform === "win32" && name === "agent-setup.test.mjs" ? 3 : shardCounts.get(name) ?? 1;
+  if (platform !== "linux") return Math.min(base, capacity);
+  if (capacity > 4) return base;
+  return Math.min(base, capacity, lowCpuLinuxSuites.has(name) ? 2 : base);
+}
+
 // Incremental review's per-test estimates retain the relative costs of its
 // fixtures and use the Wave 37 PR #408 file span to scale worker start order.
 // Native job weights are tracked separately.
@@ -221,8 +236,7 @@ function testFiles(filenames, root, timings) {
     bin.names.push(name); bin.duration += fileDuration(name);
   }
   const jobs = filenames.filter(name => !small.includes(name)).flatMap((name) => {
-    const base = shardCounts.get(name) ?? 1;
-    const count = parallelism <= 4 ? Math.min(base, parallelism, ["operator-workflow.test.mjs", "low-touch-delivery.test.mjs", "protected-finish.test.mjs", "openspec-integration.test.mjs"].includes(name) ? 2 : base) : base;
+    const count = fixtureWorkerCount(name, "linux", parallelism);
     const measured = estimates[name];
     const duration = measured && count !== measured.length ? measured.reduce((sum, value) => sum + value, 0) / count : null;
     return Array.from({ length: count }, (_, index) => ({ name, count, index, sharded: shardCounts.has(name),
@@ -354,10 +368,9 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     }
     const concurrency = nativeFixtureConcurrencyFromEnv({ sharded, serial });
     const jobs = filenames.flatMap(name => {
-      const windowsSetup = process.platform === "win32" && name === "agent-setup.test.mjs";
       // Each native suite is capped by the effective fixture concurrency.
       // The unsharded path registers the whole file in one worker.
-      const count = sharded ? Math.min(windowsSetup ? 3 : shardCounts.get(name) ?? 1, concurrency) : 1;
+      const count = sharded ? fixtureWorkerCount(name, process.platform, concurrency) : 1;
       const estimate = recordedFileDuration(name, process.platform) ?? 0;
       return Array.from({ length: count }, (_, shard) => ({ name, count, shard,
         duration: count === estimates[name]?.length ? estimates[name][shard] : estimate / count }));
