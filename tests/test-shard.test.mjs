@@ -123,8 +123,9 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
   assertShardBalance(shards, "darwin", 1.005, 300_000);
 });
 
-// Wave 36 PR #403 (run 48204800572) supplies the file weights.
-for (const [platform, total, wallLimit] of [["win32", 8, 153_000], ["darwin", 4, 151_000]]) {
+// Wave 37 PR #408 (run 48209622051) supplies the file weights.
+// The two-lane model peaks at 175.2 s on Windows and 134.9 s on macOS.
+for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4, 145_000]]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
     assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, 1.001, wallLimit);
   });
@@ -187,6 +188,16 @@ test("fixture split estimates and platform job weights have separate inventories
     assert.ok(!Object.hasOwn(weights, unmeasured), platform);
     assert.equal(estimateShardFileDuration(unmeasured, platform), estimateTestFileDuration(unmeasured, platform));
   }
+});
+
+test("incremental review worker estimates track the hosted file span", () => {
+  const file = "review-incremental.test.mjs";
+  const workers = fixtureShards[file];
+  assert.equal(workers.length, 3);
+  assert.ok(Math.max(...workers) <= 1.05 * Math.min(...workers), workers.join(", "));
+  const estimate = workers.reduce((sum, duration) => sum + duration, 0);
+  const hostedSpan = shardWeights.darwin[file];
+  assert.ok(Math.abs(estimate - hostedSpan) < 1000, `Estimated fixture work: ${estimate} ms`);
 });
 
 test("the lightest rounded weights can still occupy their own CI shards", () => {
