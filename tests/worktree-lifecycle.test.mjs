@@ -109,6 +109,13 @@ function lifecycle(repo, worktree, action, ...args) {
     "--repo", repo, "--worktree", worktree, "--skip-ff", "--json", ...args));
 }
 
+function fixtureHook(repo, name, command) {
+  const hooks = path.join(repo, ".git", "hooks");
+  fs.mkdirSync(hooks, { recursive: true });
+  git(repo, "config", "core.hooksPath", hooks);
+  fs.writeFileSync(path.join(hooks, name), `#!/bin/sh\n${command}\n`, { mode: 0o755 });
+}
+
 test("lifecycle CLI retires a native directory link and preserves the primary package", t => {
   const { repo, worktree, link, manifest } = fixture(t);
   const before = fs.statSync(manifest, { bigint: true });
@@ -178,6 +185,111 @@ test("copy mode preflights conflicting options, a missing source and escaping li
   assert.equal(fs.existsSync(worktree), false);
   assert.equal(git(repo, "branch", "--list", "topic"), "");
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+test("copy mode refuses a dangling source link before creating the worktree or branch", t => {
+  const { repo, worktree, manifest } = fixture(t);
+  const source = path.dirname(path.dirname(manifest));
+  const directory = path.join(source, "target");
+  const dangling = path.join(source, "dangling");
+  fs.mkdirSync(directory);
+  fs.symlinkSync(directory, dangling, directoryLinkType);
+  fs.rmdirSync(directory);
+  try {
+    assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules"),
+      /Refusing an unresolved dependency link/);
+    assert.ok(fs.lstatSync(dangling).isSymbolicLink());
+    assert.equal(fs.existsSync(worktree), false);
+    assert.equal(git(repo, "branch", "--list", "topic"), "");
+    assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+  } finally {
+    fs.unlinkSync(dangling);
+  }
+});
+
+test("copy failure cleans partial staging and identifies the created worktree and branch", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const alias = path.join(path.dirname(path.dirname(manifest)), "alias");
+  fs.symlinkSync(path.dirname(manifest), alias, directoryLinkType);
+  // Git runs the hook after source preflight and before the staged copy.
+  fixtureHook(repo, "post-checkout", 'mv ../primary/node_modules/yaml/package.json ../source-manifest');
+  assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules"), error => {
+    assert.equal(error.status, 1);
+    const report = JSON.parse(error.stderr);
+    assert.equal(report.ok, false);
+    assert.ok(report.error.includes(`Worktree ${worktree} and branch topic were created`));
+    assert.match(report.error, /dependency copy failed: ENOENT.*package\.json/);
+    return true;
+  });
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
+  assert.equal(fs.existsSync(link), false);
+  assert.deepEqual(fs.readdirSync(worktree).filter(name => name.startsWith(".node-modules-")), []);
+  assert.equal(fs.readFileSync(path.join(path.dirname(repo), "source-manifest"), "utf8"), yamlPackage);
+  assert.ok(fs.lstatSync(alias).isSymbolicLink());
+});
+
+test("copy retirement refuses a dangling link before modifying local dependencies", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  const target = path.join(link, "target");
+  const dangling = path.join(link, "dangling");
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, dangling, directoryLinkType);
+  fs.rmdirSync(target);
+  try {
+    assert.throws(() => lifecycle(repo, worktree, "retire", "--remove-copied-node-modules"),
+      /Refusing an unresolved dependency link/);
+    assert.ok(fs.lstatSync(dangling).isSymbolicLink());
+    assert.equal(git(worktree, "branch", "--show-current"), "topic");
+    assert.equal(fs.readFileSync(path.join(link, "yaml", "package.json"), "utf8"), yamlPackage);
+    assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+  } finally {
+    fs.unlinkSync(dangling);
+  }
+});
+
+test("copy retirement allows dependency links to paths elsewhere in the verified worktree", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  fs.mkdirSync(path.join(repo, "tracked"));
+  fs.writeFileSync(path.join(repo, "tracked", "witness"), "primary tracked file");
+  git(repo, "add", "tracked");
+  commit(repo);
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  const alias = path.join(link, "tracked-alias");
+  fs.symlinkSync(path.join(worktree, "tracked"), alias, directoryLinkType);
+  assert.equal(fs.readFileSync(path.join(alias, "witness"), "utf8"), "primary tracked file");
+  assert.equal(lifecycle(repo, worktree, "retire", "--remove-copied-node-modules").deletedBranch, true);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(fs.readFileSync(path.join(repo, "tracked", "witness"), "utf8"), "primary tracked file");
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+test("copy retirement requires the primary witness before removing dependencies", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  fs.truncateSync(manifest, 0);
+  assert.throws(() => lifecycle(repo, worktree, "retire", "--remove-copied-node-modules"),
+    /Expected a nonempty primary yaml package manifest/);
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
+  assert.equal(fs.readFileSync(path.join(link, "yaml", "package.json"), "utf8"), yamlPackage);
+});
+
+test("copy retirement detects a change to the primary witness during fast-forward", async t => {
+  const { repo, worktree, manifest } = fixture(t);
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  fs.writeFileSync(path.join(worktree, "change.txt"), "integrated");
+  git(worktree, "add", "change.txt");
+  commit(worktree);
+  const integrated = git(worktree, "rev-parse", "HEAD");
+  git(repo, "remote", "add", "origin", path.join(path.dirname(repo), "origin.git"));
+  git(repo, "update-ref", "refs/remotes/origin/main", integrated);
+  fixtureHook(repo, "post-merge", "printf 'changed witness' > node_modules/yaml/package.json");
+  assert.throws(() => retireWorktree({ repo, worktree, removeCopiedNodeModules: true }),
+    /Primary yaml package integrity changed during retirement/);
+  assert.equal(git(repo, "rev-parse", "main"), integrated);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(fs.readFileSync(manifest, "utf8"), "changed witness");
 });
 
 test("opt-in retirement rejects escaping links and tracked local dependencies before deletion", t => {
