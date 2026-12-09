@@ -126,25 +126,25 @@ matrix job to pass when the native route is selected.
 - **WHEN** the current Windows test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** the eight heaviest files occupy distinct shards
-- **AND** each shard estimates less than 161 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 153 seconds in the two-lane whole-file model
 
 #### Scenario: Balanced macOS CI estimates
 
 - **WHEN** the macOS test inventory is partitioned for historical two-shard replay
 - **THEN** the highest sum of per-file weights is at most 1.005 times the lowest
-- **AND** Goal-First PR-fix lineage and incremental review anchor distinct shards while preserving the historical hotspot separations
-- **AND** each shard estimates less than 325 seconds in the two-lane whole-file model
+- **AND** incremental review, Direct-CLI review runtime, and Task-Guided PR-fix lineage share one shard while Goal-First PR-fix lineage, Direct-CLI review receipts, protected finish, low-touch delivery, delivery-operations briefs, and delivery runtime share the other
+- **AND** each shard estimates less than 300 seconds in the two-lane whole-file model
 
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs for the current inventory
-- **THEN** use file wall times from Wave 35 run `48198929146`, rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 36 PR #403 (run `48204800572`), rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use file wall times from Wave 35 run `48198929146`, rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 36 PR #403 (run `48204800572`), rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Current shard calibration coverage
@@ -163,7 +163,7 @@ matrix job to pass when the native route is selected.
 - **WHEN** the current macOS test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** the four heaviest files occupy distinct shards
-- **AND** each shard estimates less than 163 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 151 seconds in the two-lane whole-file model
 
 ### Requirement: Superseded verification cancellation
 
@@ -218,8 +218,8 @@ eligibility to run on each platform.
 
 #### Scenario: Expand PR-fix lineage fixture capacity
 
-- **WHEN** the runner has capacity for three fixture workers
-- **THEN** each PR-fix lineage suite assigns each test to exactly one of three workers using calibrated estimates
+- **WHEN** the runner has capacity for four fixture workers
+- **THEN** each PR-fix lineage suite assigns one test to each of four workers using proportional per-test estimates
 - **AND** standalone invocation registers each test with its existing guards
 
 ### Requirement: Measured shard file durations
@@ -308,6 +308,12 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **THEN** Windows places incremental review apart from Direct-CLI review receipts
 - **AND** macOS places Goal-First PR-fix lineage apart from Direct-CLI review runtime
 
+#### Scenario: Separate the Wave 36 native hotspots
+
+- **WHEN** scheduling the eight Windows jobs or the four macOS jobs
+- **THEN** Windows places OpenSpec integration apart from Direct-CLI review receipts
+- **AND** macOS places Task-Guided PR-fix lineage apart from delivery runtime
+
 ### Requirement: Windows agent setup fixture resilience
 
 Windows agent setup fixtures SHALL use bounded retries for transient cleanup locks and missing shim PID witnesses while preserving execution and settlement checks.
@@ -349,8 +355,9 @@ Windows sharded runs that select Direct-CLI fixture consumers SHALL prepare the 
 #### Scenario: Recover from parent pre-warm failure
 
 - **WHEN** the first parent pre-warm attempt fails
-- **THEN** the parent retries once before starting workers
+- **THEN** the parent waits 250 milliseconds by default and retries once before starting workers
 - **AND** if the retry fails, the parent warns and starts the workers, and fixtures that need the executable compile it in their own scratch directories
+- **AND** tests can inject the delay duration and wait callback to verify the retry order
 
 ### Requirement: Independently scheduled incremental review fixtures
 
@@ -359,7 +366,7 @@ The fixture runner SHALL preserve incremental review coverage and test guards wh
 #### Scenario: Split the incremental review fixtures
 
 - **WHEN** the fixture runner schedules incremental review with capacity for three fixture shards
-- **THEN** it assigns each test to exactly one of three workers using measured fixture durations
+- **THEN** it assigns each test to exactly one of three workers using proportional per-test estimates that retain the established weights of the Windows-enabled fixtures
 - **AND** standalone invocation registers every test with its existing guards
 - **AND** macOS and Linux fallback replay tests use calibrated fixture estimates and retain their Windows skip guards
 
@@ -372,3 +379,14 @@ The fixture runner SHALL preserve protected-finish coverage and test guards whil
 - **WHEN** the runner schedules protected finish with capacity for four fixture workers
 - **THEN** each test is assigned to exactly one of four workers using calibrated fixture estimates
 - **AND** standalone invocation registers every test with its existing guards
+
+### Requirement: Independently scheduled OpenSpec integration and low-touch delivery fixtures
+
+The fixture runner SHALL preserve coverage and platform guards while splitting
+OpenSpec integration and low-touch delivery among duration-weighted workers.
+
+#### Scenario: Expand integration and low-touch fixture capacity
+
+- **WHEN** the runner has capacity for four fixture workers
+- **THEN** each of the two suites assigns each test to exactly one of four workers using proportional per-test estimates
+- **AND** standalone invocation registers each test with its existing guards
