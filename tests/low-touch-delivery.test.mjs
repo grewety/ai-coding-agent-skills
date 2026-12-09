@@ -732,7 +732,7 @@ def send(value):
   }
 });
 
-test("candidate export includes custom artifacts and omits reserved vault preimages and postimages", async (t) => {
+function candidateExportFixture(t) {
   const f = fixture(t, true, true);
   const plan = f.save("Freeze plan");
   f.write("source.txt", "Candidate\n");
@@ -749,27 +749,21 @@ test("candidate export includes custom artifacts and omits reserved vault preima
     budget: { limit: 20, unit: "minutes" }, stop: "Out of scope", evidenceRoots: [receipt],
     requiredEvidence: ["native.txt", "lifecycle.jsonl"], mutablePaths: [] };
   const diff = changedEntries(f.repo, f.parent, target, tree(f.repo, f.parent), tree(f.repo, target), change).diff;
-  assert.doesNotMatch(diff, /External readback vault|Reserved planning file/);
   const request = { schemaVersion: 1, mode: "candidate", session: "10000000-2000-4000-8000-000000000000", worker,
     policy: { parent: f.parent, target: f.parent },
     snapshot: { base: f.parent, target, plan, planDigest: context.planDigest, diffSha256: sha256(diff),
       gates: [{ command: "gate", commit: target, exitCode: 0, evidence: "gate.json" }] },
     attachments: { "gate.json": sha256(readFileSync(path.join(f.repo, "gate.json"))) }, limits: { diffBytes: 16384 } };
-  const prepared = await buildExport(request);
-  assert.ok(prepared.files.has("plan/" + dir + "/adr/0001-decision.md"));
-  assert.ok([...prepared.files.keys()].every((name) => !name.includes("/evidence/") && !name.endsWith("/.private")));
-  const approved = { ...request, fileAcceptance: [{ packet: 1, path: "source.txt", criterion: "Candidate text is checked" }] };
-  await buildExport(approved);
-  await assert.rejects(buildExport({ ...approved, fileAcceptance: [{ ...approved.fileAcceptance[0], packet: 2 }] }), /outside its packet/);
-  await assert.rejects(buildExport({ ...request, policy: undefined }), /inventory|binding/i);
-  assert.equal(reviewGit(f.repo, "rev-parse", "HEAD").toString().trim(), target);
-  const paths = Object.fromEntries(["request", "expect", "host", "export", "output"].map((name) => [name, path.join(f.root, name)]));
-  const bytes = jsonBytes(request);
-  writeFileSync(paths.request, bytes);
-  const bin = path.join(f.root, "bin");
+  return { f, plan, target, context, worker, diff, request };
+}
+
+async function candidateReviewerFixture(t, root) {
+  const paths = Object.fromEntries(["request", "expect", "host", "export", "output", "admission.json"]
+    .map((name) => [name, path.join(root, name)]));
+  const bin = path.join(root, "bin");
   mkdirSync(bin, { mode: 0o700 });
   if (process.platform === "win32") {
-    writeFileSync(path.join(f.root, "fixture.cjs"), "if (process.argv.includes('--help')) console.log('--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools'); else process.exitCode = 91;\n");
+    writeFileSync(path.join(root, "fixture.cjs"), "if (process.argv.includes('--help')) console.log('--print --session-id --safe-mode --restricted --strict-mcp-config --permission-prompts --no-session-persistence --tools'); else process.exitCode = 91;\n");
     await buildWindowsReviewFixture(bin, "claude");
   } else {
     const fake = path.join(bin, "claude");
@@ -786,26 +780,48 @@ else: sys.exit(91)
   t.after(() => { process.env.PATH = originalPath; });
   const config = { schemaVersion: 3, reviewer: { client: "claude", model: "claude-fixture",
     timeoutMs: process.platform === "win32" ? 15000 : 4000 }, maxBudgetUsd: 0.25 };
+  const admissionFile = paths["admission.json"];
+  const writeAdmission = (value) => writeFileSync(admissionFile, jsonBytes(value), { mode: 0o600 });
+  return { paths, config, admissionFile, writeAdmission };
+}
+
+function candidateAdmission(f, ledger, configurationSha256, requestSha256) {
+  return { schemaVersion: 1, phase: "execution", ledger, configurationSha256,
+    phaseGrant: { kind: "contained-review-phase", verified: true, reference: "phase-grant", change,
+      policyRevision: f.parent, phase: "execution", requestSha256, authorityReference: "execution" } };
+}
+
+const neverRuntime = () => assert.fail("Offline command reached the reviewer runtime");
+
+test("candidate export includes custom artifacts and omits reserved vault preimages and postimages", async (t) => {
+  const { f, plan, target, context, worker, diff, request } = candidateExportFixture(t);
+  assert.doesNotMatch(diff, /External readback vault|Reserved planning file/);
+  const prepared = await buildExport(request);
+  assert.ok(prepared.files.has("plan/" + dir + "/adr/0001-decision.md"));
+  assert.ok([...prepared.files.keys()].every((name) => !name.includes("/evidence/") && !name.endsWith("/.private")));
+  const approved = { ...request, fileAcceptance: [{ packet: 1, path: "source.txt", criterion: "Candidate text is checked" }] };
+  await buildExport(approved);
+  await assert.rejects(buildExport({ ...approved, fileAcceptance: [{ ...approved.fileAcceptance[0], packet: 2 }] }), /outside its packet/);
+  await assert.rejects(buildExport({ ...request, policy: undefined }), /inventory|binding/i);
+  assert.equal(reviewGit(f.repo, "rev-parse", "HEAD").toString().trim(), target);
+  const { paths, config, admissionFile, writeAdmission } = await candidateReviewerFixture(t, f.root);
+  const bytes = jsonBytes(request);
+  writeFileSync(paths.request, bytes);
   const checkArguments = ["--request", paths.request, "--expect", paths.expect, "--export", paths.export, "--host-config", paths.host];
   const data = jsonBytes(config);
   writeFileSync(paths.host, data, { mode: 0o600 });
   const binding = { schemaVersion: 2, requestSha256: sha256(bytes), exportSha256: null,
     configurationSha256: sha256(data), model: config.reviewer.model };
   writeFileSync(paths.expect, jsonBytes(binding), { mode: 0o600 });
-  const neverRuntime = () => assert.fail("Offline command reached the reviewer runtime");
   const preflight = await reviewCommand(["--prepare", ...checkArguments], neverRuntime);
   Object.assign(binding, preflight);
   writeFileSync(paths.expect, jsonBytes(binding));
   assert.equal((await reviewCommand(["--check", ...checkArguments], neverRuntime)).runtime.client, "claude");
   const ledger = path.join(f.root, "ledger");
   mkdirSync(ledger, { mode: 0o700 });
-  const admissionFile = path.join(f.root, "admission.json");
-  const admission = { schemaVersion: 1, phase: "execution", ledger, configurationSha256: binding.configurationSha256,
-    phaseGrant: { kind: "contained-review-phase", verified: true, reference: "phase-grant", change,
-      policyRevision: f.parent, phase: "execution", requestSha256: binding.requestSha256, authorityReference: "execution" } };
+  const admission = candidateAdmission(f, ledger, binding.configurationSha256, binding.requestSha256);
   const admissionArgs = [...checkArguments, "--admission", admissionFile];
   const liveArgs = ["--mode", "candidate", ...admissionArgs, "--output", paths.output];
-  const writeAdmission = (value) => writeFileSync(admissionFile, jsonBytes(value), { mode: 0o600 });
   writeAdmission({ ...admission, configurationSha256: "0".repeat(64) });
   await assert.rejects(reviewCommand(liveArgs, neverRuntime), /Trusted host.json configuration pin/);
   writeAdmission(admission);
@@ -823,86 +839,6 @@ else: sys.exit(91)
   binding.configurationSha256 = "0".repeat(64);
   writeFileSync(paths.expect, jsonBytes(binding));
   await assert.rejects(reviewCommand(["--check", ...checkArguments], neverRuntime), /configuration pin differs/);
-
-  await t.test("configured reviewer requires an independent seal before offline or live admission", async (t) => {
-    const now = Date.now();
-    t.mock.method(Date, "now", () => now);
-    const adapter = harnessBinding(f.root);
-    const hostBytes = jsonBytes({ ...config, localHarness: adapter });
-    const configurationSha256 = sha256(hostBytes);
-    writeFileSync(paths.host, hostBytes);
-    const seal = harnessSeal(f.root, adapter, configurationSha256, target);
-    const attached = readFileSync(seal.file);
-    const name = "fixture-harness.json";
-    t.after(() => rmSync(path.join(f.repo, name), { force: true }));
-    const reviewed = { ...request, worker: { ...request.worker, identity: { ...request.worker.identity, attempt: "harness-attempt" },
-      evidenceRoots: [path.join(f.root, "harness-output")] }, snapshot: { ...request.snapshot, harness: name },
-      attachments: { ...request.attachments, [name]: sha256(attached) } };
-    const exportPath = path.join(f.root, "harness-export");
-    const args = ["--request", paths.request, "--expect", paths.expect, "--export", exportPath, "--host-config", paths.host];
-    const nextOutput = path.join(f.root, "harness-output");
-    const live = ["--mode", "candidate", ...args, "--output", nextOutput, "--admission", admissionFile];
-    const expect = { schemaVersion: 2, model: binding.model, configurationSha256, requestSha256: sha256(jsonBytes(reviewed)), exportSha256: null };
-    const retain = (harness) => writeFileSync(paths.expect, jsonBytes({ ...expect, harness }));
-    chmodSync(paths.expect, 0o600);
-    writeFileSync(paths.request, jsonBytes(reviewed));
-    f.write(name, attached);
-    retain(undefined);
-    await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /Missing independent host-retained/);
-
-    const copied = { file: path.join(f.repo, name), sha256: seal.sha256 };
-    retain(copied);
-    await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /private host-retained seal outside/);
-    retain(seal);
-    const setExpectationAccess = (publicRead) => {
-      if (process.platform !== "win32") return chmodSync(paths.expect, publicRead ? 0o644 : 0o600);
-      const icacls = path.join(process.env.SystemRoot, "System32", "icacls.exe");
-      const permissions = publicRead ? ["/grant", "*S-1-1-0:(RX)"] : ["/remove:g", "*S-1-1-0"];
-      execFileSync(icacls, [path.toNamespacedPath(paths.expect), ...permissions]);
-    };
-    setExpectationAccess(true);
-    try {
-      await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /Untrusted configuration ownership/);
-    } finally {
-      setExpectationAccess(false);
-    }
-
-    retain({ ...seal, sha256: "0".repeat(64) });
-    await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /seal SHA-256 mismatch/);
-
-    const mismatched = harnessSeal(ledger, adapter, configurationSha256, target, { executableSha256: "0".repeat(64) });
-    retain(mismatched);
-    await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /attachment differs/);
-    const wrongBytes = readFileSync(mismatched.file);
-    const wrongRequest = { ...reviewed, attachments: { ...reviewed.attachments, [name]: sha256(wrongBytes) } };
-    f.write(name, wrongBytes);
-    writeFileSync(paths.request, jsonBytes(wrongRequest));
-    expect.requestSha256 = sha256(jsonBytes(wrongRequest));
-    retain(mismatched);
-    await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /seal provenance/);
-
-    f.write(name, attached);
-    writeFileSync(paths.request, jsonBytes(reviewed));
-    expect.requestSha256 = sha256(jsonBytes(reviewed));
-    retain(seal);
-    const prepared = await reviewCommand(["--prepare", ...args], neverRuntime);
-    Object.assign(expect, prepared);
-    retain(seal);
-    assert.equal((await reviewCommand(["--check", ...args], neverRuntime)).exportSha256, prepared.exportSha256);
-    assert.ok(!readFileSync(path.join(exportPath, "files/context", name)).includes(seal.file));
-    retain(undefined);
-    await assert.rejects(reviewCommand(live, neverRuntime), /Missing independent host-retained/);
-    retain(seal);
-    const executableBytes = readFileSync(adapter.executable);
-    writeFileSync(adapter.executable, "#!/bin/sh\nexit 0\n");
-    await assert.rejects(reviewCommand(live, neverRuntime), /executable pin drift/);
-    writeFileSync(adapter.executable, executableBytes);
-    const configuredLedger = path.join(f.root, "configured-ledger");
-    mkdirSync(configuredLedger, { mode: 0o700 });
-    writeAdmission({ ...admission, ledger: configuredLedger, configurationSha256,
-      phaseGrant: { ...admission.phaseGrant, requestSha256: expect.requestSha256 } });
-    assert.equal((await reviewCommand(live)).phase, "client-failed");
-  });
 
   const archive = `openspec/changes/archive/2026-11-25-${change}`;
   mkdirSync(path.join(f.repo, "openspec/changes/archive"));
@@ -923,9 +859,88 @@ else: sys.exit(91)
   assert.ok(!archived.files.has("target/" + archiveReceipt));
   await assert.rejects(buildExport({ ...closureRequest, snapshot: { ...closureRequest.snapshot, archiveEvidence: {} } }),
     /Unexpected archive addition/);
-
 });
 
+test("configured reviewer requires an independent seal before offline or live admission", async (t) => {
+  const { f, target, request } = candidateExportFixture(t);
+  const { paths, config, admissionFile, writeAdmission } = await candidateReviewerFixture(t, f.root);
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const adapter = harnessBinding(f.root);
+  const hostBytes = jsonBytes({ ...config, localHarness: adapter });
+  const configurationSha256 = sha256(hostBytes);
+  writeFileSync(paths.host, hostBytes);
+  const seal = harnessSeal(f.root, adapter, configurationSha256, target);
+  const attached = readFileSync(seal.file);
+  const name = "fixture-harness.json";
+  const reviewed = { ...request, worker: { ...request.worker, identity: { ...request.worker.identity, attempt: "harness-attempt" },
+    evidenceRoots: [path.join(f.root, "harness-output")] }, snapshot: { ...request.snapshot, harness: name },
+    attachments: { ...request.attachments, [name]: sha256(attached) } };
+  const exportPath = path.join(f.root, "harness-export");
+  const args = ["--request", paths.request, "--expect", paths.expect, "--export", exportPath, "--host-config", paths.host];
+  const nextOutput = path.join(f.root, "harness-output");
+  const live = ["--mode", "candidate", ...args, "--output", nextOutput, "--admission", admissionFile];
+  const expect = { schemaVersion: 2, model: config.reviewer.model, configurationSha256, requestSha256: sha256(jsonBytes(reviewed)), exportSha256: null };
+  const retain = (harness) => writeFileSync(paths.expect, jsonBytes({ ...expect, harness }), { mode: 0o600 });
+  writeFileSync(paths.request, jsonBytes(reviewed));
+  f.write(name, attached);
+  retain(undefined);
+  await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /Missing independent host-retained/);
+
+  const copied = { file: path.join(f.repo, name), sha256: seal.sha256 };
+  retain(copied);
+  await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /private host-retained seal outside/);
+  retain(seal);
+  const setExpectationAccess = (publicRead) => {
+    if (process.platform !== "win32") return chmodSync(paths.expect, publicRead ? 0o644 : 0o600);
+    const icacls = path.join(process.env.SystemRoot, "System32", "icacls.exe");
+    const permissions = publicRead ? ["/grant", "*S-1-1-0:(RX)"] : ["/remove:g", "*S-1-1-0"];
+    execFileSync(icacls, [path.toNamespacedPath(paths.expect), ...permissions]);
+  };
+  setExpectationAccess(true);
+  try {
+    await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /Untrusted configuration ownership/);
+  } finally {
+    setExpectationAccess(false);
+  }
+
+  retain({ ...seal, sha256: "0".repeat(64) });
+  await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /seal SHA-256 mismatch/);
+
+  const wrongSealRoot = path.join(f.root, "wrong-seal");
+  mkdirSync(wrongSealRoot, { mode: 0o700 });
+  const mismatched = harnessSeal(wrongSealRoot, adapter, configurationSha256, target, { executableSha256: "0".repeat(64) });
+  retain(mismatched);
+  await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /attachment differs/);
+  const wrongBytes = readFileSync(mismatched.file);
+  const wrongRequest = { ...reviewed, attachments: { ...reviewed.attachments, [name]: sha256(wrongBytes) } };
+  f.write(name, wrongBytes);
+  writeFileSync(paths.request, jsonBytes(wrongRequest));
+  expect.requestSha256 = sha256(jsonBytes(wrongRequest));
+  retain(mismatched);
+  await assert.rejects(reviewCommand(["--prepare", ...args], neverRuntime), /seal provenance/);
+
+  f.write(name, attached);
+  writeFileSync(paths.request, jsonBytes(reviewed));
+  expect.requestSha256 = sha256(jsonBytes(reviewed));
+  retain(seal);
+  const prepared = await reviewCommand(["--prepare", ...args], neverRuntime);
+  Object.assign(expect, prepared);
+  retain(seal);
+  assert.equal((await reviewCommand(["--check", ...args], neverRuntime)).exportSha256, prepared.exportSha256);
+  assert.ok(!readFileSync(path.join(exportPath, "files/context", name)).includes(seal.file));
+  retain(undefined);
+  await assert.rejects(reviewCommand(live, neverRuntime), /Missing independent host-retained/);
+  retain(seal);
+  const executableBytes = readFileSync(adapter.executable);
+  writeFileSync(adapter.executable, "#!/bin/sh\nexit 0\n");
+  await assert.rejects(reviewCommand(live, neverRuntime), /executable pin drift/);
+  writeFileSync(adapter.executable, executableBytes);
+  const configuredLedger = path.join(f.root, "configured-ledger");
+  mkdirSync(configuredLedger, { mode: 0o700 });
+  writeAdmission(candidateAdmission(f, configuredLedger, configurationSha256, expect.requestSha256));
+  assert.equal((await reviewCommand(live)).phase, "client-failed");
+});
 
 test("normal finish-readiness replays the original contained result and gates the change child", (t) => finishReadinessFixture(t));
 
