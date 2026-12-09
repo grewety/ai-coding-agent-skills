@@ -5,9 +5,9 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Both native
-// weight tables use Wave 43 PR #438 (run 48270187083) file spans rounded up
-// to 100 ms. The read-only review weight projects the newly measured
-// four-worker layout using the ratio documented in the change design.
+// weight tables use Wave 44 PR #443 (run 48276910979) file spans rounded up
+// to 100 ms. The read-only review weights scale each platform's hosted span
+// by the new-to-old four-worker peak ratio before rounding.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -25,6 +25,12 @@ const macosReplayCohorts = [
   ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs",
     "delivery-runtime.test.mjs", reviewSuites[0], lineageSuites[0]],
 ];
+const colocatedGroups = new Map([
+  ["darwin/2", macosReplayCohorts],
+  // Low-Touch Delivery must run apart from these two suites and both direct
+  // review suites. Pair Protected Finish with Goal-First to leave an eligible shard.
+  ["darwin/4", [["protected-finish.test.mjs", lineageSuites[0]]]],
+]);
 const macosHotspots = [
   lineageSuites, reviewSuites,
   ["low-touch-delivery.test.mjs", lineageSuites[1]],
@@ -95,7 +101,7 @@ const hotspotGroups = new Map([
     // Wave 43 macOS jobs 3/4 and 1/4 paired these suites.
     ["protected-finish.test.mjs", "low-touch-delivery.test.mjs"],
     [readonlySuite, "operator-workflow.test.mjs"],
-    // Reserve an eligible placement for Goal-First lineage.
+    // Separate Protected Finish from Task-Guided PR-fix lineage.
     ["protected-finish.test.mjs", lineageSuites[1]],
   ]],
 ]);
@@ -116,8 +122,9 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   // search prefers an empty shard on equal loads, then breaks ties by index.
   jobs.sort((a, b) => b.duration - a.duration);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
-  const separate = hotspotGroups.get(`${platform}/${total}`) ?? [];
-  const together = platform === "darwin" && total === 2 ? macosReplayCohorts : [];
+  const layout = `${platform}/${total}`;
+  const separate = hotspotGroups.get(layout) ?? [];
+  const together = colocatedGroups.get(layout) ?? [];
   for (const { name, duration } of jobs) {
     const groups = separate.filter(group => group.includes(name));
     const cohort = together.find(group => group.includes(name));

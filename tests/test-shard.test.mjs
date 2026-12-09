@@ -153,13 +153,14 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
     "delivery-operations-briefs.test.mjs", "delivery-runtime.test.mjs"]) {
     assert.ok(lineageCohort.includes(name), name);
   }
-  assertShardBalance(shards, "darwin", 1.005, 350_000);
+  // The Wave 44 spans model about 220 seconds at the peak.
+  assertShardBalance(shards, "darwin", 1.005, 240_000);
 });
 
-// Wave 43 PR #438 (run 48270187083) supplies the file spans for the model.
+// Wave 44 PR #443 (run 48276910979) supplies the file spans for the model.
 for (const [platform, total, maxLoadRatio, wallLimit] of [
   ["win32", 8, 1.002, 185_000],
-  ["darwin", 4, 1.001, 175_000],
+  ["darwin", 4, 1.001, 120_000],
 ]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
     assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, maxLoadRatio, wallLimit);
@@ -168,13 +169,13 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
   test(`${platform}/${total} shards separate the hottest suites`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     const shardOf = name => shards.findIndex(files => files.includes(name));
-    const heaviest = allTestFiles
-      .slice()
-      .sort((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
-      .slice(0, total);
-    const hottestPlacements = heaviest.map(shardOf);
-    assert.ok(hottestPlacements.every(index => index >= 0), `Missing hottest suite: ${heaviest.join(", ")}`);
-    assert.equal(new Set(hottestPlacements).size, total, `Co-located hottest suites: ${heaviest.join(", ")}`);
+    const anchors = platform === "win32"
+      ? allTestFiles.toSorted((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
+        .slice(0, total)
+      : ["protected-finish.test.mjs", lowTouchSuite, ...directReviewSuites];
+    const anchorPlacements = anchors.map(shardOf);
+    assert.ok(anchorPlacements.every(index => index >= 0), `Missing anchor suite: ${anchors.join(", ")}`);
+    assert.equal(new Set(anchorPlacements).size, total, `Co-located anchor suites: ${anchors.join(", ")}`);
     if (platform === "win32") {
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
@@ -190,6 +191,7 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
       assert.equal(new Set(placements).size, wave26Tail.length, `Co-located hotspots: ${wave26Tail.join(", ")}`);
     }
     if (platform === "darwin") {
+      assert.equal(shardOf("protected-finish.test.mjs"), shardOf(lineageSuites[0]));
       assert.notEqual(shardOf("delivery-operations-briefs.test.mjs"), shardOf("delivery-operations-supervisor.test.mjs"));
       assert.notEqual(shardOf(lineageSuites[0]), shardOf(directReviewSuites[1]));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("delivery-runtime.test.mjs"));
@@ -238,26 +240,24 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-test("native job weights round Wave 43 file spans up with a 100 ms floor", () => {
-  // Representative spans from PR #438, run 48270187083.
+test("native job weights round Wave 44 file spans up with a 100 ms floor", () => {
+  // Representative spans from PR #443, run 48276910979.
   for (const [platform, file, span] of [
-    ["win32", "protected-finish.test.mjs", 115_450],
-    ["win32", directReviewSuites[0], 38_393],
-    ["darwin", "operator-workflow.test.mjs", 82_590],
-    ["darwin", "openspec-references.test.mjs", 79],
+    ["win32", "protected-finish.test.mjs", 85_617],
+    ["win32", directReviewSuites[0], 119_214],
+    ["darwin", "operator-workflow.test.mjs", 42_041],
+    ["darwin", "openspec-references.test.mjs", 33],
   ]) {
     assert.equal(shardWeights[platform][file], Math.ceil(span / 100) * 100);
   }
 });
 
 test("native job weights project the read-only review worker load before rounding", () => {
-  const workers = fixtureShards[readonlySuite];
-  const currentMax = Math.max(...workers);
-  const previousMax = workers.reduce((sum, duration) => sum + duration, 0);
-  assert.equal(previousMax, 186_258);
-  assert.ok(currentMax < previousMax);
-  // PR #438 spans from the original single-worker layout.
-  for (const [platform, span] of [["win32", 144_940], ["darwin", 109_149]]) {
+  const currentMax = Math.max(...fixtureShards[readonlySuite]);
+  const previousMax = 71_788;
+  assert.ok(currentMax <= 50_000, `Estimated peak in ms: ${currentMax}`);
+  // PR #443 measured both platforms with the previous four-worker layout.
+  for (const [platform, span] of [["win32", 78_027], ["darwin", 38_027]]) {
     assert.equal(shardWeights[platform][readonlySuite], Math.ceil(span * currentMax / previousMax / 100) * 100);
   }
 });
@@ -297,7 +297,7 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
     const names = JSON.parse(frames[0].slice(marker.length));
     assert.equal(new Set(names).size, names.length, `${file} has duplicate fixture registrations`);
     if (lineageSuites.includes(file)) assert.equal(names.length, 5);
-    if (file === readonlySuite) assert.equal(names.length, 20);
+    if (file === readonlySuite) assert.equal(names.length, 23);
     const durations = names.map(name => {
       assert.ok(Object.hasOwn(fixtureDurations, name), `${file} has no recorded duration for "${name}"`);
       const duration = fixtureDurations[name];
