@@ -5,10 +5,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { estimateShardFileDuration, partitionTestFiles } from "../scripts/test-shard.mjs";
-import { estimateTestFileDuration, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
+import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
+import fixtureDurations from "./fixture-durations.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 
 const cli = fileURLToPath(new URL("../scripts/test-shard.mjs", import.meta.url));
@@ -123,8 +124,9 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
   assertShardBalance(shards, "darwin", 1.005, 300_000);
 });
 
-// Wave 37 PR #408 (run 48209622051) supplies the file weights.
-// The two-lane model peaks at 175.2 s on Windows and 134.9 s on macOS.
+// Wave 38 PR #413 (run 48236377813) supplies the file weights.
+// The two-lane model peaks at 182.0 s on Windows and 110.3 s on macOS.
+// The 185 s Windows baseline leaves 85 s for hosted setup, build, and contention.
 for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4, 145_000]]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
     assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, 1.001, wallLimit);
@@ -145,6 +147,7 @@ for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4,
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
       assert.notEqual(shardOf("openspec-integration.test.mjs"), shardOf(directReviewSuites[0]));
+      assert.notEqual(shardOf("low-touch-delivery.test.mjs"), shardOf("operator-workflow.test.mjs"));
       const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
       const placements = wave26Tail.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
@@ -190,15 +193,41 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-test("incremental review worker estimates track the hosted file span", () => {
-  const file = "review-incremental.test.mjs";
-  const workers = fixtureShards[file];
-  assert.equal(workers.length, 3);
-  assert.ok(Math.max(...workers) <= 1.05 * Math.min(...workers), workers.join(", "));
-  const estimate = workers.reduce((sum, duration) => sum + duration, 0);
-  const hostedSpan = shardWeights.darwin[file];
-  assert.ok(Math.abs(estimate - hostedSpan) < 1000, `Estimated fixture work: ${estimate} ms`);
+test("Supervisor uses two workers on low-CPU Linux and four at native capacity", () => {
+  const file = "delivery-operations-supervisor.test.mjs";
+  assert.equal(fixtureWorkerCount(file, "linux", 1), 1);
+  assert.equal(fixtureWorkerCount(file, "linux", 4), 2);
+  assert.equal(fixtureWorkerCount(file, "linux", 5), 4);
+  for (const platform of ["darwin", "win32"]) {
+    assert.equal(fixtureWorkerCount(file, platform, 4), 4);
+    assert.equal(fixtureWorkerCount(file, platform, 3), 3);
+  }
 });
+
+for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3]]) {
+  test(`${file} worker estimates sum to its recorded per-test durations`, () => {
+    const runner = new URL("./test-shards.mjs", import.meta.url).href;
+    const suite = new URL(file, import.meta.url).href;
+    const code = `const { fixtureNames } = await import(${JSON.stringify(runner)});
+      globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: ${count} };
+      await import(${JSON.stringify(suite)});
+      console.log(JSON.stringify(fixtureNames()));`;
+    const { status, stderr, stdout } = spawnSync(process.execPath, ["--input-type=module", "--eval", code], {
+      encoding: "utf8",
+    });
+    assert.equal(status, 0, stderr);
+    const durations = JSON.parse(stdout).map(name => fixtureDurations[name] ?? 0);
+    assert.ok(durations.length > count);
+    const workers = fixtureShards[file];
+    assert.equal(workers.length, count);
+    assert.equal(workers.reduce((sum, duration) => sum + duration, 0),
+      durations.reduce((sum, duration) => sum + duration, 0));
+    if (file === "review-incremental.test.mjs") {
+      assert.ok(Math.max(...durations) <= Math.min(...workers), workers.join(", "));
+      assert.ok(Math.max(...workers) <= 1.05 * Math.min(...workers), workers.join(", "));
+    }
+  });
+}
 
 test("the lightest rounded weights can still occupy their own CI shards", () => {
   const files = Object.entries(shardWeights.darwin)
