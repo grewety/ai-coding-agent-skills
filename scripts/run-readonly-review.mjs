@@ -57,6 +57,38 @@ function json(source) {
   return parseStrictJson(Buffer.from(jsonPayload(source)));
 }
 
+function hasLeadingCandidateOutput(payload) {
+  const end = payload.trimEnd().length - 1;
+  if (payload[end] !== "}") return false;
+  // Keep the strict diagnostic when a report is embedded in an unfinished container.
+  if (/^\{[ \t\r\n]*(?:["}]|\w+[ \t\r\n]*:)/.test(payload)) return false;
+
+  // Walk back from the final brace to the only possible object suffix.
+  let depth = 1;
+  let inString = false;
+  for (let index = end - 1; index > 0; index--) {
+    const character = payload[index];
+    if (character === '"') {
+      let before = index - 1;
+      while (payload[before] === "\\") before--;
+      if ((index - 1 - before) % 2 === 0) inString = !inString;
+    }
+    if (inString) continue;
+    if (character === "}") depth++;
+    if (character !== "{" || --depth !== 0) continue;
+    const prefix = payload.slice(0, index).trimEnd();
+    const arrayFragment = /^\[[ \t\r\n]*(?=[[{"\d-]|true\b|false\b|null\b)[\s\S]*[,[{]$/.test(prefix);
+    if (prefix === "[" || arrayFragment) return false;
+    try {
+      parseStrictJson(Buffer.from(payload.slice(index)));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function verdictJson(source) {
   const body = typeof source === "string" ? source : utf8(source);
   const fences = [...body.matchAll(/^[ \t]*```[^\r\n]*\r?$/gm)];
@@ -506,12 +538,14 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
     const payload = jsonPayload(source);
     const start = payload.trimStart();
     need(start, `JSON input in ${label} is empty.`);
-    // Let JSON-looking input reach strict validation, even when malformed.
-    const hasLeadingOutput = !/^(?:[\[{"\d-]|true\b|false\b|null\b)/.test(start) && start.includes("{");
-    need(!hasLeadingOutput, `Expected a JSON object in ${label}. ` +
-      "Remove any leading output, such as an npm run banner, by generating the report with " +
-      "node scripts/check-candidate.mjs --json or --out <path>, or use npm run --silent check:candidate -- --json.");
-    candidateCheck = parseStrictJson(Buffer.from(payload));
+    try {
+      candidateCheck = parseStrictJson(Buffer.from(payload));
+    } catch (error) {
+      need(!hasLeadingCandidateOutput(start), `Expected a JSON object in ${label}. ` +
+        "Remove any leading output, such as an npm run banner, by generating the report with " +
+        "node scripts/check-candidate.mjs --json or --out <path>, or use npm run --silent check:candidate -- --json.");
+      throw error;
+    }
     need(plain(candidateCheck), `${label} must contain a JSON object.`);
   }
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;

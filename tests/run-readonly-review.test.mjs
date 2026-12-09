@@ -128,7 +128,7 @@ test("candidate report distinguishes empty, non-object, and invalid JSON", async
     await assert.rejects(runReview(options), { message: `JSON input in ${label} is empty.` });
   }
   for (const value of [
-    "[]", '[{"ok":true}]', "123", '"text"', "true", "null", "\uFEFF```json\n[]\n```",
+    "[]", '[{"ok":true}]', "123", '"text"', "true", "false", "null", "\uFEFF```json\n[]\n```",
   ]) {
     await writeFile(checkFile, value);
     await assert.rejects(runReview(options), { message: `${label} must contain a JSON object.` });
@@ -137,6 +137,16 @@ test("candidate report distinguishes empty, non-object, and invalid JSON", async
     `\n> ai-coding-agent-skills@1.0.0 check:candidate\n> node scripts/check-candidate.mjs --json\n\n${report}\n`,
     `candidate check complete\n${report}`,
     `\`\`\`json\ncandidate check complete\n${report}\n\`\`\``,
+    `1 check passed\n${report}`,
+    `- note\n${report}`,
+    `"banner"\n${report}`,
+    `[info] ok\n${report}`,
+    `true story\n${report}`,
+    `false alarm\n${report}`,
+    `null result ${report}`,
+    `{metadata} check complete\r\n${report}`,
+    `note {"check":"passed"}\n${report}`,
+    `note\n${JSON.stringify({ checks: { example: 'escaped quote " and braces { } and backslash \\' } }, null, 2)}`,
   ]) {
     await writeFile(checkFile, invalid);
     await assert.rejects(runReview(options), {
@@ -147,7 +157,10 @@ test("candidate report distinguishes empty, non-object, and invalid JSON", async
   }
   for (const invalid of [
     '{"ok":false,"ok":true}', '[{"ok":false,"ok":true}]',
-    '{"ok":true,}', "[true,]", "tru", `${report}\nunexpected output`,
+    '{"ok":true,}', "[true,]", "tru", "candidate check complete", "candidate {unfinished",
+    `[\n${report}`, `[[\n${report}`, `[true,\n${report}`, `{"report":\n${report}`,
+    'candidate check complete\n{"ok":true,}', 'candidate check complete\n{"ok":false,"ok":true}',
+    `${report}\nunexpected output`,
   ]) {
     await writeFile(checkFile, invalid);
     await assert.rejects(runReview(options), /Invalid or duplicate JSON fields/);
