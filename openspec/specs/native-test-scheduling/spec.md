@@ -124,14 +124,14 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs
-- **THEN** use the Wave 43 PR #438 run `48270187083` file spans rounded up to 100 ms
-- **AND** project the read-only review span using the measured four-worker maximum divided by the original single-worker load before rounding
+- **THEN** use the Wave 44 PR #443 run `48276910979` file spans rounded up to 100 ms
+- **AND** project the read-only review span using the new four-worker peak divided by the previous four-worker peak before rounding
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use the Wave 43 PR #438 run `48270187083` file spans rounded up to 100 ms
-- **AND** apply the same proportional read-only review projection to the macOS span before rounding
+- **THEN** use the Wave 44 PR #443 run `48276910979` file spans rounded up to 100 ms
+- **AND** apply the same four-worker peak ratio to the measured macOS read-only review span of 38,027 ms before rounding
 
 #### Scenario: Current shard calibration coverage
 
@@ -151,17 +151,18 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced four-shard macOS CI estimates
 
 - **WHEN** the current macOS test inventory is partitioned into four jobs
-- **THEN** the four heaviest files occupy distinct shards
+- **THEN** Protected Finish, Low-Touch Delivery and both Direct-CLI review suites occupy distinct shards
+- **AND** Goal-First PR-fix lineage shares the Protected Finish shard, preserving all named hotspot separations
 - **AND** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** low-touch delivery, Direct-CLI review receipts, and Goal-First lineage occupy distinct shards
-- **AND** each shard estimates less than 175 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 120 seconds in the two-lane whole-file model
 
 #### Scenario: Balanced macOS CI estimates
 
 - **WHEN** the macOS inventory is partitioned for historical two-shard replay
 - **THEN** incremental review, Direct-CLI review runtime, and Task-Guided PR-fix lineage share one shard while Goal-First PR-fix lineage, Direct-CLI review receipts, protected finish, low-touch delivery, delivery-operations briefs, and delivery runtime share the other
 - **AND** the highest sum of per-file weights is at most 1.005 times the lowest
-- **AND** each shard estimates less than 350 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 240 seconds in the two-lane whole-file model
 
 #### Scenario: Credit the hosted performance target
 
@@ -517,8 +518,10 @@ worker by measured duration when running the suite in sharded mode.
 
 ### Requirement: Duration-weighted read-only review fixtures
 
-The fixture runner SHALL preserve all 20 top-level cases and their platform
+The fixture runner SHALL preserve all 23 top-level cases and their platform
 guards in the read-only review suite and assign them by measured duration.
+The empty input, non-object values, leading output, and invalid or duplicate
+fields diagnostics SHALL run as independent fixtures.
 
 #### Scenario: Schedule read-only review fixtures
 
@@ -530,4 +533,4 @@ guards in the read-only review suite and assign them by measured duration.
 #### Scenario: Run read-only review fixtures directly
 
 - **WHEN** Node runs `tests/run-readonly-review.test.mjs` directly
-- **THEN** all 20 top-level cases register and execute with their existing guards
+- **THEN** all 23 top-level cases register and execute with their existing guards
