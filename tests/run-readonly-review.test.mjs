@@ -117,22 +117,37 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   }
 });
 
-test("candidate report distinguishes empty, non-object, and invalid JSON", async (t) => {
+async function candidateReportFixture(t) {
   const { root, args } = await fixture(t);
   const checkFile = path.join(root, "candidate.json");
   const options = [...args, "--dry-run", "--check-candidate", checkFile];
-  const report = '{"ok":true,"checks":{}}';
   const label = `--check-candidate ${JSON.stringify(checkFile)}`;
+  return { checkFile, options, label };
+}
+
+const candidateReport = '{"ok":true,"checks":{}}';
+
+test("candidate report rejects empty JSON input", async (t) => {
+  const { checkFile, options, label } = await candidateReportFixture(t);
   for (const empty of ["", " \t\r\n", "\uFEFF \r\n", "```json\n \n```"]) {
     await writeFile(checkFile, empty);
     await assert.rejects(runReview(options), { message: `JSON input in ${label} is empty.` });
   }
+});
+
+test("candidate report rejects non-object JSON values", async (t) => {
+  const { checkFile, options, label } = await candidateReportFixture(t);
   for (const value of [
     "[]", '[{"ok":true}]', "123", '"text"', "true", "false", "null", "\uFEFF```json\n[]\n```",
   ]) {
     await writeFile(checkFile, value);
     await assert.rejects(runReview(options), { message: `${label} must contain a JSON object.` });
   }
+});
+
+test("candidate report rejects leading output before a JSON object", async (t) => {
+  const { checkFile, options, label } = await candidateReportFixture(t);
+  const report = candidateReport;
   for (const invalid of [
     `\n> ai-coding-agent-skills@1.0.0 check:candidate\n> node scripts/check-candidate.mjs --json\n\n${report}\n`,
     `candidate check complete\n${report}`,
@@ -168,6 +183,11 @@ test("candidate report distinguishes empty, non-object, and invalid JSON", async
         "node scripts/check-candidate.mjs --json or --out <path>, or use npm run --silent check:candidate -- --json.",
     });
   }
+});
+
+test("candidate report rejects invalid or duplicate JSON fields", async (t) => {
+  const { checkFile, options } = await candidateReportFixture(t);
+  const report = candidateReport;
   for (const invalid of [
     '{"ok":false,"ok":true}', '[{"ok":false,"ok":true}]',
     '{"ok":true,}', "[true,]", "tru", "candidate check complete", "candidate {unfinished",
