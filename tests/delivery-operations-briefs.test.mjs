@@ -70,7 +70,7 @@ fixtureTest("claim rules require full active GitHub protection and no hidden byp
   }), { result: "pending-unverifiable", exitCode: 5 });
 });
 
-fixtureTest("protected claim appends handle disjoint and same-path races, lost ack and expiry", async (t) => {
+async function seedProtectedClaims(t) {
   const root = await scratch(t);
   const source = path.join(root, "seed");
   gitIn(root, "init", "-qb", "main", source);
@@ -98,20 +98,25 @@ fixtureTest("protected claim appends handle disjoint and same-path races, lost a
   commitFixture(source);
   gitIn(source, "branch", "claims");
   const remote = path.join(root, "protected.git");
-  const unsafe = path.join(root, "unprotected.git");
   gitIn(root, "clone", "--bare", source, remote);
-  gitIn(root, "clone", "--bare", source, unsafe);
   const hook = await protectClaimFixture(remote);
+  return { root, source, remote, hook, first, second, third, later, laterPath };
+}
+
+fixtureTest("protected claim appends handle disjoint and same-path races and reject forged events", async (t) => {
+  const { root, remote, source, hook, first, second, third } = await seedProtectedClaims(t);
   const one = path.join(root, "one");
-  const two = path.join(root, "two");
-  const control = path.join(root, "control");
   gitIn(root, "clone", remote, one);
+  const two = path.join(root, "two");
   gitIn(root, "clone", remote, two);
-  gitIn(root, "clone", unsafe, control);
-  const { runClaim, claimProjection, claimSnapshot, validateClaimRecord, checkOwnerEdits, checkLaneCustody } = await loadWiki("wiki-claims");
-  let time = Date.parse("2026-03-01T10:00:00.000Z");
+  const { runClaim } = await loadWiki("wiki-claims");
+  const time = Date.parse("2026-03-01T10:00:00.000Z");
   const fixture = claimFixtureProvider(remote, () => time);
   const opts = (action, id, fields = {}) => ({ action, project: "demo", "change-id": id, owner: "alice", ...fields });
+  const unsafe = path.join(root, "unprotected.git");
+  const control = path.join(root, "control");
+  gitIn(root, "clone", "--bare", source, unsafe);
+  gitIn(root, "clone", unsafe, control);
   const controlBase = gitIn(unsafe, "rev-parse", "refs/heads/claims");
   const controlTree = await snapshotFiles(path.join(control, "projects"));
   assert.throws(() => runClaim(control, opts("acquire", first), claimFixtureProvider(unsafe, () => time)),
@@ -143,6 +148,38 @@ fixtureTest("protected claim appends handle disjoint and same-path races, lost a
   assert.throws(() => gitIn(one, "push", "origin", ":refs/heads/claims"), /remote rejected|hook declined/);
   assert.ok(await exists(hook));
   assert.equal(gitIn(remote, "show", "-s", "--format=%an %cn", acquire.head), "alice alice");
+
+  const foreign = path.join(root, "foreign");
+  gitIn(root, "clone", "--branch", "claims", remote, foreign);
+  const forged = { ...thirdHolder.record, seq: thirdHolder.record.seq + 1 };
+  const prefix = "claims/" + third;
+  await write(foreign, prefix + "/" + forged.epoch + "-" + forged.nonce + "-" + forged.seq + ".json", JSON.stringify(forged) + "\n");
+  gitIn(foreign, "add", "--", prefix);
+  commitFixture(foreign);
+  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
+  assert.throws(() => runClaim(two, opts("renew", third), fixture), { result: "claim-lost" });
+  assert.throws(() => runClaim(two, opts("settle", third), fixture), { result: "claim-lost" });
+  const closed = { ...forged, seq: forged.seq + 1, state: "released", expires_at: forged.renewed_at };
+  await write(foreign, prefix + "/" + closed.epoch + "-" + closed.nonce + "-" + closed.seq + ".json", JSON.stringify(closed) + "\n");
+  gitIn(foreign, "add", "--", prefix);
+  commitFixture(foreign);
+  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
+  assert.equal(runClaim(two, opts("settle", third), fixture).result, "superseded-checkpoint-retired");
+  gitIn(foreign, "rm", "-r", "--", prefix);
+  commitFixture(foreign);
+  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
+  assert.throws(() => runClaim(one, opts("acquire", third), fixture), { result: "claim-lost" });
+});
+
+fixtureTest("protected claim roster and offline observations preserve custody", async (t) => {
+  const { root, remote, first, later, laterPath } = await seedProtectedClaims(t);
+  const one = path.join(root, "one");
+  gitIn(root, "clone", remote, one);
+  const { runClaim, claimProjection, claimSnapshot, validateClaimRecord, checkOwnerEdits, checkLaneCustody } = await loadWiki("wiki-claims");
+  let time = Date.parse("2026-03-01T10:00:00.000Z");
+  const fixture = claimFixtureProvider(remote, () => time);
+  const opts = (action, id, fields = {}) => ({ action, project: "demo", "change-id": id, owner: "alice", ...fields });
+  const acquire = runClaim(one, opts("acquire", first), fixture);
   const protectedRefs = () => gitIn(remote, "for-each-ref", "--format=%(refname) %(objectname)");
   const protectedTree = () => snapshotFiles(path.join(one, "projects"));
   const priorRefs = protectedRefs();
@@ -252,6 +289,23 @@ fixtureTest("protected claim appends handle disjoint and same-path races, lost a
   assert.throws(() => claimSnapshot(one, { online: true, "clock-override": true }, {
     ...fixture, protection() { return { ...fixture.protection(), time: time - 16 * 60_000 }; },
   }), { result: "pending-unverifiable" });
+});
+
+fixtureTest("protected claim appends recover lost acknowledgments and settle expired custody", async (t) => {
+  const { root, remote, first, second } = await seedProtectedClaims(t);
+  const one = path.join(root, "one");
+  gitIn(root, "clone", remote, one);
+  const two = path.join(root, "two");
+  gitIn(root, "clone", remote, two);
+  const { runClaim, claimSnapshot, checkLaneCustody } = await loadWiki("wiki-claims");
+  let time = Date.parse("2026-03-01T10:00:00.000Z");
+  const fixture = claimFixtureProvider(remote, () => time);
+  const opts = (action, id, fields = {}) => ({ action, project: "demo", "change-id": id, owner: "alice", ...fields });
+  runClaim(one, opts("acquire", first), fixture);
+  runClaim(two, opts("acquire", second), fixture);
+  const protectedRefs = () => gitIn(remote, "for-each-ref", "--format=%(refname) %(objectname)");
+  const protectedTree = () => snapshotFiles(path.join(one, "projects"));
+  time += 16 * 60_000;
 
   const lostAck = new Error("Synthetic lost acknowledgment");
   assert.throws(() => runClaim(one, opts("renew", first, { state: "awaiting-ci", ttl: "6h" }), {
@@ -312,27 +366,6 @@ fixtureTest("protected claim appends handle disjoint and same-path races, lost a
   assert.equal(runClaim(one, opts("acquire", first), fixture).record.epoch, stolen.record.epoch + 1);
   runClaim(one, opts("release", first), fixture);
   assert.equal(runClaim(two, opts("gc", first), fixture).record.state, "gc");
-
-  const foreign = path.join(root, "foreign");
-  gitIn(root, "clone", "--branch", "claims", remote, foreign);
-  const forged = { ...thirdHolder.record, seq: thirdHolder.record.seq + 1 };
-  const prefix = "claims/" + third;
-  await write(foreign, prefix + "/" + forged.epoch + "-" + forged.nonce + "-" + forged.seq + ".json", JSON.stringify(forged) + "\n");
-  gitIn(foreign, "add", "--", prefix);
-  commitFixture(foreign);
-  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
-  assert.throws(() => runClaim(two, opts("renew", third), fixture), { result: "claim-lost" });
-  assert.throws(() => runClaim(two, opts("settle", third), fixture), { result: "claim-lost" });
-  const closed = { ...forged, seq: forged.seq + 1, state: "released", expires_at: forged.renewed_at };
-  await write(foreign, prefix + "/" + closed.epoch + "-" + closed.nonce + "-" + closed.seq + ".json", JSON.stringify(closed) + "\n");
-  gitIn(foreign, "add", "--", prefix);
-  commitFixture(foreign);
-  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
-  assert.equal(runClaim(two, opts("settle", third), fixture).result, "superseded-checkpoint-retired");
-  gitIn(foreign, "rm", "-r", "--", prefix);
-  commitFixture(foreign);
-  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
-  assert.throws(() => runClaim(one, opts("acquire", third), fixture), { result: "claim-lost" });
 });
 
 fixtureTest("first shared roster requires its exact confirmed card with or without a shared profile", async (t) => {
