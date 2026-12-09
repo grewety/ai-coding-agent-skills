@@ -103,7 +103,7 @@ async function seedProtectedClaims(t) {
   return { root, source, remote, hook, first, second, third, later, laterPath };
 }
 
-fixtureTest("protected claim appends handle disjoint and same-path races and reject forged events", async (t) => {
+fixtureTest("protected claim appends handle disjoint and same-path races", async (t) => {
   const { root, remote, source, hook, first, second, third } = await seedProtectedClaims(t);
   const one = path.join(root, "one");
   gitIn(root, "clone", remote, one);
@@ -140,35 +140,13 @@ fixtureTest("protected claim appends handle disjoint and same-path races and rej
   assert.equal(acquire.result, "acquire");
   assert.equal(disjoint.result, "acquire");
   assert.equal(gitIn(remote, "rev-list", "--count", controlBase + "..refs/heads/claims"), "2");
-  let thirdHolder;
   assert.throws(() => runClaim(one, opts("acquire", third), {
-    ...fixture, beforePush() { thirdHolder = runClaim(two, opts("acquire", third), fixture); },
+    ...fixture, beforePush() { assert.equal(runClaim(two, opts("acquire", third), fixture).result, "acquire"); },
   }), { result: "claim-lost", exitCode: 9 });
   assert.throws(() => gitIn(one, "push", "--force", "origin", controlBase + ":refs/heads/claims"), /remote rejected|hook declined/);
   assert.throws(() => gitIn(one, "push", "origin", ":refs/heads/claims"), /remote rejected|hook declined/);
   assert.ok(await exists(hook));
   assert.equal(gitIn(remote, "show", "-s", "--format=%an %cn", acquire.head), "alice alice");
-
-  const foreign = path.join(root, "foreign");
-  gitIn(root, "clone", "--branch", "claims", remote, foreign);
-  const forged = { ...thirdHolder.record, seq: thirdHolder.record.seq + 1 };
-  const prefix = "claims/" + third;
-  await write(foreign, prefix + "/" + forged.epoch + "-" + forged.nonce + "-" + forged.seq + ".json", JSON.stringify(forged) + "\n");
-  gitIn(foreign, "add", "--", prefix);
-  commitFixture(foreign);
-  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
-  assert.throws(() => runClaim(two, opts("renew", third), fixture), { result: "claim-lost" });
-  assert.throws(() => runClaim(two, opts("settle", third), fixture), { result: "claim-lost" });
-  const closed = { ...forged, seq: forged.seq + 1, state: "released", expires_at: forged.renewed_at };
-  await write(foreign, prefix + "/" + closed.epoch + "-" + closed.nonce + "-" + closed.seq + ".json", JSON.stringify(closed) + "\n");
-  gitIn(foreign, "add", "--", prefix);
-  commitFixture(foreign);
-  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
-  assert.equal(runClaim(two, opts("settle", third), fixture).result, "superseded-checkpoint-retired");
-  gitIn(foreign, "rm", "-r", "--", prefix);
-  commitFixture(foreign);
-  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
-  assert.throws(() => runClaim(one, opts("acquire", third), fixture), { result: "claim-lost" });
 });
 
 fixtureTest("protected claim roster and offline observations preserve custody", async (t) => {
@@ -291,7 +269,7 @@ fixtureTest("protected claim roster and offline observations preserve custody", 
   }), { result: "pending-unverifiable" });
 });
 
-fixtureTest("protected claim appends recover lost acknowledgments and settle expired custody", async (t) => {
+fixtureTest("protected claim appends recover lost acknowledgments and reject forgeries after expiry and ledger history", async (t) => {
   const { root, remote, first, second } = await seedProtectedClaims(t);
   const one = path.join(root, "one");
   gitIn(root, "clone", remote, one);
@@ -333,7 +311,7 @@ fixtureTest("protected claim appends recover lost acknowledgments and settle exp
   assert.deepEqual(await protectedTree(), beforeFailedTree);
   assert.equal(runClaim(one, opts("renew", first), fixture).record.seq, recovered.record.seq + 1);
   assert.throws(() => runClaim(one, opts("renew", first), { ...fixture, afterPush() { throw lostAck; } }), lostAck);
-  runClaim(two, opts("renew", second), fixture);
+  const secondHolder = runClaim(two, opts("renew", second), fixture);
   const descendant = runClaim(one, opts("settle", first), fixture);
   assert.equal(descendant.recovered, true);
   assert.notEqual(descendant.head, gitIn(remote, "rev-parse", "refs/heads/claims"));
@@ -366,6 +344,30 @@ fixtureTest("protected claim appends recover lost acknowledgments and settle exp
   assert.equal(runClaim(one, opts("acquire", first), fixture).record.epoch, stolen.record.epoch + 1);
   runClaim(one, opts("release", first), fixture);
   assert.equal(runClaim(two, opts("gc", first), fixture).record.state, "gc");
+
+  time = Date.parse(secondHolder.record.expires_at) + 1;
+  const expired = runClaim(two, opts("settle", second), fixture);
+  assert.equal(expired.result, "no-pending-append");
+  assert.equal(expired.live, false);
+  const foreign = path.join(root, "foreign");
+  gitIn(root, "clone", "--branch", "claims", remote, foreign);
+  const prefix = "claims/" + second;
+  async function appendForeignEvent(event) {
+    await write(foreign, `${prefix}/${event.epoch}-${event.nonce}-${event.seq}.json`, JSON.stringify(event) + "\n");
+    gitIn(foreign, "add", "--", prefix);
+    commitFixture(foreign);
+    gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
+  }
+  const forged = { ...secondHolder.record, seq: secondHolder.record.seq + 1 };
+  await appendForeignEvent(forged);
+  assert.throws(() => runClaim(two, opts("renew", second), fixture), { result: "claim-lost" });
+  assert.throws(() => runClaim(two, opts("settle", second), fixture), { result: "claim-lost" });
+  await appendForeignEvent({ ...forged, seq: forged.seq + 1, state: "released", expires_at: forged.renewed_at });
+  assert.equal(runClaim(two, opts("settle", second), fixture).result, "superseded-checkpoint-retired");
+  gitIn(foreign, "rm", "-r", "--", prefix);
+  commitFixture(foreign);
+  gitIn(foreign, "push", "origin", "HEAD:refs/heads/claims");
+  assert.throws(() => runClaim(one, opts("acquire", second), fixture), { result: "claim-lost" });
 });
 
 fixtureTest("first shared roster requires its exact confirmed card with or without a shared profile", async (t) => {
