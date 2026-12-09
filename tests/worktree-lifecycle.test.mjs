@@ -312,20 +312,48 @@ test("copy retirement refuses a substituted dependency root and preserves its ex
   const root = path.dirname(worktree);
   const target = path.join(root, "external dependencies");
   const marker = path.join(target, "marker");
+  const displacedCopy = path.join(root, "original copy");
   fs.mkdirSync(target);
   fs.writeFileSync(marker, "keep external dependencies");
-  fs.renameSync(link, path.join(root, "original copy"));
-  fs.symlinkSync(target, link, directoryLinkType);
+  fs.renameSync(link, displacedCopy);
+  try {
+    fs.symlinkSync(target, link, directoryLinkType);
+    assert.throws(() => lifecycle(repo, worktree, "retire", "--remove-copied-node-modules"), error => {
+      assert.equal(error.status, 1);
+      assert.match(error.stderr, /Worktree node_modules does not point to the primary dependency directory/);
+      return true;
+    });
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.equal(fs.realpathSync(link), fs.realpathSync(target));
+    assert.ok(fs.lstatSync(target).isDirectory());
+    assert.equal(fs.readFileSync(marker, "utf8"), "keep external dependencies");
+    assert.equal(git(worktree, "branch", "--show-current"), "topic");
+    assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+  } finally {
+    fs.rmSync(displacedCopy, { recursive: true });
+  }
+});
+
+test("copy retirement refuses a regular file at the dependency root", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const before = fs.statSync(manifest, { bigint: true });
+  const created = lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  assert.equal(created.copiedNodeModules, true);
+  fs.rmSync(link, { recursive: true });
+  const contents = "keep this replacement file";
+  fs.writeFileSync(link, contents);
+
   assert.throws(() => lifecycle(repo, worktree, "retire", "--remove-copied-node-modules"), error => {
     assert.equal(error.status, 1);
-    assert.match(error.stderr, /Worktree node_modules does not point to the primary dependency directory/);
+    assert.match(error.stderr, /Worktree node_modules .* for a real directory/);
     return true;
   });
-  assert.ok(fs.lstatSync(link).isSymbolicLink());
-  assert.equal(fs.realpathSync(link), fs.realpathSync(target));
-  assert.ok(fs.lstatSync(target).isDirectory());
-  assert.equal(fs.readFileSync(marker, "utf8"), "keep external dependencies");
+  assert.ok(fs.lstatSync(link).isFile());
+  assert.equal(fs.readFileSync(link, "utf8"), contents);
   assert.equal(git(worktree, "branch", "--show-current"), "topic");
+  const after = fs.statSync(manifest, { bigint: true });
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.mtimeNs, before.mtimeNs);
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
 });
 
