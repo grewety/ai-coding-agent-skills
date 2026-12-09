@@ -109,7 +109,7 @@ conditions for the candidate.
 
 The native verification route SHALL cover every file in the discovered
 `tests/*.test.mjs` inventory exactly once per operating system, using one
-Ubuntu job, two macOS jobs and eight Windows jobs. Each job SHALL execute its
+Ubuntu job, four macOS jobs and eight Windows jobs. Each job SHALL execute its
 selected files through the existing platform fixture scheduler and run the
 distribution build. The required `verify` check SHALL require every native
 matrix job to pass when the native route is selected.
@@ -118,6 +118,7 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** a pull request or push takes the native route
 - **THEN** each operating system runs its complete test inventory across its jobs
+- **AND** macOS verification runs shards 1/4 through 4/4
 - **AND** the required check fails if any selected matrix job fails
 
 #### Scenario: Balanced Windows CI estimates
@@ -129,7 +130,7 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Balanced macOS CI estimates
 
-- **WHEN** the current macOS test inventory is partitioned for native CI
+- **WHEN** the macOS test inventory is partitioned for historical two-shard replay
 - **THEN** the highest sum of per-file weights is at most 1.01 times the lowest
 - **AND** the two heaviest files occupy distinct shards
 - **AND** each shard estimates less than 475 seconds in the two-lane whole-file model
@@ -142,7 +143,7 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Calibrate macOS shard estimates
 
-- **WHEN** partitioning the two macOS jobs for the current inventory
+- **WHEN** partitioning the two historical or four current macOS jobs
 - **THEN** use file wall times from Wave 31 run `48170911092`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
@@ -154,8 +155,15 @@ matrix job to pass when the native route is selected.
 #### Scenario: Credit the hosted performance target
 
 - **WHEN** the project assesses the 270-second native job wall-time target or the Wave 26 five-minute matrix target
-- **THEN** it credits the target only after comparable hosted wall-clock measurements. The matrix target requires all eleven jobs below five minutes. Model each shard with the two-lane schedule that assigns files from heaviest to lightest to the lane with the least accumulated weight. The model excludes setup, build and contention
-- **AND** two macOS jobs reduce overlap between contending macOS runners at the cost of more work per job. The approximately 454-second two-lane estimate and its guard are separate from the 270-second job and 300-second matrix hosted targets
+- **THEN** it credits the target only after comparable hosted wall-clock measurements. The matrix target requires all thirteen current jobs below five minutes. Model each shard with the two-lane schedule that assigns files from heaviest to lightest to the lane with the least accumulated weight. The model excludes setup, build and contention
+- **AND** the four-job macOS estimate and its guard are separate from the 270-second job and 300-second matrix hosted targets
+
+#### Scenario: Balanced four-shard macOS CI estimates
+
+- **WHEN** the current macOS test inventory is partitioned for native CI
+- **THEN** the highest sum of per-file weights is at most 1.01 times the lowest
+- **AND** the four heaviest files occupy distinct shards
+- **AND** each shard estimates less than 240 seconds in the two-lane whole-file model
 
 ### Requirement: Superseded verification cancellation
 
@@ -178,6 +186,12 @@ each platform.
 - **WHEN** the native test inventory is discovered and assigned to CI jobs
 - **THEN** it includes all three delivery-operations suite files
 - **AND** each existing test is registered once with its existing platform and opt-in guards
+
+#### Scenario: Split the Briefs and Supervisor fixtures
+
+- **WHEN** the native fixture runner schedules the Briefs or Supervisor suite with capacity for three fixture shards
+- **THEN** the suite runs in three worker processes and every test is assigned to exactly one worker
+- **AND** a standalone Node test invocation registers every test with its existing guards
 
 ### Requirement: Independently scheduled PR-fix lineage and Direct-CLI review suites
 
@@ -226,11 +240,16 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate macOS hotspots
 
-- **WHEN** the current test inventory is partitioned into two macOS shards
+- **WHEN** the current test inventory is partitioned into two or four macOS shards
 - **THEN** the two PR-fix lineage suites occupy different shards
 - **AND** the two Direct-CLI review suites occupy different shards
 - **AND** delivery runtime occupies a different shard from Direct-CLI review runtime
 - **AND** low-touch delivery occupies a different shard from Task-Guided PR-fix lineage
+
+#### Scenario: Separate the delivery-operations macOS hotspots
+
+- **WHEN** the current inventory is partitioned into four macOS CI shards
+- **THEN** the Briefs and Supervisor suite files occupy different shards
 
 #### Scenario: Refuse an invalid shard
 
