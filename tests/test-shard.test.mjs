@@ -59,6 +59,9 @@ const lineageSuites = [
   "item55-pr-fix-lineage-task-guided.test.mjs",
 ];
 const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
+const briefsSuite = "delivery-operations-briefs.test.mjs";
+const lowTouchSuite = "low-touch-delivery.test.mjs";
+const readonlySuite = "run-readonly-review.test.mjs";
 const hotspotPairs = {
   win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
   darwin: [
@@ -106,7 +109,15 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit) {
     for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
     return Math.max(...lanes);
   });
-  assert.ok(wallEstimates.every(ms => ms < wallLimit), `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
+  for (const [index, duration] of wallEstimates.entries()) {
+    if (platform === "win32" && shards[index].includes(lowTouchSuite)) {
+      // This file alone exceeds the normal 185-second limit. Its companions
+      // must fit entirely inside that file's span in the model.
+      assert.equal(duration, 209_900, "Low-Touch Delivery must set its shard's modeled wall time");
+    } else {
+      assert.ok(duration < wallLimit, `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
+    }
+  }
 }
 
 test("darwin/2 historical replay keeps the two original hotspot cohorts on opposite shards", () => {
@@ -124,9 +135,8 @@ test("darwin/2 historical replay keeps the two original hotspot cohorts on oppos
   assertShardBalance(shards, "darwin", 1.005, 300_000);
 });
 
-// Wave 38 PR #413 (run 48236377813) supplies the file weights.
-// The two-lane model peaks at 182.0 s on Windows and 110.3 s on macOS.
-// The 185 s Windows baseline leaves 85 s for hosted setup, build, and contention.
+// Wave 39 PR #418 (run 48241871576) supplies the file spans.
+// Keep the existing model limits wherever the individual spans allow them.
 for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4, 145_000]]) {
   test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
     assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, 1.001, wallLimit);
@@ -148,6 +158,7 @@ for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4,
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
       assert.notEqual(shardOf("openspec-integration.test.mjs"), shardOf(directReviewSuites[0]));
       assert.notEqual(shardOf("low-touch-delivery.test.mjs"), shardOf("operator-workflow.test.mjs"));
+      assert.notEqual(shardOf(lowTouchSuite), shardOf(briefsSuite));
       const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
       const placements = wave26Tail.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
@@ -158,6 +169,9 @@ for (const [platform, total, wallLimit] of [["win32", 8, 185_000], ["darwin", 4,
       assert.notEqual(shardOf(lineageSuites[0]), shardOf(directReviewSuites[1]));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("delivery-runtime.test.mjs"));
       assert.notEqual(shardOf(lineageSuites[1]), shardOf("delivery-runtime.test.mjs"));
+      for (const name of ["review-incremental.test.mjs", lowTouchSuite, directReviewSuites[0], lineageSuites[1]]) {
+        assert.notEqual(shardOf(readonlySuite), shardOf(name), name);
+      }
     }
     for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
@@ -193,30 +207,42 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-test("Supervisor uses two workers on low-CPU Linux and four at native capacity", () => {
-  const file = "delivery-operations-supervisor.test.mjs";
-  assert.equal(fixtureWorkerCount(file, "linux", 1), 1);
-  assert.equal(fixtureWorkerCount(file, "linux", 4), 2);
-  assert.equal(fixtureWorkerCount(file, "linux", 5), 4);
-  for (const platform of ["darwin", "win32"]) {
-    assert.equal(fixtureWorkerCount(file, platform, 4), 4);
-    assert.equal(fixtureWorkerCount(file, platform, 3), 3);
-  }
-});
+for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs"]) {
+  test(`${file} uses two workers on low-CPU Linux and four at native capacity`, () => {
+    assert.equal(fixtureWorkerCount(file, "linux", 1), 1);
+    for (const capacity of [2, 3, 4]) assert.equal(fixtureWorkerCount(file, "linux", capacity), 2);
+    assert.equal(fixtureWorkerCount(file, "linux", 5), 4);
+    for (const platform of ["darwin", "win32"]) {
+      assert.equal(fixtureWorkerCount(file, platform, 4), 4);
+      assert.equal(fixtureWorkerCount(file, platform, 3), 3);
+    }
+  });
+}
 
-for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3]]) {
+for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3], [briefsSuite, 4]]) {
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
     const runner = new URL("./test-shards.mjs", import.meta.url).href;
     const suite = new URL(file, import.meta.url).href;
+    const marker = "FIXTURE_NAMES_JSON ";
     const code = `const { fixtureNames } = await import(${JSON.stringify(runner)});
       globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: ${count} };
       await import(${JSON.stringify(suite)});
-      console.log(JSON.stringify(fixtureNames()));`;
+      console.log(${JSON.stringify(marker)} + JSON.stringify(fixtureNames()));`;
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
     const { status, stderr, stdout } = spawnSync(process.execPath, ["--input-type=module", "--eval", code], {
       encoding: "utf8",
+      env,
     });
     assert.equal(status, 0, stderr);
-    const durations = JSON.parse(stdout).map(name => fixtureDurations[name] ?? 0);
+    const frames = stdout.split(/\r?\n/).filter(line => line.startsWith(marker));
+    assert.equal(frames.length, 1, stdout);
+    const durations = JSON.parse(frames[0].slice(marker.length)).map(name => {
+      assert.ok(Object.hasOwn(fixtureDurations, name), `${file} has no recorded duration for "${name}"`);
+      const duration = fixtureDurations[name];
+      assert.ok(Number.isSafeInteger(duration) && duration > 0, `Invalid duration for "${name}"`);
+      return duration;
+    });
     assert.ok(durations.length > count);
     const workers = fixtureShards[file];
     assert.equal(workers.length, count);

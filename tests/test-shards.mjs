@@ -59,7 +59,7 @@ const PORTABLE_TEST_FILES = [
 ];
 const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
-  ["delivery-operations-briefs.test.mjs", 3],
+  ["delivery-operations-briefs.test.mjs", 4],
   ["delivery-operations-supervisor.test.mjs", 4],
   ["delivery-operations.test.mjs", 3],
   ["review-incremental.test.mjs", 3],
@@ -76,6 +76,7 @@ const shardCounts = new Map([
 ]);
 
 const lowCpuLinuxSuites = new Set([
+  "delivery-operations-briefs.test.mjs",
   "delivery-operations-supervisor.test.mjs",
   "operator-workflow.test.mjs",
   "low-touch-delivery.test.mjs",
@@ -90,9 +91,9 @@ export function fixtureWorkerCount(name, platform, capacity) {
   return Math.min(base, capacity, lowCpuLinuxSuites.has(name) ? 2 : base);
 }
 
-// Incremental review's per-test estimates retain the relative costs of its
-// fixtures and use the Wave 37 PR #408 file span to scale worker start order.
-// Native job weights are tracked separately.
+// Recorded per-test durations guide fixture placement, including incremental
+// review. The worker load estimates guide start order and native CI job
+// weights are tracked separately.
 const durations = JSON.parse(readFileSync(new URL("./fixture-durations.json", import.meta.url), "utf8"));
 const estimates = JSON.parse(readFileSync(new URL("./fixture-shards.json", import.meta.url), "utf8"));
 const pendingFixtures = [];
