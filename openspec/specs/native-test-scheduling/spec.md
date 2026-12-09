@@ -126,7 +126,8 @@ matrix job to pass when the native route is selected.
 - **WHEN** the current Windows test inventory is partitioned for native CI
 - **THEN** the highest sum of per-file weights is at most 1.001 times the lowest
 - **AND** the eight heaviest files occupy distinct shards
-- **AND** each shard estimates less than 185 seconds in the two-lane whole-file model, leaving 85 seconds for setup, build and contention against the 270-second hosted job target
+- **AND** every shard outside the one containing Low-Touch Delivery estimates less than 185 seconds in the two-lane whole-file model
+- **AND** the Low-Touch Delivery shard estimates at most its 209.9-second file weight, leaving 60.1 seconds against the 270-second hosted job target
 
 #### Scenario: Balanced macOS CI estimates
 
@@ -138,13 +139,13 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs for the current inventory
-- **THEN** use file wall times from Wave 38 PR #413 (run `48236377813`), rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 39 PR #418 (run `48241871576`), rounded to the nearest 100 milliseconds, with the Briefs weight projected for four workers
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use file wall times from Wave 38 PR #413 (run `48236377813`), rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 39 PR #418 (run `48241871576`), rounded to the nearest 100 milliseconds, with the Briefs weight projected for four workers
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Current shard calibration coverage
@@ -189,7 +190,7 @@ each platform.
 
 #### Scenario: Split the Briefs and Supervisor fixtures
 
-- **WHEN** the native fixture runner schedules the Briefs or Supervisor suite with capacity for exactly three fixture shards
+- **WHEN** the Windows or macOS fixture runner schedules the Briefs or Supervisor suite with capacity for exactly three workers
 - **THEN** the suite runs in three worker processes and every test is assigned to exactly one worker
 - **AND** a standalone Node test invocation registers every test with its existing guards
 
@@ -204,6 +205,17 @@ each platform.
 - **WHEN** the Linux fixture runner schedules Supervisor with two through four available CPUs
 - **THEN** it uses two workers and assigns each test to exactly one worker
 - **AND** Windows and macOS retain four-worker capacity when effective concurrency permits
+
+#### Scenario: Expand Briefs fixture capacity
+
+- **WHEN** the runner schedules Briefs with capacity for four fixture workers
+- **THEN** it assigns each test to exactly one of four workers using measured fixture estimates
+- **AND** native runs cap the worker count at effective fixture concurrency and standalone invocation registers each test with its existing guards
+
+#### Scenario: Cap Briefs fixtures on low-CPU Linux
+
+- **WHEN** the Linux fixture runner schedules Briefs with two through four available CPUs
+- **THEN** it uses two workers and assigns each test to exactly one worker
 
 #### Scenario: Split the remaining delivery-operations fixtures
 
@@ -332,6 +344,12 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **THEN** Low-Touch Delivery and Operator Workflow occupy different shards
 - **AND** regression tests assert those placements independently of the scheduler
 
+#### Scenario: Separate the Wave 39 native tails
+
+- **WHEN** the current Windows or macOS job shards are assigned
+- **THEN** Windows assigns Low-Touch Delivery apart from Briefs and the heaviest Windows suites
+- **AND** macOS assigns the read-only review suite apart from incremental review, Low-Touch Delivery, Direct-CLI review receipts and Task-Guided PR-fix lineage
+
 ### Requirement: Windows agent setup fixture resilience
 
 Windows agent setup fixtures SHALL use bounded retries for transient cleanup locks and missing shim PID witnesses while preserving execution and settlement checks.
@@ -419,3 +437,18 @@ The fixture runner SHALL preserve Operator Workflow coverage and platform guards
 - **THEN** it assigns each test to exactly one of four workers using existing per-fixture estimates
 - **AND** native runs cap the worker count at effective fixture concurrency and Linux retains its low-CPU cap
 - **AND** standalone invocation registers each test with its existing guards
+
+### Requirement: Explicit measured fixture inventories
+
+Scheduling tests SHALL require recorded per-test durations for Briefs, Operator Workflow, and incremental review. Fixture discovery SHALL isolate its machine-readable result from Node test reporter output.
+
+#### Scenario: Require records for discovered fixtures
+
+- **WHEN** a scheduling test discovers the fixtures in any of these suites
+- **THEN** each fixture name has its own positive integer duration entry
+- **AND** the configured worker estimates account for the complete recorded fixture duration
+
+#### Scenario: Isolate fixture discovery output
+
+- **WHEN** the parent test runs fixture discovery in an evaluation child
+- **THEN** the child has no inherited Node test context and emits a framed fixture inventory
