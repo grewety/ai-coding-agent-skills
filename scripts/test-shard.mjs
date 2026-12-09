@@ -5,9 +5,9 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Both native
-// weight tables use Wave 44 PR #443 (run 48276910979) file spans rounded up
-// to 100 ms. The read-only review weights scale each platform's hosted span
-// by the new-to-old four-worker peak ratio before rounding.
+// weight tables use Wave 45 PR #448 (run 48283298685) file spans rounded up
+// to 100 ms. The lineage weights scale each platform's hosted span by the
+// new-to-old four-worker peak ratio before rounding.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
