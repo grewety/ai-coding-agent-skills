@@ -11,4 +11,12 @@ If Orca or Herdr is detected, offer the [optional workspace setup playbook](work
 after the private note review. Inspect Workspace & Multiplexer Setup together
 before seeking approval for changes to a workspace, product or host.
 
-The probe uses local filesystem observations and bounded CLI version queries. Shell wrappers can be detected with an unknown version. SSH and multiplexer observations are local presence or reachability signals. The ADR 005 paths are standalone defaults. The `host.json` digest covers the reported schema, client and model projection. Workspace and worktree policy entries are reserved for later setup.
+The probe uses local filesystem observations and bounded, read-only CLI version
+and runtime status and list queries. Shell wrappers can be detected with an
+unknown version. SSH and multiplexer observations are local presence or
+reachability signals. The probe applies nonempty `OPENSPEC_DELIVERY_CONFIG_ROOT`,
+`OPENSPEC_DELIVERY_RECORDS_ROOT` and `OPENSPEC_DELIVERY_CACHE_ROOT` overrides to
+the ADR 005 defaults. The `host.json` digest covers the reported schema, client
+and model projection. The report populates `multiplexers.workspaces` when a
+supported runtime is detected and includes `worktreePolicy` for the vault and
+each registered product.

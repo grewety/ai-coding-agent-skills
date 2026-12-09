@@ -43,7 +43,7 @@ function probeContext(options) {
   const runtimeEnv = { ...localEnv, ...Object.fromEntries([
     "APPDATA", "LOCALAPPDATA", "USERNAME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
     "TMPDIR", "TEMP", "TMP", "HC_SESSION", "HC_SOCKET", "HERDR_SESSION", "HERDR_SOCKET_PATH",
-    "CLAUDE_CONFIG_DIR", "CODEX_HOME", "HERMES_HOME", "ORCA_USER_DATA_PATH",
+    "CLAUDE_CONFIG_DIR", "CODEX_HOME", "HERMES_HOME", "ORCA_USER_DATA_PATH", "ORCA_DEV_REPO_ROOT",
   ].flatMap((key) => get(key) ? [[key, get(key)]] : [])) };
   const run = (file, args, { cwd, git = false, runtime = false, core = false } = {}) => attempt(() => command(file, args, {
     // On Windows Core resolves its named pipe independently of its state directory.
@@ -85,10 +85,9 @@ function directExecutable(file, context) {
   return Boolean(file && (!context.windows || /\.(?:exe|com)$/i.test(file)));
 }
 
-function toolRecord(command, context) {
-  const file = executable(command, context);
+function toolRecord(command, context, file = executable(command, context), options) {
   const canRun = directExecutable(file, context);
-  const result = canRun ? context.run(file, [command === "tmux" ? "-V" : "--version"]) : {};
+  const result = canRun ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
   const output = result.stdout?.trim();
   // Return one numeric version, never banners, stderr, build metadata or arbitrary output.
   const version = result.status === 0 && !result.error ?
@@ -96,8 +95,27 @@ function toolRecord(command, context) {
   return { status: file ? "found" : "missing", command, path: file, version };
 }
 
+function linuxOrcaRecord(context) {
+  const { get, paths, absolute, filesystem } = context;
+  const candidates = [get("ORCA_CLI_COMMAND"), get("ORCA_DEV_REPO_ROOT") ? "orca-dev" : null, "orca-ide"];
+  for (const selector of candidates) {
+    if (!selector || selector === "orca") continue;
+    const file = absolute(selector) ? attempt(() => {
+      if (!filesystem.statSync(selector).isFile()) return null;
+      filesystem.accessSync(selector, fs.constants.X_OK);
+      return selector;
+    }) : /^[a-z0-9][a-z0-9._-]*$/i.test(selector) ? executable(selector, context) : null;
+    if (!file) continue;
+    const resolved = filesystem.realpathSync ? attempt(() => filesystem.realpathSync(file)) : file;
+    if (!resolved || resolved === "/usr/bin/orca" || resolved === "/bin/orca") continue;
+    return toolRecord(paths.basename(selector), context, file, { runtime: true });
+  }
+  return toolRecord("orca-ide", context, null);
+}
+
 function multiplexerRecord(name, context) {
-  // Prefer Orca's Linux command over the unrelated GNOME screen reader.
+  // The unqualified Linux orca command belongs to the GNOME screen reader.
+  if (name === "orca" && context.platform === "linux") return { ...linuxOrcaRecord(context), reachable: null };
   const entry = name === "orca" && executable("orca-ide", context) ?
     toolRecord("orca-ide", context) : toolRecord(name, context);
   const socket = context.get("TMUX")?.split(",")[0];
@@ -222,14 +240,40 @@ function runtimeCommand(entry, args, context, core = false) {
   return result.status === 0 && !result.error && typeof result.stdout === "string" ? result.stdout : null;
 }
 
-function runtimeJson(entry, args, context, core = false) {
-  const data = attempt(() => JSON.parse(runtimeCommand(entry, args, context, core)));
+function runtimeResult(data) {
   return data?.error || data?.ok === false ? null : data?.result ?? data;
+}
+
+function runtimeJson(entry, args, context, core = false) {
+  return runtimeResult(attempt(() => JSON.parse(runtimeCommand(entry, args, context, core))));
 }
 
 function runtimeRows(data, key) {
   const rows = Array.isArray(data) ? data : data?.[key];
   return Array.isArray(rows) && rows.every((row) => row && typeof row === "object") ? rows : null;
+}
+
+function herdrWorkspaces(output, context) {
+  if (output === null) return null;
+  const text = output.trim();
+  if (text.startsWith("{") || text.startsWith("[")) {
+    const json = attempt(() => JSON.parse(text));
+    if (json !== null || !/^\[w\d+\]/i.test(text)) return runtimeRows(runtimeResult(json), "workspaces");
+  }
+  if (!text || /^no workspaces(?: found)?\.?$/i.test(text)) return [];
+  const rows = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || /^\s*(?:workspace(?:s|[ \t]+id)|id[ \t]+(?:label|name))\b/i.test(line)) continue;
+    const row = /^\s*[*+>]?\s*(?:workspace[ \t]+)?(?:\[w\d+\]|w\d+)(?=$|[: \t])[: \t]*(.*)$/i.exec(line);
+    if (!row) return null;
+    const fields = row[1].trim();
+    const pathField = /(?:^|[ \t])\((?:cwd[:=][ \t]*)?(\/.+)\)$/i.exec(fields)?.[1] ??
+      /(?:^|[ \t])cwd[:=][ \t]*(.+)$/i.exec(fields)?.[1] ??
+      /(?:^|[ \t])(\/.+)$/.exec(fields)?.[1];
+    const cwd = pathField?.trim().replace(/^"(.*)"$/, "$1");
+    rows.push({ cwd: context.absolute(cwd) ? cwd : null });
+  }
+  return rows.length ? rows : null;
 }
 
 function localPathMatch(candidate, root, context) {
@@ -261,7 +305,7 @@ function inspectHerdr(entry, inventory, context) {
     for (const [, agent, state] of (output ?? "").matchAll(/^\s*([a-z0-9-]+):[ \t]+(not installed|current|outdated)(?=[ \t\r\n(]|$)/gm)) {
       statuses.set(agent, state === "not installed" ? "missing" : "installed");
     }
-    rows = runtimeRows(runtimeJson(entry, ["workspace", "list"], context), "workspaces");
+    rows = herdrWorkspaces(runtimeCommand(entry, ["workspace", "list"], context), context);
   }
   const integrations = Object.fromEntries(agents.map((agent) => [agent, statuses.get(agent) ?? "unverified"]));
   return { mode, status: !entry.path ? "missing" : rows ? "reachable" : "runtime_unavailable", integrations, rows };
@@ -324,6 +368,8 @@ function worktreePolicy(root, { wiki, checkoutVerified, configuredMode, worktree
       (typeof row.address === "string" && row.address.includes("/")))) return false;
     return localPathMatch(row.cwd ?? row.root_cwd, availableRoot, context);
   });
+  const herdrRegistration = herdrMatched === false &&
+    herdr.rows.some((row) => !context.absolute(row.cwd ?? row.root_cwd)) ? null : herdrMatched;
   const toolchainManifests = !wiki && availableRoot ? manifests.filter((file) =>
     attempt(() => privateLeaf(context.paths.join(availableRoot, file), context)?.isFile(), false)) : [];
   const detectedModes = new Set();
@@ -341,9 +387,13 @@ function worktreePolicy(root, { wiki, checkoutVerified, configuredMode, worktree
     mode, modeSource: wiki ? "vault-policy" : configuredMode ? "private-note" : detectedMode ? "runtime-observation" : null,
     recommendedMode: mode === "unconfigured" ? "external-adr005" : null,
     ownershipConflict: !wiki && (detectedModes.size > 1 || Boolean(configuredMode && detectedMode && configuredMode !== detectedMode)),
+    ...(wiki ? { linkedWorktreeWarning: Boolean(worktrees && (worktrees.length > 1 || worktrees.some((row) => {
+      const file = row.path ?? row.worktreePath;
+      return row.isMain === false || (context.absolute(file) && !localPathMatch(file, root, context));
+    }))) } : {}),
     orca: { registered: availableRoot ? registered : null, externalWorktreeVisibility,
       localHookDetected, worktreeCount: worktrees?.length ?? null },
-    herdr: { registered: availableRoot && herdr.mode === "posix-standalone" ? herdrMatched ?? null : null,
+    herdr: { registered: availableRoot && herdr.mode === "posix-standalone" ? herdrRegistration ?? null : null,
       coreTerminalObserved: availableRoot && herdr.mode === "windows-core" ? herdrMatched ?? null : null },
     toolchainManifests,
     setupHook: {
@@ -422,12 +472,15 @@ export function envProbe(root, hooks = {}) {
     if (index && reciprocalPointerStatus !== "verified") {
       verification.pendingActions.push(`Verify the reciprocal private pointer for ${project_key}.`);
     }
+    const policy = worktreePolicy(repository_root, {
+      wiki: index === 0, checkoutVerified, configuredMode: local.ownership.get(project_key),
+      worktreesRoot: roots.worktreesRoot, orca, herdr,
+    }, context);
+    if (policy.linkedWorktreeWarning) {
+      verification.pendingActions.push("Use the delivery wiki's primary checkout. Linked wiki worktrees omit gitignored _meta/local.md.");
+    }
     return { project_key, repository, repository_root, reciprocalPointerStatus, ...roots,
-      hostConfig: hostSummary(roots.configRoot, context),
-      worktreePolicy: worktreePolicy(repository_root, {
-        wiki: index === 0, checkoutVerified, configuredMode: local.ownership.get(project_key),
-        worktreesRoot: roots.worktreesRoot, orca, herdr,
-      }, context) };
+      hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };
   });
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },
     vault, tools: inventory, multiplexers: { ...multiplexerInventory, workspaces },
@@ -466,8 +519,7 @@ function workspaceOverview(workspaces, projects) {
     if (herdr.status !== "missing" && policy.herdr.registered !== true) {
       actions.add(`Verify the exact Herdr workspace for ${project_key} in the selected session or Desktop UI.`);
     }
-    if (project_key !== "wiki" && (policy.mode === "unconfigured" || !repoTracked ||
-        (policy.mode === "external-adr005" && orca.status !== "missing" && policy.orca.externalWorktreeVisibility !== "show"))) {
+    if (project_key !== "wiki" && (policy.mode === "unconfigured" || (!repoTracked && !localHookDetected))) {
       actions.add(`Confirm the worktree owner, visibility and setup hook for ${project_key} separately.`);
     }
   }

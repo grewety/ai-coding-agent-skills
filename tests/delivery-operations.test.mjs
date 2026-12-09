@@ -68,6 +68,61 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
   }
 });
 
+fixtureTest("env-probe excludes GNOME Orca and resolves only supported Linux launchers", async () => {
+  const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
+  const vault = "/fixture/vault";
+  const bin = "/usr/bin";
+  const screenReader = "/usr/bin/orca";
+  const override = "/fixture/Orca Tools/orca";
+  const calls = [];
+  const run = (extraEnv = {}, extraFiles = [], resolved = {}) => {
+    calls.length = 0;
+    const installed = new Set([screenReader, ...extraFiles]);
+    return envProbe(vault, {
+      platform: "linux", home: "/fixture", env: { PATH: bin, ...extraEnv },
+      vaultRoot: () => vault,
+      baseline: () => ({ status: "recorded", runtimeVerified: true }),
+      filesystem: {
+        statSync: (file) => ({ isFile: () => installed.has(file) }),
+        lstatSync: () => undefined,
+        realpathSync: (file) => resolved[file] ?? file,
+        accessSync() {},
+      },
+      command(file, args, options) {
+        calls.push({ file, args, options });
+        const responses = { repo: { repos: [] }, worktree: { worktrees: [] } };
+        return { status: 0, stdout: JSON.stringify(responses[args[0]] ?? {}) };
+      },
+    });
+  };
+  for (const env of [{}, { ORCA_CLI_COMMAND: "orca" }, { ORCA_CLI_COMMAND: screenReader }]) {
+    const observation = run(env);
+    assert.equal(observation.multiplexers.orca.status, "missing");
+    assert.equal(observation.multiplexers.workspaces, null);
+    assert.deepEqual(calls, []);
+    assert.doesNotMatch(renderOverview(observation), /Verify Orca registration|Check the running Orca app|runtime_unavailable/);
+  }
+  const alias = "/usr/bin/orca-ide";
+  const aliased = run({}, [alias], { [alias]: screenReader });
+  assert.equal(aliased.multiplexers.orca.status, "missing");
+  assert.deepEqual(calls, []);
+  const dev = "/usr/bin/orca-dev";
+  assert.equal(run({}, [dev]).multiplexers.orca.status, "missing");
+  for (const [env, expected] of [
+    [{ ORCA_CLI_COMMAND: override, ORCA_DEV_REPO_ROOT: "/fixture/source" }, override],
+    [{ ORCA_DEV_REPO_ROOT: "/fixture/source" }, dev],
+    [{}, alias],
+  ]) {
+    const observation = run(env, [override, dev, alias]);
+    assert.equal(observation.multiplexers.workspaces.orca.status, "reachable");
+    assert.equal(observation.multiplexers.orca.path, expected);
+    assert.deepEqual(calls.map(({ file, args }) => [file, args.join(" ")]), [
+      [expected, "--version"], [expected, "repo list --json"], [expected, "worktree list --json"],
+    ]);
+    assert.ok(calls.every(({ options }) => options.shell === false && options.timeout === 3000));
+  }
+});
+
 fixtureTest("env-probe reconciles workspace observations and product policies across operating systems", async () => {
   const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
   for (const platform of ["linux", "darwin", "win32"]) {
@@ -100,6 +155,8 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     const calls = [];
     let offline = false;
     let invalidOrca = false;
+    let linkedWiki = false;
+    let plainWorkspaces = null;
     const json = (value) => ({ status: 0, stdout: JSON.stringify(value) });
     const config = {
       platform, home,
@@ -127,6 +184,7 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
             { id: "managed-id", path: managed, externalWorktreeVisibility: "hide", hookSettings: { scripts: { setup: "local-hook-secret" } } },
           ] } });
           return json({ result: { worktrees: [
+            { repoId: "wiki-id", path: linkedWiki ? paths.join(home, "linked-wiki") : vault, isMain: !linkedWiki },
             { id: "app-id::cache", path: paths.join(cacheRoot, "worktrees", "one") },
             { repoId: "managed-id", path: paths.join(home, "orca", "two"), ownership: "orca-managed" },
           ] } });
@@ -139,6 +197,7 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
             "codex: current (v2)", "claude: not installed", "omp: outdated (v1)",
             "mastracode: not installed", "hermes: not installed", "unknown: integration-secret",
           ].join("\n") };
+          if (plainWorkspaces !== null) return { status: 0, stdout: plainWorkspaces };
           return json({ result: { workspaces: [{ cwd: vault }, { cwd: repo, label: "workspace-label-secret" }] } });
         }
         return { status: 1 };
@@ -156,6 +215,7 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     assert.deepEqual(observation.multiplexers.workspaces.herdr.integrations, windows ?
       { codex: "unverified", claude: "unverified" } : { codex: "installed", claude: "missing", omp: "installed", mastracode: "missing" });
     assert.equal(wikiProject.worktreePolicy.orca.externalWorktreeVisibility, "inherit");
+    assert.equal(wikiProject.worktreePolicy.linkedWorktreeWarning, false);
     assert.equal(wikiProject.worktreePolicy.herdr.registered, windows ? null : true);
     assert.equal(wikiProject.worktreePolicy.herdr.coreTerminalObserved, windows ? true : null);
     assert.equal(appProject.worktreePolicy.herdr.coreTerminalObserved, windows ? false : null);
@@ -182,8 +242,32 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     const report = renderOverview(observation);
     assert.match(report, /Workspace & Multiplexer Setup[\s\S]*primary-checkout[\s\S]*external-adr005[\s\S]*tracked orca\.yaml/);
     assert.match(report, /Manual UI or host steps/);
+    assert.match(report, /Confirm the worktree owner, visibility and setup hook for other separately\./);
+    assert.doesNotMatch(report, /Confirm the worktree owner, visibility and setup hook for (?:app|managed) separately\./);
     if (!windows) assert.match(report, /herdr integration install claude/);
     assert.doesNotMatch(JSON.stringify(observation) + report, /-secret/);
+    linkedWiki = true;
+    const linked = envProbe(vault, config);
+    assert.equal(linked.projects[0].worktreePolicy.mode, "primary-checkout");
+    assert.equal(linked.projects[0].worktreePolicy.orca.worktreeCount, 1);
+    assert.equal(linked.projects[0].worktreePolicy.linkedWorktreeWarning, true);
+    assert.ok(linked.verification.pendingActions.some((action) => /Linked wiki worktrees omit gitignored _meta\/local\.md/.test(action)));
+    assert.match(renderOverview(linked), /Linked wiki worktrees omit gitignored _meta\/local\.md/);
+    if (!windows) {
+      plainWorkspaces = "Workspaces:\r\n* w1 Wiki (cwd: " + vault + ")\r\n[w2] app-label-secret\t" + repo + "\r\nw3 label only\r\n";
+      const plain = envProbe(vault, config);
+      assert.equal(plain.multiplexers.workspaces.herdr.status, "reachable");
+      assert.equal(plain.projects[0].worktreePolicy.herdr.registered, true);
+      assert.equal(plain.projects[1].worktreePolicy.herdr.registered, true);
+      assert.equal(plain.projects[2].worktreePolicy.herdr.registered, null);
+      assert.doesNotMatch(JSON.stringify(plain) + renderOverview(plain), /app-label-secret/);
+      plainWorkspaces = "No workspaces.\n";
+      const empty = envProbe(vault, config);
+      assert.equal(empty.multiplexers.workspaces.herdr.status, "reachable");
+      assert.equal(empty.projects[0].worktreePolicy.herdr.registered, false);
+      plainWorkspaces = "unexpected output\n";
+      assert.equal(envProbe(vault, config).multiplexers.workspaces.herdr.status, "runtime_unavailable");
+    }
     invalidOrca = true;
     const invalid = envProbe(vault, config);
     assert.equal(invalid.multiplexers.workspaces.orca.status, "runtime_unavailable");
