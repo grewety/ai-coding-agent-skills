@@ -81,7 +81,9 @@ For an approved project, define an explicit JSON file with `schemaVersion: 1`
 and a `hooks` object keyed by stage. Each value is argv, for example
 `["node", "verify-driver-inputs.mjs"]`, or an object with `command`,
 optional `args` and optional `timeoutMs`. The runner invokes argv directly with
-a 30-second default and a 300-second hard limit. Absent stages are skipped.
+a 30-second default and a 300-second hard limit. The captured output limit is
+2 MiB. On timeout, the runner sends `SIGKILL` to the direct child. Absent stages
+are skipped.
 Review the exact commands and their inherited environment before enabling
 them. Keep checks and prerequisites in the project scripts.
 
@@ -104,7 +106,7 @@ failure. If `before_remove` fails, resolve the preservation issue before retryin
 | Owner | `after_create` | `before_run` and `after_run` | `before_remove` |
 | --- | --- | --- | --- |
 | Orca | Bind the runner in Worktree Hooks or `orca.yaml` setup. Approve `--setup run` and wait for setup success. | Call the runner around the Driver turn. | Bind the archive hook and explicitly enable archive hooks for the approved removal. |
-| Herdr + Worktrunk | Bind Worktrunk `post-start` to the runner. Wait for successful completion of the background hook before launching a Driver. | Call the runner around the Driver turn in the Herdr workspace. | Bind Worktrunk's blocking `pre-remove` and confirm that the selected removal or merge route executes it. |
+| Herdr + Worktrunk | When using Worktrunk's background `post-start`, have the setup hook record successful completion for that checkout and its setup inputs. | Require `before_run` to verify setup completion and readiness before dispatch. Stop on missing, stale or failed setup. Invoke `after_run` after the turn. | Bind Worktrunk's blocking `pre-remove` and confirm that the selected removal or merge route executes it. |
 | ADR 005 | `create --run-hooks --hooks-file <file>` runs after dependency preparation. | Call `hook --stage before_run` and `hook --stage after_run` in the Driver launcher. | `retire --run-hooks --hooks-file <file>` runs before retirement's final safety checks. |
 | Plain Git | Call `hook --stage after_create` after `git worktree add`. | Call the runner around the Driver turn. | Require `hook --stage before_remove` to succeed before `git worktree remove`. |
 

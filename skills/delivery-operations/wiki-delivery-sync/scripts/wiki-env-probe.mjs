@@ -139,6 +139,7 @@ function worktrunkRecord(context, herdrEntry) {
     source: plugins ? "herdr-plugin-list" : null,
   };
   const seen = new Set();
+  // Prefer unambiguous executable names before trying the Windows Terminal alias name.
   for (const name of ["worktrunk", "git-wt", "wt"]) {
     for (const candidate of executables(name, context, true)) {
       const binary = attempt(() => filesystem.realpathSync(candidate));
@@ -216,21 +217,18 @@ function inspectLocal(root, context, git, verifyPrivate) {
 }
 
 function standaloneRoots(project, { paths, windows, get, absolute, home }) {
-  const profile = get("USERPROFILE")?.trim() || home;
+  const profile = get("USERPROFILE") ?? home;
   const join = (...parts) => paths.join(...parts);
   const namespace = (base, ...suffix) => absolute(base) ? join(base, "openspec-delivery", project, ...suffix) : null;
-  const defaultRoot = (xdg, fallback, ...suffix) => {
-    const value = get(xdg)?.trim();
-    return absolute(value) ? namespace(value) : namespace(fallback, ...suffix);
-  };
-  const local = get("LOCALAPPDATA")?.trim() || join(profile, "AppData", "Local");
+  const defaultRoot = (xdg, fallback, ...suffix) => absolute(get(xdg)) ? namespace(get(xdg)) : namespace(fallback, ...suffix);
+  const local = get("LOCALAPPDATA") ?? join(profile, "AppData", "Local");
   const configRoot = defaultRoot("XDG_CONFIG_HOME", windows ?
-    (get("APPDATA")?.trim() || join(profile, "AppData", "Roaming")) : join(home, ".config"));
+    get("APPDATA") ?? join(profile, "AppData", "Roaming") : join(home, ".config"));
   const recordsRoot = windows ? defaultRoot("XDG_STATE_HOME", local, "state") :
     defaultRoot("XDG_STATE_HOME", join(home, ".local", "state"));
   const cacheDefault = windows ? defaultRoot("XDG_CACHE_HOME", local, "cache") : defaultRoot("XDG_CACHE_HOME", join(home, ".cache"));
   const override = (key, fallback) => {
-    const value = get(key)?.trim() || fallback;
+    const value = get(key) || fallback;
     return absolute(value) ? paths.normalize(value) : null;
   };
   const cache = override("OPENSPEC_DELIVERY_CACHE_ROOT", cacheDefault);

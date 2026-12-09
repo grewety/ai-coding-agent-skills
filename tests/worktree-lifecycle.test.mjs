@@ -173,8 +173,19 @@ test("hooks require opt-in and recognize detached checkouts and absent stages", 
   const action = [process.execPath, "-e", 'require("node:fs").writeFileSync(process.argv[1], "")', marker];
   fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks: { after_create: action, before_remove: action } }));
   const config = ["--hooks-file", hooksFile];
-  assert.equal(lifecycle(repo, worktree, "create", "--branch", "topic", ...config).hook, undefined);
-  assert.equal(lifecycle(repo, worktree, "retire", ...config).hook, undefined);
+  for (const [option, value] of [config, ["--project-key", "fixture"], ["--change-id", "fixture-change"],
+    ["--hook-timeout-ms", "120"]]) {
+    assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic", option, value),
+      new RegExp(`${option} requires --run-hooks on create`));
+  }
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(lifecycle(repo, worktree, "create", "--branch", "topic").hook, undefined);
+  for (const [option, value] of [config, ["--project-key", "fixture"], ["--change-id", "fixture-change"],
+    ["--hook-timeout-ms", "120"]]) {
+    assert.throws(() => lifecycle(repo, worktree, "retire", option, value),
+      new RegExp(`${option} requires --run-hooks on retire`));
+  }
+  assert.equal(lifecycle(repo, worktree, "retire").hook, undefined);
   assert.equal(fs.existsSync(marker), false);
 
   git(repo, "worktree", "add", "--detach", worktree, "main");
@@ -183,6 +194,28 @@ test("hooks require opt-in and recognize detached checkouts and absent stages", 
   assert.deepEqual(JSON.parse(lifecycle(repo, worktree, "hook", "--stage", "before_run", ...config).stdout),
     ["", "", ""]);
   assert.equal(lifecycle(repo, worktree, "hook", "--stage", "after_run", ...config).status, "skipped");
+});
+
+test("plain hook failure reports a bounded stderr excerpt or falls back to stdout", t => {
+  const { repo, worktree } = fixture(t);
+  const hooksFile = path.join(path.dirname(repo), "hooks.json");
+  lifecycle(repo, worktree, "create", "--branch", "topic");
+  for (const stream of ["stderr", "stdout"]) {
+    fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks: {
+      before_run: [process.execPath, "-e",
+        `process.${stream}.write("setup detail " + "x".repeat(300000) + "hidden tail"); process.exitCode = 7;`],
+    } }));
+    assert.throws(() => run(repo, process.execPath, lifecycleCli, "hook", "--stage", "before_run",
+      "--repo", repo, "--worktree", worktree, "--hooks-file", hooksFile), error => {
+      assert.equal(error.status, 1);
+      assert.match(error.stderr, /Lifecycle hook before_run failed \(exit 7\)/);
+      assert.match(error.stderr, /setup detail x+…/);
+      assert.doesNotMatch(error.stderr, /hidden tail|ENOBUFS/);
+      assert.ok(error.stderr.length < 2400);
+      assert.equal(error.stdout, "");
+      return true;
+    });
+  }
 });
 
 test("lifecycle rejects invalid configs and keeps a worktree when preservation fails", t => {
@@ -194,6 +227,9 @@ test("lifecycle rejects invalid configs and keeps a worktree when preservation f
   const writeHooks = hooks => fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks }));
   const config = ["--hooks-file", hooksFile];
   const retire = () => lifecycle(repo, worktree, "retire", "--run-hooks", ...config);
+  fs.writeFileSync(hooksFile, " ".repeat(64 * 1024 + 1));
+  assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic", "--run-hooks", ...config),
+    /hooks file within the size limit/);
   writeHooks({ unknown: hookCommand });
   assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic", "--run-hooks", ...config),
     /known lifecycle hook stages/);

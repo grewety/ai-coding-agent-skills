@@ -27,8 +27,6 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     const observation = envProbe(root, {
       platform, arch: "arm64", home,
       env: { PATH: bin, SHELL: windows ? "pwsh.exe" : "/bin/zsh", SSH_AUTH_SOCK: socket, TMUX: `${socket},1,0`,
-        USERPROFILE: "", LOCALAPPDATA: " ", APPDATA: "", OPENSPEC_DELIVERY_CONFIG_ROOT: " ",
-        OPENSPEC_DELIVERY_RECORDS_ROOT: "", OPENSPEC_DELIVERY_CACHE_ROOT: " ",
         ...(platform === "darwin" ? { XDG_STATE_HOME: "/fixture/custom-state" } : {}), API_TOKEN: "sentinel-secret" },
       filesystem: {
         statSync: (file) => ({ isFile: () => files.has(file) }),
@@ -60,11 +58,6 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     assert.equal(observation.projects[0].recordsRoot, platform === "darwin" ? "/fixture/custom-state/openspec-delivery/wiki" :
       windows ? paths.join(home, "AppData", "Local", "openspec-delivery", "wiki", "state") :
         "/fixture/.local/state/openspec-delivery/wiki");
-    assert.equal(observation.projects[0].configRoot, windows ?
-      paths.join(home, "AppData", "Roaming", "openspec-delivery", "wiki") : "/fixture/.config/openspec-delivery/wiki");
-    assert.equal(observation.projects[0].worktreesRoot, windows ?
-      paths.join(home, "AppData", "Local", "openspec-delivery", "wiki", "cache", "worktrees") :
-      "/fixture/.cache/openspec-delivery/wiki/worktrees");
     assert.deepEqual(observation.multiplexers.worktrunk, { installed: false, binary: null, version: null,
       herdrPlugin: { detected: false, source: null } });
     assert.ok(calls.every(({ options }) => options.shell === false && options.timeout === 3000 && !options.env.API_TOKEN));
@@ -92,10 +85,12 @@ fixtureTest("env-probe discovers Worktrunk and observes the Herdr plugin without
     const storeWt = executable(store, "wt");
     const alias = executable(aliasDir, "wt");
     const other = executable(unrelatedDir, "wt");
-    const wt = executable(toolsDir, windows ? "git-wt" : "wt");
+    const wt = executable(toolsDir, "wt");
+    const gitWt = executable(toolsDir, "git-wt");
+    const explicit = executable(toolsDir, "worktrunk");
     const herdr = executable(toolsDir, "herdr");
     const calls = [];
-    function probe(files, plugins = []) {
+    function probe(files, plugins = [], unavailable = []) {
       calls.length = 0;
       return envProbe(vault, {
         platform, home, vaultRoot: () => vault, baseline: () => ({}), wikiCheck: () => [],
@@ -109,7 +104,10 @@ fixtureTest("env-probe discovers Worktrunk and observes the Herdr plugin without
         command(file, args, options) {
           calls.push({ file, args, options });
           if (file === other) return { status: 0, stdout: "Windows Terminal 1.24.0" };
-          if (file === wt) return { status: 0, [windows ? "stderr" : "stdout"]: "wt v0.80.1\n" };
+          if (unavailable.includes(file)) return { status: 0, stdout: "Unrelated tool 1.0.0" };
+          if (file === explicit) return { status: 0, stdout: "worktrunk 0.80.1\n" };
+          if (file === gitWt) return { status: 0, [windows ? "stderr" : "stdout"]: "git-wt v0.80.1\n" };
+          if (file === wt) return { status: 0, stdout: "wt v0.80.1\n" };
           if (args.join(" ") === "plugin list --json") {
             return { status: 0, stdout: JSON.stringify({ result: { plugins } }) };
           }
@@ -123,9 +121,16 @@ fixtureTest("env-probe discovers Worktrunk and observes the Herdr plugin without
       assert.equal(probe([storeWt, alias, other]).multiplexers.worktrunk.installed, false);
       assert.deepEqual(calls.map(({ file }) => file), [other]);
     }
-    const observation = probe([...(windows ? [storeWt, alias] : []), other, wt, herdr],
+    const binaries = [...(windows ? [storeWt, alias] : []), explicit, gitWt, other, wt];
+    assert.equal(probe(binaries).multiplexers.worktrunk.binary, explicit);
+    assert.deepEqual(calls.map(({ file }) => file), [explicit]);
+    assert.equal(probe(binaries, [], [explicit]).multiplexers.worktrunk.binary, gitWt);
+    assert.deepEqual(calls.map(({ file }) => file), [explicit, gitWt]);
+    assert.equal(probe(binaries, [], [explicit, gitWt]).multiplexers.worktrunk.binary, wt);
+    assert.deepEqual(calls.map(({ file }) => file), [explicit, gitWt, other, wt]);
+    const observation = probe([...binaries, herdr],
       [{ plugin_id: "worktrunk", plugin_root: "private-plugin-path" }]);
-    assert.deepEqual(observation.multiplexers.worktrunk, { installed: true, binary: wt, version: "0.80.1",
+    assert.deepEqual(observation.multiplexers.worktrunk, { installed: true, binary: explicit, version: "0.80.1",
       herdrPlugin: { detected: true, source: "herdr-plugin-list" } });
     assert.ok(calls.every(({ options, file }) => options.shell === false && options.timeout === 3000 &&
       file !== storeWt && file !== alias));

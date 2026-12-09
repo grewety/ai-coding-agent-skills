@@ -4,7 +4,6 @@ import {
   renameSync, rmSync, symlinkSync, unlinkSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -20,7 +19,7 @@ export function within(root, file) {
 }
 
 // Inspect parents before children so resolving a path never traverses a link.
-export function checkedPath(absolute, { allowMissing = false } = {}) {
+export function checkedPath(absolute, { allowMissing = false, bigint = false } = {}) {
   const root = path.parse(absolute).root;
   let current = root;
   for (const component of path.relative(root, absolute).split(path.sep).filter(Boolean)) {
@@ -31,7 +30,7 @@ export function checkedPath(absolute, { allowMissing = false } = {}) {
       throw new Error(`Missing or linked path: ${current}`);
     }
   }
-  return lstatSync(absolute);
+  return lstatSync(absolute, { bigint });
 }
 
 export function checkoutRoot(input) {
@@ -76,6 +75,14 @@ function linkedBranch({ repo, worktree, common }, expected) {
 
 const hookStages = ["after_create", "before_run", "after_run", "before_remove"];
 const hookLimit = 64 * 1024;
+const hookReaderUrl = new URL("./lib/worktree-hook-file.mjs", import.meta.url);
+let readHookBytes;
+
+async function prepareHookReader() {
+  // Minimal archive checkouts can still import the synchronous path and Git helpers.
+  if (exists(hookReaderUrl)) ({ readHookFile: readHookBytes } = await import(hookReaderUrl.href));
+}
+
 const hookKeys = (value, allowed) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).every(key => allowed.includes(key));
 const argvString = value => typeof value === "string" && !value.includes("\0");
@@ -90,15 +97,12 @@ function boundedTimeout(value) {
 function loadHooks(repo, worktree, { hooksFile, hookTimeoutMs } = {}) {
   if (!hooksFile) throw new Error("An explicit --hooks-file is required");
   const file = path.resolve(repo, hooksFile);
-  if (!checkedPath(file).isFile()) throw new Error("Expected a regular hooks file");
   // Explicit absolute paths may also name a checked config outside either checkout.
   if (!path.isAbsolute(hooksFile) && !within(repo, file) && !within(worktree, file)) {
     throw new Error("A relative hooks file must stay inside the repository or worktree");
   }
-  // Keep the record reader off the default path used by minimal archive checkouts.
-  const require = createRequire(import.meta.url);
-  const { readBytes } = require("../skills/delivery-operations/wiki-delivery-sync/scripts/record-io.mjs");
-  const config = JSON.parse(readBytes(file, hookLimit).toString("utf8"));
+  if (!readHookBytes) throw new Error("Lifecycle hooks require the checkout's bounded config reader");
+  const config = JSON.parse(readHookBytes(file, hookLimit, checkedPath).toString("utf8"));
   if (!hookKeys(config, ["schemaVersion", "hooks"]) || config.schemaVersion !== 1 ||
       !hookKeys(config.hooks, hookStages)) throw new Error("Expected schemaVersion 1 and known lifecycle hook stages");
   const fallback = boundedTimeout(hookTimeoutMs ?? 30_000);
@@ -124,7 +128,7 @@ function invokeHook(hooks, stage, { worktree, branch, projectKey = "", changeId 
   const { command, args, timeout } = hook;
   const result = spawnSync(command, args, {
     cwd: worktree, shell: false, windowsHide: true, timeout, killSignal: "SIGKILL",
-    maxBuffer: 256 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 2 * 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, DELIVERY_WORKTREE_PATH: worktree, DELIVERY_BRANCH: branch,
       DELIVERY_PROJECT_KEY: projectKey, DELIVERY_CHANGE_ID: changeId, DELIVERY_HOOK_STAGE: stage },
   });
@@ -465,7 +469,7 @@ function hasActionHelp(args) {
   return false;
 }
 
-function main([action, ...args]) {
+async function main([action, ...args]) {
   if (action === "--help" || action === "-h") return console.log(usage.trimEnd());
   if (!["create", "retire", "hook"].includes(action)) {
     throw new Error("Usage: worktree-lifecycle.mjs <create|retire|hook> --repo <path> --worktree <path>");
@@ -478,11 +482,16 @@ function main([action, ...args]) {
       "remove-copied-node-modules": { type: "boolean" } };
   const { values } = parseArgs({ args, options, allowNegative: true });
   if (values.help) return console.log(usage.trimEnd());
+  if (action !== "hook" && !values["run-hooks"]) {
+    const option = Object.keys(hookOptions).find(name => values[name] !== undefined);
+    if (option) throw new Error(`--${option} requires --run-hooks on ${action}`);
+  }
   const rawTimeout = values["hook-timeout-ms"];
   if (rawTimeout !== undefined && !/^\d+$/.test(rawTimeout)) throw new Error("Expected an integer --hook-timeout-ms");
   const shared = { repo: values.repo, worktree: values.worktree, branch: values.branch, skipFf: values["skip-ff"],
     runHooks: values["run-hooks"], hooksFile: values["hooks-file"], projectKey: values["project-key"],
     changeId: values["change-id"], hookTimeoutMs: rawTimeout === undefined ? undefined : Number(rawTimeout) };
+  if (action === "hook" || shared.runHooks) await prepareHookReader();
   const result = action === "create"
     ? createWorktree({ ...shared, base: values.base, linkNodeModules: values["link-node-modules"],
       copyNodeModules: values["copy-node-modules"] })
@@ -498,10 +507,18 @@ function main([action, ...args]) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main(process.argv.slice(2)); }
+  try { await main(process.argv.slice(2)); }
   catch (error) {
-    console.error(process.argv.includes("--json") ?
-      JSON.stringify({ ok: false, error: error.message, ...(error.hook && { hook: error.hook }) }) : error.message);
+    if (process.argv.includes("--json")) {
+      console.error(JSON.stringify({ ok: false, error: error.message, ...(error.hook && { hook: error.hook }) }));
+    } else {
+      console.error(error.message);
+      const output = error.hook?.stderr?.trim() || error.hook?.stdout?.trim();
+      if (output) console.error(output.length > 2048 ? `${output.slice(0, 2048)}…` : output);
+    }
     process.exitCode = 1;
   }
+} else {
+  // Prepare the optional ESM dependency before exposing synchronous hook calls to importers.
+  await prepareHookReader();
 }

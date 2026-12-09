@@ -2,11 +2,11 @@
 
 ### Requirement: Offline host discovery
 
-The wiki and npm CLIs SHALL inventory local tools, multiplexers, SSH agent presence, registered projects, standalone defaults, private-note compliance and verification. Discovery SHALL be read-only and offline, bound direct version probes, and sanitize host configuration summaries.
+The wiki and npm CLIs SHALL report versioned local inventory for tools, multiplexers, SSH agent presence, registered projects, standalone defaults, private-note compliance and verification. Discovery SHALL be read-only and offline, use bounded direct version commands, and expose only a sanitized host configuration summary.
 
 #### Scenario: Inspect a local vault
 
 - **WHEN** an operator requests `env-probe --json`
-- **THEN** schema version 1 includes nullable workspaces and per-project worktree policy
+- **THEN** the CLI prints schema version 1 with null workspace and per-project worktree policy fields
 - **AND** tracked or linked private notes yield no bindings
-- **AND** Worktrunk inventory excludes WindowsApps aliases, verifies the version banner and reports the Herdr plugin observation
+- **AND** reports version-verified Worktrunk and Herdr plugin presence, skipping WindowsApps aliases
