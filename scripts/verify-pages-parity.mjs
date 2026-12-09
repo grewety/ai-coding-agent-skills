@@ -69,6 +69,7 @@ const usage = 'Usage: verify-pages-parity.mjs ABSOLUTE_DIRECTORY BASE_URL [RETRI
 const options = { concurrency: { type: "string", multiple: true } };
 
 function hasHelp(args) {
+  // Stop even if `--` follows --concurrency. Strict parsing rejects it as an ambiguous value.
   const terminator = args.indexOf("--");
   const end = terminator === -1 ? args.length : terminator;
   for (let index = 0; index < end; index++) {
