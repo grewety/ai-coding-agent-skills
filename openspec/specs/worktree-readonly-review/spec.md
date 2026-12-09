@@ -317,3 +317,9 @@ The lifecycle CLI SHALL support `create --copy-node-modules` as a mode mutually 
 - **WHEN** retirement proceeds with a primary dependency directory present, including in copy-removal mode
 - **THEN** the CLI requires a valid primary YAML package manifest before removing anything
 - **AND** it reports retirement success only after the primary manifest witness matches its initial value
+
+#### Scenario: Refuse a regular file at the copied dependency root
+
+- **WHEN** a caller uses `retire --remove-copied-node-modules` after replacing the copied `node_modules` directory with a regular file
+- **THEN** the CLI refuses retirement and preserves the worktree and the replacement file's contents
+- **AND** the primary YAML package witness remains intact
