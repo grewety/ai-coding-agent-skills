@@ -17,8 +17,6 @@ const lineageSuites = [
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const readonlySuite = "run-readonly-review.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
-// Reserve eligible shards for these suites before other hotspot placements.
-const windowsEightShardAnchors = new Set([lowTouchSuite, "delivery-runtime.test.mjs"]);
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
@@ -59,6 +57,7 @@ const hotspotGroups = new Map([
       lineageSuites[1], "delivery-operations-briefs.test.mjs", "operator-workflow.test.mjs",
     ],
     ["delivery-runtime.test.mjs", ...lineageSuites],
+    ["delivery-operations-briefs.test.mjs", "delivery-runtime.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "review-direct-runtime.test.mjs"],
     ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
@@ -115,6 +114,97 @@ export function estimateShardFileDuration(name, platform) {
   return jobFileDurations.get(platform)?.get(name) ?? estimateTestFileDuration(name, platform);
 }
 
+function canShareShard(name, files, separate) {
+  return !separate.some(group => group.includes(name) && group.some(file => files.includes(file)));
+}
+
+function placeJobs(jobs, bins, separate, together, layout) {
+  for (const { name, duration } of jobs) {
+    const cohort = together.find(group => group.includes(name));
+    const assigned = cohort && bins.find(bin => cohort.some(file => bin.files.includes(file)));
+    const eligible = assigned ? [assigned] : bins.filter(bin => canShareShard(name, bin.files, separate));
+    if (eligible.length === 0) throw new Error(`No eligible shard for ${name} with ${layout} hotspot constraints`);
+    const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ||
+      (candidate.duration === lightest.duration && !candidate.files.length && lightest.files.length) ? candidate : lightest);
+    bin.files.push(name);
+    bin.duration += duration;
+  }
+}
+
+function partitionWindowsJobs(jobs, separate) {
+  const seededShards = jobs.slice(0, 8).map(({ name, duration }) => ({ files: [name], duration }));
+  const constrained = new Set(separate.flat());
+  const remaining = jobs.slice(8);
+  const placeEarly = ({ name, duration }) => constrained.has(name) || duration >= 15_000;
+  const largeJobs = remaining.filter(placeEarly);
+  const smallJobs = remaining.filter(job => !placeEarly(job));
+  const singleEligibleShard = new Set(largeJobs.filter(({ name }) =>
+    seededShards.filter(bin => canShareShard(name, bin.files, separate)).length === 1));
+  largeJobs.sort((a, b) => Number(singleEligibleShard.has(b)) - Number(singleEligibleShard.has(a)));
+  placeJobs(largeJobs, seededShards, separate, [], "win32/8");
+
+  const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
+  const replaySpans = new Map(jobs.map(({ name, duration }) => {
+    const spans = Object.hasOwn(shardWeights.calibration.windowsSpansMs, name)
+      ? shardWeights.calibration.windowsSpansMs[name] : [duration, duration, duration];
+    // Compare the current inventory with the first post-split span in W46.
+    return [name, name === lowTouchSuite ? [spans[1], spans[1], spans[2]] : spans];
+  }));
+  function finishLayout(core) {
+    const bins = core.map(bin => ({ files: [...bin.files], duration: bin.duration }));
+    placeJobs(smallJobs, bins, [], [], "win32/8");
+    const totals = bins.map(bin => bin.duration);
+    const spread = Math.max(...totals) / Math.min(...totals);
+    const replayLoads = bins.flatMap(({ files }) => [0, 1, 2].map(wave =>
+      files.reduce((total, name) => total + replaySpans.get(name)[wave], 0)));
+    const [peak, second] = replayLoads.sort((a, b) => b - a);
+    return { bins, excessSpread: Math.max(0, spread - 1.002), replayScore: peak + second };
+  }
+
+  function replaceCompanion(bin, remove, add) {
+    const files = bin.files.filter(name => name !== remove);
+    if (add !== undefined && !canShareShard(add, files, separate)) return;
+    if (add !== undefined) files.push(add);
+    const duration = bin.duration - (durations.get(remove) ?? 0) + (durations.get(add) ?? 0);
+    return { files, duration };
+  }
+
+  // Keep the eight anchors fixed. Try moving or swapping longer companions,
+  // then refill the small jobs and compare the two worst replay loads.
+  let core = seededShards;
+  let best = finishLayout(core);
+  const minimumFiles = Math.min(5, ...best.bins.map(bin => bin.files.length));
+  for (let pass = 0; pass < 15; pass++) {
+    let improved = core;
+    for (const [left, leftBin] of core.entries()) {
+      for (let right = left + 1; right < core.length; right++) {
+        const rightBin = core[right];
+        for (const fromLeft of [...leftBin.files.slice(1), undefined]) {
+          for (const fromRight of [...rightBin.files.slice(1), undefined]) {
+            if (fromLeft === fromRight) continue;
+            const nextLeft = replaceCompanion(leftBin, fromLeft, fromRight);
+            const nextRight = replaceCompanion(rightBin, fromRight, fromLeft);
+            if (!nextLeft || !nextRight) continue;
+            const candidate = [...core];
+            candidate[left] = nextLeft;
+            candidate[right] = nextRight;
+            const trial = finishLayout(candidate);
+            if (trial.bins.some(bin => bin.files.length < minimumFiles)) continue;
+            if (trial.excessSpread < best.excessSpread ||
+              (trial.excessSpread === best.excessSpread && trial.replayScore < best.replayScore)) {
+              improved = candidate;
+              best = trial;
+            }
+          }
+        }
+      }
+    }
+    if (improved === core) break;
+    core = improved;
+  }
+  return best.bins.map(bin => bin.files.sort());
+}
+
 export function partitionTestFiles(filenames, total, platform = process.platform) {
   if (!Number.isSafeInteger(total) || total < 1 || total > filenames.length) {
     throw new Error(`Shard count must be between 1 and ${filenames.length}`);
@@ -126,24 +216,13 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   }));
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
   // search prefers an empty shard on equal loads, then breaks ties by index.
-  const isAnchor = name => (layout === "darwin/4" && macosFourShardAnchors.has(name)) ||
-    (layout === "win32/8" && windowsEightShardAnchors.has(name));
+  const isAnchor = name => layout === "darwin/4" && macosFourShardAnchors.has(name);
   jobs.sort((a, b) => Number(isAnchor(b.name)) - Number(isAnchor(a.name)) || b.duration - a.duration);
-  const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const separate = hotspotGroups.get(layout) ?? [];
+  if (layout === "win32/8") return partitionWindowsJobs(jobs, separate);
+  const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
-  for (const { name, duration } of jobs) {
-    const groups = separate.filter(group => group.includes(name));
-    const cohort = together.find(group => group.includes(name));
-    const assigned = cohort && bins.find(bin => cohort.some(file => bin.files.includes(file)));
-    const eligible = assigned ? [assigned] :
-      bins.filter(bin => !groups.some(group => group.some(file => bin.files.includes(file))));
-    if (eligible.length === 0) throw new Error(`No eligible shard for ${name} with ${platform}/${total} hotspot constraints`);
-    const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ||
-      (candidate.duration === lightest.duration && !candidate.files.length && lightest.files.length) ? candidate : lightest);
-    bin.files.push(name);
-    bin.duration += duration;
-  }
+  placeJobs(jobs, bins, separate, together, layout);
   return bins.map(bin => bin.files.sort());
 }
 

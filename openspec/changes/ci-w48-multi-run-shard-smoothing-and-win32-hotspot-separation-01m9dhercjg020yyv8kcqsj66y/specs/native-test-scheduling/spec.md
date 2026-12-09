@@ -20,8 +20,8 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** partitioning the eight Windows jobs
 - **THEN** use hosted per-file spans from Wave 46 PR #453 (run `48295065248`), Wave 47 PR #458 (run `48302114308`), and Wave 48 PR #461 (run `48314786847`)
-- **AND** compute each weight in milliseconds as `Math.ceil((9 * mean(spans) + max(spans)) / 1000) * 100`
-- **AND** use only the post-split W47 and W48 spans for Low-Touch Delivery
+- **AND** compute each weight in milliseconds as `Math.ceil((15 * w46 + 9 * w47 + 16 * w48) / 4000) * 100`
+- **AND** for Low-Touch Delivery use `Math.ceil((9 * w47 + 16 * w48) / 2500) * 100` with the post-split spans
 
 #### Scenario: Calibrate macOS shard estimates
 
@@ -38,7 +38,7 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced Windows CI estimates
 
 - **WHEN** the current Windows test inventory is partitioned into eight jobs
-- **THEN** Windows places Low-Touch Delivery and delivery runtime before other suites
+- **THEN** the eight heaviest files occupy distinct shards
 - **AND** the highest sum of per-file weights is at most 1.002 times the lowest
 - **AND** Briefs, incremental review, candidate review, and documentation occupy distinct shards
 - **AND** read-only review, Supervisor, and Direct-CLI review receipts occupy distinct shards
@@ -76,7 +76,7 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** replaying the eight Windows shards with hosted spans from W46, W47, and W48
 - **THEN** the two-lane peak stays at or below 205 seconds in every replay
-- **AND** the summed file spans per shard stay below 300 seconds when comparing post-split inventory, using the W47 Low-Touch Delivery span for that W46 sum
+- **AND** the summed file spans per shard stay at or below 297 seconds, using the W47 Low-Touch Delivery span for the W46 sum
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
@@ -95,7 +95,9 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **AND** the two Direct-CLI review suites occupy different shards
 - **AND** delivery-operations briefs and OpenSpec integration occupy different shards
 - **AND** delivery runtime and Task-Guided PR-fix lineage occupy different shards
+- **AND** delivery-operations briefs and delivery runtime occupy different shards
 - **AND** operator workflow, incremental review, read-only review, and Task-Guided PR-fix lineage occupy four distinct shards
+- **AND** a bounded replay balancing pass keeps the eight heaviest files and all named separations fixed
 
 #### Scenario: Separate macOS hotspots
 
