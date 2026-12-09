@@ -124,27 +124,27 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced Windows CI estimates
 
 - **WHEN** the current Windows test inventory is partitioned for native CI
-- **THEN** the highest sum of per-file weights is at most 1.10 times the lowest
+- **THEN** the highest sum of per-file weights is at most 1.005 times the lowest
 - **AND** the eight heaviest files occupy distinct shards
-- **AND** each shard estimates less than 270 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 252 seconds in the two-lane whole-file model
 
 #### Scenario: Balanced macOS CI estimates
 
 - **WHEN** the macOS test inventory is partitioned for historical two-shard replay
-- **THEN** the highest sum of per-file weights is at most 1.01 times the lowest
+- **THEN** the highest sum of per-file weights is at most 1.005 times the lowest
 - **AND** the two heaviest files occupy distinct shards
-- **AND** each shard estimates less than 475 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 375 seconds in the two-lane whole-file model
 
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs for the current inventory
-- **THEN** use file wall times from Wave 32 run `48178527373`, rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 34 run `48191767778`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use file wall times from Wave 31 run `48170911092`, rounded to the nearest 100 milliseconds
+- **THEN** use file wall times from Wave 34 run `48191767778`, rounded to the nearest 100 milliseconds
 - **AND** exact coverage and determinism still apply
 
 #### Scenario: Current shard calibration coverage
@@ -161,9 +161,9 @@ matrix job to pass when the native route is selected.
 #### Scenario: Balanced four-shard macOS CI estimates
 
 - **WHEN** the current macOS test inventory is partitioned for native CI
-- **THEN** the highest sum of per-file weights is at most 1.01 times the lowest
+- **THEN** the highest sum of per-file weights is at most 1.005 times the lowest
 - **AND** the four heaviest files occupy distinct shards
-- **AND** each shard estimates less than 240 seconds in the two-lane whole-file model
+- **AND** each shard estimates less than 190 seconds in the two-lane whole-file model
 
 ### Requirement: Superseded verification cancellation
 
@@ -192,6 +192,17 @@ each platform.
 - **WHEN** the native fixture runner schedules the Briefs or Supervisor suite with capacity for three fixture shards
 - **THEN** the suite runs in three worker processes and every test is assigned to exactly one worker
 - **AND** a standalone Node test invocation registers every test with its existing guards
+
+#### Scenario: Split the remaining delivery-operations fixtures
+
+- **WHEN** the runner schedules the remaining delivery-operations suite with capacity for three fixture shards
+- **THEN** the suite and its imported workflow tests are distributed across three workers, with each test assigned to exactly one worker
+- **AND** standalone invocation registers each test with its existing guards
+
+#### Scenario: Weight delivery-operations fixtures
+
+- **WHEN** the runner distributes Briefs, Supervisor or the remaining delivery-operations fixtures
+- **THEN** per-fixture estimates derived from measured test durations guide the distribution
 
 ### Requirement: Independently scheduled PR-fix lineage and Direct-CLI review suites
 
@@ -278,6 +289,13 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **THEN** protected finish, low-touch delivery and Direct-CLI review receipts occupy three distinct shards
 - **AND** regression tests assert those placements independently of the scheduler
 
+#### Scenario: Separate the Wave 34 review cohorts
+
+- **WHEN** scheduling the eight Windows jobs or replaying the two- or four-shard macOS inventory
+- **THEN** Windows places incremental review apart from OpenSpec integration
+- **AND** macOS places incremental review apart from delivery runtime
+- **AND** the two-shard macOS replay also places incremental review apart from Direct-CLI review receipts
+
 ### Requirement: Windows agent setup fixture resilience
 
 Windows agent setup fixtures SHALL use bounded retries for transient cleanup locks and missing shim PID witnesses while preserving execution and settlement checks.
@@ -298,3 +316,30 @@ Windows agent setup fixtures SHALL use bounded retries for transient cleanup loc
 
 - **WHEN** the probe sees a descendant PID witness
 - **THEN** require version discovery to report unavailable, elapsed time of at least 5,000 milliseconds and an ESRCH result when checking the PID
+
+### Requirement: Windows Direct-CLI fixture cache preparation
+
+Windows sharded runs that select Direct-CLI fixture consumers SHALL prepare the shared executable in the private template directory before launching workers. Cache publication SHALL expose only a completed executable. The fallback compiler SHALL use a 60-second timeout.
+
+#### Scenario: Prepare the shared executable
+
+- **WHEN** an affected Windows shard starts with an empty fixture cache
+- **THEN** the parent compiles the executable before starting its workers
+- **AND** workers copy the completed executable into their own scratch directories
+
+#### Scenario: Populate a missing cache entry
+
+- **WHEN** a caller must compile a missing cached executable
+- **THEN** the compiler writes to a unique staging path and the caller atomically renames the completed file
+- **AND** a concurrent publication may satisfy an already-populated rename failure
+- **AND** a failed compilation does not publish an executable
+
+### Requirement: Independently scheduled incremental review fixtures
+
+The fixture runner SHALL preserve incremental review coverage and test guards while assigning tests to weighted fixture shards.
+
+#### Scenario: Split the incremental review fixtures
+
+- **WHEN** the fixture runner schedules incremental review with capacity for three fixture shards
+- **THEN** it assigns each test to exactly one of three workers using measured fixture durations
+- **AND** standalone invocation registers every test with its existing guards
