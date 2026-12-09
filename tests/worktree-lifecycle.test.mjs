@@ -229,14 +229,20 @@ test("copy failure cleans partial staging and identifies the created worktree an
   assert.ok(fs.lstatSync(alias).isSymbolicLink());
 });
 
+function dependencyStage(worktree) {
+  const stages = fs.readdirSync(worktree).filter(name => name.startsWith(".node-modules-"));
+  assert.equal(stages.length, 1);
+  return path.join(worktree, stages[0]);
+}
+
 test("copy failure reports refused staging cleanup and preserves the copy cause", async t => {
   const { repo, worktree, link, manifest } = fixture(t);
   const { createWorktree } = await import("../scripts/worktree-lifecycle.mjs");
   const copyError = new Error("fixture copy failure");
   const cleanupError = new Error("fixture staging removal refused");
   let stage;
-  const copyFile = t.mock.method(fs, "copyFileSync", (_source, destination) => {
-    stage = path.dirname(path.dirname(destination));
+  const copyFile = t.mock.method(fs, "copyFileSync", () => {
+    stage = dependencyStage(worktree);
     throw copyError;
   });
   const remove = t.mock.method(fs, "rmSync", directory => {
@@ -246,8 +252,6 @@ test("copy failure reports refused staging cleanup and preserves the copy cause"
   syncBuiltinESMExports();
   try {
     assert.throws(() => createWorktree({ repo, worktree, branch: "topic", copyNodeModules: true }), error => {
-      assert.equal(path.dirname(stage), worktree);
-      assert.match(path.basename(stage), /^\.node-modules-/);
       assert.ok(error.message.includes(`Worktree ${worktree} and branch topic were created`));
       const diagnostic = `${copyError.message}. Could not clean up dependency staging at ${stage}: ${cleanupError.message}`;
       assert.ok(error.message.includes(diagnostic));
@@ -262,6 +266,37 @@ test("copy failure reports refused staging cleanup and preserves the copy cause"
   }
   assert.equal(remove.mock.callCount(), 1);
   assert.ok(fs.lstatSync(stage).isDirectory());
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
+  assert.equal(fs.existsSync(link), false);
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+test("copy failure refuses to remove a non-directory staging entry and preserves the copy cause", async t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const { createWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const copyError = new Error("fixture copy failure");
+  const stagingContents = "fixture replacement file";
+  let stage;
+  const copyFile = t.mock.method(fs, "copyFileSync", () => {
+    stage = dependencyStage(worktree);
+    fs.renameSync(stage, path.join(path.dirname(worktree), "displaced-stage"));
+    fs.writeFileSync(stage, stagingContents);
+    throw copyError;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => createWorktree({ repo, worktree, branch: "topic", copyNodeModules: true }), error => {
+      const diagnostic = `${copyError.message}. Could not clean up dependency staging at ${stage}: Expected a staging directory`;
+      assert.equal(error.message, `Worktree ${worktree} and branch topic were created, but dependency copy failed: ${diagnostic}`);
+      assert.equal(error.cause.message, diagnostic);
+      assert.equal(error.cause.cause, copyError);
+      return true;
+    });
+  } finally {
+    copyFile.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(fs.readFileSync(stage, "utf8"), stagingContents);
   assert.equal(git(worktree, "branch", "--show-current"), "topic");
   assert.equal(fs.existsSync(link), false);
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
