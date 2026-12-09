@@ -5,9 +5,9 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule the heaviest file on the least-loaded eligible shard. Both native
-// weight tables use Wave 42 PR #433 (run 48261730457) file spans rounded up
-// to 100 ms. The two lineage weights incorporate the remeasured fixture
-// layouts using the projection documented in the change design.
+// weight tables use Wave 43 PR #438 (run 48270187083) file spans rounded up
+// to 100 ms. The read-only review weight projects the newly measured
+// four-worker layout using the ratio documented in the change design.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -17,6 +17,7 @@ const lineageSuites = [
   "item55-pr-fix-lineage-task-guided.test.mjs",
 ];
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
+const readonlySuite = "run-readonly-review.test.mjs";
 // The historical two-shard replay's pair constraints imply two opposite
 // cohorts. Keep either cohort together before greedy placement can split it.
 const macosReplayCohorts = [
@@ -40,8 +41,8 @@ const hotspotGroups = new Map([
     // The two slowest jobs in Wave 41 each combined several long suites.
     ["delivery-operations-briefs.test.mjs", "review-incremental.test.mjs",
       "review-candidate.test.mjs", "documentation.test.mjs"],
-    ["run-readonly-review.test.mjs", "delivery-operations-supervisor.test.mjs", reviewSuites[0]],
-    ["run-readonly-review.test.mjs", "review-incremental.test.mjs"],
+    [readonlySuite, "delivery-operations-supervisor.test.mjs", reviewSuites[0]],
+    [readonlySuite, "review-incremental.test.mjs"],
     [
       "delivery-operations-supervisor.test.mjs", lineageSuites[0],
       lineageSuites[1], "delivery-operations-briefs.test.mjs", "operator-workflow.test.mjs",
@@ -52,7 +53,7 @@ const hotspotGroups = new Map([
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
     ["low-touch-delivery.test.mjs", lineageSuites[0]],
     ["low-touch-delivery.test.mjs", lineageSuites[1]],
-    ["low-touch-delivery.test.mjs", "run-readonly-review.test.mjs"],
+    ["low-touch-delivery.test.mjs", readonlySuite],
     ["low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs"],
     ["low-touch-delivery.test.mjs", "openspec-integration.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "review-direct-receipts.test.mjs", "delivery-operations.test.mjs"],
@@ -67,25 +68,35 @@ const hotspotGroups = new Map([
     // Wave 42 Windows jobs 8/8 and 7/8 paired these long-running suites.
     ["protected-finish.test.mjs", "delivery-operations-supervisor.test.mjs", "review-incremental.test.mjs"],
     ["low-touch-delivery.test.mjs", "delivery-runtime.test.mjs"],
+    // Break up the Wave 43 Windows tails and keep delivery operations off the
+    // delivery-runtime shard so Briefs still has an eligible placement.
+    [readonlySuite, lineageSuites[0]],
+    ["openspec-integration.test.mjs", "delivery-operations-supervisor.test.mjs", "delivery-operations.test.mjs"],
+    ["delivery-runtime.test.mjs", "delivery-operations.test.mjs"],
+    [lineageSuites[1], "documentation.test.mjs"],
   ]],
   ["darwin/2", macosReplayCohorts[0].flatMap(left => macosReplayCohorts[1].map(right => [left, right]))],
   ["darwin/4", [
     ...macosHotspots,
-    [
-      "run-readonly-review.test.mjs", "low-touch-delivery.test.mjs",
-      "review-incremental.test.mjs", reviewSuites[0],
-    ],
+    [readonlySuite, "low-touch-delivery.test.mjs"],
+    [readonlySuite, "review-incremental.test.mjs"],
+    [readonlySuite, reviewSuites[0]],
     // Wave 41's longest macOS job ran this group together.
     ["low-touch-delivery.test.mjs", reviewSuites[0], lineageSuites[0]],
     ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
     [lineageSuites[0], "review-direct-runtime.test.mjs"],
     [lineageSuites[1], "delivery-runtime.test.mjs"],
-    ["run-readonly-review.test.mjs", lineageSuites[1]],
+    [readonlySuite, lineageSuites[1]],
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
     ["protected-finish.test.mjs", reviewSuites[0]],
     [lineageSuites[1], reviewSuites[1]],
     // Wave 42 macOS job 4/4 paired these suites.
     ["operator-workflow.test.mjs", reviewSuites[0]],
+    // Wave 43 macOS jobs 3/4 and 1/4 paired these suites.
+    ["protected-finish.test.mjs", "low-touch-delivery.test.mjs"],
+    [readonlySuite, "operator-workflow.test.mjs"],
+    // Reserve an eligible placement for Goal-First lineage.
+    ["protected-finish.test.mjs", lineageSuites[1]],
   ]],
 ]);
 

@@ -73,6 +73,7 @@ const shardCounts = new Map([
   ["review-direct-runtime.test.mjs", 4],
   ["item55-pr-fix-lineage-goal-first.test.mjs", 4],
   ["item55-pr-fix-lineage-task-guided.test.mjs", 4],
+  ["run-readonly-review.test.mjs", 4],
 ]);
 
 const lowCpuLinuxSuites = new Set([
@@ -84,6 +85,7 @@ const lowCpuLinuxSuites = new Set([
   "low-touch-delivery.test.mjs",
   "protected-finish.test.mjs",
   "openspec-integration.test.mjs",
+  "run-readonly-review.test.mjs",
 ]);
 
 export function fixtureWorkerCount(name, platform, capacity) {
