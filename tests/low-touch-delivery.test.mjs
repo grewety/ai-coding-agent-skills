@@ -869,7 +869,7 @@ test("configured reviewer requires an independent seal before offline or live ad
   const adapter = harnessBinding(f.root);
   const hostBytes = jsonBytes({ ...config, localHarness: adapter });
   const configurationSha256 = sha256(hostBytes);
-  writeFileSync(paths.host, hostBytes);
+  writeFileSync(paths.host, hostBytes, { mode: 0o600 });
   const seal = harnessSeal(f.root, adapter, configurationSha256, target);
   const attached = readFileSync(seal.file);
   const name = "fixture-harness.json";

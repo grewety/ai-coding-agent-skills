@@ -5,9 +5,8 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // Schedule files on the least-loaded eligible shard. Both native
-// weight tables use Wave 46 PR #453 (run 48295065248) file spans rounded up
-// to 100 ms. Low-Touch Delivery scales each platform's hosted span by its
-// new-to-old four-worker peak ratio before rounding.
+// weight tables use Wave 47 PR #458 (run 48302114308) hosted file spans
+// rounded up to 100 ms.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -57,7 +56,7 @@ const hotspotGroups = new Map([
       "delivery-operations-supervisor.test.mjs", lineageSuites[0],
       lineageSuites[1], "delivery-operations-briefs.test.mjs", "operator-workflow.test.mjs",
     ],
-    ["delivery-runtime.test.mjs", lineageSuites[1]],
+    ["delivery-runtime.test.mjs", ...lineageSuites],
     ["delivery-operations-briefs.test.mjs", "review-direct-runtime.test.mjs"],
     ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
@@ -98,7 +97,7 @@ const hotspotGroups = new Map([
     [lineageSuites[1], "delivery-runtime.test.mjs"],
     [readonlySuite, lineageSuites[1]],
     ["low-touch-delivery.test.mjs", "operator-workflow.test.mjs"],
-    ["protected-finish.test.mjs", reviewSuites[0]],
+    ["protected-finish.test.mjs", ...reviewSuites],
     [lineageSuites[1], reviewSuites[1]],
     // Wave 42 macOS job 4/4 paired these suites.
     ["operator-workflow.test.mjs", reviewSuites[0]],
