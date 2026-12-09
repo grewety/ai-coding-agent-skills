@@ -60,9 +60,6 @@ function json(source) {
 function hasLeadingCandidateOutput(payload) {
   const end = payload.trimEnd().length - 1;
   if (payload[end] !== "}") return false;
-  // Keep the strict diagnostic when a report is embedded in an unfinished container.
-  if (/^\{[ \t\r\n]*(?:["}]|\w+[ \t\r\n]*:)/.test(payload)) return false;
-
   // Walk back from the final brace to the only possible object suffix.
   let depth = 1;
   let inString = false;
@@ -76,10 +73,19 @@ function hasLeadingCandidateOutput(payload) {
     if (inString) continue;
     if (character === "}") depth++;
     if (character !== "{" || --depth !== 0) continue;
-    const prefix = payload.slice(0, index).trimEnd();
+    const leading = payload.slice(0, index);
+    const prefix = leading.trimEnd();
     const arrayFragment = /^\[[ \t\r\n]*(?=[[{"\d-]|true\b|false\b|null\b)[\s\S]*[,[{]$/.test(prefix);
-    if (prefix === "[" || arrayFragment) return false;
+    const bracketProse = /^\[[^\r\n[\]{},"]+\][ \t]+[^\s[\]{},":]/.test(prefix);
+    if (prefix === "[" || (arrayFragment && !bracketProse)) return false;
+
     try {
+      // An object-like prefix must be a complete banner on its own before the report.
+      if (/^\{[ \t\r\n]*(?:["}]|\w+[ \t\r\n]*:)/.test(prefix)) {
+        if (!leading.slice(prefix.length).includes("\n")) return false;
+        const bareBanner = /^\{[ \t]*\w+[ \t]*:[ \t]*[\w.-][\w. \t-]*\}$/.test(prefix);
+        if (!bareBanner) parseStrictJson(Buffer.from(prefix));
+      }
       parseStrictJson(Buffer.from(payload.slice(index)));
       return true;
     } catch {
