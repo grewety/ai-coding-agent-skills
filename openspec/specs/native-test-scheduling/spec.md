@@ -124,16 +124,15 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs
-- **THEN** use the Wave 47 PR #458 run `48302114308` file spans rounded up to 100 ms
-- **AND** use the hosted Task-Guided and Goal-First lineage spans of 142,169 ms and 138,942 ms
-- **AND** use the hosted Low-Touch Delivery span of 104,729 ms before rounding
+- **THEN** use hosted per-file spans from Wave 46 PR #453 (run `48295065248`), Wave 47 PR #458 (run `48302114308`), and Wave 48 PR #461 (run `48314786847`)
+- **AND** compute each weight in milliseconds as `Math.ceil((15 * w46 + 9 * w47 + 16 * w48) / 4000) * 100`
+- **AND** for Low-Touch Delivery use `Math.ceil((9 * w47 + 16 * w48) / 2500) * 100` with the post-split spans
 
 #### Scenario: Calibrate macOS shard estimates
 
 - **WHEN** partitioning the two historical or four current macOS jobs
-- **THEN** use the Wave 47 PR #458 run `48302114308` file spans rounded up to 100 ms
-- **AND** use the hosted Task-Guided and Goal-First lineage spans of 57,144 ms and 78,052 ms
-- **AND** use the hosted Low-Touch Delivery span of 73,008 ms before rounding
+- **THEN** apply the same three-wave smoothing rule to the macOS file spans
+- **AND** use only the post-split W47 and W48 spans for Low-Touch Delivery
 
 #### Scenario: Current shard calibration coverage
 
@@ -149,7 +148,8 @@ matrix job to pass when the native route is selected.
 - **AND** Briefs, incremental review, candidate review, and documentation occupy distinct shards
 - **AND** read-only review, Supervisor, and Direct-CLI review receipts occupy distinct shards
 - **AND** Goal-First PR-fix lineage and delivery runtime occupy different shards
-- **AND** each shard leaves at least nine percent headroom against 225 seconds in the two-lane whole-file model
+- **AND** each shard leaves at least 20 percent headroom against 225 seconds in the two-lane whole-file model
+- **AND** the companion lane on the Protected Finish shard is at most 110 seconds
 
 #### Scenario: Balanced four-shard macOS CI estimates
 
@@ -157,7 +157,7 @@ matrix job to pass when the native route is selected.
 - **THEN** Protected Finish, Low-Touch Delivery and both Direct-CLI review suites are placed first and occupy distinct shards
 - **AND** Goal-First PR-fix lineage shares the Protected Finish shard
 - **AND** Protected Finish is explicitly separated from Direct-CLI review runtime
-- **AND** the highest sum of per-file weights is at most 1.001 times the lowest
+- **AND** the highest sum of per-file weights is at most 1.001 times the lowest while preserving all named hotspot separations
 - **AND** low-touch delivery, Direct-CLI review receipts, and Goal-First lineage occupy distinct shards
 - **AND** each shard leaves at least eight percent headroom against 160 seconds in the two-lane whole-file model
 
@@ -170,11 +170,18 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** the project assesses the Wave 47 hosted baseline from PR #458 run `48302114308`, the prior 225-second and 195-second hosted job targets, the earlier 270-second and 225-second hosted job targets, or the five-minute matrix target
+- **WHEN** the project assesses the Wave 47 and Wave 48 hosted baselines, the prior 225-second and 195-second hosted job targets, the earlier 270-second and 225-second hosted job targets, or the five-minute matrix target
 - **THEN** it credits the target only after comparable hosted wall-clock measurements cover every required job for the target
 - **AND** the Wave 47 baseline records hosted job ranges of 2m19s–4m42s on Windows and 3m03s–3m43s on macOS
+- **AND** the Wave 48 baseline records hosted job ranges of 2m09s–5m09s on Windows and 2m08s–3m43s on macOS
 - **AND** the five-minute matrix target requires all thirteen jobs below five minutes
 - **AND** local balancing uses two modeled lanes, assigning files from heaviest to lightest to the lane with the least accumulated weight and excluding setup, build and contention
+
+#### Scenario: Replay the three Windows timing inputs
+
+- **WHEN** replaying the eight Windows shards with hosted spans from W46, W47, and W48
+- **THEN** the two-lane peak stays at or below 205 seconds in every replay
+- **AND** the summed file spans per shard stay at or below 297 seconds, using the W47 Low-Touch Delivery span for the W46 sum
 
 ### Requirement: Superseded verification cancellation
 
@@ -295,6 +302,9 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **AND** the two Direct-CLI review suites occupy different shards
 - **AND** delivery-operations briefs and OpenSpec integration occupy different shards
 - **AND** delivery runtime and Task-Guided PR-fix lineage occupy different shards
+- **AND** delivery-operations briefs and delivery runtime occupy different shards
+- **AND** operator workflow, incremental review, read-only review, and Task-Guided PR-fix lineage occupy four distinct shards
+- **AND** a bounded replay balancing pass keeps the eight heaviest files and all named separations fixed
 
 #### Scenario: Separate macOS hotspots
 
