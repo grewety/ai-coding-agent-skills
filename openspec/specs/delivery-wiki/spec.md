@@ -478,6 +478,7 @@ The wiki and npm CLIs SHALL report versioned local inventory for tools, multiple
 - **WHEN** an operator requests `env-probe --json`
 - **THEN** the CLI prints schema version 1 with null workspace and per-project worktree policy fields
 - **AND** tracked or linked private notes yield no bindings
+- **AND** reports version-verified Worktrunk and Herdr plugin presence, skipping WindowsApps aliases
 
 ### Requirement: Agent-guided private onboarding
 
