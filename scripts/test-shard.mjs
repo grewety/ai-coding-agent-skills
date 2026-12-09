@@ -4,9 +4,8 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
-// Schedule the heaviest file on the least-loaded eligible shard. Windows uses
-// per-file wall times from Wave 32 run 48178527373. macOS uses the
-// per-file wall times from Wave 31 run 48170911092. Both round to 100 ms.
+// Schedule the heaviest file on the least-loaded eligible shard. Both native
+// weight tables use Wave 34 run 48191767778 wall times rounded to 100 ms.
 // Other platforms and files without a job weight use the fixture estimator.
 const jobFileDurations = new Map(Object.entries(shardWeights)
   .map(([platform, weights]) => [platform, new Map(Object.entries(weights))]));
@@ -24,6 +23,7 @@ const macosHotspots = [
   ["review-direct-runtime.test.mjs", "low-touch-delivery.test.mjs"],
   ["review-incremental.test.mjs", "low-touch-delivery.test.mjs"],
   ["review-incremental.test.mjs", "delivery-operations-briefs.test.mjs"],
+  ["review-incremental.test.mjs", "delivery-runtime.test.mjs"],
 ];
 const hotspotGroups = new Map([
   ["win32/8", [
@@ -39,8 +39,13 @@ const hotspotGroups = new Map([
     ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
     ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
     ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"],
+    ["review-incremental.test.mjs", "openspec-integration.test.mjs"],
   ]],
-  ["darwin/2", macosHotspots],
+  ["darwin/2", [
+    ...macosHotspots,
+    // Both must leave a shard eligible for Direct-CLI review runtime.
+    ["review-incremental.test.mjs", "review-direct-receipts.test.mjs"],
+  ]],
   ["darwin/4", [
     ...macosHotspots,
     ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
@@ -60,7 +65,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     duration: estimateShardFileDuration(name, platform),
   }));
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
-  // search breaks equal-load ties by shard index.
+  // search prefers an empty shard on equal loads, then breaks ties by index.
   jobs.sort((a, b) => b.duration - a.duration);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const separate = hotspotGroups.get(`${platform}/${total}`) ?? [];
@@ -68,7 +73,8 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     const groups = separate.filter(group => group.includes(name));
     const eligible = bins.filter(bin => !groups.some(group => group.some(file => bin.files.includes(file))));
     if (eligible.length === 0) throw new Error(`No eligible shard for ${name} with ${platform}/${total} hotspot constraints`);
-    const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ? candidate : lightest);
+    const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ||
+      (candidate.duration === lightest.duration && !candidate.files.length && lightest.files.length) ? candidate : lightest);
     bin.files.push(name);
     bin.duration += duration;
   }

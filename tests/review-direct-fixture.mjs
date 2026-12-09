@@ -32,28 +32,37 @@ export function fixturePythonPath(python = resolveNativePython()) {
   return executable;
 }
 
+function compileWindowsReviewFixture(executable, env) {
+  const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+  const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
+  execFileSync(compiler, ["/nologo", "/target:exe", "/out:" + executable, source],
+    { env, stdio: ["ignore", "pipe", "pipe"], timeout: 60000 });
+}
+
+export async function prewarmWindowsReviewFixture(templateRoot, env = process.env) {
+  const cached = path.join(templateRoot, "review-direct-windows-fixture.exe");
+  if (lstatSync(cached, { throwIfNoEntry: false })?.isFile()) return cached;
+  const staging = path.join(templateRoot, `fixture-${randomUUID()}.exe`);
+  try {
+    compileWindowsReviewFixture(staging, env);
+    try {
+      await rename(staging, cached);
+    } catch (error) {
+      if (!["EEXIST", "EPERM", "EACCES"].includes(error.code) ||
+          !lstatSync(cached, { throwIfNoEntry: false })?.isFile()) throw error;
+    }
+    return cached;
+  } finally {
+    await rm(staging, { force: true });
+  }
+}
+
 export async function buildWindowsReviewFixture(bin, client, env = process.env) {
   const executable = path.join(bin, client + ".exe");
   await writeFile(path.join(bin, "node-path.txt"), process.execPath);
   const templateRoot = process.env.AI_SKILLS_GIT_TEMPLATES;
-  const cached = templateRoot ? path.join(templateRoot, "review-direct-windows-fixture.exe") : null;
-  if (cached && existsSync(cached)) {
-    await copyFile(cached, executable);
-    return executable;
-  }
-  const compiler = path.join(env.SystemRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
-  const source = fileURLToPath(new URL("./review-direct-windows-fixture.cs", import.meta.url));
-  execFileSync(compiler, ["/nologo", "/target:exe", "/out:" + executable, source],
-    { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
-  if (cached) {
-    const staging = path.join(templateRoot, `fixture-${process.pid}-${randomUUID()}.exe`);
-    try {
-      await copyFile(executable, staging);
-      await rename(staging, cached);
-    } catch {
-      await rm(staging, { force: true }).catch(() => {});
-    }
-  }
+  if (templateRoot) await copyFile(await prewarmWindowsReviewFixture(templateRoot, env), executable);
+  else compileWindowsReviewFixture(executable, env);
   return executable;
 }
 

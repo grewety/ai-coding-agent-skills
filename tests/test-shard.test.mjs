@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { estimateShardFileDuration, partitionTestFiles } from "../scripts/test-shard.mjs";
 import { estimateTestFileDuration, printTimings } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
+import { buildWindowsReviewFixture, prewarmWindowsReviewFixture } from "./review-direct-fixture.mjs";
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 
@@ -93,9 +94,10 @@ const wave25TailCohorts = {
   ],
 };
 
-// Retain the two-shard replay and budget the current four-shard model separately.
+// Wave 34 run 48191767778 provides the file weights. Retain the two-shard replay
+// and budget the current four-shard model separately.
 for (const [platform, total, maxLoadRatio, wallLimit] of [
-  ["win32", 8, 1.10, 270_000], ["darwin", 2, 1.01, 475_000], ["darwin", 4, 1.01, 240_000],
+  ["win32", 8, 1.005, 252_000], ["darwin", 2, 1.005, 375_000], ["darwin", 4, 1.005, 190_000],
 ]) {
   test(`${platform}/${total} shards cover the inventory within the estimated time and spread targets`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
@@ -127,6 +129,7 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
     assert.equal(new Set(hottestPlacements).size, total, `Co-located hottest suites: ${heaviest.join(", ")}`);
     if (platform === "win32") {
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
+      assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
       const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
       const placements = wave26Tail.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
@@ -134,6 +137,10 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
     }
     if (platform === "darwin" && total === 4) {
       assert.notEqual(shardOf("delivery-operations-briefs.test.mjs"), shardOf("delivery-operations-supervisor.test.mjs"));
+    }
+    if (platform === "darwin") {
+      assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("delivery-runtime.test.mjs"));
+      if (total === 2) assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
     }
     for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
@@ -160,7 +167,7 @@ test("fixture split estimates and platform job weights have separate inventories
     assert.deepEqual(Object.keys(weights).sort(), [...allTestFiles].sort(), `${platform} calibration inventory`);
     for (const [file, weight] of Object.entries(weights)) {
       assert.ok(allTestFiles.includes(file), file);
-      assert.ok(Number.isSafeInteger(weight) && weight > 0 && weight % 100 === 0, file);
+      assert.ok(Number.isSafeInteger(weight) && weight >= 0 && weight % 100 === 0, file);
       assert.equal(estimateShardFileDuration(file, platform), weight);
     }
     const unmeasured = "test-shards.mjs";
@@ -168,6 +175,40 @@ test("fixture split estimates and platform job weights have separate inventories
     assert.equal(estimateShardFileDuration(unmeasured, platform), estimateTestFileDuration(unmeasured, platform));
   }
 });
+
+test("rounded zero weights can still occupy their own CI shards", () => {
+  const zero = "openspec-references.test.mjs";
+  const files = [zero, "native-test-scheduling.test.mjs"];
+  assert.equal(estimateShardFileDuration(zero, "darwin"), 0);
+  assert.deepEqual(partitionTestFiles(files, files.length, "darwin").flat().sort(), files.sort());
+});
+
+test("Windows fixture pre-warm publishes only a completed binary and workers reuse it",
+  { skip: process.platform !== "win32" }, async (t) => {
+    const root = makePrivateTempDir("shard-csc-", t);
+    const templates = path.join(root, "templates");
+    const bin = path.join(root, "bin");
+    mkdirSync(templates);
+    mkdirSync(bin);
+    const missingCompiler = { ...process.env, SystemRoot: root };
+    await assert.rejects(prewarmWindowsReviewFixture(templates, missingCompiler), { code: "ENOENT" });
+    assert.deepEqual(readdirSync(templates), []);
+
+    const cached = await prewarmWindowsReviewFixture(templates);
+    assert.deepEqual(readdirSync(templates), [path.basename(cached)]);
+    const contents = readFileSync(cached);
+    assert.equal(contents.subarray(0, 2).toString("ascii"), "MZ");
+
+    const previous = process.env.AI_SKILLS_GIT_TEMPLATES;
+    process.env.AI_SKILLS_GIT_TEMPLATES = templates;
+    t.after(() => {
+      if (previous === undefined) delete process.env.AI_SKILLS_GIT_TEMPLATES;
+      else process.env.AI_SKILLS_GIT_TEMPLATES = previous;
+    });
+    const executable = await buildWindowsReviewFixture(bin, "claude", missingCompiler);
+    assert.deepEqual(readFileSync(executable), contents);
+    assert.equal(readFileSync(path.join(bin, "node-path.txt"), "utf8"), process.execPath);
+  });
 
 test("a timed fixture run ends with one deterministic per-file wall-time summary", () => {
   const runner = new URL("./test-shards.mjs", import.meta.url).href;

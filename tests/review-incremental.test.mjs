@@ -1,4 +1,3 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import { checkPacketInputs, directPacketPrompt, admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -7,13 +6,13 @@ import { directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agen
 import { checkConcurrencyQualification, ledgerIdentity, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
-import { execFixtureSync } from "./test-shards.mjs";
+import { execFixtureSync, fixtureTest } from "./test-shards.mjs";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { committedPostimages } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 
-test("incremental framing classification excludes binding and JSON failures", () => {
+fixtureTest("incremental framing classification excludes binding and JSON failures", () => {
   const request = { mode: "candidate", reviewProtocol: "incremental-v1" };
   const target = "a".repeat(40);
   const binding = { session: "session", inventorySha256: "b".repeat(64) };
@@ -46,7 +45,7 @@ test("incremental framing classification excludes binding and JSON failures", ()
     (error) => !(error instanceof ReceiptFramingError));
 });
 
-test("packet retry declaration requires exact ordered packet and evidence pins", async (t) => {
+fixtureTest("packet retry declaration requires exact ordered packet and evidence pins", async (t) => {
   const { request, file } = await directFixture(t);
   request.reviewProtocol = "incremental-v1";
   request.packetRetry = { priorDirectory: file("prior"), priorStatusSha256: "a".repeat(64),
@@ -61,7 +60,7 @@ test("packet retry declaration requires exact ordered packet and evidence pins",
     priorStatusSha256: "invalid" } }), /packet retry/i);
 });
 
-test("incremental concurrency three requires exact separate qualification", () => {
+fixtureTest("incremental concurrency three requires exact separate qualification", () => {
   const request = { reviewProtocol: "incremental-v1" };
   const expect = { configurationSha256: "a".repeat(64), runtime: { client: "fixture" } };
   const config = { packetConcurrency: 3 };
@@ -139,7 +138,7 @@ async function replayStandalone(f, prepared, statusSha256) {
   return run(f, "--verify", ...prepared.flags, "--output", prepared.output);
 }
 
-test("token preflight measures complete model input for inline and Read transports", async (t) => {
+fixtureTest("token preflight measures complete model input for inline and Read transports", async (t) => {
   const { request } = await standaloneFixture(t);
   const prepared = await buildExport(request);
   const enlarged = { ...prepared, files: new Map(prepared.files) };
@@ -162,7 +161,7 @@ test("token preflight measures complete model input for inline and Read transpor
     /Packet input exceeds/);
 });
 
-test("standalone synthetic review prepares, claims and replays both versioned modes", async (t) => {
+fixtureTest("standalone synthetic review prepares, claims and replays both versioned modes", async (t) => {
   for (const mode of ["tokens", "unlimited"]) {
     const f = await standaloneFixture(t);
     const prepared = await prepareStandalone(f, f.request);
@@ -189,7 +188,7 @@ test("standalone synthetic review prepares, claims and replays both versioned mo
   }
 });
 
-for (const behavior of ["citation-chain", "citation-timeout"]) test("sequential CLI replays warning rounds: " + behavior, async (t) => {
+for (const behavior of ["citation-chain", "citation-timeout"]) fixtureTest("sequential CLI replays warning rounds: " + behavior, async (t) => {
   const f = await standaloneFixture(t, behavior, 2);
   const budget = reviewBudget({ schemaVersion: 2, mode: "unlimited", maxRounds: 3 });
   let prior;
@@ -270,7 +269,7 @@ async function priorAndRetry(t, behavior) {
   return { f, expect, flags };
 }
 
-test("packet retry replays clean siblings and rejects a tampered prior status", async (t) => {
+fixtureTest("packet retry replays clean siblings and rejects a tampered prior status", async (t) => {
   const { f, expect, flags } = await priorAndRetry(t, "retry-framing");
   const result = (await run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags));
   assert.equal(result.phase, "complete", JSON.stringify(result));
@@ -311,13 +310,13 @@ test("packet retry replays clean siblings and rejects a tampered prior status", 
   assert.match((await run(f, "--verify", ...flags)).error, /status changed/i);
 });
 
-test("packet retry rejects a prior binding failure", async (t) => {
+fixtureTest("packet retry rejects a prior binding failure", async (t) => {
   const { f, flags } = await priorAndRetry(t, "retry-binding");
   assert.match((await run(f, "--mode", "candidate", ...flags, ...f.hostFlags, ...f.admissionFlags)).error,
     /reason other than framing/i);
 });
 
-test("local fix verifies parent findings, exact child and offline replay", async (t) => {
+fixtureTest("local fix verifies parent findings, exact child and offline replay", async (t) => {
   const f = await directFixture(t, "local-findings", { count: 4, proofLevel: "receipt-only", incremental: true });
   f.request.reviewProtocol = "incremental-v1";
   f.request.limits.diffBytes = 4096;
@@ -424,7 +423,7 @@ test("local fix verifies parent findings, exact child and offline replay", async
   assert.match((await run(f, "--verify", ...flags, ...output)).error, /status changed/i);
 });
 
-test("native authentication homes use trusted canonical paths and respect protected roots", async (t) => {
+fixtureTest("native authentication homes use trusted canonical paths and respect protected roots", async (t) => {
   const f = await directFixture(t);
   const windows = process.platform === "win32";
   const env = (home) => ({ HOME: home, USERPROFILE: home });
@@ -466,7 +465,7 @@ test("native authentication homes use trusted canonical paths and respect protec
   }
 });
 
-test("candidate and probe preflight reject native authentication homes overlapping retained paths", async (t) => {
+fixtureTest("candidate and probe preflight reject native authentication homes overlapping retained paths", async (t) => {
   const f = await directFixture(t, "ok", { authMode: "native-home", proofLevel: "whole-file-read" });
   const hostFile = f.file("host.json");
   const host = JSON.parse(await readFile(hostFile, "utf8"));
@@ -523,7 +522,7 @@ async function fallbackReplay(f, phase) {
 }
 
 for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-auth", "upstream-auth-failed"], ["fallback-mixed", "upstream-auth-failed"], ["fallback-conflict", "client-failed"], ["fallback-local-rate", "upstream-rate-limited"], ["fallback-origin-down", "upstream-overloaded"], ["fallback-model", "complete"], ["fallback-wrong-model", "upstream-model-unavailable"]]) {
-  test(`pinned agy fallback handles ${behavior} with replayable model identity`, { skip: process.platform === "win32" }, async t => {
+  fixtureTest(`pinned agy fallback handles ${behavior} with replayable model identity`, { skip: process.platform === "win32" }, async t => {
     const f = await directFixture(t, behavior, { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true });
     const prep = await fallbackPrepare(f);
     assert.equal(prep.fallbackRuntime.model, "gemini-4-carbon-medium");
@@ -556,7 +555,7 @@ for (const [behavior, expected] of [["fallback-rate", "complete"], ["fallback-au
     } else assert.equal(capture.fallback, undefined);
   });
 }
-test("mixed primary and fallback packet attribution replays each reviewer", { skip: process.platform === "win32" }, async t => {
+fixtureTest("mixed primary and fallback packet attribution replays each reviewer", { skip: process.platform === "win32" }, async t => {
   const f = await directFixture(t, "fallback-second", { client: "agy", proofLevel: "receipt-only", authMode: "native-home", fallback: true, count: 2 });
   const prep = await fallbackPrepare(f); await fallbackQualify(f, prep);
   const { verified } = await fallbackReplay(f, "complete");
