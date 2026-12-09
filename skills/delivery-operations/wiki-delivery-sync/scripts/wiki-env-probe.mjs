@@ -4,11 +4,13 @@ import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { assertUnlinkedPath, parseFrontmatter, sameNativePath } from "./lib.mjs";
+import { assertContainedPath, readBytes } from "./record-io.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
 import { boundRepositoryState, privateSafe, readBindings, verifyRoot } from "./scaffold-paths.mjs";
 import { checkVault } from "./wiki-check.mjs";
 
 const localNote = "_meta/local.md";
+const hostNote = "host.json";
 const tools = ["codex", "claude", "agy", "grok", "hermes", "gemini", "opencode",
   "openspec", "gh", "git", "node", "python"];
 const multiplexers = ["hc", "herdr", "orca", "tmux", "zellij", "wezterm"];
@@ -103,25 +105,18 @@ function privateLeaf(file, context) {
   return filesystem.lstatSync(file, { throwIfNoEntry: false });
 }
 
-function privateFile(file, context) {
-  const { filesystem } = context;
-  const observed = privateLeaf(file, context);
+function privateFile(base, target, context) {
+  if (!context.absolute(base) || (target !== localNote && target !== hostNote)) {
+    return { present: false, bytes: null };
+  }
+  const file = context.paths.join(base, ...target.split("/"));
+  const observed = attempt(() => privateLeaf(file, context));
   if (!observed) return { present: false, bytes: null };
-  return { present: true, bytes: attempt(() => {
-    if (!observed.isFile() || observed.size > limit) return null;
-    const fd = filesystem.openSync(file, fs.constants.O_RDONLY |
-      (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
-    try {
-      const current = filesystem.fstatSync(fd);
-      if (!current.isFile() || current.ino !== observed.ino || current.dev !== observed.dev ||
-          current.size > limit) return null;
-      const bytes = Buffer.alloc(current.size + 1);
-      const length = filesystem.readSync(fd, bytes);
-      const after = privateLeaf(file, context);
-      return length === current.size && after?.isFile() && after.ino === current.ino && after.dev === current.dev ?
-        bytes.subarray(0, length).toString("utf8") : null;
-    } finally { filesystem.closeSync(fd); }
-  }) };
+  const bytes = observed.isFile() && observed.size <= limit ? attempt(() => {
+    const contained = assertContainedPath(base, target);
+    return readBytes(contained, limit, { missing: true })?.toString("utf8") ?? null;
+  }) : null;
+  return { present: true, bytes };
 }
 
 function inspectLocal(root, context, git, verifyPrivate) {
@@ -137,7 +132,7 @@ function inspectLocal(root, context, git, verifyPrivate) {
   const present = Boolean(info);
   const state = { present, gitignored, untracked, safe, frontmatterFormat: present ? "invalid" : "none",
     projectCount: 0, bodyState: present ? "stub" : "missing" };
-  const bytes = safe && present ? attempt(() => privateFile(file, context).bytes) : null;
+  const bytes = safe && present ? privateFile(root, localNote, context).bytes : null;
   const projects = bytes === null ? null : attempt(() => readBindings(bytes));
   if (projects) {
     const normalized = bytes.replace(/\r\n/g, "\n");
@@ -164,8 +159,8 @@ function standaloneRoots(project, { paths, windows, get, absolute, home }) {
 }
 
 function hostSummary(configRoot, context) {
-  const file = configRoot ? context.paths.join(configRoot, "host.json") : null;
-  const observed = file ? attempt(() => privateFile(file, context)) : null;
+  const file = configRoot ? context.paths.join(configRoot, hostNote) : null;
+  const observed = privateFile(configRoot, hostNote, context);
   const data = observed?.bytes ? attempt(() => JSON.parse(observed.bytes)) : null;
   const schemaVersion = Number.isSafeInteger(data?.schemaVersion) && data.schemaVersion > 0 ? data.schemaVersion : null;
   const reviewerClient = reviewerClients.includes(data?.reviewer?.client) ? data.reviewer.client : null;
@@ -185,7 +180,7 @@ function reciprocalPointer(root, binding, context, { verifyPrivate, repositorySt
       attempt(() => repositoryState(repository_root, repository, repository_host)) !== "verified") return "checkout-unverified";
   return attempt(() => {
     verifyPrivate(repository_root);
-    const { bytes } = privateFile(context.paths.join(repository_root, ...localNote.split("/")), context);
+    const { bytes } = privateFile(repository_root, localNote, context);
     if (bytes === null) return "pending";
     const { data } = parseFrontmatter(bytes);
     return data.project_key === project_key && data.project_path === project_path && data.repository === repository &&
