@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Extend `env-probe` and its Workspace & Multiplexer Setup section with
+  read-only Orca and Herdr inspection and opt-in workspace onboarding. Update
+  `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.12.0 and
+  `delivery-operations` to 1.18.0.
+
 - Add the offline `env-probe` inventory, agent-guided private `_meta/local.md`
   onboarding and Configuration Overview Report. Bump `wiki-delivery-sync`
   and `@grewety/delivery-wiki` to 1.11.0 and `delivery-operations` to 1.17.0.

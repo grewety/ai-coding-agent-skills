@@ -51,8 +51,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.17.0, wiki sync
-  is 1.11.0, and Supervisor is 1.11.5. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.18.0, wiki sync
+  is 1.12.0, and Supervisor is 1.11.5. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -279,6 +279,10 @@ and [wave evidence format](../skills/delivery-operations/wiki-delivery-sync/refe
 > each target repository and obtain separate authorization for that repository.
 > Follow [local environment onboarding](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md)
 > to preserve private bindings, review the host-specific note and report offline checks and pending actions.
+
+The Configuration Overview Report includes Workspace & Multiplexer Setup.
+After the operator opts in, follow the [workspace setup playbook](../skills/delivery-operations/wiki-delivery-sync/references/workspace-multiplexer-onboarding.md)
+for primary-vault registration and separate worktree ownership decisions for each product.
 
 ## Upgrade an Existing Delivery Wiki
 

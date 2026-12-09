@@ -285,7 +285,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.17\.0/);
+      assert.match(source, /1\.18\.0/);
       assert.match(source, /Supervisor is 1\.11\.5/);
     }
   }
@@ -684,6 +684,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
   const init = cli("init", "--confirm", "--preview-id", previewId);
   assert.equal(init.status, 0, init.stderr);
   assert.match(init.stdout, /Configuration Overview Report[\s\S]*env-probe --report/);
+  assert.match(cli("env-probe", "--help").stdout, /optional Orca and Herdr workspace/);
   const raw = await read(root, recordPath);
   const record = JSON.parse(raw);
   assert.equal(record.event, "init");

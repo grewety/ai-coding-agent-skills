@@ -56,7 +56,8 @@ Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
 export const subcommandHelp = {
   "env-probe": `Usage: node scripts/wiki.mjs env-probe [--root <dir>] [--json | --report]
 
-Inspect the local vault and host offline. Print a Configuration Overview Report by default
+Inspect the local vault and host offline, including optional Orca and Herdr workspace
+observations and product worktree hints. Print a Configuration Overview Report by default
 or use --json for the versioned inventory. Keep output private because it includes local paths.`,
   init: `Usage:
   node scripts/wiki.mjs init --root <git-vault> --dry-run

@@ -71,6 +71,7 @@ Use `project-add` to register a checkout, `doctor` to check the vault and `recon
 
 For a portable wiki starter and progressive setup prompts, see [Getting started](docs/getting-started.md).
 After initialization and project registration, use the [local environment onboarding prompt](docs/getting-started.md#stage-2-delivery-wiki) to review the private note and Configuration Overview Report.
+The report includes optional Orca and Herdr workspace observations and product worktree hints.
 
 ## SDLC
 
@@ -919,7 +920,7 @@ which shipped records and quarantined scratch have aged past seven days.
 Current source versions are delivery 1.24.9 and its affected
 `openspec-development` plugin 1.24.9; `openspec-next` is 0.11.2 and
 `autonomous-orchestration` is 1.28.8 (core skill 0.38.8). The `delivery-operations`
-bundle is 1.17.0, wiki sync is 1.11.0, and Supervisor is 1.11.5. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+bundle is 1.18.0, wiki sync is 1.12.0, and Supervisor is 1.11.5. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

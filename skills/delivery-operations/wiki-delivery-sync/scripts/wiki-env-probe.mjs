@@ -11,9 +11,12 @@ import { checkVault } from "./wiki-check.mjs";
 
 const localNote = "_meta/local.md";
 const hostNote = "host.json";
+const herdrAgents = ["codex", "claude", "grok", "hermes", "opencode", "omp", "mastracode", "pi", "kilo"];
 const tools = ["codex", "claude", "agy", "grok", "hermes", "gemini", "opencode",
+  "omp", "mastracode", "pi", "kilo",
   "openspec", "gh", "git", "node", "python"];
 const multiplexers = ["hc", "herdr", "orca", "tmux", "zellij", "wezterm"];
+const manifests = ["package.json", "pnpm-lock.yaml", "package-lock.json", "pyproject.toml", "Cargo.toml", "go.mod"];
 const reviewerClients = ["claude", "codex", "grok", "pi", "hermes", "opencode", "kilo", "agy"];
 const timeout = 3000;
 const limit = 1024 * 1024;
@@ -25,9 +28,10 @@ const attempt = (observe, fallback = null) => {
 
 function probeContext(options) {
   const { platform = process.platform, arch = process.arch, env = process.env,
-    home = os.homedir(), filesystem = fs, command = spawnSync } = options;
+    home = os.homedir(), filesystem = fs, command = spawnSync,
+    containedPath = assertContainedPath, readFileBytes = readBytes } = options;
   const windows = platform === "win32";
-  const paths = windows ? path.win32 : path.posix;
+  const paths = options.paths ?? (windows ? path.win32 : path.posix);
   const get = (name) => env[name] ?? (windows ? Object.entries(env)
     .find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] : undefined);
   const childEnv = Object.fromEntries(["PATH", "SystemRoot", "WINDIR"].flatMap((key) =>
@@ -35,14 +39,22 @@ function probeContext(options) {
   Object.assign(childEnv, { NO_COLOR: "1", CI: "1", DO_NOT_TRACK: "1", DISABLE_TELEMETRY: "1",
     DISABLE_AUTOUPDATER: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_OPTIONAL_LOCKS: "0",
     PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" });
-  const run = (file, args, { cwd, git = false } = {}) => attempt(() => command(file, args, {
-    cwd, env: git ? { ...childEnv, HOME: home, ...(windows ? { USERPROFILE: home } : {}) } : childEnv,
-    shell: false, windowsHide: true, timeout, maxBuffer: 16 * 1024, encoding: "utf8",
+  const localEnv = { ...childEnv, HOME: home, ...(windows ? { USERPROFILE: home } : {}) };
+  const runtimeEnv = { ...localEnv, ...Object.fromEntries([
+    "APPDATA", "LOCALAPPDATA", "USERNAME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+    "TMPDIR", "TEMP", "TMP", "HC_SESSION", "HC_SOCKET", "HERDR_SESSION", "HERDR_SOCKET_PATH",
+    "CLAUDE_CONFIG_DIR", "CODEX_HOME", "HERMES_HOME", "ORCA_USER_DATA_PATH", "ORCA_DEV_REPO_ROOT",
+  ].flatMap((key) => get(key) ? [[key, get(key)]] : [])) };
+  const run = (file, args, { cwd, git = false, runtime = false, core = false } = {}) => attempt(() => command(file, args, {
+    // On Windows Core resolves its named pipe independently of its state directory.
+    // Point state at an existing file so even an autostart attempt cannot create state.
+    cwd, env: core ? { ...runtimeEnv, XDG_STATE_HOME: file } : runtime ? runtimeEnv : git ? localEnv : childEnv,
+    shell: false, windowsHide: true, timeout, maxBuffer: runtime ? limit : 16 * 1024, encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   }), {});
   const absolute = (value) => typeof value === "string" && !controls.test(value) &&
     (windows ? /^[a-z]:[\\/]/i.test(value) : paths.isAbsolute(value));
-  return { platform, arch, windows, paths, home, filesystem, get, run, absolute };
+  return { platform, arch, windows, paths, home, filesystem, get, run, absolute, containedPath, readFileBytes };
 }
 
 function shellName({ get, paths, windows }) {
@@ -69,10 +81,13 @@ function executable(name, { get, absolute, paths, windows, filesystem }) {
   return null;
 }
 
-function toolRecord(command, context) {
-  const file = executable(command, context);
-  const canRun = file && (!context.windows || /\.(?:exe|com)$/i.test(file));
-  const result = canRun ? context.run(file, [command === "tmux" ? "-V" : "--version"]) : {};
+function directExecutable(file, context) {
+  return Boolean(file && (!context.windows || /\.(?:exe|com)$/i.test(file)));
+}
+
+function toolRecord(command, context, file = executable(command, context), options) {
+  const canRun = directExecutable(file, context);
+  const result = canRun ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
   const output = result.stdout?.trim();
   // Return one numeric version, never banners, stderr, build metadata or arbitrary output.
   const version = result.status === 0 && !result.error ?
@@ -80,8 +95,29 @@ function toolRecord(command, context) {
   return { status: file ? "found" : "missing", command, path: file, version };
 }
 
+function linuxOrcaRecord(context) {
+  const { get, paths, absolute, filesystem } = context;
+  const candidates = [get("ORCA_CLI_COMMAND"), get("ORCA_DEV_REPO_ROOT") ? "orca-dev" : null, "orca-ide"];
+  for (const selector of candidates) {
+    if (!selector || selector === "orca") continue;
+    const file = absolute(selector) ? attempt(() => {
+      if (!filesystem.statSync(selector).isFile()) return null;
+      filesystem.accessSync(selector, fs.constants.X_OK);
+      return selector;
+    }) : /^[a-z0-9][a-z0-9._-]*$/i.test(selector) ? executable(selector, context) : null;
+    if (!file) continue;
+    const resolved = filesystem.realpathSync ? attempt(() => filesystem.realpathSync(file)) : file;
+    if (!resolved || resolved === "/usr/bin/orca" || resolved === "/bin/orca") continue;
+    return toolRecord(paths.basename(selector), context, file, { runtime: true });
+  }
+  return toolRecord("orca-ide", context, null);
+}
+
 function multiplexerRecord(name, context) {
-  const entry = toolRecord(name, context);
+  // The unqualified Linux orca command belongs to the GNOME screen reader.
+  if (name === "orca" && context.platform === "linux") return { ...linuxOrcaRecord(context), reachable: null };
+  const entry = name === "orca" && executable("orca-ide", context) ?
+    toolRecord("orca-ide", context) : toolRecord(name, context);
   const socket = context.get("TMUX")?.split(",")[0];
   const canObserve = name === "tmux" && !context.windows && entry.path && context.absolute(socket) &&
     attempt(() => context.filesystem.lstatSync(socket).isSocket(), false);
@@ -99,24 +135,26 @@ function sshAgent({ get, absolute, windows, filesystem }) {
 }
 
 function privateLeaf(file, context) {
-  if (!context.absolute(file)) return null;
+  if (!context.absolute(file)) throw new Error("Expected an absolute local path");
   const { filesystem, paths } = context;
-  assertUnlinkedPath(paths.dirname(file), paths, filesystem.lstatSync);
+  assertUnlinkedPath(paths.dirname(file), paths, (directory) => {
+    const info = filesystem.lstatSync(directory, { throwIfNoEntry: false });
+    if (info && !info.isDirectory()) throw new Error("Unsafe local directory");
+    // A missing ancestor also means the record leaf is missing.
+    return info ?? { isSymbolicLink: () => false };
+  });
   return filesystem.lstatSync(file, { throwIfNoEntry: false });
 }
 
+function readLocalFile(base, target, context, maxSize = limit) {
+  const contained = context.containedPath(base, target);
+  return context.readFileBytes(contained, maxSize, { missing: true })?.toString("utf8") ?? null;
+}
+
 function privateFile(base, target, context) {
-  if (!context.absolute(base) || (target !== localNote && target !== hostNote)) {
-    return { present: false, bytes: null };
-  }
-  const file = context.paths.join(base, ...target.split("/"));
-  const observed = attempt(() => privateLeaf(file, context));
-  if (!observed) return { present: false, bytes: null };
-  const bytes = observed.isFile() && observed.size <= limit ? attempt(() => {
-    const contained = assertContainedPath(base, target);
-    return readBytes(contained, limit, { missing: true })?.toString("utf8") ?? null;
-  }) : null;
-  return { present: true, bytes };
+  const present = context.absolute(base) && Boolean(attempt(() =>
+    privateLeaf(context.paths.join(base, target), context)));
+  return { present, bytes: present ? attempt(() => readLocalFile(base, target, context)) : null };
 }
 
 function inspectLocal(root, context, git, verifyPrivate) {
@@ -124,24 +162,26 @@ function inspectLocal(root, context, git, verifyPrivate) {
   const gitignored = git(["check-ignore", "--quiet", "--", localNote]).status === 0;
   const tracked = git(["ls-files", "--stage", "--", localNote]);
   const untracked = tracked.status === 0 && tracked.stdout === "";
-  const info = file ? attempt(() => privateLeaf(file, context)) : null;
+  const info = file ? attempt(() => privateLeaf(file, context), false) : false;
   const safe = gitignored && untracked && attempt(() => {
     verifyPrivate(root);
-    return !info || info.isFile();
+    return info !== false && (!info || info.isFile());
   }, false);
   const present = Boolean(info);
   const state = { present, gitignored, untracked, safe, frontmatterFormat: present ? "invalid" : "none",
-    projectCount: 0, bodyState: present ? "stub" : "missing" };
-  const bytes = safe && present ? privateFile(root, localNote, context).bytes : null;
+    projectCount: 0, bodyState: safe && !present ? "missing" : "unverified" };
+  const bytes = safe && present ? attempt(() => readLocalFile(root, localNote, context)) : null;
+  if (present && bytes === null) state.safe = false;
   const projects = bytes === null ? null : attempt(() => readBindings(bytes));
+  let body = "";
   if (projects) {
     const normalized = bytes.replace(/\r\n/g, "\n");
     state.frontmatterFormat = normalized.startsWith("---\nprojects: [") ? "canonical-json" : "block-yaml";
     state.projectCount = projects.length;
-    const body = normalized.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "").trim();
+    body = normalized.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "").trim();
     state.bodyState = !body || body === "# Private bindings" ? "stub" : "populated";
   }
-  return { state, projects: projects ?? [] };
+  return { state, projects: projects ?? [], ownership: noteOwnership(body) };
 }
 
 function standaloneRoots(project, { paths, windows, get, absolute, home }) {
@@ -154,8 +194,17 @@ function standaloneRoots(project, { paths, windows, get, absolute, home }) {
     get("APPDATA") ?? join(profile, "AppData", "Roaming") : join(home, ".config"));
   const recordsRoot = windows ? defaultRoot("XDG_STATE_HOME", local, "state") :
     defaultRoot("XDG_STATE_HOME", join(home, ".local", "state"));
-  const cache = windows ? defaultRoot("XDG_CACHE_HOME", local, "cache") : defaultRoot("XDG_CACHE_HOME", join(home, ".cache"));
-  return { configRoot, recordsRoot, worktreesRoot: cache ? join(cache, "worktrees") : null };
+  const cacheDefault = windows ? defaultRoot("XDG_CACHE_HOME", local, "cache") : defaultRoot("XDG_CACHE_HOME", join(home, ".cache"));
+  const override = (key, fallback) => {
+    const value = get(key) || fallback;
+    return absolute(value) ? paths.normalize(value) : null;
+  };
+  const cache = override("OPENSPEC_DELIVERY_CACHE_ROOT", cacheDefault);
+  return {
+    configRoot: override("OPENSPEC_DELIVERY_CONFIG_ROOT", configRoot),
+    recordsRoot: override("OPENSPEC_DELIVERY_RECORDS_ROOT", recordsRoot),
+    worktreesRoot: cache ? join(cache, "worktrees") : null,
+  };
 }
 
 function hostSummary(configRoot, context) {
@@ -174,10 +223,189 @@ function hostSummary(configRoot, context) {
   return { present: Boolean(observed?.present), path: file, ...publicFields, configurationSha256 };
 }
 
-function reciprocalPointer(root, binding, context, { verifyPrivate, repositoryState }) {
-  const { project_key, project_path, repository, repository_root, repository_host } = binding;
-  if (!context.absolute(repository_root) ||
-      attempt(() => repositoryState(repository_root, repository, repository_host)) !== "verified") return "checkout-unverified";
+function noteOwnership(body) {
+  const sections = body.split(/^## Workspace & Worktree Policy[ \t]*$/m);
+  if (sections.length !== 2) return new Map();
+  const section = sections[1].split(/^#{1,2} /m)[0];
+  const modes = new Map();
+  for (const [, project, mode] of section.matchAll(/^- ([a-z0-9-]+): (orca-managed|external-adr005)[ \t]*$/gm)) {
+    modes.set(project, modes.has(project) ? null : mode);
+  }
+  return modes;
+}
+
+function runtimeCommand(entry, args, context, core = false) {
+  if (!directExecutable(entry.path, context)) return null;
+  const result = context.run(entry.path, args, { runtime: true, core });
+  return result.status === 0 && !result.error && typeof result.stdout === "string" ? result.stdout : null;
+}
+
+function runtimeResult(data) {
+  return data?.error || data?.ok === false ? null : data?.result ?? data;
+}
+
+function runtimeJson(entry, args, context, core = false) {
+  return runtimeResult(attempt(() => JSON.parse(runtimeCommand(entry, args, context, core))));
+}
+
+function runtimeRows(data, key) {
+  const rows = Array.isArray(data) ? data : data?.[key];
+  return Array.isArray(rows) && rows.every((row) => row && typeof row === "object") ? rows : null;
+}
+
+function herdrWorkspaces(output, context) {
+  if (output === null) return null;
+  const text = output.trim();
+  if (text.startsWith("{") || text.startsWith("[")) {
+    const json = attempt(() => JSON.parse(text));
+    if (json !== null || !/^\[w\d+\]/i.test(text)) return runtimeRows(runtimeResult(json), "workspaces");
+  }
+  if (!text || /^no workspaces(?: found)?\.?$/i.test(text)) return [];
+  const rows = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || /^\s*(?:workspace(?:s|[ \t]+id)|id[ \t]+(?:label|name))\b/i.test(line)) continue;
+    const row = /^\s*[*+>]?\s*(?:workspace[ \t]+)?(?:\[w\d+\]|w\d+)(?=$|[: \t])[: \t]*(.*)$/i.exec(line);
+    if (!row) return null;
+    const fields = row[1].trim();
+    const pathField = /(?:^|[ \t])\((?:cwd[:=][ \t]*)?(\/.+)\)$/i.exec(fields)?.[1] ??
+      /(?:^|[ \t])cwd[:=][ \t]*(.+)$/i.exec(fields)?.[1] ??
+      /(?:^|[ \t])(\/.+)$/.exec(fields)?.[1];
+    const cwd = pathField?.trim().replace(/^"(.*)"$/, "$1");
+    rows.push({ cwd: context.absolute(cwd) ? cwd : null });
+  }
+  return rows.length ? rows : null;
+}
+
+function localPathMatch(candidate, root, context) {
+  return context.absolute(candidate) && context.absolute(root) && sameNativePath(candidate, root, context.paths);
+}
+
+function inspectOrca(entry, context) {
+  if (!entry.path) return { status: "missing", repos: null, worktrees: null };
+  const repos = runtimeRows(runtimeJson(entry, ["repo", "list", "--json"], context), "repos");
+  const worktrees = repos ? runtimeRows(runtimeJson(entry, ["worktree", "list", "--json"], context), "worktrees") : null;
+  return { status: repos && worktrees ? "reachable" : "runtime_unavailable", repos, worktrees };
+}
+
+function inspectHerdr(entry, inventory, context) {
+  const core = context.windows;
+  const mode = core ? "windows-core" : "posix-standalone";
+  const agents = herdrAgents.filter((agent) => inventory[agent].status === "found");
+  let rows = null;
+  const statuses = new Map();
+  if (entry.path && core) {
+    // Listing can implicitly start a stopped Core. Require positive server readback first.
+    const server = runtimeJson(entry, ["server", "status", "--json"], context, true);
+    if (server?.running === true || (server?.running !== false && server?.core?.id &&
+        Number.isSafeInteger(server.pid) && server.pid > 0)) {
+      rows = runtimeRows(runtimeJson(entry, ["ls", "--json"], context, true), "terminals");
+    }
+  } else if (entry.path) {
+    const output = runtimeCommand(entry, ["integration", "status"], context);
+    for (const [, agent, state] of (output ?? "").matchAll(/^\s*([a-z0-9-]+):[ \t]+(not installed|current|outdated)(?=[ \t\r\n(]|$)/gm)) {
+      statuses.set(agent, state === "not installed" ? "missing" : "installed");
+    }
+    rows = herdrWorkspaces(runtimeCommand(entry, ["workspace", "list"], context), context);
+  }
+  const integrations = Object.fromEntries(agents.map((agent) => [agent, statuses.get(agent) ?? "unverified"]));
+  return { mode, status: !entry.path ? "missing" : rows ? "reachable" : "runtime_unavailable", integrations, rows };
+}
+
+function orcaProject(root, observation, context) {
+  const repos = observation.repos?.filter((row) => !row.sshConnectionId && !row.connectionId &&
+    (!row.executionHostId || row.executionHostId === "local") &&
+    localPathMatch(row.path ?? row.rootPath, root, context));
+  const repo = repos?.length === 1 ? repos[0] : null;
+  const visibility = repo?.externalWorktreeVisibility ?? (repo?.externalWorktreeVisibilityLegacy === false ? "inherit" : null);
+  const setup = repo?.hookSettings?.scripts?.setup ?? repo?.hooks?.setup ?? repo?.setupScript ?? repo?.worktreeSetupScript;
+  const worktrees = typeof repo?.id === "string" && repo.id ? observation.worktrees?.filter((row) =>
+    row.repoId === repo.id || (typeof row.id === "string" && row.id.startsWith(repo.id + "::"))) : null;
+  return {
+    registered: repo ? true : repos?.length === 0 ? false : null,
+    externalWorktreeVisibility: ["show", "hide", "inherit"].includes(visibility) ? visibility : null,
+    localHookDetected: typeof setup === "string" && setup.trim() !== "",
+    worktrees: worktrees ?? null,
+  };
+}
+
+function trackedOrcaHook(root, context) {
+  // Recognize the documented block form conservatively. Script text stays private.
+  const config = attempt(() => readLocalFile(root, "orca.yaml", context, 256 * 1024));
+  if (!config) return false;
+  const scripts = config.split(/^scripts:[ \t]*(?:#.*)?\r?$/m);
+  if (scripts.length !== 2) return false;
+  const block = scripts[1].split(/^\S/m)[0];
+  if (!/^[ \t]+setup:[ \t]+[^#\r\n \t]/m.test(block)) return false;
+  const git = executable("git", context);
+  return directExecutable(git, context) &&
+    context.run(git, ["-C", root, "ls-files", "--error-unmatch", "--", "orca.yaml"], { cwd: root, git: true }).status === 0;
+}
+
+function setupHints(files) {
+  return [
+    ...(files.some((file) => ["package.json", "pnpm-lock.yaml", "package-lock.json"].includes(file)) ?
+      [files.includes("pnpm-lock.yaml") && files.includes("package-lock.json") ? "Confirm which Node lockfile and package manager the repo owns." :
+        files.includes("pnpm-lock.yaml") ? "pnpm install --offline --frozen-lockfile --ignore-scripts" :
+          files.includes("package-lock.json") ? "npm ci --offline --ignore-scripts" : "Confirm the Node package manager and lockfile before setup."] : []),
+    ...(files.includes("pyproject.toml") ? ["python -m venv .venv (create only when absent)"] : []),
+    ...(files.includes("Cargo.toml") ? ["cargo metadata --offline --locked --format-version 1"] : []),
+    ...(files.includes("go.mod") ? ["go version (verify the pinned toolchain with GOTOOLCHAIN=local)"] : []),
+  ];
+}
+
+function isBelow(dir, file, { absolute, paths }) {
+  if (!absolute(dir) || !absolute(file)) return false;
+  const relative = paths.relative(dir, file);
+  return Boolean(relative && !paths.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + paths.sep));
+}
+
+function worktreePolicy(root, { wiki, checkoutVerified, configuredMode, worktreesRoot, orca, herdr }, context) {
+  const availableRoot = checkoutVerified ? root : null;
+  const { registered, externalWorktreeVisibility, localHookDetected, worktrees } =
+    orcaProject(availableRoot, orca, context);
+  const herdrMatched = herdr.rows?.some((row) => {
+    if (herdr.mode === "windows-core" && (row.on || row.machine ||
+      (typeof row.address === "string" && row.address.includes("/")))) return false;
+    return localPathMatch(row.cwd ?? row.root_cwd, availableRoot, context);
+  });
+  const herdrRegistration = herdrMatched === false &&
+    herdr.rows.some((row) => !context.absolute(row.cwd ?? row.root_cwd)) ? null : herdrMatched;
+  const toolchainManifests = !wiki && availableRoot ? manifests.filter((file) =>
+    attempt(() => privateLeaf(context.paths.join(availableRoot, file), context)?.isFile(), false)) : [];
+  const detectedModes = new Set();
+  for (const row of worktrees ?? []) {
+    const file = row.path ?? row.worktreePath;
+    if (!context.absolute(file) || localPathMatch(file, root, context)) continue;
+    if (row.ownership === "orca-managed" || row.managedByOrca === true ||
+        row.isOrcaManaged === true || row.source === "orca") detectedModes.add("orca-managed");
+    else if (isBelow(worktreesRoot, file, context)) detectedModes.add("external-adr005");
+  }
+  const detectedMode = detectedModes.size === 1 ? [...detectedModes][0] : null;
+  const mode = wiki ? "primary-checkout" : configuredMode ?? detectedMode ?? "unconfigured";
+  const repoTracked = availableRoot ? trackedOrcaHook(availableRoot, context) : false;
+  return {
+    mode, modeSource: wiki ? "vault-policy" : configuredMode ? "private-note" : detectedMode ? "runtime-observation" : null,
+    recommendedMode: mode === "unconfigured" ? "external-adr005" : null,
+    ownershipConflict: !wiki && (detectedModes.size > 1 || Boolean(configuredMode && detectedMode && configuredMode !== detectedMode)),
+    ...(wiki ? { linkedWorktreeWarning: Boolean(worktrees && (worktrees.length > 1 || worktrees.some((row) => {
+      const file = row.path ?? row.worktreePath;
+      return row.isMain === false || (context.absolute(file) && !localPathMatch(file, root, context));
+    }))) } : {}),
+    orca: { registered: availableRoot ? registered : null, externalWorktreeVisibility,
+      localHookDetected, worktreeCount: worktrees?.length ?? null },
+    herdr: { registered: availableRoot && herdr.mode === "posix-standalone" ? herdrRegistration ?? null : null,
+      coreTerminalObserved: availableRoot && herdr.mode === "windows-core" ? herdrMatched ?? null : null },
+    toolchainManifests,
+    setupHook: {
+      repoTracked, localHookDetected,
+      recommendedCommands: wiki ? ["git config --get core.hooksPath", "node scripts/wiki.mjs recap", "node scripts/wiki.mjs doctor"] :
+        setupHints(toolchainManifests),
+    },
+  };
+}
+
+function reciprocalPointer(root, binding, context, verifyPrivate) {
+  const { project_key, project_path, repository, repository_root } = binding;
   return attempt(() => {
     verifyPrivate(repository_root);
     const { bytes } = privateFile(repository_root, localNote, context);
@@ -196,7 +424,8 @@ function vaultObservation(root, context, hooks) {
   const git = (args) => gitFile ? context.run(gitFile, ["-C", canonical, ...args], { git: true, cwd: canonical }) : {};
   const local = inspectLocal(canonical, context, git, verifyPrivate);
   const provenance = canonical ? attempt(() => baseline(canonical)) : null;
-  const checks = canonical ? attempt(() => wikiCheck(canonical)) : null;
+  // The strict checker scans tracked text. Never send it an unverified private note.
+  const checks = canonical && local.state.bodyState !== "unverified" ? attempt(() => wikiCheck(canonical)) : null;
   const hooksValue = git(["config", "--get", "core.hooksPath"]).stdout?.trim();
   const hooksPath = hooksValue && !controls.test(hooksValue) && !hooksValue.includes("://") ? hooksValue : null;
   const vault = { root: canonical ?? root, scaffolded: Boolean(provenance?.runtimeVerified),
@@ -204,42 +433,112 @@ function vaultObservation(root, context, hooks) {
     baselineRevision: provenance?.recorded?.baseline_revision ?? null, hooksPath };
   const baselineRecorded = vault.baselineStatus === "recorded";
   const hooksConfigured = hooksPath === ".githooks";
-  const wikiCheckOk = Boolean(checks && checks.length === 0 && (!local.state.present ||
-    (local.state.safe && local.state.frontmatterFormat !== "invalid")));
+  const wikiCheckOk = Boolean(checks && checks.length === 0 && local.state.bodyState !== "unverified");
   const pendingActions = [];
   if (!vault.scaffolded) pendingActions.push("Preview wiki init or reconcile runtime ownership.");
   if (!baselineRecorded) pendingActions.push("Check baseline provenance with doctor.");
   if (!hooksConfigured) pendingActions.push("Review the vault's core.hooksPath with doctor.");
   if (!wikiCheckOk) pendingActions.push("Resolve findings from wiki-check --strict and recheck private bindings.");
   if (local.state.bodyState !== "populated") pendingActions.push("Review a private onboarding note with the operator.");
-  return { vault, local, verification: { wikiCheckOk, hooksConfigured, baselineRecorded, pendingActions } };
+  return { vault, rootVerified: Boolean(canonical), local,
+    verification: { wikiCheckOk, hooksConfigured, baselineRecorded, pendingActions } };
 }
 
 export function envProbe(root, hooks = {}) {
   const context = probeContext(hooks);
-  const { vault, local, verification } = vaultObservation(root, context, hooks);
+  const { vault, rootVerified, local, verification } = vaultObservation(root, context, hooks);
   const inventory = Object.fromEntries(tools.map((name) => [name, toolRecord(name, context)]));
   if (inventory.python.status === "missing") {
     const alternate = toolRecord(context.windows ? "py" : "python3", context);
     if (alternate.status === "found") inventory.python = alternate;
   }
   const { verifyPrivate = privateSafe, repositoryState = boundRepositoryState } = hooks;
+  const multiplexerInventory = Object.fromEntries(multiplexers.map((name) => [name, multiplexerRecord(name, context)]));
+  const orca = inspectOrca(multiplexerInventory.orca, context);
+  const herdrEntry = multiplexerInventory[context.windows ? "hc" : "herdr"];
+  const herdr = inspectHerdr(herdrEntry, inventory, context);
+  const workspaces = orca.status === "missing" && herdr.status === "missing" ? null : {
+    orca: { command: multiplexerInventory.orca.command, status: orca.status },
+    herdr: { command: herdrEntry.command, mode: herdr.mode, status: herdr.status, integrations: herdr.integrations },
+  };
   const entries = [{ project_key: "wiki", repository: null, repository_root: vault.root }, ...local.projects];
   const projects = entries.map((binding, index) => {
-    const { project_key, repository, repository_root } = binding;
+    const { project_key, repository, repository_root, repository_host } = binding;
     const roots = standaloneRoots(project_key, context);
-    const reciprocalPointerStatus = index === 0 ? "not-applicable" :
-      reciprocalPointer(vault.root, binding, context, { verifyPrivate, repositoryState });
+    const checkoutVerified = index === 0 ? rootVerified : context.absolute(repository_root) &&
+      attempt(() => repositoryState(repository_root, repository, repository_host)) === "verified";
+    const reciprocalPointerStatus = index === 0 ? "not-applicable" : checkoutVerified ?
+      reciprocalPointer(vault.root, binding, context, verifyPrivate) : "checkout-unverified";
     if (index && reciprocalPointerStatus !== "verified") {
       verification.pendingActions.push(`Verify the reciprocal private pointer for ${project_key}.`);
     }
+    const policy = worktreePolicy(repository_root, {
+      wiki: index === 0, checkoutVerified, configuredMode: local.ownership.get(project_key),
+      worktreesRoot: roots.worktreesRoot, orca, herdr,
+    }, context);
+    if (policy.linkedWorktreeWarning) {
+      verification.pendingActions.push("Use the delivery wiki's primary checkout. Linked wiki worktrees omit gitignored _meta/local.md.");
+    }
     return { project_key, repository, repository_root, reciprocalPointerStatus, ...roots,
-      hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: null };
+      hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };
   });
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },
-    vault, tools: inventory, multiplexers: {
-      ...Object.fromEntries(multiplexers.map((name) => [name, multiplexerRecord(name, context)])), workspaces: null,
-    }, ssh: sshAgent(context), projects, localConfig: local.state, verification };
+    vault, tools: inventory, multiplexers: { ...multiplexerInventory, workspaces },
+    ssh: sshAgent(context), projects, localConfig: local.state, verification };
+}
+
+function workspaceOverview(workspaces, projects) {
+  if (!workspaces) return ["- Optional — not configured."];
+  const { orca, herdr } = workspaces;
+  const label = (state) => state === null ? "unverified" : state ? "registered" : "not registered";
+  const actions = new Set();
+  const details = [];
+  for (const { project_key, worktreePolicy: policy } of projects) {
+    const registration = herdr.mode === "windows-core" ?
+      (policy.herdr.coreTerminalObserved === true ? "local Core terminal observed" : "Desktop workspace unverified") :
+      label(policy.herdr.registered);
+    details.push(`- ${project_key}: Orca ${label(policy.orca.registered)}, external worktree visibility ${policy.orca.externalWorktreeVisibility ?? "unverified"}, Herdr ${registration}.`,
+      `  Ownership: ${policy.mode}${policy.recommendedMode ? ` (recommended: ${policy.recommendedMode})` : ""}.`);
+    if (policy.toolchainManifests.length) details.push(`  Manifests: ${policy.toolchainManifests.join(", ")}.`);
+    const { repoTracked, localHookDetected, recommendedCommands } = policy.setupHook;
+    if (repoTracked) details.push("  Setup hook detected in tracked orca.yaml. Review the script in the target checkout.");
+    if (localHookDetected) details.push("  Local Orca setup hook detected. Review its command in Repository settings.");
+    if (!repoTracked && !localHookDetected && recommendedCommands.length) {
+      details.push(`  Suggested setup checks after approval: ${recommendedCommands.join(" / ")}.`);
+      if (orca.status !== "missing") {
+        details.push("  A local hook needs a one-time paste in Orca Settings → Repository → Worktree Hooks.");
+      }
+    }
+    if (orca.status !== "missing" && project_key !== "wiki" && (repoTracked || localHookDetected)) {
+      details.push("  For an approved Orca-owned create, use --setup run after reviewing the selected hook.");
+    }
+    if (policy.ownershipConflict) actions.add(`Reconcile conflicting worktree ownership for ${project_key}.`);
+    if (orca.status !== "missing" && policy.orca.registered !== true) {
+      actions.add(`Verify Orca registration for ${project_key} before proposing any registration change.`);
+    }
+    if (herdr.status !== "missing" && policy.herdr.registered !== true) {
+      actions.add(`Verify the exact Herdr workspace for ${project_key} in the selected session or Desktop UI.`);
+    }
+    if (project_key !== "wiki" && (policy.mode === "unconfigured" || (!repoTracked && !localHookDetected))) {
+      actions.add(`Confirm the worktree owner, visibility and setup hook for ${project_key} separately.`);
+    }
+  }
+  for (const [agent, state] of Object.entries(herdr.integrations)) {
+    if (state === "missing") actions.add(`Preview herdr integration install ${agent} and confirm the host change separately.`);
+  }
+  if (orca.status === "runtime_unavailable") actions.add("Check the running Orca app and CLI registration, then rerun the probe.");
+  if (herdr.status === "runtime_unavailable") actions.add("Check the selected Herdr runtime and client binding, then rerun the probe.");
+  if (herdr.status !== "missing" && Object.values(herdr.integrations).includes("unverified")) {
+    actions.add("Verify unknown Herdr integrations on the host before proposing any installation.");
+  }
+  return [
+    `- Orca (${orca.command}): ${orca.status}.`,
+    `- Herdr (${herdr.command}, ${herdr.mode}): ${herdr.status}.`,
+    `- Herdr integrations for installed CLIs: ${Object.entries(herdr.integrations)
+      .map(([agent, state]) => `${agent} (${state})`).join(", ") || "none observed"}.`,
+    ...details,
+    ...(actions.size ? ["- Manual UI or host steps if you opt in", ...[...actions].map((action) => `  - [ ] ${action}`)] : []),
+  ];
 }
 
 export function renderOverview({ vault, localConfig, projects, tools, multiplexers, ssh, platform, verification }) {
@@ -262,11 +561,11 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
     `- CLIs: ${inventory(tools).join(", ")}.`,
     `- Multiplexers: ${inventory(multiplexers).join(", ")}.`,
     ...projects.flatMap(({ project_key, configRoot, recordsRoot, worktreesRoot, hostConfig }) => [
-      `- ${project_key} standalone defaults: config ${display(configRoot)}, records ${display(recordsRoot)}, worktrees ${display(worktreesRoot)}.`,
+      `- ${project_key} standalone roots: config ${display(configRoot)}, records ${display(recordsRoot)}, worktrees ${display(worktreesRoot)}.`,
       `  host.json: ${hostConfig.schemaVersion ? `schema ${hostConfig.schemaVersion}, reviewer ${display(hostConfig.reviewerClient)}, model ${display(hostConfig.reviewerModel)}, summary SHA-256 ${hostConfig.configurationSha256}` : hostConfig.present ? "unverifiable" : "absent"}.`,
     ]),
     "## Workspace & Multiplexer Setup",
-    workspaces === null ? "- Optional — not configured." : "- Workspace configuration reported in JSON.",
+    ...workspaceOverview(workspaces, projects),
     "## Verification & Next Steps",
     `- Strict wiki check: ${verification.wikiCheckOk ? "passed" : "needs attention"}.`,
     ...verification.pendingActions.map((action) => `- [ ] ${action}`),
