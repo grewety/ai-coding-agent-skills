@@ -330,7 +330,11 @@ test("copy retirement refuses a substituted dependency root and preserves its ex
     assert.equal(git(worktree, "branch", "--show-current"), "topic");
     assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
   } finally {
-    fs.rmSync(displacedCopy, { recursive: true });
+    try {
+      fs.rmSync(displacedCopy, { recursive: true, force: true });
+    } catch {
+      // Let the fixture's t.after hook retry without masking an assertion failure.
+    }
   }
 });
 
@@ -345,7 +349,10 @@ test("copy retirement refuses a regular file at the dependency root", t => {
 
   assert.throws(() => lifecycle(repo, worktree, "retire", "--remove-copied-node-modules"), error => {
     assert.equal(error.status, 1);
-    assert.match(error.stderr, /Worktree node_modules .* for a real directory/);
+    assert.match(
+      JSON.parse(error.stderr).error,
+      /^Worktree node_modules is not a symlink or junction\. Use --remove-copied-node-modules for a real directory\.$/,
+    );
     return true;
   });
   assert.ok(fs.lstatSync(link).isFile());
