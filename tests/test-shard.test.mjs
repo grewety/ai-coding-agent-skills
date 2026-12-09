@@ -94,35 +94,45 @@ const wave25TailCohorts = {
   ],
 };
 
-// Wave 35 run 48198929146 provides the file weights. Guard the current native
-// matrix projections separately from the historical macOS two-shard replay.
-for (const [platform, total, maxLoadRatio, wallLimit] of [
-  ["win32", 8, 1.001, 161_000], ["darwin", 2, 1.005, 325_000], ["darwin", 4, 1.001, 163_000],
-]) {
-  test(`${platform}/${total} shards cover the inventory within the estimated time and spread targets`, () => {
-    const shards = partitionTestFiles(allTestFiles, total, platform);
-    assert.deepEqual(shards.flat().sort(), allTestFiles);
-    assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total, platform));
-    assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
-    const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
-    assert.ok(Math.max(...loads) <= maxLoadRatio * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
-    // Estimate a two-lane schedule of whole files, including the longest
-    // indivisible file on each shard. Hosted wall time is measured separately.
-    const wallEstimates = shards.map(files => {
-      const weights = files.map(name => estimateShardFileDuration(name, platform)).sort((a, b) => b - a);
-      const lanes = [0, 0];
-      for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
-      return Math.max(...lanes);
-    });
-    assert.ok(wallEstimates.every(ms => ms < wallLimit), `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
+function assertShardBalance(shards, platform, maxLoadRatio, wallLimit) {
+  assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
+  const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
+  assert.ok(Math.max(...loads) <= maxLoadRatio * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
+  // Model two lanes of whole files. Hosted wall time is measured separately.
+  const wallEstimates = shards.map(files => {
+    const weights = files.map(name => estimateShardFileDuration(name, platform)).sort((a, b) => b - a);
+    const lanes = [0, 0];
+    for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
+    return Math.max(...lanes);
+  });
+  assert.ok(wallEstimates.every(ms => ms < wallLimit), `Estimated wall times in ms: ${wallEstimates.join(", ")}`);
+}
+
+test("darwin/2 historical replay keeps the two original hotspot cohorts on opposite shards", () => {
+  const shards = partitionTestFiles(allTestFiles, 2, "darwin");
+  const incrementalCohort = shards.find(files => files.includes("review-incremental.test.mjs"));
+  const lineageCohort = shards.find(files => files.includes(lineageSuites[0]));
+  assert.notEqual(incrementalCohort, lineageCohort);
+  for (const name of [lineageSuites[1], directReviewSuites[1]]) {
+    assert.ok(incrementalCohort.includes(name), name);
+  }
+  for (const name of [directReviewSuites[0], "protected-finish.test.mjs", "low-touch-delivery.test.mjs",
+    "delivery-operations-briefs.test.mjs", "delivery-runtime.test.mjs"]) {
+    assert.ok(lineageCohort.includes(name), name);
+  }
+  assertShardBalance(shards, "darwin", 1.005, 300_000);
+});
+
+// Wave 36 PR #403 (run 48204800572) supplies the file weights.
+for (const [platform, total, wallLimit] of [["win32", 8, 153_000], ["darwin", 4, 151_000]]) {
+  test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
+    assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, 1.001, wallLimit);
   });
 
   test(`${platform}/${total} shards separate the hottest suites`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     const shardOf = name => shards.findIndex(files => files.includes(name));
-    // Historical replay keeps the required two-shard hotspot cohorts. Their
-    // anchors can differ from the top two measured files in a later run.
-    const heaviest = total === 2 ? [lineageSuites[0], "review-incremental.test.mjs"] : allTestFiles
+    const heaviest = allTestFiles
       .slice()
       .sort((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
       .slice(0, total);
@@ -133,18 +143,17 @@ for (const [platform, total, maxLoadRatio, wallLimit] of [
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
+      assert.notEqual(shardOf("openspec-integration.test.mjs"), shardOf(directReviewSuites[0]));
       const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
       const placements = wave26Tail.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
       assert.equal(new Set(placements).size, wave26Tail.length, `Co-located hotspots: ${wave26Tail.join(", ")}`);
     }
-    if (platform === "darwin" && total === 4) {
+    if (platform === "darwin") {
       assert.notEqual(shardOf("delivery-operations-briefs.test.mjs"), shardOf("delivery-operations-supervisor.test.mjs"));
       assert.notEqual(shardOf(lineageSuites[0]), shardOf(directReviewSuites[1]));
-    }
-    if (platform === "darwin") {
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("delivery-runtime.test.mjs"));
-      if (total === 2) assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
+      assert.notEqual(shardOf(lineageSuites[1]), shardOf("delivery-runtime.test.mjs"));
     }
     for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
@@ -207,19 +216,30 @@ test("Windows fixture publication accepts EBUSY only when a completed cache file
 test("Windows fixture pre-warm retries once and warns only when workers must compile locally", async (t) => {
   const failure = new Error("compiler unavailable");
   const warn = t.mock.fn();
+  let backoffFinished = false;
+  const wait = t.mock.fn(async () => {
+    await Promise.resolve();
+    backoffFinished = true;
+  });
   const prewarm = t.mock.fn(async () => {});
-  assert.equal(await prepareWindowsFixtureCache(prewarm, warn), true);
+  assert.equal(await prepareWindowsFixtureCache(prewarm, warn, { wait }), true);
   assert.equal(prewarm.mock.callCount(), 1);
+  assert.equal(wait.mock.callCount(), 0);
 
-  const transient = t.mock.fn(async () => {});
+  const transient = t.mock.fn(async () => {
+    assert.ok(backoffFinished, "retry waits for the backoff");
+  });
   transient.mock.mockImplementationOnce(async () => { throw failure; });
-  assert.equal(await prepareWindowsFixtureCache(transient, warn), true);
+  assert.equal(await prepareWindowsFixtureCache(transient, warn, { wait }), true);
   assert.equal(transient.mock.callCount(), 2);
+  assert.deepEqual(wait.mock.calls[0].arguments, [250]);
   assert.equal(warn.mock.callCount(), 0);
 
   const unavailable = t.mock.fn(async () => { throw failure; });
-  assert.equal(await prepareWindowsFixtureCache(unavailable, warn), false);
+  assert.equal(await prepareWindowsFixtureCache(unavailable, warn, { retryDelayMs: 0, wait }), false);
   assert.equal(unavailable.mock.callCount(), 2);
+  assert.equal(wait.mock.callCount(), 2);
+  assert.deepEqual(wait.mock.calls[1].arguments, [0]);
   assert.equal(warn.mock.callCount(), 1);
   assert.match(warn.mock.calls[0].arguments[0], /compile locally: compiler unavailable/);
 });

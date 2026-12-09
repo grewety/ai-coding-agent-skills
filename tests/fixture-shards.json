@@ -13,8 +13,9 @@
   ],
   "low-touch-delivery.test.mjs": [
     7433,
-    5420,
-    5412
+    3704,
+    3652,
+    3676
   ],
   "protected-finish.test.mjs": [
     10989,
@@ -23,9 +24,10 @@
     11024
   ],
   "openspec-integration.test.mjs": [
-    5716,
-    5781,
-    5882
+    4224,
+    4378,
+    4390,
+    4387
   ],
   "implementer-runtime.test.mjs": [
     9995,
@@ -37,12 +39,14 @@
   "item55-pr-fix-lineage-goal-first.test.mjs": [
     12541,
     9822,
-    7507
+    7000,
+    507
   ],
   "item55-pr-fix-lineage-task-guided.test.mjs": [
     16606,
     11451,
-    6218
+    5331,
+    887
   ],
   "review-direct-receipts.test.mjs": [
     10633,
@@ -62,9 +66,9 @@
     53665
   ],
   "review-incremental.test.mjs": [
-    13474,
-    13482,
-    13423
+    52044,
+    51330,
+    51639
   ],
   "delivery-operations-supervisor.test.mjs": [
     67158,

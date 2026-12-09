@@ -3,6 +3,7 @@ import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkd
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 
@@ -64,16 +65,18 @@ const shardCounts = new Map([
   ["review-incremental.test.mjs", 3],
   ["delivery-runtime.test.mjs", 5],
   ["operator-workflow.test.mjs", 3],
-  ["low-touch-delivery.test.mjs", 3],
+  ["low-touch-delivery.test.mjs", 4],
   ["protected-finish.test.mjs", 4],
-  ["openspec-integration.test.mjs", 3],
+  ["openspec-integration.test.mjs", 4],
   ["implementer-runtime.test.mjs", 5],
   ["review-direct-receipts.test.mjs", 4],
   ["review-direct-runtime.test.mjs", 4],
-  ["item55-pr-fix-lineage-goal-first.test.mjs", 3],
-  ["item55-pr-fix-lineage-task-guided.test.mjs", 3],
+  ["item55-pr-fix-lineage-goal-first.test.mjs", 4],
+  ["item55-pr-fix-lineage-task-guided.test.mjs", 4],
 ]);
 
+// Keep the relative cost of Windows-enabled fixtures when adding estimates
+// for platform-specific tests. Job wall times are tracked separately.
 const durations = JSON.parse(readFileSync(new URL("./fixture-durations.json", import.meta.url), "utf8"));
 const estimates = JSON.parse(readFileSync(new URL("./fixture-shards.json", import.meta.url), "utf8"));
 const pendingFixtures = [];
@@ -308,13 +311,17 @@ function isolatedRunnerEnvironment() {
     .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$|AI_SKILLS_WINDOWS_FIXTURE_LOCAL$)/i.test(name)));
 }
 
-export async function prepareWindowsFixtureCache(prewarm, warn = console.warn) {
+export async function prepareWindowsFixtureCache(prewarm, warn = console.warn, {
+  retryDelayMs = 250, wait = delay,
+} = {}) {
   for (const attempt of [1, 2]) {
     try {
       await prewarm();
       return true;
     } catch (error) {
-      if (attempt === 2) {
+      if (attempt === 1) {
+        await wait(retryDelayMs);
+      } else {
         warn(`Windows fixture pre-warm failed after two attempts; affected workers will compile locally: ${error.message}`);
       }
     }
