@@ -47,12 +47,14 @@ const usage = `Usage: node scripts/run-readonly-review.mjs --base <ref> [options
   --check-candidate <path>      Include a candidate-check summary
   --help                        Show this usage summary
 `;
-function json(source, objectDiagnostic) {
+function jsonPayload(source) {
   const body = (typeof source === "string" ? source : utf8(source)).trim();
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$/i.exec(body);
-  const payload = fenced ? fenced[1] : body;
-  if (objectDiagnostic) need(payload.trimStart().startsWith("{"), objectDiagnostic);
-  return parseStrictJson(Buffer.from(payload));
+  return fenced ? fenced[1] : body;
+}
+
+function json(source) {
+  return parseStrictJson(Buffer.from(jsonPayload(source)));
 }
 
 function verdictJson(source) {
@@ -500,10 +502,17 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
     const source = utf8(await readInput("check-candidate")).replace(/^\uFEFF/u, "");
     // Check raw input before trimming whitespace or parsing a JSON fence.
     need(!source.includes("\uFEFF"), "Unexpected UTF-8 BOM in --check-candidate JSON");
-    candidateCheck = json(source,
-      `Expected a JSON object in --check-candidate ${JSON.stringify(options["check-candidate"])}. ` +
+    const label = `--check-candidate ${JSON.stringify(options["check-candidate"])}`;
+    const payload = jsonPayload(source);
+    const start = payload.trimStart();
+    need(start, `JSON input in ${label} is empty.`);
+    // Let JSON-looking input reach strict validation, even when malformed.
+    const hasLeadingOutput = !/^(?:[\[{"\d-]|true\b|false\b|null\b)/.test(start) && start.includes("{");
+    need(!hasLeadingOutput, `Expected a JSON object in ${label}. ` +
       "Remove any leading output, such as an npm run banner, by generating the report with " +
-      "node scripts/check-candidate.mjs --json.");
+      "node scripts/check-candidate.mjs --json or --out <path>, or use npm run --silent check:candidate -- --json.");
+    candidateCheck = parseStrictJson(Buffer.from(payload));
+    need(plain(candidateCheck), `${label} must contain a JSON object.`);
   }
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;
   const preDigest = buildPreDigest(read, { base: baseSha, head, candidateCheck });
