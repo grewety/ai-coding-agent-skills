@@ -306,6 +306,33 @@ test("copy failure refuses to remove a non-directory staging entry and preserves
   assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
 });
 
+test("copy retirement refuses a substituted dependency root and preserves its external target", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  const root = path.dirname(worktree);
+  const target = path.join(root, "external dependencies");
+  const marker = path.join(target, "marker");
+  fs.mkdirSync(target);
+  fs.writeFileSync(marker, "keep external dependencies");
+  fs.renameSync(link, path.join(root, "original copy"));
+  fs.symlinkSync(target, link, directoryLinkType);
+  try {
+    assert.throws(() => lifecycle(repo, worktree, "retire", "--remove-copied-node-modules"), error => {
+      assert.equal(error.status, 1);
+      assert.match(error.stderr, /Worktree node_modules does not point to the primary dependency directory/);
+      return true;
+    });
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.equal(fs.realpathSync(link), fs.realpathSync(target));
+    assert.ok(fs.lstatSync(target).isDirectory());
+    assert.equal(fs.readFileSync(marker, "utf8"), "keep external dependencies");
+    assert.equal(git(worktree, "branch", "--show-current"), "topic");
+    assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+  } finally {
+    if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link);
+  }
+});
+
 test("copy retirement refuses a dangling link before modifying local dependencies", t => {
   const { repo, worktree, link, manifest } = fixture(t);
   lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
