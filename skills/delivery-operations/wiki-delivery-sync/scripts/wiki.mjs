@@ -48,6 +48,7 @@ import {
 } from "./wiki-briefs.mjs";
 import { help, subcommandHelp } from "./wiki-help.mjs";
 import { envProbe, initOverview, renderOverview } from "./wiki-env-probe.mjs";
+import { portfolioArgs, portfolioCommands, portfolioPlanOptions, renderPortfolioStatus, runPortfolioCommand } from "./wiki-portfolio.mjs";
 
 export { briefMove, briefNew, briefShip, locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 
@@ -57,6 +58,7 @@ function parseWikiArgs(args) {
     allowPositionals: true,
     tokens: true,
     options: {
+      ...portfolioArgs,
       root: { type: "string" },
       project: { type: "string" },
       repository: { type: "string" },
@@ -181,6 +183,23 @@ function main() {
 
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
+    if (portfolioCommands.includes(command)) {
+      const result = runPortfolioCommand(selectedRoot, command, values, optionNames, positionals);
+      console.log(values.json ? JSON.stringify(result, null, 2) : renderPortfolioStatus(result));
+      if (result.projects?.some(({ error }) => error)) process.exitCode = 1;
+      return;
+    }
+    if (optionNames.some((name) => Object.hasOwn(portfolioArgs, name)) && command !== "wave-plan") {
+      throw new Error("Portfolio options require a portfolio command.");
+    }
+    if (command === "wave-plan" && (values.portfolio || values["all-projects"])) {
+      if (!values.portfolio || !values["all-projects"] || positionals.length !== 1 ||
+          optionNames.some((name) => !portfolioPlanOptions.includes(name))) throw new Error(subcommandHelp[command]);
+      const result = planWave(canonicalCheckoutRoot(selectedRoot), { portfolio: true, maxDrivers: values["max-drivers"],
+        recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT, now: values.now });
+      console.log(values.json ? JSON.stringify(result, null, 2) : renderWavePlan(result));
+      return;
+    }
     if (command === "env-probe") {
       if (positionals.length !== 1 || optionNames.some((name) => !["root", "json", "report"].includes(name)) ||
           (values.json && values.report)) throw new Error(subcommandHelp[command]);

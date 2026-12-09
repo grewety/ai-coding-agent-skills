@@ -8,9 +8,229 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
   boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, privateNote,
-  read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki, wikiCli, write,
+  privateFixtureDirectory, read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
+
+async function portfolioFixture(t) {
+  const { root, vault: primary, repo } = await repoPair(t);
+  const betaRepo = path.join(root, "beta");
+  const records = path.join(root, "records");
+  await mkdir(betaRepo);
+  await mkdir(records, { mode: 0o700 });
+  privateFixtureDirectory(records);
+  gitIn(betaRepo, "init", "-qb", "main");
+  gitIn(betaRepo, "remote", "add", "origin", "https://github.com/team/beta.git");
+  const repositories = { alpha: repo, beta: betaRepo };
+  const { initVault, addProject } = await loadWiki("scaffold");
+  boot(initVault, primary);
+  for (const [project, repositoryRoot] of Object.entries(repositories)) {
+    commitFixture(repositoryRoot);
+    await registerProject(root, primary, () => addProject(primary, {
+      project, repository: "team/" + project, repositoryRoot, confirm: true,
+    }));
+  }
+  gitIn(primary, "add", "--all");
+  commitFixture(primary);
+  const vault = path.join(root, "linked-wiki");
+  gitIn(primary, "worktree", "add", "-qb", "portfolio-fixture", vault);
+  const put = async (project, slug, props = {}, lane = "next") => {
+    const id = `${slug}-01arz3ndektsv4rrffq69g5fav`;
+    const relative = `projects/${project}/briefs/${lane}/${id}.md`;
+    await write(vault, relative, markdown({ data: {
+      type: "brief", project, slug, change_id: id, lane, status: "ready",
+      updated: date, depends_on: "none", scope_paths: `src/${slug}.mjs`, ...props,
+    }, body: "# Brief\n" }));
+    return id;
+  };
+  const at = "2026-01-12T12:00:00Z";
+  const invoke = (command, ...args) => run(process.execPath, [path.join(vault, "scripts/wiki.mjs"), command, "--root", vault, ...args]);
+  const portfolio = (command, args, now = at) => JSON.parse(invoke(command,
+    "--records-root", records, ...(now === null ? [] : ["--now", now]), "--json", ...args));
+  const plan = (limit = 3, now = at) => portfolio("wave-plan", ["--all-projects", "--portfolio", "--max-drivers", String(limit)], now);
+  const budget = (args, now = at) => portfolio("budget-status", args, now);
+  const outcome = (project, change, event, result, stage = "verification", ...flags) =>
+    portfolio("circuit-record", ["--project", project, "--change", change, "--event", event,
+      "--outcome", result, "--stage", stage, "--reason", event + " evidence", ...flags]);
+  return { invoke, put, records, vault, repositories, portfolio, plan, budget, outcome };
+}
+
+const scheduled = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
+const excludedBy = (plan, project, type) => plan.excluded.some(({ brief, blockers }) =>
+  brief.project === project && blockers.some((blocker) => blocker.type === type));
+
+fixtureTest("portfolio ranking rounds across repositories, honors priorities and keeps overlap local", async (t) => {
+  const { invoke, put, records, vault, repositories, plan, budget, outcome } = await portfolioFixture(t);
+  const alpha = await put("alpha", "alpha-work", { scope_paths: "src/shared.mjs" });
+  const overlap = await put("alpha", "blocked", { scope_paths: "src/shared.mjs", updated: "2026-01-13" });
+  const disjoint = await put("alpha", "disjoint");
+  const beta = await put("beta", "beta-work", { scope_paths: "src/shared.mjs", updated: "2026-01-11" });
+  const status = gitIn(vault, "status", "--porcelain");
+  assert.deepEqual(scheduled(plan(1)), [beta]);
+  assert.deepEqual(scheduled(plan()), [beta, alpha, disjoint]);
+  assert.ok(plan().excluded.some(({ brief, blockers }) => brief.changeId === overlap &&
+    blockers.some(({ type }) => type === "path_overlap")));
+  assert.deepEqual(await readdir(records), []);
+  assert.equal(gitIn(vault, "status", "--porcelain"), status);
+  const legacy = JSON.parse(invoke("wave-plan", "--project", "alpha", "--json"));
+  assert.equal(legacy.project, "alpha");
+  assert.equal(legacy.portfolio, undefined);
+  assert.deepEqual(scheduled(legacy), [overlap, disjoint]);
+  assert.doesNotMatch(invoke("wave-plan", "--project", "alpha"), /Budget|global driver limit/);
+
+  budget(["--project", "beta", "--record-dispatch", "dispatch-beta"]);
+  assert.deepEqual(scheduled(plan(2)), [alpha, beta]);
+  budget(["--project", "alpha", "--record-dispatch", "dispatch-alpha"], "2026-01-12T12:01:00Z");
+  assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [beta]);
+
+  const low = await put("alpha", "loop-low", { priority: 2, track: "loop-improvement" });
+  const high = await put("alpha", "loop-high", { priority: 9, track: "loop-improvement" });
+  assert.deepEqual(scheduled(plan(2, "2026-01-12T12:02:00Z")), [high, low]);
+  await put("beta", "urgent", { classification: "security", status: "parked" });
+  const urgent = await put("beta", "security", { classification: "security", priority: 4 });
+  assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [urgent]);
+  outcome("alpha", alpha, "broken-main", "fail", "ci", "--main-ci");
+  const broken = plan(1, "2026-01-12T12:02:00Z");
+  assert.equal(broken.portfolio.projects.alpha.circuit.main_ci.broken, true);
+  assert.deepEqual(scheduled(broken), [urgent]);
+  const recovery = await put("alpha", "restore-main", { priority: 5, track: "ci-recovery" });
+  assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [recovery]);
+  outcome("alpha", alpha, "green-main", "pass", "ci", "--main-ci");
+  assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [urgent]);
+  await write(repositories.alpha, "dirty.md", "dirty primary\n");
+  assert.deepEqual(scheduled(plan(1, "2026-01-12T12:02:00Z")), [urgent]);
+  assert.ok(excludedBy(plan(), "alpha", "project_check_failed"));
+});
+
+fixtureTest("portfolio counts both repositories' active Now briefs against the global Driver cap", async (t) => {
+  const { put, plan, invoke, budget } = await portfolioFixture(t);
+  await put("alpha", "active-alpha", {}, "now");
+  await put("beta", "active-beta", {}, "now");
+  await put("alpha", "next-alpha");
+  const beta = await put("beta", "next-beta");
+  budget(["--project", "alpha", "--daily-runs", "1", "--record-run", "active-run"]);
+  const withSlot = plan(3);
+  assert.equal(withSlot.activeDrivers, 2);
+  assert.equal(withSlot.availableSlots, 1);
+  assert.deepEqual(scheduled(withSlot), [beta]);
+  const saturated = plan(1);
+  assert.equal(saturated.activeDrivers, 2);
+  assert.equal(saturated.availableSlots, 0);
+  assert.deepEqual(scheduled(saturated), []);
+  assert.equal(saturated.topSingle, null);
+  assert.ok(excludedBy(saturated, "beta", "driver_limit"));
+  const legacy = JSON.parse(invoke("wave-plan", "--project", "beta", "--max-drivers", "1", "--json"));
+  assert.equal(legacy.activeDrivers, undefined);
+  assert.deepEqual(scheduled(legacy), [beta]);
+});
+
+fixtureTest("portfolio rejects future writes and isolates future persisted ledger entries on live reads", async (t) => {
+  const { put, records, plan, portfolio, budget, outcome } = await portfolioFixture(t);
+  const alpha = await put("alpha", "next-alpha");
+  const beta = await put("beta", "next-beta");
+  const future = new Date(Date.now() + 86_400_000).toISOString();
+  const project = ["--project", "alpha"];
+  const usage = [...project, "--record-run", "usage"];
+  const reset = [...project, "--change", alpha];
+  const failure = [...reset, "--event", "failure", "--outcome", "fail", "--stage", "ci", "--reason", "failed checks"];
+  const clockError = /more than 60 seconds ahead/;
+  assert.throws(() => budget(usage, future), clockError);
+  assert.throws(() => portfolio("circuit-record", failure, future), clockError);
+  assert.throws(() => portfolio("circuit-reset", reset, future), clockError);
+  assert.deepEqual(await readdir(records), []);
+  budget(usage);
+  outcome("alpha", alpha, "failure", "fail", "ci");
+  for (const kind of ["budget", "circuit"]) {
+    const file = `portfolio-alpha-${kind}.json`;
+    const record = JSON.parse(await read(records, file));
+    record.entries[0].at = Date.parse(future);
+    await write(records, file, JSON.stringify(record));
+  }
+  const live = plan(3, null);
+  assert.ok(excludedBy(live, "alpha", "budget_unavailable"));
+  assert.ok(excludedBy(live, "alpha", "circuit_unavailable"));
+  assert.deepEqual(scheduled(live), [beta]);
+  assert.throws(() => budget(["--all-projects"], null), (error) => error.status === 1 && clockError.test(error.stdout));
+  assert.throws(() => budget([...project, "--record-run", "new-usage"], null), clockError);
+  assert.throws(() => portfolio("circuit-reset", reset, null), clockError);
+  assert.ok(scheduled(plan()).includes(alpha));
+});
+
+fixtureTest("portfolio rolling budgets warn, pause and isolate broken budget records", async (t) => {
+  const { put, records, plan, budget } = await portfolioFixture(t);
+  const alpha = await put("alpha", "alpha");
+  const beta = await put("beta", "beta");
+  const set = ["--project", "alpha"];
+  budget([...set, "--daily-usd", "10", "--weekly-usd", "20", "--daily-runs", "5", "--weekly-runs", "10"]);
+  const run = [...set, "--record-run", "usage-one", "--spend-usd", "8", "--runs", "4"];
+  budget(run);
+  budget(run);
+  let snapshot = plan();
+  assert.ok(scheduled(snapshot).includes(alpha));
+  assert.deepEqual(snapshot.portfolio.projects.alpha.budget.signals.map(({ metric, level }) => [metric, level]),
+    [["usd", "warning"], ["runs", "warning"]]);
+  budget([...set, "--record-run", "usage-two", "--spend-usd", "2"]);
+  snapshot = plan();
+  assert.deepEqual(scheduled(snapshot), [beta]);
+  assert.ok(excludedBy(snapshot, "alpha", "budget_paused"));
+  const nextDay = "2026-01-13T12:00:00Z";
+  const [reset] = budget(["--all-projects"], nextDay).projects;
+  assert.deepEqual(reset.usage, { daily: { usd: 0, runs: 0 }, weekly: { usd: 10, runs: 5 } });
+  assert.ok(scheduled(plan(3, nextDay)).includes(alpha));
+  budget([...set, "--record-run", "weekly-usage", "--spend-usd", "10", "--runs", "5"], "2026-01-14T12:00:00Z");
+  const weekly = plan(3, "2026-01-15T12:00:00Z");
+  assert.deepEqual(scheduled(weekly), [beta]);
+  assert.deepEqual(weekly.portfolio.projects.alpha.budget.signals.map(({ window, level }) => [window, level]),
+    [["weekly", "paused"], ["weekly", "paused"]]);
+  assert.ok(scheduled(plan(3, "2026-01-21T12:00:00Z")).includes(alpha));
+  const file = "portfolio-alpha-budget.json";
+  await write(records, file, '{"schema_version":1}');
+  assert.deepEqual(scheduled(plan()), [beta]);
+  assert.ok(excludedBy(plan(), "alpha", "budget_unavailable"));
+  assert.throws(() => budget([...set, "--daily-usd", "1"]), /Invalid portfolio ledger/);
+  await rm(path.join(records, file));
+  await mkdir(path.join(records, file));
+  assert.deepEqual(scheduled(plan()), [beta]);
+  assert.ok(excludedBy(plan(), "alpha", "budget_unavailable"));
+});
+
+fixtureTest("portfolio circuit quarantine clears only the applicable streak and isolates corrupt records", async (t) => {
+  const { put, records, plan, portfolio, outcome } = await portfolioFixture(t);
+  const alpha = await put("alpha", "alpha");
+  const alternate = await put("alpha", "alternate");
+  const beta = await put("beta", "beta");
+  outcome("alpha", alpha, "failed1", "fail");
+  outcome("alpha", alpha, "failed2", "fail", "review");
+  const tripped = plan();
+  assert.deepEqual(new Set(scheduled(tripped)), new Set([alternate, beta]));
+  assert.match(tripped.excluded.find(({ brief }) => brief.changeId === alpha).blockers[0].detail, /review: failed2 evidence/);
+  outcome("alpha", alternate, "failed3", "fail");
+  const projectTripped = plan();
+  assert.deepEqual(scheduled(projectTripped), [beta]);
+  assert.ok(excludedBy(projectTripped, "alpha", "project_quarantined"));
+  portfolio("circuit-record", ["--project", "alpha", "--project-failures", "4", "--brief-failures", "3"]);
+  assert.ok(excludedBy(plan(), "alpha", "project_quarantined"));
+  portfolio("circuit-reset", ["--project", "alpha", "--reason", "Resolved project issue"]);
+  assert.deepEqual(new Set(scheduled(plan())), new Set([alternate, beta]));
+  portfolio("circuit-reset", ["--project", "alpha", "--change", alpha]);
+  assert.ok(scheduled(plan()).includes(alpha));
+  outcome("alpha", alpha, "failed4", "fail");
+  outcome("alpha", alpha, "passed1", "pass");
+  outcome("alpha", alpha, "failed5", "fail");
+  const healthy = plan().portfolio.projects.alpha.circuit;
+  assert.equal(healthy.project.failures, 1);
+  assert.equal(healthy.briefs[alpha].failures, 1);
+  assert.ok(scheduled(plan()).includes(alpha));
+
+  const file = "portfolio-alpha-circuit.json";
+  await write(records, file, "{");
+  assert.deepEqual(scheduled(plan()), [beta]);
+  assert.ok(excludedBy(plan(), "alpha", "circuit_unavailable"));
+  assert.throws(() => portfolio("circuit-reset", ["--project", "alpha"]), /JSON|property|position/i);
+  await rm(path.join(records, file));
+  await mkdir(path.join(records, file));
+  assert.ok(excludedBy(plan(), "alpha", "circuit_unavailable"));
+});
 
 fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async () => {
   const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
@@ -435,15 +655,18 @@ fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming pre
   const baselinePath = "_meta/baseline/1.json";
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
-  delete ownership[added];
-  await rm(path.join(root, added));
+  const additions = [added, "scripts/wiki-portfolio.mjs"];
+  for (const file of additions) {
+    delete ownership[file];
+    await rm(path.join(root, file));
+  }
   const manifest = JSON.stringify(ownership, null, 2) + "\n";
   await write(root, runtimePath, manifest);
-  const previous = canonicalBaseline(baseline.manifest.filter(({ path }) => path !== added));
+  const previous = canonicalBaseline(baseline.manifest.filter(({ path }) => !additions.includes(path)));
   await write(root, baselinePath, JSON.stringify({ ...baseline, skill_version: "1.10.3", ...previous }, null, 2) + "\n");
   const preview = upgradeVault(root, { dryRun: true });
   assert.ok(preview.previewId, preview.conflicts.join("\n"));
-  assert.deepEqual(preview.changes.filter(({ action }) => action === "create").map(({ path }) => path), [added]);
+  assert.deepEqual(preview.changes.filter(({ action }) => action === "create").map(({ path }) => path), additions);
   await write(root, added, "// independently managed\n");
   assert.throws(() => upgradeVault(root, { dryRun: true }), /Unowned runtime path: scripts\/wiki-env-probe\.mjs/);
 });
@@ -455,7 +678,8 @@ fixtureTest("1.10.1 runtime ownership allows only absent paths for newly extract
   boot(initVault, root);
   const runtimePath = "scripts/runtime-manifest.json";
   const baselinePath = "_meta/baseline/1.json";
-  const additions = ["scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs"];
+  const additions = ["scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs",
+    "scripts/wiki-env-probe.mjs", "scripts/wiki-portfolio.mjs"];
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
   for (const file of additions) {
@@ -484,7 +708,8 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   const previous = JSON.parse(await read(root, baselinePath));
   const runtime = JSON.parse(await read(root, runtimePath));
   const additions = new Set([claimPath, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
-    "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs"]);
+    "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
+    "scripts/wiki-portfolio.mjs"]);
   for (const file of additions) {
     delete runtime[file];
     await rm(path.join(root, file));
@@ -504,7 +729,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.13.0");
+  assert.equal(upgraded.recorded.skill_version, "1.14.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

@@ -17,6 +17,116 @@ import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
+fixtureTest("Refinery serializes one origin and requires bound rebase, gates, merge and main CI", async (t) => {
+  const root = await scratch(t);
+  const upstream = path.join(root, "origin");
+  const repo = path.join(root, "candidate");
+  const sibling = path.join(root, "sibling");
+  const records = path.join(root, "records");
+  await mkdir(upstream);
+  await mkdir(records, { mode: 0o700 });
+  privateFixtureDirectory(records);
+  gitIn(upstream, "init", "-qb", "main");
+  for (const [file, text] of [["candidate.txt", "old\n"], ["main.txt", "old\n"], ["versions.txt", "approved\n"]]) {
+    await write(upstream, file, text);
+  }
+  gitIn(upstream, "add", "--all");
+  commitFixture(upstream);
+  gitIn(root, "clone", "-q", upstream, repo);
+  gitIn(root, "clone", "-q", upstream, sibling);
+  for (const checkout of [repo, sibling, upstream]) {
+    gitIn(checkout, "config", "user.name", "Refinery Test");
+    gitIn(checkout, "config", "user.email", "refinery@example.com");
+  }
+  gitIn(repo, "switch", "-qc", "candidate");
+  await write(repo, "candidate.txt", "new\n");
+  gitIn(repo, "commit", "-qam", "candidate change");
+  const initial = gitIn(repo, "rev-parse", "HEAD");
+  const cli = fileURLToPath(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
+  const invoke = (checkout, action, ...args) => JSON.parse(run(process.execPath,
+    [cli, "refinery", action, "--repo", checkout, "--records-root", records, ...args]));
+  const acquire = (checkout, candidate) => invoke(checkout, "acquire", "--candidate", candidate,
+    "--gate", "tests", "--gate", "build", "--companion", "versions.txt");
+
+  const { record } = acquire(repo, "candidate");
+  const claim = record.claim;
+  const act = (action, ...args) => invoke(repo, action, "--claim", claim, ...args);
+  const advance = (stage, evidence) => act("advance", "--stage", stage, "--evidence", JSON.stringify(evidence));
+  assert.equal(record.initial_head, initial);
+  assert.equal(invoke(sibling, "inspect").record.claim, claim);
+  assert.throws(() => acquire(sibling, "sibling"), /holds the active/);
+  assert.throws(() => invoke(sibling, "release", "--claim", claim), /candidate checkout/);
+  assert.throws(() => act("release"), /green CI/);
+  assert.throws(() => act("check-merge"), /verified candidate/);
+  assert.throws(() => advance("verified", {}), /stages must advance in order/);
+
+  await write(upstream, "main.txt", "fresh main\n");
+  gitIn(upstream, "commit", "-qam", "main advanced");
+  gitIn(repo, "fetch", "-q", "origin", "main");
+  const base = gitIn(repo, "rev-parse", "origin/main");
+  assert.throws(() => advance("rebased", { head: initial, base, companions: ["versions.txt"], reference: "rebase" }), /clean and rebased/);
+  gitIn(repo, "rebase", "origin/main");
+  const head = gitIn(repo, "rev-parse", "HEAD");
+  const rebase = { head, base, companions: ["versions.txt"], reference: "reviewed companion scope" };
+  assert.throws(() => advance("rebased", { ...rebase, companions: [] }), /approved companion/);
+  await write(repo, "outside.txt", "off-scope\n");
+  gitIn(repo, "add", "outside.txt");
+  gitIn(repo, "commit", "-qm", "off-scope change");
+  assert.throws(() => advance("rebased", { ...rebase, head: gitIn(repo, "rev-parse", "HEAD") }), /outside the candidate/);
+  gitIn(repo, "reset", "--hard", head);
+  advance("rebased", rebase);
+  const passed = { status: "passed", reference: "local gate evidence" };
+  assert.throws(() => advance("verified", { head, gates: { tests: passed } }), /Every required gate/);
+  advance("verified", { head, gates: { tests: passed, build: passed } });
+  assert.throws(() => advance("merged", { head, candidate: head, reference: "merge record" }), /refreshed origin\/main/);
+  gitIn(repo, "fetch", "-q", "origin", "main");
+  assert.equal(act("check-merge").merge_ready, true);
+
+  gitIn(upstream, "fetch", "-q", repo, "candidate");
+  gitIn(upstream, "merge", "--no-ff", "-qm", "protected merge fixture", "FETCH_HEAD");
+  const integrated = gitIn(upstream, "rev-parse", "HEAD");
+  gitIn(repo, "fetch", "-q", "origin", "main");
+  assert.throws(() => advance("merged", { head: base, candidate: head, reference: "wrong merge" }), /integrated head/);
+  advance("merged", { head: integrated, candidate: head, reference: "protected merge record" });
+  assert.throws(() => act("release"), /green CI/);
+  assert.throws(() => advance("green", { head, status: "green", reference: "candidate CI" }), /exact integrated head/);
+  assert.throws(() => advance("green", { head: integrated, status: "red", reference: "main CI" }), /Green main CI/);
+  advance("green", { head: integrated, status: "green", reference: "integrated main CI" });
+  const released = act("release").record;
+  assert.ok(released.released_at);
+  assert.deepEqual(released.checklist.map(({ stage }) => stage), ["rebased", "verified", "merged", "green"]);
+  const next = acquire(sibling, "sibling");
+  assert.notEqual(next.record.claim, claim);
+  const reason = ["--reason", "Candidate withdrawn"];
+  assert.throws(() => invoke(sibling, "abandon", ...reason), /claim for this candidate checkout/);
+  assert.throws(() => invoke(repo, "abandon", "--claim", next.record.claim, ...reason), /claim for this candidate checkout/);
+  assert.throws(() => invoke(repo, "abandon", "--force"), /non-empty --reason/);
+  assert.throws(() => invoke(repo, "abandon", "--force", "--reason", "   "), /non-empty --reason/);
+  const abandoned = invoke(sibling, "abandon", "--claim", next.record.claim, ...reason).record;
+  assert.equal(abandoned.outcome, "abandoned");
+  assert.equal(abandoned.abandon_reason, "Candidate withdrawn");
+  assert.ok(abandoned.released_at >= abandoned.acquired_at);
+  assert.deepEqual(invoke(repo, "inspect").record, abandoned);
+  assert.throws(() => invoke(repo, "abandon", "--force", ...reason), /requires an active claim/);
+  const blocked = acquire(repo, "blocked");
+  const recovered = invoke(sibling, "abandon", "--force", "--reason", "Claimant lost its checkout").record;
+  assert.equal(recovered.claim, blocked.record.claim);
+  assert.equal(recovered.outcome, "abandoned");
+  assert.equal(recovered.abandon_reason, "Claimant lost its checkout");
+  const successor = acquire(sibling, "successor");
+  assert.notEqual(successor.record.claim, recovered.claim);
+  assert.equal(successor.record.released_at, null);
+  const file = `refinery-${next.repository}.json`;
+  await write(records, file, JSON.stringify({ ...successor.record, released_at: successor.record.acquired_at }));
+  assert.throws(() => acquire(repo, "candidate"), /Refinery record is corrupt/);
+  await write(records, file, "{");
+  assert.throws(() => invoke(repo, "inspect"), /Refinery record is corrupt/);
+  assert.throws(() => invoke(repo, "abandon", "--force", ...reason), /Refinery record is corrupt/);
+  await rm(path.join(records, file));
+  await mkdir(path.join(records, file));
+  assert.throws(() => acquire(repo, "candidate"), /confined regular file/);
+});
+
 fixtureTest("serialized publication rebase reconciles a companion and invalidates the prepared head", async t => {
   const repo = await scratch(t);
   gitIn(repo, "init", "-qb", "main");

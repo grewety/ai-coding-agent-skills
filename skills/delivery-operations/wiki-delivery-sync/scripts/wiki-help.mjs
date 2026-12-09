@@ -47,6 +47,9 @@ Commands:
   reconcile   Compare briefs/now/ against local Git; use --online for GitHub
   overlap-check  Verify candidate scopes, dependencies and optional remote overlap evidence
   wave-plan   Recommend a read-only Driver wave and list wiki observations
+  budget-status  Inspect rolling project budgets or explicitly record limits, usage or dispatch
+  circuit-record  Record a project outcome or configure failure thresholds
+  circuit-reset   Reset a project or brief failure streak
   wave-recap  Audit retained wave verification and friction evidence
   doctor      Run local preflight; use --online to check GitHub authentication
 
@@ -199,12 +202,43 @@ Example:
 
   "wave-plan": `Usage:
   node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
+  node scripts/wiki.mjs wave-plan --all-projects --portfolio [--max-drivers <n>] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
 
 Plan from open next briefs after verifying clean primary checkouts. The default driver limit is 3. Use --emit-prompt
 for an advisory Decision Card, or combine it with --json to include the card
 in the JSON result. Use --emit-handover for compact advisory JSON. Provide
 --project, --evidence-root and --wave-record to include audited friction hints.
-Online planning refreshes private evidence. Planning performs no authoritative writes or launches.`,
+Online single-project planning refreshes private evidence. Portfolio planning is
+local, uses an existing private RECORDS_ROOT outside Git, counts Now briefs
+against the global Driver cap and skips repositories with invalid ledgers,
+paused budgets or quarantined work. Recommendations
+require separate confirmation and dispatch authority.`,
+
+  "budget-status": `Usage:
+  node scripts/wiki.mjs budget-status (--project <name> | --all-projects) [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
+
+With --project, set caps using --daily-usd, --weekly-usd, --daily-runs and
+--weekly-runs (positive values or none). Set --warn-pct and --pause-pct as
+integer percentages (defaults 80 and 100). USD values support six decimals.
+Use --record-run <event-id> [--spend-usd <amount>] [--runs <n>] to record usage
+(default one run and zero USD). Use --record-dispatch <event-id> separately
+after an authorized dispatch to record scheduling history. Event IDs are
+unique per ledger, and retries must match the original evidence.
+Writes are private and atomic. Live reads and all writes reject ledger times
+more than 60 seconds ahead of the wall clock. RECORDS_ROOT supplies the default path.`,
+
+  "circuit-record": `Usage:
+  node scripts/wiki.mjs circuit-record --project <name> --change <id> --event <event-id> --outcome <pass|fail> --stage <verification|review|ci> --reason <text> [--main-ci] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
+
+Use --main-ci with ci only for the integrated main CI signal.
+Set --brief-failures <n> or --project-failures <n> to change thresholds
+(defaults 2 and 3). Thresholds can be set independently of an outcome.`,
+
+  "circuit-reset": `Usage:
+  node scripts/wiki.mjs circuit-reset --project <name> [--change <id>] [--reason <text>] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
+
+Reset the project streak or the selected brief's streak. This leaves any
+recorded main CI signal in place. RECORDS_ROOT supplies the default path.`,
 
   "wave-recap": `Usage:
   node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--write-recap] [--write-briefs] [--root <dir>]

@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.13.0
+version: 1.14.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -49,6 +49,15 @@ and Git evidence before retrying a conflict on the same brief.
 OpenSpec `tasks.md` remains the task authority.
 
 ### Plan a Driver wave
+
+Use `wave-plan --all-projects --portfolio --json` with an owner-private
+`RECORDS_ROOT` outside Git to plan across registered repositories. Prioritize
+urgent or security briefs and marked recovery work for broken main CI, then
+loop-improvement track and numeric priority. Prefer the least recently
+dispatched repository within a priority class. Active Now briefs already
+occupy global Driver slots. Review the budget and circuit dispositions with
+the existing brief, overlap and authority checks before dispatch. Use `budget-status`,
+`circuit-record` and `circuit-reset` for explicitly authorized ledger updates.
 
 Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified
 vault. Omit `--project` to consider all projects. The CLI recommends one wave

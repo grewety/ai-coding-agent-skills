@@ -6,6 +6,7 @@ import { locateActiveBrief, readLaneBriefs, readShippedBriefs, requireProject } 
 import { createOverlapCheck, lintNextBriefs } from "./wiki-overlap.mjs";
 import { ClaimRefusal, claimProjectConfigured, claimProjection, renewalDecision, runClaim } from "./wiki-claims.mjs";
 import { readRuntime } from "./wiki-runtime.mjs";
+import { portfolioBlockers, portfolioCheckouts, portfolioState, portfolioUrgency, recommendPortfolio } from "./wiki-portfolio.mjs";
 
 const openStatuses = new Set(["brief", "ready"]);
 const incompleteScope = new Set(["unknown_scope", "companion_only_scope", "unresolved_scope"]);
@@ -80,7 +81,8 @@ function assessProject(root, project, next, eligible, excluded, options, claims)
       if (!scope.declaresDependencies) {
         incomplete.push({ type: "missing_dependencies", detail: `${brief.changeId} is missing depends_on; declare full brief IDs or none.` });
       }
-      eligible.push({ brief: { ...brief, sourceSha256: scope.sourceSha256 }, incomplete, compare });
+      eligible.push({ brief: { ...brief, sourceSha256: scope.sourceSha256 }, incomplete, compare,
+        ...portfolioUrgency(scope.sourceData) });
     } catch (error) {
       exclude("brief_check_failed", diagnostic(error));
     }
@@ -195,18 +197,34 @@ function readObservations(root) {
   return { observations: observations.sort(rank), observationDiagnostics: diagnostics };
 }
 
-export function planWave(root, { project, maxDrivers = "3", readinessLint = false, ...options } = {}) {
+export function planWave(root, { project, maxDrivers = "3", readinessLint = false, portfolio = false, ...options } = {}) {
   const limit = Number(maxDrivers);
   if (!/^[1-9]\d*$/.test(maxDrivers) || !Number.isSafeInteger(limit)) {
     throw new Error("Expected --max-drivers to be a positive safe integer. Use --help for usage.");
   }
-  const projects = project === undefined ? projectNames(root) : [requireProject(root, project, "wave-plan")];
+  if (portfolio && (project !== undefined || options.online)) throw new Error("Portfolio planning is local and covers all projects.");
+  const projects = project === undefined ? projectNames(root).filter((name) => !portfolio || name !== "wiki") :
+    [requireProject(root, project, "wave-plan")];
+  const state = portfolio && portfolioState(options.recordsRoot, projects, options.now);
+  const failed = portfolio && portfolioCheckouts(root, projects);
+  // Count occupied slots even when a project's budget, circuit or binding blocks new dispatch.
+  const activeDrivers = portfolio ? projects.reduce((total, name) =>
+    total + readLaneBriefs(root, name, "now", { includeInvalid: true }).length, 0) : 0;
+  const availableSlots = Math.max(0, limit - activeDrivers);
   const eligible = [];
   const excluded = [];
   const readiness = [];
   const claims = Object.create(null);
   let nextCount = 0;
   for (const name of projects) {
+    if (portfolio) {
+      const blockers = portfolioBlockers(state.get(name));
+      if (failed.has(name)) blockers.push({ type: "project_check_failed", detail: failed.get(name) });
+      if (blockers.length) {
+        excluded.push({ brief: { project: name, changeId: null }, blockers });
+        continue;
+      }
+    }
     if (readinessLint) {
       try {
         readiness.push(...lintNextBriefs(root, name).map((message) => ({ project: name, message })));
@@ -227,8 +245,17 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     nextCount += next.length;
     if (next.length) assessProject(root, name, next, eligible, excluded, options, claims);
   }
-  eligible.sort((a, b) => rank(a.brief, b.brief));
-  const recommendation = recommend(eligible, excluded, limit, nextCount);
+  let candidates = eligible;
+  if (portfolio) {
+    candidates = eligible.filter(({ brief }) => {
+      const blockers = portfolioBlockers(state.get(brief.project), brief.changeId);
+      if (blockers.length) excluded.push({ brief, blockers });
+      return blockers.length === 0;
+    });
+  }
+  candidates.sort((a, b) => rank(a.brief, b.brief));
+  const result = portfolio ? recommendPortfolio(candidates, excluded, availableSlots, state, comparePair) :
+    { recommendation: recommend(candidates, excluded, limit, nextCount), topSingle: candidates[0]?.brief ?? null };
   const decouplingHints = [];
   for (const { brief, blockers } of excluded) {
     for (const { briefs, coarsePath } of blockers) {
@@ -240,8 +267,8 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   return {
     project: project ?? null,
     maxDrivers: limit,
-    recommendation,
-    topSingle: eligible[0]?.brief ?? null,
+    ...result,
+    ...(portfolio && { activeDrivers, availableSlots, portfolio: { projects: Object.fromEntries(state) } }),
     excluded: excluded.sort((a, b) => rank(a.brief, b.brief)),
     decouplingHints,
     ...(Object.keys(claims).length && { claims }),
@@ -302,6 +329,11 @@ export function renderWavePlan(result, { prompt = false } = {}) {
     if (evidence.result === "expired") lines.push(`Expired claim — ${id}`);
   }
   for (const warning of result.readiness ?? []) lines.push(`Readiness (${warning.project}) — ${warning.message}`);
+  if (result.portfolio) lines.push(`Drivers — ${result.activeDrivers} active, ${result.availableSlots} slots available.`);
+  for (const [project, { budget, circuit }] of Object.entries(result.portfolio?.projects ?? {})) {
+    if (circuit.main_ci?.broken) lines.push(`Broken main CI (${project}) — ${circuit.main_ci.cause}`);
+    for (const signal of budget.signals ?? []) lines.push(`Budget ${signal.level} (${project}) — ${signal.window} ${signal.metric} ${signal.used}/${signal.cap}`);
+  }
   if (topSingle) {
     const pick = recommendation.briefs.map(label).join(", ");
     lines.push(prompt ? `1. Recommended ${recommendation.mode} wave — ${pick}` : `Recommended ${recommendation.mode} wave — ${pick}`);
@@ -313,6 +345,9 @@ export function renderWavePlan(result, { prompt = false } = {}) {
   if (recommendation.sharedCompanions.length) {
     const project = recommendation.briefs[0].project;
     lines.push(`Shared companions — ${recommendation.sharedCompanions.join(", ")}. Apply the Parallelism & Conflict Playbook in projects/${project}/PROJECT.md on rebase.`);
+  }
+  for (const [project, companions] of Object.entries(recommendation.companionsByProject ?? {})) {
+    lines.push(`Shared companions (${project}) — ${companions.join(", ")}. Apply the project's Parallelism & Conflict Playbook on rebase.`);
   }
   for (const blocker of (recommendation.blockers ?? []).slice(1)) lines.push(`- ${blocker.detail}`);
   lines.push("", "Wiki later observations for possible promotion");
