@@ -47,6 +47,7 @@ import {
   requireChangeId, requireDate, requireProject, requireSingleLine,
 } from "./wiki-briefs.mjs";
 import { help, subcommandHelp } from "./wiki-help.mjs";
+import { envProbe, initOverview, renderOverview } from "./wiki-env-probe.mjs";
 
 export { briefMove, briefNew, briefShip, locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 
@@ -104,6 +105,7 @@ function parseWikiArgs(args) {
       ttl: { type: "string" },
       "readiness-lint": { type: "boolean" },
       json: { type: "boolean", default: false },
+      report: { type: "boolean" },
       help: { type: "boolean", short: "h", default: false },
     },
   };
@@ -179,6 +181,14 @@ function main() {
 
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
+    if (command === "env-probe") {
+      if (positionals.length !== 1 || optionNames.some((name) => !["root", "json", "report"].includes(name)) ||
+          (values.json && values.report)) throw new Error(subcommandHelp[command]);
+      const observation = envProbe(selectedRoot);
+      console.log(values.json ? JSON.stringify(observation, null, 2) : renderOverview(observation));
+      return;
+    }
+    if (values.report) throw new Error("--report requires env-probe");
     const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
     if (values["records-root"] !== undefined && !["runtime-state", "view", "reconcile"].includes(command)) {
       throw new Error("--records-root requires runtime-state, view or reconcile");
@@ -228,7 +238,9 @@ function main() {
         result.doctor = doctor(root);
         result.reconcile = reconcile(root);
       }
-      console.log(JSON.stringify(result, null, 2));
+      const overview = command === "init" && !options.dryRun && !result.conflicts?.length ? initOverview(root) : null;
+      console.log(JSON.stringify(overview && values.json ? { ...result, overview } : result, null, 2));
+      if (overview && !values.json) console.log(overview);
       if (result.conflicts?.length) process.exitCode = 1;
       return;
     }

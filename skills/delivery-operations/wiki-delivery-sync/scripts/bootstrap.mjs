@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { initOverview } from "./wiki-env-probe.mjs";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -199,6 +200,7 @@ export async function bootstrap(args) {
       runWiki(["project-add", "--root", root, "--project", key, "--repository", repository, "--repository-root", repositoryRoot,
         ...(repositoryHost ? ["--repository-host", repositoryHost] : []), "--confirm"]);
     }
+    if (!process.exitCode) console.log(initOverview(root));
   } finally {
     prompt?.close();
   }

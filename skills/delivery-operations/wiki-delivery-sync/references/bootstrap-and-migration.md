@@ -118,6 +118,10 @@ the selected vault for asset extraction and scaffold previews.
    supported authenticated host, run `doctor --online` and
    `reconcile --online` with the same explicit vault root.
 
+Follow [local environment onboarding](local-environment-onboarding.md) after
+registration to inventory the host, approve a private note and review the
+Configuration Overview Report.
+
 ## Upgrade a customized vault
 
 1. Run `doctor --json` and `upgrade --dry-run` with the explicit vault root.

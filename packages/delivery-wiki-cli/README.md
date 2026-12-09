@@ -33,6 +33,7 @@ npx @grewety/delivery-wiki init ~/delivery-wiki \
 | `init <dir>` | Preview or initialize a new delivery wiki vault and baseline provenance |
 | `project-add` | Register a repository project inside an existing vault (vault-only writes) |
 | `upgrade` | Preview or refresh an unmodified managed vault runtime |
+| `env-probe` | Inspect local host and vault configuration offline, as a report or JSON |
 | `doctor` | Run local preflight checks (`--online` to verify GitHub auth) |
 | `reconcile` | Compare active `briefs/now/` against live Git (and GitHub with `--online`) |
 | `view` | Render a terminal summary of release-train lanes |
@@ -48,6 +49,7 @@ Example day-2 commands:
 npx @grewety/delivery-wiki doctor --root ~/delivery-wiki --json
 npx @grewety/delivery-wiki reconcile --root ~/delivery-wiki
 npx @grewety/delivery-wiki upgrade --root ~/delivery-wiki --dry-run
+npx @grewety/delivery-wiki env-probe --root ~/delivery-wiki --report
 npx @grewety/delivery-wiki view --root ~/delivery-wiki
 ```
 

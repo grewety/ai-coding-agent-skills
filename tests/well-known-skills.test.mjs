@@ -50,7 +50,7 @@ test("well-known build publishes every skill and all advertised files", async ()
         assert.ok(skill.files.length <= 50);
       }
       if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 42);
-      if (skill.name === "wiki-delivery-sync") assert.equal(skill.files.length, 32);
+      if (skill.name === "wiki-delivery-sync") assert.equal(skill.files.length, 34);
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
@@ -105,12 +105,13 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.10.3");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.11.0");
     assert.deepEqual([...wiki.files].sort(), [
       "SKILL.md",
       "assets/pre-commit",
       "references/bootstrap-and-migration.md",
       "references/closeout.md",
+      "references/local-environment-onboarding.md",
       "references/runtime-provenance.md",
       "references/wave-friction.md",
       "scripts/bootstrap.mjs",
@@ -121,6 +122,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/wiki-briefs.mjs",
       "scripts/wiki-check.mjs",
       "scripts/wiki-claims.mjs",
+      "scripts/wiki-env-probe.mjs",
       "scripts/wiki-help.mjs",
       "scripts/wiki-overlap.mjs",
       "scripts/wiki-publication-evidence.mjs",
