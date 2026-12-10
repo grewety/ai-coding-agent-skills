@@ -207,22 +207,23 @@ function circuitStatus(record, now, through = now) {
     briefs: Object.fromEntries(briefs), main_ci: main, limits };
 }
 
-function safeStatus(root, project, kind, getStatus, now, realClock) {
+function safeStatus(root, project, kind, getStatus, now, realClock, strictClock = false) {
   const through = realClock ? now + clockSkew : now;
-  try { return getStatus(ledger(root, project, kind, realClock ? through : Infinity), now, through); }
+  const latest = strictClock ? Date.now() : realClock ? through : Infinity;
+  try { return getStatus(ledger(root, project, kind, latest), now, through); }
   catch (error) {
     const detail = error.message === futureEntry ? ` ${futureEntry}` : "";
     return { project, error: `${kind} ledger is invalid or unreadable for ${project}.${detail} Reconcile the private record before dispatch.` };
   }
 }
 
-export function portfolioState(recordsRoot, projects, explicitNow) {
-  const root = privateRecordsRoot(recordsRoot);
+export function portfolioState(recordsRoot, projects, explicitNow, { validatedRoot = false, strictClock = false } = {}) {
+  const root = validatedRoot ? recordsRoot : privateRecordsRoot(recordsRoot);
   const now = portfolioClock(explicitNow);
   const realClock = explicitNow === undefined;
   return new Map(projects.map((project) => [project, {
-    budget: safeStatus(root, project, "budget", budgetStatus, now, realClock),
-    circuit: safeStatus(root, project, "circuit", circuitStatus, now, realClock),
+    budget: safeStatus(root, project, "budget", budgetStatus, now, realClock, strictClock),
+    circuit: safeStatus(root, project, "circuit", circuitStatus, now, realClock, strictClock),
   }]));
 }
 
@@ -234,8 +235,8 @@ export function portfolioUrgency(data) {
   };
 }
 
-export function portfolioCheckouts(vault, projects) {
-  const inventory = checkoutInventory(vault);
+export function portfolioCheckouts(vault, projects, verified = new Map(), { unscopedFallback = projects.length === 1 } = {}) {
+  const inventory = checkoutInventory(vault, { verifySelected: false });
   const problems = primaryCheckoutProblems(inventory, "Wiki");
   need(problems.length === 0, problems.join("\n"));
   const local = localWikiBindings(vault, inventory);
@@ -255,10 +256,11 @@ export function portfolioCheckouts(vault, projects) {
         continue;
       }
       repositories.set(key, project);
-      const bound = findLocalBinding(local, "Target Repository", project, projects.length === 1 ? "$REPO_ROOT" : null, repo);
+      const bound = findLocalBinding(local, "Target Repository", project, unscopedFallback ? "$REPO_ROOT" : null, repo);
       need(bound && boundRepositoryState(bound, repo, host) === "verified", "Primary checkout binding is missing or unverified.");
-      need(primaryCheckoutProblems(checkoutInventory(bound), project, { product: true }).length === 0,
+      need(primaryCheckoutProblems(checkoutInventory(bound, { verifySelected: false }), project, { product: true }).length === 0,
         "Primary checkout is dirty, on an unexpected branch, or has stale worktree registrations.");
+      verified.set(project, { root: bound, repository: repo, host });
     } catch (error) {
       failed.set(project, error.code ? "A required repository or project file could not be read." :
         error.message.split("\n", 1)[0].replace(/[\x00-\x1f\x7f]/g, " "));

@@ -51,12 +51,25 @@ Commands:
   circuit-record  Record a project outcome or configure failure thresholds
   circuit-reset   Reset a project or brief failure streak
   wave-recap  Audit retained wave verification and friction evidence
+  heartbeat   Check for dispatchable work and measure improvement signals offline
+  portfolio-digest  Render a daily or weekly Portfolio Improvement Ledger
   doctor      Run local preflight; use --online to check GitHub authentication
 
 Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
 `;
 
 export const subcommandHelp = {
+  heartbeat: `Usage:
+  node scripts/wiki.mjs heartbeat [--all-projects | --project <name>] [--online] [--propose-later] [--max-proposals <n>] [--pause-file <path>] [--records-root <dir>] [--max-drivers <n>] [--now <iso>] [--root <dir>] [--json]
+
+Return schema-versioned advisory JSON with halt, dispatch or noop. Offline and
+read-only by default. --online reads main CI. --propose-later stages at most
+three qualifying Later briefs by default. Dispatch still requires Supervisor admission.`,
+  "portfolio-digest": `Usage:
+  node scripts/wiki.mjs portfolio-digest [--all-projects | --project <name>] [--period daily|weekly] [--since <iso-date>] [--records-root <dir>] [--now <iso>] [--write] [--root <dir>] [--json]
+
+Print an offline summary of shipped changes, measured ROI, budget, circuits
+and pending decisions. --write also saves the dated Markdown ledger in logs/.`,
   "env-probe": `Usage: node scripts/wiki.mjs env-probe [--root <dir>] [--json | --report]
 
 Inspect the local vault and host offline, including optional Orca and Herdr workspace

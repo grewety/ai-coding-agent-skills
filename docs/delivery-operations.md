@@ -6,6 +6,70 @@ The Supervisor logs safe, reversible decisions made within existing grants and
 runs a seven-question retrospective after every wave. See the
 [self-improvement loop](../skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md).
 
+## Dormant heartbeat and portfolio digest
+
+Run these examples from a selected vault with a private absolute
+`RECORDS_ROOT`. The two commands read local evidence by default.
+
+```sh
+node scripts/wiki.mjs heartbeat --all-projects --max-drivers 3 --json
+node scripts/wiki.mjs portfolio-digest --all-projects --period weekly
+```
+
+Heartbeat returns schema version 1 with `action`, `reason`, `selected`,
+`projects`, `halts`, `signals` and `proposed`. `dispatch` is a recommendation
+to the Supervisor, which rechecks the grant, custody, governance and capacity
+before launch. `halt` reports a guard failure. `noop` leaves the train dormant.
+Place `wave-train.pause` in the records root for a global pause, or point an
+invocation at a separate marker with `--pause-file`. Only `--online` permits
+the default provider to read failing main workflows through GitHub CLI.
+
+Set `roi_floor` in a project's `PROJECT.md` frontmatter to a value greater
+than zero and at most one. The default is 0.1. The score is the fraction
+reduced from the baseline. `--propose-later` authorizes up to three notes in
+Later per invocation. Change the cap with `--max-proposals`. The fingerprints
+cover active lanes and existing circuit quarantine. Security observations
+carry a human-required gate. The normal promotion and delivery checks apply.
+
+An evidence collector can retain `portfolio-<project>-signals.json` in the
+private records root. Use schema version 1, the exact `project`, a non-future
+UTC `updated_at`, and `signals` and `pending` arrays. Each signal has `kind`,
+a stable source `key`, numeric `baseline` and numeric `target`. Supported
+kinds are `main-ci`, `security` (open SAST or Dependabot findings),
+`ci-wall-time` (seconds) and `flaky-tests` (count). Recaps may also retain
+these rows in `signals`. Each pending entry gives a `kind` of `decision-card`
+or `halt` and a numeric `count`. Private causes and source keys stay out of
+the ledger. The local scan checks tracked package and file size thresholds
+and the active pitfalls count. Two measured recaps in the past 30 days can
+establish recurring operational friction.
+
+The digest covers the UTC day or the latest seven UTC dates through now.
+Use `--since YYYY-MM-DD` to select the start. Use `--json` for structured
+output. `--write` atomically refreshes `logs/YYYY-MM/YYYY-MM-DD-portfolio-digest.md`.
+Verified shipped notes can carry an `roi_result` JSON object with `metric`,
+`unit`, `baseline` and measured `actual`. Recaps can carry the same fields
+and `change_id` in `roi_results`. The ledger reports measured deltas from
+known metrics and omits titles, private paths, raw evidence and free-form causes.
+
+### Optional scheduling
+
+These examples assume operator-approved scheduling. Use an absolute local
+Node executable, vault and records binding in the scheduler. The heartbeat
+remains offline and read-only with the example flags.
+
+| Scheduler | Example wiring |
+| --- | --- |
+| Orca AutomationService | Set `--precheck /absolute/heartbeat-dispatch` on a scheduled automation. Have the wrapper exit zero only for a valid version-1 `dispatch`. Manual Run Now bypasses the precheck. [Orca automations](https://github.com/stablyai/orca/blob/main/skill-guides/orca-cli/references/automations.md) |
+| POSIX cron | `*/5 * * * * /absolute/heartbeat-observe` runs the read-only heartbeat wrapper. |
+| systemd | Set `OnCalendar=*:0/5` in a timer and `ExecStart=/absolute/heartbeat-observe` in its service. [systemd.timer](https://freedesktop.org/software/systemd/man/latest/systemd.timer.html) |
+| Windows Task Scheduler | Set a five-minute repetition trigger, Program to `node.exe`, and Arguments to `"<vault>/scripts/wiki.mjs" heartbeat --root "<vault>" --records-root "<records>" --all-projects --json`. [Task Scheduler CLI](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create) |
+| Hermes cron | Place the read-only wrapper at `heartbeat-observe.sh` under the profile scripts directory and use `hermes cron create "every 5m" --no-agent --script heartbeat-observe.sh --deliver local`. [Hermes script jobs](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/guides/operate-teams-meeting-pipeline.md#option-1-hermes-cron-recommended-if-you-already-run-the-hermes-gateway) |
+
+Schedule the digest separately with the desired period and omit `--write`
+unless the job is authorized to update the vault. Treat invalid JSON, an
+unknown schema or a command error as a stop. A consumer can record the
+read-only result without waking a model for idle or halted projects.
+
 Use the Supervisor's [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md) for private dispatch, worktree retirement, check settlement and planning scope review.
 
 Adopt these playbooks when an operator wants a Supervisor to coordinate an
@@ -51,8 +115,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.20.0, wiki sync
-  is 1.14.0, and Supervisor is 1.12.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.21.0, wiki sync
+  is 1.15.0, and Supervisor is 1.13.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).

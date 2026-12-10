@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { discoverWorktrees, git, gitAbsolutePath, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
+import { discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
 const limit = 16 * 1024;
@@ -87,17 +87,18 @@ export function canonicalCheckoutRoot(root) {
   return realpathSync.native(root);
 }
 
-export function checkoutInventory(root) {
+export function checkoutInventory(root, { verifySelected = true } = {}) {
   root = canonicalCheckoutRoot(root);
-  const common = gitAbsolutePath(root, "--git-common-dir");
-  if (!common || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root)) throw new Error("Select an exact Git checkout root");
+  const observed = gitCheckoutPaths(root);
+  if (!observed || !sameNativePath(observed.top, root)) throw new Error("Select an exact Git checkout root");
+  const { common } = observed;
   const worktrees = discoverWorktrees(root);
   const selected = worktrees.find(({ path: entry }) => sameNativePath(entry, root));
-  if (!selected || !verifyRegisteredWorktree(selected, common)) throw new Error("Selected worktree registration is stale or unverified");
-  return { root, common, worktrees };
+  if (!selected || (verifySelected && !verifyRegisteredWorktree(selected, common))) throw new Error("Selected worktree registration is stale or unverified");
+  return { root, common, worktrees, ...(!verifySelected && { checkoutPaths: observed }) };
 }
 
-export function primaryCheckoutProblems({ common, worktrees }, label, { product = false } = {}) {
+export function primaryCheckoutProblems({ root, common, worktrees, checkoutPaths }, label, { product = false } = {}) {
   const problems = [];
   const primary = worktrees.find(({ isPrimary }) => isPrimary);
   let branch = "main";
@@ -116,13 +117,21 @@ export function primaryCheckoutProblems({ common, worktrees }, label, { product 
   if (!primary || primary.branch !== branch || !primary.head) {
     problems.push(`${label} primary checkout must be on ${branch} with a commit`);
   }
+  let primaryDirty;
   for (const worktree of worktrees) {
-    if (!verifyRegisteredWorktree(worktree, common)) {
+    const observed = verifyRegisteredWorktree(worktree, common, {
+      checkoutPaths: checkoutPaths && sameNativePath(worktree.path, root) ? checkoutPaths : undefined,
+      primaryStatus: Boolean(checkoutPaths) && worktree === primary && !problems.length,
+    });
+    if (!observed) {
       problems.push(`${label} stale or orphaned worktree registration: ${worktree.path}; inspect git worktree list`);
     }
+    if (worktree === primary) primaryDirty = observed?.dirty;
   }
-  if (primary && !problems.length) {
-    const result = git(primary.path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], { allowFailure: true });
+  if (primaryDirty) problems.push(`${label} primary checkout dirty: ${primary.path}; settle tracked and untracked changes`);
+  if (primary && !problems.length && primaryDirty === undefined) {
+    const result = git(primary.path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status",
+      "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], { allowFailure: true });
     if (result.status !== 0) problems.push(`${label} primary checkout status unavailable: ${primary.path}`);
     else if (result.stdout) problems.push(`${label} primary checkout dirty: ${primary.path}; settle tracked and untracked changes`);
   }
