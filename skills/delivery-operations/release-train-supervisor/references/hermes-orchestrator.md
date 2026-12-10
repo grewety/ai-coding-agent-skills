@@ -16,6 +16,11 @@ the following governance override in the profile.
 > Independently recheck the candidate and phase grant before acting on proceed.
 > Cancellation of a bound card requires the same authenticated operator bindings.
 
+Same-user processes share access to the private ledger, so channelBinding and
+responderBinding match gateway-verified metadata and carry no cryptographic
+signature. The authenticated transport verifies external operator identity
+and the `hermes-supervisor` SOUL.md override requires that verification.
+
 ## Heartbeat and Driver handoff
 
 Run the zero-token pre-check in a local scheduler with
@@ -68,6 +73,7 @@ enabling this route. Any failed or missing check keeps the route disabled.
    keeps the train paused and a proceed still requires the live authority check.
 
 Use the grant's project key and pinned decision records root for each handoff.
+Always pass the selected private directory as `--records-root <dir>` to the bridge.
 Keep scheduling paused through ledger exhaustion or host-clock rollback. The
 operator verifies the original private ledger before resuming and archives it
 only after settling every pending card and reconciling retained stops.

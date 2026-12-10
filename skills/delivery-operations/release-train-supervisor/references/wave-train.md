@@ -303,19 +303,20 @@ to a promoted improvement before recommending merge.
 
 Use `scripts/decision-gate-bridge.mjs` directly or through
 `wave-train.mjs decision-gate`. The bridge keeps one pending card per project in
-the explicit private `--records-root` (or `RECORDS_ROOT` for the bridge CLI).
+the private directory passed explicitly as `--records-root <dir>`.
 Use the grant's canonical project key, such as `sample-widget`. Put
 `decisionRecordsRoot` in the grant when the ledger lives outside the claim
 directory. The grant digest binds the root and a conflicting caller option
-stops the claim. With an unpinned grant, `claimWave` uses its explicit
-`decisionRecordsRoot` option (legacy name `recordsRoot`) or the claim
-directory. The claim ignores ambient `RECORDS_ROOT`. The bridge must use the
-same directory. `claimWave` checks the root before and after each claim.
+stops the claim. With an unpinned grant, the claim directory is the decision
+root. A conflicting caller option or ambient `RECORDS_ROOT` stops the claim.
+Use that same directory for the bridge CLI. `claimWave` checks the root before
+and after each claim.
 Recheck it immediately before launching a Driver.
 
 The CLI accepts `create --card <JSON>`, `dispatch --card-id <id>`,
 `verify-reply --card-id <id> --code <code>`, `inspect [--card-id <id>]`, and
-`cancel --card-id <id>`. Supply `--project <key>` and optionally `--json`.
+`cancel --card-id <id>`. Supply `--records-root <dir>` and `--project <key>`
+for every command. Add `--json` for structured output.
 For create, supply changeId, gateType, dangerTag, summary and 2–4 options with
 code, label and recommended. For a Wave-Train decision, set each option's
 outcome to `proceed` or `halt` according to its actual effect. Use distinct
@@ -327,10 +328,14 @@ card still blocks the train until an authorized cancellation.
 Read back selectedOption, find that exact code in options, and reconcile its
 label, scope, candidate and outcome before acting. The record carries
 selectedLabel and recommended for readback. A recommendation carries no
-authority. A `halt` or missing outcome keeps Wave-Train stopped, including
-after a later card is cancelled. Only a later verified `proceed` can
-supersede that stop. Even then, confirm phase authority, grant, custody,
-and live checks separately before continuing or publishing.
+authority. A pending card or the latest project resolution of `halt` or a
+missing outcome pauses all claims for the project. Operator cancellation can
+close a pending card while preserving the previous resolution. A verified
+`proceed` clears the recorded gate and carries no OpenSpec phase authority.
+Pass the handoff's verified `changeId` to `claimWave` when available. It also
+checks the latest resolution for that change, so a newer `proceed` for a
+different change cannot clear its halt. Confirm the separate phase grant,
+custody, and live checks before continuing or publishing.
 
 Terminal dispatch is the default. Opt into another transport with the card's
 transport and the operator's gitignored `_meta/local.md` or explicit private
@@ -350,13 +355,20 @@ after authenticating the operator. Supply them via private library arguments
 or `DECISION_GATE_CHANNEL_BINDING` and `DECISION_GATE_RESPONDER_BINDING`.
 The CLI also accepts `--channel` and `--responder` for both actions. Use the
 private environment or library when process arguments are visible or logged.
-Unbound verification and cancellation are reserved for local terminal cards. See the
+Unbound verification and cancellation are reserved for local terminal cards.
+Same-user processes share access to the private ledger. The two bindings match
+gateway-verified metadata and carry no cryptographic signature. External
+operator identity depends on the authenticated transport and, for Hermes, the
+dedicated profile's governance override. See the
 [Hermes Supervisor profile](hermes-orchestrator.md) for host qualification.
 
 ### Recover a paused decision ledger
 
-On `decision-ledger-full`, keep the train paused and settle outstanding
-writers. Resolve or cancel any pending card using its original authenticated
+Claims pause with `decision-ledger-near-limit` once the ledger reaches the
+32 KiB reserve below its 1 MiB cap. This leaves space to record and settle a
+final stop card. On either `decision-ledger-near-limit` or
+`decision-ledger-full`, keep the train paused and settle outstanding writers.
+Resolve or cancel any pending card using its original authenticated
 binding. Rotate only when a validated readback confirms zero pending cards
 and any recorded halt or missing outcome has been reconciled under operator
 authority. Archive the exact private ledger bytes to an owner-private location

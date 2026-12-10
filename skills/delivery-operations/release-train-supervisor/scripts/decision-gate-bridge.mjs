@@ -9,7 +9,8 @@ import {
 
 const clockSkew = 60_000;
 const maxTTL = 7 * 86_400_000;
-const limit = 1024 * 1024;
+const maxLedgerBytes = 1024 * 1024;
+const claimLedgerLimit = maxLedgerBytes - 32_768 - 1;
 const identity = /^[a-z0-9][a-z0-9-]{0,119}$/;
 export const waveProjectKey = /^[a-z][a-z0-9-]{0,99}$/;
 const cardID = /^card-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -98,10 +99,14 @@ function validateCard(card, project, name, now, letter) {
   }
 }
 
-function readLedger(file, name, project, now) {
+function readLedger(file, name, project, now, maximum = maxLedgerBytes) {
   let ledger;
-  try { ledger = readPrivateJson(file, limit); }
-  catch { need(false, "untrusted-decision-state"); }
+  try { ledger = readPrivateJson(file, maximum); }
+  catch (error) {
+    // The shared optional read returns undefined for absence and rejects oversized bytes.
+    const nearLimit = maximum === claimLedgerLimit && error.message === "Missing or oversized record";
+    need(false, nearLimit ? "decision-ledger-near-limit" : "untrusted-decision-state");
+  }
   if (ledger === undefined) return { schemaVersion: 1, cards: [] };
   need(fields(ledger, ["schemaVersion", "cards"]) && ledger.schemaVersion === 1 &&
     Array.isArray(ledger.cards), "untrusted-decision-state");
@@ -143,7 +148,7 @@ function update(context, apply) {
       // Leave enough room to record the longest possible reply to a new card.
       const reserve = card.status === "pending" ? Math.max(...card.options.map(option =>
         Buffer.byteLength(JSON.stringify(resolutionFields(option, card.createdAt))))) : 0;
-      need(bytes.length + reserve <= limit, "decision-ledger-full");
+      need(bytes.length + reserve <= maxLedgerBytes, "decision-ledger-full");
       publishBytes(file, bytes, { replace: true });
       return card;
     });
@@ -183,19 +188,23 @@ export function inspectDecisionCard(context, cardId) {
   return card;
 }
 
-// Wave-Train has already verified the private claim directory. The explicit
-// decision root, when supplied, also has to pass the bridge's outside-Git check.
-export function assertDecisionAllowsWave(directory, project, now) {
+// The caller supplies the verified private decision root. A change-specific
+// lookup can add a stop but cannot bypass a project-wide pending card or halt.
+export function assertDecisionAllowsWave(directory, project, now, changeId) {
+  need(changeId === undefined || matches(identity, changeId), "invalid-change-id");
   const { file, name } = projectFile(directory, project);
   const guard = assertContainedPath(directory, name + ".update");
   try { need(readPrivateJson(guard, 0) === undefined, "unsettled-decision-update"); }
   catch { need(false, "unsettled-decision-update"); }
-  const { cards } = readLedger(file, name, project, now);
+  const { cards } = readLedger(file, name, project, now, claimLedgerLimit);
   need(cards.at(-1)?.status !== "pending", "pending-decision-card");
-  const resolved = cards.findLast(card => card.status === "resolved");
-  if (resolved) {
-    requireRemoteBindings(resolved);
-    const option = resolved.options.find(entry => entry.code === resolved.selectedOption);
+  const resolved = cards.filter(card => card.status === "resolved");
+  const projectDecision = resolved.at(-1);
+  const changeDecision = changeId === undefined ? undefined : resolved.findLast(card => card.changeId === changeId);
+  for (const card of new Set([projectDecision, changeDecision])) {
+    if (!card) continue;
+    requireRemoteBindings(card);
+    const option = card.options.find(entry => entry.code === card.selectedOption);
     need(option.outcome === "proceed", "decision-does-not-permit-continuation");
   }
 }
@@ -321,7 +330,8 @@ export async function decisionGateCli(args, { env = process.env, ...adapters } =
   options.json = { type: "boolean" };
   const { values, tokens } = parseArgs({ args: rest, options, tokens: true });
   need(new Set(tokens.map(token => token.name)).size === tokens.length, "duplicate-option");
-  const context = { recordsRoot: values["records-root"] ?? env.RECORDS_ROOT, project: values.project };
+  need(values["records-root"], "explicit-records-root-required");
+  const context = { recordsRoot: values["records-root"], project: values.project };
   const cardId = values["card-id"];
   const bindings = { channelBinding: values.channel ?? env.DECISION_GATE_CHANNEL_BINDING,
     responderBinding: values.responder ?? env.DECISION_GATE_RESPONDER_BINDING };

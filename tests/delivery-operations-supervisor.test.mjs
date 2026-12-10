@@ -173,7 +173,8 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
     expires_at_ms: 7200000, max_waves: 2, max_wall_hours: 1, pause_file: "pause-train-one",
     auto_promote_loop_improvements: false, decisionRecordsRoot: recordsRoot };
   const settlementKey = generateKeyPairSync("ed25519").privateKey;
-  const proposal = handoverSha256 => ({ directory, grant, handoverSha256, clock: context.clock,
+  const proposal = handoverSha256 => ({ directory, grant, handoverSha256, clock: context.clock, changeId: exampleId,
+    env: { RECORDS_ROOT: path.join(recordsRoot, "unavailable") },
     settlementKey, readLive: () => ({ grant_sha256: grantDigest(grant), handover_sha256: handoverSha256,
       phase_authority: true, live_scope_verified: true, adapter: "herdr", adapter_qualified: true,
       revoked: false, goal_drift: false, scope_drift: false, invariant_drift: false,
@@ -182,18 +183,15 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
   const initial = proposal("a".repeat(64));
   const { decisionRecordsRoot: _pin, ...unpinnedGrant } = grant;
   const unpinned = { ...initial, grant: unpinnedGrant, readLive: () => { throw new Error("live check reached"); } };
-  const priorRoot = process.env.RECORDS_ROOT;
-  try {
-    process.env.RECORDS_ROOT = path.join(recordsRoot, "unavailable");
-    assert.throws(() => claimWave(unpinned), /live check reached/);
-  } finally {
-    if (priorRoot === undefined) delete process.env.RECORDS_ROOT;
-    else process.env.RECORDS_ROOT = priorRoot;
+  assert.throws(() => claimWave(unpinned), /decision-records-root-ambiguous/);
+  for (const env of [{}, { RECORDS_ROOT: directory }]) {
+    assert.throws(() => claimWave({ ...unpinned, env }), /live check reached/);
   }
   assert.notEqual(grantDigest(grant), grantDigest({ ...grant, decisionRecordsRoot: directory }));
   const first = createDecisionCard(context, { ...decisionInput(), transport: "hermes",
     channel: { kind: "telegram", ...bound } });
-  assert.throws(() => claimWave({ ...unpinned, decisionRecordsRoot: recordsRoot }), /pending-decision-card/);
+  assert.throws(() => claimWave({ ...unpinned, env: { RECORDS_ROOT: recordsRoot } }), /decision-records-root-ambiguous/);
+  assert.throws(() => claimWave({ ...unpinned, env: {}, decisionRecordsRoot: recordsRoot }), /decision records root mismatch/);
   assert.throws(() => claimWave({ ...initial, decisionRecordsRoot: directory }), /decision records root mismatch/);
   assert.throws(() => claimWave({ ...initial, recordsRoot: directory }), /decision records root mismatch/);
   for (const bindings of [{}, { ...bound, channelBinding: "c".repeat(64) },
@@ -206,9 +204,16 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
   assert.deepEqual(await readdir(directory), []);
   const halt = createDecisionCard(context, decisionInput("B"));
   verifyDecisionReply(context, { cardId: halt.cardId, code: "B2" });
+  const otherChange = { ...initial, changeId: "other-change", readLive: unpinned.readLive };
   assert.throws(() => claimWave(initial), /decision-does-not-permit-continuation/);
+  assert.throws(() => claimWave(otherChange), /decision-does-not-permit-continuation/);
   const withdrawn = createDecisionCard(context, decisionInput("C"));
   cancelDecisionCard(context, withdrawn.cardId);
+  assert.throws(() => claimWave(initial), /decision-does-not-permit-continuation/);
+  const otherProceed = createDecisionCard(context, { ...decisionInput(), changeId: otherChange.changeId });
+  assert.throws(() => claimWave(initial), /pending-decision-card/);
+  verifyDecisionReply(context, { cardId: otherProceed.cardId, code: "A1" });
+  assert.throws(() => claimWave(otherChange), /live check reached/);
   assert.throws(() => claimWave(initial), /decision-does-not-permit-continuation/);
   const proceed = createDecisionCard(context, decisionInput("D"));
   verifyDecisionReply(context, { cardId: proceed.cardId, code: "D1" });
@@ -223,10 +228,33 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
   assert.ok(!(await readdir(directory)).includes("train-one-wave-2.claim.json"));
 });
 
+fixtureTest("Decision Gate pauses Wave-Train at the ledger reserve with room to record a stop", async t => {
+  const { assertDecisionAllowsWave, createDecisionCard, verifyDecisionReply } = await loadSupervisor("decision-gate-bridge");
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const now = 2000;
+  const context = { recordsRoot, project: "alpha", clock: () => now };
+  const card = createDecisionCard(context, decisionInput());
+  verifyDecisionReply(context, { cardId: card.cardId, code: "A1" });
+  const ledger = path.join(recordsRoot, card.stateFile);
+  const bytes = await readFile(ledger);
+  const threshold = 1024 * 1024 - 32_768;
+  const below = Buffer.concat([bytes, Buffer.alloc(threshold - bytes.length - 1, 0x20)]);
+  await writeFile(ledger, below);
+  assert.doesNotThrow(() => assertDecisionAllowsWave(recordsRoot, context.project, now));
+  await writeFile(ledger, Buffer.concat([below, Buffer.from(" ")]));
+  assert.throws(() => assertDecisionAllowsWave(recordsRoot, context.project, now), /decision-ledger-near-limit/);
+  assert.equal(createDecisionCard(context, decisionInput("B")).status, "pending");
+});
+
 fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings and separate review", async t => {
   const recordsRoot = privateFixtureDirectory(await scratch(t));
   const context = ["--project", "alpha", "--records-root", recordsRoot, "--json"];
   const script = name => fileURLToPath(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
+  assert.throws(() => run(process.execPath, [script("decision-gate-bridge"), "create",
+    "--card", JSON.stringify(decisionInput()), "--project", "alpha", "--json"],
+  { env: { ...process.env, RECORDS_ROOT: recordsRoot } }),
+  error => JSON.parse(error.stdout).error === "explicit-records-root-required");
+  assert.deepEqual(await readdir(recordsRoot), []);
   const { card } = JSON.parse(run(process.execPath, [script("wave-train"), "decision-gate", "create",
     "--card", JSON.stringify(decisionInput()), ...context]));
   assert.equal(card.status, "pending");

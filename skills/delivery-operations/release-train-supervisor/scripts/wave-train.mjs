@@ -239,23 +239,31 @@ function waveInventory(directory, grant) {
   return { claims, settlements };
 }
 
+function matchesRecordsRoot(selected, supplied) {
+  return typeof selected === "string" && path.isAbsolute(selected) &&
+    typeof supplied === "string" && path.isAbsolute(supplied) && path.relative(selected, supplied) === "";
+}
+
 export function claimWave({
   directory, grant, handoverSha256, readLive, settlementKey, clock = Date.now,
-  decisionRecordsRoot, recordsRoot,
+  decisionRecordsRoot, recordsRoot, changeId, env = process.env,
 }) {
   const verified = validatedGrant(grant);
   const grantSha = grantDigest(verified);
   if (typeof handoverSha256 !== "string" || !digest.test(handoverSha256)) throw new Error("Invalid handover digest");
-  const selectedRoot = verified.decisionRecordsRoot ?? decisionRecordsRoot ?? recordsRoot ?? directory;
+  const selectedRoot = verified.decisionRecordsRoot ?? directory;
+  if (verified.decisionRecordsRoot === undefined && env.RECORDS_ROOT !== undefined &&
+      !matchesRecordsRoot(directory, env.RECORDS_ROOT)) {
+    throw new Error("decision-records-root-ambiguous: pin grant.decisionRecordsRoot or match claimDir");
+  }
   for (const supplied of [decisionRecordsRoot, recordsRoot]) {
-    if (supplied !== undefined && (typeof supplied !== "string" || !path.isAbsolute(supplied) ||
-        typeof selectedRoot !== "string" || path.relative(selectedRoot, supplied) !== "")) {
+    if (supplied !== undefined && !matchesRecordsRoot(selectedRoot, supplied)) {
       throw new Error("Wave-Train decision records root mismatch");
     }
   }
   const decisionRoot = privateRecordsRoot(selectedRoot);
   if (decisionRoot !== directory) privateDirectory(directory);
-  const checkGate = () => assertDecisionAllowsWave(decisionRoot, verified.project, clock());
+  const checkGate = () => assertDecisionAllowsWave(decisionRoot, verified.project, clock(), changeId);
   checkGate();
   const adapter = verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive);
   const prefix = `${verified.grant_id}-wave-`;
