@@ -124,8 +124,8 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs
-- **THEN** use hosted per-file spans from Wave 56 PR #487 (run `48460018240`), Wave 57 PR #491 (run `48468286599`), and Wave 57 PR #492 (run `48479797995`)
-- **AND** compute each weight in milliseconds as `Math.ceil((w56 + 2 * w57a + 3 * w57b) / 600) * 100`
+- **THEN** use hosted per-file spans from Wave 57 PR #491 (run `48468286599`), Wave 57 PR #492 (run `48479797995`), and Wave 58 PR #497 (run `48490642657`)
+- **AND** compute each weight in milliseconds as `Math.ceil((w57a + 2 * w57b + 3 * w58) / 600) * 100`
 - **AND** apply that formula to every suite, including the post-split Low-Touch Delivery suite
 
 #### Scenario: Calibrate macOS shard estimates
@@ -151,7 +151,8 @@ matrix job to pass when the native route is selected.
 - **AND** Protected Finish and Delivery Runtime occupy different shards
 - **AND** each shard leaves at least 20 percent headroom against 225 seconds in the two-lane whole-file model
 - **AND** Delivery Operations, Supervisor, Candidate Review, and Read-Only Review occupy distinct shards
-- **AND** the companion lane on the Delivery Operations shard is at most 150 seconds
+- **AND** Delivery Operations and Operator Workflow occupy different shards
+- **AND** the companion lane on the Delivery Operations shard is at most 140 seconds
 - **AND** the companion lane on the Protected Finish shard is at most 145 seconds
 
 #### Scenario: Balanced four-shard macOS CI estimates
@@ -184,20 +185,21 @@ matrix job to pass when the native route is selected.
 - **AND** Wave 56 PR #487 records hosted job ranges of 151–327 seconds on Windows and 132–221 seconds on macOS
 - **AND** Wave 57 PR #491 records hosted job ranges of 181–300 seconds on Windows and 113–230 seconds on macOS
 - **AND** Wave 57 PR #492 records hosted job ranges of 166–272 seconds on Windows and 86–240 seconds on macOS
+- **AND** Wave 58 PR #497 records hosted job ranges of 158–326 seconds on Windows and 180–282 seconds on macOS
 - **AND** the five-minute matrix target requires all thirteen jobs below five minutes
 - **AND** local balancing uses two modeled lanes, assigning files from heaviest to lightest to the lane with the least accumulated weight and excluding setup, build and contention
 
 #### Scenario: Replay the three Windows timing inputs
 
-- **WHEN** replaying the eight Windows shards with hosted spans from runs `48460018240`, `48468286599`, and `48479797995`
-- **THEN** the respective two-lane peaks stay at or below 240, 165, and 155 seconds
-- **AND** the respective summed work per shard stays at or below 365, 315, and 300 seconds
+- **WHEN** replaying the eight Windows shards with hosted spans from runs `48468286599`, `48479797995`, and `48490642657`
+- **THEN** the respective two-lane peaks stay at or below 180, 185, and 194 seconds
+- **AND** the respective summed work per shard stays at or below 350, 345, and 330 seconds
 
 #### Scenario: Replay the three macOS timing inputs
 
-- **WHEN** replaying the four macOS shards with hosted spans from runs `48460018240`, `48468286599`, and `48479797995`
-- **THEN** the respective two-lane peaks stay at or below 150, 145, and 135 seconds
-- **AND** the respective summed work per shard stays at or below 295, 265, and 265 seconds
+- **WHEN** replaying the four macOS shards with hosted spans from runs `48468286599`, `48479797995`, and `48490642657`
+- **THEN** the respective two-lane peaks stay at or below 145, 145, and 160 seconds
+- **AND** the respective summed work per shard stays at or below 280, 280, and 315 seconds
 
 ### Requirement: Superseded verification cancellation
 
