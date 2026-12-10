@@ -113,11 +113,16 @@ passing required checks, passing or skipped optional checks such as Aikido Deep
 Review, no unresolved threads and a clean GitHub merge state. Definitive CI
 step failures take precedence over unresolved threads and active work. A single
 failed job named exactly `verify` in a run with a possible runner-acquisition
-outage skips this early failure decision. The snapshot checks for unresolved
-threads and active work before fetching runner annotations. It suggests a rerun
-when those annotations confirm the outage and all terminal failures are accounted
-for. An unverified outage leaves measured failures classified as real CI
-failures. Without any measured failure to report, the command exits nonzero.
+outage skips this early failure decision. Runner-outage verification requires
+terminal Actions runs and jobs. When stopped jobs need outage verification,
+the snapshot reconciles stale active rollup entries by exact terminal job URL.
+A single zero-step cancelled `verify` aggregate requires verified outage
+evidence from a sibling in the same run. The snapshot checks for unresolved
+threads and other active work before fetching runner annotations. It suggests
+a rerun when those annotations confirm the outage and account for all terminal
+failures. An unverified outage preserves measured CI failures or available
+running evidence. Unexplained terminal failures with no measured failed steps
+result in a nonzero exit.
 With zero workflow runs and missing CI evidence, the public
 Actions component distinguishes an outage from a possible missed trigger. The
 90-second grace period starts at the latest observed timestamp among PR creation,
@@ -130,8 +135,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.23.3, wiki sync
-  is 1.16.3, and Supervisor is 1.14.2. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.23.4, wiki sync
+  is 1.16.3, and Supervisor is 1.14.3. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
