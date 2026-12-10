@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { fixtureTest as test } from "./test-shards.mjs";
+import { fixtureTest } from "./test-shards.mjs";
 import { change, current, currentSpec, fixture, gateArgv, own } from "./delivery-runtime-setup.mjs";
 import { gateFixture } from "./delivery-runtime-fixtures.mjs";
 import { withPrivateFixtureParent } from "./helpers/private-temp.mjs";
@@ -9,9 +9,9 @@ import { jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementat
 import { createRepresentation, sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { candidate, committedPostimages, policyContext, prFixRange, proveTaskCompletion } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { finishPrFixReadiness, finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
-import { exerciseLineage } from "./item55-pr-fix-lineage-fixture.mjs";
+import { exerciseLineage, lineageRecords } from "./item55-pr-fix-lineage-fixture.mjs";
 
-test("propose-to-freeze admits declared mechanical companions and rejects undeclared edits", async (t) => {
+async function checkCompanionScope(t) {
   const skill = 'skills/software-development/example-skill';
   const f = await fixture(t, { lowTouch: true, proposeToFreeze: true, mechanicalFixture: true, extraScope: [skill] });
   await f.write(f.workspace, `${skill}/SKILL.md`, '---\nversion: 1.1.0\n---\n');
@@ -22,20 +22,25 @@ test("propose-to-freeze admits declared mechanical companions and rejects undecl
   await f.write(f.workspace, 'unrelated.txt', 'not in scope');
   const bad = f.commit(f.workspace, 'Unrelated edit');
   assert.throws(() => candidate({ ...input, head: bad }), /scope drift/);
-});
+}
 
-test("Task-Guided PR-fix readiness preserves ordered gates and verified evidence", (t) =>
+fixtureTest("Task-Guided finish retains checkpoint lineage and proposal companion scope", (t) =>
+  withPrivateFixtureParent(t, async () => {
+    await checkCompanionScope(t);
+    await exerciseLineage(t, false, "checkpoint");
+  }));
+fixtureTest("Task-Guided PR-fix readiness preserves ordered gates and verified evidence", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, false, "readiness")));
-test("Task-Guided PR-fix readiness rejects stale lineage evidence", (t) =>
+fixtureTest("Task-Guided PR-fix readiness rejects stale lineage evidence", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, false, "readiness-controls")));
-test("Task-Guided PR-fix receipt preserves ordered gates and verified evidence", (t) =>
+fixtureTest("Task-Guided PR-fix archive replays ordered gates and verified evidence", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, false, "receipt")));
-test("Task-Guided PR-fix receipt requires independently retained checkpoint and gate evidence", (t) =>
+fixtureTest("Task-Guided PR-fix receipt requires independently retained checkpoint and gate evidence", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, false, "receipt-controls")));
-test("Task-Guided PR-fix lineage rejects forged gate authority at receipt replay", (t) =>
+fixtureTest("Task-Guided PR-fix lineage rejects forged gate authority at receipt replay", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, false, "forged")));
 
-test("targeted Task-Guided finish accepts lowercase progress and binds only newly checked tasks to the packet", (t) =>
+fixtureTest("targeted Task-Guided finish accepts lowercase progress and binds only newly checked tasks to the packet", (t) =>
   withPrivateFixtureParent(t, () => exerciseTargetedFinish(t)));
 
 async function exerciseTargetedFinish(t) {
@@ -53,20 +58,12 @@ async function exerciseTargetedFinish(t) {
   const context = policyContext({ repo, change, plan, target: base });
   const { planDigest } = context;
   const input = { repo, change, base, target: base, plan, mode: "task-guided", "expect-plan": planDigest };
-  const records = path.join(f.root, "records");
-  await mkdir(records, { mode: 0o700 });
+  const { records, save } = await lineageRecords(f);
   const capture = async (head, label) => {
     const gate = await gateFixture({ ...f, root: records, base, plan, planDigest }, head, label);
     assert.equal(gate.captured.value.ok, true, gate.captured.stdout);
     return gate;
   };
-  const save = async (name, value) => {
-    const file = path.join(records, name + ".json");
-    const bytes = jsonBytes(value);
-    await writeFile(file, bytes, { mode: 0o600 });
-    return { file, sha256: sha256(bytes) };
-  };
-
   const partial = unchecked.replace("[ ] 1.2", "[X] 1.2");
   await f.write(workspace, tasks, partial);
   await f.write(workspace, "widget.txt", "new");
