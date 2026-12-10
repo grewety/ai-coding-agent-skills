@@ -109,7 +109,7 @@ conditions for the candidate.
 
 The native verification route SHALL cover every file in the discovered
 `tests/*.test.mjs` inventory exactly once per operating system, using one
-Ubuntu job, four macOS jobs and eight Windows jobs. Each job SHALL execute its
+Ubuntu job, two macOS jobs and eight Windows jobs. Each job SHALL execute its
 selected files through the existing platform fixture scheduler and run the
 distribution build. The required `verify` check SHALL require every native
 matrix job to pass when the native route is selected.
@@ -118,7 +118,7 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** a pull request or push takes the native route
 - **THEN** each operating system runs its complete test inventory across its jobs
-- **AND** macOS verification runs shards 1/4 through 4/4
+- **AND** macOS verification runs shards 1/2 and 2/2
 - **AND** the required check fails if any selected matrix job fails
 
 #### Scenario: Calibrate Windows shard estimates
@@ -130,7 +130,7 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Calibrate macOS shard estimates
 
-- **WHEN** partitioning the two historical or four current macOS jobs
+- **WHEN** partitioning the two current macOS jobs or replaying the four-shard layout
 - **THEN** apply the same three-run smoothing rule to the macOS file spans
 - **AND** apply that formula to every suite, including the post-split Low-Touch Delivery suite
 
@@ -158,7 +158,7 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Balanced four-shard macOS CI estimates
 
-- **WHEN** the current macOS test inventory is partitioned into four jobs
+- **WHEN** replaying the four-shard layout against the current macOS inventory
 - **THEN** Protected Finish, Low-Touch Delivery and both Direct-CLI review suites are placed first and occupy distinct shards
 - **AND** Goal-First PR-fix lineage shares the Protected Finish shard
 - **AND** Protected Finish is explicitly separated from Direct-CLI review runtime
@@ -169,7 +169,7 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Balanced macOS CI estimates
 
-- **WHEN** the macOS inventory is partitioned for historical two-shard replay
+- **WHEN** the current macOS test inventory is partitioned into two jobs
 - **THEN** incremental review, Direct-CLI review runtime, and Task-Guided PR-fix lineage share one shard while Goal-First PR-fix lineage, Direct-CLI review receipts, protected finish, low-touch delivery, delivery-operations briefs, and delivery runtime share the other
 - **AND** the highest sum of per-file weights is at most 1.005 times the lowest
 - **AND** each shard leaves at least eight percent headroom against 315 seconds in the two-lane whole-file model
@@ -188,7 +188,7 @@ matrix job to pass when the native route is selected.
 - **AND** Wave 57 PR #492 records hosted job ranges of 166–272 seconds on Windows and 86–240 seconds on macOS
 - **AND** Wave 58 PR #497 records hosted job ranges of 158–326 seconds on Windows and 180–282 seconds on macOS
 - **AND** Wave 59 PR #502 records hosted job ranges of 139–316 seconds on Windows and 127–261 seconds on macOS
-- **AND** the five-minute matrix target requires all thirteen jobs below five minutes
+- **AND** the five-minute matrix target requires all eleven native jobs below five minutes
 - **AND** local balancing uses two modeled lanes, assigning files from heaviest to lightest to the lane with the least accumulated weight and excluding setup, build and contention
 
 #### Scenario: Replay the three Windows timing inputs
@@ -328,7 +328,7 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate macOS hotspots
 
-- **WHEN** the current test inventory is partitioned into two or four macOS shards
+- **WHEN** the current test inventory is partitioned into two current macOS jobs or replayed across four macOS shards
 - **THEN** the two PR-fix lineage suites occupy different shards
 - **AND** the two Direct-CLI review suites occupy different shards
 - **AND** delivery runtime occupies a different shard from Direct-CLI review runtime
@@ -336,7 +336,7 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate the delivery-operations macOS hotspots
 
-- **WHEN** the current inventory is partitioned into four macOS CI shards
+- **WHEN** replaying the current inventory in four macOS shards
 - **THEN** the Briefs and Supervisor suite files occupy different shards
 
 #### Scenario: Refuse an invalid shard
@@ -349,15 +349,15 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **WHEN** the current Windows or macOS CI inventory is partitioned
 - **THEN** on Windows, delivery-operations briefs, Direct-CLI review receipts, and delivery operations occupy three distinct shards, and delivery runtime and delivery-operations supervisor occupy different shards
 - **AND** on Windows, delivery-operations briefs and Direct-CLI review runtime occupy different shards, and low-touch delivery and delivery-operations supervisor occupy different shards
-- **AND** on macOS, Direct-CLI review runtime occupies a different shard from low-touch delivery
-- **AND** on macOS, incremental review occupies a different shard from protected finish
+- **AND** on macOS (two-shard CI and four-shard replay), Direct-CLI review runtime occupies a different shard from low-touch delivery
+- **AND** on macOS (two-shard CI and four-shard replay), incremental review occupies a different shard from protected finish
 - **AND** regression tests name the cohorts independently of the scheduler's hotspot groups
 
 #### Scenario: Separate Wave 25 tail cohorts
 
 - **WHEN** partitioning the current native CI inventory
 - **THEN** Windows places delivery-operations briefs apart from Task-Guided PR-fix lineage and gate capture
-- **AND** macOS places incremental review apart from low-touch delivery and delivery-operations briefs
+- **AND** macOS (two-shard CI and four-shard replay) places incremental review apart from low-touch delivery and delivery-operations briefs
 - **AND** regression tests assert those placements independently of the scheduler
 
 #### Scenario: Separate the Wave 26 Windows tail
@@ -368,20 +368,20 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate the Wave 34 review cohorts
 
-- **WHEN** scheduling the eight Windows jobs or replaying the two- or four-shard macOS inventory
+- **WHEN** scheduling the eight Windows jobs, scheduling the two macOS jobs, or replaying the four-shard macOS inventory
 - **THEN** Windows places incremental review apart from OpenSpec integration
 - **AND** macOS places incremental review apart from delivery runtime
-- **AND** the two-shard macOS replay also places incremental review apart from Direct-CLI review receipts
+- **AND** the two-shard macOS CI layout also places incremental review apart from Direct-CLI review receipts
 
 #### Scenario: Separate the Wave 35 review hotspots
 
-- **WHEN** scheduling the eight Windows jobs or the four macOS jobs
+- **WHEN** scheduling the eight Windows jobs, scheduling the two macOS jobs, or replaying the four-shard macOS inventory
 - **THEN** Windows places incremental review apart from Direct-CLI review receipts
 - **AND** macOS places Goal-First PR-fix lineage apart from Direct-CLI review runtime
 
 #### Scenario: Separate the Wave 36 native hotspots
 
-- **WHEN** scheduling the eight Windows jobs or the four macOS jobs
+- **WHEN** scheduling the eight Windows jobs, scheduling the two macOS jobs, or replaying the four-shard macOS inventory
 - **THEN** Windows places OpenSpec integration apart from Direct-CLI review receipts
 - **AND** macOS places Task-Guided PR-fix lineage apart from delivery runtime
 
@@ -393,38 +393,38 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate the Wave 39 native tails
 
-- **WHEN** the current Windows or macOS job shards are assigned
+- **WHEN** the current eight Windows jobs are assigned or the four-shard macOS inventory is replayed
 - **THEN** Windows assigns Low-Touch Delivery apart from Briefs, Operator Workflow, Task-Guided PR-fix lineage, read-only review, protected finish, Goal-First PR-fix lineage, and OpenSpec integration
-- **AND** macOS assigns the read-only review suite apart from incremental review, Low-Touch Delivery, Direct-CLI review receipts and Task-Guided PR-fix lineage
+- **AND** the four-shard macOS replay assigns the read-only review suite apart from incremental review, Low-Touch Delivery, Direct-CLI review receipts and Task-Guided PR-fix lineage
 
 #### Scenario: Separate the Wave 40 native tails
 
-- **WHEN** the current macOS test inventory is partitioned into four jobs
-- **THEN** macOS places Low-Touch Delivery apart from Operator Workflow, protected finish apart from Direct-CLI review receipts, and Task-Guided PR-fix lineage apart from Direct-CLI review runtime
+- **WHEN** replaying the current macOS test inventory in four shards
+- **THEN** the four-shard macOS replay places Low-Touch Delivery apart from Operator Workflow, protected finish apart from Direct-CLI review receipts, and Task-Guided PR-fix lineage apart from Direct-CLI review runtime
 
 #### Scenario: Separate the Wave 41 native tails
 
-- **WHEN** the current native CI inventory is partitioned
+- **WHEN** the current eight Windows jobs are partitioned or the four-shard macOS inventory is replayed
 - **THEN** Windows places Briefs, incremental review, candidate review, and documentation on four distinct shards
 - **AND** Windows places read-only review, Supervisor, and Direct-CLI review receipts on three distinct shards
-- **AND** macOS places Low-Touch Delivery, Direct-CLI review receipts, and Goal-First PR-fix lineage on three distinct shards
+- **AND** the four-shard macOS replay places Low-Touch Delivery, Direct-CLI review receipts, and Goal-First PR-fix lineage on three distinct shards
 - **AND** regression tests assert the named placements independently of the scheduler
 
 #### Scenario: Separate the Wave 42 native tails
 
-- **WHEN** the current Windows or macOS test inventory is partitioned for CI
+- **WHEN** the current eight Windows jobs are partitioned for CI or the four-shard macOS inventory is replayed
 - **THEN** Windows places protected finish, Supervisor, and incremental review on three distinct shards
 - **AND** Windows places low-touch delivery apart from delivery runtime
-- **AND** macOS places operator workflow apart from Direct-CLI review receipts
-- **AND** regression tests assert those placements independently of the scheduler
+- **AND** the four-shard macOS replay places operator workflow apart from Direct-CLI review receipts
+- **AND** regression tests assert the named placements independently of the scheduler
 
 #### Scenario: Separate the Wave 43 native tails
 
-- **WHEN** the current Windows or macOS test inventory is partitioned for CI
+- **WHEN** the current eight Windows jobs are partitioned for CI or the four-shard macOS inventory is replayed
 - **THEN** Windows places read-only review apart from Goal-First PR-fix lineage and places integration, Supervisor, and the remaining delivery-operations suite on distinct shards
 - **AND** Windows places delivery runtime apart from the remaining delivery-operations suite and Task-Guided lineage apart from documentation
-- **AND** macOS places read-only review apart from Operator Workflow and protected finish apart from low-touch delivery and Task-Guided lineage
-- **AND** regression tests assert those placements independently of the scheduler
+- **AND** the four-shard macOS replay places read-only review apart from Operator Workflow and protected finish apart from low-touch delivery and Task-Guided lineage
+- **AND** regression tests assert the named placements independently of the scheduler
 
 ### Requirement: Windows agent setup fixture resilience
 
