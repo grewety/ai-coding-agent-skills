@@ -26,6 +26,10 @@ function label(name, overrides = {}) {
   return { id: 7001, actor: maintainer, event: "labeled", label: { name }, created_at: approvedAt, ...overrides };
 }
 
+function labelConnection(names) {
+  return { nodes: names.map((name) => ({ name })), totalCount: names.length, pageInfo: { hasNextPage: false } };
+}
+
 function provider(rows, { afterRevision = {}, restIssue = {}, holdBeforeWrite = false } = {}) {
   const issues = new Map(rows.map((item) => [item.number, item]));
   const calls = new Map();
@@ -35,6 +39,7 @@ function provider(rows, { afterRevision = {}, restIssue = {}, holdBeforeWrite = 
     if (args[1] === "graphql") {
       const query = args.find((arg) => arg.startsWith("query="));
       assert.match(query, /^query=query.*lastEditedAt/);
+      assert.match(query, /labels\(first: 100\).*totalCount.*nodes.*name.*pageInfo.*hasNextPage/);
       assert.doesNotMatch(query, /updatedAt/);
       assert.ok(args.includes("owner=fixture") && args.includes("name=wiki"));
       const number = Number(args.at(-1).slice("number=".length));
@@ -43,7 +48,7 @@ function provider(rows, { afterRevision = {}, restIssue = {}, holdBeforeWrite = 
       calls.set(number, count);
       return { data: { repository: { nameWithOwner: "fixture/wiki", visibility: "PUBLIC", issue: {
         title: row.title, body: row.body ?? "", state: row.state.toUpperCase(),
-        lastEditedAt: row.last_edited_at, updatedAt: row.updated_at,
+        lastEditedAt: row.last_edited_at, updatedAt: row.updated_at, labels: labelConnection(row.labels),
         ...(count % 2 === 0 && afterRevision),
       } } } };
     }
@@ -64,7 +69,7 @@ function provider(rows, { afterRevision = {}, restIssue = {}, holdBeforeWrite = 
     if (match[2] === "comments") {
       return [holdBeforeWrite && calls.get(row.number) > 2 ? [...row.comments, comment("/hold")] : row.comments];
     }
-    return { ...row, ...restIssue };
+    return { ...row, labels: labelConnection(row.labels).nodes, ...restIssue };
   } };
 }
 
@@ -114,6 +119,12 @@ fixtureTest("issue intake requires the pinned account and a valid association", 
 fixtureTest("issue intake pins canonical source and accepts only fresh, hash-bound command options", async (t) => {
   const root = await vault(t, "trusted_approvers:\n  - 'maintainer:574518'\n  - second:42\n");
   const { issueIntake, checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
+  for (const admissionOptions of [{}, options]) {
+    assert.equal(checkIssueIntakeAdmission(root, "wiki", { slug: "github-issue-3" }, admissionOptions),
+      "issue-approval-missing-pin");
+    assert.equal(checkIssueIntakeAdmission(root, "wiki", { slug: "manual-maintenance", github_issue: 3 },
+      admissionOptions), null);
+  }
   const edited = { title: " Changed widget ", body: " First line\r\nsrc/widget.js\r\n ", last_edited_at: editedAt, updated_at: editedAt };
   const hash = digest("Changed widget\n\nFirst line\nsrc/widget.js");
   const first = issue(1, { ...edited, comments: [comment("/wave-approve")] });
@@ -208,19 +219,27 @@ fixtureTest("issue intake fails closed on malformed configuration and an inconsi
   await t.test("open issue pagination stops before evaluating or writing any briefs", () => {
     assertBoundedPagination(root, issueIntake);
   });
-  const row = issue(1, { comments: [comment("/wave-approve")] });
+  const row = issue(1, { labels: ["wiki", "wave:approved"], comments: [comment("/wave-approve")] });
   for (const afterRevision of [{ body: "Edited during read" }, { title: "Renamed during read" },
-    { lastEditedAt: editedAt }, { state: "CLOSED" }]) {
+    { lastEditedAt: editedAt }, { state: "CLOSED" },
+    { labels: labelConnection([...row.labels, "wave:hold"]) }, { labels: labelConnection(["wiki"]) }]) {
     assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { afterRevision })),
       /GitHub issue changed during intake/);
   }
-  for (const restIssue of [{ title: "Renamed during read" }, { body: "Edited during read" }, { state: "closed" }]) {
+  for (const labels of [null, { ...labelConnection(row.labels), pageInfo: { hasNextPage: true } },
+    { ...labelConnection(row.labels), totalCount: 3 }, labelConnection([null]), labelConnection(["wiki", "wiki"])]) {
+    assert.throws(() => issueIntake(root, options, provider([row], { afterRevision: { labels } })),
+      /GitHub issue revision is unverifiable/);
+  }
+  for (const restIssue of [{ title: "Renamed during read" }, { body: "Edited during read" }, { state: "closed" },
+    { labels: labelConnection(["wiki"]).nodes }]) {
     assert.throws(() => issueIntake(root, options, provider([row], { restIssue })), /GitHub issue changed during intake/);
   }
   assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { holdBeforeWrite: true })),
     /GitHub issue approval changed before writing/);
   const result = issueIntake(root, { ...options, write: true }, provider([row], {
-    restIssue: { updated_at: editedAt }, afterRevision: { updatedAt: editedAt },
+    restIssue: { updated_at: editedAt },
+    afterRevision: { updatedAt: editedAt, labels: labelConnection([...row.labels].reverse()) },
   }));
   assert.equal(result.issues[0].status, "ready");
   const file = briefPath(result.created[0]);

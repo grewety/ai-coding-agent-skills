@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Verify complete label snapshots during GitHub issue intake and block
+  unpinned intake briefs from promotion and wave selection. Update
+  `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.16.3 and
+  `delivery-operations` to 1.23.3.
+
 - Harden private record I/O with validated read limits, canonical recovery
   paths, and same-directory staging custody checks. Update
   `release-train-supervisor` to 1.14.2, `wiki-delivery-sync` and
