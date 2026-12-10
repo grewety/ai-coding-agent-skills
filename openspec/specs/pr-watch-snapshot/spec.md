@@ -99,6 +99,22 @@ The CLI SHALL report one state from the evidence. It SHALL evaluate definitive C
 - **WHEN** active work and a possible outage behind a failed aggregate coexist without a definitive CI step failure or unresolved review thread
 - **THEN** the CLI reports `RUNNING` and makes zero check-run annotation requests
 
+#### Scenario: An active rollup entry lags a terminal Actions job during outage verification
+
+- **WHEN** all exact-head Actions runs and jobs are terminal and stopped work needs runner-outage verification
+- **THEN** an active rollup entry whose details URL matches the exact URL of a terminal job in the observed attempt does not defer outage verification
+- **AND** every terminal failure still requires evidence before rerun advice
+
+#### Scenario: A verification aggregate is cancelled before any steps run
+
+- **WHEN** a settled run has a single job named exactly `verify` and that job is cancelled with zero steps
+- **THEN** outage verification exempts that job from its own runner-acquisition annotation only if a sibling job in the same run has verified runner-acquisition outage evidence
+
+#### Scenario: Only the rollup shows active checks
+
+- **WHEN** the rollup shows active checks that still require reporting and Actions shows no active jobs or runs
+- **THEN** the snapshot reports `RUNNING` with the check names and statuses in `activeChecks` and an empty `jobs` array
+
 ### Requirement: PR snapshot CLI help
 The standalone PR snapshot CLI SHALL support help without a live transport.
 #### Scenario: Display snapshot usage
