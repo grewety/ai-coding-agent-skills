@@ -238,7 +238,15 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
   });
 }
 
-for (const [anchor, ceilingSeconds] of [["delivery-operations.test.mjs", 150], ["protected-finish.test.mjs", 145]]) {
+test("win32/8 keeps Delivery Operations and Operator Workflow on different shards", () => {
+  const shards = partitionTestFiles(allTestFiles, 8, "win32");
+  const delivery = shards.findIndex(files => files.includes("delivery-operations.test.mjs"));
+  const operator = shards.findIndex(files => files.includes("operator-workflow.test.mjs"));
+  assert.ok(delivery >= 0 && operator >= 0);
+  assert.notEqual(delivery, operator);
+});
+
+for (const [anchor, ceilingSeconds] of [["delivery-operations.test.mjs", 140], ["protected-finish.test.mjs", 145]]) {
   test(`the Windows ${anchor} companion lane stays at or below ${ceilingSeconds} seconds`, () => {
     const files = partitionTestFiles(allTestFiles, 8, "win32").find(shard => shard.includes(anchor));
     const weightOf = file => estimateShardFileDuration(file, "win32");
@@ -272,28 +280,29 @@ test("fixture split estimates and platform job weights have separate inventories
 });
 
 const { windowsSpansMs, macosSpansMs } = shardWeights.calibration;
+const hostedRuns = ["48468286599", "48479797995", "48490642657"];
 
 test("both native job weight tables smooth the hosted spans for every file", () => {
-  assert.equal(shardWeights.calibration.formula, "Math.ceil((w56 + 2 * w57a + 3 * w57b) / 600) * 100");
+  assert.deepEqual(shardWeights.calibration.runs, hostedRuns);
+  assert.equal(shardWeights.calibration.formula, "Math.ceil((w57a + 2 * w57b + 3 * w58) / 600) * 100");
   assert.ok(!Object.hasOwn(shardWeights.calibration, "exception"));
   for (const [platform, fileSpans] of [["win32", windowsSpansMs], ["darwin", macosSpansMs]]) {
     assert.deepEqual(Object.keys(fileSpans).sort(), allTestFiles);
     for (const [file, spans] of Object.entries(fileSpans)) {
       assert.equal(spans.length, 3, file);
       assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
-      const [w56, w57a, w57b] = spans;
-      const weight = Math.ceil((w56 + 2 * w57a + 3 * w57b) / 600) * 100;
+      const [w57a, w57b, w58] = spans;
+      const weight = Math.ceil((w57a + 2 * w57b + 3 * w58) / 600) * 100;
       assert.equal(shardWeights[platform][file], weight, `${platform}/${file}`);
     }
   }
 });
 
-const hostedRuns = ["48460018240", "48468286599", "48479797995"];
 for (const [platform, total, fileSpans, ceilings] of [
-  ["win32", 8, windowsSpansMs, [[240, 365], [165, 315], [155, 300]]],
-  ["darwin", 4, macosSpansMs, [[150, 295], [145, 265], [135, 265]]],
+  ["win32", 8, windowsSpansMs, [[180, 350], [185, 345], [194, 330]]],
+  ["darwin", 4, macosSpansMs, [[145, 280], [145, 280], [160, 315]]],
 ]) {
-  test(`${platform}/${total} stays within the Wave 56–57 replay ceilings`, () => {
+  test(`${platform}/${total} stays within the Wave 57–58 replay ceilings`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     for (const [index, run] of hostedRuns.entries()) {
       const [laneCeilingSeconds, summedCeilingSeconds] = ceilings[index];
