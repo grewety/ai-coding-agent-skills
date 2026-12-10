@@ -190,8 +190,8 @@ export function inspectDecisionCard(context, cardId) {
 
 // The caller supplies the verified private decision root. A change-specific
 // lookup can add a stop but cannot bypass a project-wide pending card or halt.
-export function assertDecisionAllowsWave(directory, project, now, changeId) {
-  need(changeId === undefined || matches(identity, changeId), "invalid-change-id");
+export function assertDecisionAllowsWave(directory, project, now, changeId, { requireChangeId = false } = {}) {
+  need((!requireChangeId && changeId === undefined) || matches(identity, changeId), "invalid-change-id");
   const { file, name } = projectFile(directory, project);
   const guard = assertContainedPath(directory, name + ".update");
   try { need(readPrivateJson(guard, 0) === undefined, "unsettled-decision-update"); }

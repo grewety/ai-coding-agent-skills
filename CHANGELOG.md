@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Tolerate up to 60 seconds of clock skew in heartbeat observations, require a
+  fresh Refinery fetch after merge admission before rebasing again, and keep
+  the claim locked after merge until integrated main CI passes. Pre-merge
+  abandonment can record an operator identity. Wave-Train claims support strict
+  decision-root pinning and change scoping. The decision directory passed to
+  `privateRecordsRoot` by `claimWave` must be absolute and outside Git checkouts.
+  Update `release-train-supervisor` to 1.14.1, `wiki-delivery-sync` and
+  `@grewety/delivery-wiki` to 1.15.2, and `delivery-operations` to 1.22.1.
+
 - Add private async Decision Cards for Wave-Train governance and an optional,
   separately qualified Hermes Supervisor route. Update `release-train-supervisor`
   to 1.14.0, `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.15.1, and

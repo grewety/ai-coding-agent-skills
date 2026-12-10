@@ -7,7 +7,7 @@ import { checkoutInventory, primaryCheckoutProblems } from "./wiki-runtime.mjs";
 import { findLocalBinding, localWikiBindings } from "./wiki.mjs";
 
 const day = 86_400_000;
-const clockSkew = 60_000;
+export const clockSkew = 60_000;
 const futureEntry = "Ledger contains an event more than 60 seconds ahead of the wall clock.";
 const maxBytes = 1024 * 1024;
 const usdScale = 1_000_000;

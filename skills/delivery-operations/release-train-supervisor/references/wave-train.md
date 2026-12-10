@@ -160,17 +160,19 @@ state. The operator verifies the underlying gate, merge and CI records and
 holds the relevant authority before carrying out each operation. Concurrent
 claims, changed heads, corrupt records and incomplete checklists block
 integration or release. If main moves before merge, reconcile the original
-claim, refresh Git, and record new rebase evidence under that claim. The new
-rebase clears the previous gates and merge admission.
+claim, refresh Git, and record new rebase evidence under that claim. After
+`check-merge`, a repeat rebase requires a fetch strictly after the recorded
+`merge_admitted_at`. The new rebase clears the previous gates and merge admission.
 
 Use `refinery abandon --repo <absolute-checkout> --records-root <absolute-dir>
---reason <text> --claim <id>` to close an active claim from its claimant's
+--reason <text> --claim <id> [--operator <id>]` to close a pre-merge claim from its claimant's
 checkout when the candidate cannot proceed. An authorized operator can use
 `--force` to recover from another checkout of the same Git origin, for example
 when the claimant checkout was removed or main moved outside the Refinery.
 The released record retains the checklist, release time and reason with
-`outcome: "abandoned"`. A successor can then acquire the claim. An abandonment
-requires readable, valid state and grants no merge authority.
+`outcome: "abandoned"`, plus `abandon_operator` when supplied. A successor can
+then acquire the claim. Once `merged` is recorded, both forms of abandonment
+are blocked. Verify integrated main CI and use the normal release procedure.
 
 ## Ordered publication and batched closure
 
@@ -307,7 +309,13 @@ the private directory passed explicitly as `--records-root <dir>`.
 Use the grant's canonical project key, such as `sample-widget`. Put
 `decisionRecordsRoot` in the grant when the ledger lives outside the claim
 directory. The grant digest binds the root and a conflicting caller option
-stops the claim. With an unpinned grant, the claim directory is the decision
+stops the claim. Set `requirePinnedDecisionRoot: true` on an async-gate grant
+to bind that requirement into the digest and require an explicit absolute
+`decisionRecordsRoot` and a valid `changeId` for every claim. A caller can
+also require the grant to pin the root with `requirePinnedDecisionRoot: true`
+or require a valid change ID with `requireChangeId: true`. The selected decision
+root must be an absolute private directory outside Git checkouts.
+With an unpinned grant, the claim directory is the decision
 root. A conflicting caller option or ambient `RECORDS_ROOT` stops the claim.
 Use that same directory for the bridge CLI. `claimWave` checks the root before
 and after each claim.
@@ -332,9 +340,10 @@ authority. A pending card or the latest project resolution of `halt` or a
 missing outcome pauses all claims for the project. Operator cancellation can
 close a pending card while preserving the previous resolution. A verified
 `proceed` clears the recorded gate and carries no OpenSpec phase authority.
-Pass the handoff's verified `changeId` to `claimWave` when available. It also
-checks the latest resolution for that change, so a newer `proceed` for a
-different change cannot clear its halt. Confirm the separate phase grant,
+Pass the handoff's verified `changeId` to `claimWave`. An explicit malformed
+change ID blocks admission. A scoped claim must satisfy both the project-wide
+check above and the latest resolution for its change, so a newer `proceed` for
+a different change cannot clear its halt. Confirm the separate phase grant,
 custody, and live checks before continuing or publishing.
 
 Terminal dispatch is the default. Opt into another transport with the card's

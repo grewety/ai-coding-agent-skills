@@ -164,7 +164,7 @@ fixtureTest("Decision transport adapters send display data only and cannot resol
 
 fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellation and the selected outcome", async t => {
   const { claimWave, settleWave, grantDigest } = await loadSupervisor("wave-train");
-  const { cancelDecisionCard, createDecisionCard, inspectDecisionCard, verifyDecisionReply } =
+  const { assertDecisionAllowsWave, cancelDecisionCard, createDecisionCard, inspectDecisionCard, verifyDecisionReply } =
     await loadSupervisor("decision-gate-bridge");
   const directory = privateFixtureDirectory(await scratch(t));
   const recordsRoot = privateFixtureDirectory(await scratch(t));
@@ -188,6 +188,23 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
     assert.throws(() => claimWave({ ...unpinned, env }), /live check reached/);
   }
   assert.notEqual(grantDigest(grant), grantDigest({ ...grant, decisionRecordsRoot: directory }));
+  const strictGrant = { ...grant, requirePinnedDecisionRoot: true };
+  assert.notEqual(grantDigest(grant), grantDigest(strictGrant));
+  assert.notEqual(grantDigest(grant), grantDigest({ ...grant, requirePinnedDecisionRoot: false }));
+  assert.throws(() => grantDigest({ ...grant, requirePinnedDecisionRoot: "true" }), /invalid Wave-Train grant/);
+  assert.throws(() => grantDigest({ ...strictGrant, decisionRecordsRoot: "relative" }), /invalid Wave-Train grant/);
+  assert.throws(() => claimWave({ ...unpinned, grant: { ...unpinnedGrant, requirePinnedDecisionRoot: true } }),
+    /decision-records-root-required/);
+  assert.throws(() => claimWave({ ...unpinned, env: {}, requirePinnedDecisionRoot: true }),
+    /decision-records-root-required/);
+  assert.throws(() => claimWave({ ...initial, grant: strictGrant, changeId: undefined }), /invalid-change-id/);
+  assert.throws(() => claimWave({ ...initial, requireChangeId: true, changeId: undefined }), /invalid-change-id/);
+  assert.throws(() => assertDecisionAllowsWave(recordsRoot, context.project, context.clock(), undefined,
+    { requireChangeId: true }), /invalid-change-id/);
+  for (const changeId of [null, "", "../invalid", 123]) {
+    assert.throws(() => claimWave({ ...initial, changeId }), /invalid-change-id/);
+  }
+  assert.doesNotThrow(() => assertDecisionAllowsWave(recordsRoot, context.project, context.clock()));
   const first = createDecisionCard(context, { ...decisionInput(), transport: "hermes",
     channel: { kind: "telegram", ...bound } });
   assert.throws(() => claimWave({ ...unpinned, env: { RECORDS_ROOT: recordsRoot } }), /decision-records-root-ambiguous/);
@@ -217,8 +234,15 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
   assert.throws(() => claimWave(initial), /decision-does-not-permit-continuation/);
   const proceed = createDecisionCard(context, decisionInput("D"));
   verifyDecisionReply(context, { cardId: proceed.cardId, code: "D1" });
-  const claim = claimWave({ ...initial, decisionRecordsRoot: recordsRoot });
-  settleWave({ directory, grant, wave: 1, settlementKey,
+  assert.throws(() => claimWave({ ...initial, grant: strictGrant }), /live authority/);
+  const strictClaim = (handoverSha256) => {
+    const input = proposal(handoverSha256);
+    return { ...input, grant: strictGrant, requirePinnedDecisionRoot: true, decisionRecordsRoot: recordsRoot,
+      readLive: () => ({ ...input.readLive(), grant_sha256: grantDigest(strictGrant) }) };
+  };
+  const claim = claimWave(strictClaim("a".repeat(64)));
+  assert.equal(claim.grant_sha256, grantDigest(strictGrant));
+  settleWave({ directory, grant: strictGrant, wave: 1, settlementKey,
     settlement: { claim_id: claim.claim_id, outcome: "never_launched", evidence_sha256: "c".repeat(64),
       no_pending_launch_verified: true } });
   const second = createDecisionCard(context, decisionInput("E"));
@@ -364,6 +388,14 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   assert.throws(() => advance("merged", { head, candidate: head, reference: "merge record" }), /refreshed origin\/main/);
   gitIn(repo, "fetch", "-q", "origin", "main");
   assert.equal(act("check-merge").merge_ready, true);
+  assert.throws(() => advance("rebased", rebase), /authorized fetch after the preceding Refinery checkpoint/);
+  gitIn(repo, "fetch", "-q", "origin", "main");
+  const refreshed = advance("rebased", rebase).record;
+  assert.equal(refreshed.merge_admitted_at, null);
+  assert.deepEqual(refreshed.checklist.map(({ stage }) => stage), ["rebased"]);
+  advance("verified", { head, gates: { tests: passed, build: passed } });
+  gitIn(repo, "fetch", "-q", "origin", "main");
+  assert.equal(act("check-merge").merge_ready, true);
 
   gitIn(upstream, "fetch", "-q", repo, "candidate");
   gitIn(upstream, "merge", "--no-ff", "-qm", "protected merge fixture", "FETCH_HEAD");
@@ -371,6 +403,10 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   gitIn(repo, "fetch", "-q", "origin", "main");
   assert.throws(() => advance("merged", { head: base, candidate: head, reference: "wrong merge" }), /integrated head/);
   advance("merged", { head: integrated, candidate: head, reference: "protected merge record" });
+  assert.throws(() => act("abandon", "--reason", "Candidate withdrawn"), /after merge is recorded/);
+  assert.throws(() => invoke(sibling, "abandon", "--force", "--reason", "Recovery", "--operator", "ops@example.com"),
+    /after merge is recorded/);
+  assert.throws(() => acquire(sibling, "sibling"), /holds the active/);
   assert.throws(() => act("release"), /green CI/);
   assert.throws(() => advance("green", { head, status: "green", reference: "candidate CI" }), /exact integrated head/);
   assert.throws(() => advance("green", { head: integrated, status: "red", reference: "main CI" }), /Green main CI/);
@@ -385,6 +421,10 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   assert.throws(() => invoke(repo, "abandon", "--claim", next.record.claim, ...reason), /claim for this candidate checkout/);
   assert.throws(() => invoke(repo, "abandon", "--force"), /non-empty --reason/);
   assert.throws(() => invoke(repo, "abandon", "--force", "--reason", "   "), /non-empty --reason/);
+  assert.throws(() => invoke(repo, "abandon", "--force", ...reason, "--operator", " "), /non-empty identity/);
+  assert.throws(() => invoke(repo, "abandon", "--force", ...reason, "--operator", "one", "--operator", "two"),
+    /Duplicate Refinery option: operator/);
+  assert.throws(() => invoke(repo, "inspect", "--operator", "one"), /Unknown option/);
   const abandoned = invoke(sibling, "abandon", "--claim", next.record.claim, ...reason).record;
   assert.equal(abandoned.outcome, "abandoned");
   assert.equal(abandoned.abandon_reason, "Candidate withdrawn");
@@ -392,14 +432,26 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   assert.deepEqual(invoke(repo, "inspect").record, abandoned);
   assert.throws(() => invoke(repo, "abandon", "--force", ...reason), /requires an active claim/);
   const blocked = acquire(repo, "blocked");
-  const recovered = invoke(sibling, "abandon", "--force", "--reason", "Claimant lost its checkout").record;
+  const recovered = invoke(sibling, "abandon", "--force", "--reason", "Claimant lost its checkout",
+    "--operator", "ops@example.com").record;
   assert.equal(recovered.claim, blocked.record.claim);
   assert.equal(recovered.outcome, "abandoned");
   assert.equal(recovered.abandon_reason, "Claimant lost its checkout");
+  assert.equal(recovered.abandon_operator, "ops@example.com");
+  assert.deepEqual(invoke(repo, "inspect").record, recovered);
+  const file = `refinery-${next.repository}.json`;
+  await write(records, file, JSON.stringify({ ...recovered, abandon_operator: null }));
+  assert.throws(() => invoke(repo, "inspect"), /Invalid Refinery abandonment/);
+  await write(records, file, JSON.stringify(recovered));
   const successor = acquire(sibling, "successor");
   assert.notEqual(successor.record.claim, recovered.claim);
   assert.equal(successor.record.released_at, null);
-  const file = `refinery-${next.repository}.json`;
+  const { refinery } = await loadSupervisor("wave-train");
+  const library = { action: "abandon", repo: sibling, recordsRoot: records, claim: successor.record.claim,
+    reason: "Withdrawn via library", operator: "  operations lead  " };
+  assert.throws(() => refinery({ ...library, operator: "invalid\nidentity" }), /non-empty identity/);
+  assert.throws(() => refinery({ ...library, action: "inspect" }), /only supported on abandon/);
+  assert.equal(refinery(library).record.abandon_operator, "operations lead");
   await write(records, file, JSON.stringify({ ...successor.record, released_at: successor.record.acquired_at }));
   assert.throws(() => acquire(repo, "candidate"), /Refinery record is corrupt/);
   await write(records, file, "{");

@@ -7,7 +7,7 @@ import {
 } from "./lib.mjs";
 import { assertContainedPath, privateRecordsRoot, readPrivateJson } from "./record-io.mjs";
 import { projectFile, readLaneBriefs } from "./wiki-briefs.mjs";
-import { portfolioCheckouts, portfolioClock, portfolioState } from "./wiki-portfolio.mjs";
+import { clockSkew, portfolioCheckouts, portfolioClock, portfolioState } from "./wiki-portfolio.mjs";
 import { canonicalCheckoutRoot } from "./wiki-runtime.mjs";
 import { planWave, readPromotedPitfalls } from "./wiki-wave.mjs";
 import { readRecentRecaps } from "./wiki-wave-recap.mjs";
@@ -58,11 +58,11 @@ export function managedProjects(vault, { project, "all-projects": all }) {
   return { registered, projects: project === undefined ? registered : [project] };
 }
 
-export function readObservationEvidence(root, project, now, { liveGovernance = false } = {}) {
+export function readObservationEvidence(root, project, now, { liveGovernance = false, realClock = false } = {}) {
   const record = readPrivateJson(assertContainedPath(root, `portfolio-${project}-signals.json`), limitBytes);
   if (record === undefined) return { signals: [], pending: [], headroom: defaultHeadroom };
   const at = typeof record?.updated_at === "string" ? portfolioClock(record.updated_at) : Infinity;
-  if (record?.schema_version !== 1 || record.project !== project || at > Date.now() ||
+  if (record?.schema_version !== 1 || record.project !== project || at > Date.now() + clockSkew ||
       !Array.isArray(record.signals) || !Array.isArray(record.pending)) throw new Error("Invalid observation record");
   const signals = normalizeEvidence(record.signals);
   const pendingCounts = new Map();
@@ -79,9 +79,10 @@ export function readObservationEvidence(root, project, now, { liveGovernance = f
   if (!overrides || typeof overrides !== "object" || Array.isArray(overrides) ||
       Object.entries(overrides).some(([kind, value]) => !Object.hasOwn(defaultHeadroom, kind) ||
         !Number.isSafeInteger(value) || value <= 0)) throw new Error("Invalid headroom thresholds");
+  const through = realClock ? now + clockSkew : now;
   return {
-    signals: at <= now ? signals : [],
-    pending: liveGovernance || at <= now ? pending : [],
+    signals: at <= through ? signals : [],
+    pending: liveGovernance || at <= through ? pending : [],
     headroom: { ...defaultHeadroom, ...overrides },
   };
 }
@@ -250,7 +251,9 @@ export function heartbeat(root, options = {}, providers = {}) {
   const block = (project, reason, change_id) => result.halts.push({ project, reason, ...(change_id && { change_id }) });
   const governanceReason = "pending-governance";
   const hasGovernanceStop = () => result.halts.some(({ reason }) => reason === governanceReason);
-  const currentEvidence = (project) => readObservationEvidence(recordsRoot, project, now, { liveGovernance: true });
+  const currentEvidence = (project) => readObservationEvidence(recordsRoot, project, now, {
+    liveGovernance: true, realClock: options.now === undefined,
+  });
   const governanceBlocked = (project, evidence) => {
     const pending = evidence.pending.filter(({ count }) => count > 0);
     if (pending.length) result.halts.push({ project, reason: governanceReason, pending });
