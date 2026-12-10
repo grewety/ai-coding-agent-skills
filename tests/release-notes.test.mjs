@@ -24,10 +24,12 @@ async function releaseSource(directory, source = root) {
   const sections = contents.replace(/\r\n/g, "\n").split(/^## /m);
   if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
+  const firstEntry = unreleased?.split("\n\n")[1];
+  assert.match(firstEntry ?? "", /^- Recognize confirmed runner-acquisition cancellations[\s\S]*1\.14\.3[\s\S]*1\.23\.4/u);
   const entry = unreleased?.split("\n\n").find((paragraph) => /Verify complete label snapshots/.test(paragraph));
   assert.match(entry ?? "", /Verify complete label snapshots[\s\S]*1\.16\.3[\s\S]*1\.23\.3/);
   // Exercise the future tagged release without changing the source changelog's Unreleased section.
-  await appendFile(file, `\n## ${tag}\n\n### Features\n\n### Fixes\n\n${entry}\n\n### Documentation\n\n### Operations and governance\n`);
+  await appendFile(file, `\n## ${tag}\n\n### Features\n\n### Fixes\n\n${firstEntry}\n\n${entry}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
 }
 
@@ -39,8 +41,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
-  assert.match(first, /\| release-train-supervisor \| 1\.14\.2 \| 23 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.23\.3 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.14\.3 \| 23 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.23\.4 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.16\.3 \| 38 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.24\.9 \| 44 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.9 \| 42 \|/);

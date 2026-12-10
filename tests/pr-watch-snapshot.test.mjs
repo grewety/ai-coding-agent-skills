@@ -103,7 +103,10 @@ test("RUNNING includes queued and running jobs with per-OS timing and active ste
       status: "QUEUED", elapsedMinutes: 1, activeStep: null },
   ]);
   const pending = { __typename: "StatusContext", context: "verify", state: "PENDING", isRequired: true };
-  assert.equal((await fixture({ checks: [pending] }).observe()).state, "RUNNING");
+  const checkOnly = await fixture({ checks: [pending] }).observe();
+  assert.equal(checkOnly.state, "RUNNING");
+  assert.deepEqual(checkOnly.jobs, [{ name: "verify", status: "PENDING" }]);
+  assert.equal(checkOnly.activeRuns, 0);
 });
 
 test("exact-head snapshots remain running while a matrix check precedes the aggregate", async () => {
@@ -122,11 +125,11 @@ test("exact-head snapshots remain running while a matrix check precedes the aggr
 });
 
 function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp = "github-actions",
-  siblings = [], threads } = {}) {
+  siblings = [], threads, workflow = run("completed", "failure"), shard = {}, current } = {}) {
   return fixture({
-    runs: [run("completed", "failure")],
-    jobs: [job("completed", "cancelled", steps, { check_run_url: "https://api.github.com/" + checkPath }), ...siblings],
-    threads,
+    runs: [workflow],
+    jobs: [job("completed", "cancelled", steps, { ...shard, check_run_url: "https://api.github.com/" + checkPath }), ...siblings],
+    threads, current,
     checks: checks ?? [check("CANCELLED", true, {
       detailsUrl: "https://github.com/example/project/actions/runs/100/job/200",
     })],
@@ -169,6 +172,65 @@ test("failed verify aggregate with a bound runner-acquisition outage advises a r
     runId: 100, command: "gh run rerun 100 --failed",
     jobs: [{ runId: 100, jobId: 200, name: "test (windows-latest, 1)", os: "windows", status: "CANCELLED" }],
   }]);
+});
+
+const macShard = { name: "Verify skills (macos-latest, 1)", labels: ["macos-latest"] };
+const aggregateUrl = aggregateChecks[1].detailsUrl;
+const pendingAggregate = check(null, true, { status: "IN_PROGRESS", detailsUrl: aggregateUrl });
+
+test("finalizing runner cancellations advise an exact rerun while verify and its rollup settle", async () => {
+  const queued = { ...aggregate, status: "queued", conclusion: null, steps: [] };
+  const evaluating = { ...queued, status: "in_progress", steps: [step("Evaluate verification results", "in_progress", null)] };
+  const cancelled = { ...aggregate, conclusion: "cancelled", steps: [] };
+  for (const [workflow, verify, checkRun] of [
+    [run("in_progress", null), null, null],
+    [run("in_progress", null), queued, { ...pendingAggregate, status: "PENDING" }],
+    [run("in_progress", null), evaluating, pendingAggregate],
+    [run("in_progress", null), aggregate, pendingAggregate],
+    [run("completed", "failure"), aggregate, pendingAggregate],
+    [run("completed", "cancelled"), cancelled, pendingAggregate],
+    [run("completed", "cancelled"), cancelled, check("CANCELLED", true, { detailsUrl: aggregateUrl })],
+  ]) {
+    const checks = [{ ...aggregateChecks[0], name: macShard.name }];
+    if (checkRun) checks.push(checkRun);
+    const report = await runnerFixture({ workflow, siblings: verify ? [verify] : [], shard: macShard, checks }).observe();
+    assert.equal(report.state, "RUNNER_OUTAGE_RERUNNABLE", JSON.stringify({ workflow, verify, checkRun }));
+    assert.equal(report.head, head);
+    assert.deepEqual(report.reruns, [{
+      runId: 100, command: "gh run rerun 100 --failed",
+      jobs: [{ runId: 100, jobId: 200, name: macShard.name, os: "macos", status: "CANCELLED" }],
+    }]);
+  }
+});
+
+test("finalizing verify preserves active work, competing failures and provenance checks", async () => {
+  const options = { workflow: run("in_progress", null), checks: [aggregateChecks[0], pendingAggregate] };
+  const executing = job("in_progress", null, [step("Run tests", "in_progress", null)], { id: 203 });
+  const failed = { ...executing, status: "completed", conclusion: "failure",
+    steps: [step("Run tests", "completed", "failure")] };
+  const active = runnerFixture({ ...options, siblings: [aggregate, executing] });
+  const running = await active.observe();
+  assert.equal(running.state, "RUNNING");
+  assert.equal(running.activeRuns, 1);
+  assert.equal(running.jobs[0].jobId, 203);
+  const failure = runnerFixture({ ...options, siblings: [aggregate, failed] });
+  assert.equal((await failure.observe()).state, "REAL_CI_FAILURE");
+  for (const mock of [active, failure]) assert.ok(!mock.calls.some(args => args[5] === checkPath));
+
+  const unrelated = { ...pendingAggregate, detailsUrl: aggregateUrl.replace("/runs/100/", "/runs/101/") };
+  const unbound = runnerFixture({ checks: [aggregateChecks[0], unrelated], siblings: [aggregate] });
+  const unboundReport = await unbound.observe();
+  assert.equal(unboundReport.state, "RUNNING");
+  assert.deepEqual(unboundReport.jobs, [{ name: "verify", status: "IN_PROGRESS" }]);
+  assert.ok(!unbound.calls.some(args => args[5] === checkPath));
+
+  const unverified = runnerFixture({ ...options, siblings: [aggregate], annotation: "Cancelled by user" });
+  assert.equal((await unverified.observe()).state, "REAL_CI_FAILURE");
+  const unexplainedVerify = { ...aggregate, steps: [step("Set up job", "completed", "success")] };
+  await assert.rejects(runnerFixture({ siblings: [unexplainedVerify], checks: aggregateChecks }).observe(),
+    /runner acquisition/u);
+  const moved = runnerFixture({ ...options, siblings: [aggregate], current: { headRefOid: "b".repeat(40) } });
+  await assert.rejects(moved.observe(), /head or merge state changed/u);
 });
 
 test("unresolved review threads preempt a possible aggregate runner outage without annotation reads", async () => {

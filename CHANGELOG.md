@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Recognize confirmed runner-acquisition cancellations while PR verification
+  settles and include active check details when Actions reports no active jobs
+  or runs. Update `release-train-supervisor` to 1.14.3 and
+  `delivery-operations` to 1.23.4.
+
 - Verify complete label snapshots during GitHub issue intake and block
   unpinned intake briefs from promotion and wave selection. Update
   `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.16.3 and

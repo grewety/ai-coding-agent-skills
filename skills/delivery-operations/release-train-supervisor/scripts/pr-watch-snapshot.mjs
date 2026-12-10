@@ -166,12 +166,12 @@ function readChecks(commit) {
     requireEvidence(typeof name === "string" && name.trim(), "Check name is missing");
     requireEvidence(!check.isRequired || names.get(name)?.length === 1, "Required check name is ambiguous");
     if (check.__typename === "CheckRun") {
-      return { required: check.isRequired, status: checkStatus(check.status, check.conclusion),
+      return { name: display(name), required: check.isRequired, status: checkStatus(check.status, check.conclusion),
         detailsUrl: check.detailsUrl };
     }
     requireEvidence(check.__typename === "StatusContext" &&
       (ACTIVE.has(check.state) || ["SUCCESS", "FAILURE", "ERROR"].includes(check.state)), "Unknown GitHub status context");
-    return { required: check.isRequired, status: check.state };
+    return { name: display(name), required: check.isRequired, status: check.state };
   });
 }
 
@@ -225,18 +225,18 @@ async function readRuns(api, prefix, head, now) {
   const index = await api(`${prefix}/actions/runs?head_sha=${head}&per_page=${MAX_RUNS}`);
   const runs = inventory(index?.workflow_runs, index?.total_count, MAX_RUNS);
   const active = [];
+  const activeRuns = new Map();
   const failures = [];
   const aggregates = new Set();
+  const verifyJobs = [];
   const stopped = [];
-  const counts = { active: 0, failed: 0 };
   const ids = new Set();
   for (const run of runs) {
     requireEvidence(positiveId(run.id) && !ids.has(run.id) && run.head_sha === head,
       "GitHub Actions run identity does not match the PR head");
     ids.add(run.id);
     const status = actionsStatus(run);
-    if (ACTIVE.has(status)) counts.active += 1;
-    else if (!["SUCCESS", "SKIPPED"].includes(status)) counts.failed += 1;
+    if (ACTIVE.has(status)) activeRuns.set(run.id, status);
     if (["SUCCESS", "SKIPPED"].includes(status)) continue;
     requireEvidence(positiveId(run.run_attempt), "GitHub Actions attempt is missing");
     const jobs = await api(`${prefix}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=${PAGE_SIZE}`);
@@ -248,6 +248,7 @@ async function readRuns(api, prefix, head, now) {
       const jobStatus = actionsStatus(job);
       if (["SUCCESS", "SKIPPED"].includes(jobStatus)) continue;
       const detail = describeJob(job, run.id, jobStatus);
+      if (job.name === "verify") verifyJobs.push(detail);
       const steps = job.steps.map(step => ({ name: display(step?.name), status: actionsStatus(step) }));
       if (ACTIVE.has(jobStatus)) {
         const since = job.started_at ?? job.created_at ?? run.created_at;
@@ -268,7 +269,7 @@ async function readRuns(api, prefix, head, now) {
       stopped.push({ detail: { runId: run.id }, job: null });
     }
   }
-  return { count: runs.length, counts, active, failures, aggregates, stopped };
+  return { count: runs.length, activeRuns, active, failures, aggregates, verifyJobs, stopped };
 }
 
 function hasUnexplainedFailedSteps(runs) {
@@ -279,11 +280,25 @@ function hasUnexplainedFailedSteps(runs) {
     [...aggregateRuns].some(runId => !stoppedRuns.has(runId));
 }
 
-async function runnerOutage(checks, runs, api, prefix, head) {
-  const repository = prefix.slice("repos/".length);
+function jobCheckUrl(prefix, { runId, jobId }) {
+  return `https://github.com/${prefix.slice("repos/".length)}/actions/runs/${runId}/job/${jobId}`.toLowerCase();
+}
+
+function finalizingAggregates(verifyJobs, cancelledRuns) {
+  const finalizing = new Set();
+  for (const [runId, jobs] of Map.groupBy(verifyJobs, job => job.runId)) {
+    const [job] = jobs;
+    if (jobs.length === 1 && cancelledRuns.has(runId) &&
+      (ACTIVE.has(job.status) || ["FAILURE", "CANCELLED"].includes(job.status))) {
+      finalizing.add(job);
+    }
+  }
+  return finalizing;
+}
+
+async function runnerOutage(checks, runs, finalizing, api, prefix, head) {
   const explained = [...runs.stopped.map(({ detail }) => detail), ...runs.aggregates];
-  const jobUrls = new Set(explained.map(({ runId, jobId }) =>
-    `https://github.com/${repository}/actions/runs/${runId}/job/${jobId}`.toLowerCase()));
+  const jobUrls = new Set(explained.map(job => jobCheckUrl(prefix, job)));
   if (!checks.every(check => checkPassed(check) || (
     CONCLUSIONS.has(check.status) && typeof check.detailsUrl === "string" &&
     jobUrls.has(check.detailsUrl.toLowerCase())
@@ -293,6 +308,7 @@ async function runnerOutage(checks, runs, api, prefix, head) {
 
   const affected = new Map();
   for (const { detail, job } of runs.stopped) {
+    if (detail.status === "CANCELLED" && finalizing.has(detail)) continue;
     const verified = job && ["FAILURE", "CANCELLED"].includes(detail.status) && job.steps.length === 0 &&
       await runnerAcquisitionFailed(api, prefix, head, job);
     if (!verified) {
@@ -312,12 +328,28 @@ async function classify({ pr, commit }, checks, threads, runs, api, prefix, tran
     return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
   }
   if (threads.length) return { state: "AIKIDO_THREAD", threads };
-  if (runs.counts.active || runs.active.length || checks.some(check => ACTIVE.has(check.status))) {
-    return { state: "RUNNING", jobs: runs.active, activeRuns: runs.counts.active };
+  const activeChecks = checks.filter(check => ACTIVE.has(check.status));
+  const running = runs.activeRuns.size || runs.active.length || activeChecks.length
+    ? { state: "RUNNING", activeRuns: runs.activeRuns.size,
+      jobs: runs.active.length ? runs.active : activeChecks.map(({ name, status }) => ({ name, status })) }
+    : null;
+  const cancelledRuns = new Set(runs.stopped
+    .filter(({ detail, job }) => job && job.name !== "verify" && detail.status === "CANCELLED" && job.steps.length === 0)
+    .map(({ detail }) => detail.runId));
+  const finalizing = finalizingAggregates(runs.verifyJobs, cancelledRuns);
+  if (running) {
+    const finalizingUrls = new Set([...finalizing].map(job => jobCheckUrl(prefix, job)));
+    if ([...runs.activeRuns].some(([runId, status]) => status !== "IN_PROGRESS" || !cancelledRuns.has(runId)) ||
+      runs.active.some(job => !finalizingUrls.has(jobCheckUrl(prefix, job))) ||
+      activeChecks.some(check => typeof check.detailsUrl !== "string" ||
+        !finalizingUrls.has(check.detailsUrl.toLowerCase()))) return running;
   }
   if (runs.stopped.length) {
-    const outage = await runnerOutage(checks, runs, api, prefix, pr.headRefOid);
+    // The bound aggregate may still appear active in the rollup after its shards settle.
+    const outage = await runnerOutage(checks.filter(check => !ACTIVE.has(check.status)), runs, finalizing,
+      api, prefix, pr.headRefOid);
     if (outage.blockedBy) {
+      if (running && !runs.failures.length) return running;
       requireEvidence(runs.failures.length > 0, outage.blockedBy);
       return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
     }
