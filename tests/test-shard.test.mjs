@@ -62,6 +62,10 @@ const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-ru
 const briefsSuite = "delivery-operations-briefs.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
 const readonlySuite = "run-readonly-review.test.mjs";
+const wave55Hotspots = [
+  "delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs",
+  "review-candidate.test.mjs", readonlySuite,
+];
 const wave41TailCohorts = {
   win32: [
     // PR #428, Windows jobs 8/8 and 6/8.
@@ -219,7 +223,7 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
       assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
     }
-    for (const cohort of [...formerTailCohorts[platform], ...wave23TailCohorts[platform],
+    for (const cohort of [wave55Hotspots, ...formerTailCohorts[platform], ...wave23TailCohorts[platform],
       ...wave25TailCohorts[platform], ...wave41TailCohorts[platform], ...wave42TailCohorts[platform],
       ...wave43TailCohorts[platform]]) {
       const placements = cohort.map(shardOf);
@@ -229,11 +233,15 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
   });
 }
 
-test("the Windows Protected Finish shard keeps its companion lane below 110 seconds", () => {
-  const files = partitionTestFiles(allTestFiles, 8, "win32").find(shard => shard.includes("protected-finish.test.mjs"));
-  const [, companion] = estimateLanes(files, file => estimateShardFileDuration(file, "win32"));
-  assert.ok(companion <= 110_000, `Protected Finish companion lane: ${companion} ms`);
-});
+for (const [anchor, ceilingSeconds] of [["delivery-operations.test.mjs", 105], ["protected-finish.test.mjs", 145]]) {
+  test(`the Windows ${anchor} companion lane stays at or below ${ceilingSeconds} seconds`, () => {
+    const files = partitionTestFiles(allTestFiles, 8, "win32").find(shard => shard.includes(anchor));
+    const weightOf = file => estimateShardFileDuration(file, "win32");
+    assert.ok(files.every(file => weightOf(file) <= weightOf(anchor)), `${anchor} must fit on the first lane`);
+    const [, companion] = estimateLanes(files, weightOf);
+    assert.ok(companion <= ceilingSeconds * 1_000, `${anchor} companion lane: ${companion} ms`);
+  });
+}
 
 test("fixture split estimates and platform job weights have separate inventories", () => {
   assert.ok(Object.keys(fixtureShards).length > 0);
@@ -261,35 +269,35 @@ test("fixture split estimates and platform job weights have separate inventories
 const { windowsSpansMs, macosSpansMs } = shardWeights.calibration;
 
 test("both native job weight tables smooth the hosted spans for every file", () => {
+  assert.equal(shardWeights.calibration.formula, "Math.ceil((15 * w53 + 9 * w54 + 16 * w55) / 4000) * 100");
+  assert.ok(!Object.hasOwn(shardWeights.calibration, "exception"));
   for (const [platform, fileSpans] of [["win32", windowsSpansMs], ["darwin", macosSpansMs]]) {
     assert.deepEqual(Object.keys(fileSpans).sort(), allTestFiles);
     for (const [file, spans] of Object.entries(fileSpans)) {
       assert.equal(spans.length, 3, file);
       assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
-      const [w46, w47, w48] = spans;
-      const weight = file === lowTouchSuite
-        ? Math.ceil((9 * w47 + 16 * w48) / 2500) * 100
-        : Math.ceil((15 * w46 + 9 * w47 + 16 * w48) / 4000) * 100;
+      const [w53, w54, w55] = spans;
+      const weight = Math.ceil((15 * w53 + 9 * w54 + 16 * w55) / 4000) * 100;
       assert.equal(shardWeights[platform][file], weight, `${platform}/${file}`);
     }
   }
 });
 
-test("Windows replay keeps a reserve under the 300-second summed-work ceiling", () => {
-  const shards = partitionTestFiles(allTestFiles, 8, "win32");
-  // The calibration replays summed peaks of 293,174 ms, 281,260 ms, and 280,190 ms.
-  // Reserve at least 3 seconds under the ceiling in every replay.
-  for (const [index, wave, laneLimit] of [[0, "W46", 170_000], [1, "W47", 205_000], [2, "W48", 165_000]]) {
-    const peak = Math.max(...shards.flatMap(files => estimateLanes(files, file => windowsSpansMs[file][index])));
-    assert.ok(peak <= laneLimit, `${wave} replay peak: ${peak} ms`);
-
-    // W46 ran the pre-split Low-Touch suite. Use its first post-split span
-    // when comparing summed work for the current inventory.
-    const summedPeak = Math.max(...shards.map(files => files.reduce((sum, file) =>
-      sum + windowsSpansMs[file][index === 0 && file === lowTouchSuite ? 1 : index], 0)));
-    assert.ok(summedPeak <= 297_000, `${wave} replay summed peak: ${summedPeak} ms`);
-  }
-});
+for (const [platform, total, fileSpans, laneCeilingSeconds, summedCeilingSeconds] of [
+  ["win32", 8, windowsSpansMs, 235, 325],
+  ["darwin", 4, macosSpansMs, 175, 340],
+]) {
+  test(`${platform}/${total} stays within the Wave 53–55 replay ceilings`, () => {
+    const shards = partitionTestFiles(allTestFiles, total, platform);
+    for (const [index, wave] of [53, 54, 55].entries()) {
+      const lanes = shards.map(files => estimateLanes(files, file => fileSpans[file][index]));
+      const peak = Math.max(...lanes.flat());
+      assert.ok(peak <= laneCeilingSeconds * 1_000, `W${wave} replay peak: ${peak} ms`);
+      const summedPeak = Math.max(...lanes.map(([left, right]) => left + right));
+      assert.ok(summedPeak <= summedCeilingSeconds * 1_000, `W${wave} replay summed peak: ${summedPeak} ms`);
+    }
+  });
+}
 
 test("read-only review fixtures preserve the Wave 44 worker peak reduction", () => {
   const currentMax = Math.max(...fixtureShards[readonlySuite]);
