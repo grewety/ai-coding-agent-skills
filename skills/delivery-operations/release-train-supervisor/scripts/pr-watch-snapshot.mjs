@@ -335,13 +335,13 @@ async function runnerOutage(checks, runs, api, prefix, head) {
 }
 
 async function classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now) {
-  if (runs.activeRuns.size || runs.active.length) {
-    return { state: "RUNNING", activeRuns: runs.activeRuns.size, jobs: runs.active };
-  }
   if (runs.failures.length && hasUnexplainedFailedSteps(runs)) {
     return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
   }
   if (threads.length) return { state: "AIKIDO_THREAD", threads };
+  if (runs.activeRuns.size || runs.active.length) {
+    return { state: "RUNNING", activeRuns: runs.activeRuns.size, jobs: runs.active };
+  }
   const activeChecks = checks.filter(check => {
     if (!ACTIVE.has(check.status)) return false;
     if (runs.stopped.length === 0) return true;

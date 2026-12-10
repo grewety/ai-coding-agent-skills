@@ -266,7 +266,13 @@ test("finalizing verify preserves active work, competing failures and provenance
   assert.equal(running.jobs[0].jobId, 203);
   const failure = runnerFixture({ ...options, siblings: [aggregate, failed] });
   assert.equal((await failure.observe()).state, "REAL_CI_FAILURE");
-  for (const mock of [active, failure]) assert.ok(!mock.calls.some(args => args[5] === checkPath));
+  const activeFailure = runnerFixture({
+    ...options,
+    runs: [run("in_progress", null)],
+    siblings: [executing, { ...failed, id: 204 }],
+  });
+  assert.equal((await activeFailure.observe()).state, "REAL_CI_FAILURE");
+  for (const mock of [active, failure, activeFailure]) assert.ok(!mock.calls.some(args => args[5] === checkPath));
 
   const unrelated = { ...pendingAggregate, detailsUrl: aggregateUrl.replace("/runs/100/", "/runs/101/") };
   const unbound = runnerFixture({ checks: [aggregateChecks[0], unrelated], siblings: [aggregate] });
@@ -286,11 +292,22 @@ test("finalizing verify preserves active work, competing failures and provenance
 });
 
 test("unresolved review threads preempt a possible aggregate runner outage without annotation reads", async () => {
-  const mock = runnerFixture({ siblings: [aggregate], checks: aggregateChecks, threads: connection({
+  const thread = connection({
     isResolved: false, path: "src/index.js", line: 12, comments: { nodes: [{ bodyText: "Review this" }] },
-  }) });
+  });
+  const mock = runnerFixture({ siblings: [aggregate], checks: aggregateChecks, threads: thread });
   assert.equal((await mock.observe()).state, "AIKIDO_THREAD");
   assert.ok(mock.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
+
+  const executing = job("in_progress", null, [step("Run tests", "in_progress", null)], { id: 203 });
+  const activeThread = runnerFixture({
+    runs: [run("in_progress", null)],
+    siblings: [executing],
+    checks: [aggregateChecks[0], pendingAggregate],
+    threads: thread,
+  });
+  assert.equal((await activeThread.observe()).state, "AIKIDO_THREAD");
+  assert.ok(activeThread.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
 });
 
 test("active checks preempt a possible aggregate runner outage without annotation reads", async () => {
