@@ -12,6 +12,7 @@ import { parse as parseYaml } from "yaml";
 import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import { projectSpec } from "./project-openspec-spec.mjs";
+import { firstUndeclaredIdentifier } from "./script-static-scope.mjs";
 import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
 import { checkExportHostPaths } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { readClosed, safePath as safeArtifactPath, writeClosed }
@@ -420,6 +421,27 @@ async function checkScriptSinks(repo, base, timeout, fail) {
   return { durationMs: Math.round(performance.now() - start) };
 }
 
+function checkScriptStaticScope(repo, packages, fail) {
+  const start = performance.now();
+  let files = 0;
+  for (const { relativePath, files: inventory } of packages) {
+    for (const file of inventory) {
+      if (!file.startsWith("scripts/") || !file.endsWith(".mjs")) continue;
+      const name = `skills/${posix(relativePath)}/${file}`;
+      files++;
+      try {
+        const found = firstUndeclaredIdentifier(read(repo, name));
+        if (!found) continue;
+        fail(`${name}:${found.line}: Undeclared identifier '${found.name}'`);
+      } catch (error) {
+        fail(`${name}: ${error.message}`);
+      }
+      return;
+    }
+  }
+  return { files, durationMs: Math.round(performance.now() - start) };
+}
+
 export function collectExportFiles(repo, base, timeout) {
   const changed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"], timeout));
   const tracked = new Set(list(git(repo, ["ls-files", "-z", "--", "tests"], timeout)));
@@ -709,6 +731,10 @@ export async function checkCandidate({
     }
   };
   const skip = reason => ({ status: "skipped", reason });
+  const result = () => ({
+    ok: !failures.length, durationMs: Math.round(performance.now() - start), checks, failures, warnings,
+    headroomAlerts: warnings.filter(({ check }) => ["packages", "byte_caps", "archive_projection"].includes(check)),
+  });
   let revision;
   await check("repository", () => {
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)) {
@@ -730,7 +756,11 @@ export async function checkCandidate({
       packages = await discoverSkillPackages({ root: repo });
       await inspectPackages(repo, packages, report);
     });
-    if (packages) await check("versions", ({ fail }) => checkVersions(repo, packages, fail));
+    if (packages) {
+      await check("script_static_scope", ({ fail }) => checkScriptStaticScope(repo, packages, fail));
+      if (checks.at(-1).status === "failed") return result();
+      await check("versions", ({ fail }) => checkVersions(repo, packages, fail));
+    }
     await check("static_contracts", ({ fail }) => checkStaticContracts(repo, fail));
     await check("doc_test_paths", report => checkDocTestPaths(repo, report));
     await check("script_sast_sinks", ({ fail }) => checkScriptSinks(repo, revision, timeoutMs, fail));
@@ -777,8 +807,7 @@ export async function checkCandidate({
       if (scratch) await check("scratch_cleanup", () => rmSync(scratch, { recursive: true, force: true }));
     }
   }
-  const headroomAlerts = warnings.filter(({ check }) => ["packages", "byte_caps", "archive_projection"].includes(check));
-  return { ok: !failures.length, durationMs: Math.round(performance.now() - start), checks, failures, warnings, headroomAlerts };
+  return result();
 }
 
 async function reportPath(value) {

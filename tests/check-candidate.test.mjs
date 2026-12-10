@@ -11,6 +11,7 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
+import { firstUndeclaredIdentifier } from "../scripts/script-static-scope.mjs";
 import { checkModifiedSpecSemantics as directLint } from "../scripts/spec-semantic-lint.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -44,11 +45,106 @@ test("candidate CLI audits its checkout when run from outside it", async t => {
   const output = execFileSync(process.execPath, [
     cli, "--base", "HEAD", "--json", "--skip-build", "--skip-openspec", "--skip-hermes", "--out", report,
   ], { cwd, encoding: "utf8" });
-  assert.deepEqual(JSON.parse(output).checks[0], { name: "repository", status: "passed", base });
+  const { checks, failures } = JSON.parse(output);
+  assert.deepEqual(checks[0], { name: "repository", status: "passed", base });
+  const scope = checks.find(({ name }) => name === "script_static_scope");
+  assert.equal(scope?.status, "passed", JSON.stringify(failures));
+  const packages = await discoverSkillPackages({ root });
+  const expectedFiles = packages.flatMap(pkg => pkg.files.filter(file => /^scripts\/.*\.mjs$/.test(file)));
+  assert.ok(expectedFiles.length > 0);
+  assert.equal(scope.files, expectedFiles.length);
+  assert.ok(scope.durationMs < 500, `Static scope check took ${scope.durationMs} ms`);
   const bytes = await readFile(path.join(cwd, report));
   assert.equal(bytes[0], 0x7b);
   assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(bytes), output);
   assert.deepEqual(await readdir(cwd), [report]);
+});
+
+test("candidate static scope reports the first undeclared identifier in packaged scripts", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, windowsHide: true });
+  git("init", "--quiet");
+  const pkg = "skills/workflows/example";
+  await put(`${pkg}/SKILL.md`, "---\nname: example\ndescription: Scope fixture.\nversion: 1.0.0\n---\n\n# Example\n");
+  const script = `${pkg}/scripts/nested/wiki.mjs`;
+  await put(script, "export function main(options) {\n  return options.evidenceOption;\n}\n");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Base");
+  const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const baseline = await run();
+  const passing = baseline.checks.find(({ name }) => name === "script_static_scope");
+  assert.equal(passing?.status, "passed", JSON.stringify(baseline.failures));
+  assert.equal(passing.files, 1);
+
+  await put(script, [
+    "export function main(options) {",
+    "  const { evidenceOption: selected } = options;",
+    "  return evidenceOption(selected);",
+    "}",
+    "anotherMissing();",
+  ].join("\r\n"));
+  const result = await run();
+  assert.equal(result.ok, false);
+  assert.equal(result.checks.at(-1)?.name, "script_static_scope");
+  assert.equal(result.checks.at(-1)?.status, "failed");
+  assert.deepEqual(result.failures.filter(({ check }) => check === "script_static_scope"), [{
+    check: "script_static_scope",
+    message: `${script}:3: Undeclared identifier 'evidenceOption'`,
+  }]);
+});
+
+test("static scope resolves bindings, forward references, and property syntax", () => {
+  const source = [
+    'import primary, { original as renamed, same } from "module";',
+    'import * as ns from "other";',
+    'export { later as publicName };',
+    'export { external as reexported } from "other";',
+    'export async function* start({ pair: [value = later, ...tail], ...remaining } = primary) {',
+    '  const make = async ({ entry = value }, ...args) => ({ entry, label: args, [same]: remaining });',
+    '  const byName = name => name;',
+    '  outer: for (const [key, element] of tail) {',
+    '    try { yield await make({ entry: element?.property }); }',
+    '    catch ({ message: reason }) { console.log(key, reason); continue outer; }',
+    '  }',
+    '  for (const key in ns) console.log(ns[key]);',
+    '  for (let index = 0; index < later; index++) { var hoisted = renamed; }',
+    '  if (hoisted) /[}/]notAnIdentifier/.test(String(hoisted));',
+    '  yield `outside ${`nested ${finish(byName(value))}`} missingTemplateText`;',
+    '}',
+    'const later = 1;',
+    'function finish(value) { return value / later; }',
+    'const fn = function* recur() { yield recur; };',
+    'const cls = class Self { static { this.nameRef = Self; } [later]() { return fn(); } };',
+    'class Named extends cls { get display() { return Named?.name; } }',
+  ].join("\n");
+  assert.equal(firstUndeclaredIdentifier(source), undefined);
+});
+
+test("static scope distinguishes lexical bindings from non-reference syntax", () => {
+  for (const [source, name] of [
+    ["const record = { missing };", "missing"],
+    ["const record = { key: missing };", "missing"],
+    ["const record = { [missing]: 1 };", "missing"],
+    ["const record = {}; record?.[missing];", "missing"],
+    ['const message = `text ${/}/.test("}") ? `x ${missing}` : ""}`;', "missing"],
+    ["const { key: value = missing } = {};", "missing"],
+    ["const f = ({ value = missing }) => value;", "missing"],
+    ["function f(value = body) { var body; }", "body"],
+    ["const f = function inner() { return inner; }; inner();", "inner"],
+    ["const C = class Inner {}; Inner;", "Inner"],
+    ["const arrow = (value) => value; value;", "value"],
+    ["{ let local; } local;", "local"],
+    ["for (const item of []) {} item;", "item"],
+    ["try {} catch (caught) {} caught;", "caught"],
+    ["function f() { return arguments; } const f2 = () => arguments;", "arguments"],
+    ["label: for (;;) break label; label;", "label"],
+    ['import { imported as alias } from "module"; imported;', "imported"],
+  ]) {
+    assert.deepEqual(firstUndeclaredIdentifier(source), { name, line: 1 }, source);
+  }
 });
 
 test("candidate CLI rejects malformed output destinations before auditing", async t => {
