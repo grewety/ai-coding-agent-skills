@@ -97,7 +97,7 @@ async function seedUnpinnedBrief(root, slug, lane) {
   return change_id;
 }
 
-fixtureTest("intake slug recognition rejects non-string values without coercion", async (t) => {
+async function assertSlugRecognition(t) {
   const root = await scratch(t);
   const { isIntakeBriefSlug, checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
   const coercible = { toString: () => "github-issue-1" };
@@ -108,9 +108,9 @@ fixtureTest("intake slug recognition rejects non-string values without coercion"
     assert.equal(isIntakeBriefSlug(slug), false, typeof slug);
   }
   assert.equal(checkIssueIntakeAdmission(root, "wiki", { slug: coercible }), null);
-});
+}
 
-fixtureTest("brief-move rejects unpinned intake briefs in both promotion lanes", async (t) => {
+async function assertBriefMoveRejectsUnpinnedIntake(t) {
   const root = await vault(t, "owners: alice\n");
   const { briefMove } = await loadWiki("wiki-briefs");
   const { runClaim } = await loadWiki("wiki-claims");
@@ -146,9 +146,9 @@ fixtureTest("brief-move rejects unpinned intake briefs in both promotion lanes",
     assert.equal(data.lane, lane);
     assert.equal(Object.hasOwn(data, "source_issue_sha256"), false);
   }
-});
+}
 
-fixtureTest("wave-plan excludes unpinned intake briefs from offline and online recommendations", async (t) => {
+async function assertWavePlanExcludesUnpinnedIntake(t) {
   const root = await vault(t, "", "repo_visibility: local\n");
   const { planWave } = await loadWiki("wiki-wave");
   const project = "wiki";
@@ -162,7 +162,7 @@ fixtureTest("wave-plan excludes unpinned intake briefs from offline and online r
     assert.deepEqual(result.recommendation.briefs.map(({ changeId }) => changeId), [manual]);
     assert.equal(result.topSingle.changeId, manual);
   }
-});
+}
 
 fixtureTest("issue intake requires the pinned account and a valid association", async (t) => {
   const root = await vault(t);
@@ -238,6 +238,9 @@ fixtureTest("issue intake pins canonical source and accepts only fresh, hash-bou
   assert.throws(() => briefMove(root, { ...move, online: true }, { dryRun: true, fixture: {
     issueGh: provider([tampered]).gh,
   } }), /approval-stale-body-changed/);
+  await t.test("intake slug recognition rejects non-string values without coercion", assertSlugRecognition);
+  await t.test("brief-move rejects unpinned intake briefs in both promotion lanes", assertBriefMoveRejectsUnpinnedIntake);
+  await t.test("wave-plan excludes unpinned intake briefs from offline and online recommendations", assertWavePlanExcludesUnpinnedIntake);
 });
 
 fixtureTest("holds, scanner lint and explicit scope are independent of approval", async (t) => {
