@@ -694,6 +694,25 @@ test("copy retirement detects a change to the primary witness during fast-forwar
   assert.equal(fs.readFileSync(manifest, "utf8"), "changed witness");
 });
 
+test("copy retirement tolerates unrelated primary dependency maintenance without YAML", async t => {
+  const { repo, worktree, manifest } = fixture(t);
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  fs.unlinkSync(manifest);
+  fs.writeFileSync(path.join(worktree, "change.txt"), "integrated");
+  git(worktree, "add", "change.txt");
+  commit(worktree);
+  const integrated = git(worktree, "rev-parse", "HEAD");
+  git(repo, "remote", "add", "origin", path.join(path.dirname(repo), "origin.git"));
+  git(repo, "update-ref", "refs/remotes/origin/main", integrated);
+  fixtureHook(repo, "post-merge", "printf 'installed' > node_modules/other-package");
+
+  assert.equal(retireWorktree({ repo, worktree, removeCopiedNodeModules: true }).deletedBranch, true);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "rev-parse", "main"), integrated);
+  assert.equal(fs.readFileSync(path.join(repo, "node_modules", "other-package"), "utf8"), "installed");
+});
+
 test("opt-in retirement rejects escaping links and tracked local dependencies before deletion", t => {
   const { repo, worktree, link, manifest } = fixture(t);
   lifecycle(repo, worktree, "create", "--branch", "topic", "--no-link-node-modules");

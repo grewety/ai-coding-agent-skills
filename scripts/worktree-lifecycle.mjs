@@ -216,7 +216,8 @@ function runtimeDependencies(repo) {
   const file = path.join(repo, "package.json");
   const info = checkedPath(file, { allowMissing: true });
   if (!info) return [];
-  if (!info.isFile() || info.size > packageLimit || !readBytes) {
+  if (!readBytes) throw new Error("Primary dependency manifest validation requires the checkout's bounded reader");
+  if (!info.isFile() || info.size > packageLimit) {
     throw new Error("Expected a readable regular primary package.json within the size limit");
   }
   const config = JSON.parse(readBytes(file, packageLimit).toString("utf8"));
@@ -378,12 +379,10 @@ function packageWitness(target, allowMissing = false) {
   return { dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs };
 }
 
-function copiedPrimaryWitness(target) {
+function dependencyDirectoryIdentity(target) {
   if (!target) return null;
-  const yaml = packageWitness(target, true);
-  if (yaml) return { yaml };
-  const { dev, ino, mtimeMs, ctimeMs } = checkedPath(target);
-  return { dev, ino, mtimeMs, ctimeMs, entries: readdirSync(target).sort() };
+  const { dev, ino } = checkedPath(target, { bigint: true });
+  return `${dev}:${ino}`;
 }
 
 function checkRemovalTree(directory, { link, worktree, copiedRoot, containedLinks }) {
@@ -432,8 +431,8 @@ export function retireWorktree({
   if (info?.isSymbolicLink() && (!target || !samePath(realpathSync(link), target))) {
     throw new Error("Worktree node_modules does not point to the primary dependency directory");
   }
-  const witness = copied ? copiedPrimaryWitness : packageWitness;
-  const before = witness(target);
+  const before = packageWitness(target, copied);
+  const primaryDirectoryBefore = copied && !before && dependencyDirectoryIdentity(target);
   const remoteMain = "refs/remotes/origin/main";
   const primaryMain = "refs/heads/main";
   const useRemote = !skipFf && git(repo, "remote").split(/\r?\n/).includes("origin") && hasRef(repo, remoteMain);
@@ -449,6 +448,9 @@ export function retireWorktree({
     for (const file of containedLinks) unlinkSync(file);
     if (!checkedPath(link).isDirectory()) throw new Error("Worktree node_modules changed before removal");
     rmSync(link, { recursive: true });
+    if (primaryDirectoryBefore && primaryDirectoryBefore !== dependencyDirectoryIdentity(dependencyDirectory(repo))) {
+      throw new Error("Primary node_modules identity changed during copied dependency cleanup");
+    }
   } else if (info) unlink(link);
   if (exists(link)) throw new Error("Worktree node_modules still exists after unlink");
   git(repo, "worktree", "remove", "--", worktree);
@@ -462,9 +464,8 @@ export function retireWorktree({
     ];
     git(repo, ...upstream, "branch", forceBranch ? "-D" : "-d", "--", branch);
   }
-  if (JSON.stringify(before) !== JSON.stringify(witness(dependencyDirectory(repo)))) {
-    const changed = copied && !before?.yaml ? "node_modules" : "yaml package";
-    throw new Error(`Primary ${changed} integrity changed during retirement`);
+  if ((!copied || before) && JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
+    throw new Error("Primary yaml package integrity changed during retirement");
   }
   return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting, ...(hook && { hook }) };
 }
