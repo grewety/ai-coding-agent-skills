@@ -8,6 +8,7 @@ import { boundRepositoryState, inspectVaultBaseline, readBindings } from "./scaf
 import { findLocalBinding, findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { checkOwnerEdits, claimProjection } from "./wiki-claims.mjs";
+import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
   datePattern,
   git,
@@ -437,7 +438,7 @@ function checkBriefs(project, markdown, today, staleDays, findings) {
 
 function validateBrief(file, project, parts, data, today, staleDays, findings) {
   const hasPin = Object.hasOwn(data, "source_issue_sha256");
-  if (!hasPin && parts.length === 2 && lanes.includes(parts[0]) && /^github-issue-[1-9]\d*$/.test(data.slug)) {
+  if (!hasPin && parts.length === 2 && lanes.includes(parts[0]) && isIntakeBriefSlug(data.slug)) {
     findings.push(fail(file, 1, "source-issue-sha256", "Intake briefs require source_issue_sha256"));
   } else if (hasPin && !issueBodyHashPattern.test(data.source_issue_sha256)) {
     findings.push(fail(file, 1, "source-issue-sha256", "source_issue_sha256 must be 64 lowercase hexadecimal characters"));

@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.16.3";
+const tag = "v1.16.4";
 
 async function releaseSource(directory, source = root) {
   await mkdir(directory);
@@ -24,12 +24,15 @@ async function releaseSource(directory, source = root) {
   const sections = contents.replace(/\r\n/g, "\n").split(/^## /m);
   if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
-  const firstEntry = unreleased?.split("\n\n")[1];
-  assert.match(firstEntry ?? "", /^- Recognize confirmed runner-acquisition cancellations[\s\S]*1\.14\.3[\s\S]*1\.23\.4/u);
-  const entry = unreleased?.split("\n\n").find((paragraph) => /Verify complete label snapshots/.test(paragraph));
-  assert.match(entry ?? "", /Verify complete label snapshots[\s\S]*1\.16\.3[\s\S]*1\.23\.3/);
+  const entries = unreleased?.split("\n\n") ?? [];
+  const slugEntry = entries[1];
+  assert.match(slugEntry ?? "", /^- Share string-only detection[\s\S]*1\.16\.4[\s\S]*1\.23\.5/u);
+  const runnerEntry = entries.find((paragraph) => /Recognize confirmed runner-acquisition cancellations/.test(paragraph));
+  assert.match(runnerEntry ?? "", /^- Recognize confirmed runner-acquisition cancellations[\s\S]*1\.14\.3[\s\S]*1\.23\.4/u);
+  const labelsEntry = entries.find((paragraph) => /Verify complete label snapshots/.test(paragraph));
+  assert.match(labelsEntry ?? "", /Verify complete label snapshots[\s\S]*1\.16\.3[\s\S]*1\.23\.3/);
   // Exercise the future tagged release without changing the source changelog's Unreleased section.
-  await appendFile(file, `\n## ${tag}\n\n### Features\n\n### Fixes\n\n${firstEntry}\n\n${entry}\n\n### Documentation\n\n### Operations and governance\n`);
+  await appendFile(file, `\n## ${tag}\n\n### Features\n\n### Fixes\n\n${slugEntry}\n\n${runnerEntry}\n\n${labelsEntry}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
 }
 
@@ -42,13 +45,13 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
   assert.match(first, /\| release-train-supervisor \| 1\.14\.3 \| 23 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.23\.4 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.16\.3 \| 38 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.23\.5 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.16\.4 \| 38 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.24\.9 \| 44 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.9 \| 42 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.16.3/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.16.3"', "@grewety/delivery-wiki@1.16.3 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.16.4/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.16.4"', "@grewety/delivery-wiki@1.16.4 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }

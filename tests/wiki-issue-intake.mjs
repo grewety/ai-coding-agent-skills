@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { unlink } from "node:fs/promises";
 import path from "node:path";
 import { fixtureTest } from "./test-shards.mjs";
-import { boot, digest, gitIn, loadWiki, note, read, run, scratch, write } from "./delivery-operations-fixture.mjs";
+import {
+  boot, commitFixture, digest, gitIn, loadWiki, markdown, note, read, run, scratch, snapshotFiles, write,
+} from "./delivery-operations-fixture.mjs";
 
 const created = "2026-12-01T10:00:00Z";
 const approvedAt = "2026-12-01T11:00:00Z";
@@ -30,7 +32,7 @@ function labelConnection(names) {
   return { nodes: names.map((name) => ({ name })), totalCount: names.length, pageInfo: { hasNextPage: false } };
 }
 
-function provider(rows, { afterRevision = {}, restIssue = {}, holdBeforeWrite = false } = {}) {
+function provider(rows, { beforeRevision = {}, afterRevision = {}, restIssue = {}, holdBeforeWrite = false } = {}) {
   const issues = new Map(rows.map((item) => [item.number, item]));
   const calls = new Map();
   return { gh(args) {
@@ -49,7 +51,7 @@ function provider(rows, { afterRevision = {}, restIssue = {}, holdBeforeWrite = 
       return { data: { repository: { nameWithOwner: "fixture/wiki", visibility: "PUBLIC", issue: {
         title: row.title, body: row.body ?? "", state: row.state.toUpperCase(),
         lastEditedAt: row.last_edited_at, updatedAt: row.updated_at, labels: labelConnection(row.labels),
-        ...(count % 2 === 0 && afterRevision),
+        ...(count % 2 === 1 ? beforeRevision : afterRevision),
       } } } };
     }
     assert.equal(args[args.indexOf("--method") + 1], "GET");
@@ -73,17 +75,94 @@ function provider(rows, { afterRevision = {}, restIssue = {}, holdBeforeWrite = 
   } };
 }
 
-async function vault(t, approvers = "trusted_approvers: maintainer:574518,second:42\n") {
+async function vault(t, approvers = "trusted_approvers: maintainer:574518,second:42\n",
+  repository = "repo: fixture/wiki\nrepo_visibility: public\n") {
   const root = await scratch(t);
   gitIn(root, "init", "-qb", "main");
   const { initVault } = await loadWiki("scaffold");
   boot(initVault, root);
-  await write(root, projectPath, "---\ntype: project\nproject_key: wiki\nrepo: fixture/wiki\nrepo_visibility: public\n" +
-    approvers + "---\n\n# Wiki\n");
+  await write(root, projectPath, "---\ntype: project\nproject_key: wiki\n" + repository + approvers + "---\n\n# Wiki\n");
   return root;
 }
 
 const briefPath = (row) => "projects/wiki/briefs/" + row.lane + "/" + row.change_id + ".md";
+
+async function seedUnpinnedBrief(root, slug, lane) {
+  const { generateChangeId } = await loadWiki("lib");
+  const change_id = generateChangeId(slug);
+  await write(root, briefPath({ lane, change_id }), markdown({
+    data: { type: "brief", project: "wiki", slug, change_id, lane, owner: "alice", status: "ready", depends_on: "none" },
+    body: "# Brief\n",
+  }));
+  return change_id;
+}
+
+fixtureTest("intake slug recognition rejects non-string values without coercion", async (t) => {
+  const root = await scratch(t);
+  const { isIntakeBriefSlug, checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
+  const coercible = { toString: () => "github-issue-1" };
+  for (const slug of ["github-issue-1", "github-issue-42"]) {
+    assert.equal(isIntakeBriefSlug(slug), true, slug);
+  }
+  for (const slug of ["github-issue-0", "github-issue-abc", "manual-maintenance", null, undefined, 123, coercible]) {
+    assert.equal(isIntakeBriefSlug(slug), false, typeof slug);
+  }
+  assert.equal(checkIssueIntakeAdmission(root, "wiki", { slug: coercible }), null);
+});
+
+fixtureTest("brief-move rejects unpinned intake briefs in both promotion lanes", async (t) => {
+  const root = await vault(t, "owners: alice\n");
+  const { briefMove } = await loadWiki("wiki-briefs");
+  const { runClaim } = await loadWiki("wiki-claims");
+  const project = "wiki";
+  const intake = await seedUnpinnedBrief(root, "github-issue-1", "later");
+  const manual = await seedUnpinnedBrief(root, "manual-maintenance", "later");
+  const upstream = path.join(await scratch(t), "shared.git");
+  gitIn(root, "add", ".");
+  commitFixture(root);
+  gitIn(root, "branch", "claims");
+  gitIn(root, "clone", "--bare", root, upstream);
+  gitIn(root, "remote", "add", "origin", upstream);
+  const fixture = {
+    defaultBranch: "main",
+    protection: () => ({ oid: gitIn(upstream, "rev-parse", "refs/heads/claims"), time: Date.now() }),
+    inFlight: () => ({ branch: null, branchTime: null, pulls: [], issue: null }),
+    issueGh: () => assert.fail("Unpinned intake and manual briefs should not query GitHub"),
+  };
+  const move = { project, owner: "alice" };
+  runClaim(root, { ...move, action: "acquire", "change-id": manual }, fixture);
+  const briefs = path.join(root, "projects/wiki/briefs");
+  const before = await snapshotFiles(briefs);
+  for (const lane of ["next", "now"]) {
+    for (const online of [false, true]) {
+      assert.throws(() => briefMove(root, { ...move, "change-id": intake, lane, online }, { fixture }),
+        /issue-approval-missing-pin/, `lane=${lane}, online=${online}`);
+    }
+  }
+  assert.deepEqual(await snapshotFiles(briefs), before);
+  for (const [lane, online] of [["next", false], ["now", true]]) {
+    assert.equal(briefMove(root, { ...move, "change-id": manual, lane, online }, { fixture }), "brief-move ok");
+    const { data } = note(await read(root, briefPath({ lane, change_id: manual })));
+    assert.equal(data.lane, lane);
+    assert.equal(Object.hasOwn(data, "source_issue_sha256"), false);
+  }
+});
+
+fixtureTest("wave-plan excludes unpinned intake briefs from offline and online recommendations", async (t) => {
+  const root = await vault(t, "", "repo_visibility: local\n");
+  const { planWave } = await loadWiki("wiki-wave");
+  const project = "wiki";
+  const intake = await seedUnpinnedBrief(root, "github-issue-1", "next");
+  const manual = await seedUnpinnedBrief(root, "manual-maintenance", "next");
+  const gh = () => assert.fail("Unpinned intake and manual briefs should not query GitHub");
+  for (const online of [false, true]) {
+    const result = planWave(root, { project, online, gh });
+    assert.deepEqual(result.excluded.map(({ brief, blockers }) =>
+      [brief.changeId, blockers.map(({ type }) => type)]), [[intake, ["issue-approval-missing-pin"]]]);
+    assert.deepEqual(result.recommendation.briefs.map(({ changeId }) => changeId), [manual]);
+    assert.equal(result.topSingle.changeId, manual);
+  }
+});
 
 fixtureTest("issue intake requires the pinned account and a valid association", async (t) => {
   const root = await vault(t);
@@ -226,14 +305,21 @@ fixtureTest("issue intake fails closed on malformed configuration and an inconsi
     assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { afterRevision })),
       /GitHub issue changed during intake/);
   }
+  const briefs = path.join(root, "projects/wiki/briefs");
+  const before = await snapshotFiles(briefs);
   for (const labels of [null, { ...labelConnection(row.labels), pageInfo: { hasNextPage: true } },
     { ...labelConnection(row.labels), totalCount: 3 }, labelConnection([null]), labelConnection(["wiki", "wiki"])]) {
-    assert.throws(() => issueIntake(root, options, provider([row], { afterRevision: { labels } })),
-      /GitHub issue revision is unverifiable/);
+    for (const snapshot of ["beforeRevision", "afterRevision"]) {
+      assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { [snapshot]: { labels } })),
+        /GitHub issue revision is unverifiable/, snapshot);
+      assert.deepEqual(await snapshotFiles(briefs), before);
+    }
   }
   for (const restIssue of [{ title: "Renamed during read" }, { body: "Edited during read" }, { state: "closed" },
-    { labels: labelConnection(["wiki"]).nodes }]) {
-    assert.throws(() => issueIntake(root, options, provider([row], { restIssue })), /GitHub issue changed during intake/);
+    { labels: labelConnection(["wiki"]).nodes }, { labels: null }, { labels: undefined }]) {
+    assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { restIssue })),
+      /GitHub issue changed during intake/);
+    assert.deepEqual(await snapshotFiles(briefs), before);
   }
   assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { holdBeforeWrite: true })),
     /GitHub issue approval changed before writing/);
