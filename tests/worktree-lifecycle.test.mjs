@@ -137,6 +137,28 @@ test("lifecycle CLI retires a native directory link and preserves the primary pa
 
 const directoryLinkType = process.platform === "win32" ? "junction" : "dir";
 
+test("checkedPath returns exact BigInt identities without relaxing path guards", async t => {
+  const { checkedPath } = await import("../scripts/worktree-lifecycle.mjs");
+  const repo = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "checked-path-"));
+  const alias = path.join(repo, "linked dependencies");
+  t.after(() => {
+    if (fs.lstatSync(alias, { throwIfNoEntry: false })) fs.unlinkSync(alias);
+    fs.rmdirSync(repo);
+  });
+  const exact = checkedPath(repo, { bigint: true });
+  const regular = checkedPath(repo);
+  for (const field of ["dev", "ino"]) {
+    assert.equal(typeof exact[field], "bigint");
+    assert.equal(exact[field], fs.lstatSync(repo, { bigint: true })[field]);
+    assert.equal(typeof regular[field], "number");
+  }
+  const options = { allowMissing: true, bigint: true };
+  assert.equal(checkedPath(path.join(repo, "missing", "child"), options), undefined);
+  fs.symlinkSync(repo, alias, directoryLinkType);
+  assert.throws(() => checkedPath(alias, options), /Missing or linked path/);
+  assert.throws(() => checkedPath(path.join(alias, "package.json"), options), /Missing or linked path/);
+});
+
 function declareDependencies(repo, ...names) {
   const dependencies = Object.fromEntries(names.map(name => [name, "1.0.0"]));
   fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ dependencies }));
