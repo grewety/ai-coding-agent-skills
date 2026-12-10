@@ -75,12 +75,12 @@ function linkedBranch({ repo, worktree, common }, expected) {
 
 const hookStages = ["after_create", "before_run", "after_run", "before_remove"];
 const hookLimit = 64 * 1024;
-const hookReaderUrl = new URL("../skills/delivery-operations/wiki-delivery-sync/scripts/record-io.mjs", import.meta.url);
-let readHookBytes;
+const readerUrl = new URL("../skills/delivery-operations/wiki-delivery-sync/scripts/record-io.mjs", import.meta.url);
+let readBytes;
 
-async function prepareHookReader() {
+async function prepareReader() {
   // Minimal archive checkouts can still import the synchronous path and Git helpers.
-  if (exists(hookReaderUrl)) ({ readBytes: readHookBytes } = await import(hookReaderUrl.href));
+  if (exists(readerUrl)) ({ readBytes } = await import(readerUrl.href));
 }
 
 const hookKeys = (value, allowed) => value && typeof value === "object" && !Array.isArray(value) &&
@@ -103,8 +103,8 @@ function loadHooks(repo, worktree, { hooksFile, hookTimeoutMs } = {}) {
   if (!path.isAbsolute(hooksFile) && !within(repo, file) && !within(worktree, file)) {
     throw new Error("A relative hooks file must stay inside the repository or worktree");
   }
-  if (!readHookBytes) throw new Error("Lifecycle hooks require the checkout's bounded config reader");
-  const config = JSON.parse(readHookBytes(file, hookLimit).toString("utf8"));
+  if (!readBytes) throw new Error("Lifecycle hooks require the checkout's bounded config reader");
+  const config = JSON.parse(readBytes(file, hookLimit).toString("utf8"));
   if (!hookKeys(config, ["schemaVersion", "hooks"]) || config.schemaVersion !== 1 ||
       !hookKeys(config.hooks, hookStages)) throw new Error("Expected schemaVersion 1 and known lifecycle hook stages");
   const fallback = boundedTimeout(hookTimeoutMs ?? 30_000);
@@ -170,7 +170,7 @@ function clean(repo, allowDependencies = false) {
 }
 
 function prepareFastForward(repo, skip) {
-  if (skip || !git(repo, "remote").split(/\r?\n/).includes("origin")) return () => {};
+  if (skip || !git(repo, "remote").split(/\r?\n/).includes("origin")) return () => false;
   clean(repo);
   if (git(repo, "branch", "--show-current").trimEnd() !== "main") {
     throw new Error("Check out primary main or use --skip-ff");
@@ -182,6 +182,7 @@ function prepareFastForward(repo, skip) {
       throw new Error("Primary branch changed before fast-forward");
     }
     git(repo, "merge", "--ff-only", "refs/remotes/origin/main");
+    return true;
   };
 }
 
@@ -205,6 +206,48 @@ function dependencyDirectory(repo) {
   if (!info) return null;
   if (!info.isDirectory()) throw new Error("Primary node_modules must be a real directory");
   return target;
+}
+
+const packageLimit = 1024 * 1024;
+const packageName = /^(?:@[a-z\d][a-z\d._-]*\/)?[a-z\d][a-z\d._-]*$/i;
+const installHint = "Run npm ci in the primary checkout.";
+
+function runtimeDependencies(repo) {
+  const file = path.join(repo, "package.json");
+  const info = checkedPath(file, { allowMissing: true });
+  if (!info) return [];
+  if (!readBytes) throw new Error("Primary dependency manifest validation requires the checkout's bounded reader");
+  if (!info.isFile() || info.size > packageLimit) {
+    throw new Error("Expected a readable regular primary package.json within the size limit");
+  }
+  const config = JSON.parse(readBytes(file, packageLimit).toString("utf8"));
+  const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!isObject(config) || (Object.hasOwn(config, "dependencies") && !isObject(config.dependencies))) {
+    throw new Error("Expected primary package.json with an optional dependencies object");
+  }
+  return Object.keys(config.dependencies ?? {});
+}
+
+function verifyDependencies(repo, target) {
+  const dependencies = runtimeDependencies(repo);
+  if (!dependencies.length) {
+    const entries = readdirSync(target);
+    if (!entries.length) throw new Error(`Primary node_modules is empty. ${installHint}`);
+    if (entries.includes("yaml")) dependencies.push("yaml");
+  }
+  for (const name of dependencies) {
+    if (!packageName.test(name) || name.trim() !== name || name.includes("..") ||
+        name.endsWith(".") || name.includes("./")) {
+      throw new Error(`Invalid dependency name in primary package.json: ${JSON.stringify(name)}`);
+    }
+    const manifest = path.join(target, ...name.split("/"), "package.json");
+    try {
+      const info = checkedPath(manifest);
+      if (!info.isFile() || info.size === 0) throw new Error("Expected a nonempty regular package manifest");
+    } catch (error) {
+      throw new Error(`Primary dependency ${name} is missing or incomplete. ${installHint} ${error.message}`, { cause: error });
+    }
+  }
 }
 
 function containedLinkTarget(file, root) {
@@ -292,10 +335,16 @@ export function createWorktree({
   const resolveBase = () => git(repo, "rev-parse", "--verify", "--end-of-options", `${base}^{commit}`).trimEnd();
   resolveBase();
   const target = linkNodeModules === false ? null : dependencyDirectory(repo);
-  if ((linkNodeModules === true || copyNodeModules) && !target) throw new Error("Primary node_modules is missing");
-  const entries = copyNodeModules ? dependencyEntries(target) : null;
+  if ((linkNodeModules === true || copyNodeModules) && !target) {
+    throw new Error(`Primary node_modules is missing. ${installHint}`);
+  }
+  if (target) verifyDependencies(repo, target);
+  let entries = copyNodeModules ? dependencyEntries(target) : null;
   const fastForward = prepareFastForward(repo, skipFf);
-  fastForward();
+  if (fastForward() && target) {
+    verifyDependencies(repo, target);
+    if (copyNodeModules) entries = dependencyEntries(target);
+  }
   clean(repo);
   const commit = resolveBase();
   if (target && git(repo, "ls-tree", "-z", commit, "--", "node_modules")) {
@@ -321,12 +370,19 @@ export function createWorktree({
     linkedNodeModules: Boolean(target) && !copyNodeModules, copiedNodeModules: copyNodeModules };
 }
 
-function packageWitness(target) {
+function packageWitness(target, allowMissing = false) {
   if (!target) return null;
   const file = path.join(target, "yaml", "package.json");
-  const info = checkedPath(file);
+  const info = checkedPath(file, { allowMissing });
+  if (!info) return null;
   if (!(info.isFile() && info.size > 0)) throw new Error("Expected a nonempty primary yaml package manifest");
   return { dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs };
+}
+
+function dependencyDirectoryIdentity(target) {
+  if (!target) return null;
+  const { dev, ino } = checkedPath(target, { bigint: true });
+  return `${dev}:${ino}`;
 }
 
 function checkRemovalTree(directory, { link, worktree, copiedRoot, containedLinks }) {
@@ -365,6 +421,9 @@ export function retireWorktree({
   const link = path.join(worktree, "node_modules");
   const info = exists(link);
   const copied = Boolean(info && removeCopiedNodeModules && info.isDirectory() && checkedPath(link).isDirectory());
+  if (info?.isDirectory() && !copied) {
+    throw new Error("Worktree node_modules is a real directory, not a symlink or junction. Use --remove-copied-node-modules to safely remove a verified untracked worktree directory.");
+  }
   if (info && !info.isSymbolicLink() && !copied) {
     throw new Error("Worktree node_modules is not a symlink or junction. Use --remove-copied-node-modules for a real directory.");
   }
@@ -372,7 +431,8 @@ export function retireWorktree({
   if (info?.isSymbolicLink() && (!target || !samePath(realpathSync(link), target))) {
     throw new Error("Worktree node_modules does not point to the primary dependency directory");
   }
-  const before = packageWitness(target);
+  const before = packageWitness(target, copied);
+  const primaryDirectoryBefore = copied && !before && dependencyDirectoryIdentity(target);
   const remoteMain = "refs/remotes/origin/main";
   const primaryMain = "refs/heads/main";
   const useRemote = !skipFf && git(repo, "remote").split(/\r?\n/).includes("origin") && hasRef(repo, remoteMain);
@@ -388,6 +448,9 @@ export function retireWorktree({
     for (const file of containedLinks) unlinkSync(file);
     if (!checkedPath(link).isDirectory()) throw new Error("Worktree node_modules changed before removal");
     rmSync(link, { recursive: true });
+    if (primaryDirectoryBefore && primaryDirectoryBefore !== dependencyDirectoryIdentity(dependencyDirectory(repo))) {
+      throw new Error("Primary node_modules identity changed during copied dependency cleanup");
+    }
   } else if (info) unlink(link);
   if (exists(link)) throw new Error("Worktree node_modules still exists after unlink");
   git(repo, "worktree", "remove", "--", worktree);
@@ -401,7 +464,7 @@ export function retireWorktree({
     ];
     git(repo, ...upstream, "branch", forceBranch ? "-D" : "-d", "--", branch);
   }
-  if (JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
+  if ((!copied || before) && JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
     throw new Error("Primary yaml package integrity changed during retirement");
   }
   return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting, ...(hook && { hook }) };
@@ -493,7 +556,9 @@ async function main([action, ...args]) {
   const shared = { repo: values.repo, worktree: values.worktree, branch: values.branch, skipFf: values["skip-ff"],
     runHooks: values["run-hooks"], hooksFile: values["hooks-file"], projectKey: values["project-key"],
     changeId: values["change-id"], hookTimeoutMs: rawTimeout === undefined ? undefined : Number(rawTimeout) };
-  if (action === "hook" || shared.runHooks) await prepareHookReader();
+  if (action === "hook" || shared.runHooks || (action === "create" && values["link-node-modules"] !== false)) {
+    await prepareReader();
+  }
   const result = action === "create"
     ? createWorktree({ ...shared, base: values.base, linkNodeModules: values["link-node-modules"],
       copyNodeModules: values["copy-node-modules"] })
@@ -521,6 +586,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = 1;
   }
 } else {
-  // Prepare the optional ESM dependency before exposing synchronous hook calls to importers.
-  await prepareHookReader();
+  // Prepare the optional ESM dependency before exposing synchronous calls to importers.
+  await prepareReader();
 }

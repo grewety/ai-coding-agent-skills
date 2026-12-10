@@ -137,6 +137,86 @@ test("lifecycle CLI retires a native directory link and preserves the primary pa
 
 const directoryLinkType = process.platform === "win32" ? "junction" : "dir";
 
+function declareDependencies(repo, ...names) {
+  const dependencies = Object.fromEntries(names.map(name => [name, "1.0.0"]));
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ dependencies }));
+  git(repo, "add", "package.json");
+  commit(repo);
+}
+
+test("link and copy preflight require all declared runtime dependency manifests", t => {
+  const { repo, worktree, link } = fixture(t);
+  declareDependencies(repo, "yaml", "fflate", "@fixture/scoped");
+  const modules = path.join(repo, "node_modules");
+  const fflate = path.join(modules, "fflate", "package.json");
+  const scoped = path.join(modules, "@fixture", "scoped", "package.json");
+  const create = (...args) => lifecycle(repo, worktree, "create", "--branch", "topic", ...args);
+  const assertIncomplete = (name, ...args) => {
+    assert.throws(() => create(...args), error => {
+      assert.match(error.stderr, /Run npm ci in the primary checkout/);
+      assert.ok(error.stderr.includes(`Primary dependency ${name} is missing or incomplete`));
+      return true;
+    });
+    assert.equal(fs.existsSync(worktree), false);
+    assert.equal(git(repo, "branch", "--list", "topic"), "");
+  };
+  assertIncomplete("fflate");
+  fs.mkdirSync(path.dirname(fflate));
+  fs.writeFileSync(fflate, "");
+  assertIncomplete("fflate", "--copy-node-modules");
+  assert.equal(create("--no-link-node-modules").linkedNodeModules, false);
+  assert.equal(fs.existsSync(link), false);
+  lifecycle(repo, worktree, "retire");
+
+  fs.writeFileSync(fflate, '{"name":"fflate"}');
+  assertIncomplete("@fixture/scoped");
+  fs.mkdirSync(path.dirname(scoped), { recursive: true });
+  fs.writeFileSync(scoped, '{"name":"@fixture/scoped"}');
+  assert.equal(create().linkedNodeModules, true);
+  lifecycle(repo, worktree, "retire");
+  assert.equal(create("--copy-node-modules").copiedNodeModules, true);
+});
+
+test("creation refuses a declared package manifest reached through a linked directory", t => {
+  const { repo, worktree, manifest } = fixture(t);
+  declareDependencies(repo, "yaml", "fflate");
+  const external = path.join(path.dirname(repo), "external");
+  const linked = path.join(repo, "node_modules", "fflate");
+  fs.mkdirSync(external);
+  fs.copyFileSync(manifest, path.join(external, "package.json"));
+  fs.symlinkSync(external, linked, directoryLinkType);
+  try {
+    assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic"),
+      /Primary dependency fflate is missing or incomplete.*Run npm ci in the primary checkout.*linked path/);
+    assert.equal(fs.existsSync(worktree), false);
+    assert.equal(git(repo, "branch", "--list", "topic"), "");
+  } finally {
+    fs.unlinkSync(linked);
+  }
+});
+
+test("creation rejects unsafe dependency names before adding a worktree", t => {
+  const { repo, worktree } = fixture(t);
+  for (const name of ["../yaml", "/yaml", "@fixture/../yaml"]) {
+    declareDependencies(repo, name);
+    assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic"), /Invalid dependency name/);
+    assert.equal(fs.existsSync(worktree), false);
+  }
+});
+
+test("creation without a manifest requires a nonempty dependency directory and validates yaml when present", t => {
+  const { repo, worktree, manifest } = fixture(t);
+  const yaml = path.dirname(manifest);
+  const modules = path.dirname(yaml);
+  fs.unlinkSync(manifest);
+  const create = () => lifecycle(repo, worktree, "create", "--branch", "topic");
+  assert.throws(create, /Primary dependency yaml.*Run npm ci in the primary checkout/);
+  fs.rmdirSync(yaml);
+  assert.throws(create, /Primary node_modules is empty.*Run npm ci in the primary checkout/);
+  fs.mkdirSync(path.join(modules, "other-package"));
+  assert.equal(create().linkedNodeModules, true);
+});
+
 test("one explicit config drives all lifecycle stages with verified bindings", t => {
   const { repo, worktree, link } = fixture(t);
   const hooksFile = path.join(path.dirname(repo), "lifecycle hooks.json");
@@ -562,6 +642,40 @@ test("copy retirement requires the primary witness before removing dependencies"
   assert.equal(fs.readFileSync(path.join(link, "yaml", "package.json"), "utf8"), yamlPackage);
 });
 
+for (const primaryState of ["empty", "without yaml", "absent"]) {
+  test(`copy retirement preserves primary node_modules when ${primaryState}`, t => {
+    const { repo, worktree, link, manifest } = fixture(t);
+    lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+    const yaml = path.dirname(manifest);
+    const modules = path.dirname(yaml);
+    assert.equal(fs.readFileSync(path.join(link, "yaml", "package.json"), "utf8"), yamlPackage);
+    fs.unlinkSync(manifest);
+    fs.rmdirSync(yaml);
+    const other = path.join(modules, "other-package");
+    if (primaryState === "without yaml") fs.writeFileSync(other, "keep primary entry");
+    if (primaryState === "absent") fs.rmdirSync(modules);
+    const snapshot = () => {
+      const info = fs.lstatSync(modules, { throwIfNoEntry: false, bigint: true });
+      if (!info) return null;
+      return { dev: info.dev, ino: info.ino, mtime: info.mtimeNs, entries: fs.readdirSync(modules) };
+    };
+    const before = snapshot();
+    assert.equal(lifecycle(repo, worktree, "retire", "--remove-copied-node-modules").deletedBranch, true);
+    assert.equal(fs.existsSync(worktree), false);
+    assert.deepEqual(snapshot(), before);
+    if (primaryState === "without yaml") assert.equal(fs.readFileSync(other, "utf8"), "keep primary entry");
+  });
+}
+
+test("linked retirement still requires the primary yaml witness with copied removal enabled", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  lifecycle(repo, worktree, "create", "--branch", "topic");
+  fs.unlinkSync(manifest);
+  assert.throws(() => lifecycle(repo, worktree, "retire", "--remove-copied-node-modules"), /Missing or linked path/);
+  assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
+});
+
 test("copy retirement detects a change to the primary witness during fast-forward", async t => {
   const { repo, worktree, manifest } = fixture(t);
   const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
@@ -578,6 +692,25 @@ test("copy retirement detects a change to the primary witness during fast-forwar
   assert.equal(git(repo, "rev-parse", "main"), integrated);
   assert.equal(fs.existsSync(worktree), false);
   assert.equal(fs.readFileSync(manifest, "utf8"), "changed witness");
+});
+
+test("copy retirement tolerates unrelated primary dependency maintenance without YAML", async t => {
+  const { repo, worktree, manifest } = fixture(t);
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  fs.unlinkSync(manifest);
+  fs.writeFileSync(path.join(worktree, "change.txt"), "integrated");
+  git(worktree, "add", "change.txt");
+  commit(worktree);
+  const integrated = git(worktree, "rev-parse", "HEAD");
+  git(repo, "remote", "add", "origin", path.join(path.dirname(repo), "origin.git"));
+  git(repo, "update-ref", "refs/remotes/origin/main", integrated);
+  fixtureHook(repo, "post-merge", "printf 'installed' > node_modules/other-package");
+
+  assert.equal(retireWorktree({ repo, worktree, removeCopiedNodeModules: true }).deletedBranch, true);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "rev-parse", "main"), integrated);
+  assert.equal(fs.readFileSync(path.join(repo, "node_modules", "other-package"), "utf8"), "installed");
 });
 
 test("opt-in retirement rejects escaping links and tracked local dependencies before deletion", t => {
