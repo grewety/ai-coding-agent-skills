@@ -638,16 +638,16 @@ Set `repo: owner/repository` and pin trusted maintainers in the project's
 `PROJECT.md`. Use a comma-separated scalar or a YAML list of GitHub logins
 paired with stable numeric account IDs.
 
-`§yaml
+```yaml
 trusted_approvers:
   - example-maintainer:123456
-`§
+```
 
-`§sh
+```sh
 node scripts/wiki.mjs issue-intake --project sample-widget --online --json
 node scripts/wiki.mjs issue-intake --project sample-widget --input sample-issues.json --json
 node scripts/wiki.mjs issue-intake --project sample-widget --online --write --max-proposals 5
-`§
+```
 
 Intake is read-only unless you pass `--write`. Use `--online` to read open
 GitHub issues, label events, comments and issue edit timestamps with `gh`.
