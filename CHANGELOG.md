@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Recognize confirmed runner-acquisition cancellations while PR verification
-  settles and include active check details when Actions reports no active jobs
-  or runs. Update `release-train-supervisor` to 1.14.3 and
+- Recognize confirmed runner-acquisition cancellations after Actions runs and
+  jobs become terminal, reconciling stale active rollup entries by exact
+  terminal job URL.
+  Include rollup-only active check details in `activeChecks`.
+  Update `release-train-supervisor` to 1.14.3 and
   `delivery-operations` to 1.23.4.
 
 - Verify complete label snapshots during GitHub issue intake and block

@@ -23,6 +23,6 @@ The Supervisor had to inspect the workflow manually to identify the outage.
 
 ## Capabilities and authority
 
-The approved phase brief sets `scope_specs: none`. The scope is a correction
-to the existing snapshot behavior, with a follow-up local commit after verification.
+The follow-up remediation adds a delta to the existing `pr-watch-snapshot`
+capability for the snapshot correction, with a local commit after verification.
 Publication and integration require separate authority.

@@ -113,13 +113,16 @@ passing required checks, passing or skipped optional checks such as Aikido Deep
 Review, no unresolved threads and a clean GitHub merge state. Definitive CI
 step failures take precedence over unresolved threads and active work. A single
 failed job named exactly `verify` in a run with a possible runner-acquisition
-outage skips this early failure decision. A bound `verify` aggregate may
-still be settling when its own run has zero-step shard cancellations. The
-snapshot checks for unresolved threads and other active work before fetching
-runner annotations. It suggests a rerun when those annotations confirm the
-outage and account for all terminal failures. An unverified outage preserves
-measured CI failures or available running evidence. Unexplained terminal
-failures with no measured failed steps result in a nonzero exit.
+outage skips this early failure decision. Runner-outage verification requires
+terminal Actions runs and jobs. When stopped jobs need outage verification,
+the snapshot reconciles stale active rollup entries by exact terminal job URL.
+A single zero-step cancelled `verify` aggregate requires verified outage
+evidence from a sibling in the same run. The snapshot checks for unresolved
+threads and other active work before fetching runner annotations. It suggests
+a rerun when those annotations confirm the outage and account for all terminal
+failures. An unverified outage preserves measured CI failures or available
+running evidence. Unexplained terminal failures with no measured failed steps
+result in a nonzero exit.
 With zero workflow runs and missing CI evidence, the public
 Actions component distinguishes an outage from a possible missed trigger. The
 90-second grace period starts at the latest observed timestamp among PR creation,

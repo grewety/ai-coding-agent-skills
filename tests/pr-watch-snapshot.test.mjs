@@ -76,16 +76,31 @@ function fixture({
 }
 
 test("CLEAN accepts optional Deep Review success or skip and requires GitHub merge cleanliness", async () => {
-  for (const conclusion of ["SUCCESS", "SKIPPED"]) {
-    const report = fixture({ pr: { mergeStateStatus: "CLEAN" }, runs: [run("completed", "success")],
-      checks: [check("SUCCESS"), check(conclusion, false)], threads: connection({ isResolved: true }) });
+  for (const [runConclusion, conclusion] of [["success", "SUCCESS"], ["skipped", "SKIPPED"]]) {
+    const report = fixture({ pr: { mergeStateStatus: "CLEAN" }, runs: [run("completed", runConclusion)],
+      checks: [check("SUCCESS"), check(conclusion, false)], threads: connection({ isResolved: true }),
+      responses: { [jobsPath]: { jobs: [], total_count: 101 } } });
     assert.deepEqual(await report.observe(), { state: "CLEAN", repository: "example/project", pr: 42, head,
       mergeStateStatus: "CLEAN", unresolvedThreads: 0, workflowRuns: 1 });
-    assert.equal(report.calls.length, 4);
+    assert.equal(report.calls.length, 3);
   }
   for (const checks of [[check("SKIPPED")], [check("SUCCESS"), check("FAILURE", false)], [check("SUCCESS")]]) {
     const pr = { mergeStateStatus: checks.length === 1 && checks[0].conclusion === "SUCCESS" ? "BLOCKED" : "CLEAN" };
     await assert.rejects(fixture({ pr, checks, runs: [run("completed", "success")] }).observe(), /does not support/u);
+  }
+});
+
+test("successful workflow runs preserve active rollup checks without fetching jobs", async () => {
+  for (const status of ["IN_PROGRESS", "QUEUED"]) {
+    const mock = fixture({
+      runs: [run("completed", "success")], jobs: [job("completed", "success", [])],
+      checks: [check(null, true, { status, detailsUrl: "https://github.com/example/project/actions/runs/100/job/200" })],
+    });
+    const report = await mock.observe();
+    assert.equal(report.state, "RUNNING");
+    assert.deepEqual(report.jobs, []);
+    assert.deepEqual(report.activeChecks, [{ name: "verify", status }]);
+    assert.equal(mock.calls.length, 3);
   }
 });
 

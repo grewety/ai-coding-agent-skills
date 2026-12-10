@@ -12,10 +12,13 @@ It returned before inspecting the cancelled shard's runner-acquisition
 annotation.
 
 Return `RUNNING` immediately while any Actions run or job is active, with
-zero annotation requests. After Actions settles, reconcile stale active
-rollup entries only by the exact repository, run and job URL from a completed
-run's attempt inventory. Successful and skipped jobs can explain stale active
-rollup entries. Failed and cancelled jobs still need terminal failure evidence.
+zero annotation requests. Reconcile stale active rollup entries only when
+Actions has settled and there is stopped work to explain. Match the exact
+repository, run and job URL from the terminal attempt inventory. Successful
+and skipped siblings can explain stale active rollup entries. Failed and
+cancelled jobs still need terminal failure evidence. Skip job inventory reads
+for successful or skipped runs and retain any active rollup checks when no
+stopped work needs outage verification.
 Unmatched active checks and unresolved review threads defer annotation reads.
 
 A single job named exactly `verify` with a cancelled conclusion and zero

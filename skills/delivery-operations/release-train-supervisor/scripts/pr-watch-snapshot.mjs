@@ -238,6 +238,7 @@ async function readRuns(api, prefix, head, now) {
       "GitHub Actions run identity does not match the PR head");
     ids.add(run.id);
     const status = actionsStatus(run);
+    if (["SUCCESS", "SKIPPED"].includes(status)) continue;
     const runActive = ACTIVE.has(status);
     if (runActive) activeRuns.add(run.id);
     requireEvidence(positiveId(run.run_attempt), "GitHub Actions attempt is missing");
@@ -272,7 +273,7 @@ async function readRuns(api, prefix, head, now) {
         } else stopped.push({ detail, job });
       }
     }
-    if (!runActive && !["SUCCESS", "SKIPPED"].includes(status) &&
+    if (!runActive &&
       !failures.some(job => job.runId === run.id) &&
       !stopped.some(({ detail }) => detail.runId === run.id)) {
       stopped.push({ detail: { runId: run.id }, job: null });
@@ -343,6 +344,7 @@ async function classify({ pr, commit }, checks, threads, runs, api, prefix, tran
   if (threads.length) return { state: "AIKIDO_THREAD", threads };
   const activeChecks = checks.filter(check => {
     if (!ACTIVE.has(check.status)) return false;
+    if (runs.stopped.length === 0) return true;
     const url = typeof check.detailsUrl === "string" ? check.detailsUrl.toLowerCase() : null;
     return !runs.passedJobUrls.has(url) && !runs.terminalJobUrls.has(url);
   });
