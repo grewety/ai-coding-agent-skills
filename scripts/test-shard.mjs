@@ -17,6 +17,12 @@ const lineageSuites = [
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const readonlySuite = "run-readonly-review.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
+// Wave 55 Windows job 4/8 combined Delivery Operations with both review suites.
+// Keep the supervisor suite separate as well on each current native layout.
+const wave55Hotspots = [
+  "delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs",
+  "review-candidate.test.mjs", readonlySuite,
+];
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
@@ -45,6 +51,7 @@ const macosHotspots = [
 ];
 const hotspotGroups = new Map([
   ["win32/8", [
+    wave55Hotspots,
     lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
     // The two slowest jobs in Wave 41 each combined several long suites.
     ["delivery-operations-briefs.test.mjs", "review-incremental.test.mjs",
@@ -87,6 +94,7 @@ const hotspotGroups = new Map([
   ]],
   ["darwin/2", macosReplayCohorts[0].flatMap(left => macosReplayCohorts[1].map(right => [left, right]))],
   ["darwin/4", [
+    wave55Hotspots,
     ...macosHotspots,
     [readonlySuite, "low-touch-delivery.test.mjs"],
     [readonlySuite, "review-incremental.test.mjs"],
@@ -147,8 +155,7 @@ function partitionWindowsJobs(jobs, separate) {
   const replaySpans = new Map(jobs.map(({ name, duration }) => {
     const spans = Object.hasOwn(shardWeights.calibration.windowsSpansMs, name)
       ? shardWeights.calibration.windowsSpansMs[name] : [duration, duration, duration];
-    // Compare the current inventory with the first post-split span in W46.
-    return [name, name === lowTouchSuite ? [spans[1], spans[1], spans[2]] : spans];
+    return [name, spans];
   }));
   function finishLayout(core) {
     const bins = core.map(bin => ({ files: [...bin.files], duration: bin.duration }));
@@ -216,8 +223,13 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   }));
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
   // search prefers an empty shard on equal loads, then breaks ties by index.
-  const isAnchor = name => layout === "darwin/4" && macosFourShardAnchors.has(name);
-  jobs.sort((a, b) => Number(isAnchor(b.name)) - Number(isAnchor(a.name)) || b.duration - a.duration);
+  const priority = name => {
+    if (layout !== "darwin/4") return 0;
+    if (macosFourShardAnchors.has(name)) return 2;
+    // Reserve its eligible shard before the other Wave 55 suites can fill it.
+    return Number(name === readonlySuite);
+  };
+  jobs.sort((a, b) => priority(b.name) - priority(a.name) || b.duration - a.duration);
   const separate = hotspotGroups.get(layout) ?? [];
   if (layout === "win32/8") return partitionWindowsJobs(jobs, separate);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
