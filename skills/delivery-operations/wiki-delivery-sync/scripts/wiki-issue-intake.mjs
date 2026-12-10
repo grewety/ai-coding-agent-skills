@@ -25,6 +25,8 @@ export function runIssueIntake(root, { positionals, values }, optionNames) {
 
 const associations = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const bufferLimit = 8 * 1024 * 1024;
+const openIssuePageSize = 100;
+const openIssuePageLimit = 10;
 const pathPart = "[A-Za-z0-9_.-]+";
 const scopedPath = new RegExp("^(?:" + pathPart + "/)*" + pathPart + "/?$");
 const repositoryFile = new RegExp("(?:^|[\\s(\x60])(?:" + pathPart + "/)+" +
@@ -42,10 +44,9 @@ function timestamp(value) {
     Date.parse(value) : NaN;
 }
 
-function trusted(approvers, actor, association, label = false) {
+function pinnedActor(approvers, actor) {
   const login = approvers.get(actor?.id);
-  return Boolean(login && actor.login?.toLowerCase() === login &&
-    (associations.has(association) || (label && association == null)));
+  return Boolean(login && typeof actor.login === "string" && actor.login.toLowerCase() === login);
 }
 
 function scopePaths(value) {
@@ -80,8 +81,10 @@ function labelDecision(issue, name, approvers) {
   const [event, previous] = events;
   if (previous?.created_at === event?.created_at &&
     !(Number.isSafeInteger(event?.id) && Number.isSafeInteger(previous?.id) && event.id > previous.id)) return null;
-  if (event?.event === "labeled" &&
-    trusted(approvers, event.actor, event.author_association ?? event.actor?.author_association, true)) return event;
+  // GitHub timeline label events can omit association. Validate every value supplied.
+  if (event?.event === "labeled" && pinnedActor(approvers, event.actor) &&
+    [event, event.actor].every((source) => !Object.hasOwn(source, "author_association") ||
+      associations.has(source.author_association))) return event;
   return null;
 }
 
@@ -96,7 +99,8 @@ function classify(issue, approvers, previous) {
   const latest = Math.max(timestamp(issue.created_at), timestamp(lastEdit), ...renamed);
   const approvalLabel = labelDecision(issue, "wave:approved", approvers);
   const approvedByLabel = approvalLabel && timestamp(approvalLabel.created_at) >= latest;
-  const trustedComments = issue.comments.filter((comment) => trusted(approvers, comment.user, comment.author_association));
+  const trustedComments = issue.comments.filter((comment) =>
+    pinnedActor(approvers, comment.user) && associations.has(comment.author_association));
   const held = Boolean(labelDecision(issue, "wave:hold", approvers) ||
     trustedComments.some(({ body }) => typeof body === "string" && /^\/hold(?:[ \t][^\r\n]*)?$/.test(body.trim())));
   const commands = trustedComments.flatMap((comment) => {
@@ -155,33 +159,45 @@ function onlineIssues(repository, numbers, { list = false } = {}, gh = ghJson) {
   const [owner, name] = repository.split("/");
   const revision = (number) => {
     const query = "query($owner:String!,$name:String!,$number:Int!) { repository(owner:$owner,name:$name) { " +
-      "nameWithOwner visibility issue(number:$number) { title body lastEditedAt updatedAt state } } }";
+      "nameWithOwner visibility issue(number:$number) { title body lastEditedAt state } } }";
     const result = gh(["api", "graphql", "--hostname", "github.com", "-f", "query=" + query,
       "-f", "owner=" + owner, "-f", "name=" + name, "-F", "number=" + number]);
     const found = result?.data?.repository;
     const issue = found?.issue;
     if (result?.errors || found?.visibility !== "PUBLIC" || found.nameWithOwner?.toLowerCase() !== repository ||
-      typeof issue?.title !== "string" || typeof issue.body !== "string" || !Number.isFinite(timestamp(issue.updatedAt)) ||
+      typeof issue?.title !== "string" || typeof issue.body !== "string" ||
       !["OPEN", "CLOSED"].includes(issue.state) ||
       !(issue.lastEditedAt === null || Number.isFinite(timestamp(issue.lastEditedAt)))) {
       throw new Error("GitHub issue revision is unverifiable");
     }
     return issue;
   };
-  const open = list ? api("?state=open&per_page=100", true).filter((issue) => !issue.pull_request)
-    .map(({ number }) => number) : [];
+  const open = [];
+  if (list) {
+    for (let page = 1; page <= openIssuePageLimit; page++) {
+      const rows = api(`?state=open&per_page=${openIssuePageSize}&page=${page}`);
+      if (!Array.isArray(rows) || rows.length > openIssuePageSize ||
+        rows.some((row) => !validNumber(row?.number))) throw new Error("Invalid GitHub open issue page");
+      open.push(...rows.filter((row) => !row.pull_request).map(({ number }) => number));
+      if (rows.length < openIssuePageSize) break;
+      if (page === openIssuePageLimit) throw new Error(`GitHub open issue listing exceeded the ${openIssuePageLimit}-page intake bound`);
+    }
+  }
   return [...new Set([...open, ...numbers])].map((number) => {
     if (!validNumber(number)) throw new Error("Invalid GitHub issue number");
     const route = "/" + number;
     const before = revision(number);
     const issue = api(route);
+    // REST corroborates title, body and state. Only GraphQL reports lastEditedAt.
     if (issue?.number !== number || issue.title !== before.title ||
-      (issue.body ?? "") !== before.body || issue.updated_at !== before.updatedAt ||
-      issue.state !== before.state.toLowerCase()) throw new Error("GitHub issue changed during intake");
-    if (issue.state === "closed") return { ...issue, last_edited_at: before.lastEditedAt, events: [], comments: [] };
-    const events = api(route + "/timeline?per_page=100", true);
-    const comments = api(route + "/comments?per_page=100", true);
-    if (JSON.stringify(before) !== JSON.stringify(revision(number))) throw new Error("GitHub issue changed during intake");
+      (issue.body ?? "") !== before.body || issue.state !== before.state.toLowerCase()) {
+      throw new Error("GitHub issue changed during intake");
+    }
+    const events = issue.state === "open" ? api(route + "/timeline?per_page=100", true) : [];
+    const comments = issue.state === "open" ? api(route + "/comments?per_page=100", true) : [];
+    const after = revision(number);
+    if (before.title !== after.title || before.body !== after.body || before.lastEditedAt !== after.lastEditedAt ||
+      before.state !== after.state) throw new Error("GitHub issue changed during intake");
     return { ...issue, last_edited_at: before.lastEditedAt, events, comments };
   });
 }

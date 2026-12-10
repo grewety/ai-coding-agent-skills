@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { unlink } from "node:fs/promises";
 import path from "node:path";
 import { fixtureTest } from "./test-shards.mjs";
 import { boot, digest, gitIn, loadWiki, note, read, run, scratch, write } from "./delivery-operations-fixture.mjs";
@@ -25,28 +26,35 @@ function label(name, overrides = {}) {
   return { id: 7001, actor: maintainer, event: "labeled", label: { name }, created_at: approvedAt, ...overrides };
 }
 
-function provider(rows, { changedRevision = false, holdBeforeWrite = false } = {}) {
+function provider(rows, { afterRevision = {}, restIssue = {}, holdBeforeWrite = false } = {}) {
   const issues = new Map(rows.map((item) => [item.number, item]));
   const calls = new Map();
   return { gh(args) {
     assert.equal(args[0], "api");
     assert.equal(args[args.indexOf("--hostname") + 1], "github.com");
     if (args[1] === "graphql") {
-      assert.match(args.find((arg) => arg.startsWith("query=")), /^query=query.*lastEditedAt/);
+      const query = args.find((arg) => arg.startsWith("query="));
+      assert.match(query, /^query=query.*lastEditedAt/);
+      assert.doesNotMatch(query, /updatedAt/);
       assert.ok(args.includes("owner=fixture") && args.includes("name=wiki"));
       const number = Number(args.at(-1).slice("number=".length));
       const row = issues.get(number);
       const count = (calls.get(number) ?? 0) + 1;
       calls.set(number, count);
       return { data: { repository: { nameWithOwner: "fixture/wiki", visibility: "PUBLIC", issue: {
-        title: row.title, body: changedRevision && count > 1 ? "Edited during read" : row.body ?? "",
-        state: row.state.toUpperCase(), lastEditedAt: row.last_edited_at, updatedAt: row.updated_at,
+        title: row.title, body: row.body ?? "", state: row.state.toUpperCase(),
+        lastEditedAt: row.last_edited_at, updatedAt: row.updated_at,
+        ...(count % 2 === 0 && afterRevision),
       } } } };
     }
     assert.equal(args[args.indexOf("--method") + 1], "GET");
     const route = args.at(-1);
-    if (route === "repos/fixture/wiki/issues?state=open&per_page=100") {
-      return [rows.filter(({ state }) => state === "open"), [{ number: 12345, pull_request: {} }]];
+    const listing = /^repos\/fixture\/wiki\/issues\?state=open&per_page=100&page=(\d+)$/.exec(route);
+    if (listing) {
+      assert.ok(!args.includes("--paginate"));
+      const items = [...rows.filter(({ state }) => state === "open"), { number: 12345, pull_request: {} }];
+      const offset = (Number(listing[1]) - 1) * 100;
+      return items.slice(offset, offset + 100);
     }
     const match = /^repos\/fixture\/wiki\/issues\/(\d+)(?:\/(timeline|comments)\?per_page=100)?$/.exec(route);
     assert.ok(match, route);
@@ -56,7 +64,7 @@ function provider(rows, { changedRevision = false, holdBeforeWrite = false } = {
     if (match[2] === "comments") {
       return [holdBeforeWrite && calls.get(row.number) > 2 ? [...row.comments, comment("/hold")] : row.comments];
     }
-    return row;
+    return { ...row, ...restIssue };
   } };
 }
 
@@ -84,9 +92,18 @@ fixtureTest("issue intake requires the pinned account and a valid association", 
     issue(6, { labels: ["wave:approved"], events: [label("wave:approved"),
       label("wave:approved", { event: "unlabeled", id: 7002, created_at: editedAt }),
       label("wave:approved", { id: 7003, created_at: editedAt, actor: { login: "visitor", id: 123 } })] }),
+    issue(7, { labels: ["wave:approved"], events: [label("wave:approved",
+      { author_association: "MEMBER", actor: { ...maintainer, author_association: "NONE" } })] }),
+    issue(8, { labels: ["wave:hold"], events: [label("wave:hold", { author_association: null })],
+      comments: [comment("/wave-approve", { author_association: undefined })] }),
+    issue(9, { labels: ["wave:hold"], events: [label("wave:hold", { author_association: "OWNER" })],
+      comments: [comment("/wave-approve")] }),
+    issue(10, { comments: [comment("/wave-approve", { user: { ...maintainer, id: String(maintainer.id) } })] }),
   ];
   const result = issueIntake(root, { ...options, write: true, "max-proposals": "6" }, provider(rows));
-  assert.deepEqual(result.issues.map(({ approved }) => approved), [false, false, false, false, true, false]);
+  assert.deepEqual(result.issues.map(({ approved }) => approved),
+    [false, false, false, false, true, false, false, false, true, false]);
+  assert.deepEqual(result.issues.filter(({ held }) => held).map(({ number }) => number), [9]);
   assert.deepEqual(result.created.map(({ lane, status }) => [lane, status]),
     [["later", "triage"], ["later", "triage"], ["later", "triage"], ["later", "triage"], ["next", "ready"], ["later", "triage"]]);
   const next = result.created[4];
@@ -188,12 +205,24 @@ fixtureTest("issue intake fails closed on malformed configuration and an inconsi
   const root = await vault(t);
   const { issueIntake } = await loadWiki("wiki-issue-intake");
   const { checkVault } = await loadWiki("wiki-check");
+  await t.test("open issue pagination stops before evaluating or writing any briefs", () => {
+    assertBoundedPagination(root, issueIntake);
+  });
   const row = issue(1, { comments: [comment("/wave-approve")] });
-  assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { changedRevision: true })),
-    /GitHub issue changed during intake/);
+  for (const afterRevision of [{ body: "Edited during read" }, { title: "Renamed during read" },
+    { lastEditedAt: editedAt }, { state: "CLOSED" }]) {
+    assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { afterRevision })),
+      /GitHub issue changed during intake/);
+  }
+  for (const restIssue of [{ title: "Renamed during read" }, { body: "Edited during read" }, { state: "closed" }]) {
+    assert.throws(() => issueIntake(root, options, provider([row], { restIssue })), /GitHub issue changed during intake/);
+  }
   assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { holdBeforeWrite: true })),
     /GitHub issue approval changed before writing/);
-  const result = issueIntake(root, { ...options, write: true }, provider([row]));
+  const result = issueIntake(root, { ...options, write: true }, provider([row], {
+    restIssue: { updated_at: editedAt }, afterRevision: { updatedAt: editedAt },
+  }));
+  assert.equal(result.issues[0].status, "ready");
   const file = briefPath(result.created[0]);
   const original = await read(root, file);
   assert.ok(!checkVault(root).some(({ rule }) => rule === "source-issue-sha256" || rule === "trusted-approvers"));
@@ -207,4 +236,45 @@ fixtureTest("issue intake fails closed on malformed configuration and an inconsi
     assert.ok(findings.some(({ rule }) => rule === "trusted-approvers"));
     assert.ok(findings.some(({ rule }) => rule === "source-issue-sha256"));
   }
+  await t.test("active lanes require a source pin for intake slugs", async (t) => {
+    await assertActiveLanePins(t, issueIntake, checkVault);
+  });
 });
+
+function assertBoundedPagination(root, issueIntake) {
+  const rows = Array.from({ length: 101 }, (_, index) => issue(index + 1));
+  assert.deepEqual(issueIntake(root, options, provider(rows)).issues.map(({ number }) => number),
+    rows.map(({ number }) => number));
+  const pages = [];
+  const gh = (args) => {
+    assert.ok(!args.includes("--paginate"));
+    const page = pages.length + 1;
+    assert.equal(args.at(-1), "repos/fixture/wiki/issues?state=open&per_page=100&page=" + page);
+    pages.push(page);
+    return Array.from({ length: 100 }, (_, index) => ({ number: (page - 1) * 100 + index + 1 }));
+  };
+  assert.throws(() => issueIntake(root, { ...options, write: true }, { gh }), /10-page intake bound/);
+  assert.equal(pages.length, 10);
+}
+
+async function assertActiveLanePins(t, issueIntake, checkVault) {
+  const root = await vault(t);
+  const lanes = ["now", "next", "later", "parked"];
+  const result = issueIntake(root, { ...options, write: true }, provider(lanes.map((_, index) => issue(index + 1))));
+  const unpinned = [];
+  for (const [index, lane] of lanes.entries()) {
+    const row = result.created[index];
+    const original = await read(root, briefPath(row));
+    const file = briefPath({ ...row, lane });
+    const content = original.replace(/^lane: later$/m, "lane: " + lane).replace(/^source_issue_sha256: .+\r?\n/m, "");
+    await write(root, file, content);
+    if (lane !== "later") await unlink(path.join(root, briefPath(row)));
+    unpinned.push(file);
+  }
+  const manual = (await read(root, unpinned[0])).replaceAll("github-issue-1", "manual-maintenance")
+    .replace(/^github_issue: .+$/m, "github_issue: 358");
+  const manualPath = unpinned[0].replace("github-issue-1", "manual-maintenance");
+  await write(root, manualPath, manual);
+  assert.deepEqual(checkVault(root).filter(({ rule }) => rule === "source-issue-sha256")
+    .map(({ file }) => file).sort(), unpinned.sort());
+}

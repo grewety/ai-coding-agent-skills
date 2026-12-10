@@ -1,4 +1,4 @@
-import { resumeLine } from "./lib.mjs";
+import { parseArgs } from "node:util";
 
 export function text(value) { return Buffer.from(value.endsWith("\n") ? value : `${value}\n`); }
 
@@ -276,3 +276,229 @@ Description:
 Example:
   node scripts/wiki.mjs doctor`,
 };
+
+export function parseWikiArgs(args, portfolioArgs, observationArgs) {
+  const config = {
+    args,
+    allowPositionals: true,
+    tokens: true,
+    options: {
+      ...portfolioArgs,
+      ...observationArgs,
+      input: { type: "string" },
+      root: { type: "string" },
+      project: { type: "string" },
+      repository: { type: "string" },
+      "repository-root": { type: "string" },
+      "repository-host": { type: "string" },
+      confirm: { type: "boolean", default: false },
+      online: { type: "boolean", default: false },
+      slug: { type: "string" },
+      title: { type: "string" },
+      lane: { type: "string" },
+      "change-id": { type: "string" },
+      summary: { type: "string" },
+      commit: { type: "boolean" },
+      "shipped-commit": { type: "string" },
+      "records-root": { type: "string" },
+      message: { type: "string" },
+      receipt: { type: "string", default: "none" },
+      issue: { type: "string" },
+      prs: { type: "string" },
+      date: { type: "string" },
+      "dry-run": { type: "boolean", default: false },
+      "preview-id": { type: "string" },
+      "establish-baseline": { type: "boolean" },
+      "confirm-establishment": { type: "boolean" },
+      "acknowledge-customizations": { type: "boolean" },
+      "expected-sha": { type: "string" },
+      "expected-head": { type: "string" },
+      "upstream-ref": { type: "string" },
+      "expected-upstream": { type: "string" },
+      "max-chars": { type: "string" },
+      "max-drivers": { type: "string" },
+      "emit-prompt": { type: "boolean", default: false },
+      "emit-handover": { type: "boolean" },
+      "evidence-root": { type: "string" },
+      "wave-record": { type: "string" },
+      "write-recap": { type: "boolean" },
+      "write-briefs": { type: "boolean" },
+      changes: { type: "string" },
+      owner: { type: "string" },
+      "new-owner": { type: "string" },
+      owners: { type: "string" },
+      "clock-override": { type: "boolean" },
+      card: { type: "string" },
+      operation: { type: "string" },
+      state: { type: "string" },
+      ttl: { type: "string" },
+      "readiness-lint": { type: "boolean" },
+      json: { type: "boolean", default: false },
+      report: { type: "boolean" },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  };
+  const preliminary = parseArgs({ ...config, strict: false });
+  if (preliminary.positionals[0] === "brief-ship") {
+    for (const token of preliminary.tokens) {
+      if (token.kind !== "option" || token.name !== "commit") continue;
+      if (token.inlineValue) args[token.index] = `--shipped-commit=${token.value}`;
+      else if (/^[a-f0-9]{7,64}$/i.test(args[token.index + 1] ?? "")) args[token.index] = "--shipped-commit";
+    }
+  }
+  return parseArgs(config);
+}
+
+export function waveOptionError(command, values, optionNames) {
+  const waveOption = optionNames.find((name) => ["max-drivers", "emit-prompt", "emit-handover"].includes(name));
+  if (waveOption && command !== "wave-plan" && !(command === "heartbeat" && waveOption === "max-drivers")) {
+    return `--${waveOption} is only supported by wave-plan${waveOption === "max-drivers" ? " or heartbeat" : ""}.`;
+  }
+  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs"].includes(name));
+  if (writeOption && command !== "wave-recap") {
+    return `--${writeOption} is only supported by wave-recap.`;
+  }
+  const evidenceOption = optionNames.find((name) => ["evidence-root", "wave-record"].includes(name));
+  if (evidenceOption && command !== "wave-recap" && !(command === "wave-plan" && values["emit-handover"])) {
+    return `--${evidenceOption} requires wave-recap or wave-plan --emit-handover.`;
+  }
+  return null;
+}
+
+export function handleCommandHelp([command, topicArgument], requested, commands) {
+  if (requested || command === "help") {
+    const topic = command === "help" ? topicArgument : command;
+    if (topic && subcommandHelp[topic]) console.log(subcommandHelp[topic]);
+    else if (topic) {
+      console.error(`Unknown command "${topic}". Valid commands: ${commands.join(", ")}.`);
+      process.exitCode = 1;
+    } else console.log(help.trimEnd());
+    return true;
+  }
+  if (!command) console.error(help.trimEnd());
+  else if (!commands.includes(command)) {
+    console.error(`Unknown command "${command}". Valid commands: ${commands.join(", ")}.\nHint: run "node scripts/wiki.mjs --help" for usage.`);
+  } else return false;
+  process.exitCode = 1;
+  return true;
+}
+
+export function renderOverlapCheck(result) {
+  const lines = [];
+  if (result.ok) {
+    const names = result.briefs.map((b) => b.changeId).join(", ");
+    if (result.sharedCompanions.length) {
+      lines.push(`overlap-check ok (with parallel_companions: ${result.sharedCompanions.join(", ")} — apply projects/${result.project}/PROJECT.md ## Parallelism & Conflict Playbook on rebase)`);
+    } else {
+      lines.push(`overlap-check ok (${result.project}: ${result.briefs.length} briefs disjoint — ${names})`);
+    }
+  } else {
+    lines.push(`overlap-check conflict (${result.project}: ${result.conflicts.length} conflict(s) across ${result.briefs.length} briefs)`);
+  }
+  for (const brief of result.briefs) {
+    const pathText = brief.paths.length > 0 ? brief.paths.join(", ") : "(none)";
+    const specText = brief.specs.length > 0 ? ` | specs: ${brief.specs.join(", ")}` : "";
+    lines.push(`  - ${brief.changeId} [${brief.lane}]: paths: ${pathText}${specText}`);
+  }
+  for (const conflict of result.conflicts) {
+    lines.push(`  ! [${conflict.type}] ${conflict.detail}`);
+  }
+  if (result.claimStatus) lines.push(`  ! Claim custody: ${result.claimStatus}. Scope comparison is advisory.`);
+  return lines.join("\n");
+}
+
+export function resumeLine(project) {
+  return `Act as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.`;
+}
+
+export function parseTrustedApprovers(data) {
+  const approvers = new Map();
+  if (!Object.hasOwn(data, "trusted_approvers")) return approvers;
+  const value = data.trusted_approvers;
+  const entries = Array.isArray(value) && value.length ? value : String(value).split(",");
+  const logins = new Set();
+  for (const entry of entries) {
+    const match = /^(["']?)([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?):([1-9][0-9]*)\1$/i.exec(entry.trim());
+    const id = Number(match?.[3]);
+    const login = match?.[2].toLowerCase();
+    if (!match || !Number.isSafeInteger(id) || logins.has(login) || approvers.has(id)) {
+      throw new Error("trusted_approvers must list unique <login>:<positive numeric user ID> entries");
+    }
+    approvers.set(id, login);
+    logins.add(login);
+  }
+  return approvers;
+}
+
+export function parseFrontmatter(text) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) return { data: {}, body: normalized };
+  const end = normalized.indexOf("\n---\n", 4);
+  if (end < 0) throw new Error("Unclosed frontmatter");
+  const data = {};
+  let inApproverList = false;
+  for (const line of normalized.slice(4, end).split("\n")) {
+    if (!line.trim()) continue;
+    if (inApproverList && /^\s*-\s/.test(line)) {
+      data.trusted_approvers.push(line.trim().slice(1).trim());
+      continue;
+    }
+    const match = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+    if (!match) throw new Error(`Malformed frontmatter line: ${line}`);
+    if (Object.hasOwn(data, match[1])) throw new Error(`Duplicate frontmatter key: ${match[1]}`);
+    let value = match[2].trim();
+    inApproverList = match[1] === "trusted_approvers" && !value;
+    if (inApproverList) value = [];
+    else if (match[1] === "trusted_approvers" && /^\[.*\]$/.test(value)) value = value.slice(1, -1).split(",");
+    else if (value === "null" || value === "~" || value === "") value = null;
+    else if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    data[match[1]] = value;
+  }
+  return { data, body: normalized.slice(end + 5) };
+}
+
+export function projectPlaybook(text) {
+  const { data, body } = parseFrontmatter(text);
+  const companions = String(data.parallel_companions ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const section = body.match(/^##\s+Parallelism & Conflict Playbook\s*#*\s*$([\s\S]*?)(?=^#{1,2}\s|$(?![\s\S]))/m);
+  const missing = companions.filter((p) => {
+    const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return !section || !new RegExp(`(?<![A-Za-z0-9._/-])${escaped}(?![A-Za-z0-9._/-])`).test(section[1]);
+  });
+  return { data, companions, missing, hasSection: Boolean(section) };
+}
+
+export function formatYamlScalar(value) {
+  if (value == null) return "null";
+  const text = String(value);
+  if (/[:#[\]{}&*!|>'"%@`,]/.test(text) || /^\s|\s$/.test(text)) {
+    return JSON.stringify(text);
+  }
+  return text;
+}
+
+export function upsertField(text, key, value) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  const rendered = formatYamlScalar(value);
+  const pattern = new RegExp(`^(${key}:\\s*).*$`, "m");
+  if (pattern.test(normalized)) return normalized.replace(pattern, `$1${rendered}`);
+  return normalized.replace(/\n---\n/, `\n${key}: ${rendered}\n---\n`);
+}
+
+export function markdownOutsideCode(text) {
+  const lines = text.split("\n");
+  let fenced = false;
+  return lines.map((line) => {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      return "";
+    }
+    if (fenced) return "";
+    return line.replace(/`[^`]*`/g, "");
+  });
+}

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Harden GitHub issue intake against comment-only updates, cap the open issue
+  listing, and enforce approval association and intake pin checks. Recover wiki
+  runtime script headroom. Update `wiki-delivery-sync` and
+  `@grewety/delivery-wiki` to 1.16.1 and `delivery-operations` to 1.23.1.
+
 - Add trusted public GitHub issue intake with maintainer approval, revision
   pins, hold and closure detection, and bounded quarantine writes. Update
   `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.16.0 and

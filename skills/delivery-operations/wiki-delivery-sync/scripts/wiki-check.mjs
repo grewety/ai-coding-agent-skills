@@ -436,7 +436,10 @@ function checkBriefs(project, markdown, today, staleDays, findings) {
 }
 
 function validateBrief(file, project, parts, data, today, staleDays, findings) {
-  if (Object.hasOwn(data, "source_issue_sha256") && !issueBodyHashPattern.test(data.source_issue_sha256)) {
+  const hasPin = Object.hasOwn(data, "source_issue_sha256");
+  if (!hasPin && parts.length === 2 && lanes.includes(parts[0]) && /^github-issue-[1-9]\d*$/.test(data.slug)) {
+    findings.push(fail(file, 1, "source-issue-sha256", "Intake briefs require source_issue_sha256"));
+  } else if (hasPin && !issueBodyHashPattern.test(data.source_issue_sha256)) {
     findings.push(fail(file, 1, "source-issue-sha256", "source_issue_sha256 must be 64 lowercase hexadecimal characters"));
   }
   const slug = data.slug;

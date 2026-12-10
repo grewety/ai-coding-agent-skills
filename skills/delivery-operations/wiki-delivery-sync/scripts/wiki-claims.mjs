@@ -12,7 +12,7 @@ import {
 } from "./lib.mjs";
 
 import {
-  blocked, inFlightEvidence, leaseTtl, maxTtl, noncePattern, publicationEvidence, renewable, terminal, validateClaimRecord,
+  blocked, buildRecord, inFlightEvidence, leaseTerms, noncePattern, publicationEvidence, renewable, terminal, validateClaimRecord,
 } from "./wiki-publication-evidence.mjs";
 
 export { renewalDecision, validateClaimRecord, validShippedBrief } from "./wiki-publication-evidence.mjs";
@@ -235,45 +235,6 @@ function claimCard(context, operation, successor, owner, state, evidence, public
     record: state.record, evidence,
     publication: { published: publication.published, branch: publication.branch ?? null, head: publication.head ?? null },
     dependents,
-  };
-}
-
-function leaseTerms(context, current, action, options) {
-  const { ledger, item } = context;
-  const prior = current.record;
-  const fresh = ["acquire", "steal", "revoke"].includes(action) || (action === "gc" && terminal.has(prior?.state));
-  let state;
-  if (action === "ship") state = "publication-pending";
-  else if (action === "release") state = "released";
-  else if (action === "revoke") state = "revoked";
-  else if (action === "gc") state = "gc";
-  else state = options.state ?? (action === "renew" ? prior.state : "working");
-  if (!(renewable.has(state) || terminal.has(state)) ||
-      (options.state && (!renewable.has(state) || !["acquire", "renew", "steal"].includes(action))) ||
-      (state === "publication-pending" && action !== "ship" && prior?.state !== state && item.lane !== "shipped") ||
-      (action === "renew" && prior.state === "publication-pending" && state !== prior.state)) {
-    refuse("ttl-invalid", "Invalid lease class");
-  }
-  const clock = ledger.now();
-  if (prior && Date.parse(prior.renewed_at) > clock) refuse("pending-unverifiable", "Local clock predates the observed renewal");
-  if (options.ttl && terminal.has(state)) refuse("ttl-invalid", "Terminal events do not accept a TTL");
-  const duration = terminal.has(state) ? 0 : leaseTtl(options, state, fresh ? null : prior, clock);
-  return { fresh, state, clock, duration };
-}
-
-function buildRecord(context, owner, current, action, terms) {
-  const { id, item } = context;
-  const prior = current.record;
-  const { fresh, state, clock, duration } = terms;
-  const stamp = new Date(clock).toISOString();
-  return {
-    schema: 1, policy_version: 1, change_id: id, owner: action === "revoke" ? prior.owner : fresh ? owner : prior.owner,
-    nonce: fresh ? randomUUID().replaceAll("-", "") : prior.nonce,
-    epoch: fresh ? (prior?.epoch ?? 0) + 1 : prior.epoch,
-    seq: fresh ? 1 : prior.seq + 1,
-    claimed_at: fresh ? stamp : prior.claimed_at, renewed_at: stamp, expires_at: new Date(clock + duration).toISOString(),
-    max_ttl: maxTtl, state, lane_at_claim: fresh ? item.lane : prior.lane_at_claim, brief_sha256: item.digest,
-    ...(action === "revoke" && { revoked_by: owner }),
   };
 }
 

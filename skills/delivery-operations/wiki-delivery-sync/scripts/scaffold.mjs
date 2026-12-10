@@ -8,56 +8,21 @@ import { starterDocuments, text } from "./wiki-help.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { boundRepository, git, nodeInfo, privateSafe, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
 
-export { boundRepositoryState, portableAbsolute, privateSafe, readBindings, validateProject, verifyBoundRepository } from "./scaffold-paths.mjs";
+import {
+  bootstrapPath, canonicalBaseline, claimsPath, issueIntakeScript, ownershipPath, runtimeNames, runtimePreClaims,
+  runtimePreEnvProbe, runtimePreExtraction, runtimePreHeartbeat, runtimePreHygiene, runtimePreIssueIntake,
+  runtimePrePortfolio, runtimePreRecap, runtimePreWave, runtimeV16, scriptNames,
+} from "./scaffold-paths.mjs";
+
+export { canonicalBaseline, boundRepositoryState, portableAbsolute, privateSafe, readBindings, validateProject, verifyBoundRepository } from "./scaffold-paths.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
-const scriptsV16 = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
-const claimsPath = "scripts/wiki-claims.mjs";
-const hygieneScripts = ["record-io.mjs", "wiki-help.mjs", "wiki-runtime.mjs", "wiki-transition.mjs"];
-const extractedScripts = ["scaffold-paths.mjs", "wiki-briefs.mjs", "wiki-publication-evidence.mjs"];
-const envProbeScript = "wiki-env-probe.mjs";
-const portfolioScript = "wiki-portfolio.mjs";
-const heartbeatScript = "wiki-heartbeat.mjs";
-const issueIntakeScript = "wiki-issue-intake.mjs";
-const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts, envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript];
-const bootstrapPath = "scripts/bootstrap.mjs";
-const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
-const runtimePreClaims = [...runtimeV16, bootstrapPath];
-const runtimePreHygiene = [...runtimePreClaims, claimsPath];
-const runtimePreExtraction = [...runtimePreHygiene, ...hygieneScripts.map((name) => `scripts/${name}`)];
-const runtimePreEnvProbe = [...runtimePreExtraction, ...extractedScripts.map((name) => `scripts/${name}`)];
-const runtimePrePortfolio = [...runtimePreEnvProbe, `scripts/${envProbeScript}`];
-const runtimePreHeartbeat = [...runtimePrePortfolio, `scripts/${portfolioScript}`];
-const runtimePreIssueIntake = [...runtimePreHeartbeat, `scripts/${heartbeatScript}`];
-const runtimeNames = [...runtimePreIssueIntake, `scripts/${issueIntakeScript}`];
-const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
-const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
-const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.16.0";
+const skillVersion = "1.16.1";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hexHash = /^[a-f0-9]{64}$/;
-const portablePath = (name) => typeof name === "string" &&
-  Buffer.from(name).toString("utf8") === name &&
-  name.split("/").every((part) => part && part !== "." && part !== ".." && !/[\\:\x00-\x1f\x7f]/.test(part));
-
-export function canonicalBaseline(entries) {
-  const seen = new Set();
-  for (const { path: name, sha256 } of entries) {
-    if (!portablePath(name) || typeof sha256 !== "string" || !hexHash.test(sha256) || seen.has(name)) {
-      throw new Error("Invalid or duplicate baseline entry");
-    }
-    seen.add(name);
-  }
-  // UTF-8 byte order preserves Unicode code point order for well-formed strings.
-  const manifest = entries.map(({ path, sha256 }) => ({ path, sha256 }))
-    .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
-  const baseline_revision = hash(manifest.map(({ path, sha256 }) => `${path}\0${sha256}\n`).join(""));
-  return { manifest, baseline_revision };
-}
-
 export function starterFiles() {
   const files = {
     ...starterDocuments(),

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import {
   assertFileSnapshot, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc,
-  moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, todayUtc, upsertField, validCalendarDate,
+  moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, todayUtc, ulidPattern, upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
 import { checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
@@ -320,4 +320,59 @@ export function requireSingleLine(value, label, command) {
 export function requireDate(value) {
   if (!validCalendarDate(value)) throw new Error("date must be a valid YYYY-MM-DD");
   return value;
+}
+
+export function extractChangeIdToken(text) {
+  return changeIdTokens(text)[0]??null;
+}
+
+export function changeIdTokens(text) {
+  return [...String(text??"").matchAll(/\b([a-z][a-z0-9]*(?:-[a-z0-9]+)*-([0-9a-hjkmnp-tv-z]{26}))\b/g)]
+    .filter((match)=>ulidPattern.test(match[2])).map((match)=>match[1]);
+}
+
+export function extractBriefDependencies(data, body, project, wave) {
+  const deps = [];
+  const seen = new Set();
+  if (data.depends_on && data.depends_on !== "none") {
+    for (const raw of String(data.depends_on).split(/[\s,]+/)) {
+      const target = raw.trim();
+      if (!target || seen.has(`explicit:${target}`)) continue;
+      seen.add(`explicit:${target}`);
+      deps.push({ target, explicit: true, source: "frontmatter depends_on" });
+    }
+  }
+
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  let currentHeading = "";
+  let fenced = false;
+  for (const line of lines) {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const hMatch = line.match(/^##\s+(.+?)\s*#*$/);
+    if (hMatch) {
+      currentHeading = hMatch[1].trim().toLowerCase();
+      continue;
+    }
+    if (!/\bdependenc(?:y|ies)\b|\bprerequisite/i.test(currentHeading)) continue;
+    for (const match of line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)) {
+      const link = match[1].trim();
+      const normalizedLink = path.posix.normalize(link.replace(/\\/g, "/"));
+      const linkedProject = /(?:^|\/)projects\/([^/]+)\//.exec(normalizedLink)?.[1];
+      const rawTarget = path.posix.basename(wave ? normalizedLink : link, ".md");
+      const source = `section "${currentHeading}"`;
+      const id = wave ? (validChangeId(rawTarget) ? rawTarget : null) : extractChangeIdToken(rawTarget);
+      if ((linkedProject && linkedProject !== project) || (wave && !id)) {
+        deps.push({ target: null, unresolvedLink: link, source });
+        continue;
+      }
+      if (!id || seen.has(`explicit:${id}`) || seen.has(`body:${id}`)) continue;
+      seen.add(`body:${id}`);
+      deps.push({ target: id, explicit: false, source });
+    }
+  }
+  return deps;
 }
