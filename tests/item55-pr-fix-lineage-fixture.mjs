@@ -29,6 +29,18 @@ function replaySealedReviews(...references) {
   };
 }
 
+export async function lineageRecords(f) {
+  const records = path.join(f.root, "records");
+  await mkdir(records, { mode: 0o700 });
+  const save = async (name, value) => {
+    const file = path.join(records, name + ".json");
+    const bytes = jsonBytes(value);
+    await writeFile(file, bytes, { mode: 0o600 });
+    return { file, sha256: sha256(bytes) };
+  };
+  return { records, save };
+}
+
 async function scopedHandover(f, workspace, head, gates, attempt, {
   base, declaration, source, configurationSha256, determination = "verified", remediationGate,
 } = {}) {
@@ -104,19 +116,12 @@ async function scopedHandover(f, workspace, head, gates, attempt, {
 }
 
 export async function exerciseLineage(t, goalFirst, part) {
-  const remediation = part === "remediation";
+  const remediation = part === "remediation" || part === "remediation-controls";
   const forged = part === "forged";
   const receiptControls = part === "receipt-controls";
   const f = await fixture(t, { lowTouch: true, integratedOptIn: goalFirst, extraScope: remediation ? ["tests"] : [] });
-  const records = path.join(f.root, "records");
-  await mkdir(records, { mode: 0o700 });
+  const { records, save } = await lineageRecords(f);
   const retained = { ...f, root: records };
-  const save = async (name, value) => {
-    const file = path.join(records, name + ".json");
-    const bytes = jsonBytes(value);
-    await writeFile(file, bytes, { mode: 0o600 });
-    return { file, sha256: sha256(bytes) };
-  };
   const hostConfiguration = await save("host", { schemaVersion: 1, localHarness: null });
   const approvedGates = goalFirst ? [gateArgv] : [gateArgv, ["node", "--version"]];
   const unrelated = [process.platform === "win32" ? ["node", "-e", "process.exit(0)"] : ["/bin/echo", "ok"]];
@@ -183,22 +188,25 @@ export async function exerciseLineage(t, goalFirst, part) {
       finding: { checkId: "fixture-ci", kind: "logic", regressionArgv }, decision: { action: "reserve-remediation",
         files: range.files, regressionPaths: ["tests/widget.test.mjs"] } };
     const request = { repo: f.repo, change, head, base: f.base, plan: f.plan, mode: "goal-first", target: f.base, "expect-plan": f.planDigest };
+    if (part === "remediation-controls") {
+      await assert.rejects(verifyRemediationCompletion({ input: request, reservation, lineage: prFixLineage,
+        regressionGate: finalGate.gateRun, verifyHandover: pinnedReview }), /Gate commands differ/);
+      const missingSafeguard = async (ref) => {
+        const handoff = await pinnedReview(ref);
+        if (ref.request === deltaReview.request) handoff.request.acceptance = handoff.request.acceptance.filter((item) => item !== "remediation:safeguards-preserved");
+        return handoff;
+      };
+      await assert.rejects(verifyRemediationCompletion({ input: request, reservation, lineage: prFixLineage,
+        regressionGate: regression.gateRun, verifyHandover: missingSafeguard }), /safeguard coverage/);
+      await assert.rejects(verifyRemediationCompletion({ input: request, reservation: { ...reservation,
+        decision: { ...reservation.decision, files: ["widget.txt"] } }, lineage: prFixLineage,
+      regressionGate: regression.gateRun, verifyHandover: pinnedReview }), /bounded source/);
+      return;
+    }
     const verified = await verifyRemediationCompletion({ input: request, reservation, lineage: prFixLineage,
       regressionGate: regression.gateRun, verifyHandover: pinnedReview });
     assert.equal(verified.proof.head, head);
     assert.equal(verified.regressionGate, regression.captured.value.wrapperSha256);
-    await assert.rejects(verifyRemediationCompletion({ input: request, reservation, lineage: prFixLineage,
-      regressionGate: finalGate.gateRun, verifyHandover: pinnedReview }), /Gate commands differ/);
-    const missingSafeguard = async (ref) => {
-      const handoff = await pinnedReview(ref);
-      if (ref.request === deltaReview.request) handoff.request.acceptance = handoff.request.acceptance.filter((item) => item !== "remediation:safeguards-preserved");
-      return handoff;
-    };
-    await assert.rejects(verifyRemediationCompletion({ input: request, reservation, lineage: prFixLineage,
-      regressionGate: regression.gateRun, verifyHandover: missingSafeguard }), /safeguard coverage/);
-    await assert.rejects(verifyRemediationCompletion({ input: request, reservation: { ...reservation,
-      decision: { ...reservation.decision, files: ["widget.txt"] } }, lineage: prFixLineage,
-    regressionGate: regression.gateRun, verifyHandover: pinnedReview }), /bounded source/);
     const remediationNow = Date.now();
     const grant = { schemaVersion: 1, kind: "protected-finish", verified: true, reference: "finish-grant", identity,
       deadline: new Date(remediationNow + 60000).toISOString(), remediationBudget: { maxCycles: 1, maxUsdMicros: 5_000_000, maxMinutes: 10 } };
@@ -298,20 +306,25 @@ export async function exerciseLineage(t, goalFirst, part) {
   }
   const input = { ...f.request, head, hostConfiguration, taskGuidance, deliveryPhase: "result", handover: ancestorReview,
     gateRun: ancestorGate.gateRun, attempt: { id: "ancestor-review" }, prFixLineage };
-  if (part === "readiness-controls") {
+  const rejectStaleLineage = async (label, replacement) => {
+    const bad = (await f.run("finish-readiness", { ...input, prFixLineage: await save(label, { ...bundle, ...replacement }) })).value;
+    assert.equal(bad.predicate, "FULL_EXACT_HEAD_REVIEW_REQUIRED", JSON.stringify(bad));
+  };
+  if (part === "readiness-controls" || (goalFirst && part === "readiness")) {
+    await rejectStaleLineage("waiver", { declaration: await save("waived", { ...declarationValue,
+      findings: [{ ...declarationValue.findings[0], disposition: "waived" }] }) });
+  }
+  if (part === "readiness-controls" || (goalFirst && part === "receipt")) {
     for (const [label, replacement] of [
       ["wrong-gate", { finalGate: ancestorGate.gateRun }],
-      ["waiver", { declaration: await save("waived", { ...declarationValue,
-        findings: [{ ...declarationValue.findings[0], disposition: "waived" }] }) }],
       ["postimage", { declaration: await save("missing-image", { ...declarationValue, postimages: {} }) }],
       ["unrelated", { declaration: await save("incomplete-range", { ...declarationValue, range: { ...range,
         edges: [{ ...range.edges[0], patch: "" }] } }) }],
       ["tampered-review", { deltaReview: { ...deltaReview, expectFileSha256: "0".repeat(64) } }],
     ]) {
-      const bad = (await f.run("finish-readiness", { ...input, prFixLineage: await save(label, { ...bundle, ...replacement }) })).value;
-      assert.equal(bad.predicate, "FULL_EXACT_HEAD_REVIEW_REQUIRED", JSON.stringify(bad));
+      await rejectStaleLineage(label, replacement);
     }
-    return;
+    if (part === "readiness-controls") return;
   }
   const readiness = (await f.run("finish-readiness", input)).value;
   assert.equal(readiness.ready, true, JSON.stringify(readiness));
@@ -370,11 +383,12 @@ export async function exerciseLineage(t, goalFirst, part) {
   const finishRemote = await save("finish-remote", bound({ implementation: bound({
     state: "OPEN", url: pullRequest, head: reviewedAncestor, complete: true, target: "main",
   }) }));
-  if (part === "receipt") {
+  if (part === "checkpoint" || (goalFirst && part === "receipt")) {
     const finish = (await runFinish({ repo: f.repo, change, head, finishCheckpoint, finishRemote })).value;
     assert.equal(finish.reason, "PR_HEAD_CHANGED", JSON.stringify(finish));
     assert.deepEqual(finish.prFixLineage, proof);
   }
+  if (part === "checkpoint") return;
   const archive = "openspec/changes/archive/2026-11-26-" + change;
   const receiptPath = archive + "/evidence/receipt.json";
   const rows = (revision, commands = approvedGates) => commands.map((argv) => ({ command: argv.join(" "), argv,
@@ -452,15 +466,21 @@ export async function exerciseLineage(t, goalFirst, part) {
     const checkpointArgs = referenceArgs("finish-checkpoint", finishCheckpoint);
     const readbackArgs = referenceArgs("finish-readback", postMergeRemote);
     evidenceArgs = [...checkpointArgs, ...readbackArgs];
-    if (part === "receipt") {
-      const closeout = (await runFinish({ repo: f.repo, change, head, finishCheckpoint, finishRemote: postMergeRemote })).value;
-      assert.equal(closeout.action, "verify-closure", JSON.stringify(closeout));
-    }
     const refused = async (pending, reason) => {
       const replay = await pending;
       assert.equal(replay.status, 1, replay.stdout);
       assert.match(JSON.parse(replay.stdout).error, reason);
     };
+    const withGate = (gate) => ({ ...postMergeValue, integrated: { ...postMergeValue.integrated, gate } });
+    const checkReadback = (ref) => replayReceipt(args, ...checkpointArgs, ...referenceArgs("finish-readback", ref));
+    if (part === "receipt") {
+      const closeout = (await runFinish({ repo: f.repo, change, head, finishCheckpoint, finishRemote: postMergeRemote })).value;
+      assert.equal(closeout.action, "verify-closure", JSON.stringify(closeout));
+      await refused(checkReadback(await save("wrong-revision", withGate(finalGate.gateRun))), /different revision\/tree/);
+      const unretained = { ...verifiedGate.gateRun, file: path.join(f.root, "unretained-gate.json") };
+      await writeFile(unretained.file, await readFile(verifiedGate.gateRun.file));
+      await refused(checkReadback(await save("unretained-readback", withGate(unretained))), /outside retained records/);
+    }
     if (receiptControls || forged) {
       const wrongVerified = await gateFixture(retained, verified, "unrelated-verified", unrelated);
       assert.equal(wrongVerified.captured.value.ok, true, wrongVerified.captured.stdout);
@@ -476,18 +496,12 @@ export async function exerciseLineage(t, goalFirst, part) {
         await refused(replayReceipt(args, ...checkpointArgs), /Missing independently retained/);
         await refused(replayReceipt(args, ...checkpointArgs, ...referenceArgs("finish-readback", finishRemote)), /does not establish a protected merge/);
 
-        const withGate = (gate) => ({ ...postMergeValue, integrated: { ...postMergeValue.integrated, gate } });
-        const checkReadback = (ref) => replayReceipt(args, ...checkpointArgs, ...referenceArgs("finish-readback", ref));
-        await refused(checkReadback(await save("wrong-revision", withGate(finalGate.gateRun))), /different revision\/tree/);
         await refused(checkReadback(await save("wrong-argv", withGate(wrongVerified.gateRun))), /differ from approved acceptance/);
         const copiedGate = { ...verifiedGate.gateRun, file: path.join(records, "copied-gate.json") };
         const exactGateBytes = await readFile(verifiedGate.gateRun.file);
         await writeFile(copiedGate.file, exactGateBytes);
         const copyReadback = await save("copy-readback", withGate(copiedGate));
         await refused(checkReadback({ ...copyReadback, sha256: postMergeRemote.sha256 }), /observation file identity mismatch/);
-        const unretained = { ...copiedGate, file: path.join(f.root, "unretained-gate.json") };
-        await writeFile(unretained.file, exactGateBytes);
-        await refused(checkReadback(await save("unretained-readback", withGate(unretained))), /outside retained records/);
         await refused(checkReadback(await save("wrong-checkpoint-readback", { ...postMergeValue, checkpointSha256: unpinnedCheckpoint.sha256 })),
           /does not bind the held checkpoint/);
         const setRecordAccess = async (publicRead) => {

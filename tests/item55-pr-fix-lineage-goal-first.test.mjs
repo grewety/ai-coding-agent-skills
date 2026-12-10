@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fixtureTest } from "./test-shards.mjs";
 import { change, current, currentSpec, fixture, own } from "./delivery-runtime-setup.mjs";
@@ -8,20 +7,20 @@ import { gateFixture } from "./delivery-runtime-fixtures.mjs";
 import { withPrivateFixtureParent } from "./helpers/private-temp.mjs";
 import { jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
-import { candidate, goalContractContentDigest, goalSnapshot, policyContext } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { goalContractContentDigest, goalSnapshot, policyContext } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { directEditReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { verifyRebaseReview } from "../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs";
 import { exerciseLineage } from "./item55-pr-fix-lineage-fixture.mjs";
 
-fixtureTest("prospective content identity binds custom frozen planning files", async (t) => {
+async function checkPlanningIdentity(t) {
   const f = await fixture(t, { lowTouch: { maxPackets: 10 }, proposeToFinishReady: true, planningExtra: true });
   const original = goalContractContentDigest(f.repo, f.plan, change, f.base, f.base);
   await f.write(f.workspace, `${own}/notes.md`, "changed\n");
   const changed = f.commit(f.workspace, "Change covered custom planning input");
   assert.notEqual(goalContractContentDigest(f.repo, changed, change, f.base, f.base), original);
-});
+}
 
-async function exerciseRebase(t, mechanicalUnion) {
+async function prepareRebase(t) {
   const skill = 'skills/software-development/example-skill';
   const testGate = ["node", "-e", "if(!['new','bad'].includes(require('node:fs').readFileSync('widget.txt','utf8')))process.exit(8)"];
   const f = await fixture(t, { lowTouch: true, proposeToFinishReady: true, mechanicalFixture: true, extraScope: [skill], testGate });
@@ -55,39 +54,56 @@ async function exerciseRebase(t, mechanicalUnion) {
     oldTarget: f.base, reviewedHead: oldHead, acceptedHead: oldHead, oldGate: oldGate.gateRun,
     authority, review, completion: null };
   const request = { repo: f.repo, workspace: f.workspace, change, mode: 'goal-first' };
-  if (!mechanicalUnion) {
-    const newBase = f.git(f.repo, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'Integrated unrelated revision');
-    const newPlan = f.git(f.repo, 'commit-tree', `${f.plan}^{tree}`, '-p', newBase, '-m', 'Freeze plan');
-    const newHead = f.git(f.repo, 'commit-tree', `${oldHead}^{tree}`, '-p', newPlan, '-m', 'Reviewed outcome');
-    f.git(f.workspace, 'checkout', '-b', 'rebased-fixture', newHead);
-    const newDigest = goalSnapshot(f.repo, newPlan, change, newBase).digest;
-    const newGate = await gateFixture({ ...f, root: records, base: newBase, plan: newPlan, planDigest: newDigest }, newHead, 'rebase-new', [testGate]);
-    assert.equal(newGate.captured.status, 0, JSON.stringify(newGate.captured.value));
-    const exactBundle = { ...bundle, successorGate: newGate.gateRun };
-    const ref = await save('rebase.json', exactBundle);
-    const input = { ...request, plan: newPlan, head: newHead, base: newBase, target: newBase, 'expect-plan': newDigest };
-    const result = await verifyRebaseReview(input, ref, async () => handoff, { records, workspace: f.workspace, hostConfigurationSha256: host });
-    assert.equal(result.reviewedHead, oldHead);
-    assert.equal(result.review.session, session);
-    assert.equal(result.successorGate, newGate.captured.value.wrapperSha256);
-    const ready = await directEditReadiness({ ...input, records, rebaseLineage: ref,
-      childGate: newGate.gateRun, hostConfigurationSha256: host }, async () => handoff);
-    assert.equal(ready.ready, true, JSON.stringify(ready));
-    assert.equal(ready.rebaseLineage.reviewedHead, oldHead);
-    await f.write(f.workspace, 'widget.txt', 'bad');
-    f.git(f.workspace, 'add', 'widget.txt'); f.git(f.workspace, 'commit', '--amend', '-m', 'Reviewed outcome');
-    const changedHead = f.git(f.workspace, 'rev-parse', 'HEAD');
-    const changedGate = await gateFixture({ ...f, root: records, base: newBase, plan: newPlan, planDigest: newDigest }, changedHead, 'rebase-changed', [testGate]);
-    assert.equal(changedGate.captured.status, 0, JSON.stringify(changedGate.captured.value));
-    const changedRef = await save('rebase-changed.json', { ...exactBundle, successorGate: changedGate.gateRun });
-    await assert.rejects(verifyRebaseReview({ ...input, head: changedHead }, changedRef, async () => handoff,
-      { records, workspace: f.workspace, hostConfigurationSha256: host }), /patch differs|range-diff/);
-    f.git(f.workspace, 'reset', '--hard', newHead);
-    await assert.rejects(verifyRebaseReview({ ...input, head: newPlan }, ref, async () => handoff, { records, workspace: f.workspace }), /gates|outcome|head/i);
-    await assert.rejects(verifyRebaseReview(input, ref, async () => ({ ...handoff, result: { ...handoff.result, findings: [{}] } }),
-      { records, workspace: f.workspace }), /zero-waiver/);
-    return;
-  }
+  return { f, records, save, testGate, oldHead, host, session, handoff, review, bundle, request };
+}
+
+async function prepareExactRebase(t) {
+  const { f, records, save, testGate, oldHead, host, session, handoff, bundle, request } = await prepareRebase(t);
+  const newBase = f.git(f.repo, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'Integrated unrelated revision');
+  const newPlan = f.git(f.repo, 'commit-tree', `${f.plan}^{tree}`, '-p', newBase, '-m', 'Freeze plan');
+  const newHead = f.git(f.repo, 'commit-tree', `${oldHead}^{tree}`, '-p', newPlan, '-m', 'Reviewed outcome');
+  f.git(f.workspace, 'checkout', '-b', 'rebased-fixture', newHead);
+  const newDigest = goalSnapshot(f.repo, newPlan, change, newBase).digest;
+  const newGate = await gateFixture({ ...f, root: records, base: newBase, plan: newPlan, planDigest: newDigest }, newHead, 'rebase-new', [testGate]);
+  assert.equal(newGate.captured.status, 0, JSON.stringify(newGate.captured.value));
+  const exactBundle = { ...bundle, successorGate: newGate.gateRun };
+  const ref = await save('rebase.json', exactBundle);
+  const input = { ...request, plan: newPlan, head: newHead, base: newBase, target: newBase, 'expect-plan': newDigest };
+  return { f, records, save, testGate, oldHead, host, session, handoff, newBase, newPlan, newHead, newDigest,
+    newGate, exactBundle, ref, input };
+}
+
+async function checkExactRebase(t) {
+  const { f, records, oldHead, host, handoff, newGate, ref, input } = await prepareExactRebase(t);
+  const ready = await directEditReadiness({ ...input, records, rebaseLineage: ref,
+    childGate: newGate.gateRun, hostConfigurationSha256: host }, async () => handoff);
+  assert.equal(ready.ready, true, JSON.stringify(ready));
+  assert.equal(ready.rebaseLineage.reviewedHead, oldHead);
+}
+
+async function checkExactRebaseControls(t) {
+  const { f, records, save, testGate, oldHead, host, session, handoff, newBase, newPlan, newHead, newDigest,
+    newGate, exactBundle, ref, input } = await prepareExactRebase(t);
+  const result = await verifyRebaseReview(input, ref, async () => handoff, { records, workspace: f.workspace, hostConfigurationSha256: host });
+  assert.equal(result.reviewedHead, oldHead);
+  assert.equal(result.review.session, session);
+  assert.equal(result.successorGate, newGate.captured.value.wrapperSha256);
+  await f.write(f.workspace, 'widget.txt', 'bad');
+  f.git(f.workspace, 'add', 'widget.txt'); f.git(f.workspace, 'commit', '--amend', '-m', 'Reviewed outcome');
+  const changedHead = f.git(f.workspace, 'rev-parse', 'HEAD');
+  const changedGate = await gateFixture({ ...f, root: records, base: newBase, plan: newPlan, planDigest: newDigest }, changedHead, 'rebase-changed', [testGate]);
+  assert.equal(changedGate.captured.status, 0, JSON.stringify(changedGate.captured.value));
+  const changedRef = await save('rebase-changed.json', { ...exactBundle, successorGate: changedGate.gateRun });
+  await assert.rejects(verifyRebaseReview({ ...input, head: changedHead }, changedRef, async () => handoff,
+    { records, workspace: f.workspace, hostConfigurationSha256: host }), /patch differs|range-diff/);
+  f.git(f.workspace, 'reset', '--hard', newHead);
+  await assert.rejects(verifyRebaseReview({ ...input, head: newPlan }, ref, async () => handoff, { records, workspace: f.workspace }), /gates|outcome|head/i);
+  await assert.rejects(verifyRebaseReview(input, ref, async () => ({ ...handoff, result: { ...handoff.result, findings: [{}] } }),
+    { records, workspace: f.workspace }), /zero-waiver/);
+}
+
+async function checkMechanicalUnion(t) {
+  const { f, records, save, testGate, oldHead, host, handoff, review, bundle, request } = await prepareRebase(t);
   const upstream = path.join(f.root, 'upstream');
   f.git(f.repo, 'worktree', 'add', '-b', 'upstream-fixture', upstream, f.base);
   await f.write(upstream, 'README.md', '# example-skill\nVersion 1.0.0\nalpha\nbeta\ngamma\ndelta\nepsilon\nupstream note\n');
@@ -124,15 +140,20 @@ async function exerciseRebase(t, mechanicalUnion) {
     { ...deltaHandoff, sessions: [deltaSession, 'another'] } : handoff, { records, workspace: f.workspace }), /one fresh/);
 }
 
-fixtureTest("clean rebase retains original independent review and requires exact successor gates", (t) =>
-  withPrivateFixtureParent(t, () => exerciseRebase(t, false)));
+fixtureTest("clean rebase retains independent review and binds frozen planning content", (t) =>
+  withPrivateFixtureParent(t, async () => {
+    await checkPlanningIdentity(t);
+    await checkExactRebase(t);
+  }));
+fixtureTest("clean rebase rejects changed patches, incomplete outcomes, and nonzero-waiver review", (t) =>
+  withPrivateFixtureParent(t, () => checkExactRebaseControls(t)));
 fixtureTest("clean rebase requires a fresh delta review for the mechanical union", (t) =>
-  withPrivateFixtureParent(t, () => exerciseRebase(t, true)));
+  withPrivateFixtureParent(t, () => checkMechanicalUnion(t)));
 fixtureTest("sealed Goal-First PR-fix lineage reaches finish readiness", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, true, "readiness")));
-fixtureTest("sealed Goal-First PR-fix readiness rejects stale lineage evidence", (t) =>
-  withPrivateFixtureParent(t, () => exerciseLineage(t, true, "readiness-controls")));
-fixtureTest("sealed Goal-First PR-fix lineage binds the finish checkpoint and replays from committed archive", (t) =>
+fixtureTest("sealed Goal-First PR-fix lineage rejects stale evidence and replays the committed archive", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, true, "receipt")));
 fixtureTest("bounded PR remediation verifies regression and independent exact-head delta review", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, true, "remediation")));
+fixtureTest("bounded PR remediation rejects changed gate commands, safeguards, and source scope", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, true, "remediation-controls")));
