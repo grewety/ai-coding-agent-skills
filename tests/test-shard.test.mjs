@@ -22,7 +22,7 @@ function runCli(args) {
 }
 
 for (const total of [1, 2, 3, 4, 8]) {
-  test(`${total} CI shard(s) cover the complete inventory exactly once`, () => {
+  test(`partitioning into ${total} shard(s) covers the complete inventory exactly once`, () => {
     const shards = partitionTestFiles(allTestFiles, total);
     assert.equal(shards.length, total);
     assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total));
@@ -42,7 +42,7 @@ for (const total of [1, 2, 3, 4, 8]) {
     }
   });
 
-  test(`${total} CI shard(s) balance Windows and macOS duration estimates`, () => {
+  test(`partitioning into ${total} shard(s) balances Windows and macOS duration estimates`, () => {
     for (const platform of ["win32", "darwin"]) {
       const weights = new Map(allTestFiles.map(name => [name, estimateShardFileDuration(name, platform)]));
       const average = [...weights.values()].reduce((sum, duration) => sum + duration, 0) / total;
@@ -155,7 +155,7 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
     `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
 
-test("the two macOS CI shards cover the full inventory and keep hotspot cohorts apart", () => {
+test("the two-shard macOS replay covers the full inventory and keeps hotspot cohorts apart", () => {
   const shards = partitionTestFiles(allTestFiles, 2, "darwin");
   assert.equal(shards.length, 2);
   assert.deepEqual(shards.flat().sort(), allTestFiles);
@@ -176,11 +176,12 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
   ["win32", 8, 1.002, 225_000, 0.20],
   ["darwin", 4, 1.001, 160_000, 0.08],
 ]) {
-  test(`${platform}/${total} native shards meet the estimated time and spread targets`, () => {
+  const layout = platform === "darwin" ? "four-shard macOS replay" : "eight-shard Windows CI layout";
+  test(`the ${layout} meets the estimated time and spread targets`, () => {
     assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, maxLoadRatio, wallLimit, minHeadroom);
   });
 
-  test(`${platform}/${total} shards separate the hottest suites`, () => {
+  test(`the ${layout} separates the hottest suites`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     const shardOf = name => shards.findIndex(files => files.includes(name));
     const anchors = platform === "win32"
