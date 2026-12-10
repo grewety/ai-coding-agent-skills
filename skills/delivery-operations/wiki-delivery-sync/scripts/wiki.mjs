@@ -244,7 +244,8 @@ function main() {
       assertWaveCheckouts(root, values.project);
       const result = planWave(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
       if (values["emit-handover"]) {
-        const recap = evidenceOption && auditWave(root, {
+        const hasEvidence = optionNames.some((name) => name === "evidence-root" || name === "wave-record");
+        const recap = hasEvidence && auditWave(root, {
           project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
         });
         console.log(JSON.stringify(waveHandover(result, recap)));
