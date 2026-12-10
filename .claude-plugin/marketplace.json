@@ -30,7 +30,7 @@
     },
     {
       "name": "delivery-operations",
-      "version": "1.23.1",
+      "version": "1.23.2",
       "description": "Optional wave planning, bounded release trains and evidence-bound wiki friction recaps for adopting projects.",
       "source": "./",
       "strict": false,
