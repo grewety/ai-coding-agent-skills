@@ -155,8 +155,10 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
     `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
 
-test("darwin/2 historical replay keeps the two original hotspot cohorts on opposite shards", () => {
+test("the two macOS CI shards cover the full inventory and keep hotspot cohorts apart", () => {
   const shards = partitionTestFiles(allTestFiles, 2, "darwin");
+  assert.equal(shards.length, 2);
+  assert.deepEqual(shards.flat().sort(), allTestFiles);
   const incrementalCohort = shards.find(files => files.includes("review-incremental.test.mjs"));
   const lineageCohort = shards.find(files => files.includes(lineageSuites[0]));
   assert.notEqual(incrementalCohort, lineageCohort);

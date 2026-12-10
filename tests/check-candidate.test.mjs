@@ -533,13 +533,14 @@ test("native matrix checks publishing pins and hardening coverage independently"
   const duplicate = report();
   checkMatrixParity(repo, duplicate);
   assert.ok(duplicate.failures.includes(".github/workflows/ci.yml windows-latest shards do not provide full, unique coverage"));
-  const legacyMacMatrix = ci.replace(/^.*os: macos-latest, shard: [34],.*\r?\n/gm, "")
-    .replace(/(os: macos-latest, shard: [12], total_shards:) 4,/g, "$1 2,");
+  const legacyMacMatrix = ci.replace(/^([ \t]*).*os: macos-latest, shard: 1,.*\r?\n^.*os: macos-latest, shard: 2,.*$/gm,
+    (_, indent) => [1, 2, 3, 4].map(shard =>
+      `${indent}- { os: macos-latest, shard: ${shard}, total_shards: 4, label: "macos-latest (${shard}/4)" }`).join("\n"));
   await put(files[0], legacyMacMatrix);
-  await put(files[1], publishing.replace("[[1, 4], [2, 4], [3, 4], [4, 4]]", "[[1, 2], [2, 2]]"));
+  await put(files[1], publishing.replace("[[1, 2], [2, 2]]", "[[1, 4], [2, 4], [3, 4], [4, 4]]"));
   const legacyMac = report();
   checkMatrixParity(repo, legacyMac);
-  assert.deepEqual(legacyMac.failures, [".github/workflows/ci.yml must schedule four macos-latest shards"]);
+  assert.deepEqual(legacyMac.failures, [".github/workflows/ci.yml must schedule two macos-latest shards"]);
 });
 
 test("native matrix requires eight Windows shards even when publishing agrees", async t => {

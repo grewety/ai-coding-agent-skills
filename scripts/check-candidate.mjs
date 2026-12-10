@@ -684,7 +684,7 @@ export function checkMatrixParity(repo, { fail }) {
     fail(ci + " OS coverage disagrees with tests/workflow-hardening.test.mjs");
   }
   const expectedShardCounts = new Map([
-    ["macos-latest", { count: 4, label: "four" }],
+    ["macos-latest", { count: 2, label: "two" }],
     ["windows-latest", { count: 8, label: "eight" }],
   ]);
   for (const os of actualOS) {
