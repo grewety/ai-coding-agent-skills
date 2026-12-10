@@ -124,8 +124,8 @@ matrix job to pass when the native route is selected.
 #### Scenario: Calibrate Windows shard estimates
 
 - **WHEN** partitioning the eight Windows jobs
-- **THEN** use hosted per-file spans from Wave 57 PR #491 (run `48468286599`), Wave 57 PR #492 (run `48479797995`), and Wave 58 PR #497 (run `48490642657`)
-- **AND** compute each weight in milliseconds as `Math.ceil((w57a + 2 * w57b + 3 * w58) / 600) * 100`
+- **THEN** use hosted per-file spans from Wave 57 PR #492 (run `48479797995`), Wave 58 PR #497 (run `48490642657`), and Wave 59 PR #502 (run `48494840076`)
+- **AND** compute each weight in milliseconds as `Math.ceil((w57 + 2 * w58 + 3 * w59) / 600) * 100`
 - **AND** apply that formula to every suite, including the post-split Low-Touch Delivery suite
 
 #### Scenario: Calibrate macOS shard estimates
@@ -149,6 +149,7 @@ matrix job to pass when the native route is selected.
 - **AND** read-only review, Supervisor, and Direct-CLI review receipts occupy distinct shards
 - **AND** Goal-First PR-fix lineage and delivery runtime occupy different shards
 - **AND** Protected Finish and Delivery Runtime occupy different shards
+- **AND** Protected Finish and Delivery Operations Briefs occupy different shards
 - **AND** each shard leaves at least 20 percent headroom against 225 seconds in the two-lane whole-file model
 - **AND** Delivery Operations, Supervisor, Candidate Review, and Read-Only Review occupy distinct shards
 - **AND** Delivery Operations and Operator Workflow occupy different shards
@@ -175,7 +176,7 @@ matrix job to pass when the native route is selected.
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** the project assesses the Wave 47, Wave 48, Wave 53–55 and Wave 56–57 hosted baselines, the prior 225-second and 195-second hosted job targets, the earlier 270-second and 225-second hosted job targets, or the five-minute matrix target
+- **WHEN** the project assesses the Wave 47, Wave 48, Wave 53–55 and Wave 56–59 hosted baselines, the prior 225-second and 195-second hosted job targets, the earlier 270-second and 225-second hosted job targets, or the five-minute matrix target
 - **THEN** it credits the target only after comparable hosted wall-clock measurements cover every required job for the target
 - **AND** the Wave 47 baseline records hosted job ranges of 2m19s–4m42s on Windows and 3m03s–3m43s on macOS
 - **AND** the Wave 48 baseline records hosted job ranges of 2m09s–5m09s on Windows and 2m08s–3m43s on macOS
@@ -186,20 +187,21 @@ matrix job to pass when the native route is selected.
 - **AND** Wave 57 PR #491 records hosted job ranges of 181–300 seconds on Windows and 113–230 seconds on macOS
 - **AND** Wave 57 PR #492 records hosted job ranges of 166–272 seconds on Windows and 86–240 seconds on macOS
 - **AND** Wave 58 PR #497 records hosted job ranges of 158–326 seconds on Windows and 180–282 seconds on macOS
+- **AND** Wave 59 PR #502 records hosted job ranges of 139–316 seconds on Windows and 127–261 seconds on macOS
 - **AND** the five-minute matrix target requires all thirteen jobs below five minutes
 - **AND** local balancing uses two modeled lanes, assigning files from heaviest to lightest to the lane with the least accumulated weight and excluding setup, build and contention
 
 #### Scenario: Replay the three Windows timing inputs
 
-- **WHEN** replaying the eight Windows shards with hosted spans from runs `48468286599`, `48479797995`, and `48490642657`
-- **THEN** the respective two-lane peaks stay at or below 180, 185, and 194 seconds
-- **AND** the respective summed work per shard stays at or below 350, 345, and 330 seconds
+- **WHEN** replaying the eight Windows shards with hosted spans from runs `48479797995`, `48490642657`, and `48494840076`
+- **THEN** the respective two-lane peaks stay at or below 195, 200, and 180 seconds
+- **AND** the respective summed work per shard stays at or below 350, 330, and 330 seconds
 
 #### Scenario: Replay the three macOS timing inputs
 
-- **WHEN** replaying the four macOS shards with hosted spans from runs `48468286599`, `48479797995`, and `48490642657`
-- **THEN** the respective two-lane peaks stay at or below 145, 145, and 160 seconds
-- **AND** the respective summed work per shard stays at or below 280, 280, and 315 seconds
+- **WHEN** replaying the four macOS shards with hosted spans from runs `48479797995`, `48490642657`, and `48494840076`
+- **THEN** the respective two-lane peaks stay at or below 145, 160, and 150 seconds
+- **AND** the respective summed work per shard stays at or below 280, 315, and 290 seconds
 
 ### Requirement: Superseded verification cancellation
 
