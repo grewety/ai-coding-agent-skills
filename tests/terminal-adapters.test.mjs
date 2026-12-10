@@ -5,10 +5,11 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import { chmod, mkdir, mkdtemp, realpath, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import * as core from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 
 const syntheticWorkspace = path.join(os.tmpdir(), "synthetic", "worktree");
@@ -709,6 +710,134 @@ test("supervision, process-boundary violations, interaction exposure, view clean
   assert.equal(retiredHerdr.herdrForcedByEnv, false);
 });
 
+test("terminal adapter refuses unsupported hosts before capture, supervision, or handoff", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const launch = t.mock.method(childProcess, "execFile", () => assert.fail("Unexpected launch"));
+  const capture = t.mock.method(fs, "open", () => assert.fail("Unexpected capture or handoff read"));
+  const publish = t.mock.method(fs, "link", () => assert.fail("Unexpected publication"));
+  syncBuiltinESMExports();
+  try {
+    for (const value of ["darwin", "win32"]) {
+      Object.defineProperty(process, "platform", { ...platform, value });
+      await assert.rejects(core.executeTerminalAdapterAttempt({
+        directory: path.join(os.tmpdir(), "unsupported-attempt"),
+        request: { identity: { workspace: syntheticWorkspace } },
+        excludedRoots: [],
+        runtime: { adapter: "grok-build", client: "grok-build" },
+        scratchRoot: workerScratch,
+      }), /Stable transport capture binding unavailable/);
+    }
+    for (const spy of [launch, capture, publish]) assert.equal(spy.mock.callCount(), 0);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test("terminal adapter requires positive quiescence before publication and admission on any host", async () => {
+  const scripts = new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/", import.meta.url);
+  const adapter = new URL("terminal-adapters.mjs?settlement-test", scripts).href;
+  const stub = "data:text/javascript," + encodeURIComponent(`
+    export * from ${JSON.stringify(new URL("worker-handoff.mjs", scripts).href)};
+    export const fixture = {};
+    export const withTransportCapture = (...args) => fixture.capture(...args);
+    export const createAttempt = (...args) => fixture.create(...args);
+    export const runBoundedWorker = (...args) => fixture.run(...args);
+    export const publishResult = (...args) => fixture.publish(...args);
+    export const readHandoff = (...args) => fixture.read(...args);
+  `);
+  const { fixture } = await import(stub);
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === adapter && specifier === "./worker-handoff.mjs") {
+        return { url: stub, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  let execute;
+  try {
+    ({ executeTerminalAdapterAttempt: execute } = await import(adapter));
+  } finally {
+    hooks.deregister();
+  }
+
+  const directory = path.join(os.tmpdir(), "synthetic-attempt");
+  const options = {
+    directory,
+    request: { identity: { attempt: "attempt-review", role: "reviewer", workspace: syntheticWorkspace }, outcome: "Review" },
+    excludedRoots: [],
+    runtime: { adapter: "grok-build", client: "grok-build", version: "1.0.89", session: "review-session" },
+    scratchRoot: workerScratch,
+    transportRoute: "prompt-file",
+  };
+  const events = [];
+  fixture.capture = (_root, _protected, callback) => callback({
+    directory: transportCaptures,
+    async verify() {},
+    async write(target) { events.push(path.basename(target)); },
+  });
+  fixture.create = async () => ({ requestSha256: "a".repeat(64) });
+  fixture.publish = async ({ result }) => events.push(`publish:${result.status}`);
+  fixture.read = async () => events.push("read");
+  const exit = { outcome: "exit", code: 0, signal: null, stdout: Buffer.from("Verdict: No findings\n"), stderr: Buffer.alloc(0) };
+  for (const outcome of ["exit", "surviving-descendants", "timeout", "stdout-quota", "stderr-quota"]) {
+    for (const quiescent of [undefined, false, "true"]) {
+      events.length = 0;
+      fixture.run = async () => ({ ...exit, outcome, quiescent });
+      await assert.rejects(execute(options), /no verified quiescence/);
+      assert.deepEqual(events, ["prompt.md"]);
+    }
+  }
+  events.length = 0;
+  fixture.run = async () => { throw new Error("Worker supervisor failed without quiescence proof"); };
+  await assert.rejects(execute(options), /supervisor failed without quiescence proof/);
+  assert.deepEqual(events, ["prompt.md"]);
+
+  for (const outcome of ["exit", "surviving-descendants", "timeout", "stdout-quota", "stderr-quota"]) {
+    events.length = 0;
+    fixture.run = async () => {
+      assert.deepEqual(events, ["prompt.md"]);
+      events.push("settled");
+      return { ...exit, outcome, quiescent: true };
+    };
+    await execute(options);
+    const status = outcome === "exit" ? "completed" : "failed";
+    assert.deepEqual(events, ["prompt.md", "settled", "stdout.log", "stderr.log", "exit.txt", `publish:${status}`, "read"]);
+  }
+});
+
+test("bounded worker settles the original tree after a post-launch capture exception",
+  { skip: process.platform !== "linux" && "bounded-worker requires Linux" }, async () => {
+    const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.py", import.meta.url));
+    await promisify(childProcess.execFile)("/usr/bin/python3", ["-I", "-B", "-c", `
+import importlib.util
+import sys
+from unittest.mock import MagicMock, patch
+
+module = importlib.util.spec_from_file_location("bounded_worker", sys.argv[1])
+bounded = importlib.util.module_from_spec(module)
+module.loader.exec_module(bounded)
+worker = MagicMock()
+spec = dict(argv=["unused"], cwd="/", env={}, timeoutMs=1000)
+failure = OSError("capture registration failed")
+
+with patch.object(bounded.subprocess, "Popen", return_value=worker), \\
+     patch.object(bounded.os, "set_blocking", side_effect=failure), \\
+     patch.object(bounded, "reap", side_effect=[(False, False), (True, False)]) as reap, \\
+     patch.object(bounded, "kill_children") as kill:
+    try:
+        bounded.run(spec)
+    except OSError as error:
+        assert error is failure
+    else:
+        raise AssertionError("capture failure must be propagated")
+    assert [call.args for call in reap.call_args_list] == [(worker,), (worker,)]
+    assert kill.call_count == 2  # Preflight probe and post-launch cleanup.
+`, helper]);
+  });
+
 test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/evidence files, persistent turn-end, and resolved native waits",
   { skip: process.platform !== "linux" && "bounded-worker requires Linux" }, async (t) => {
   const root = await mkdtemp(path.join(await realpath(os.tmpdir()), "terminal-adapter-exec-"));
@@ -921,6 +1050,28 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
       });
     });
   }
+  await t.test("Linux subreaper settles a detached child before retaining the failed handoff", async (test) => {
+    const fixture = path.join(scratchRoot, "detached-worker.mjs");
+    await writeFile(fixture, `
+import { spawn } from "node:child_process";
+const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], {
+  detached: true,
+  stdio: "ignore",
+});
+child.once("spawn", () => {
+  console.log("Verdict: No findings");
+  child.unref();
+});
+`);
+    await mockedAttempt(test, "real-detached", null, async ({ execute }) => {
+      const { admitted, expected } = await execute({ runnerPrefixArgs: [fixture] });
+      assert.equal(admitted.executionCompleted, false);
+      assert.equal(admitted.result.reportKind, "adapter-diagnostic");
+      assert.equal(admitted.result.verdict, "unavailable");
+      const lines = (await readFile(path.join(expected.directory, "lifecycle.jsonl"), "utf8")).trimEnd().split("\n");
+      assert.deepEqual(JSON.parse(lines.at(-1)).supervisor, { outcome: "surviving-descendants", quiescent: true });
+    });
+  });
   for (const [stream, fd, cap] of [["stdout", 1, 4 * 1024 * 1024], ["stderr", 2, 1024 * 1024]]) {
     await t.test(`production capture retains only ${stream}'s capped prefix`, async (test) => {
       const fixture = path.join(scratchRoot, stream + "-chunks.mjs");
@@ -1016,21 +1167,6 @@ test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/
       await assert.rejects(execute(), /binding unavailable/);
       assert.equal(launch.mock.callCount(), 0);
       assert.equal(opens.mock.callCount(), 0);
-    });
-  });
-  await t.test("Darwin and Windows refuse launch without equivalent transport binding", async (test) => {
-    await mockedAttempt(test, "unsupported-platform", () => assert.fail("Unexpected native launch"), async ({ execute, opens, launch }) => {
-      const platform = Object.getOwnPropertyDescriptor(process, "platform");
-      try {
-        for (const value of ["darwin", "win32"]) {
-          Object.defineProperty(process, "platform", { ...platform, value });
-          await assert.rejects(execute(), /binding unavailable/);
-        }
-        assert.equal(launch.mock.callCount(), 0);
-        assert.equal(opens.mock.callCount(), 0);
-      } finally {
-        Object.defineProperty(process, "platform", platform);
-      }
     });
   });
   await t.test("a no-follow refusal on the anchored target blocks handoff", async (test) => {
