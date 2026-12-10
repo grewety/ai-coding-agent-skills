@@ -52,6 +52,7 @@ const macosHotspots = [
 const hotspotGroups = new Map([
   ["win32/8", [
     wave55Hotspots,
+    ["delivery-operations.test.mjs", "operator-workflow.test.mjs"],
     lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
     // The two slowest jobs in Wave 41 each combined several long suites.
     ["delivery-operations-briefs.test.mjs", "review-incremental.test.mjs",
@@ -150,9 +151,10 @@ function partitionWindowsJobs(jobs, separate) {
   const placeEarly = ({ name, duration }) => constrained.has(name) || duration >= 15_000;
   const largeJobs = remaining.filter(placeEarly);
   const smallJobs = remaining.filter(job => !placeEarly(job));
-  const singleEligibleShard = new Set(largeJobs.filter(({ name }) =>
-    seededShards.filter(bin => canShareShard(name, bin.files, separate)).length === 1));
-  largeJobs.sort((a, b) => Number(singleEligibleShard.has(b)) - Number(singleEligibleShard.has(a)));
+  // Place files with fewer compatible anchors first while keeping duration order for ties.
+  const eligibleAnchorCounts = new Map(largeJobs.map(({ name }) => [name,
+    seededShards.filter(bin => canShareShard(name, bin.files, separate)).length]));
+  largeJobs.sort((a, b) => eligibleAnchorCounts.get(a.name) - eligibleAnchorCounts.get(b.name));
   placeJobs(largeJobs, seededShards, separate, [], "win32/8");
 
   const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
@@ -230,8 +232,8 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   const priority = name => {
     if (layout !== "darwin/4") return 0;
     if (macosFourShardAnchors.has(name)) return 2;
-    // Place Supervisor before the remaining hotspots to spread the current layout.
-    return Number(name === "delivery-operations-supervisor.test.mjs");
+    // Reserve room for Read-Only Review before its other exclusions fill the eligible shards.
+    return Number(name === "delivery-operations-supervisor.test.mjs" || name === readonlySuite);
   };
   jobs.sort((a, b) => priority(b.name) - priority(a.name) || b.duration - a.duration);
   const separate = hotspotGroups.get(layout) ?? [];

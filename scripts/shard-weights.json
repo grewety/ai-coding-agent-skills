@@ -1,914 +1,919 @@
 {
   "calibration": {
-    "source": "Wave 56 PR #487 (48460018240), Wave 57 PR #491 (48468286599), and Wave 57 PR #492 (48479797995) hosted file spans in milliseconds",
-    "formula": "Math.ceil((w56 + 2 * w57a + 3 * w57b) / 600) * 100",
+    "source": "Wave 57 PR #491 (48468286599), Wave 57 PR #492 (48479797995), and Wave 58 PR #497 (48490642657) hosted file spans in milliseconds",
+    "runs": [
+      "48468286599",
+      "48479797995",
+      "48490642657"
+    ],
+    "formula": "Math.ceil((w57a + 2 * w57b + 3 * w58) / 600) * 100",
     "windowsSpansMs": {
       "agent-setup.test.mjs": [
-        16643,
         18107,
-        15962
+        15962,
+        12138
       ],
       "agy-implementer.test.mjs": [
-        257,
         204,
-        197
+        197,
+        182
       ],
       "approach-convergence.test.mjs": [
-        238,
         149,
-        195
+        195,
+        281
       ],
       "bounded-worker.test.mjs": [
-        140,
         138,
-        137
+        137,
+        124
       ],
       "change-guard.test.mjs": [
-        428,
         555,
-        374
+        374,
+        441
       ],
       "check-candidate.test.mjs": [
-        47092,
         23074,
-        20381
+        20381,
+        22752
       ],
       "ci-supply-chain.test.mjs": [
-        9900,
         8234,
-        12439
+        12439,
+        8359
       ],
       "claude-packaging.test.mjs": [
-        26132,
         29161,
-        16080
+        16080,
+        38515
       ],
       "delivery-operations-briefs.test.mjs": [
-        186577,
         143485,
-        129666
+        129666,
+        77509
       ],
       "delivery-operations-supervisor.test.mjs": [
-        178838,
         145042,
-        136766
+        136766,
+        169244
       ],
       "delivery-operations.test.mjs": [
-        175544,
         110016,
-        128161
+        128161,
+        190908
       ],
       "delivery-preflight.test.mjs": [
-        49757,
         39304,
-        36485
+        36485,
+        46469
       ],
       "delivery-runtime.test.mjs": [
-        132611,
         123401,
-        110727
+        110727,
+        85078
       ],
       "delivery-status.test.mjs": [
-        105,
         133,
-        173
-      ],
-      "documentation.test.mjs": [
-        47027,
-        47017,
-        41398
-      ],
-      "evidence-retention.test.mjs": [
-        3132,
-        2798,
-        4928
-      ],
-      "executable-specs-and-tdd.test.mjs": [
-        1273,
-        1226,
-        1181
-      ],
-      "external-verification.test.mjs": [
-        6316,
-        6284,
-        3796
-      ],
-      "gate-capture.test.mjs": [
-        81620,
-        66559,
-        60158
-      ],
-      "generator-safety.test.mjs": [
-        325,
-        283,
-        894
-      ],
-      "git-environment.test.mjs": [
-        40386,
-        39050,
-        30270
-      ],
-      "herdr-lifecycle-watch.test.mjs": [
-        315,
-        218,
-        225
-      ],
-      "herdr-pane-state.test.mjs": [
-        603,
-        501,
-        541
-      ],
-      "herdr-selection.test.mjs": [
-        18103,
-        3789,
-        4215
-      ],
-      "implementer-claims.test.mjs": [
-        6271,
-        4026,
-        3763
-      ],
-      "implementer-observations.test.mjs": [
-        227,
-        204,
-        187
-      ],
-      "implementer-runtime.test.mjs": [
-        11884,
-        11835,
-        8756
-      ],
-      "implementer-sandbox.test.mjs": [
-        4176,
-        4214,
-        3760
-      ],
-      "intent-driven-adr.test.mjs": [
-        68266,
-        52587,
-        53918
-      ],
-      "item55-finish-credits.test.mjs": [
-        585,
-        619,
-        409
-      ],
-      "item55-pr-fix-lineage-goal-first.test.mjs": [
-        161638,
-        159586,
-        96349
-      ],
-      "item55-pr-fix-lineage-task-guided.test.mjs": [
-        81888,
-        111441,
-        113111
-      ],
-      "item55-review-concurrency.test.mjs": [
-        116,
-        101,
-        116
-      ],
-      "local-profile-installation.test.mjs": [
-        27906,
-        35293,
-        22341
-      ],
-      "low-touch-delivery.test.mjs": [
-        158446,
-        118153,
-        117280
-      ],
-      "low-touch-review.test.mjs": [
-        22517,
-        17816,
-        16320
-      ],
-      "native-installation.test.mjs": [
-        6285,
-        6577,
-        6520
-      ],
-      "native-test-scheduling.test.mjs": [
-        279,
-        245,
+        173,
         174
       ],
-      "openspec-delivery.test.mjs": [
-        14233,
-        10219,
-        10134
+      "documentation.test.mjs": [
+        47017,
+        41398,
+        52016
       ],
-      "openspec-integration.test.mjs": [
-        128263,
-        148013,
-        133113
+      "evidence-retention.test.mjs": [
+        2798,
+        4928,
+        3040
       ],
-      "openspec-metadata.test.mjs": [
-        16324,
-        16885,
-        15118
+      "executable-specs-and-tdd.test.mjs": [
+        1226,
+        1181,
+        1487
       ],
-      "openspec-naming.test.mjs": [
-        3944,
-        6153,
-        5827
+      "external-verification.test.mjs": [
+        6284,
+        3796,
+        8115
       ],
-      "openspec-orchestration-core.test.mjs": [
-        526,
-        574,
-        323
+      "gate-capture.test.mjs": [
+        66559,
+        60158,
+        50232
       ],
-      "openspec-policy.test.mjs": [
-        243,
-        301,
-        129
+      "generator-safety.test.mjs": [
+        283,
+        894,
+        356
       ],
-      "openspec-references.test.mjs": [
-        66,
-        102,
-        73
+      "git-environment.test.mjs": [
+        39050,
+        30270,
+        27956
       ],
-      "openspec-routing.test.mjs": [
-        2927,
-        2871,
-        1592
-      ],
-      "openspec-worker-continuation.test.mjs": [
-        110,
-        136,
+      "herdr-lifecycle-watch.test.mjs": [
+        218,
+        225,
         166
       ],
+      "herdr-pane-state.test.mjs": [
+        501,
+        541,
+        771
+      ],
+      "herdr-selection.test.mjs": [
+        3789,
+        4215,
+        4130
+      ],
+      "implementer-claims.test.mjs": [
+        4026,
+        3763,
+        3066
+      ],
+      "implementer-observations.test.mjs": [
+        204,
+        187,
+        148
+      ],
+      "implementer-runtime.test.mjs": [
+        11835,
+        8756,
+        13853
+      ],
+      "implementer-sandbox.test.mjs": [
+        4214,
+        3760,
+        5940
+      ],
+      "intent-driven-adr.test.mjs": [
+        52587,
+        53918,
+        56335
+      ],
+      "item55-finish-credits.test.mjs": [
+        619,
+        409,
+        384
+      ],
+      "item55-pr-fix-lineage-goal-first.test.mjs": [
+        159586,
+        96349,
+        161655
+      ],
+      "item55-pr-fix-lineage-task-guided.test.mjs": [
+        111441,
+        113111,
+        156075
+      ],
+      "item55-review-concurrency.test.mjs": [
+        101,
+        116,
+        158
+      ],
+      "local-profile-installation.test.mjs": [
+        35293,
+        22341,
+        15011
+      ],
+      "low-touch-delivery.test.mjs": [
+        118153,
+        117280,
+        114124
+      ],
+      "low-touch-review.test.mjs": [
+        17816,
+        16320,
+        23788
+      ],
+      "native-installation.test.mjs": [
+        6577,
+        6520,
+        6427
+      ],
+      "native-test-scheduling.test.mjs": [
+        245,
+        174,
+        163
+      ],
+      "openspec-delivery.test.mjs": [
+        10219,
+        10134,
+        11058
+      ],
+      "openspec-integration.test.mjs": [
+        148013,
+        133113,
+        104064
+      ],
+      "openspec-metadata.test.mjs": [
+        16885,
+        15118,
+        19754
+      ],
+      "openspec-naming.test.mjs": [
+        6153,
+        5827,
+        7222
+      ],
+      "openspec-orchestration-core.test.mjs": [
+        574,
+        323,
+        422
+      ],
+      "openspec-policy.test.mjs": [
+        301,
+        129,
+        244
+      ],
+      "openspec-references.test.mjs": [
+        102,
+        73,
+        122
+      ],
+      "openspec-routing.test.mjs": [
+        2871,
+        1592,
+        2947
+      ],
+      "openspec-worker-continuation.test.mjs": [
+        136,
+        166,
+        120
+      ],
       "openspec-workspace.test.mjs": [
-        25596,
         18135,
-        19124
+        19124,
+        29263
       ],
       "operator-workflow.test.mjs": [
-        91925,
         137145,
-        126399
+        126399,
+        117073
       ],
       "orca-environment-support.test.mjs": [
-        179,
         115,
-        121
+        121,
+        112
       ],
       "orchestration-corrections.test.mjs": [
-        165,
         170,
-        151
+        151,
+        101
       ],
       "pages-parity.test.mjs": [
-        4103,
         3209,
-        3208
+        3208,
+        2566
       ],
       "planning-boundary.test.mjs": [
-        19148,
         24535,
-        16753
+        16753,
+        12665
       ],
       "pr-watch-snapshot.test.mjs": [
-        371,
         396,
-        357
+        357,
+        253
       ],
       "pr-watch.test.mjs": [
-        610,
         637,
-        541
+        541,
+        689
       ],
       "protected-finish.test.mjs": [
-        239411,
         152482,
-        138951
+        138951,
+        90183
       ],
       "publishing.test.mjs": [
-        3904,
         3662,
-        3548
+        3548,
+        3684
       ],
       "record-io-containment.test.mjs": [
-        114,
         102,
-        138
+        138,
+        151
       ],
       "release-notes.test.mjs": [
-        8593,
         9855,
-        5717
+        5717,
+        9090
       ],
       "review-candidate.test.mjs": [
-        37741,
         47941,
-        59471
+        59471,
+        41376
       ],
       "review-direct-receipts.test.mjs": [
-        50316,
         66342,
-        73739
+        73739,
+        93721
       ],
       "review-direct-runtime.test.mjs": [
-        100225,
         103143,
-        63164
+        63164,
+        106429
       ],
       "review-git-safety.test.mjs": [
-        36371,
         24621,
-        29553
+        29553,
+        45021
       ],
       "review-incremental.test.mjs": [
-        75443,
         56010,
-        54030
+        54030,
+        53765
       ],
       "run-implementer.test.mjs": [
-        2911,
         2651,
-        3567
+        3567,
+        3079
       ],
       "run-readonly-review.test.mjs": [
-        169263,
         127377,
-        117054
+        117054,
+        45652
       ],
       "skills.test.mjs": [
-        275,
         151,
-        179
+        179,
+        339
       ],
       "terminal-adapters.test.mjs": [
-        183,
         223,
-        146
+        146,
+        332
       ],
       "test-shard.test.mjs": [
-        16744,
         12556,
-        23254
+        23254,
+        11865
       ],
       "well-known-skills.test.mjs": [
-        1826,
         2132,
-        1960
+        1960,
+        1609
       ],
       "wiki-bootstrap-installers.test.mjs": [
-        65021,
         38308,
-        59771
+        59771,
+        65523
       ],
       "worker-handoff.test.mjs": [
-        2651,
         2821,
-        9085
+        9085,
+        4790
       ],
       "workflow-hardening.test.mjs": [
-        356,
         468,
-        243
+        243,
+        401
       ],
       "worktree-lifecycle.test.mjs": [
-        36493,
         43183,
-        60243
+        60243,
+        47499
       ],
       "xdg-records.test.mjs": [
-        115,
         216,
-        216
+        216,
+        259
       ]
     },
     "macosSpansMs": {
       "agent-setup.test.mjs": [
-        595,
         588,
-        380
+        380,
+        631
       ],
       "agy-implementer.test.mjs": [
-        232,
         89,
-        91
+        91,
+        117
       ],
       "approach-convergence.test.mjs": [
-        127,
         146,
-        88
+        88,
+        210
       ],
       "bounded-worker.test.mjs": [
-        48,
         130,
-        72
+        72,
+        69
       ],
       "change-guard.test.mjs": [
-        150,
         282,
-        208
+        208,
+        163
       ],
       "check-candidate.test.mjs": [
-        9544,
         5482,
-        6876
+        6876,
+        9998
       ],
       "ci-supply-chain.test.mjs": [
-        2429,
         3809,
-        2585
+        2585,
+        3034
       ],
       "claude-packaging.test.mjs": [
-        8884,
         10358,
-        12182
+        12182,
+        9353
       ],
       "delivery-operations-briefs.test.mjs": [
-        27302,
         29567,
-        23431
+        23431,
+        34262
       ],
       "delivery-operations-supervisor.test.mjs": [
-        27534,
         23941,
-        30644
+        30644,
+        54286
       ],
       "delivery-operations.test.mjs": [
-        54952,
         21081,
-        37082
+        37082,
+        54530
       ],
       "delivery-preflight.test.mjs": [
-        7285,
         19613,
-        11759
+        11759,
+        12386
       ],
       "delivery-runtime.test.mjs": [
-        46217,
         40422,
-        36283
+        36283,
+        43321
       ],
       "delivery-status.test.mjs": [
-        94,
         66,
-        77
-      ],
-      "documentation.test.mjs": [
-        11410,
-        6884,
-        8370
-      ],
-      "evidence-retention.test.mjs": [
-        1761,
-        2248,
-        2359
-      ],
-      "executable-specs-and-tdd.test.mjs": [
-        972,
-        959,
-        885
-      ],
-      "external-verification.test.mjs": [
-        2029,
-        2719,
-        2556
-      ],
-      "gate-capture.test.mjs": [
-        26639,
-        12775,
-        17947
-      ],
-      "generator-safety.test.mjs": [
-        184,
-        177,
-        108
-      ],
-      "git-environment.test.mjs": [
-        15142,
-        13496,
-        13372
-      ],
-      "herdr-lifecycle-watch.test.mjs": [
-        85,
-        111,
-        98
-      ],
-      "herdr-pane-state.test.mjs": [
-        65,
-        104,
-        61
-      ],
-      "herdr-selection.test.mjs": [
-        1227,
-        2130,
-        1663
-      ],
-      "implementer-claims.test.mjs": [
-        920,
-        580,
-        682
-      ],
-      "implementer-observations.test.mjs": [
-        91,
-        62,
-        67
-      ],
-      "implementer-runtime.test.mjs": [
-        2181,
-        1403,
-        1764
-      ],
-      "implementer-sandbox.test.mjs": [
-        1156,
-        890,
-        653
-      ],
-      "intent-driven-adr.test.mjs": [
-        18311,
-        27683,
-        17632
-      ],
-      "item55-finish-credits.test.mjs": [
-        204,
-        261,
-        373
-      ],
-      "item55-pr-fix-lineage-goal-first.test.mjs": [
-        72382,
-        37096,
-        57384
-      ],
-      "item55-pr-fix-lineage-task-guided.test.mjs": [
-        40320,
-        71398,
-        52261
-      ],
-      "item55-review-concurrency.test.mjs": [
-        72,
-        81,
-        80
-      ],
-      "local-profile-installation.test.mjs": [
-        4017,
-        5877,
-        5708
-      ],
-      "low-touch-delivery.test.mjs": [
-        76600,
-        64263,
-        58878
-      ],
-      "low-touch-review.test.mjs": [
-        4598,
-        5794,
-        4769
-      ],
-      "native-installation.test.mjs": [
-        1591,
-        1895,
-        2282
-      ],
-      "native-test-scheduling.test.mjs": [
-        132,
-        215,
-        219
-      ],
-      "openspec-delivery.test.mjs": [
-        5462,
-        3202,
-        3748
-      ],
-      "openspec-integration.test.mjs": [
-        53459,
-        66238,
-        61111
-      ],
-      "openspec-metadata.test.mjs": [
-        5577,
-        5391,
-        4952
-      ],
-      "openspec-naming.test.mjs": [
-        2161,
-        2349,
-        2158
-      ],
-      "openspec-orchestration-core.test.mjs": [
-        177,
-        200,
-        165
-      ],
-      "openspec-policy.test.mjs": [
-        78,
-        113,
-        71
-      ],
-      "openspec-references.test.mjs": [
-        42,
-        53,
-        76
-      ],
-      "openspec-routing.test.mjs": [
-        1467,
-        869,
-        976
-      ],
-      "openspec-worker-continuation.test.mjs": [
-        108,
-        74,
-        67
-      ],
-      "openspec-workspace.test.mjs": [
-        14397,
-        6501,
-        9684
-      ],
-      "operator-workflow.test.mjs": [
-        54341,
-        71120,
-        69329
-      ],
-      "orca-environment-support.test.mjs": [
-        72,
-        92,
-        162
-      ],
-      "orchestration-corrections.test.mjs": [
-        53,
-        84,
+        77,
         74
       ],
+      "documentation.test.mjs": [
+        6884,
+        8370,
+        9857
+      ],
+      "evidence-retention.test.mjs": [
+        2248,
+        2359,
+        2427
+      ],
+      "executable-specs-and-tdd.test.mjs": [
+        959,
+        885,
+        879
+      ],
+      "external-verification.test.mjs": [
+        2719,
+        2556,
+        2791
+      ],
+      "gate-capture.test.mjs": [
+        12775,
+        17947,
+        34917
+      ],
+      "generator-safety.test.mjs": [
+        177,
+        108,
+        119
+      ],
+      "git-environment.test.mjs": [
+        13496,
+        13372,
+        12308
+      ],
+      "herdr-lifecycle-watch.test.mjs": [
+        111,
+        98,
+        118
+      ],
+      "herdr-pane-state.test.mjs": [
+        104,
+        61,
+        46
+      ],
+      "herdr-selection.test.mjs": [
+        2130,
+        1663,
+        1729
+      ],
+      "implementer-claims.test.mjs": [
+        580,
+        682,
+        763
+      ],
+      "implementer-observations.test.mjs": [
+        62,
+        67,
+        105
+      ],
+      "implementer-runtime.test.mjs": [
+        1403,
+        1764,
+        1501
+      ],
+      "implementer-sandbox.test.mjs": [
+        890,
+        653,
+        925
+      ],
+      "intent-driven-adr.test.mjs": [
+        27683,
+        17632,
+        41881
+      ],
+      "item55-finish-credits.test.mjs": [
+        261,
+        373,
+        282
+      ],
+      "item55-pr-fix-lineage-goal-first.test.mjs": [
+        37096,
+        57384,
+        58252
+      ],
+      "item55-pr-fix-lineage-task-guided.test.mjs": [
+        71398,
+        52261,
+        55992
+      ],
+      "item55-review-concurrency.test.mjs": [
+        81,
+        80,
+        58
+      ],
+      "local-profile-installation.test.mjs": [
+        5877,
+        5708,
+        5180
+      ],
+      "low-touch-delivery.test.mjs": [
+        64263,
+        58878,
+        78523
+      ],
+      "low-touch-review.test.mjs": [
+        5794,
+        4769,
+        4421
+      ],
+      "native-installation.test.mjs": [
+        1895,
+        2282,
+        1455
+      ],
+      "native-test-scheduling.test.mjs": [
+        215,
+        219,
+        157
+      ],
+      "openspec-delivery.test.mjs": [
+        3202,
+        3748,
+        4266
+      ],
+      "openspec-integration.test.mjs": [
+        66238,
+        61111,
+        29854
+      ],
+      "openspec-metadata.test.mjs": [
+        5391,
+        4952,
+        7159
+      ],
+      "openspec-naming.test.mjs": [
+        2349,
+        2158,
+        2590
+      ],
+      "openspec-orchestration-core.test.mjs": [
+        200,
+        165,
+        229
+      ],
+      "openspec-policy.test.mjs": [
+        113,
+        71,
+        197
+      ],
+      "openspec-references.test.mjs": [
+        53,
+        76,
+        78
+      ],
+      "openspec-routing.test.mjs": [
+        869,
+        976,
+        1403
+      ],
+      "openspec-worker-continuation.test.mjs": [
+        74,
+        67,
+        65
+      ],
+      "openspec-workspace.test.mjs": [
+        6501,
+        9684,
+        9903
+      ],
+      "operator-workflow.test.mjs": [
+        71120,
+        69329,
+        69793
+      ],
+      "orca-environment-support.test.mjs": [
+        92,
+        162,
+        57
+      ],
+      "orchestration-corrections.test.mjs": [
+        84,
+        74,
+        77
+      ],
       "pages-parity.test.mjs": [
-        2389,
         1368,
-        1702
+        1702,
+        1935
       ],
       "planning-boundary.test.mjs": [
-        4490,
         5099,
-        4070
+        4070,
+        6286
       ],
       "pr-watch-snapshot.test.mjs": [
-        201,
         128,
-        225
+        225,
+        173
       ],
       "pr-watch.test.mjs": [
-        186,
         268,
-        354
+        354,
+        296
       ],
       "protected-finish.test.mjs": [
-        59331,
         42242,
-        72080
+        72080,
+        48577
       ],
       "publishing.test.mjs": [
-        1123,
         1053,
-        723
+        723,
+        1285
       ],
       "record-io-containment.test.mjs": [
-        49,
         82,
-        64
+        64,
+        59
       ],
       "release-notes.test.mjs": [
-        2642,
         3356,
-        3684
+        3684,
+        2217
       ],
       "review-candidate.test.mjs": [
-        17955,
         25621,
-        23770
+        23770,
+        26592
       ],
       "review-direct-receipts.test.mjs": [
-        56813,
         75665,
-        76675
+        76675,
+        70340
       ],
       "review-direct-runtime.test.mjs": [
-        49810,
         53699,
-        40850
+        40850,
+        73047
       ],
       "review-git-safety.test.mjs": [
-        11799,
         14642,
-        11402
+        11402,
+        21338
       ],
       "review-incremental.test.mjs": [
-        50648,
         65649,
-        80844
+        80844,
+        67089
       ],
       "run-implementer.test.mjs": [
-        814,
         831,
-        949
+        949,
+        947
       ],
       "run-readonly-review.test.mjs": [
-        31097,
         29624,
-        30894
+        30894,
+        53269
       ],
       "skills.test.mjs": [
-        96,
         59,
-        100
+        100,
+        126
       ],
       "terminal-adapters.test.mjs": [
-        65,
         97,
-        62
+        62,
+        101
       ],
       "test-shard.test.mjs": [
-        5279,
         5693,
-        7018
+        7018,
+        6609
       ],
       "well-known-skills.test.mjs": [
-        561,
         341,
-        502
+        502,
+        547
       ],
       "wiki-bootstrap-installers.test.mjs": [
-        48814,
         20380,
-        24555
+        24555,
+        41390
       ],
       "worker-handoff.test.mjs": [
-        823,
         1093,
-        888
+        888,
+        897
       ],
       "workflow-hardening.test.mjs": [
-        125,
         184,
-        176
+        176,
+        209
       ],
       "worktree-lifecycle.test.mjs": [
-        13592,
         21103,
-        15342
+        15342,
+        30943
       ],
       "xdg-records.test.mjs": [
-        5794,
         8469,
-        5623
+        5623,
+        8947
       ]
     }
   },
+  "win32": {
+    "agent-setup.test.mjs": 14500,
+    "agy-implementer.test.mjs": 200,
+    "approach-convergence.test.mjs": 300,
+    "bounded-worker.test.mjs": 200,
+    "change-guard.test.mjs": 500,
+    "check-candidate.test.mjs": 22100,
+    "ci-supply-chain.test.mjs": 9700,
+    "claude-packaging.test.mjs": 29500,
+    "delivery-operations-briefs.test.mjs": 105900,
+    "delivery-operations-supervisor.test.mjs": 154400,
+    "delivery-operations.test.mjs": 156600,
+    "delivery-preflight.test.mjs": 42000,
+    "delivery-runtime.test.mjs": 100100,
+    "delivery-status.test.mjs": 200,
+    "documentation.test.mjs": 47700,
+    "evidence-retention.test.mjs": 3700,
+    "executable-specs-and-tdd.test.mjs": 1400,
+    "external-verification.test.mjs": 6400,
+    "gate-capture.test.mjs": 56300,
+    "generator-safety.test.mjs": 600,
+    "git-environment.test.mjs": 30600,
+    "herdr-lifecycle-watch.test.mjs": 200,
+    "herdr-pane-state.test.mjs": 700,
+    "herdr-selection.test.mjs": 4200,
+    "implementer-claims.test.mjs": 3500,
+    "implementer-observations.test.mjs": 200,
+    "implementer-runtime.test.mjs": 11900,
+    "implementer-sandbox.test.mjs": 5000,
+    "intent-driven-adr.test.mjs": 55000,
+    "item55-finish-credits.test.mjs": 500,
+    "item55-pr-fix-lineage-goal-first.test.mjs": 139600,
+    "item55-pr-fix-lineage-task-guided.test.mjs": 134400,
+    "item55-review-concurrency.test.mjs": 200,
+    "local-profile-installation.test.mjs": 20900,
+    "low-touch-delivery.test.mjs": 115900,
+    "low-touch-review.test.mjs": 20400,
+    "native-installation.test.mjs": 6500,
+    "native-test-scheduling.test.mjs": 200,
+    "openspec-delivery.test.mjs": 10700,
+    "openspec-integration.test.mjs": 121100,
+    "openspec-metadata.test.mjs": 17800,
+    "openspec-naming.test.mjs": 6600,
+    "openspec-orchestration-core.test.mjs": 500,
+    "openspec-policy.test.mjs": 300,
+    "openspec-references.test.mjs": 200,
+    "openspec-routing.test.mjs": 2500,
+    "openspec-worker-continuation.test.mjs": 200,
+    "openspec-workspace.test.mjs": 24100,
+    "operator-workflow.test.mjs": 123600,
+    "orca-environment-support.test.mjs": 200,
+    "orchestration-corrections.test.mjs": 200,
+    "pages-parity.test.mjs": 2900,
+    "planning-boundary.test.mjs": 16100,
+    "pr-watch-snapshot.test.mjs": 400,
+    "pr-watch.test.mjs": 700,
+    "protected-finish.test.mjs": 116900,
+    "publishing.test.mjs": 3700,
+    "record-io-containment.test.mjs": 200,
+    "release-notes.test.mjs": 8100,
+    "review-candidate.test.mjs": 48600,
+    "review-direct-receipts.test.mjs": 82500,
+    "review-direct-runtime.test.mjs": 91500,
+    "review-git-safety.test.mjs": 36500,
+    "review-incremental.test.mjs": 54300,
+    "run-implementer.test.mjs": 3200,
+    "run-readonly-review.test.mjs": 83100,
+    "skills.test.mjs": 300,
+    "terminal-adapters.test.mjs": 300,
+    "test-shard.test.mjs": 15800,
+    "well-known-skills.test.mjs": 1900,
+    "wiki-bootstrap-installers.test.mjs": 59100,
+    "worker-handoff.test.mjs": 5900,
+    "workflow-hardening.test.mjs": 400,
+    "worktree-lifecycle.test.mjs": 51100,
+    "xdg-records.test.mjs": 300
+  },
   "darwin": {
-    "agent-setup.test.mjs": 500,
+    "agent-setup.test.mjs": 600,
     "agy-implementer.test.mjs": 200,
     "approach-convergence.test.mjs": 200,
     "bounded-worker.test.mjs": 100,
-    "change-guard.test.mjs": 300,
-    "check-candidate.test.mjs": 6900,
-    "ci-supply-chain.test.mjs": 3000,
-    "claude-packaging.test.mjs": 11100,
-    "delivery-operations-briefs.test.mjs": 26200,
-    "delivery-operations-supervisor.test.mjs": 27900,
-    "delivery-operations.test.mjs": 34800,
-    "delivery-preflight.test.mjs": 13700,
-    "delivery-runtime.test.mjs": 39400,
+    "change-guard.test.mjs": 200,
+    "check-candidate.test.mjs": 8300,
+    "ci-supply-chain.test.mjs": 3100,
+    "claude-packaging.test.mjs": 10500,
+    "delivery-operations-briefs.test.mjs": 29900,
+    "delivery-operations-supervisor.test.mjs": 41400,
+    "delivery-operations.test.mjs": 43200,
+    "delivery-preflight.test.mjs": 13400,
+    "delivery-runtime.test.mjs": 40500,
     "delivery-status.test.mjs": 100,
-    "documentation.test.mjs": 8400,
-    "evidence-retention.test.mjs": 2300,
-    "executable-specs-and-tdd.test.mjs": 1000,
-    "external-verification.test.mjs": 2600,
-    "gate-capture.test.mjs": 17700,
+    "documentation.test.mjs": 8900,
+    "evidence-retention.test.mjs": 2400,
+    "executable-specs-and-tdd.test.mjs": 900,
+    "external-verification.test.mjs": 2800,
+    "gate-capture.test.mjs": 25600,
     "generator-safety.test.mjs": 200,
-    "git-environment.test.mjs": 13800,
+    "git-environment.test.mjs": 12900,
     "herdr-lifecycle-watch.test.mjs": 200,
     "herdr-pane-state.test.mjs": 100,
     "herdr-selection.test.mjs": 1800,
-    "implementer-claims.test.mjs": 700,
+    "implementer-claims.test.mjs": 800,
     "implementer-observations.test.mjs": 100,
-    "implementer-runtime.test.mjs": 1800,
+    "implementer-runtime.test.mjs": 1600,
     "implementer-sandbox.test.mjs": 900,
-    "intent-driven-adr.test.mjs": 21100,
+    "intent-driven-adr.test.mjs": 31500,
     "item55-finish-credits.test.mjs": 400,
-    "item55-pr-fix-lineage-goal-first.test.mjs": 53200,
-    "item55-pr-fix-lineage-task-guided.test.mjs": 56700,
+    "item55-pr-fix-lineage-goal-first.test.mjs": 54500,
+    "item55-pr-fix-lineage-task-guided.test.mjs": 57400,
     "item55-review-concurrency.test.mjs": 100,
     "local-profile-installation.test.mjs": 5500,
-    "low-touch-delivery.test.mjs": 63700,
-    "low-touch-review.test.mjs": 5100,
-    "native-installation.test.mjs": 2100,
-    "native-test-scheduling.test.mjs": 300,
-    "openspec-delivery.test.mjs": 3900,
-    "openspec-integration.test.mjs": 61600,
-    "openspec-metadata.test.mjs": 5300,
-    "openspec-naming.test.mjs": 2300,
-    "openspec-orchestration-core.test.mjs": 200,
-    "openspec-policy.test.mjs": 100,
+    "low-touch-delivery.test.mjs": 69600,
+    "low-touch-review.test.mjs": 4800,
+    "native-installation.test.mjs": 1900,
+    "native-test-scheduling.test.mjs": 200,
+    "openspec-delivery.test.mjs": 4000,
+    "openspec-integration.test.mjs": 46400,
+    "openspec-metadata.test.mjs": 6200,
+    "openspec-naming.test.mjs": 2500,
+    "openspec-orchestration-core.test.mjs": 300,
+    "openspec-policy.test.mjs": 200,
     "openspec-references.test.mjs": 100,
-    "openspec-routing.test.mjs": 1100,
+    "openspec-routing.test.mjs": 1200,
     "openspec-worker-continuation.test.mjs": 100,
-    "openspec-workspace.test.mjs": 9500,
-    "operator-workflow.test.mjs": 67500,
-    "orca-environment-support.test.mjs": 200,
+    "openspec-workspace.test.mjs": 9300,
+    "operator-workflow.test.mjs": 69900,
+    "orca-environment-support.test.mjs": 100,
     "orchestration-corrections.test.mjs": 100,
     "pages-parity.test.mjs": 1800,
-    "planning-boundary.test.mjs": 4500,
+    "planning-boundary.test.mjs": 5400,
     "pr-watch-snapshot.test.mjs": 200,
-    "pr-watch.test.mjs": 300,
-    "protected-finish.test.mjs": 60100,
-    "publishing.test.mjs": 900,
+    "pr-watch.test.mjs": 400,
+    "protected-finish.test.mjs": 55400,
+    "publishing.test.mjs": 1100,
     "record-io-containment.test.mjs": 100,
-    "release-notes.test.mjs": 3500,
-    "review-candidate.test.mjs": 23500,
-    "review-direct-receipts.test.mjs": 73100,
-    "review-direct-runtime.test.mjs": 46700,
-    "review-git-safety.test.mjs": 12600,
-    "review-incremental.test.mjs": 70800,
-    "run-implementer.test.mjs": 900,
-    "run-readonly-review.test.mjs": 30600,
-    "skills.test.mjs": 100,
+    "release-notes.test.mjs": 2900,
+    "review-candidate.test.mjs": 25500,
+    "review-direct-receipts.test.mjs": 73400,
+    "review-direct-runtime.test.mjs": 59100,
+    "review-git-safety.test.mjs": 17000,
+    "review-incremental.test.mjs": 71500,
+    "run-implementer.test.mjs": 1000,
+    "run-readonly-review.test.mjs": 41900,
+    "skills.test.mjs": 200,
     "terminal-adapters.test.mjs": 100,
-    "test-shard.test.mjs": 6300,
+    "test-shard.test.mjs": 6600,
     "well-known-skills.test.mjs": 500,
-    "wiki-bootstrap-installers.test.mjs": 27300,
+    "wiki-bootstrap-installers.test.mjs": 32300,
     "worker-handoff.test.mjs": 1000,
     "workflow-hardening.test.mjs": 200,
-    "worktree-lifecycle.test.mjs": 17000,
-    "xdg-records.test.mjs": 6700
-  },
-  "win32": {
-    "agent-setup.test.mjs": 16800,
-    "agy-implementer.test.mjs": 300,
-    "approach-convergence.test.mjs": 200,
-    "bounded-worker.test.mjs": 200,
-    "change-guard.test.mjs": 500,
-    "check-candidate.test.mjs": 25800,
-    "ci-supply-chain.test.mjs": 10700,
-    "claude-packaging.test.mjs": 22200,
-    "delivery-operations-briefs.test.mjs": 143800,
-    "delivery-operations-supervisor.test.mjs": 146600,
-    "delivery-operations.test.mjs": 130100,
-    "delivery-preflight.test.mjs": 39700,
-    "delivery-runtime.test.mjs": 118600,
-    "delivery-status.test.mjs": 200,
-    "documentation.test.mjs": 44300,
-    "evidence-retention.test.mjs": 4000,
-    "executable-specs-and-tdd.test.mjs": 1300,
-    "external-verification.test.mjs": 5100,
-    "gate-capture.test.mjs": 65900,
-    "generator-safety.test.mjs": 600,
-    "git-environment.test.mjs": 34900,
-    "herdr-lifecycle-watch.test.mjs": 300,
-    "herdr-pane-state.test.mjs": 600,
-    "herdr-selection.test.mjs": 6400,
-    "implementer-claims.test.mjs": 4300,
-    "implementer-observations.test.mjs": 200,
-    "implementer-runtime.test.mjs": 10400,
-    "implementer-sandbox.test.mjs": 4000,
-    "intent-driven-adr.test.mjs": 55900,
-    "item55-finish-credits.test.mjs": 600,
-    "item55-pr-fix-lineage-goal-first.test.mjs": 128400,
-    "item55-pr-fix-lineage-task-guided.test.mjs": 107400,
-    "item55-review-concurrency.test.mjs": 200,
-    "local-profile-installation.test.mjs": 27600,
-    "low-touch-delivery.test.mjs": 124500,
-    "low-touch-review.test.mjs": 17900,
-    "native-installation.test.mjs": 6500,
-    "native-test-scheduling.test.mjs": 300,
-    "openspec-delivery.test.mjs": 10900,
-    "openspec-integration.test.mjs": 137300,
-    "openspec-metadata.test.mjs": 16000,
-    "openspec-naming.test.mjs": 5700,
-    "openspec-orchestration-core.test.mjs": 500,
-    "openspec-policy.test.mjs": 300,
-    "openspec-references.test.mjs": 100,
-    "openspec-routing.test.mjs": 2300,
-    "openspec-worker-continuation.test.mjs": 200,
-    "openspec-workspace.test.mjs": 19900,
-    "operator-workflow.test.mjs": 124300,
-    "orca-environment-support.test.mjs": 200,
-    "orchestration-corrections.test.mjs": 200,
-    "pages-parity.test.mjs": 3400,
-    "planning-boundary.test.mjs": 19800,
-    "pr-watch-snapshot.test.mjs": 400,
-    "pr-watch.test.mjs": 600,
-    "protected-finish.test.mjs": 160300,
-    "publishing.test.mjs": 3700,
-    "record-io-containment.test.mjs": 200,
-    "release-notes.test.mjs": 7600,
-    "review-candidate.test.mjs": 52100,
-    "review-direct-receipts.test.mjs": 67400,
-    "review-direct-runtime.test.mjs": 82700,
-    "review-git-safety.test.mjs": 29100,
-    "review-incremental.test.mjs": 58300,
-    "run-implementer.test.mjs": 3200,
-    "run-readonly-review.test.mjs": 129200,
-    "skills.test.mjs": 200,
-    "terminal-adapters.test.mjs": 200,
-    "test-shard.test.mjs": 18700,
-    "well-known-skills.test.mjs": 2000,
-    "wiki-bootstrap-installers.test.mjs": 53500,
-    "worker-handoff.test.mjs": 6000,
-    "workflow-hardening.test.mjs": 400,
-    "worktree-lifecycle.test.mjs": 50600,
-    "xdg-records.test.mjs": 200
+    "worktree-lifecycle.test.mjs": 24200,
+    "xdg-records.test.mjs": 7800
   }
 }
