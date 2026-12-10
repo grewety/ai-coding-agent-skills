@@ -11,9 +11,11 @@ import { checkOwnerEdits, claimProjection } from "./wiki-claims.mjs";
 import {
   datePattern,
   git,
+  issueBodyHashPattern,
   lanes,
   markdownOutsideCode,
   parseFrontmatter,
+  parseTrustedApprovers,
   projectPlaybook,
   projectNames,
   projectRepository,
@@ -390,6 +392,11 @@ function checkProject(project, markdown, today, staleDays, findings) {
   if (projectFile) {
     try {
       const { data, companions, missing } = projectPlaybook(projectFile);
+      try {
+        parseTrustedApprovers(data);
+      } catch (error) {
+        findings.push(fail(`${base}/PROJECT.md`, 1, "trusted-approvers", error.message));
+      }
       if (data.type === "project" && data.repo_visibility != null && !["public", "private", "local"].includes(data.repo_visibility)) {
         findings.push(fail(`${base}/PROJECT.md`, 1, "project-schema", "repo_visibility must be public, private, or local"));
       }
@@ -429,6 +436,9 @@ function checkBriefs(project, markdown, today, staleDays, findings) {
 }
 
 function validateBrief(file, project, parts, data, today, staleDays, findings) {
+  if (Object.hasOwn(data, "source_issue_sha256") && !issueBodyHashPattern.test(data.source_issue_sha256)) {
+    findings.push(fail(file, 1, "source-issue-sha256", "source_issue_sha256 must be 64 lowercase hexadecimal characters"));
+  }
   const slug = data.slug;
   const changeId = data.change_id;
   if (data.project !== project) {

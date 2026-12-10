@@ -25,7 +25,27 @@ export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 export const yearMonthPattern = /^\d{4}-\d{2}$/;
 export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
-export const wikiSubcommands = ["init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim", "brief-move", "brief-ship", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "wave-recap", "heartbeat", "portfolio-digest", "doctor"];
+export const wikiSubcommands = ["init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "wave-recap", "heartbeat", "portfolio-digest", "doctor"];
+export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
+
+export function parseTrustedApprovers(data) {
+  const approvers = new Map();
+  if (!Object.hasOwn(data, "trusted_approvers")) return approvers;
+  const value = data.trusted_approvers;
+  const entries = Array.isArray(value) && value.length ? value : String(value).split(",");
+  const logins = new Set();
+  for (const entry of entries) {
+    const match = /^(["']?)([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?):([1-9][0-9]*)\1$/i.exec(entry.trim());
+    const id = Number(match?.[3]);
+    const login = match?.[2].toLowerCase();
+    if (!match || !Number.isSafeInteger(id) || logins.has(login) || approvers.has(id)) {
+      throw new Error("trusted_approvers must list unique <login>:<positive numeric user ID> entries");
+    }
+    approvers.set(id, login);
+    logins.add(login);
+  }
+  return approvers;
+}
 
 export function validCalendarDate(value) {
   if (typeof value !== "string" || !datePattern.test(value)) return false;
@@ -326,13 +346,21 @@ export function parseFrontmatter(text) {
   const end = normalized.indexOf("\n---\n", 4);
   if (end < 0) throw new Error("Unclosed frontmatter");
   const data = {};
+  let inApproverList = false;
   for (const line of normalized.slice(4, end).split("\n")) {
     if (!line.trim()) continue;
+    if (inApproverList && /^\s*-\s/.test(line)) {
+      data.trusted_approvers.push(line.trim().slice(1).trim());
+      continue;
+    }
     const match = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
     if (!match) throw new Error(`Malformed frontmatter line: ${line}`);
     if (Object.hasOwn(data, match[1])) throw new Error(`Duplicate frontmatter key: ${match[1]}`);
     let value = match[2].trim();
-    if (value === "null" || value === "~" || value === "") value = null;
+    inApproverList = match[1] === "trusted_approvers" && !value;
+    if (inApproverList) value = [];
+    else if (match[1] === "trusted_approvers" && /^\[.*\]$/.test(value)) value = value.slice(1, -1).split(",");
+    else if (value === "null" || value === "~" || value === "") value = null;
     else if (
       (value.startsWith('"') && value.endsWith('"')) ||
       (value.startsWith("'") && value.endsWith("'"))

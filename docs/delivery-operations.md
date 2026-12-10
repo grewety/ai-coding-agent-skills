@@ -130,8 +130,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.22.1, wiki sync
-  is 1.15.2, and Supervisor is 1.14.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.23.0, wiki sync
+  is 1.16.0, and Supervisor is 1.14.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -631,6 +631,49 @@ The packaged templates use Sample Widget and synthetic evidence. Local fixture
 coverage exercises the documented flow in disposable roots with a mocked
 terminal and scheduler. Live adoption, Driver qualification, wiki changes and
 remote actions require their applicable operator grants and observed results.
+
+### Intake from public GitHub issues
+
+Set `repo: owner/repository` and pin trusted maintainers in the project's
+`PROJECT.md`. Use a comma-separated scalar or a YAML list of GitHub logins
+paired with stable numeric account IDs.
+
+`§yaml
+trusted_approvers:
+  - example-maintainer:123456
+`§
+
+`§sh
+node scripts/wiki.mjs issue-intake --project sample-widget --online --json
+node scripts/wiki.mjs issue-intake --project sample-widget --input sample-issues.json --json
+node scripts/wiki.mjs issue-intake --project sample-widget --online --write --max-proposals 5
+`§
+
+Intake is read-only unless you pass `--write`. Use `--online` to read open
+GitHub issues, label events, comments and issue edit timestamps with `gh`.
+For replay, provide `{"issues":[...]}` with REST-shaped issue rows and nested
+`labels`, `events` and `comments` arrays. Use `last_edited_at` for the latest
+edit, with `null` for an unedited body. A replay can stage Later briefs.
+
+A maintainer can apply `wave:approved` or post a single-line
+`/wave-approve track=maintenance priority=7 sha256=<prefix> scope=src/widget.js`.
+All four options are optional. Use comma-separated relative paths for scope.
+Approval must match the pinned account and follow the latest issue edit.
+Use `wave:hold` or `/hold reason` to pause an issue. Remove the hold signal to
+resume evaluation. Scanner reports without a concrete file, symbol, repro
+command or explicitly reviewed scope remain in Later.
+
+Live approved, actionable issues enter Next. All other new issues go to Later
+for review. Writes default to five new briefs and preserve all existing
+bindings. In a claim-enabled vault set `WIKI_OPERATOR` to a rostered writer.
+Only the bounded report includes sanitized issue excerpts. Draft scope,
+invariants and budgets locally with the appropriate planning authority.
+
+Recheck the current approval on intake-bound briefs with `brief-move --online`
+or `wave-plan --online`. The pinned hash binds the original title and body.
+If the issue changes, obtain a fresh maintainer approval and have the
+authorized wiki writer review the revision and update the pin before retrying.
+Review externally closed issues before any lane or custody change.
 
 ## Async governance and Hermes supervision
 

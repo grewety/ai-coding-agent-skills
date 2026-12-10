@@ -6,6 +6,7 @@ import { locateActiveBrief, readLaneBriefs, readShippedBriefs, requireProject } 
 import { createOverlapCheck, lintNextBriefs } from "./wiki-overlap.mjs";
 import { ClaimRefusal, claimProjectConfigured, claimProjection, renewalDecision, runClaim } from "./wiki-claims.mjs";
 import { readRuntime } from "./wiki-runtime.mjs";
+import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
 import { portfolioBlockers, portfolioCheckouts, portfolioState, portfolioUrgency, recommendPortfolio } from "./wiki-portfolio.mjs";
 
 const openStatuses = new Set(["brief", "ready"]);
@@ -66,6 +67,11 @@ function assessProject(root, project, next, eligible, excluded, options, claims)
       brief = briefSummary(project, { file: item.file, data: scope.sourceData });
       if (!openStatuses.has(scope.sourceData.status)) {
         exclude("brief_status", "Next briefs must have status brief or ready. Inspect the existing status.");
+        continue;
+      }
+      const issueBlocker = checkIssueIntakeAdmission(root, project, scope.sourceData, options);
+      if (issueBlocker) {
+        exclude(issueBlocker, "Refresh the bound GitHub issue and verify current maintainer approval before dispatch.");
         continue;
       }
       if (scope.sourceData.gate === "human-required") {

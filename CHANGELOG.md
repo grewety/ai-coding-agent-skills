@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add trusted public GitHub issue intake with maintainer approval, revision
+  pins, hold and closure detection, and bounded quarantine writes. Update
+  `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.16.0 and
+  `delivery-operations` to 1.23.0.
+
 - Tolerate up to 60 seconds of clock skew in heartbeat observations and live
   portfolio digest governance counts. Bind repeat Refinery rebases to a fetch
   at or after merge admission. Keep the claim locked after merge until
