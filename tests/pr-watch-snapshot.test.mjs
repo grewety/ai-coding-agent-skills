@@ -81,7 +81,7 @@ test("CLEAN accepts optional Deep Review success or skip and requires GitHub mer
       checks: [check("SUCCESS"), check(conclusion, false)], threads: connection({ isResolved: true }) });
     assert.deepEqual(await report.observe(), { state: "CLEAN", repository: "example/project", pr: 42, head,
       mergeStateStatus: "CLEAN", unresolvedThreads: 0, workflowRuns: 1 });
-    assert.equal(report.calls.length, 3);
+    assert.equal(report.calls.length, 4);
   }
   for (const checks of [[check("SKIPPED")], [check("SUCCESS"), check("FAILURE", false)], [check("SUCCESS")]]) {
     const pr = { mergeStateStatus: checks.length === 1 && checks[0].conclusion === "SUCCESS" ? "BLOCKED" : "CLEAN" };
@@ -105,7 +105,8 @@ test("RUNNING includes queued and running jobs with per-OS timing and active ste
   const pending = { __typename: "StatusContext", context: "verify", state: "PENDING", isRequired: true };
   const checkOnly = await fixture({ checks: [pending] }).observe();
   assert.equal(checkOnly.state, "RUNNING");
-  assert.deepEqual(checkOnly.jobs, [{ name: "verify", status: "PENDING" }]);
+  assert.deepEqual(checkOnly.jobs, []);
+  assert.deepEqual(checkOnly.activeChecks, [{ name: "verify", status: "PENDING" }]);
   assert.equal(checkOnly.activeRuns, 0);
 });
 
@@ -125,7 +126,7 @@ test("exact-head snapshots remain running while a matrix check precedes the aggr
 });
 
 function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp = "github-actions",
-  siblings = [], threads, workflow = run("completed", "failure"), shard = {}, current } = {}) {
+  siblings = [], threads, workflow = run("completed", "failure"), shard = {}, current, responses } = {}) {
   return fixture({
     runs: [workflow],
     jobs: [job("completed", "cancelled", steps, { ...shard, check_run_url: "https://api.github.com/" + checkPath }), ...siblings],
@@ -136,6 +137,7 @@ function runnerFixture({ annotation = acquisition, checks, steps = [], checkApp 
     responses: {
       [checkPath]: { id: 201, head_sha: head, app: { slug: checkApp }, output: { annotations_count: 1 } },
       [checkPath + "/annotations?per_page=100"]: [{ annotation_level: "failure", message: annotation }],
+      ...responses,
     },
   });
 }
@@ -177,41 +179,75 @@ test("failed verify aggregate with a bound runner-acquisition outage advises a r
 const macShard = { name: "Verify skills (macos-latest, 1)", labels: ["macos-latest"] };
 const aggregateUrl = aggregateChecks[1].detailsUrl;
 const pendingAggregate = check(null, true, { status: "IN_PROGRESS", detailsUrl: aggregateUrl });
+const cancelledAggregate = { ...aggregate, conclusion: "cancelled", steps: [] };
 
-test("finalizing runner cancellations advise an exact rerun while verify and its rollup settle", async () => {
+test("in-progress workflows stay running while their verification aggregate settles", async () => {
   const queued = { ...aggregate, status: "queued", conclusion: null, steps: [] };
   const evaluating = { ...queued, status: "in_progress", steps: [step("Evaluate verification results", "in_progress", null)] };
-  const cancelled = { ...aggregate, conclusion: "cancelled", steps: [] };
-  for (const [workflow, verify, checkRun] of [
-    [run("in_progress", null), null, null],
-    [run("in_progress", null), queued, { ...pendingAggregate, status: "PENDING" }],
-    [run("in_progress", null), evaluating, pendingAggregate],
-    [run("in_progress", null), aggregate, pendingAggregate],
-    [run("completed", "failure"), aggregate, pendingAggregate],
-    [run("completed", "cancelled"), cancelled, pendingAggregate],
-    [run("completed", "cancelled"), cancelled, check("CANCELLED", true, { detailsUrl: aggregateUrl })],
+  for (const [verify, checkRun] of [
+    [null, null],
+    [queued, { ...pendingAggregate, status: "PENDING" }],
+    [evaluating, pendingAggregate],
+    [aggregate, pendingAggregate],
   ]) {
-    const checks = [{ ...aggregateChecks[0], name: macShard.name }];
+    const checks = [aggregateChecks[0]];
     if (checkRun) checks.push(checkRun);
-    const report = await runnerFixture({ workflow, siblings: verify ? [verify] : [], shard: macShard, checks }).observe();
-    assert.equal(report.state, "RUNNER_OUTAGE_RERUNNABLE", JSON.stringify({ workflow, verify, checkRun }));
+    const mock = runnerFixture({ workflow: run("in_progress", null), siblings: verify ? [verify] : [], checks });
+    const report = await mock.observe();
+    assert.equal(report.state, "RUNNING");
+    assert.equal(report.activeRuns, 1);
+    assert.equal(report.jobs.length, verify === queued || verify === evaluating ? 1 : 0);
+    assert.ok(mock.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
+  }
+});
+
+test("completed workflows reconcile stale rollup checks for exact terminal jobs", async () => {
+  const staleShard = { ...aggregateChecks[0], status: "QUEUED", conclusion: null };
+  const passed = job("completed", "success", [], { id: 203 });
+  const stalePassed = check(null, false, { name: "Passed shard", status: "IN_PROGRESS",
+    detailsUrl: aggregateUrl.replace("/202", "/203").toUpperCase() });
+  for (const [verify, checkRun] of [
+    [aggregate, pendingAggregate],
+    [cancelledAggregate, pendingAggregate],
+    [cancelledAggregate, check("CANCELLED", true, { detailsUrl: aggregateUrl })],
+  ]) {
+    const workflow = run("completed", verify.conclusion);
+    const checks = [{ ...staleShard, name: macShard.name }, checkRun, stalePassed];
+    const mock = runnerFixture({ workflow, siblings: [verify, passed], shard: macShard, checks });
+    const report = await mock.observe();
+    assert.equal(report.state, "RUNNER_OUTAGE_RERUNNABLE");
     assert.equal(report.head, head);
     assert.deepEqual(report.reruns, [{
       runId: 100, command: "gh run rerun 100 --failed",
       jobs: [{ runId: 100, jobId: 200, name: macShard.name, os: "macos", status: "CANCELLED" }],
     }]);
+    assert.deepEqual(mock.calls.map(args => args[5]).filter(path => path?.startsWith(prefix + "/check-runs/")),
+      [checkPath, checkPath + "/annotations?per_page=100"]);
   }
 });
 
+test("zero-step cancelled verify requires a verified outage sibling in the same run", async () => {
+  const noSibling = fixture({ runs: [run("completed", "cancelled")], jobs: [cancelledAggregate], checks: [pendingAggregate] });
+  await assert.rejects(noSibling.observe(), /runner acquisition/u);
+  assert.ok(noSibling.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
+
+  const otherRun = { ...run("completed", "cancelled"), id: 101 };
+  const elsewhere = runnerFixture({ checks: [aggregateChecks[0]], responses: {
+    [runsPath]: { workflow_runs: [run("completed", "failure"), otherRun], total_count: 2 },
+    [jobsPath.replace("/100/", "/101/")]: { jobs: [{ ...cancelledAggregate, run_id: 101 }], total_count: 1 },
+  } });
+  await assert.rejects(elsewhere.observe(), /runner acquisition/u);
+});
+
 test("finalizing verify preserves active work, competing failures and provenance checks", async () => {
-  const options = { workflow: run("in_progress", null), checks: [aggregateChecks[0], pendingAggregate] };
+  const options = { checks: [aggregateChecks[0], pendingAggregate] };
   const executing = job("in_progress", null, [step("Run tests", "in_progress", null)], { id: 203 });
   const failed = { ...executing, status: "completed", conclusion: "failure",
     steps: [step("Run tests", "completed", "failure")] };
   const active = runnerFixture({ ...options, siblings: [aggregate, executing] });
   const running = await active.observe();
   assert.equal(running.state, "RUNNING");
-  assert.equal(running.activeRuns, 1);
+  assert.equal(running.activeRuns, 0);
   assert.equal(running.jobs[0].jobId, 203);
   const failure = runnerFixture({ ...options, siblings: [aggregate, failed] });
   assert.equal((await failure.observe()).state, "REAL_CI_FAILURE");
@@ -221,7 +257,8 @@ test("finalizing verify preserves active work, competing failures and provenance
   const unbound = runnerFixture({ checks: [aggregateChecks[0], unrelated], siblings: [aggregate] });
   const unboundReport = await unbound.observe();
   assert.equal(unboundReport.state, "RUNNING");
-  assert.deepEqual(unboundReport.jobs, [{ name: "verify", status: "IN_PROGRESS" }]);
+  assert.deepEqual(unboundReport.jobs, []);
+  assert.deepEqual(unboundReport.activeChecks, [{ name: "verify", status: "IN_PROGRESS" }]);
   assert.ok(!unbound.calls.some(args => args[5] === checkPath));
 
   const unverified = runnerFixture({ ...options, siblings: [aggregate], annotation: "Cancelled by user" });
@@ -243,9 +280,13 @@ test("unresolved review threads preempt a possible aggregate runner outage witho
 
 test("active checks preempt a possible aggregate runner outage without annotation reads", async () => {
   for (const status of ["QUEUED", "IN_PROGRESS"]) {
-    const active = check(null, false, { name: "Another check", status });
+    const active = check(null, false, { status });
     const mock = runnerFixture({ siblings: [aggregate], checks: [...aggregateChecks, active] });
-    assert.equal((await mock.observe()).state, "RUNNING");
+    const report = await mock.observe();
+    assert.equal(report.state, "RUNNING");
+    assert.equal(report.activeRuns, 0);
+    assert.deepEqual(report.jobs, []);
+    assert.deepEqual(report.activeChecks, [{ name: active.name, status }]);
     assert.ok(mock.calls.every(args => !args[5]?.startsWith(prefix + "/check-runs/")));
   }
 });
@@ -259,7 +300,7 @@ test("active checks defer outage assessment and settled unexplained checks fail 
     runnerFixture({ checks: [cancelled, unrelatedFailure] }),
     runnerFixture({ checks: [cancelled, failedAggregate, unrelatedFailure], siblings: [aggregate] }),
   ];
-  assert.equal((await observations[0].observe()).state, "RUNNING");
+  await assert.rejects(observations[0].observe(), /Additional check failures/u);
   await assert.rejects(observations[1].observe(), /Additional check failures/u);
   const report = await observations[2].observe();
   assert.equal(report.state, "REAL_CI_FAILURE");

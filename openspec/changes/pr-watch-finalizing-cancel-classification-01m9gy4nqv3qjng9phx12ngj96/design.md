@@ -9,26 +9,31 @@ change: pr-watch-finalizing-cancel-classification-01m9gy4nqv3qjng9phx12ngj96
 The running-state check treated an active rollup entry as sufficient even if
 the exact-head Actions workflow and all of its jobs were already terminal.
 It returned before inspecting the cancelled shard's runner-acquisition
-annotation. The same guard also deferred assessment whenever the workflow
-status remained in progress during aggregate settlement.
+annotation.
 
-Use the Actions attempt inventory to identify a single exact `verify` job in
-the same run as a zero-step cancelled shard. Match active rollup entries to the
-aggregate's repository, run and job URL. Keep other active work and unresolved
-threads ahead of annotation reads. Require the existing exact-head GitHub
-Actions annotation proof for the cancelled shard and account for competing
-terminal failures before returning rerun advice. Retain measured failures or
-active details when the evidence does not establish an outage.
+Return `RUNNING` immediately while any Actions run or job is active, with
+zero annotation requests. After Actions settles, reconcile stale active
+rollup entries only by the exact repository, run and job URL from a completed
+run's attempt inventory. Successful and skipped jobs can explain stale active
+rollup entries. Failed and cancelled jobs still need terminal failure evidence.
+Unmatched active checks and unresolved review threads defer annotation reads.
+
+A single job named exactly `verify` with a cancelled conclusion and zero
+steps needs no annotation only after a non-`verify` sibling in the same run
+has a verified runner-acquisition outage. A verified outage in another run
+does not qualify. Account for all other terminal failures before returning
+rerun advice.
 
 Preserve job timing and active-step details when Actions supplies them.
-When the rollup alone shows active work, use its bounded check name and status
-to populate the running snapshot. Keep the final PR-head readback and the
+When the rollup alone shows active work, report bounded check names and
+statuses in `activeChecks` and leave `jobs` empty. Keep the final PR-head readback and the
 read-only transport for all outcomes.
 
 ## Verification
 
-Exercise in-progress and completed runs, pending and completed aggregates,
-exact rerun output, genuine active work and failures, unbound checks, and
-head changes using the existing mocked transport. Run the required targeted
+Exercise active runs with zero annotation reads, stale rollups after workflow
+completion, cancelled aggregates with and without same-run outage evidence,
+external active checks, competing failures, and head changes using the
+existing mocked transport. Run the required targeted
 suites, strict OpenSpec and metadata validation, the distribution build and
 the candidate gate against `origin/main`.
