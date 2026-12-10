@@ -1,10 +1,10 @@
 ## MODIFIED Requirements
 
 ### Requirement: Protected brief claim leases
-Wiki SHALL store public-identity claim records/authors/committers at `claims/<change_id>/<epoch>-<nonce>-<seq>.json` on canonical remote refs/heads/claims; max (epoch, seq) wins
+Wiki SHALL store public-identity claim records/authors/committers at `claims/<change_id>/<epoch>-<nonce>-<seq>.json` on canonical wiki remote refs/heads/claims; highest (epoch, seq) wins
 #### Scenario: Verify protection
-- WHEN pre-write/online claim check
-- THEN gh api checks protected:true, `target: branch`, `enforcement: active` rulesets, matching conditions.ref_name.include/exclude, effective deletion/non_fast_forward, no required checks/PRs, bypass_actors:[], current_user_can_bypass:never; non-GitHub/unproven: pending-unverifiable
+- WHEN claim pre-write/online protection check
+- THEN gh api verifies protected:true, `target: branch`, `enforcement: active` rulesets, matching conditions.ref_name.include/exclude, effective deletion/non_fast_forward, no required checks/PRs, bypass_actors:[], current_user_can_bypass:never; non-GitHub/incomplete proof: pending-unverifiable
 #### Scenario: An append competes for the ledger tip
 - WHEN acquire/renew/steal/revoke/release/GC loses remote append CAS
 - THEN bounded jitter retry only on unchanged change path; same-change contention claim-lost; keep records/terminal events

@@ -566,7 +566,8 @@ function specBlocks(text, heading) {
 }
 
 function specRequirements(source, section) {
-  const text = source.replace(/^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\2*[ \t]*\r?$|(?![\s\S]))/gm, "");
+  const text = source.replace(/\r\n?/g, "\n")
+    .replace(/^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\2*[ \t]*$|(?![\s\S]))/gm, "");
   const body = text.split(section)[1]?.split(/^##[ \t]/m)[0];
   return specBlocks(body ?? "", /^###[ \t]*Requirement:[ \t]*(.+)$/gim);
 }
@@ -574,7 +575,7 @@ function specRequirements(source, section) {
 const prose = text => text.replace(/<!--[\s\S]*?-->/g, " ");
 const scenarios = text => specBlocks(text, /^####[ \t]*Scenario:[ \t]*(.+)$/gim);
 const spans = text => [...text.matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)].map(match => match[1]);
-const cadence = (text, prefix = "\\bat least every") => [...text.matchAll(RegExp(prefix +
+const cadence = (text, prefix = String.raw`\bat\s+least\s+every`) => [...text.matchAll(RegExp(prefix +
   "\\s*(\\d+(?:\\.\\d+)?)(?:\\s*([smhdw]|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?))?\\b", "gi"))]
   .map(([, number, unit]) => number + (unit?.[0].toLowerCase() ?? ""));
 const conflation = /\b(?:(?:absent|missing)(?:\s*\/\s*|\s+or\s+)uncertain|uncertain\s*\/\s*absent)\b/i;
@@ -593,24 +594,25 @@ export function checkModifiedSpecSemantics(base, delta, path, { fail }) {
     };
     const before = prose(prior.get(name));
     const after = prose(body);
+    const inversions = new Set();
+    const compareCadence = (old, next) => {
+      const retained = cadence(next);
+      for (const value of cadence(next, "(?:>=|≥)")) {
+        if (!retained.includes(value) && cadence(old).includes(value)) inversions.add(value);
+      }
+    };
+    compareCadence(before, after);
     const scopes = scenarios(after);
     for (const [scenario, text] of scenarios(before)) {
-      const incoming = scopes.get(scenario);
-      if (incoming === undefined) {
-        if (!body.includes("<!-- drop-scenario: " + scenario + " -->")) reject("Dropped scenario: " + scenario);
-        continue;
-      }
-      const retained = cadence(incoming);
-      const lower = cadence(incoming, "(?:>=|≥)");
-      for (const value of cadence(text)) {
-        if (lower.includes(value) && !retained.includes(value)) reject("Cadence inversion: " + value);
-      }
+      const next = scopes.get(scenario);
+      if (next !== undefined) compareCadence(text, next);
+      else if (!body.includes("<!-- drop-scenario: " + scenario + " -->")) reject("Dropped scenario: " + scenario);
     }
-    const literals = spans(before);
-    const tokens = new Set(literals.concat(before.match(/[-\w/:@]+(?:\.[-\w/:@]+)*/g) ?? []));
+    for (const value of inversions) reject("Cadence inversion: " + value);
+    const literals = new Set(spans(before));
     for (const span of spans(after)) {
       const parts = span.split(/\s+(?:or|via)\s+/);
-      if (new Set(parts).size > 1 && !literals.includes(span) && parts.every(part => tokens.has(part))) {
+      if (new Set(parts).size > 1 && !literals.has(span) && parts.every(part => literals.has(part))) {
         reject('Merged literal span: `' + span + '`');
       }
     }
