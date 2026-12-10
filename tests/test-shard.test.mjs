@@ -62,6 +62,7 @@ const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-ru
 const briefsSuite = "delivery-operations-briefs.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
 const readonlySuite = "run-readonly-review.test.mjs";
+const calibratedSuites = ["delivery-operations.test.mjs", "protected-finish.test.mjs"];
 const wave55Hotspots = [
   "delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs",
   "review-candidate.test.mjs", readonlySuite,
@@ -320,7 +321,8 @@ test("lineage fixtures preserve the Wave 46 worker peak reductions", () => {
   }
 });
 
-for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", ...lineageSuites, readonlySuite]) {
+for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", ...calibratedSuites,
+  ...lineageSuites, readonlySuite]) {
   test(`${file} uses two workers on low-CPU Linux and four at native capacity`, () => {
     assert.equal(fixtureWorkerCount(file, "linux", 1), 1);
     for (const capacity of [2, 3, 4]) assert.equal(fixtureWorkerCount(file, "linux", capacity), 2);
@@ -334,7 +336,8 @@ for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", ...l
 }
 
 for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3],
-  [briefsSuite, 4], ...lineageSuites.map(file => [file, 4]), [readonlySuite, 4], [lowTouchSuite, 4]]) {
+  [briefsSuite, 4], ...calibratedSuites.map(file => [file, 4]), ...lineageSuites.map(file => [file, 4]),
+  [readonlySuite, 4], [lowTouchSuite, 4]]) {
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
     const runner = new URL("./test-shards.mjs", import.meta.url).href;
     const suite = new URL(file, import.meta.url).href;
@@ -371,7 +374,8 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
     assert.equal(workers.length, count);
     assert.equal(workers.reduce((sum, duration) => sum + duration, 0),
       durations.reduce((sum, duration) => sum + duration, 0));
-    if (file === briefsSuite || lineageSuites.includes(file) || file === readonlySuite || file === lowTouchSuite) {
+    if (file === briefsSuite || calibratedSuites.includes(file) || lineageSuites.includes(file) ||
+        file === readonlySuite || file === lowTouchSuite) {
       const expectedLoads = Array(count).fill(0);
       for (const duration of durations.toSorted((a, b) => b - a)) {
         const lightest = expectedLoads.indexOf(Math.min(...expectedLoads));
