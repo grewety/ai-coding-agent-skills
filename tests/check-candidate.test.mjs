@@ -71,7 +71,7 @@ test("candidate static scope reports the first undeclared identifier in packaged
   const pkg = "skills/workflows/example";
   await put(`${pkg}/SKILL.md`, "---\nname: example\ndescription: Scope fixture.\nversion: 1.0.0\n---\n\n# Example\n");
   const script = `${pkg}/scripts/nested/wiki.mjs`;
-  await put(script, "export function main(options) {\n  return options.evidenceOption;\n}\n");
+  await put(script, "export function main() {\n  return typeof SomeRuntimeGlobal;\n}\n");
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
@@ -95,6 +95,20 @@ test("candidate static scope reports the first undeclared identifier in packaged
     check: "script_static_scope",
     message: `${script}:3: Undeclared identifier 'evidenceOption'`,
   }]);
+
+  for (const [expression, name] of [
+    ["typeof fn(missingVar)", "missingVar"],
+    ["typeof missingObj.prop", "missingObj"],
+  ]) {
+    await put(script, `const fn = value => value;\r\n${expression};\r\n`);
+    const invalid = await run();
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.checks.find(check => check.name === "script_static_scope")?.status, "failed");
+    assert.deepEqual(invalid.failures.filter(({ check }) => check === "script_static_scope"), [{
+      check: "script_static_scope",
+      message: `${script}:2: Undeclared identifier '${name}'`,
+    }]);
+  }
 });
 
 test("static scope resolves bindings, forward references, and property syntax", () => {
@@ -145,6 +159,47 @@ test("static scope distinguishes lexical bindings from non-reference syntax", ()
     ['import { imported as alias } from "module"; imported;', "imported"],
   ]) {
     assert.deepEqual(firstUndeclaredIdentifier(source), { name, line: 1 }, source);
+  }
+});
+
+test("static scope permits typeof guards on bare identifiers", () => {
+  for (const source of [
+    "typeof SomeRuntimeGlobal;",
+    'typeof SomeRuntimeGlobal === "undefined";',
+    "typeof (SomeRuntimeGlobal);",
+    "typeof ((SomeRuntimeGlobal));",
+    "typeof typeof SomeRuntimeGlobal;",
+    "typeof async;",
+    "typeof (/* probe */ SomeRuntimeGlobal);",
+    "let count = 0; typeof SomeRuntimeGlobal\n++count;",
+  ]) {
+    assert.equal(firstUndeclaredIdentifier(source), undefined, source);
+  }
+});
+
+test("static scope reports unresolved references outside bare typeof operands", () => {
+  for (const [source, name, line = 1] of [
+    ["const fn = value => value; typeof fn(missingVar);", "missingVar"],
+    ["typeof missingObj.prop;", "missingObj"],
+    ["typeof missingObj?.prop;", "missingObj"],
+    ["typeof (missingObj.prop);", "missingObj"],
+    ["typeof (missingObj).prop;", "missingObj"],
+    ["const idx = 0; typeof missingArr[idx];", "missingArr"],
+    ["const arr = []; typeof arr[missingIdx];", "missingIdx"],
+    ["typeof missingFn();", "missingFn"],
+    ["typeof missingTag`x`;", "missingTag"],
+    ["typeof missingVar++;", "missingVar"],
+    ["typeof !missingVar;", "missingVar"],
+    ["typeof (missingVar + 1);", "missingVar"],
+    ["typeof (missingVar = 1);", "missingVar"],
+    ["typeof (missingVar = 1, missingVar);", "missingVar"],
+    ["const ok = 0; typeof (ok, missingVar);", "missingVar"],
+    ["typeof (x => missingVar);", "missingVar"],
+    ["typeof async();", "async"],
+    ["typeof [missingVar];", "missingVar"],
+    ["typeof SomeRuntimeGlobal;\nSomeRuntimeGlobal;", "SomeRuntimeGlobal", 2],
+  ]) {
+    assert.deepEqual(firstUndeclaredIdentifier(source), { name, line }, source);
   }
 });
 

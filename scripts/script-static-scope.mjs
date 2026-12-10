@@ -116,6 +116,7 @@ class ModuleScopeParser {
   root = new Scope(null, true);
   scopes = [this.root];
   bindingTokens = new Set();
+  typeofGuards = new Set();
 
   constructor(source) {
     this.lexer = new Lexer(source);
@@ -539,10 +540,27 @@ class ModuleScopeParser {
     }
   }
 
+  bareIdentifierOperand() {
+    let depth = 0;
+    while (this.text(depth) === "(") depth++;
+    let distance = depth;
+    const identifier = this.lexer.peek(distance++);
+    if (identifier.kind !== "identifier") return;
+    for (let close = 0; close < depth; close++) {
+      if (this.text(distance++) !== ")") return;
+    }
+    return { identifier, end: this.lexer.peek(distance) };
+  }
+
   operand(scope) {
-    if (unary.has(this.text())) {
+    const operator = this.text();
+    if (unary.has(operator)) {
       this.take();
+      const guard = operator === "typeof" ? this.bareIdentifierOperand() : undefined;
       this.operand(scope);
+      // Parsing must stop at the guard boundary. Postfix syntax such as a
+      // call or member access consumes more tokens and still needs resolution.
+      if (guard && this.lexer.peek() === guard.end) this.typeofGuards.add(guard.identifier);
       return;
     }
     if (this.eat("yield")) {
@@ -588,7 +606,8 @@ class ModuleScopeParser {
     let first;
     for (const scope of this.scopes) {
       for (const token of scope.references) {
-        if ((!first || token.offset < first.offset) && !this.bindingTokens.has(token) && !scope.has(token.text)) {
+        if ((!first || token.offset < first.offset) && !this.bindingTokens.has(token) &&
+            !this.typeofGuards.has(token) && !scope.has(token.text)) {
           first = token;
         }
       }
