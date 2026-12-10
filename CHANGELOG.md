@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- Tolerate up to 60 seconds of clock skew in heartbeat observations, require a
-  fresh Refinery fetch after merge admission before rebasing again, and keep
-  the claim locked after merge until integrated main CI passes. Pre-merge
-  abandonment can record an operator identity. Wave-Train claims support strict
+- Tolerate up to 60 seconds of clock skew in heartbeat observations and live
+  portfolio digest governance counts. Bind repeat Refinery rebases to a fetch
+  at or after merge admission. Keep the claim locked after merge until
+  integrated main CI passes or an authorized operator records a forced recovery
+  with an identity and reason. Wave-Train claims support strict
   decision-root pinning and change scoping. The decision directory passed to
   `privateRecordsRoot` by `claimWave` must be absolute and outside Git checkouts.
   Update `release-train-supervisor` to 1.14.1, `wiki-delivery-sync` and

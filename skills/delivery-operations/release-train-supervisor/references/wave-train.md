@@ -161,8 +161,9 @@ holds the relevant authority before carrying out each operation. Concurrent
 claims, changed heads, corrupt records and incomplete checklists block
 integration or release. If main moves before merge, reconcile the original
 claim, refresh Git, and record new rebase evidence under that claim. After
-`check-merge`, a repeat rebase requires a fetch strictly after the recorded
-`merge_admitted_at`. The new rebase clears the previous gates and merge admission.
+`check-merge`, a repeat rebase requires a fetch timestamp at or after the
+recorded `merge_admitted_at`, using the same millisecond rounding as other
+checkpoints. The new rebase clears the previous gates and merge admission.
 
 Use `refinery abandon --repo <absolute-checkout> --records-root <absolute-dir>
 --reason <text> --claim <id> [--operator <id>]` to close a pre-merge claim from its claimant's
@@ -171,8 +172,14 @@ checkout when the candidate cannot proceed. An authorized operator can use
 when the claimant checkout was removed or main moved outside the Refinery.
 The released record retains the checklist, release time and reason with
 `outcome: "abandoned"`, plus `abandon_operator` when supplied. A successor can
-then acquire the claim. Once `merged` is recorded, both forms of abandonment
-are blocked. Verify integrated main CI and use the normal release procedure.
+then acquire the claim.
+
+After `merged`, verify integrated main CI and use the normal release procedure.
+If CI stays red or main moves outside the Refinery, authorized recovery
+requires `refinery abandon --force --operator <id> --reason <text>` with the
+same checkout and records options. The operator ID is caller-asserted audit
+attribution. The CLI performs no cryptographic authentication of that identity.
+The operator must hold separate recovery authority.
 
 ## Ordered publication and batched closure
 

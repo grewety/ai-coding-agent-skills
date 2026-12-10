@@ -422,12 +422,11 @@ function mainHead(root) {
   return refHead(root, "refs/remotes/origin/main");
 }
 
-function fetchedMain(root, after, { strictlyAfter = false } = {}) {
+function fetchedMain(root, after) {
   const main = mainHead(root);
   const fetchHead = refineryGit(root, ["rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD"]);
   const info = nodeInfo(fetchHead);
-  requireRefinery(info?.isFile() && (strictlyAfter ? info.mtimeMs > after : Math.ceil(info.mtimeMs) >= after) &&
-    refHead(root, "FETCH_HEAD") === main,
+  requireRefinery(info?.isFile() && Math.ceil(info.mtimeMs) >= after && refHead(root, "FETCH_HEAD") === main,
     "Refresh origin/main with an authorized fetch after the preceding Refinery checkpoint");
   return main;
 }
@@ -496,7 +495,7 @@ function validateRefinery(record, repository) {
       (!merged || record.merge_admitted_at <= merged.at),
   "Missing or invalid exact-head merge admission");
   if (abandoned) {
-    requireRefinery(!merged && stamp(record.released_at) &&
+    requireRefinery(stamp(record.released_at) &&
       record.released_at >= Math.max(time, record.merge_admitted_at ?? 0) && evidenceRef(record.abandon_reason) &&
       (!Object.hasOwn(record, "abandon_operator") || evidenceRef(record.abandon_operator)), "Invalid Refinery abandonment");
   } else {
@@ -517,8 +516,7 @@ function verifyLiveStage(root, stage, proof, state) {
   if (stage === "rebased") {
     const { initial_head: initial } = state;
     const after = Math.max(state.checklist.at(-1)?.at ?? state.acquired_at, state.merge_admitted_at ?? 0);
-    requireRefinery(proof.base === fetchedMain(root, after, { strictlyAfter: state.merge_admitted_at !== null }) &&
-      proof.head === cleanCandidate(root) &&
+    requireRefinery(proof.base === fetchedMain(root, after) && proof.head === cleanCandidate(root) &&
       ancestor(root, proof.base, proof.head), "Candidate must be clean and rebased onto freshly fetched origin/main");
     const changed = (base, head) => refineryGit(root, ["diff", "--no-renames", "--name-only", "-z", base, head], { raw: true }).split("\0");
     const originalBase = refineryGit(root, ["merge-base", initial, proof.base]);
@@ -573,8 +571,10 @@ export function refinery({
         gates, companions, acquired_at: now, merge_admitted_at: null, released_at: null, checklist: [] };
     } else if (action === "abandon") {
       requireRefinery(state && state.released_at === null, "Refinery abandonment requires an active claim");
-      requireRefinery(!state.checklist.some((item) => item.stage === "merged"),
-        "Cannot abandon a Refinery claim after merge is recorded. Verify integrated main CI before release");
+      if (state.checklist.some((item) => item.stage === "merged")) {
+        requireRefinery(force === true && operator !== undefined,
+          "Refinery abandonment after merge is recorded requires --force and --operator <id>");
+      }
       requireRefinery(evidenceRef(reason), "Refinery abandonment requires a non-empty --reason");
       if (force !== true) requireClaim(state);
       state = { ...state, released_at: now, outcome: "abandoned", abandon_reason: reason.trim(),

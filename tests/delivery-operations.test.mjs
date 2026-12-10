@@ -348,6 +348,22 @@ fixtureTest("portfolio digest renders measured outcomes, budget, circuits and pe
   assert.doesNotMatch(rendered + JSON.stringify(weekly), /private-user|token\.txt|Users\\/);
 });
 
+fixtureTest("portfolio digest includes in-skew pending governance only for live observations", async (t) => {
+  const { records, vault } = await portfolioFixture(t);
+  const { portfolioDigest } = await loadWiki("wiki-wave-recap");
+  const now = "2026-01-12T12:00:00Z";
+  const pending = [{ kind: "decision-card", count: 2 }, { kind: "halt", count: 1 }];
+  await write(records, "portfolio-alpha-signals.json", JSON.stringify({
+    schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:01:00Z", signals: [], pending,
+  }));
+  const options = { project: "alpha", "records-root": records };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+  const [live] = portfolioDigest(vault, options).projects;
+  const [replay] = portfolioDigest(vault, { ...options, now }).projects;
+  assert.deepEqual(live.pending, pending);
+  assert.deepEqual(replay.pending, []);
+});
+
 fixtureTest("heartbeat reports dirty primary checkout after authorized vault writes", async (t) => {
   const { primary, records, portfolio } = await portfolioFixture(t);
   const args = ["--project", "alpha", "--root", primary];

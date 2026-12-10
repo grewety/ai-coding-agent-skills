@@ -402,10 +402,12 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   const integrated = gitIn(upstream, "rev-parse", "HEAD");
   gitIn(repo, "fetch", "-q", "origin", "main");
   assert.throws(() => advance("merged", { head: base, candidate: head, reference: "wrong merge" }), /integrated head/);
-  advance("merged", { head: integrated, candidate: head, reference: "protected merge record" });
-  assert.throws(() => act("abandon", "--reason", "Candidate withdrawn"), /after merge is recorded/);
-  assert.throws(() => invoke(sibling, "abandon", "--force", "--reason", "Recovery", "--operator", "ops@example.com"),
-    /after merge is recorded/);
+  const merged = advance("merged", { head: integrated, candidate: head, reference: "protected merge record" });
+  assert.throws(() => act("abandon", "--operator", "ops@example.com", "--reason", "Candidate withdrawn"),
+    /after merge is recorded requires --force and --operator/);
+  assert.throws(() => invoke(sibling, "abandon", "--force", "--reason", "Recovery"),
+    /after merge is recorded requires --force and --operator/);
+  assert.throws(() => invoke(sibling, "abandon", "--force", "--operator", "ops@example.com"), /non-empty --reason/);
   assert.throws(() => acquire(sibling, "sibling"), /holds the active/);
   assert.throws(() => act("release"), /green CI/);
   assert.throws(() => advance("green", { head, status: "green", reference: "candidate CI" }), /exact integrated head/);
@@ -414,6 +416,20 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   const released = act("release").record;
   assert.ok(released.released_at);
   assert.deepEqual(released.checklist.map(({ stage }) => stage), ["rebased", "verified", "merged", "green"]);
+  const file = `refinery-${merged.repository}.json`;
+  // Replay the fixture's merged checkpoint to exercise the separate recovery path.
+  await write(records, file, JSON.stringify(merged.record));
+  const postMergeRecovery = invoke(sibling, "abandon", "--force", "--operator", "ops@example.com",
+    "--reason", "Integrated CI stayed red").record;
+  assert.deepEqual(postMergeRecovery.checklist, merged.record.checklist);
+  assert.equal(postMergeRecovery.abandon_operator, "ops@example.com");
+  assert.equal(postMergeRecovery.abandon_reason, "Integrated CI stayed red");
+  assert.equal(postMergeRecovery.outcome, "abandoned");
+  assert.notEqual(acquire(sibling, "after-recovery").record.claim, claim);
+
+  const { abandon_operator: _attribution, ...legacy } = postMergeRecovery;
+  await write(records, file, JSON.stringify(legacy));
+  assert.deepEqual(invoke(repo, "inspect").record, legacy);
   const next = acquire(sibling, "sibling");
   assert.notEqual(next.record.claim, claim);
   const reason = ["--reason", "Candidate withdrawn"];
@@ -439,7 +455,6 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   assert.equal(recovered.abandon_reason, "Claimant lost its checkout");
   assert.equal(recovered.abandon_operator, "ops@example.com");
   assert.deepEqual(invoke(repo, "inspect").record, recovered);
-  const file = `refinery-${next.repository}.json`;
   await write(records, file, JSON.stringify({ ...recovered, abandon_operator: null }));
   assert.throws(() => invoke(repo, "inspect"), /Invalid Refinery abandonment/);
   await write(records, file, JSON.stringify(recovered));
