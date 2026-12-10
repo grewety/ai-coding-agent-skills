@@ -209,7 +209,7 @@ function circuitStatus(record, now, through = now) {
 
 function safeStatus(root, project, kind, getStatus, now, realClock, strictClock = false) {
   const through = realClock ? now + clockSkew : now;
-  const latest = strictClock ? Date.now() : realClock ? through : Infinity;
+  const latest = strictClock ? Date.now() + clockSkew : realClock ? through : Infinity;
   try { return getStatus(ledger(root, project, kind, latest), now, through); }
   catch (error) {
     const detail = error.message === futureEntry ? ` ${futureEntry}` : "";

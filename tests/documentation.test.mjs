@@ -275,6 +275,14 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     }
   }
   const guide = await readFile(new URL("docs/delivery-operations.md", root), "utf8");
+  const waveTrain = await readFile(new URL("skills/delivery-operations/release-train-supervisor/references/wave-train.md", root), "utf8");
+  for (const source of [guide, waveTrain]) {
+    assert.match(source, /dirty-or-unverified-wiki-checkout/);
+    assert.match(source, /linked vault\s+worktree/);
+    assert.match(source, /pending-governance/);
+  }
+  const contributors = await readFile(new URL("AGENTS.md", root), "utf8");
+  assert.match(contributors, /projected delivery wiki spec at 36,000 bytes or fewer/);
   assert.match(guide, /release-train-supervisor\/references\/driver-safeguards\.md/);
   assert.match(guide, /release-train-supervisor\/references\/self-improvement-loop\.md/);
   const reference = "skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md";

@@ -5,7 +5,7 @@ import { atomicWrite, briefIdClaims, generateChangeId, lanes, safeVaultPath, sha
 import { readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
 import { privateRecordsRoot, readPrivateJson } from "./record-io.mjs";
 import { portfolioState } from "./wiki-portfolio.mjs";
-import { managedProjects, observationClock, readObservationEvidence } from "./wiki-heartbeat.mjs";
+import { managedProjects, observationClock, readObservationEvidence, vaultWriteNextAction } from "./wiki-heartbeat.mjs";
 
 const digestPattern = /^[a-f0-9]{64}$/;
 const evidencePath = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.json$/;
@@ -300,6 +300,7 @@ export function portfolioDigest(root, options = {}) {
     summarizeProject(root, project, records, states.get(project), Date.parse(`${since}T00:00:00Z`), now)) };
   if (options.write) withLock(root, () => {
     atomicWrite(safeVaultPath(root, `logs/${date.slice(0, 7)}/${date}-portfolio-digest.md`), renderPortfolioDigest(result));
+    result.next_action = vaultWriteNextAction;
   });
   return result;
 }

@@ -188,7 +188,9 @@ function main() {
     if (command === "heartbeat" || command === "portfolio-digest") {
       validateObservationArgs(command, optionNames, positionals);
       const result = command === "heartbeat" ? heartbeat(selectedRoot, values) : portfolioDigest(selectedRoot, values);
-      console.log(values.json || command === "heartbeat" ? JSON.stringify(result, null, 2) : renderPortfolioDigest(result).trimEnd());
+      const output = values.json || command === "heartbeat" ? JSON.stringify(result, null, 2)
+        : [renderPortfolioDigest(result).trimEnd(), result.next_action].filter(Boolean).join("\n\n");
+      console.log(output);
       return;
     }
     if (optionNames.some((name) => name !== "online" && Object.hasOwn(observationArgs, name))) {

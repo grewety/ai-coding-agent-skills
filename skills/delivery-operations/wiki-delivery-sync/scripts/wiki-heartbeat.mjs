@@ -14,6 +14,8 @@ import { readRecentRecaps } from "./wiki-wave-recap.mjs";
 
 const day = 86_400_000;
 const limitBytes = 1024 * 1024;
+const defaultHeadroom = { "skill-files": 46, "script-bytes": 49_500, "spec-bytes": 38_250, "pitfalls-count": 13 };
+export const vaultWriteNextAction = "Review and commit the vault changes before the next heartbeat, or run write commands in a linked vault worktree to keep the primary checkout clean.";
 const operationalFriction = ["receipt_retry", "cli_error", "schema_error", "shell_startup_race",
   "headroom_near_miss", "overlap_collision"];
 const metrics = {
@@ -56,9 +58,9 @@ export function managedProjects(vault, { project, "all-projects": all }) {
   return { registered, projects: project === undefined ? registered : [project] };
 }
 
-export function readObservationEvidence(root, project, now) {
+export function readObservationEvidence(root, project, now, { liveGovernance = false } = {}) {
   const record = readPrivateJson(assertContainedPath(root, `portfolio-${project}-signals.json`), limitBytes);
-  if (record === undefined) return { signals: [], pending: [] };
+  if (record === undefined) return { signals: [], pending: [], headroom: defaultHeadroom };
   const at = typeof record?.updated_at === "string" ? portfolioClock(record.updated_at) : Infinity;
   if (record?.schema_version !== 1 || record.project !== project || at > Date.now() ||
       !Array.isArray(record.signals) || !Array.isArray(record.pending)) throw new Error("Invalid observation record");
@@ -73,7 +75,15 @@ export function readObservationEvidence(root, project, now) {
     pendingCounts.set(kind, total);
   }
   const pending = [...pendingCounts].sort().map(([kind, count]) => ({ kind, count }));
-  return at <= now ? { signals, pending } : { signals: [], pending: [] };
+  const overrides = Object.hasOwn(record, "headroom_thresholds") ? record.headroom_thresholds : {};
+  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides) ||
+      Object.entries(overrides).some(([kind, value]) => !Object.hasOwn(defaultHeadroom, kind) ||
+        !Number.isSafeInteger(value) || value <= 0)) throw new Error("Invalid headroom thresholds");
+  return {
+    signals: at <= now ? signals : [],
+    pending: liveGovernance || at <= now ? pending : [],
+    headroom: { ...defaultHeadroom, ...overrides },
+  };
 }
 
 function normalizeEvidence(rows) {
@@ -106,13 +116,14 @@ function onlineMainCi({ repository, host }) {
     .map(([key]) => ({ kind: "main-ci", key, baseline: 1, target: 0 }));
 }
 
-function headroomSignals(root) {
+function headroomSignals(root, thresholds) {
   const tracked = git(root, ["ls-files", "-z", "--", "skills/", "scripts/", "openspec/specs/", "runbooks/pitfalls.md"]).stdout
     .split("\0").filter(Boolean);
   const packages = new Map();
   const signals = [];
-  const crossing = (kind, key, baseline, threshold) => {
-    if (baseline >= threshold) signals.push({ kind, key, baseline, target: threshold - 1 });
+  const crossing = (kind, key, baseline) => {
+    const threshold = thresholds[kind];
+    if (baseline >= threshold) signals.push({ kind, key, baseline, target: Math.ceil(threshold * 0.85) - 1 });
   };
   for (const relative of tracked) {
     const skill = /^(skills\/(?:[^/]+\/)*[^/]+)\/SKILL\.md$/.exec(relative);
@@ -128,13 +139,13 @@ function headroomSignals(root) {
     const file = safeVaultPath(root, relative);
     const stat = lstatSync(file);
     if (!stat.isFile()) throw new Error("Invalid tracked file");
-    if (script) crossing("script-bytes", relative, stat.size, 49_500);
-    if (spec) crossing("spec-bytes", relative, stat.size, 38_250);
+    if (script) crossing("script-bytes", relative, stat.size);
+    if (spec) crossing("spec-bytes", relative, stat.size);
     if (relative === "runbooks/pitfalls.md") {
-      crossing("pitfalls-count", relative, readPromotedPitfalls(root).length, 13);
+      crossing("pitfalls-count", relative, readPromotedPitfalls(root).length);
     }
   }
-  for (const [skill, count] of packages) crossing("skill-files", skill, count, 46);
+  for (const [skill, count] of packages) crossing("skill-files", skill, count);
   return signals;
 }
 
@@ -207,8 +218,12 @@ export function heartbeat(root, options = {}, providers = {}) {
     halts: [], selected: [], projects: [] };
   const halt = (reason) => ({ ...result, action: "halt", reason });
   // Check the kill switch before inspecting Git, clocks, ledgers or providers.
-  const pause = options["pause-file"] ?? (records && path.join(records, "wave-train.pause"));
-  const paused = () => pause ? pauseReason(path.resolve(pause)) : null;
+  const pauseFiles = [records && path.join(records, "wave-train.pause"), options["pause-file"]]
+    .filter(Boolean).map((file) => path.resolve(file));
+  const paused = () => {
+    const reasons = pauseFiles.map(pauseReason);
+    return reasons.includes("pause-file") ? "pause-file" : reasons.find(Boolean);
+  };
   const initialPause = paused();
   if (initialPause) return halt(initialPause);
   const vault = canonicalCheckoutRoot(root);
@@ -229,25 +244,48 @@ export function heartbeat(root, options = {}, providers = {}) {
   let recordsRoot;
   try { recordsRoot = privateRecordsRoot(records); }
   catch { return halt("records-unavailable"); }
-  const state = portfolioState(recordsRoot, projects, date, { validatedRoot: true, strictClock: true });
+  const ledgerOptions = { validatedRoot: true, strictClock: true };
+  const state = portfolioState(recordsRoot, projects, options.now, ledgerOptions);
   const inputs = new Map();
   const block = (project, reason, change_id) => result.halts.push({ project, reason, ...(change_id && { change_id }) });
+  const governanceReason = "pending-governance";
+  const hasGovernanceStop = () => result.halts.some(({ reason }) => reason === governanceReason);
+  const currentEvidence = (project) => readObservationEvidence(recordsRoot, project, now, { liveGovernance: true });
+  const governanceBlocked = (project, evidence) => {
+    const pending = evidence.pending.filter(({ count }) => count > 0);
+    if (pending.length) result.halts.push({ project, reason: governanceReason, pending });
+    return pending.length > 0;
+  };
+  const governanceClear = (project) => {
+    try { return !governanceBlocked(project, currentEvidence(project)); }
+    catch {
+      block(project, "corrupt-state");
+      return false;
+    }
+  };
   for (const project of projects) {
     const { budget, circuit } = state.get(project);
-    if (failed.has(project)) block(project, "dirty-or-unverified-checkout");
-    else if (budget.error || circuit.error) block(project, "corrupt-state");
-    else if (budget.paused) block(project, "budget-paused");
-    else if (circuit.project.quarantined) block(project, "circuit-open");
-    else {
-      try {
-        const { data } = parseFrontmatter(readText(projectFile(vault, project, "PROJECT.md")));
-        const floor = roiFloor(data);
-        inputs.set(project, { floor, evidence: readObservationEvidence(recordsRoot, project, now) });
-      } catch { block(project, "corrupt-state"); }
+    if (failed.has(project)) {
+      block(project, "dirty-or-unverified-checkout");
+      continue;
     }
+    try {
+      const evidence = currentEvidence(project);
+      if (governanceBlocked(project, evidence)) continue;
+      if (budget.error || circuit.error) block(project, "corrupt-state");
+      else if (budget.paused) block(project, "budget-paused");
+      else if (circuit.project.quarantined) block(project, "circuit-open");
+      else {
+        const { data } = parseFrontmatter(readText(projectFile(vault, project, "PROJECT.md")));
+        inputs.set(project, { floor: roiFloor(data), evidence });
+      }
+    } catch { block(project, "corrupt-state"); }
   }
-  const allBlocked = () => halt(new Set(result.halts.map(({ reason }) => reason)).size === 1
-    ? result.halts[0].reason : "all-projects-blocked");
+  const allBlocked = () => {
+    if (hasGovernanceStop()) return halt(governanceReason);
+    const reasons = new Set(result.halts.map(({ reason }) => reason));
+    return halt(reasons.size === 1 ? result.halts[0].reason : "all-projects-blocked");
+  };
   if (!inputs.size) return allBlocked();
   let activeDrivers = 0;
   try {
@@ -265,9 +303,13 @@ export function heartbeat(root, options = {}, providers = {}) {
   if (plan.recommendation.briefs.length) {
     const latePause = paused();
     if (latePause) return halt(latePause);
+    const clear = new Set([...new Set(plan.recommendation.briefs.map(({ project }) => project))].filter(governanceClear));
+    const selected = plan.recommendation.briefs.filter(({ project }) => clear.has(project));
+    if (!selected.length) return allBlocked();
     return { ...result, action: "dispatch", reason: "eligible-next-briefs",
-      rationale: plan.recommendation.reason, selected: plan.recommendation.briefs };
+      rationale: plan.recommendation.reason, selected };
   }
+  if (hasGovernanceStop()) return halt(governanceReason);
   for (const project of inputs.keys()) {
     if (state.get(project).circuit.main_ci?.broken) {
       blockedNext.add(project);
@@ -287,7 +329,7 @@ export function heartbeat(root, options = {}, providers = {}) {
       const online = options.online ? normalizeEvidence((providers.online ?? onlineMainCi)(checkout)) : [];
       const retained = [...evidence.signals, ...normalizeEvidence(telemetry), ...local];
       const rows = [...online, ...retained.filter(({ kind }) => !options.online || kind !== "main-ci"),
-        ...headroomSignals(checkout.root), ...frictionSignals(recaps)];
+        ...headroomSignals(checkout.root, evidence.headroom), ...frictionSignals(recaps)];
       const current = new Map();
       for (const row of rows) {
         const item = signal(project, row, now);
@@ -309,19 +351,22 @@ export function heartbeat(root, options = {}, providers = {}) {
   return withLock(vault, () => {
     const latePause = paused();
     if (latePause) return halt(latePause);
-    const currentTime = options.now ?? new Date().toISOString();
-    const current = portfolioState(recordsRoot, projects, currentTime, { validatedRoot: true, strictClock: true });
+    const current = portfolioState(recordsRoot, projects, options.now, ledgerOptions);
     const staged = [];
     for (const project of inputs.keys()) {
       const { budget, circuit } = current.get(project);
       if (budget.error || circuit.error || budget.paused || circuit.project.quarantined || circuit.main_ci?.broken) continue;
+      if (!governanceClear(project)) continue;
       staged.push(...unseen(vault, project, eligible.filter((item) => item.project === project), circuit));
     }
+    if (hasGovernanceStop()) return halt(governanceReason);
     for (const item of staged.sort((a, b) => b.roi_metric.score - a.roi_metric.score).slice(0, cap)) {
       const file = safeVaultPath(vault, `projects/${item.project}/briefs/later/${item.change_id}.md`);
       atomicWrite(file, laterText(item, date.slice(0, 10)), { createOnly: true });
       result.proposed.push(item);
     }
-    return { ...result, reason: result.proposed.length ? "signals-proposed-to-later" : "signals-found-read-only" };
+    return result.proposed.length
+      ? { ...result, reason: "signals-proposed-to-later", next_action: vaultWriteNextAction }
+      : { ...result, reason: "signals-found-read-only" };
   });
 }

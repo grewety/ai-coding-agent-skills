@@ -20,8 +20,9 @@ Heartbeat returns schema version 1 with `action`, `reason`, `selected`,
 `projects`, `halts`, `signals` and `proposed`. `dispatch` is a recommendation
 to the Supervisor, which rechecks the grant, custody, governance and capacity
 before launch. `halt` reports a guard failure. `noop` leaves the train dormant.
-Place `wave-train.pause` in the records root for a global pause, or point an
-invocation at a separate marker with `--pause-file`. Only `--online` permits
+Place `wave-train.pause` in the records root for a global pause. A marker
+specified with `--pause-file` adds a second pause check. Either marker halts
+the invocation. Only `--online` permits
 the default provider to read failing main workflows through GitHub CLI.
 
 Set `roi_floor` in a project's `PROJECT.md` frontmatter to a value greater
@@ -38,10 +39,17 @@ a stable source `key`, numeric `baseline` and numeric `target`. Supported
 kinds are `main-ci`, `security` (open SAST or Dependabot findings),
 `ci-wall-time` (seconds) and `flaky-tests` (count). Recaps may also retain
 these rows in `signals`. Each pending entry gives a `kind` of `decision-card`
-or `halt` and a numeric `count`. Private causes and source keys stay out of
-the ledger. The local scan checks tracked package and file size thresholds
-and the active pitfalls count. Two measured recaps in the past 30 days can
-establish recurring operational friction.
+or `halt` and a nonnegative integer `count`. A positive count blocks dispatch
+and staging for that project, including on historical `--now` runs. With a
+pending stop and no dispatchable sibling, the heartbeat reports
+`pending-governance`. Private causes and source keys stay out of the ledger.
+
+Headroom signals target below 85% of the warning threshold. Override
+individual thresholds per project in the private record's optional
+`headroom_thresholds` object. Use positive integers with keys `skill-files`
+(default 46), `script-bytes` (49,500), `spec-bytes` (38,250) or
+`pitfalls-count` (13). Invalid overrides block the project. Two measured
+recaps in the past 30 days can establish recurring operational friction.
 
 The digest covers the UTC day or the latest seven UTC dates through now.
 Use `--since YYYY-MM-DD` to select the start. Use `--json` for structured
@@ -50,6 +58,13 @@ Verified shipped notes can carry an `roi_result` JSON object with `metric`,
 `unit`, `baseline` and measured `actual`. Recaps can carry the same fields
 and `change_id` in `roi_results`. The ledger reports measured deltas from
 known metrics and omits titles, private paths, raw evidence and free-form causes.
+
+`--propose-later` and `portfolio-digest --write` leave vault changes uncommitted.
+After either command writes in the primary vault checkout, the next heartbeat
+halts with `dirty-or-unverified-wiki-checkout` until the primary is clean.
+Review and commit the changes under the vault's existing authority, or run
+write commands in a linked vault worktree. Successful writes report the next
+step in `next_action` in JSON or as a note in the digest's text output.
 
 ### Optional scheduling
 

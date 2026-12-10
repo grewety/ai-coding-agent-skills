@@ -285,5 +285,16 @@ Treat invalid output or command failure as a stop.
 The examples only check local state. Add `--propose-later` only with vault
 write authority. Use `portfolio-digest --all-projects --period weekly` for
 periodic observations and add `--write` only for an authorized ledger update.
+Both write commands leave vault changes uncommitted. A subsequent heartbeat
+halts with `dirty-or-unverified-wiki-checkout` if those writes leave the
+primary vault checkout dirty. Follow the write result's next step and review
+and commit the vault changes under the held authority. Use a linked vault
+worktree for writes when keeping the primary checkout clean.
+
+An invocation-specific pause marker adds to the global records-root marker.
+Either marker halts the invocation. Positive pending Decision Card or halt
+counts exclude that project. If no healthy sibling is dispatchable, stop
+on `pending-governance`.
+
 Apply the [measured ROI gate](self-improvement-loop.md#measured-roi-and-keep-or-revert)
 to a promoted improvement before recommending merge.

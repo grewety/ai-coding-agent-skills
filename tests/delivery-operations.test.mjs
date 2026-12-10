@@ -52,7 +52,7 @@ async function portfolioFixture(t) {
   const outcome = (project, change, event, result, stage = "verification", ...flags) =>
     portfolio("circuit-record", ["--project", project, "--change", change, "--event", event,
       "--outcome", result, "--stage", stage, "--reason", event + " evidence", ...flags]);
-  return { invoke, put, records, vault, repositories, portfolio, plan, budget, outcome };
+  return { invoke, put, records, vault, primary, repositories, portfolio, plan, budget, outcome };
 }
 
 const scheduled = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
@@ -77,10 +77,20 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.equal(onlineCalls, 0);
   assert.equal(heartbeat(vault, { ...options, online: true }, providers).action, "noop");
   assert.equal(onlineCalls, 1);
+  const extraPause = path.join(records, "scheduler.pause");
   await write(records, "wave-train.pause", "");
-  assert.equal(heartbeat(vault, { ...options, online: true }, providers).reason, "pause-file");
+  const pauseOptions = { ...options, online: true, "pause-file": extraPause };
+  const globallyPaused = heartbeat(vault, pauseOptions, providers);
+  assert.equal(globallyPaused.action, "halt");
+  assert.equal(globallyPaused.reason, "pause-file");
   assert.equal(onlineCalls, 1);
   await rm(path.join(records, "wave-train.pause"));
+  await write(records, "scheduler.pause", "");
+  const locallyPaused = heartbeat(vault, pauseOptions, providers);
+  assert.equal(locallyPaused.action, "halt");
+  assert.equal(locallyPaused.reason, "pause-file");
+  assert.equal(onlineCalls, 1);
+  await rm(extraPause);
   const alpha = await put("alpha", "alpha-next");
   const beta = await put("beta", "beta-next");
   await put("beta", "governance", { gate: "human-required", priority: 999 });
@@ -104,6 +114,77 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.equal(portfolio("heartbeat", args).action, "halt");
   outcome("beta", beta, "fail-3", "fail");
   assert.equal(portfolio("heartbeat", ["--project", "beta"]).reason, "circuit-open");
+});
+
+fixtureTest("heartbeat blocks pending governance while allowing an eligible sibling to dispatch", async (t) => {
+  const { put, records, vault, portfolio } = await portfolioFixture(t);
+  const name = "portfolio-alpha-signals.json";
+  const alpha = ["--project", "alpha"];
+  const record = {
+    schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:05:00Z",
+    signals: [{ kind: "flaky-tests", key: "regression", baseline: 2, target: 0 }],
+    pending: [{ kind: "decision-card", count: 1 }, { kind: "halt", count: 2 }],
+  };
+  const awaitingDecision = { project: "alpha", reason: "pending-governance", pending: record.pending };
+  const alphaId = await put("alpha", "alpha-next");
+  await write(records, name, JSON.stringify(record));
+  const only = portfolio("heartbeat", alpha);
+  assert.equal(only.action, "halt");
+  assert.equal(only.reason, "pending-governance");
+  assert.deepEqual(only.halts, [awaitingDecision]);
+  assert.deepEqual(only.selected, []);
+  const noDispatchableSibling = portfolio("heartbeat", ["--all-projects"]);
+  assert.equal(noDispatchableSibling.action, "halt");
+  assert.equal(noDispatchableSibling.reason, "pending-governance");
+  const betaId = await put("beta", "beta-next");
+  const mixed = portfolio("heartbeat", ["--all-projects"]);
+  assert.equal(mixed.action, "dispatch");
+  assert.deepEqual(mixed.selected.map(({ changeId }) => changeId), [betaId]);
+  assert.deepEqual(mixed.halts, [awaitingDecision]);
+
+  await rm(path.join(vault, "projects/alpha/briefs/next", `${alphaId}.md`));
+  record.updated_at = "2026-01-12T12:00:00Z";
+  await write(records, name, JSON.stringify(record));
+  const noStaging = portfolio("heartbeat", [...alpha, "--propose-later"]);
+  assert.equal(noStaging.action, "halt");
+  assert.equal(noStaging.reason, "pending-governance");
+  assert.deepEqual(noStaging.proposed, []);
+  const later = path.join(vault, "projects/alpha/briefs/later");
+  assert.deepEqual((await readdir(later)).filter((name) => name.endsWith(".md")), []);
+
+  await write(records, name, JSON.stringify({ ...record, pending: [{ kind: "halt", count: 0 }] }));
+  const { heartbeat } = await loadWiki("wiki-heartbeat");
+  const lateStop = heartbeat(vault, { project: "alpha", "records-root": records, now: record.updated_at,
+    "propose-later": true }, {
+    local: () => {
+      writeFileSync(path.join(records, name), JSON.stringify(record));
+      return [];
+    },
+  });
+  assert.equal(lateStop.action, "halt");
+  assert.deepEqual(lateStop.halts, [awaitingDecision]);
+  assert.deepEqual(lateStop.proposed, []);
+  assert.deepEqual((await readdir(later)).filter((name) => name.endsWith(".md")), []);
+});
+
+fixtureTest("heartbeat accepts bounded ledger clock skew and rejects events beyond it", async (t) => {
+  const { put, records, portfolio, budget } = await portfolioFixture(t);
+  const id = await put("alpha", "alpha-next");
+  const select = ["--project", "alpha"];
+  const ahead = new Date(Date.now() + 30_000).toISOString();
+  budget([...select, "--record-run", "cross-host-clock"], ahead);
+  const accepted = portfolio("heartbeat", select, null);
+  assert.equal(accepted.action, "dispatch");
+  assert.equal(accepted.selected[0].changeId, id);
+  budget([...select, "--daily-runs", "1"], ahead);
+  assert.equal(portfolio("heartbeat", select, null).reason, "budget-paused");
+  const name = "portfolio-alpha-budget.json";
+  const ledger = JSON.parse(await read(records, name));
+  ledger.entries[0].at = Date.now() + 120_000;
+  await write(records, name, JSON.stringify(ledger));
+  const corrupt = portfolio("heartbeat", select, null);
+  assert.equal(corrupt.action, "halt");
+  assert.equal(corrupt.reason, "corrupt-state");
 });
 
 fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds Later writes", async (t) => {
@@ -154,6 +235,17 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
   const signalByKind = (kind) => found.signals.find((item) => item.kind === kind);
   assert.equal(signalByKind("ci-wall-time").roi_metric.baseline, 100);
   assert.equal(signalByKind("security").gate, "human-required");
+  assert.deepEqual(signalByKind("skill-files").roi_metric,
+    { metric: "skill-files", baseline: 46, target: 39, delta: 7, unit: "files", score: 7 / 46 });
+  assert.ok(signalByKind("script-bytes").roi_metric.target < 49_500 * 0.85);
+  assert.ok(signalByKind("script-bytes").roi_metric.score >= 0.15);
+  const privateConfig = "portfolio-alpha-signals.json";
+  const evidence = JSON.parse(await read(records, privateConfig));
+  await write(records, privateConfig, JSON.stringify({ ...evidence, headroom_thresholds: { "script-bytes": 50_001 } }));
+  assert.ok(!portfolio("heartbeat", args).signals.some(({ kind }) => kind === "script-bytes"));
+  await write(records, privateConfig, JSON.stringify({ ...evidence, headroom_thresholds: { "script-bytes": "50001" } }));
+  assert.equal(portfolio("heartbeat", args).reason, "corrupt-state");
+  await write(records, privateConfig, JSON.stringify(evidence));
   for (const [lane, kind] of [["now", "main-ci"], ["next", "security"], ["later", "flaky-tests"], ["parked", "script-bytes"]]) {
     await put("alpha", `${lane}-duplicate`, { status: "parked", signal_key: signalByKind(kind).signal_key.toUpperCase() }, lane);
   }
@@ -163,6 +255,7 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
   const staged = portfolio("heartbeat", [...args, "--propose-later", "--max-proposals", "2"]);
   assert.equal(staged.reason, "signals-proposed-to-later");
   assert.equal(staged.proposed.length, 2);
+  assert.match(staged.next_action, /linked vault worktree.*primary checkout clean/);
   assert.deepEqual(new Set(staged.signals.map(({ kind }) => kind)),
     new Set(["ci-wall-time", "spec-bytes", "pitfalls-count", "skill-files"]));
   for (const item of staged.proposed) {
@@ -171,6 +264,9 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     assert.deepEqual(JSON.parse(note.match(/^roi_metric: (.+)$/m)[1]), item.roi_metric);
     assert.ok(item.roi_metric.score >= 0.1);
   }
+  const remaining = portfolio("heartbeat", [...args, "--propose-later"]);
+  assert.equal(remaining.proposed.length, 1);
+  assert.ok(remaining.proposed[0].roi_metric.score >= 0.15);
   assert.equal(portfolio("heartbeat", [...args, "--propose-later"]).reason, "roi-floor-not-met");
   const projectNote = "projects/alpha/PROJECT.md";
   await write(vault, projectNote, (await read(vault, projectNote)).replace(/^---\r?\n/, "---\nroi_floor: NaN\n"));
@@ -211,9 +307,30 @@ fixtureTest("portfolio digest renders measured outcomes, budget, circuits and pe
   assert.deepEqual(alpha.pending, [{ kind: "decision-card", count: 2 }, { kind: "halt", count: 1 }]);
   const rendered = invoke("portfolio-digest", "--all-projects", "--records-root", records,
     "--now", "2026-01-12T12:00:00Z", "--write");
-  assert.equal(rendered.trimEnd(), (await read(vault, relative)).trimEnd());
+  assert.ok(rendered.startsWith((await read(vault, relative)).trimEnd()));
+  assert.match(rendered, /Review and commit the vault changes before the next heartbeat/);
   assert.match(rendered, /30 seconds improvement/);
   assert.doesNotMatch(rendered + JSON.stringify(weekly), /private-user|token\.txt|Users\\/);
+});
+
+fixtureTest("heartbeat reports dirty primary checkout after authorized vault writes", async (t) => {
+  const { primary, records, portfolio } = await portfolioFixture(t);
+  const args = ["--project", "alpha", "--root", primary];
+  await write(records, "portfolio-alpha-signals.json", JSON.stringify({
+    schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:00:00Z",
+    signals: [{ kind: "flaky-tests", key: "measured", baseline: 2, target: 0 }], pending: [],
+  }));
+  const staged = portfolio("heartbeat", [...args, "--propose-later"]);
+  assert.equal(staged.proposed.length, 1);
+  assert.match(staged.next_action, /Review and commit/);
+  assert.equal(portfolio("heartbeat", args).reason, "dirty-or-unverified-wiki-checkout");
+  const note = path.join(primary, "projects/alpha/briefs/later", `${staged.proposed[0].change_id}.md`);
+  await rm(note);
+  assert.equal(portfolio("heartbeat", args).action, "noop");
+
+  const digest = portfolio("portfolio-digest", [...args, "--write"]);
+  assert.match(digest.next_action, /Review and commit/);
+  assert.equal(portfolio("heartbeat", args).reason, "dirty-or-unverified-wiki-checkout");
 });
 
 fixtureTest("portfolio ranking rounds across repositories, honors priorities and keeps overlap local", async (t) => {
