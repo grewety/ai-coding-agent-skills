@@ -684,14 +684,15 @@ export function checkMatrixParity(repo, { fail }) {
     fail(ci + " OS coverage disagrees with tests/workflow-hardening.test.mjs");
   }
   const expectedShardCounts = new Map([
-    ["macos-latest", { count: 2, label: "two" }],
+    ["macos-latest", { count: 1, label: "one" }],
     ["windows-latest", { count: 8, label: "eight" }],
   ]);
   for (const os of actualOS) {
     const shards = include.filter(entry => entry.os === os).map(({ shard, total_shards }) => [shard, total_shards]);
     const expectedCount = expectedShardCounts.get(os);
     if (expectedCount && shards.length !== expectedCount.count) {
-      fail(ci + " must schedule " + expectedCount.label + " " + os + " shards");
+      const unit = expectedCount.count === 1 ? "job" : "shards";
+      fail(ci + " must schedule " + expectedCount.label + " " + os + " " + unit);
     }
     const coverage = Array.from({ length: shards.length }, (_, index) => [index + 1, shards.length]);
     if (!same([...shards].sort(([a], [b]) => a - b), coverage)) {
