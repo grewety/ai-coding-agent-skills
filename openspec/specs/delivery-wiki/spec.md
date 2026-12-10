@@ -29,7 +29,7 @@ Both roots SHALL use portable AGENTS.md, track portable instructions/IDs only, v
 - THEN keep roots, verify pre-write; no pointer-derived authority/execution
 
 ### Requirement: Keep release lanes and stable brief identity
-One-page `briefs/{now,next,later,parked}/briefs/shipped/YYYY-MM` SHALL keep lowercase ULID name through move/proposal/issue/shipment
+1-page `briefs/{now,next,later,parked}` & `briefs/shipped/YYYY-MM` SHALL keep lowercase ULID name through move/proposal/issue/shipment
 #### Scenario: Create and move a brief
 - WHEN operator authors readable-slug brief
 - THEN trusted OpenSpec namer once; exclusively create `briefs/<lane>/<change_id>.md`: stable ID/lane/status/stage/null github_issue/prs/next_action/worktree_head/updated; moves/retries keep ID/lane agreement
@@ -389,7 +389,7 @@ Wiki SHALL store public-identity claim records/authors/committers at `claims/<ch
 - THEN adopt uncertain push only on observed tip/pending OID match; audit intervening change commits; foreign append/rewrite/missing held record: claim-lost
 #### Scenario: A lease is observed or renewed
 - WHEN record check/eligible renewal, custody unchanged
-- THEN enforce schema/time order/versioned TTLs: 2h working/publication, ≤24h blocked; independent remote clock/15min skew/explicit override if missing. Supervisor checks ≥30min; failed renewals at risk until expiry
+- THEN enforce schema/time order/versioned TTLs: 2h working/publication, ≤24h blocked; independent remote clock/15min skew/explicit override if missing. Supervisor checks ≤30m apart; failed renewals at risk until expiry
 #### Scenario: A claim needs recovery
 - WHEN claim expires in Now/after unpublished shipment, revoked or ends in Now with push/open PR
 - THEN require operator card bound to observed OID/successor/branch/PR; log/recover pushes, reuse open PRs, rebuild local proof; auto-replace/log only expired Parked/Later/Next leases without in-flight work

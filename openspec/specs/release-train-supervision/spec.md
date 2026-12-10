@@ -202,13 +202,13 @@ Train SHALL gate Later operational promotion on auto_promote_loop_improvements; 
 ### Requirement: Explicit short Wave-Train invocation
 Supervisor SHALL accept explicit wave-train with optional project/bounded overrides. Plain invocation: manual single-decision, no train grant
 #### Scenario: Explicit defaults
-- WHEN adopted `wave-train [<project>] via /release-train-supervisor or $release-train-supervisor`
+- WHEN adopted `wave-train [<project>]` via `/release-train-supervisor` or `$release-train-supervisor`
 - THEN default ≤3 waves/6 wall hours/operational auto-promotion/wave-train.pause in verified private records root; allow valid overrides; verify bounded revocable grant/separate phase grant pre-dispatch
 #### Scenario: Plain resume
 - WHEN no wave-train
 - THEN manual resume/Decision Card; no train grant
 #### Scenario: Explicit overrides
-- WHEN valid `max-waves=<n>`, `max-wall-hours=<h> or auto-promote=true|false`
+- WHEN valid `max-waves=<n>`, `max-wall-hours=<h>` or `auto-promote=true|false`
 - THEN apply project bounds; honor explicit long-form overrides
 #### Scenario: Rejected overrides
 - WHEN bad values (e.g. auto-promote=flase), duplicate/conflicting flags or unknown keys
