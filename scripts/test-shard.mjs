@@ -94,7 +94,11 @@ const hotspotGroups = new Map([
   ]],
   ["darwin/2", macosReplayCohorts[0].flatMap(left => macosReplayCohorts[1].map(right => [left, right]))],
   ["darwin/4", [
-    wave55Hotspots,
+    // Keep Candidate Review apart from the other hotspots while leaving
+    // those three suites free to share a shard if future weights require it.
+    ["review-candidate.test.mjs", "delivery-operations.test.mjs"],
+    ["review-candidate.test.mjs", "delivery-operations-supervisor.test.mjs"],
+    ["review-candidate.test.mjs", readonlySuite],
     ...macosHotspots,
     [readonlySuite, "low-touch-delivery.test.mjs"],
     [readonlySuite, "review-incremental.test.mjs"],
@@ -226,8 +230,8 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   const priority = name => {
     if (layout !== "darwin/4") return 0;
     if (macosFourShardAnchors.has(name)) return 2;
-    // Reserve its eligible shard before the other Wave 55 suites can fill it.
-    return Number(name === readonlySuite);
+    // Place Supervisor before the remaining hotspots to spread the current layout.
+    return Number(name === "delivery-operations-supervisor.test.mjs");
   };
   jobs.sort((a, b) => priority(b.name) - priority(a.name) || b.duration - a.duration);
   const separate = hotspotGroups.get(layout) ?? [];

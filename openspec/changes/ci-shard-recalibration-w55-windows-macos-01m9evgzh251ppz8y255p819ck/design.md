@@ -10,7 +10,7 @@ Use the hosted file spans in milliseconds from Wave 53 PR #476 (run `48431027423
 
 ## Placement
 
-Keep the existing native hotspot constraints and add mutual separation for the four suites identified in the proposal. On macOS, place Read-Only Review after the existing four anchors. That reserves its eligible shard before the other hotspots can use it. Windows retains its current anchor and companion search.
+Keep the existing native hotspot constraints. Windows keeps the four suites identified in the proposal on distinct shards through its anchor and companion search. On macOS, place Supervisor after the existing four anchors and separate Candidate Review from the other three hotspots. The recalibrated loads place all four on distinct shards while the scheduler retains flexibility for future calibrations.
 
 ## Verification
 
@@ -26,9 +26,13 @@ The table shows each shard's summed estimate, estimated two-lane peak, and two-l
 | Windows 6/8 | 8 | 277600 | 141600 | 132543 | 137077 | 145474 |
 | Windows 7/8 | 13 | 277500 | 139100 | 126031 | 148707 | 144838 |
 | Windows 8/8 | 5 | 278000 | 143900 | 149647 | 128084 | 159189 |
-| macOS 1/4 | 16 | 275900 | 138000 | 141486 | 135167 | 135600 |
-| macOS 2/4 | 17 | 275900 | 138000 | 148871 | 105386 | 149819 |
-| macOS 3/4 | 21 | 275900 | 138000 | 137176 | 96410 | 160842 |
-| macOS 4/4 | 21 | 275800 | 137900 | 118453 | 144053 | 151605 |
+| macOS 1/4 | 19 | 275900 | 138000 | 143892 | 126810 | 137476 |
+| macOS 2/4 | 18 | 275900 | 138000 | 148871 | 106001 | 149819 |
+| macOS 3/4 | 20 | 275900 | 138000 | 132507 | 105472 | 160373 |
+| macOS 4/4 | 18 | 275800 | 137900 | 121085 | 142730 | 150250 |
 
-The Windows Wave 55 peak is the 222,557 ms span of Delivery Operations alone, 2,443 ms below the 225,000 ms target. Its estimated companion lane carries 98,000 ms. Protected Finish has an estimated 138,400 ms companion lane under the updated 140,000 ms ceiling. The highest summed replay workload is 312,479 ms on Windows and 321,671 ms on macOS. Hosted follow-up is needed to measure actual CI wall time.
+Hosted run `48453230824` measured `delivery-operations.test.mjs` at 222,557 ms on `windows-latest (4/8)`. The phase brief's informal estimate was approximately 199,000–211,000 ms. The replay's 222,557 ms peak is the exact single-file span. The two-lane model excludes setup, build, and contention.
+
+The new layout removes the co-location of Delivery Operations, Candidate Review, and Read-Only Review from the shard that took 324 seconds in Wave 55. The 222,557 ms file span leaves about 2.4 seconds for all remaining job overhead within the 3m45s hosted target. Reaching that target will require fixture-sharding `delivery-operations.test.mjs` in a follow-up wave and measuring comparable hosted job wall time.
+
+The estimated companion lane carries 98,000 ms for Delivery Operations and 138,400 ms for Protected Finish, with ceilings of 105 and 145 seconds respectively. The highest summed replay workload is 312,479 ms on Windows and 320,689 ms on macOS. Replay ceilings are 235 seconds for the two-lane peak and 325 seconds for summed work on Windows, and 175 and 340 seconds respectively on macOS.

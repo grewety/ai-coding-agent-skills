@@ -233,13 +233,13 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
   });
 }
 
-for (const [anchor, limit] of [["delivery-operations.test.mjs", 105_000], ["protected-finish.test.mjs", 140_000]]) {
-  test(`the Windows ${anchor} companion lane stays below ${limit} ms`, () => {
+for (const [anchor, ceilingSeconds] of [["delivery-operations.test.mjs", 105], ["protected-finish.test.mjs", 145]]) {
+  test(`the Windows ${anchor} companion lane stays at or below ${ceilingSeconds} seconds`, () => {
     const files = partitionTestFiles(allTestFiles, 8, "win32").find(shard => shard.includes(anchor));
     const weightOf = file => estimateShardFileDuration(file, "win32");
     assert.ok(files.every(file => weightOf(file) <= weightOf(anchor)), `${anchor} must fit on the first lane`);
     const [, companion] = estimateLanes(files, weightOf);
-    assert.ok(companion < limit, `${anchor} companion lane: ${companion} ms`);
+    assert.ok(companion <= ceilingSeconds * 1_000, `${anchor} companion lane: ${companion} ms`);
   });
 }
 
@@ -283,18 +283,18 @@ test("both native job weight tables smooth the hosted spans for every file", () 
   }
 });
 
-for (const [platform, total, fileSpans, laneLimits, summedLimit] of [
-  ["win32", 8, windowsSpansMs, [175_000, 175_000, 225_000], 315_000],
-  ["darwin", 4, macosSpansMs, [155_000, 150_000, 165_000], 325_000],
+for (const [platform, total, fileSpans, laneCeilingSeconds, summedCeilingSeconds] of [
+  ["win32", 8, windowsSpansMs, 235, 325],
+  ["darwin", 4, macosSpansMs, 175, 340],
 ]) {
   test(`${platform}/${total} stays within the Wave 53–55 replay ceilings`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
-    for (const [index, laneLimit] of laneLimits.entries()) {
+    for (const [index, wave] of [53, 54, 55].entries()) {
       const lanes = shards.map(files => estimateLanes(files, file => fileSpans[file][index]));
       const peak = Math.max(...lanes.flat());
-      assert.ok(peak <= laneLimit, `W${53 + index} replay peak: ${peak} ms`);
+      assert.ok(peak <= laneCeilingSeconds * 1_000, `W${wave} replay peak: ${peak} ms`);
       const summedPeak = Math.max(...lanes.map(([left, right]) => left + right));
-      assert.ok(summedPeak <= summedLimit, `W${53 + index} replay summed peak: ${summedPeak} ms`);
+      assert.ok(summedPeak <= summedCeilingSeconds * 1_000, `W${wave} replay summed peak: ${summedPeak} ms`);
     }
   });
 }

@@ -17,6 +17,8 @@ In Wave 55, Windows shard 4/8 took 324 seconds and shard 7/8 took 175 seconds. T
 
 ## Scope
 
-All 75 suites still run once per platform across eight Windows jobs and four macOS jobs. The workflow and current OpenSpec requirements retain their existing contract, so this change has no spec deltas.
+The scope includes `scripts/shard-weights.json`, `scripts/test-shard.mjs`, `tests/test-shard.test.mjs`, and the OpenSpec change artifacts. All 75 suites still run once per platform across eight Windows jobs and four macOS jobs.
+
+The `native-test-scheduling` delta updates the Deterministic native CI job shards requirement with the new calibration, hotspot placement, and replay limits.
 
 The Driver's authority covers local changes, verification, and one commit. The Supervisor owns review and remote delivery.
