@@ -173,17 +173,14 @@ unqualified. [Native Windows pilot record](../skills/delivery-operations/release
 
 ### Visible Supervisor rotation and permission modes
 
-After qualifying startup, ingestion, focus and close, create the successor
-in the verified wiki workspace. Choose a new terminal or split the exact
-workspace pane. `COMMAND` is the approved fresh native client invocation.
-Request foreground focus as part of the authorized rotation.
-
-```text
-ORCA terminal create --worktree WORKSPACE --command COMMAND --json
-ORCA terminal split --terminal WIKI_TERMINAL --direction vertical --command COMMAND --json
-ORCA terminal set-pane-title --terminal SUCCESSOR --title Supervisor --json
-ORCA terminal switch --terminal SUCCESSOR --json
-```
+After qualifying startup, ingestion, focus and close against your installed
+`ORCA skills get orca-cli` guide, open the successor in a new visible pane in
+the verified wiki workspace (for example via Orca's upstream `terminal create`,
+`terminal split`, `terminal set-pane-title`, and `terminal switch` subcommands;
+confirm exact option spellings in your installed `ORCA skills get orca-cli`
+guide and [orca.md](../skills/delivery-operations/release-train-supervisor/references/orca.md)
+before automating them). Request foreground focus as part of the authorized
+rotation.
 
 Verify the fresh native turn, exact handover ingestion and focus. Pass the
 verified predecessor handle as `prior_supervisor_handle`. The successor
@@ -249,8 +246,11 @@ agent. Keep a separate 180–360 second fallback, using 180–240 seconds for
 short phases and 300–360 seconds for implementation or multi-packet review.
 Verify native acceptance and rearm while work remains active. Direct a
 qualified `herdr agent prompt` to the bound agent when relaying an authorized
-short trigger. Inspect all panes before using `herdr tab close` on a verified
-stale Supervisor-only tab. Use the exact pane route if others share the tab.
+short trigger. Inspect all panes and confirm exact syntax in the installed
+Herdr CLI help before closing a verified stale Supervisor-only tab (such as
+`herdr tab close`); use the exact pane-handle retirement route in
+[herdr.md](../skills/delivery-operations/release-train-supervisor/references/herdr.md)
+whenever other panes share the tab.
 [Herdr agent automation](https://herdr.dev/tui/docs/agent-automation/)
 
 ### Native Windows Herdr Core
