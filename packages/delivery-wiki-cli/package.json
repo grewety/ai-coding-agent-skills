@@ -1,6 +1,6 @@
 {
   "name": "@grewety/delivery-wiki",
-  "version": "1.15.2",
+  "version": "1.16.0",
   "description": "Preview, initialize and operate a portable Markdown delivery wiki",
   "homepage": "https://github.com/grewety/ai-coding-agent-skills#quick-start-delivery-wiki-bootstrap",
   "keywords": ["delivery-wiki", "openspec", "obsidian", "release-train", "ai-agents"],

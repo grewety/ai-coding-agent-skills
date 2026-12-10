@@ -6,6 +6,7 @@ import {
 } from "./lib.mjs";
 import { checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
+import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
 
 export function briefNew(root, values, { fixture, mint = generateChangeId } = {}) {
   const project = requireProject(root, values.project, "brief-new");
@@ -37,21 +38,29 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const destination = activeBriefPath(root, project, lane, changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
+  const { data } = parseFrontmatter(original.bytes.toString("utf8"));
+  if (lane === "next" || lane === "now") {
+    const blocker = checkIssueIntakeAdmission(root, project, data, { online: values.online, gh: fixture?.issueGh });
+    if (blocker) throw new Error("Cannot promote GitHub issue brief: " + blocker);
+  }
   if (path.resolve(source) === path.resolve(destination)) {
-    checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
+    checkLaneCustody(root, values, data.owner, { dryRun, checkLocal, fixture });
     return `[dry-run] brief-move: no-op (${relFrom} is already in ${lane})`;
   }
   if (existsSync(destination)) {
     throw new Error(`Destination already exists: ${relTo}`);
   }
   const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: move ${changeId} to ${lane}`, original, fixture);
-  checkLaneCustody(root, values, parseFrontmatter(original.bytes.toString("utf8")).data.owner, { dryRun, checkLocal, fixture });
+  checkLaneCustody(root, values, data.owner, { dryRun, checkLocal, fixture });
   if (dryRun) {
     return `[dry-run] brief-move: ${relFrom} -> ${relTo}`;
   }
   let text = original.bytes.toString("utf8");
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", lane);
+  if ((lane === "next" || lane === "now") && Object.hasOwn(data, "source_issue_sha256")) {
+    text = upsertField(text, "status", "ready");
+  }
   text = upsertField(text, "updated", todayUtc());
   const written = updateAndMove(root, source, destination, original, text, checkRevision, Boolean(commit));
   commit?.(written, checkRevision);

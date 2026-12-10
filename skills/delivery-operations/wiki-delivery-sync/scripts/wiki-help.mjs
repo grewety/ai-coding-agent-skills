@@ -52,6 +52,7 @@ Commands:
   circuit-reset   Reset a project or brief failure streak
   wave-recap  Audit retained wave verification and friction evidence
   heartbeat   Check for dispatchable work and measure improvement signals offline
+  issue-intake  Review GitHub issue approval and optionally create brief skeletons
   portfolio-digest  Render a daily or weekly Portfolio Improvement Ledger
   doctor      Run local preflight; use --online to check GitHub authentication
 
@@ -59,6 +60,12 @@ Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
 `;
 
 export const subcommandHelp = {
+  "issue-intake": `Usage:
+  node scripts/wiki.mjs issue-intake --project <name> [--online | --input <json-file>] [--write] [--max-proposals <n>] [--json] [--root <dir>]
+
+Offline and read-only by default. --input replays issue snapshots. --online reads GitHub.
+--write creates at most five missing briefs by default. Only live approval can create Next briefs.
+`,
   heartbeat: `Usage:
   node scripts/wiki.mjs heartbeat [--all-projects | --project <name>] [--online] [--propose-later] [--max-proposals <n>] [--pause-file <path>] [--records-root <dir>] [--max-drivers <n>] [--now <iso>] [--root <dir>] [--json]
 
@@ -117,13 +124,14 @@ foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-bloc
 ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
 
   "brief-move": `Usage:
-  node scripts/wiki.mjs brief-move --project <name> --change-id <id> --lane <lane> [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>]
+  node scripts/wiki.mjs brief-move --project <name> --change-id <id> --lane <lane> [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--online] [--root <dir>]
 
 Description:
   Move an active brief across now/next/later/parked via git mv without renaming.
 
 Options:
   --dry-run                Preview the move without modifying files or acquiring the lock
+  --online                 Recheck GitHub approval when moving a pinned issue brief to Next or Now
   --expected-sha <sha256>  Compare-and-swap guard against concurrent edits (64-char SHA-256 of source file)
   --expected-head <oid>   Require the current wiki HEAD to match the verified commit
   --upstream-ref <ref>   Read a refreshed refs/remotes/... ref for --expected-upstream

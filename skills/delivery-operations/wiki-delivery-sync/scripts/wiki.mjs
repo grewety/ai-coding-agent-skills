@@ -39,6 +39,7 @@ import { planWave, renderRecap, renderView, renderWavePlan, waveHandover, watchC
 export { DEFAULT_RECAP_MAX_CHARS, renderRecap } from "./wiki-wave.mjs";
 import { auditWave, portfolioDigest, renderPortfolioDigest, writeWaveRecap } from "./wiki-wave-recap.mjs";
 import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-heartbeat.mjs";
+import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
@@ -61,6 +62,7 @@ function parseWikiArgs(args) {
     options: {
       ...portfolioArgs,
       ...observationArgs,
+      input: { type: "string" },
       root: { type: "string" },
       project: { type: "string" },
       repository: { type: "string" },
@@ -185,6 +187,7 @@ function main() {
 
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
+    if (command === "issue-intake") return runIssueIntake(selectedRoot, parsed, optionNames);
     if (command === "heartbeat" || command === "portfolio-digest") {
       validateObservationArgs(command, optionNames, positionals);
       const result = command === "heartbeat" ? heartbeat(selectedRoot, values) : portfolioDigest(selectedRoot, values);
@@ -193,8 +196,8 @@ function main() {
       console.log(output);
       return;
     }
-    if (optionNames.some((name) => name !== "online" && Object.hasOwn(observationArgs, name))) {
-      throw new Error("Heartbeat and digest options require their respective command.");
+    if (optionNames.some((name) => name === "input" || (name !== "online" && Object.hasOwn(observationArgs, name)))) {
+      throw new Error("Observation options require their respective command.");
     }
     if (portfolioCommands.includes(command)) {
       const result = runPortfolioCommand(selectedRoot, command, values, optionNames, positionals);

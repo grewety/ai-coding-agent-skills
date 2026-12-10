@@ -32,6 +32,10 @@ The 1.15.0 inventory adds `scripts/wiki-heartbeat.mjs` to the starter and
 runtime ownership manifest. The 1.14.0 manifest remains a supported upgrade
 source. Reconcile a user-owned file at the new module path before applying.
 
+The 1.16.0 inventory adds `scripts/wiki-issue-intake.mjs`. A wiki with the
+pre-intake ownership inventory can preview the additional module and the
+updated runtime and manifest together.
+
 Tracked `_meta/baseline/<generation>.json` records the skill version, sorted
 vault-relative starter hashes, baseline revision, event time and any preserved
 unmanaged differences. A missing file is recorded as missing. For differing

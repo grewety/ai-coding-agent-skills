@@ -1,4 +1,5 @@
 import { fixtureTest } from "./test-shards.mjs";
+import "./wiki-issue-intake.mjs";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";

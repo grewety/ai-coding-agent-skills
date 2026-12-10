@@ -19,7 +19,8 @@ const extractedScripts = ["scaffold-paths.mjs", "wiki-briefs.mjs", "wiki-publica
 const envProbeScript = "wiki-env-probe.mjs";
 const portfolioScript = "wiki-portfolio.mjs";
 const heartbeatScript = "wiki-heartbeat.mjs";
-const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts, envProbeScript, portfolioScript, heartbeatScript];
+const issueIntakeScript = "wiki-issue-intake.mjs";
+const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts, envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript];
 const bootstrapPath = "scripts/bootstrap.mjs";
 const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
 const runtimePreClaims = [...runtimeV16, bootstrapPath];
@@ -28,13 +29,14 @@ const runtimePreExtraction = [...runtimePreHygiene, ...hygieneScripts.map((name)
 const runtimePreEnvProbe = [...runtimePreExtraction, ...extractedScripts.map((name) => `scripts/${name}`)];
 const runtimePrePortfolio = [...runtimePreEnvProbe, `scripts/${envProbeScript}`];
 const runtimePreHeartbeat = [...runtimePrePortfolio, `scripts/${portfolioScript}`];
-const runtimeNames = [...runtimePreHeartbeat, `scripts/${heartbeatScript}`];
+const runtimePreIssueIntake = [...runtimePreHeartbeat, `scripts/${heartbeatScript}`];
+const runtimeNames = [...runtimePreIssueIntake, `scripts/${issueIntakeScript}`];
 const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
 const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
 const ownershipPath = "scripts/runtime-manifest.json";
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.15.2";
+const skillVersion = "1.16.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hexHash = /^[a-f0-9]{64}$/;
 const portablePath = (name) => typeof name === "string" &&
@@ -159,7 +161,8 @@ function baselineHistory(root) {
         !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
           !manifest.some(({ path }) => path === entry.path) ||
           (record.skill_version === "1.6.0" ? runtimeV16 :
-            manifest.some(({ path }) => path === "scripts/scaffold-paths.mjs") ? runtimeNames :
+            manifest.some(({ path }) => path === `scripts/${issueIntakeScript}`) ? runtimeNames :
+              manifest.some(({ path }) => path === "scripts/scaffold-paths.mjs") ? runtimePreIssueIntake :
               manifest.some(({ path }) => path === "scripts/wiki-runtime.mjs") ? runtimePreExtraction :
                 manifest.some(({ path }) => path === claimsPath) ? runtimePreHygiene : runtimePreClaims).includes(entry.path) ||
           !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
@@ -549,7 +552,7 @@ function runtimeOwnership(root, recorded) {
     return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
   };
   const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction,
-    runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimeNames];
+    runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimeNames];
   // A reconciled vault can retain its baseline-verified bootstrap while restoring
   // a pre-wave or pre-recap runtime. Historical manifests never claim it.
   if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
