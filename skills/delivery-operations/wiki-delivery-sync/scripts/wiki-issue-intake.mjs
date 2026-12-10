@@ -11,6 +11,12 @@ import { subcommandHelp } from "./wiki-help.mjs";
 
 const cliOptions = new Set(["project", "online", "input", "write", "max-proposals", "json", "root"]);
 
+export const INTAKE_SLUG_RE = /^github-issue-[1-9]\d*$/;
+
+export function isIntakeBriefSlug(slug) {
+  return typeof slug === "string" && INTAKE_SLUG_RE.test(slug);
+}
+
 export function runIssueIntake(root, { positionals, values }, optionNames) {
   if (positionals.length !== 1 || optionNames.some((name) => !cliOptions.has(name))) {
     throw new Error(subcommandHelp["issue-intake"]);
@@ -330,7 +336,7 @@ export function issueIntake(root, options, { gh } = {}) {
 
 export function checkIssueIntakeAdmission(root, project, brief, { online, gh } = {}) {
   if (!Object.hasOwn(brief, "source_issue_sha256")) {
-    return /^github-issue-[1-9]\d*$/.test(brief.slug) ? "issue-approval-missing-pin" : null;
+    return isIntakeBriefSlug(brief.slug) ? "issue-approval-missing-pin" : null;
   }
   if (!online) return "issue-approval-requires-online";
   if (!issueBodyHashPattern.test(brief.source_issue_sha256)) return "issue-approval-invalid-pin";

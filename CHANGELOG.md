@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Share string-only detection of GitHub issue intake slugs. Cover unpinned
+  brief promotion, wave exclusion, and rejected label snapshots with
+  regression tests. Update `wiki-delivery-sync` and `@grewety/delivery-wiki`
+  to 1.16.4 and `delivery-operations` to 1.23.5.
+
 - Recognize confirmed runner-acquisition cancellations after Actions runs and
   jobs become terminal, reconciling stale active rollup entries by exact
   terminal job URL.
