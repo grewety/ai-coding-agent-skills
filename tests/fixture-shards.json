@@ -19,10 +19,10 @@
     4262
   ],
   "protected-finish.test.mjs": [
-    10989,
-    10933,
-    10904,
-    11024
+    135649,
+    137849,
+    137785,
+    135358
   ],
   "openspec-integration.test.mjs": [
     4224,
@@ -79,9 +79,10 @@
     50377
   ],
   "delivery-operations.test.mjs": [
-    35722,
-    35619,
-    35692
+    77725,
+    77652,
+    77651,
+    77651
   ],
   "run-readonly-review.test.mjs": [
     48673,

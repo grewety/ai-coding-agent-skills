@@ -61,7 +61,7 @@ const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
   ["delivery-operations-briefs.test.mjs", 4],
   ["delivery-operations-supervisor.test.mjs", 4],
-  ["delivery-operations.test.mjs", 3],
+  ["delivery-operations.test.mjs", 4],
   ["review-incremental.test.mjs", 3],
   ["delivery-runtime.test.mjs", 5],
   ["operator-workflow.test.mjs", 4],
@@ -79,6 +79,7 @@ const shardCounts = new Map([
 const lowCpuLinuxSuites = new Set([
   "delivery-operations-briefs.test.mjs",
   "delivery-operations-supervisor.test.mjs",
+  "delivery-operations.test.mjs",
   "item55-pr-fix-lineage-goal-first.test.mjs",
   "item55-pr-fix-lineage-task-guided.test.mjs",
   "operator-workflow.test.mjs",
