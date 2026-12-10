@@ -1,5 +1,6 @@
 """Linux subreaper for a single worker. The control channel belongs to this process."""
 import base64
+from contextlib import contextmanager
 import ctypes
 import json
 import os
@@ -45,6 +46,20 @@ def kill_children():
             os.close(fd)
 
 
+@contextmanager
+def settle_on_error(worker):
+    try:
+        yield
+    except BaseException:
+        # A capture or control failure after launch still owns the original tree.
+        # Keep the subreaper alive while killing and reaping adopted children.
+        deadline = time.monotonic() + 2
+        while not reap(worker)[0] and time.monotonic() < deadline:
+            kill_children()
+            time.sleep(0.01)
+        raise
+
+
 def run(spec, on_started=None, on_delivered=None, observe=None):
     if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
         raise OSError("subreaper unavailable")
@@ -68,7 +83,7 @@ def run(spec, on_started=None, on_delivered=None, observe=None):
     with selectors.DefaultSelector() as ready:
         worker = subprocess.Popen(spec["argv"], cwd=spec["cwd"], env=spec["env"],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        with worker.stdin, worker.stdout, worker.stderr:
+        with settle_on_error(worker), worker.stdin, worker.stdout, worker.stderr:
             control_failed = False
             if on_started:
                 try:

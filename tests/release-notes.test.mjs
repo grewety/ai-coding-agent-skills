@@ -43,7 +43,7 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /\| delivery-operations \| 1\.22\.1 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.15\.2 \| 37 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.24\.9 \| 44 \|/);
-  assert.match(first, /\| autonomous-implementation-review \| 0\.38\.8 \| 42 \|/);
+  assert.match(first, /\| autonomous-implementation-review \| 0\.38\.9 \| 42 \|/);
   for (const expectation of ["### Documentation",
     "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.15.2/install.sh",
     'DELIVERY_WIKI_VERSION = "v1.15.2"', "@grewety/delivery-wiki@1.15.2 init",
