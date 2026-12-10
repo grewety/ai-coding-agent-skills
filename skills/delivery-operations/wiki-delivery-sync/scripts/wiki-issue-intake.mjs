@@ -147,6 +147,18 @@ function ghJson(args) {
   }
 }
 
+function sortedLabelNames(labels) {
+  if (!Array.isArray(labels)) return null;
+  const names = labels.map((label) => label?.name);
+  if (names.some((name) => typeof name !== "string" || !name.trim()) ||
+    new Set(names).size !== names.length) return null;
+  return names.sort();
+}
+
+function sameLabels(left, right) {
+  return left?.length === right.length && right.every((name, index) => name === left[index]);
+}
+
 function onlineIssues(repository, numbers, { list = false } = {}, gh = ghJson) {
   const base = "repos/" + repository + "/issues";
   const api = (suffix, pages = false) => {
@@ -159,18 +171,23 @@ function onlineIssues(repository, numbers, { list = false } = {}, gh = ghJson) {
   const [owner, name] = repository.split("/");
   const revision = (number) => {
     const query = "query($owner:String!,$name:String!,$number:Int!) { repository(owner:$owner,name:$name) { " +
-      "nameWithOwner visibility issue(number:$number) { title body lastEditedAt state } } }";
+      "nameWithOwner visibility issue(number:$number) { title body lastEditedAt state " +
+      "labels(first: 100) { totalCount nodes { name } pageInfo { hasNextPage } } } } }";
     const result = gh(["api", "graphql", "--hostname", "github.com", "-f", "query=" + query,
       "-f", "owner=" + owner, "-f", "name=" + name, "-F", "number=" + number]);
     const found = result?.data?.repository;
     const issue = found?.issue;
+    const labels = issue?.labels;
+    const labelNames = sortedLabelNames(labels?.nodes);
     if (result?.errors || found?.visibility !== "PUBLIC" || found.nameWithOwner?.toLowerCase() !== repository ||
       typeof issue?.title !== "string" || typeof issue.body !== "string" ||
       !["OPEN", "CLOSED"].includes(issue.state) ||
+      !labelNames || labelNames.length > 100 || labelNames.length !== labels.totalCount ||
+      labels.pageInfo?.hasNextPage !== false ||
       !(issue.lastEditedAt === null || Number.isFinite(timestamp(issue.lastEditedAt)))) {
       throw new Error("GitHub issue revision is unverifiable");
     }
-    return issue;
+    return { ...issue, labelNames };
   };
   const open = [];
   if (list) {
@@ -188,16 +205,19 @@ function onlineIssues(repository, numbers, { list = false } = {}, gh = ghJson) {
     const route = "/" + number;
     const before = revision(number);
     const issue = api(route);
-    // REST corroborates title, body and state. Only GraphQL reports lastEditedAt.
+    // REST corroborates title, body, state and labels. Only GraphQL reports lastEditedAt.
     if (issue?.number !== number || issue.title !== before.title ||
-      (issue.body ?? "") !== before.body || issue.state !== before.state.toLowerCase()) {
+      (issue.body ?? "") !== before.body || issue.state !== before.state.toLowerCase() ||
+      !sameLabels(sortedLabelNames(issue.labels), before.labelNames)) {
       throw new Error("GitHub issue changed during intake");
     }
     const events = issue.state === "open" ? api(route + "/timeline?per_page=100", true) : [];
     const comments = issue.state === "open" ? api(route + "/comments?per_page=100", true) : [];
     const after = revision(number);
     if (before.title !== after.title || before.body !== after.body || before.lastEditedAt !== after.lastEditedAt ||
-      before.state !== after.state) throw new Error("GitHub issue changed during intake");
+      before.state !== after.state || !sameLabels(before.labelNames, after.labelNames)) {
+      throw new Error("GitHub issue changed during intake");
+    }
     return { ...issue, last_edited_at: before.lastEditedAt, events, comments };
   });
 }
@@ -309,7 +329,9 @@ export function issueIntake(root, options, { gh } = {}) {
 }
 
 export function checkIssueIntakeAdmission(root, project, brief, { online, gh } = {}) {
-  if (!Object.hasOwn(brief, "source_issue_sha256")) return null;
+  if (!Object.hasOwn(brief, "source_issue_sha256")) {
+    return /^github-issue-[1-9]\d*$/.test(brief.slug) ? "issue-approval-missing-pin" : null;
+  }
   if (!online) return "issue-approval-requires-online";
   if (!issueBodyHashPattern.test(brief.source_issue_sha256)) return "issue-approval-invalid-pin";
   const { repository, approvers } = profile(root, project);

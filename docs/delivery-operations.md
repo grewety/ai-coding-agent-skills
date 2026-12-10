@@ -130,8 +130,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.23.2, wiki sync
-  is 1.16.2, and Supervisor is 1.14.2. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.23.3, wiki sync
+  is 1.16.3, and Supervisor is 1.14.2. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -654,8 +654,9 @@ GitHub issues, label events, comments and issue edit timestamps with `gh`.
 The open listing reads up to ten REST pages of 100 rows, including pull
 requests that are filtered out before intake. A full tenth page stops intake
 before any brief is written. For each evaluated issue, REST corroborates the
-title, body and state. GraphQL snapshots taken before and after the REST
-reads also verify the last edit timestamp. Comment activity can advance the
+title, body, state and label names. GraphQL snapshots taken before and after
+the REST reads also verify the last edit timestamp. Incomplete label snapshots
+or a change in label membership stop intake. Comment activity can advance the
 general update timestamp without invalidating the issue revision.
 For replay, provide `{"issues":[...]}` with REST-shaped issue rows and nested
 `labels`, `events` and `comments` arrays. Use `last_edited_at` for the latest
@@ -686,8 +687,9 @@ invariants and budgets locally with the appropriate planning authority.
 Recheck the current approval on intake-bound briefs with `brief-move --online`
 or `wave-plan --online`. The pinned hash binds the original title and body.
 `wiki-check` requires that pin on active briefs with a `github-issue-<number>`
-slug. Manually authored briefs can carry a GitHub issue reference without a
-source hash.
+slug. Promotion and wave selection block these briefs with
+`issue-approval-missing-pin` when the pin is absent. Manually authored briefs
+can carry a GitHub issue reference without a source hash.
 If the issue changes, obtain a fresh maintainer approval and have the
 authorized wiki writer review the revision and update the pin before retrying.
 Review externally closed issues before any lane or custody change.
