@@ -8,9 +8,10 @@ import {
 } from "./record-io.mjs";
 
 const clockSkew = 60_000;
+const maxTTL = 7 * 86_400_000;
 const limit = 1024 * 1024;
 const identity = /^[a-z0-9][a-z0-9-]{0,119}$/;
-const projectName = /^[a-z0-9][a-z0-9._-]{0,99}(?:\/[a-z0-9][a-z0-9._-]{0,99})?$/;
+export const waveProjectKey = /^[a-z][a-z0-9-]{0,99}$/;
 const cardID = /^card-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const optionCode = /^[A-Z][1-4]$/;
 const bindingID = /^[a-f0-9]{64}$/;
@@ -40,16 +41,16 @@ function displayText(value, length) {
     value.length <= length && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
 }
 
-function timestamp(value, now, field) {
+function timestamp(value, field, latest = Infinity) {
   const parsed = matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/, value) ? Date.parse(value) : NaN;
   need(Number.isFinite(parsed) && new Date(parsed).toISOString() === (value.length === 20
     ? value.slice(0, -1) + ".000Z" : value) &&
-    parsed <= now + clockSkew, `invalid-${field}`);
+    parsed <= latest, `invalid-${field}`);
   return parsed;
 }
 
 function projectFile(directory, project) {
-  need(matches(projectName, project), "invalid-project");
+  need(matches(waveProjectKey, project), "invalid-project");
   const name = `decision-gates-${createHash("sha256").update(project).digest("hex")}.json`;
   return { file: assertContainedPath(directory, name), name };
 }
@@ -57,15 +58,16 @@ function projectFile(directory, project) {
 function validateCard(card, project, name, now, letter) {
   need(fields(card, ["schemaVersion", "cardId", "project", "changeId", "gateType", "dangerTag", "summary",
     "options", "stateFile", "status", "createdAt", "expiresAt", "transport", "channel", "selectedOption",
-    "resolvedAt", "cancelledAt"]) && card.schemaVersion === 1 && card.project === project &&
+    "selectedLabel", "recommended", "resolvedAt", "cancelledAt"]) && card.schemaVersion === 1 && card.project === project &&
     card.stateFile === name && matches(cardID, card.cardId) && matches(identity, card.changeId) &&
     gateTypes.includes(card.gateType) && statuses.includes(card.status) && transports.includes(card.transport) &&
     displayText(card.dangerTag, 300) && /^Door: (two-way|one-way) · Blast radius: .+$/u.test(card.dangerTag) &&
     displayText(card.summary, 800), "invalid-card");
   need(Array.isArray(card.options) && card.options.length >= 2 && card.options.length <= 4 &&
-    card.options.every(option => fields(option, ["code", "label", "recommended"]) &&
+    card.options.every(option => fields(option, ["code", "label", "recommended", "outcome"]) &&
       matches(optionCode, option.code) && option.code[0] === letter &&
-      displayText(option.label, 300) && typeof option.recommended === "boolean") &&
+      displayText(option.label, 300) && typeof option.recommended === "boolean" &&
+      (option.outcome === undefined || ["proceed", "halt"].includes(option.outcome))) &&
     new Set(card.options.map(option => option.code)).size === card.options.length, "invalid-options");
   const binding = card.channel;
   need(fields(binding, ["kind", "channelBinding", "responderBinding"]) &&
@@ -73,17 +75,23 @@ function validateCard(card, project, name, now, letter) {
     ((binding.channelBinding === undefined && binding.responderBinding === undefined) ||
       (matches(bindingID, binding.channelBinding) && matches(bindingID, binding.responderBinding))),
   "invalid-channel");
-  const created = timestamp(card.createdAt, now, "created-at");
-  const expires = card.expiresAt === undefined ? Infinity : timestamp(card.expiresAt, now, "expires-at");
+  const created = timestamp(card.createdAt, "created-at", now + clockSkew);
+  const expires = card.expiresAt === undefined ? Infinity : timestamp(card.expiresAt, "expires-at", created + maxTTL);
   need(expires > created, "invalid-expires-at");
   if (card.status === "resolved") {
-    const resolved = timestamp(card.resolvedAt, now, "resolved-at");
+    const resolved = timestamp(card.resolvedAt, "resolved-at", now + clockSkew);
+    const option = card.options.find(entry => entry.code === card.selectedOption);
+    // Older resolutions recorded only the code, before options declared outcomes.
+    const legacy = card.selectedLabel === undefined && card.recommended === undefined &&
+      card.options.every(entry => entry.outcome === undefined);
     need(resolved >= created && resolved <= expires && card.cancelledAt === undefined &&
-      card.options.some(option => option.code === card.selectedOption), "invalid-resolution");
+      option && (legacy || (card.selectedLabel === option.label && card.recommended === option.recommended)),
+    "invalid-resolution");
   } else {
-    need(card.selectedOption === undefined && card.resolvedAt === undefined, "invalid-resolution");
+    need(card.selectedOption === undefined && card.selectedLabel === undefined && card.recommended === undefined &&
+      card.resolvedAt === undefined, "invalid-resolution");
     if (card.status === "cancelled") {
-      need(timestamp(card.cancelledAt, now, "cancelled-at") >= created, "invalid-cancellation");
+      need(timestamp(card.cancelledAt, "cancelled-at", now + clockSkew) >= created, "invalid-cancellation");
     } else {
       need(card.cancelledAt === undefined, "invalid-cancellation");
     }
@@ -132,7 +140,10 @@ function update(context, apply) {
       const ledger = readLedger(file, name, project, currentTime);
       const card = apply(ledger.cards, currentTime, name);
       const bytes = Buffer.from(JSON.stringify(ledger) + "\n");
-      need(bytes.length <= limit, "decision-ledger-full");
+      // Leave enough room to record the longest possible reply to a new card.
+      const reserve = card.status === "pending" ? Math.max(...card.options.map(option =>
+        Buffer.byteLength(JSON.stringify(resolutionFields(option, card.createdAt))))) : 0;
+      need(bytes.length + reserve <= limit, "decision-ledger-full");
       publishBytes(file, bytes, { replace: true });
       return card;
     });
@@ -157,6 +168,7 @@ export function createDecisionCard(context, input) {
       createdAt: new Date(now).toISOString(), transport, channel,
       ...(expiresAt !== undefined && { expiresAt }) };
     validateCard(card, context.project, stateFile, now, letter);
+    requireRemoteBindings(card);
     cards.push(card);
     return card;
   });
@@ -173,13 +185,19 @@ export function inspectDecisionCard(context, cardId) {
 
 // Wave-Train has already verified the private claim directory. The explicit
 // decision root, when supplied, also has to pass the bridge's outside-Git check.
-export function assertNoPendingDecisionCard(directory, project, now) {
+export function assertDecisionAllowsWave(directory, project, now) {
   const { file, name } = projectFile(directory, project);
   const guard = assertContainedPath(directory, name + ".update");
   try { need(readPrivateJson(guard, 0) === undefined, "unsettled-decision-update"); }
   catch { need(false, "unsettled-decision-update"); }
   const { cards } = readLedger(file, name, project, now);
   need(cards.at(-1)?.status !== "pending", "pending-decision-card");
+  const resolved = cards.findLast(card => card.status === "resolved");
+  if (resolved) {
+    requireRemoteBindings(resolved);
+    const option = resolved.options.find(entry => entry.code === resolved.selectedOption);
+    need(option.outcome === "proceed", "decision-does-not-permit-continuation");
+  }
 }
 
 function pendingCard(cards, cardId) {
@@ -197,22 +215,39 @@ function verifyTime(card, now) {
   need(card.expiresAt === undefined || now <= Date.parse(card.expiresAt), "card-expired");
 }
 
+function requireRemoteBindings(card) {
+  need(card.transport === "terminal" ||
+    (matches(bindingID, card.channel.channelBinding) && matches(bindingID, card.channel.responderBinding)),
+  "missing-remote-bindings");
+}
+
+function verifyBindings(card, { channelBinding, responderBinding }) {
+  requireRemoteBindings(card);
+  need(card.channel.channelBinding === channelBinding, "channel-mismatch");
+  need(card.channel.responderBinding === responderBinding, "responder-mismatch");
+}
+
+function resolutionFields(option, resolvedAt) {
+  return { selectedOption: option.code, selectedLabel: option.label, recommended: option.recommended, resolvedAt };
+}
+
 export function verifyDecisionReply(context, { cardId, code, channelBinding, responderBinding } = {}) {
   return update(context, (cards, now) => {
     const card = pendingCard(cards, cardId);
     verifyTime(card, now);
-    need(matches(optionCode, code) && card.options.some(option => option.code === code), "invalid-option-code");
-    need(card.channel.channelBinding === channelBinding, "channel-mismatch");
-    need(card.channel.responderBinding === responderBinding, "responder-mismatch");
-    Object.assign(card, { status: "resolved", selectedOption: code, resolvedAt: new Date(now).toISOString() });
+    const option = card.options.find(entry => entry.code === code);
+    need(option, "invalid-option-code");
+    verifyBindings(card, { channelBinding, responderBinding });
+    Object.assign(card, { status: "resolved", ...resolutionFields(option, new Date(now).toISOString()) });
     return card;
   });
 }
 
-export function cancelDecisionCard(context, cardId) {
+export function cancelDecisionCard(context, cardId, bindings = {}) {
   return update(context, (cards, now) => {
     const card = pendingCard(cards, cardId);
     need(now >= Date.parse(card.createdAt), "card-not-yet-active");
+    verifyBindings(card, bindings);
     Object.assign(card, { status: "cancelled", cancelledAt: new Date(now).toISOString() });
     return card;
   });
@@ -248,6 +283,7 @@ export async function dispatchDecisionCard(context, cardId, {
   need(matches(cardID, cardId), "invalid-card-id");
   need(fallback === undefined || fallback === "terminal", "invalid-fallback");
   const card = pendingCard([inspectDecisionCard(context, cardId)], cardId);
+  requireRemoteBindings(card);
   verifyTime(card, (context.clock ?? Date.now)());
   const display = publicCard(card);
   if (card.transport === "terminal") return { ok: true, transport: "terminal", rendered: terminal(display) };
@@ -276,8 +312,9 @@ export async function dispatchDecisionCard(context, cardId, {
 
 export async function decisionGateCli(args, { env = process.env, ...adapters } = {}) {
   const [action, ...rest] = args;
-  const commands = { create: ["card"], dispatch: ["card-id", "fallback"], "verify-reply": ["card-id", "code"],
-    inspect: ["card-id"], cancel: ["card-id"] };
+  const bindingOptions = ["channel", "responder"];
+  const commands = { create: ["card"], dispatch: ["card-id", "fallback"],
+    "verify-reply": ["card-id", "code", ...bindingOptions], inspect: ["card-id"], cancel: ["card-id", ...bindingOptions] };
   need(Object.hasOwn(commands, action), "invalid-action");
   const options = Object.fromEntries(["records-root", "project", ...commands[action]]
     .map(name => [name, { type: "string" }]));
@@ -286,19 +323,20 @@ export async function decisionGateCli(args, { env = process.env, ...adapters } =
   need(new Set(tokens.map(token => token.name)).size === tokens.length, "duplicate-option");
   const context = { recordsRoot: values["records-root"] ?? env.RECORDS_ROOT, project: values.project };
   const cardId = values["card-id"];
+  const bindings = { channelBinding: values.channel ?? env.DECISION_GATE_CHANNEL_BINDING,
+    responderBinding: values.responder ?? env.DECISION_GATE_RESPONDER_BINDING };
   switch (action) {
     case "create": return { ok: true, card: publicCard(createDecisionCard(context, JSON.parse(values.card))) };
     case "dispatch": return dispatchDecisionCard(context, cardId,
       { webhook: env.DECISION_GATE_WEBHOOK, ...adapters, fallback: values.fallback });
     case "verify-reply": return { ok: true, card: publicCard(verifyDecisionReply(context, {
-      cardId, code: values.code, channelBinding: env.DECISION_GATE_CHANNEL_BINDING,
-      responderBinding: env.DECISION_GATE_RESPONDER_BINDING,
+      cardId, code: values.code, ...bindings,
     })) };
     case "inspect": {
       const card = inspectDecisionCard(context, cardId);
       return { ok: true, card: card && publicCard(card) };
     }
-    case "cancel": return { ok: true, card: publicCard(cancelDecisionCard(context, cardId)) };
+    case "cancel": return { ok: true, card: publicCard(cancelDecisionCard(context, cardId, bindings)) };
   }
 }
 

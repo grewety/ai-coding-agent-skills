@@ -635,8 +635,10 @@ remote actions require their applicable operator grants and observed results.
 ## Async governance and Hermes supervision
 
 The optional Decision Gate bridge records one pending Decision Card per
-project in private records. Wave-Train claims pause until that card receives
-an exact verified reply or the operator cancels it. Terminal works by default.
+project in private records. A pending card blocks Wave-Train claims. An exact
+verified reply records its outcome, and a halt keeps the train paused.
+Cancellation of a bound card requires the operator's matching bindings.
+Terminal works by default.
 Orca, webhooks and Hermes require explicit private transport configuration.
 The existing phase grants still control every protected action.
 See the [bridge commands and reply bindings](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#async-governance-decisions).

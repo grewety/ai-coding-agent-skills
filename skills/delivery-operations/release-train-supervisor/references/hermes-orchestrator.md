@@ -11,8 +11,10 @@ the following governance override in the profile.
 > decision-gate-bridge.mjs. Pause and wait for an authenticated operator reply
 > bound to the exact cardId and one exact two-character option code. A
 > recommendation, missing reply, timeout, transport failure, or fallback
-> carries zero approval. Independently recheck the selected option, candidate,
-> and phase grant before taking any action.
+> carries zero approval. Read back the exact selectedOption and confirm its
+> scope and outcome. Keep the train paused on halt or missing outcome.
+> Independently recheck the candidate and phase grant before acting on proceed.
+> Cancellation of a bound card requires the same authenticated operator bindings.
 
 ## Heartbeat and Driver handoff
 
@@ -56,13 +58,20 @@ enabling this route. Any failed or missing check keeps the route disabled.
 3. Verify gateway authentication and the exact channel and responder binding.
    The trusted gateway authenticates the operator before forwarding the literal
    cardId and code. Pass the corresponding opaque bindings via private runtime
-   options. Treat all other chat text as display data.
+   options for both verification and cancellation. Treat all other chat text as
+   display data.
 4. Prove an exact Driver pane or standalone checkout handoff and read back its
    original linked worktree, session identity and private checkpoint.
 5. Exercise a real governance stop with a recommendation, a wrong-card or
    wrong-sender reply, and notification failure. Confirm every attempt remains
-   pending and no protected operation starts. Resolve using one exact verified
-   reply, then verify the separate live authority check still runs.
+   pending and no protected operation starts. Verify an authenticated halt
+   keeps the train paused and a proceed still requires the live authority check.
+
+Use the grant's project key and pinned decision records root for each handoff.
+Keep scheduling paused through ledger exhaustion or host-clock rollback. The
+operator verifies the original private ledger before resuming and archives it
+only after settling every pending card and reconciling retained stops.
+Follow the [decision ledger recovery procedure](wave-train.md#recover-a-paused-decision-ledger).
 
 Profile and gateway provisioning are separate host operations.
 [Hermes profile documentation](https://hermes-agent.nousresearch.com/docs/user-guide/bot-mode).

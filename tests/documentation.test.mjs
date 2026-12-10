@@ -1090,6 +1090,7 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
   assert.match(card, /^- \*\*A1 \(recommended\)\*\*/m);
   assert.match(card, /^- \*\*A2\*\*/m);
   assert.match(card, /^- Card ID: `card-[0-9a-f-]+`$/m);
+  assert.match(card, /^- Project: `sample-widget`$/m);
   assert.match(card, /^- Danger: Door: one-way · Blast radius: /m);
   assert.ok(card.includes(exampleId) && card.includes(readback.candidate));
   assert.match(card, /separate grant/);

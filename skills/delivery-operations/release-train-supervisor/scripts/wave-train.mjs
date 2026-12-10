@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { assertNoPendingDecisionCard, printDecisionGateResult } from "./decision-gate-bridge.mjs";
+import { assertDecisionAllowsWave, printDecisionGateResult, waveProjectKey } from "./decision-gate-bridge.mjs";
 import { assertContainedPath, privateRecordsRoot, publishBytes, readBytes, readPrivateJson, recoverPublishedStage,
   verifyPrivateDirectory, withPrivateRecordUpdate } from "./record-io.mjs";
 
@@ -100,7 +100,7 @@ function nodeInfo(file) {
 
 function validatedGrant(grant) {
   if (!grant || grant.schema_version !== 1 || typeof grant.grant_id !== "string" ||
-      typeof grant.project !== "string" || !identifier.test(grant.grant_id) || !identifier.test(grant.project) ||
+      typeof grant.project !== "string" || !identifier.test(grant.grant_id) || !waveProjectKey.test(grant.project) ||
       !Number.isSafeInteger(grant.issued_at_ms) || grant.issued_at_ms < 0 ||
       !Number.isSafeInteger(grant.expires_at_ms) || grant.expires_at_ms <= grant.issued_at_ms ||
       !Number.isSafeInteger(grant.max_waves) || grant.max_waves <= 0 ||
@@ -109,6 +109,8 @@ function validatedGrant(grant) {
       (grant.pause_file !== "wave-train.pause" && !/^pause-[a-z0-9-]{1,100}$/.test(grant.pause_file)) ||
       !Number.isSafeInteger(wallDeadline(grant)) ||
       typeof grant.auto_promote_loop_improvements !== "boolean" ||
+      (grant.decisionRecordsRoot !== undefined &&
+        (typeof grant.decisionRecordsRoot !== "string" || !path.isAbsolute(grant.decisionRecordsRoot))) ||
       (grant.recovery_public_key !== undefined && !wavePublicKey(grant.recovery_public_key))) throw new Error("Missing or invalid Wave-Train grant");
   return {
     schema_version: grant.schema_version, grant_id: grant.grant_id, project: grant.project,
@@ -116,6 +118,7 @@ function validatedGrant(grant) {
     max_wall_hours: grant.max_wall_hours, pause_file: grant.pause_file,
     auto_promote_loop_improvements: grant.auto_promote_loop_improvements,
     ...(grant.recovery_public_key && {recovery_public_key: grant.recovery_public_key}),
+    ...(grant.decisionRecordsRoot !== undefined && { decisionRecordsRoot: path.normalize(grant.decisionRecordsRoot) }),
   };
 }
 
@@ -238,17 +241,21 @@ function waveInventory(directory, grant) {
 
 export function claimWave({
   directory, grant, handoverSha256, readLive, settlementKey, clock = Date.now,
-  recordsRoot = process.env.RECORDS_ROOT,
+  decisionRecordsRoot, recordsRoot,
 }) {
-  privateDirectory(directory);
   const verified = validatedGrant(grant);
   const grantSha = grantDigest(verified);
   if (typeof handoverSha256 !== "string" || !digest.test(handoverSha256)) throw new Error("Invalid handover digest");
-  const decisionRoot = recordsRoot === undefined ? directory : privateRecordsRoot(recordsRoot);
-  const checkGate = () => {
-    assertNoPendingDecisionCard(directory, verified.project, clock());
-    if (decisionRoot !== directory) assertNoPendingDecisionCard(decisionRoot, verified.project, clock());
-  };
+  const selectedRoot = verified.decisionRecordsRoot ?? decisionRecordsRoot ?? recordsRoot ?? directory;
+  for (const supplied of [decisionRecordsRoot, recordsRoot]) {
+    if (supplied !== undefined && (typeof supplied !== "string" || !path.isAbsolute(supplied) ||
+        typeof selectedRoot !== "string" || path.relative(selectedRoot, supplied) !== "")) {
+      throw new Error("Wave-Train decision records root mismatch");
+    }
+  }
+  const decisionRoot = privateRecordsRoot(selectedRoot);
+  if (decisionRoot !== directory) privateDirectory(directory);
+  const checkGate = () => assertDecisionAllowsWave(decisionRoot, verified.project, clock());
   checkGate();
   const adapter = verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive);
   const prefix = `${verified.grant_id}-wave-`;
