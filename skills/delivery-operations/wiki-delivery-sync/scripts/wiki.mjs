@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import {
   atomicWrite,
   discoverWorktrees,
@@ -23,7 +22,6 @@ import {
   sha256Hex,
   slugPattern,
   todayUtc,
-  ulidPattern,
   upsertField,
   vaultRoot,
   wikiSubcommands,
@@ -45,91 +43,19 @@ export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 import {
-  briefMove, briefNew, briefShip, locateActiveBrief, projectFile, readLaneBriefs,
+  briefMove, briefNew, briefShip, changeIdTokens, extractChangeIdToken, locateActiveBrief, projectFile, readLaneBriefs,
   requireChangeId, requireDate, requireProject, requireSingleLine,
 } from "./wiki-briefs.mjs";
-import { help, subcommandHelp } from "./wiki-help.mjs";
+import { handleCommandHelp, parseWikiArgs, subcommandHelp, waveOptionError } from "./wiki-help.mjs";
 import { envProbe, initOverview, renderOverview } from "./wiki-env-probe.mjs";
 import { portfolioArgs, portfolioCommands, portfolioPlanOptions, renderPortfolioStatus, runPortfolioCommand } from "./wiki-portfolio.mjs";
 
-export { briefMove, briefNew, briefShip, locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
-
-function parseWikiArgs(args) {
-  const config = {
-    args,
-    allowPositionals: true,
-    tokens: true,
-    options: {
-      ...portfolioArgs,
-      ...observationArgs,
-      input: { type: "string" },
-      root: { type: "string" },
-      project: { type: "string" },
-      repository: { type: "string" },
-      "repository-root": { type: "string" },
-      "repository-host": { type: "string" },
-      confirm: { type: "boolean", default: false },
-      online: { type: "boolean", default: false },
-      slug: { type: "string" },
-      title: { type: "string" },
-      lane: { type: "string" },
-      "change-id": { type: "string" },
-      summary: { type: "string" },
-      commit: { type: "boolean" },
-      "shipped-commit": { type: "string" },
-      "records-root": { type: "string" },
-      message: { type: "string" },
-      receipt: { type: "string", default: "none" },
-      issue: { type: "string" },
-      prs: { type: "string" },
-      date: { type: "string" },
-      "dry-run": { type: "boolean", default: false },
-      "preview-id": { type: "string" },
-      "establish-baseline": { type: "boolean" },
-      "confirm-establishment": { type: "boolean" },
-      "acknowledge-customizations": { type: "boolean" },
-      "expected-sha": { type: "string" },
-      "expected-head": { type: "string" },
-      "upstream-ref": { type: "string" },
-      "expected-upstream": { type: "string" },
-      "max-chars": { type: "string" },
-      "max-drivers": { type: "string" },
-      "emit-prompt": { type: "boolean", default: false },
-      "emit-handover": { type: "boolean" },
-      "evidence-root": { type: "string" },
-      "wave-record": { type: "string" },
-      "write-recap": { type: "boolean" },
-      "write-briefs": { type: "boolean" },
-      changes: { type: "string" },
-      owner: { type: "string" },
-      "new-owner": { type: "string" },
-      owners: { type: "string" },
-      "clock-override": { type: "boolean" },
-      card: { type: "string" },
-      operation: { type: "string" },
-      state: { type: "string" },
-      ttl: { type: "string" },
-      "readiness-lint": { type: "boolean" },
-      json: { type: "boolean", default: false },
-      report: { type: "boolean" },
-      help: { type: "boolean", short: "h", default: false },
-    },
-  };
-  const preliminary = parseArgs({ ...config, strict: false });
-  if (preliminary.positionals[0] === "brief-ship") {
-    for (const token of preliminary.tokens) {
-      if (token.kind !== "option" || token.name !== "commit") continue;
-      if (token.inlineValue) args[token.index] = `--shipped-commit=${token.value}`;
-      else if (/^[a-f0-9]{7,64}$/i.test(args[token.index + 1] ?? "")) args[token.index] = "--shipped-commit";
-    }
-  }
-  return parseArgs(config);
-}
+export { briefMove, briefNew, briefShip, extractChangeIdToken, locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 
 function main() {
   let parsed;
   try {
-    parsed = parseWikiArgs(process.argv.slice(2));
+    parsed = parseWikiArgs(process.argv.slice(2), portfolioArgs, observationArgs);
   } catch (error) {
     console.error(`${error.message}\nHint: run "node scripts/wiki.mjs --help" for usage.`);
     process.exitCode = 1;
@@ -139,51 +65,14 @@ function main() {
   const { positionals, values, tokens } = parsed;
   const command = positionals[0];
   const optionNames = tokens.filter(({ kind }) => kind === "option").map(({ name }) => name);
-  const waveOption = optionNames.find((name) => ["max-drivers", "emit-prompt", "emit-handover"].includes(name));
-  if (waveOption && command !== "wave-plan" && !(command === "heartbeat" && waveOption === "max-drivers")) {
-    console.error(`--${waveOption} is only supported by wave-plan${waveOption === "max-drivers" ? " or heartbeat" : ""}.`);
-    process.exitCode = 1;
-    return;
-  }
-  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs"].includes(name));
-  if (writeOption && command !== "wave-recap") {
-    console.error(`--${writeOption} is only supported by wave-recap.`);
-    process.exitCode = 1;
-    return;
-  }
-  const evidenceOption = optionNames.find((name) => ["evidence-root", "wave-record"].includes(name));
-  if (evidenceOption && command !== "wave-recap" && !(command === "wave-plan" && values["emit-handover"])) {
-    console.error(`--${evidenceOption} requires wave-recap or wave-plan --emit-handover.`);
+  const optionError = waveOptionError(command, values, optionNames);
+  if (optionError) {
+    console.error(optionError);
     process.exitCode = 1;
     return;
   }
 
-  if (values.help || command === "help") {
-    const topic = command === "help" ? positionals[1] : command;
-    if (topic && subcommandHelp[topic]) {
-      console.log(subcommandHelp[topic]);
-      return;
-    }
-    if (topic && !subcommandHelp[topic]) {
-      console.error(`Unknown command "${topic}". Valid commands: ${wikiSubcommands.join(", ")}.`);
-      process.exitCode = 1;
-      return;
-    }
-    console.log(help.trimEnd());
-    return;
-  }
-
-  if (!command) {
-    console.error(help.trimEnd());
-    process.exitCode = 1;
-    return;
-  }
-
-  if (!wikiSubcommands.includes(command)) {
-    console.error(`Unknown command "${command}". Valid commands: ${wikiSubcommands.join(", ")}.\nHint: run "node scripts/wiki.mjs --help" for usage.`);
-    process.exitCode = 1;
-    return;
-  }
+  if (handleCommandHelp(positionals, values.help, wikiSubcommands)) return;
 
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
@@ -355,7 +244,8 @@ function main() {
       assertWaveCheckouts(root, values.project);
       const result = planWave(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
       if (values["emit-handover"]) {
-        const recap = evidenceOption && auditWave(root, {
+        const hasEvidence = optionNames.some((name) => name === "evidence-root" || name === "wave-record");
+        const recap = hasEvidence && auditWave(root, {
           project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
         });
         console.log(JSON.stringify(waveHandover(result, recap)));
@@ -778,15 +668,6 @@ function selectWorktreeForBrief(data, matches) {
   const preferClosure = stage.includes("closure") || stage.includes("finish") || stage.includes("archive");
   const preferredPrefix = preferClosure ? "closure/" : "change/";
   return matches.find((wt) => wt.branch?.startsWith(preferredPrefix)) ?? matches[0];
-}
-
-export function extractChangeIdToken(text) {
-  return changeIdTokens(text)[0]??null;
-}
-
-function changeIdTokens(text) {
-  return [...String(text??"").matchAll(/\b([a-z][a-z0-9]*(?:-[a-z0-9]+)*-([0-9a-hjkmnp-tv-z]{26}))\b/g)]
-    .filter((match)=>ulidPattern.test(match[2])).map((match)=>match[1]);
 }
 
 export function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRepoProjects = []) {

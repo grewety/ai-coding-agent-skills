@@ -5,7 +5,10 @@ import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFro
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
 import { githubRepo, matchesHead, pullIdentity, readClaim, sameBranchClaim, sameRemote } from "./wiki-publication-evidence.mjs";
-import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, extractChangeIdToken, readLaneBriefs, readShippedBriefs, locateActiveBrief, localWikiBindings, projectFile, requireProject } from "./wiki.mjs";
+import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, readLaneBriefs, readShippedBriefs, locateActiveBrief, localWikiBindings, projectFile, requireProject } from "./wiki.mjs";
+
+import { extractBriefDependencies } from "./wiki-briefs.mjs";
+export { renderOverlapCheck } from "./wiki-help.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
   "win32",
@@ -432,30 +435,6 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
   };
 }
 
-export function renderOverlapCheck(result) {
-  const lines = [];
-  if (result.ok) {
-    const names = result.briefs.map((b) => b.changeId).join(", ");
-    if (result.sharedCompanions.length) {
-      lines.push(`overlap-check ok (with parallel_companions: ${result.sharedCompanions.join(", ")} — apply projects/${result.project}/PROJECT.md ## Parallelism & Conflict Playbook on rebase)`);
-    } else {
-      lines.push(`overlap-check ok (${result.project}: ${result.briefs.length} briefs disjoint — ${names})`);
-    }
-  } else {
-    lines.push(`overlap-check conflict (${result.project}: ${result.conflicts.length} conflict(s) across ${result.briefs.length} briefs)`);
-  }
-  for (const brief of result.briefs) {
-    const pathText = brief.paths.length > 0 ? brief.paths.join(", ") : "(none)";
-    const specText = brief.specs.length > 0 ? ` | specs: ${brief.specs.join(", ")}` : "";
-    lines.push(`  - ${brief.changeId} [${brief.lane}]: paths: ${pathText}${specText}`);
-  }
-  for (const conflict of result.conflicts) {
-    lines.push(`  ! [${conflict.type}] ${conflict.detail}`);
-  }
-  if (result.claimStatus) lines.push(`  ! Claim custody: ${result.claimStatus}. Scope comparison is advisory.`);
-  return lines.join("\n");
-}
-
 function loadProjectRepoContext(root, project) {
   const projFile = projectFile(root, project, "PROJECT.md");
   if (!existsSync(projFile) || !lstatSync(projFile).isFile()) throw new Error("Missing or invalid PROJECT.md for overlap-check");
@@ -869,52 +848,6 @@ function extractSpecNamesFromText(text) {
     specs.add(m[1]);
   }
   return specs;
-}
-
-function extractBriefDependencies(data, body, project, wave) {
-  const deps = [];
-  const seen = new Set();
-  if (data.depends_on && data.depends_on !== "none") {
-    for (const raw of String(data.depends_on).split(/[\s,]+/)) {
-      const target = raw.trim();
-      if (!target || seen.has(`explicit:${target}`)) continue;
-      seen.add(`explicit:${target}`);
-      deps.push({ target, explicit: true, source: "frontmatter depends_on" });
-    }
-  }
-
-  const lines = body.replace(/\r\n/g, "\n").split("\n");
-  let currentHeading = "";
-  let fenced = false;
-  for (const line of lines) {
-    if (/^(```|~~~)/.test(line.trim())) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    const hMatch = line.match(/^##\s+(.+?)\s*#*$/);
-    if (hMatch) {
-      currentHeading = hMatch[1].trim().toLowerCase();
-      continue;
-    }
-    if (!/\bdependenc(?:y|ies)\b|\bprerequisite/i.test(currentHeading)) continue;
-    for (const match of line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)) {
-      const link = match[1].trim();
-      const normalizedLink = path.posix.normalize(link.replace(/\\/g, "/"));
-      const linkedProject = /(?:^|\/)projects\/([^/]+)\//.exec(normalizedLink)?.[1];
-      const rawTarget = path.posix.basename(wave ? normalizedLink : link, ".md");
-      const source = `section "${currentHeading}"`;
-      const id = wave ? (validChangeId(rawTarget) ? rawTarget : null) : extractChangeIdToken(rawTarget);
-      if ((linkedProject && linkedProject !== project) || (wave && !id)) {
-        deps.push({ target: null, unresolvedLink: link, source });
-        continue;
-      }
-      if (!id || seen.has(`explicit:${id}`) || seen.has(`body:${id}`)) continue;
-      seen.add(`body:${id}`);
-      deps.push({ target: id, explicit: false, source });
-    }
-  }
-  return deps;
 }
 
 function collapseRedundantPaths(paths) {

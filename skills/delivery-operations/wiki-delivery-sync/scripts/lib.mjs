@@ -18,6 +18,11 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseFrontmatter, upsertField } from "./wiki-help.mjs";
+
+export {
+  formatYamlScalar, markdownOutsideCode, parseFrontmatter, parseTrustedApprovers, projectPlaybook, resumeLine, upsertField,
+} from "./wiki-help.mjs";
 
 export const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 export const ulidPattern = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
@@ -27,25 +32,6 @@ export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
 export const wikiSubcommands = ["init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "wave-recap", "heartbeat", "portfolio-digest", "doctor"];
 export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
-
-export function parseTrustedApprovers(data) {
-  const approvers = new Map();
-  if (!Object.hasOwn(data, "trusted_approvers")) return approvers;
-  const value = data.trusted_approvers;
-  const entries = Array.isArray(value) && value.length ? value : String(value).split(",");
-  const logins = new Set();
-  for (const entry of entries) {
-    const match = /^(["']?)([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?):([1-9][0-9]*)\1$/i.exec(entry.trim());
-    const id = Number(match?.[3]);
-    const login = match?.[2].toLowerCase();
-    if (!match || !Number.isSafeInteger(id) || logins.has(login) || approvers.has(id)) {
-      throw new Error("trusted_approvers must list unique <login>:<positive numeric user ID> entries");
-    }
-    approvers.set(id, login);
-    logins.add(login);
-  }
-  return approvers;
-}
 
 export function validCalendarDate(value) {
   if (typeof value !== "string" || !datePattern.test(value)) return false;
@@ -74,10 +60,6 @@ const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
 
 export function vaultRoot() {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-}
-
-export function resumeLine(project) {
-  return `Act as Supervisor for projects/${project} per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.`;
 }
 
 // Crockford ULID, same widths as change-name.mjs: 48-bit time, 80-bit entropy.
@@ -340,66 +322,6 @@ export function scannedFiles(root) {
   return { files: [...files].sort(), indexedSymlinks };
 }
 
-export function parseFrontmatter(text) {
-  const normalized = text.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) return { data: {}, body: normalized };
-  const end = normalized.indexOf("\n---\n", 4);
-  if (end < 0) throw new Error("Unclosed frontmatter");
-  const data = {};
-  let inApproverList = false;
-  for (const line of normalized.slice(4, end).split("\n")) {
-    if (!line.trim()) continue;
-    if (inApproverList && /^\s*-\s/.test(line)) {
-      data.trusted_approvers.push(line.trim().slice(1).trim());
-      continue;
-    }
-    const match = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-    if (!match) throw new Error(`Malformed frontmatter line: ${line}`);
-    if (Object.hasOwn(data, match[1])) throw new Error(`Duplicate frontmatter key: ${match[1]}`);
-    let value = match[2].trim();
-    inApproverList = match[1] === "trusted_approvers" && !value;
-    if (inApproverList) value = [];
-    else if (match[1] === "trusted_approvers" && /^\[.*\]$/.test(value)) value = value.slice(1, -1).split(",");
-    else if (value === "null" || value === "~" || value === "") value = null;
-    else if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    data[match[1]] = value;
-  }
-  return { data, body: normalized.slice(end + 5) };
-}
-
-export function projectPlaybook(text) {
-  const { data, body } = parseFrontmatter(text);
-  const companions = String(data.parallel_companions ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  const section = body.match(/^##\s+Parallelism & Conflict Playbook\s*#*\s*$([\s\S]*?)(?=^#{1,2}\s|$(?![\s\S]))/m);
-  const missing = companions.filter((p) => {
-    const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return !section || !new RegExp(`(?<![A-Za-z0-9._/-])${escaped}(?![A-Za-z0-9._/-])`).test(section[1]);
-  });
-  return { data, companions, missing, hasSection: Boolean(section) };
-}
-
-export function formatYamlScalar(value) {
-  if (value == null) return "null";
-  const text = String(value);
-  if (/[:#[\]{}&*!|>'"%@`,]/.test(text) || /^\s|\s$/.test(text)) {
-    return JSON.stringify(text);
-  }
-  return text;
-}
-
-export function upsertField(text, key, value) {
-  const normalized = text.replace(/\r\n/g, "\n");
-  const rendered = formatYamlScalar(value);
-  const pattern = new RegExp(`^(${key}:\\s*).*$`, "m");
-  if (pattern.test(normalized)) return normalized.replace(pattern, `$1${rendered}`);
-  return normalized.replace(/\n---\n/, `\n${key}: ${rendered}\n---\n`);
-}
-
 export function todayUtc() {
   return new Date().toISOString().slice(0, 10);
 }
@@ -424,19 +346,6 @@ export function projectNames(root, onInvalid = (name) => { throw new Error(`Inva
     if (error.code === "ENOENT") return [];
     throw error;
   }
-}
-
-export function markdownOutsideCode(text) {
-  const lines = text.split("\n");
-  let fenced = false;
-  return lines.map((line) => {
-    if (/^(```|~~~)/.test(line.trim())) {
-      fenced = !fenced;
-      return "";
-    }
-    if (fenced) return "";
-    return line.replace(/`[^`]*`/g, "");
-  });
 }
 
 const gitPathTerminator = process.platform === "win32" ? /\r?\n$/ : /\n$/;

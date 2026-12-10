@@ -130,8 +130,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.23.0, wiki sync
-  is 1.16.0, and Supervisor is 1.14.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.23.1, wiki sync
+  is 1.16.1, and Supervisor is 1.14.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -651,6 +651,12 @@ node scripts/wiki.mjs issue-intake --project sample-widget --online --write --ma
 
 Intake is read-only unless you pass `--write`. Use `--online` to read open
 GitHub issues, label events, comments and issue edit timestamps with `gh`.
+The open listing reads up to ten REST pages of 100 rows, including pull
+requests that are filtered out before intake. A full tenth page stops intake
+before any brief is written. For each evaluated issue, REST corroborates the
+title, body and state. GraphQL snapshots taken before and after the REST
+reads also verify the last edit timestamp. Comment activity can advance the
+general update timestamp without invalidating the issue revision.
 For replay, provide `{"issues":[...]}` with REST-shaped issue rows and nested
 `labels`, `events` and `comments` arrays. Use `last_edited_at` for the latest
 edit, with `null` for an unedited body. A replay can stage Later briefs.
@@ -658,7 +664,15 @@ edit, with `null` for an unedited body. A replay can stage Later briefs.
 A maintainer can apply `wave:approved` or post a single-line
 `/wave-approve track=maintenance priority=7 sha256=<prefix> scope=src/widget.js`.
 All four options are optional. Use comma-separated relative paths for scope.
-Approval must match the pinned account and follow the latest issue edit.
+`/wave-approve` requires the pinned numeric user ID and login and an
+`author_association` of `OWNER`, `MEMBER`, or `COLLABORATOR`. Approval must
+follow the latest issue edit. The `wave:approved` and `wave:hold` labels also
+require the pinned numeric actor ID and login. If the event or actor includes
+`author_association`, every supplied value must be one of those three.
+GitHub's timeline `labeled` event omits that field. Applying labels requires
+repository triage or collaborator permission.
+[Issue event types](https://docs.github.com/en/rest/using-the-rest-api/issue-event-types#labeled) ·
+[Managing labels](https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/managing-labels)
 Use `wave:hold` or `/hold reason` to pause an issue. Remove the hold signal to
 resume evaluation. Scanner reports without a concrete file, symbol, repro
 command or explicitly reviewed scope remain in Later.
@@ -671,6 +685,9 @@ invariants and budgets locally with the appropriate planning authority.
 
 Recheck the current approval on intake-bound briefs with `brief-move --online`
 or `wave-plan --online`. The pinned hash binds the original title and body.
+`wiki-check` requires that pin on active briefs with a `github-issue-<number>`
+slug. Manually authored briefs can carry a GitHub issue reference without a
+source hash.
 If the issue changes, obtain a fresh maintainer approval and have the
 authorized wiki writer review the revision and update the pin before retrying.
 Review externally closed issues before any lane or custody change.

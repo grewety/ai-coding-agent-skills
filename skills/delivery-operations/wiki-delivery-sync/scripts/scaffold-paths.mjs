@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
@@ -196,4 +197,46 @@ export function verifiedProjectBinding(root, { project, repository, repositoryRo
   }
   return { repository, project_key: project, project_path: `projects/${project}`, repository_root: observation.root,
     ...(repositoryHost ? { repository_host: selectedHost } : {}) };
+}
+
+const scriptsV16 = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
+export const claimsPath = "scripts/wiki-claims.mjs";
+const hygieneScripts = ["record-io.mjs", "wiki-help.mjs", "wiki-runtime.mjs", "wiki-transition.mjs"];
+const extractedScripts = ["scaffold-paths.mjs", "wiki-briefs.mjs", "wiki-publication-evidence.mjs"];
+const envProbeScript = "wiki-env-probe.mjs";
+const portfolioScript = "wiki-portfolio.mjs";
+const heartbeatScript = "wiki-heartbeat.mjs";
+export const issueIntakeScript = "wiki-issue-intake.mjs";
+export const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts, envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript];
+export const bootstrapPath = "scripts/bootstrap.mjs";
+export const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
+export const runtimePreClaims = [...runtimeV16, bootstrapPath];
+export const runtimePreHygiene = [...runtimePreClaims, claimsPath];
+export const runtimePreExtraction = [...runtimePreHygiene, ...hygieneScripts.map((name) => `scripts/${name}`)];
+export const runtimePreEnvProbe = [...runtimePreExtraction, ...extractedScripts.map((name) => `scripts/${name}`)];
+export const runtimePrePortfolio = [...runtimePreEnvProbe, `scripts/${envProbeScript}`];
+export const runtimePreHeartbeat = [...runtimePrePortfolio, `scripts/${portfolioScript}`];
+export const runtimePreIssueIntake = [...runtimePreHeartbeat, `scripts/${heartbeatScript}`];
+export const runtimeNames = [...runtimePreIssueIntake, `scripts/${issueIntakeScript}`];
+export const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
+export const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
+export const ownershipPath = "scripts/runtime-manifest.json";
+
+const portablePath = (name) => typeof name === "string" &&
+  Buffer.from(name).toString("utf8") === name &&
+  name.split("/").every((part) => part && part !== "." && part !== ".." && !/[\\:\x00-\x1f\x7f]/.test(part));
+
+export function canonicalBaseline(entries) {
+  const seen = new Set();
+  for (const { path: name, sha256 } of entries) {
+    if (!portablePath(name) || typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) || seen.has(name)) {
+      throw new Error("Invalid or duplicate baseline entry");
+    }
+    seen.add(name);
+  }
+  // UTF-8 byte order preserves Unicode code point order for well-formed strings.
+  const manifest = entries.map(({ path, sha256 }) => ({ path, sha256 }))
+    .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+  const baseline_revision = createHash("sha256").update(manifest.map(({ path, sha256 }) => `${path}\0${sha256}\n`).join("")).digest("hex");
+  return { manifest, baseline_revision };
 }
