@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPaths, checkHostPaths, checkMatrixParity, checkStaticContracts,
+import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPaths, checkHostPaths, checkMatrixParity,
+  checkModifiedSpecSemantics, checkStaticContracts,
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
@@ -114,6 +115,100 @@ function report() {
   const warnings = [];
   return { failures, warnings, fail: value => failures.push(value), warn: value => warnings.push(value), record() {} };
 }
+
+const semanticDeltaPath = "openspec/changes/active/specs/example/spec.md";
+const requirement = text => "### Requirement: Maintain protection\n" + text;
+const currentSpec = text => "## Requirements\n\n" + requirement(text);
+const modifiedSpec = text => "## MODIFIED Requirements\n\n" + requirement(text);
+
+function semanticFailures(before, after) {
+  const result = report();
+  checkModifiedSpecSemantics(currentSpec(before), modifiedSpec(after), semanticDeltaPath, result);
+  return result.failures.map(message => {
+    const prefix = semanticDeltaPath + ": Maintain protection: ";
+    assert.ok(message.startsWith(prefix), message);
+    return message.slice(prefix.length);
+  });
+}
+
+test("modified specs require exact scenario names or explicit removal annotations", () => {
+  const keep = "#### Scenario: Keep stability\n- THEN the state stays intact.\n";
+  const remove = "#### Scenario: Retire obsolete case\n- THEN return.\n";
+  const annotation = "<!-- drop-scenario: Retire obsolete case -->";
+  assert.deepEqual(semanticFailures(keep + remove, keep), ["Dropped scenario: Retire obsolete case"]);
+  assert.deepEqual(semanticFailures(keep + remove, keep + annotation), []);
+  assert.deepEqual(semanticFailures(keep + remove, keep + "~~~~md\n" + annotation + "\n~~~\n" + remove + "~~~~\n"),
+    ["Dropped scenario: Retire obsolete case"]);
+  assert.deepEqual(semanticFailures(keep + "~~~md\n" + remove + "~~~\n", keep), []);
+  assert.deepEqual(semanticFailures(keep.replaceAll("\n", "\r\n"), keep.trimEnd() + "\n"), []);
+});
+
+test("modified specs detect a matching lower bound within the original cadence scope", () => {
+  for (const [upper, lower, value] of [
+    ["30 minutes", ">= 30 minutes", "30m"],
+    ["30min", ">=30min", "30m"],
+    ["30m", "≥30m", "30m"],
+    ["30 m", "≥ 30m", "30m"],
+    ["30 minutes", ">=30m", "30m"],
+    ["30", "≥ 30", "30"],
+  ]) {
+    const scenario = "#### Scenario: Observe\n";
+    assert.deepEqual(semanticFailures(scenario + "- THEN check at least every " + upper + ".",
+      scenario + "- THEN check " + lower + "."), ["Cadence inversion: " + value]);
+    assert.deepEqual(semanticFailures("Check at least every " + upper + ".", "Check " + lower + "."),
+      ["Cadence inversion: " + value]);
+  }
+  const before = "Check at least every 30 minutes.\n#### Scenario: Wait\n- THEN wait.";
+  for (const after of [
+    "Check at least every 30 minutes.\n#### Scenario: Wait\n- THEN wait >=30 minutes.",
+    "Check at least every 30 minutes and require an independent sample >=30 minutes.\n#### Scenario: Wait\n- THEN wait.",
+    "Check >=30 hours.\n#### Scenario: Wait\n- THEN wait.",
+    "Check ≥45 minutes.\n#### Scenario: Wait\n- THEN wait.",
+  ]) assert.deepEqual(semanticFailures(before, after), []);
+});
+
+test("modified specs detect newly merged literals and allow unchanged or unsupported spans", () => {
+  const before = 'Use `--foo` or `--bar`, cmd1 or cmd2. Use `a` via `b`. Keep `x or y`.';
+  assert.deepEqual(semanticFailures(before, 'Use `--foo or --bar`, `cmd1 or cmd2`, `a via b`, and `x or y`.'), [
+    'Merged literal span: `--foo or --bar`', 'Merged literal span: `cmd1 or cmd2`', 'Merged literal span: `a via b`',
+  ]);
+  assert.deepEqual(semanticFailures(before, 'Keep `x or y`. Add `foo or invented` and ``a via b``.'), []);
+  assert.deepEqual(semanticFailures(before, 'Use `--foo` or `--bar`, `cmd1` or `cmd2`, and `a` via `b`.'), []);
+  assert.deepEqual(semanticFailures(before, 'Use `a or a`.'), []);
+});
+
+test("modified specs reject conflation that loses the distinct uncertain outcome", () => {
+  const before = "Absent entries may be created. An uncertain read SHALL keep the prior record intact.";
+  for (const states of ["absent/uncertain", "uncertain/absent", "absent or uncertain", "missing/uncertain"]) {
+    const after = "For " + states + " entries, create a record.";
+    assert.deepEqual(semanticFailures(before, after), ["Fail-closed conflation: distinct uncertain outcome lost"]);
+    assert.deepEqual(semanticFailures(before, after + " On an uncertain read, refuse the write."), []);
+  }
+  assert.deepEqual(semanticFailures("For absent or uncertain entries, keep the record intact.",
+    "For absent/uncertain entries, keep the record intact."), []);
+  assert.deepEqual(semanticFailures(before, "On an uncertain read, preserve the current record. Absent entries may be created."), []);
+});
+
+test("candidate gate rejects a semantic regression in an active modified delta", async t => {
+  const { repo, put } = await fixture(t);
+  const scenario = "#### Scenario: Observe\n- THEN check at least every 30m.";
+  await put("openspec/specs/example/spec.md", currentSpec(scenario));
+  execFileSync("git", ["init", "--quiet"], { cwd: repo });
+  execFileSync("git", ["-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Base"], { cwd: repo });
+  const check = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+
+  await put(semanticDeltaPath, modifiedSpec(scenario.replace("at least every 30m", "≥30m")));
+  const rejected = await check();
+  assert.equal(rejected.checks.find(({ name }) => name === "archive_projection")?.status, "failed");
+  assert.deepEqual(rejected.failures.filter(({ check }) => check === "archive_projection"), [{
+    check: "archive_projection", message: semanticDeltaPath + ": Maintain protection: Cadence inversion: 30m",
+  }]);
+
+  await put(semanticDeltaPath, modifiedSpec(scenario.replace("check", "verify")));
+  const accepted = await check();
+  assert.equal(accepted.checks.find(({ name }) => name === "archive_projection")?.status, "passed");
+});
 
 test("archive projection replaces and removes whole blocks and measures UTF-8 bytes", async t => {
   const { repo, put } = await fixture(t);

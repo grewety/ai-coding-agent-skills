@@ -19,7 +19,7 @@ export function within(root, file) {
 }
 
 // Inspect parents before children so resolving a path never traverses a link.
-export function checkedPath(absolute, { allowMissing = false } = {}) {
+export function checkedPath(absolute, { allowMissing = false, bigint = false } = {}) {
   const root = path.parse(absolute).root;
   let current = root;
   for (const component of path.relative(root, absolute).split(path.sep).filter(Boolean)) {
@@ -30,7 +30,7 @@ export function checkedPath(absolute, { allowMissing = false } = {}) {
       throw new Error(`Missing or linked path: ${current}`);
     }
   }
-  return lstatSync(absolute);
+  return lstatSync(absolute, { bigint });
 }
 
 export function checkoutRoot(input) {
