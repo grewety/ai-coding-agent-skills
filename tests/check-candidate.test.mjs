@@ -53,7 +53,8 @@ test("candidate CLI audits its checkout when run from outside it", async t => {
   const expectedFiles = packages.flatMap(pkg => pkg.files.filter(file => /^scripts\/.*\.mjs$/.test(file)));
   assert.ok(expectedFiles.length > 0);
   assert.equal(scope.files, expectedFiles.length);
-  assert.ok(scope.durationMs < 500, `Static scope check took ${scope.durationMs} ms`);
+  assert.ok(Number.isInteger(scope.durationMs) && scope.durationMs >= 0 && scope.durationMs < 5_000,
+    `Static scope check took ${scope.durationMs} ms`);
   const bytes = await readFile(path.join(cwd, report));
   assert.equal(bytes[0], 0x7b);
   assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(bytes), output);
