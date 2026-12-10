@@ -298,3 +298,88 @@ on `pending-governance`.
 
 Apply the [measured ROI gate](self-improvement-loop.md#measured-roi-and-keep-or-revert)
 to a promoted improvement before recommending merge.
+
+## Async governance decisions
+
+Use `scripts/decision-gate-bridge.mjs` directly or through
+`wave-train.mjs decision-gate`. The bridge keeps one pending card per project in
+the private directory passed explicitly as `--records-root <dir>`.
+Use the grant's canonical project key, such as `sample-widget`. Put
+`decisionRecordsRoot` in the grant when the ledger lives outside the claim
+directory. The grant digest binds the root and a conflicting caller option
+stops the claim. With an unpinned grant, the claim directory is the decision
+root. A conflicting caller option or ambient `RECORDS_ROOT` stops the claim.
+Use that same directory for the bridge CLI. `claimWave` checks the root before
+and after each claim.
+Recheck it immediately before launching a Driver.
+
+The CLI accepts `create --card <JSON>`, `dispatch --card-id <id>`,
+`verify-reply --card-id <id> --code <code>`, `inspect [--card-id <id>]`, and
+`cancel --card-id <id>`. Supply `--records-root <dir>` and `--project <key>`
+for every command. Add `--json` for structured output.
+For create, supply changeId, gateType, dangerTag, summary and 2–4 options with
+code, label and recommended. For a Wave-Train decision, set each option's
+outcome to `proceed` or `halt` according to its actual effect. Use distinct
+codes from A1–A4 for the first card of a change and the next letter for each
+later card. The bridge assigns cardId. The optional UTC expiresAt must be
+strictly after createdAt and can extend up to seven days. An expired pending
+card still blocks the train until an authorized cancellation.
+
+Read back selectedOption, find that exact code in options, and reconcile its
+label, scope, candidate and outcome before acting. The record carries
+selectedLabel and recommended for readback. A recommendation carries no
+authority. A pending card or the latest project resolution of `halt` or a
+missing outcome pauses all claims for the project. Operator cancellation can
+close a pending card while preserving the previous resolution. A verified
+`proceed` clears the recorded gate and carries no OpenSpec phase authority.
+Pass the handoff's verified `changeId` to `claimWave` when available. It also
+checks the latest resolution for that change, so a newer `proceed` for a
+different change cannot clear its halt. Confirm the separate phase grant,
+custody, and live checks before continuing or publishing.
+
+Terminal dispatch is the default. Opt into another transport with the card's
+transport and the operator's gitignored `_meta/local.md` or explicit private
+runtime options. Terminal fallback requires `--fallback terminal`; notification
+failure still returns a failed result. For webhook notifications pass
+`DECISION_GATE_WEBHOOK` privately or supply the endpoint to the library.
+For Orca and Hermes use a qualified host-local adapter with
+`dispatchDecisionCard` or inject it into `decisionGateCli`. Adapters receive the
+display card and return true only for confirmed delivery. They never resolve
+a card. Use summaries and labels safe for the selected channel.
+
+For Orca, webhook, and Hermes, configure channel.kind and both opaque
+channelBinding and responderBinding values (64 lowercase hex characters) from
+the trusted gateway. A terminal card may also specify bindings. Use the same
+matching bindings for reply verification and cancellation. Forward them only
+after authenticating the operator. Supply them via private library arguments
+or `DECISION_GATE_CHANNEL_BINDING` and `DECISION_GATE_RESPONDER_BINDING`.
+The CLI also accepts `--channel` and `--responder` for both actions. Use the
+private environment or library when process arguments are visible or logged.
+Unbound verification and cancellation are reserved for local terminal cards.
+Same-user processes share access to the private ledger. The two bindings match
+gateway-verified metadata and carry no cryptographic signature. External
+operator identity depends on the authenticated transport and, for Hermes, the
+dedicated profile's governance override. See the
+[Hermes Supervisor profile](hermes-orchestrator.md) for host qualification.
+
+### Recover a paused decision ledger
+
+Claims pause with `decision-ledger-near-limit` once the ledger reaches the
+32 KiB reserve below its 1 MiB cap. This leaves space to record and settle a
+final stop card. On either `decision-ledger-near-limit` or
+`decision-ledger-full`, keep the train paused and settle outstanding writers.
+Resolve or cancel any pending card using its original authenticated
+binding. Rotate only when a validated readback confirms zero pending cards
+and any recorded halt or missing outcome has been reconciled under operator
+authority. Archive the exact private ledger bytes to an owner-private location
+outside Git, verify the archive, and explicitly open a new decision series
+under the retained or newly approved root. Preserve the archive for audit.
+If the pending state is unreadable or cannot be settled, retain the ledger and
+escalate to the operator with the train paused.
+
+If clock rollback makes createdAt or resolvedAt more than 60 seconds ahead
+of the host, keep the train paused. Restore verified UTC time or wait for the
+host clock to catch up, then validate the original ledger again. Keep the
+original timestamps and binding evidence throughout recovery. An unbound
+legacy remote card also holds the train. Reconcile it with the operator using
+independently authenticated evidence before a replacement decision series.

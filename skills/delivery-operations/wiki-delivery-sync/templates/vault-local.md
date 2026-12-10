@@ -35,3 +35,9 @@ projects:
 
 - Check off verified setup and retain concrete next steps for incomplete checks.
 - Keep credentials in the host's designated store.
+
+## Async Decision Gate & Orchestrator
+
+- Notification transport: terminal by default; optional qualified transport.
+- Gateway binding: provision privately on the host if enabled.
+- Supervisor profile: optional dedicated host-local profile after live qualification.

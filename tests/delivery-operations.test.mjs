@@ -68,12 +68,16 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   const start = performance.now();
   const idle = portfolio("heartbeat", args);
   const elapsed = Math.round(performance.now() - start);
-  assert.ok(elapsed < 2000, `offline idle heartbeat took ${elapsed} ms`);
+  const cliBudgetMs = process.platform === "win32" ? 5000 : 2000;
+  assert.ok(elapsed < cliBudgetMs, `offline idle heartbeat took ${elapsed} ms`);
   assert.deepEqual(idle, { schema_version: 1, action: "noop", reason: "idle",
     signals: [], proposed: [], halts: [], selected: [], projects: ["alpha", "beta"] });
   const providers = { online: () => { onlineCalls += 1; return []; } };
   const options = { project: "alpha", "records-root": records, now: at };
+  const inProcessStart = performance.now();
   assert.equal(heartbeat(vault, options, providers).action, "noop");
+  const inProcessElapsed = Math.round(performance.now() - inProcessStart);
+  assert.ok(inProcessElapsed < 2000, `in-process idle heartbeat took ${inProcessElapsed} ms`);
   assert.equal(onlineCalls, 0);
   assert.equal(heartbeat(vault, { ...options, online: true }, providers).action, "noop");
   assert.equal(onlineCalls, 1);
@@ -1003,7 +1007,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.15.0");
+  assert.equal(upgraded.recorded.skill_version, "1.15.1");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

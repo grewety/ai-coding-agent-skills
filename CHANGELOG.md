@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add private async Decision Cards for Wave-Train governance and an optional,
+  separately qualified Hermes Supervisor route. Update `release-train-supervisor`
+  to 1.14.0, `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.15.1, and
+  `delivery-operations` to 1.22.0.
+
 - Add an offline heartbeat for advisory dispatch and measured improvement signals,
   require a keep-or-revert ROI check, and add daily and weekly portfolio digests.
   Update `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.15.0,
