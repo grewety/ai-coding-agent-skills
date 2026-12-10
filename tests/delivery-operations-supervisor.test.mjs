@@ -17,6 +17,191 @@ import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
+function decisionInput(letter = "A") {
+  return { changeId: exampleId, gateType: "finish", summary: "Review the verified candidate",
+    dangerTag: "Door: one-way · Blast radius: example publication",
+    options: [
+      { code: letter + "1", label: "Authorize exact candidate", recommended: true },
+      { code: letter + "2", label: "Keep candidate local", recommended: false },
+    ] };
+}
+
+fixtureTest("Decision Cards retain exact private state and reject unauthenticated, stale and replayed replies", async t => {
+  const { createDecisionCard, inspectDecisionCard, verifyDecisionReply, cancelDecisionCard } =
+    await loadSupervisor("decision-gate-bridge");
+  const { readPrivateJson, withPrivateRecordUpdate } = await loadSupervisor("record-io");
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const start = Date.parse("2026-12-10T01:05:00Z");
+  let now = start;
+  const context = { recordsRoot, project: "alpha", clock: () => now };
+  const bindings = { channelBinding: "a".repeat(64), responderBinding: "b".repeat(64) };
+  const card = createDecisionCard(context, {
+    ...decisionInput(), channel: { kind: "terminal", ...bindings },
+    expiresAt: new Date(start + 60_000).toISOString(),
+  });
+  const file = path.join(recordsRoot, card.stateFile);
+  assert.equal(card.schemaVersion, 1);
+  assert.deepEqual(readPrivateJson(file, 8192).cards[0], card);
+  assert.deepEqual(inspectDecisionCard(context), card);
+  assert.throws(() => createDecisionCard(context, decisionInput("B")), /pending-decision-card/);
+  const reply = { cardId: card.cardId, code: "A1", ...bindings };
+  for (const [invalid, reason] of [
+    [{ cardId: undefined }, /invalid-card-id/],
+    [{ cardId: "card-00000000-0000-4000-8000-000000000001" }, /unknown-card/],
+    ...["yes", "A1 or A2", "A1\n", "A3", "B1"].map(code => [{ code }, /invalid-option-code/]),
+    [{ channelBinding: "c".repeat(64) }, /channel-mismatch/],
+    [{ responderBinding: undefined }, /responder-mismatch/],
+  ]) {
+    assert.throws(() => verifyDecisionReply(context, { ...reply, ...invalid }), reason);
+    assert.deepEqual(inspectDecisionCard(context), card);
+  }
+  now += 60_001;
+  assert.throws(() => verifyDecisionReply(context, reply), /card-expired/);
+  now = start;
+  withPrivateRecordUpdate(file, () => {
+    assert.throws(() => verifyDecisionReply(context, reply), /decision-update-failed/);
+  });
+  const resolved = verifyDecisionReply(context, { ...reply, code: "A2" });
+  assert.equal(resolved.selectedOption, "A2");
+  assert.equal(resolved.status, "resolved");
+  assert.equal(resolved.resolvedAt, new Date(start).toISOString());
+  assert.throws(() => verifyDecisionReply(context, reply), /already-resolved/);
+  assert.throws(() => createDecisionCard(context, { ...decisionInput("B"),
+    expiresAt: new Date(start + 60_001).toISOString() }), /invalid-expires-at/);
+  assert.throws(() => createDecisionCard(context, decisionInput("A")), /invalid-options/);
+  const laterInput = decisionInput("B");
+  laterInput.options[1].code = "B1";
+  assert.throws(() => createDecisionCard(context, laterInput), /invalid-options/);
+  laterInput.options[1].code = "B4";
+  const next = createDecisionCard(context, laterInput);
+  assert.equal(cancelDecisionCard(context, next.cardId).status, "cancelled");
+  assert.throws(() => verifyDecisionReply(context, { cardId: next.cardId, code: "B1" }), /card-cancelled/);
+  const saved = await readFile(file, "utf8");
+  for (const field of ["createdAt", "resolvedAt"]) {
+    const invalid = JSON.parse(saved);
+    invalid.cards[0][field] = new Date(start + 60_001).toISOString();
+    await writeFile(file, JSON.stringify(invalid));
+    assert.throws(() => inspectDecisionCard(context), /invalid-.*-at/);
+  }
+  await writeFile(file, saved.replace('"schemaVersion":1', '"schemaVersion":2,"schemaVersion":1'));
+  assert.throws(() => verifyDecisionReply(context, reply), /untrusted-decision-state/);
+});
+
+fixtureTest("Decision transport adapters send display data only and cannot resolve cards", async t => {
+  const { createDecisionCard, dispatchDecisionCard, inspectDecisionCard, cancelDecisionCard } =
+    await loadSupervisor("decision-gate-bridge");
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const context = { recordsRoot, project: "alpha" };
+  const bindings = { channelBinding: "c".repeat(64), responderBinding: "d".repeat(64) };
+  const endpoint = "https://notify.example.test/private-endpoint";
+  const assertDisplay = (display) => {
+    const output = JSON.stringify(display);
+    for (const secret of [recordsRoot, endpoint, ...Object.values(bindings)]) assert.ok(!output.includes(secret));
+    assert.ok(!Object.hasOwn(display, "stateFile"));
+    assert.equal(display.status, "pending");
+  };
+  for (const [index, transport] of ["terminal", "orca", "webhook", "hermes"].entries()) {
+    const letter = String.fromCharCode(65 + index);
+    const card = createDecisionCard(context, { ...decisionInput(letter), transport,
+      channel: { kind: transport === "hermes" ? "telegram" : transport, ...bindings } });
+    const dispatch = options => dispatchDecisionCard(context, card.cardId, options);
+    if (transport === "terminal") {
+      const output = await dispatch();
+      assert.equal(output.transport, "terminal");
+      assert.match(output.rendered, /Card ID: card-[a-f0-9-]+[\s\S]*Danger:[\s\S]*A1/);
+    } else {
+      assert.deepEqual(await dispatch(), { ok: false, transport, error: "transport-unavailable" });
+      const output = await dispatch({ fallback: "terminal",
+        [transport]: () => { throw new Error(endpoint); },
+        ...(transport === "webhook" && { webhook: endpoint, fetchImpl: () => { throw new Error(endpoint); } }),
+      });
+      assert.equal(output.ok, false);
+      assert.equal(output.fallback, "terminal");
+      assert.ok(!JSON.stringify(output).includes(endpoint));
+    }
+    if (transport === "webhook") {
+      for (const webhook of ["file:///tmp/notification", "http://notify.example.test", "https://mock@notify.example.test",
+        "http://127.1/notify", "http://0x7f000001/notify"]) {
+        let calls = 0;
+        const output = await dispatch({ webhook, fetchImpl: () => { calls++; } });
+        assert.deepEqual(output, { ok: false, transport, error: "invalid-webhook-url" });
+        assert.equal(calls, 0);
+      }
+      for (const webhook of [endpoint, "http://127.0.0.1:8080/notification",
+        "http://localhost/notification", "http://[::1]/notification"]) {
+        assert.deepEqual(await dispatch({ webhook, fetchImpl: async (url, request) => {
+          assert.equal(url.href, webhook);
+          assert.equal(request.redirect, "error");
+          assert.equal(request.method, "POST");
+          assertDisplay(JSON.parse(request.body));
+          return { ok: true };
+        } }), { ok: true, transport });
+      }
+    }
+    if (transport === "orca" || transport === "hermes") {
+      assert.deepEqual(await dispatch({ [transport]: async display => {
+        assertDisplay(display);
+        assert.equal(display.cardId, card.cardId);
+        return true;
+      } }), { ok: true, transport });
+    }
+    assert.equal(inspectDecisionCard(context, card.cardId).status, "pending");
+    cancelDecisionCard(context, card.cardId);
+  }
+});
+
+fixtureTest("Wave-Train claims stop for a pending or unreadable project Decision Card", async t => {
+  const { claimWave, settleWave, grantDigest } = await loadSupervisor("wave-train");
+  const { createDecisionCard, verifyDecisionReply } = await loadSupervisor("decision-gate-bridge");
+  const directory = privateFixtureDirectory(await scratch(t));
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const context = { recordsRoot, project: "alpha", clock: () => 2000 };
+  const grant = { schema_version: 1, grant_id: "train-one", project: context.project, issued_at_ms: 1000,
+    expires_at_ms: 7200000, max_waves: 2, max_wall_hours: 1, pause_file: "pause-train-one",
+    auto_promote_loop_improvements: false };
+  const settlementKey = generateKeyPairSync("ed25519").privateKey;
+  const proposal = handoverSha256 => ({ directory, recordsRoot, grant, handoverSha256, clock: context.clock,
+    settlementKey, readLive: () => ({ grant_sha256: grantDigest(grant), handover_sha256: handoverSha256,
+      phase_authority: true, live_scope_verified: true, adapter: "herdr", adapter_qualified: true,
+      revoked: false, goal_drift: false, scope_drift: false, invariant_drift: false,
+      ci_failure: false, security_finding: false }) });
+  const first = createDecisionCard(context, decisionInput());
+  assert.throws(() => claimWave(proposal("a".repeat(64))), /pending-decision-card/);
+  assert.deepEqual(await readdir(directory), []);
+  verifyDecisionReply(context, { cardId: first.cardId, code: "A1" });
+  const claim = claimWave(proposal("a".repeat(64)));
+  settleWave({ directory, grant, wave: 1, settlementKey,
+    settlement: { claim_id: claim.claim_id, outcome: "never_launched", evidence_sha256: "c".repeat(64),
+      no_pending_launch_verified: true } });
+  const second = createDecisionCard(context, decisionInput("B"));
+  assert.throws(() => claimWave(proposal("b".repeat(64))), /pending-decision-card/);
+  await writeFile(path.join(recordsRoot, second.stateFile), "{");
+  assert.throws(() => claimWave(proposal("b".repeat(64))), /untrusted-decision-state/);
+  assert.ok(!(await readdir(directory)).includes("train-one-wave-2.claim.json"));
+});
+
+fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings and separate review", async t => {
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const context = ["--project", "alpha", "--records-root", recordsRoot, "--json"];
+  const script = name => fileURLToPath(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
+  const { card } = JSON.parse(run(process.execPath, [script("wave-train"), "decision-gate", "create",
+    "--card", JSON.stringify(decisionInput()), ...context]));
+  assert.equal(card.status, "pending");
+  assert.ok(!Object.hasOwn(card, "stateFile"));
+  const output = JSON.parse(run(process.execPath, [script("decision-gate-bridge"), "verify-reply", "--card-id",
+    card.cardId, "--code", "A2", ...context]));
+  assert.equal(output.card.selectedOption, "A2");
+  const reference = await readFile(new URL("release-train-supervisor/references/hermes-orchestrator.md", skills), "utf8");
+  assert.match(reference, /hermes-supervisor\/SOUL\.md[\s\S]*overrides every default-picking heuristic/);
+  assert.match(reference, /--query-file --oneshot/);
+  assert.match(reference, /wiki-shared` memory in tools-only mode[\s\S]*_meta\/local\.md[\s\S]*external memory disabled/);
+  assert.match(reference, /ADR 001 sealed Direct-CLI independent review[\s\S]*`claude`, `codex`, or `agy`/);
+  const template = await readFile(new URL("wiki-delivery-sync/templates/vault-local.md", skills), "utf8");
+  const section = template.split("## Async Decision Gate & Orchestrator")[1]?.split("\n## ")[0];
+  assert.match(section, /Notification transport: terminal[\s\S]*Gateway binding: provision privately/);
+  assert.doesNotMatch(section, /https?:\/\/|(?:token|secret)\s*[:=]/i);
+});
+
 fixtureTest("Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence", async () => {
   const reference = (name) => readFile(new URL(`release-train-supervisor/references/${name}.md`, skills), "utf8");
   const [loop, train] = await Promise.all([reference("self-improvement-loop"), reference("wave-train")]);

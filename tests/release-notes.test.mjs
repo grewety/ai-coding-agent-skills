@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.15.0";
+const tag = "v1.15.1";
 
 async function releaseSource(directory, source = root) {
   await mkdir(directory);
@@ -24,8 +24,8 @@ async function releaseSource(directory, source = root) {
   const sections = contents.replace(/\r\n/g, "\n").split(/^## /m);
   if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
-  const entry = unreleased?.split("\n\n").find((paragraph) => /offline heartbeat/.test(paragraph));
-  assert.match(entry ?? "", /offline heartbeat[\s\S]*1\.15\.0[\s\S]*1\.21\.0/);
+  const entry = unreleased?.split("\n\n").find((paragraph) => /async Decision Cards/.test(paragraph));
+  assert.match(entry ?? "", /async Decision Cards[\s\S]*1\.15\.1[\s\S]*1\.22\.0/);
   // Exercise the future tagged release without changing the source changelog's Unreleased section.
   await appendFile(file, `\n## ${tag}\n\n### Features\n\n${entry}\n\n### Fixes\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
@@ -39,14 +39,14 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
-  assert.match(first, /\| release-train-supervisor \| 1\.13\.0 \| 21 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.21\.0 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.15\.0 \| 37 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.14\.0 \| 23 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.22\.0 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.15\.1 \| 37 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.24\.9 \| 44 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.8 \| 42 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.15.0/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.15.0"', "@grewety/delivery-wiki@1.15.0 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.15.1/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.15.1"', "@grewety/delivery-wiki@1.15.1 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }

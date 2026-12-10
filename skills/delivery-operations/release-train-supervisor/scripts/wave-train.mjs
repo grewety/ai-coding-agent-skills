@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { assertNoPendingDecisionCard, printDecisionGateResult } from "./decision-gate-bridge.mjs";
 import { assertContainedPath, privateRecordsRoot, publishBytes, readBytes, readPrivateJson, recoverPublishedStage,
   verifyPrivateDirectory, withPrivateRecordUpdate } from "./record-io.mjs";
 
@@ -235,11 +236,20 @@ function waveInventory(directory, grant) {
   return { claims, settlements };
 }
 
-export function claimWave({ directory, grant, handoverSha256, readLive, settlementKey, clock = Date.now }) {
+export function claimWave({
+  directory, grant, handoverSha256, readLive, settlementKey, clock = Date.now,
+  recordsRoot = process.env.RECORDS_ROOT,
+}) {
   privateDirectory(directory);
   const verified = validatedGrant(grant);
   const grantSha = grantDigest(verified);
   if (typeof handoverSha256 !== "string" || !digest.test(handoverSha256)) throw new Error("Invalid handover digest");
+  const decisionRoot = recordsRoot === undefined ? directory : privateRecordsRoot(recordsRoot);
+  const checkGate = () => {
+    assertNoPendingDecisionCard(directory, verified.project, clock());
+    if (decisionRoot !== directory) assertNoPendingDecisionCard(decisionRoot, verified.project, clock());
+  };
+  checkGate();
   const adapter = verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive);
   const prefix = `${verified.grant_id}-wave-`;
   const { claims, settlements } = waveInventory(directory, verified);
@@ -265,12 +275,14 @@ export function claimWave({ directory, grant, handoverSha256, readLive, settleme
   const claim = { schema_version: 2, claim_id: randomUUID(), wave, grant_sha256: grantSha,
     handover_sha256: handoverSha256, adapter, settlement_public_key: publicKeyBytes(createPublicKey(claimant)) };
   if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
+  checkGate();
   publishOnce(directory, `${prefix}${wave}.claim.json`, claim);
   syncDirectory(directory);
   // A pause, expiry or revocation at the claim boundary leaves an unresolved claim.
   if (verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive) !== adapter) {
     throw new Error("Wave-Train adapter changed after claim");
   }
+  checkGate();
   if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
   return Object.defineProperty(claim, "settlementKey", { value: claimant });
 }
@@ -599,7 +611,8 @@ function canonicalEntry(file) {
 if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileURLToPath(import.meta.url))) {
   try {
     const args = process.argv.slice(2);
-    console.log(JSON.stringify(args[0] === "refinery" ? refinery(refineryRequest(args.slice(1))) : parseWaveTrainRequest(args)));
+    if (args[0] === "decision-gate") await printDecisionGateResult(args.slice(1));
+    else console.log(JSON.stringify(args[0] === "refinery" ? refinery(refineryRequest(args.slice(1))) : parseWaveTrainRequest(args)));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

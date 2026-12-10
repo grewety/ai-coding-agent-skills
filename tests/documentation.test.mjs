@@ -293,8 +293,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.21\.0/);
-      assert.match(source, /Supervisor is 1\.13\.0/);
+      assert.match(source, /1\.22\.0/);
+      assert.match(source, /Supervisor is 1\.14\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
@@ -1087,8 +1087,10 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
   assert.ok(readback.finishReady && !readback.finishGrant);
   assert.equal(pending, undefined);
   const card = await supervisor("templates/decision-card.md");
-  assert.match(card, /^1\. \*\*Recommended\.\*\*/m);
-  assert.match(card, /^2\. /m);
+  assert.match(card, /^- \*\*A1 \(recommended\)\*\*/m);
+  assert.match(card, /^- \*\*A2\*\*/m);
+  assert.match(card, /^- Card ID: `card-[0-9a-f-]+`$/m);
+  assert.match(card, /^- Danger: Door: one-way · Blast radius: /m);
   assert.ok(card.includes(exampleId) && card.includes(readback.candidate));
   assert.match(card, /separate grant/);
   const finishGrant = { change: bind.change, candidate: readback.candidate, phase: "protected finish" };

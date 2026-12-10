@@ -298,3 +298,40 @@ on `pending-governance`.
 
 Apply the [measured ROI gate](self-improvement-loop.md#measured-roi-and-keep-or-revert)
 to a promoted improvement before recommending merge.
+## Async governance decisions
+
+Use `scripts/decision-gate-bridge.mjs` directly or through
+`wave-train.mjs decision-gate`. The bridge keeps one pending card per project in
+the explicit private `--records-root` (or `RECORDS_ROOT`). Use the same project
+slug and records root for the card and the Wave-Train claim. `claimWave` checks
+this root at startup and on every successor claim, including after publishing
+the claim. Recheck for a pending card before launching a Driver.
+
+The CLI accepts `create --card <JSON>`, `dispatch --card-id <id>`,
+`verify-reply --card-id <id> --code <code>`, `inspect [--card-id <id>]`, and
+`cancel --card-id <id>`. Supply `--project <slug>` and optionally `--json`.
+For create, supply changeId, gateType, dangerTag, summary and 2–4 options with
+code, label and recommended. Use distinct codes from A1–A4 for the first card
+of a change and the next letter for each later card. The bridge assigns cardId.
+An optional UTC expiresAt must be within 60 seconds of the creation clock.
+An expired pending card still blocks the train until the operator cancels it.
+Resolution or cancellation clears the pending-card check. The selected option
+and all existing phase, grant, custody and live checks still govern action.
+
+Terminal dispatch is the default. Opt into another transport with the card's
+transport and the operator's gitignored `_meta/local.md` or explicit private
+runtime options. Terminal fallback requires `--fallback terminal`; notification
+failure still returns a failed result. For webhook notifications pass
+`DECISION_GATE_WEBHOOK` privately or supply the endpoint to the library.
+For Orca and Hermes use a qualified host-local adapter with
+`dispatchDecisionCard` or inject it into `decisionGateCli`. Adapters receive the
+display card and return true only for confirmed delivery. They never resolve
+a card. Use summaries and labels safe for the selected channel.
+
+For authenticated reply routing, configure channel.kind and both opaque
+channelBinding and responderBinding values (64 lowercase hex characters) from
+the trusted gateway. Keep these out of logs and derive them from host-private
+bindings. Forward only authenticated replies using library arguments or
+`DECISION_GATE_CHANNEL_BINDING` and `DECISION_GATE_RESPONDER_BINDING`. Unbound
+verification is for a trusted local operator. See the
+[Hermes Supervisor profile](hermes-orchestrator.md) for host qualification.

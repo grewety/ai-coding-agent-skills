@@ -77,18 +77,20 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.13.0");
-    assert.ok(supervisor.files.length <= 50);
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.14.0");
+    assert.equal(supervisor.files.length, 23);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
       "references/cli-efficiency.md",
       "references/driver-safeguards.md",
       "references/handover.md",
       "references/herdr.md",
+      "references/hermes-orchestrator.md",
       "references/orca.md",
       "references/self-improvement-loop.md",
       "references/wave-train.md",
       "scripts/companion-preflight.mjs",
+      "scripts/decision-gate-bridge.mjs",
       "scripts/driver-closeout.mjs",
       "scripts/driver-prompt.mjs",
       "scripts/driver-retirement.mjs",
@@ -105,7 +107,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.15.0");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.15.1");
     assert.deepEqual([...wiki.files].sort(), [
       "SKILL.md",
       "assets/pre-commit",

@@ -130,8 +130,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.21.0, wiki sync
-  is 1.15.0, and Supervisor is 1.13.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.22.0, wiki sync
+  is 1.15.1, and Supervisor is 1.14.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -631,3 +631,19 @@ The packaged templates use Sample Widget and synthetic evidence. Local fixture
 coverage exercises the documented flow in disposable roots with a mocked
 terminal and scheduler. Live adoption, Driver qualification, wiki changes and
 remote actions require their applicable operator grants and observed results.
+
+## Async governance and Hermes supervision
+
+The optional Decision Gate bridge records one pending Decision Card per
+project in private records. Wave-Train claims pause until that card receives
+an exact verified reply or the operator cancels it. Terminal works by default.
+Orca, webhooks and Hermes require explicit private transport configuration.
+The existing phase grants still control every protected action.
+See the [bridge commands and reply bindings](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#async-governance-decisions).
+
+A separately qualified Hermes Supervisor can consume the offline heartbeat,
+coordinate Drivers and route decisions through its dedicated profile. Its
+governance override requires an authenticated exact reply. Drivers keep
+external memory disabled and ADR 001 sealed Direct-CLI independent review
+stays on the qualified reviewers. See the
+[Hermes profile and live qualification checklist](../skills/delivery-operations/release-train-supervisor/references/hermes-orchestrator.md).
