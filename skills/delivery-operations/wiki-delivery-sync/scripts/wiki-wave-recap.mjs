@@ -219,7 +219,7 @@ function measuredDelta(value) {
   return { metric: parsed.metric, delta: parsed.baseline - parsed.actual, unit: parsed.unit };
 }
 
-function summarizeProject(root, project, records, state, since, now) {
+function summarizeProject(root, project, records, state, since, now, { realClock }) {
   const { budget, circuit } = state;
   const halts = [];
   const shipped = [];
@@ -251,7 +251,7 @@ function summarizeProject(root, project, records, state, since, now) {
     roi_deltas.splice(0, roi_deltas.length, ...metrics.values());
   } catch { halts.push("recap-evidence-unavailable"); }
   let pending = [];
-  try { ({ pending } = readObservationEvidence(records, project, now)); }
+  try { ({ pending } = readObservationEvidence(records, project, now, { realClock })); }
   catch { halts.push("observation-evidence-unavailable"); }
   if (budget.error || circuit.error) halts.push("corrupt-state");
   if (budget.paused) halts.push("budget-paused");
@@ -296,8 +296,9 @@ export function portfolioDigest(root, options = {}) {
   const records = privateRecordsRoot(options["records-root"] ?? process.env.RECORDS_ROOT);
   const { projects } = managedProjects(root, options);
   const states = portfolioState(records, projects, new Date(now).toISOString(), { validatedRoot: true, strictClock: true });
+  const observations = { realClock: options.now === undefined };
   const result = { schema_version: 1, period, since, date, projects: projects.map((project) =>
-    summarizeProject(root, project, records, states.get(project), Date.parse(`${since}T00:00:00Z`), now)) };
+    summarizeProject(root, project, records, states.get(project), Date.parse(`${since}T00:00:00Z`), now, observations)) };
   if (options.write) withLock(root, () => {
     atomicWrite(safeVaultPath(root, `logs/${date.slice(0, 7)}/${date}-portfolio-digest.md`), renderPortfolioDigest(result));
     result.next_action = vaultWriteNextAction;

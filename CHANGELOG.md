@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Tolerate up to 60 seconds of clock skew in heartbeat observations and live
+  portfolio digest governance counts. Bind repeat Refinery rebases to a fetch
+  at or after merge admission. Keep the claim locked after merge until
+  integrated main CI passes or an authorized operator records a forced recovery
+  with an identity and reason. Wave-Train claims support strict
+  decision-root pinning and change scoping. The decision directory passed to
+  `privateRecordsRoot` by `claimWave` must be absolute and outside Git checkouts.
+  Update `release-train-supervisor` to 1.14.1, `wiki-delivery-sync` and
+  `@grewety/delivery-wiki` to 1.15.2, and `delivery-operations` to 1.22.1.
+
 - Add private async Decision Cards for Wave-Train governance and an optional,
   separately qualified Hermes Supervisor route. Update `release-train-supervisor`
   to 1.14.0, `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.15.1, and

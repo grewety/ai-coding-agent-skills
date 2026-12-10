@@ -109,9 +109,13 @@ function validatedGrant(grant) {
       (grant.pause_file !== "wave-train.pause" && !/^pause-[a-z0-9-]{1,100}$/.test(grant.pause_file)) ||
       !Number.isSafeInteger(wallDeadline(grant)) ||
       typeof grant.auto_promote_loop_improvements !== "boolean" ||
+      (grant.requirePinnedDecisionRoot !== undefined && typeof grant.requirePinnedDecisionRoot !== "boolean") ||
       (grant.decisionRecordsRoot !== undefined &&
         (typeof grant.decisionRecordsRoot !== "string" || !path.isAbsolute(grant.decisionRecordsRoot))) ||
       (grant.recovery_public_key !== undefined && !wavePublicKey(grant.recovery_public_key))) throw new Error("Missing or invalid Wave-Train grant");
+  if (grant.requirePinnedDecisionRoot && grant.decisionRecordsRoot === undefined) {
+    throw new Error("decision-records-root-required: pin grant.decisionRecordsRoot");
+  }
   return {
     schema_version: grant.schema_version, grant_id: grant.grant_id, project: grant.project,
     issued_at_ms: grant.issued_at_ms, expires_at_ms: grant.expires_at_ms, max_waves: grant.max_waves,
@@ -119,6 +123,7 @@ function validatedGrant(grant) {
     auto_promote_loop_improvements: grant.auto_promote_loop_improvements,
     ...(grant.recovery_public_key && {recovery_public_key: grant.recovery_public_key}),
     ...(grant.decisionRecordsRoot !== undefined && { decisionRecordsRoot: path.normalize(grant.decisionRecordsRoot) }),
+    ...(grant.requirePinnedDecisionRoot !== undefined && { requirePinnedDecisionRoot: grant.requirePinnedDecisionRoot }),
   };
 }
 
@@ -246,9 +251,12 @@ function matchesRecordsRoot(selected, supplied) {
 
 export function claimWave({
   directory, grant, handoverSha256, readLive, settlementKey, clock = Date.now,
-  decisionRecordsRoot, recordsRoot, changeId, env = process.env,
+  decisionRecordsRoot, recordsRoot, changeId, requirePinnedDecisionRoot = false, requireChangeId = false, env = process.env,
 }) {
   const verified = validatedGrant(grant);
+  if (requirePinnedDecisionRoot && verified.decisionRecordsRoot === undefined) {
+    throw new Error("decision-records-root-required: pin grant.decisionRecordsRoot");
+  }
   const grantSha = grantDigest(verified);
   if (typeof handoverSha256 !== "string" || !digest.test(handoverSha256)) throw new Error("Invalid handover digest");
   const selectedRoot = verified.decisionRecordsRoot ?? directory;
@@ -263,7 +271,9 @@ export function claimWave({
   }
   const decisionRoot = privateRecordsRoot(selectedRoot);
   if (decisionRoot !== directory) privateDirectory(directory);
-  const checkGate = () => assertDecisionAllowsWave(decisionRoot, verified.project, clock(), changeId);
+  const checkGate = () => assertDecisionAllowsWave(decisionRoot, verified.project, clock(), changeId, {
+    requireChangeId: verified.requirePinnedDecisionRoot || requireChangeId,
+  });
   checkGate();
   const adapter = verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive);
   const prefix = `${verified.grant_id}-wave-`;
@@ -461,9 +471,11 @@ function verifyEvidence(stage, proof, state) {
 function validateRefinery(record, repository) {
   const stamp = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15;
   const abandoned = record?.outcome === "abandoned";
+  const abandonmentKeys = abandoned ? ["outcome", "abandon_reason"] : [];
+  if (abandoned && Object.hasOwn(record, "abandon_operator")) abandonmentKeys.push("abandon_operator");
   requireRefinery(exactKeys(record, ["schema_version", "repository", "worktree", "candidate", "claim", "initial_head",
     "gates", "companions", "acquired_at", "merge_admitted_at", "released_at", "checklist",
-    ...(abandoned ? ["outcome", "abandon_reason"] : [])]) && record.schema_version === 1 &&
+    ...abandonmentKeys]) && record.schema_version === 1 &&
     record.repository === repository && hexDigest(record.worktree) && typeof record.candidate === "string" &&
     identifier.test(record.candidate) && claimToken(record.claim) && objectId(record.initial_head) &&
     uniqueList(record.gates, (name) => typeof name === "string" && identifier.test(name)) && record.gates.length &&
@@ -483,8 +495,9 @@ function validateRefinery(record, repository) {
       (!merged || record.merge_admitted_at <= merged.at),
   "Missing or invalid exact-head merge admission");
   if (abandoned) {
-    requireRefinery(stamp(record.released_at) && record.released_at >= Math.max(time, record.merge_admitted_at ?? 0) &&
-      evidenceRef(record.abandon_reason), "Invalid Refinery abandonment");
+    requireRefinery(stamp(record.released_at) &&
+      record.released_at >= Math.max(time, record.merge_admitted_at ?? 0) && evidenceRef(record.abandon_reason) &&
+      (!Object.hasOwn(record, "abandon_operator") || evidenceRef(record.abandon_operator)), "Invalid Refinery abandonment");
   } else {
     requireRefinery(record.released_at === null || (stamp(record.released_at) && record.released_at >= time &&
       record.checklist.length === refineryStages.length), "Refinery claim was released without a complete checklist");
@@ -502,7 +515,7 @@ function verifyMergeAdmission(root, state) {
 function verifyLiveStage(root, stage, proof, state) {
   if (stage === "rebased") {
     const { initial_head: initial } = state;
-    const after = state.checklist.at(-1)?.at ?? state.acquired_at;
+    const after = Math.max(state.checklist.at(-1)?.at ?? state.acquired_at, state.merge_admitted_at ?? 0);
     requireRefinery(proof.base === fetchedMain(root, after) && proof.head === cleanCandidate(root) &&
       ancestor(root, proof.base, proof.head), "Candidate must be clean and rebased onto freshly fetched origin/main");
     const changed = (base, head) => refineryGit(root, ["diff", "--no-renames", "--name-only", "-z", base, head], { raw: true }).split("\0");
@@ -531,9 +544,11 @@ function verifyLiveStage(root, stage, proof, state) {
 }
 
 export function refinery({
-  action, repo, recordsRoot, candidate, claim, stage, evidence, gates = [], companions = [], reason, force = false,
+  action, repo, recordsRoot, candidate, claim, stage, evidence, gates = [], companions = [], reason, operator, force = false,
 }) {
   requireRefinery(["acquire", "inspect", "advance", "check-merge", "release", "abandon"].includes(action), "Unknown Refinery action");
+  requireRefinery(operator === undefined || (action === "abandon" && evidenceRef(operator)),
+    "Refinery --operator must be a non-empty identity and is only supported on abandon");
   const { root, repository, worktree } = refineryCheckout(repo);
   const directory = privateRecordsRoot(recordsRoot);
   const file = assertContainedPath(directory, `refinery-${repository}.json`);
@@ -556,9 +571,14 @@ export function refinery({
         gates, companions, acquired_at: now, merge_admitted_at: null, released_at: null, checklist: [] };
     } else if (action === "abandon") {
       requireRefinery(state && state.released_at === null, "Refinery abandonment requires an active claim");
+      if (state.checklist.some((item) => item.stage === "merged")) {
+        requireRefinery(force === true && operator !== undefined,
+          "Refinery abandonment after merge is recorded requires --force and --operator <id>");
+      }
       requireRefinery(evidenceRef(reason), "Refinery abandonment requires a non-empty --reason");
       if (force !== true) requireClaim(state);
-      state = { ...state, released_at: now, outcome: "abandoned", abandon_reason: reason.trim() };
+      state = { ...state, released_at: now, outcome: "abandoned", abandon_reason: reason.trim(),
+        ...(operator !== undefined && { abandon_operator: operator.trim() }) };
     } else {
       requireClaim(state);
       if (action === "advance") {
@@ -599,7 +619,7 @@ function refineryRequest(args) {
     advance: [...shared, "claim", "stage", "evidence"],
     "check-merge": [...shared, "claim"],
     release: [...shared, "claim"],
-    abandon: [...shared, "claim", "reason", "force"],
+    abandon: [...shared, "claim", "reason", "force", "operator"],
   };
   const accepted = Object.hasOwn(allowed, action) && allowed[action];
   requireRefinery(accepted, "Expected refinery acquire, inspect, advance, check-merge, release or abandon");
@@ -614,7 +634,7 @@ function refineryRequest(args) {
   return { action, repo: values.repo, recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT,
     candidate: values.candidate, claim: values.claim, stage: values.stage,
     evidence: values.evidence === undefined ? undefined : JSON.parse(values.evidence),
-    gates: values.gate, companions: values.companion, reason: values.reason, force: values.force };
+    gates: values.gate, companions: values.companion, reason: values.reason, operator: values.operator, force: values.force };
 }
 
 function canonicalEntry(file) {

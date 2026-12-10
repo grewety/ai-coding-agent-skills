@@ -191,6 +191,37 @@ fixtureTest("heartbeat accepts bounded ledger clock skew and rejects events beyo
   assert.equal(corrupt.reason, "corrupt-state");
 });
 
+fixtureTest("heartbeat accepts observation clock skew while preserving the explicit replay cutoff", async (t) => {
+  const { records, vault } = await portfolioFixture(t);
+  const { heartbeat } = await loadWiki("wiki-heartbeat");
+  const now = Date.parse("2026-01-12T12:00:00Z");
+  const options = { project: "alpha", "records-root": records };
+  const providers = { local: () => [] };
+  const evidence = {
+    schema_version: 1, project: "alpha", pending: [],
+    signals: [{ kind: "flaky-tests", key: "regression", baseline: 2, target: 0 }],
+  };
+  const save = (offset) => write(records, "portfolio-alpha-signals.json", JSON.stringify({
+    ...evidence, updated_at: new Date(now + offset).toISOString(),
+  }));
+  const runAt = (opts) => {
+    t.mock.timers.enable({ apis: ["Date"], now });
+    try { return heartbeat(vault, opts, providers); }
+    finally { t.mock.timers.reset(); }
+  };
+  await save(60_000);
+  const live = runAt(options);
+  assert.equal(live.reason, "signals-found-read-only");
+  assert.deepEqual(live.signals.map(({ kind }) => kind), ["flaky-tests"]);
+  const replay = runAt({ ...options, now: new Date(now).toISOString() });
+  assert.notEqual(replay.reason, "corrupt-state");
+  assert.deepEqual(replay.signals, []);
+  await save(60_001);
+  const corrupt = runAt(options);
+  assert.equal(corrupt.action, "halt");
+  assert.equal(corrupt.reason, "corrupt-state");
+});
+
 fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds Later writes", async (t) => {
   const { outcome, put, records, repositories, vault, portfolio } = await portfolioFixture(t);
   const privateEvidence = (signals, updated_at = "2026-01-12T12:00:00Z") =>
@@ -315,6 +346,22 @@ fixtureTest("portfolio digest renders measured outcomes, budget, circuits and pe
   assert.match(rendered, /Review and commit the vault changes before the next heartbeat/);
   assert.match(rendered, /30 seconds improvement/);
   assert.doesNotMatch(rendered + JSON.stringify(weekly), /private-user|token\.txt|Users\\/);
+});
+
+fixtureTest("portfolio digest includes in-skew pending governance only for live observations", async (t) => {
+  const { records, vault } = await portfolioFixture(t);
+  const { portfolioDigest } = await loadWiki("wiki-wave-recap");
+  const now = "2026-01-12T12:00:00Z";
+  const pending = [{ kind: "decision-card", count: 2 }, { kind: "halt", count: 1 }];
+  await write(records, "portfolio-alpha-signals.json", JSON.stringify({
+    schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:01:00Z", signals: [], pending,
+  }));
+  const options = { project: "alpha", "records-root": records };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+  const [live] = portfolioDigest(vault, options).projects;
+  const [replay] = portfolioDigest(vault, { ...options, now }).projects;
+  assert.deepEqual(live.pending, pending);
+  assert.deepEqual(replay.pending, []);
 });
 
 fixtureTest("heartbeat reports dirty primary checkout after authorized vault writes", async (t) => {
@@ -1007,7 +1054,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.15.1");
+  assert.equal(upgraded.recorded.skill_version, "1.15.2");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
