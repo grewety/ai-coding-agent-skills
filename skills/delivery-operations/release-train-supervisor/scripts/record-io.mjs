@@ -45,7 +45,7 @@ export function sameNode(a, b) {
 }
 
 function directoryIdentity(directory) {
-  need(path.isAbsolute(directory) && path.normalize(directory) === directory,
+  need(validPath(directory) && path.isAbsolute(directory) && path.normalize(directory) === directory,
     "Expected an absolute normalized directory");
   let current = directory;
   let identity;
@@ -127,6 +127,7 @@ export function privateRecordsRoot(directory) {
 // the guard in place until its owner reconciles the record and settles the writer.
 export function withPrivateRecordUpdate(target, update) {
   const directory = recordDirectory(target);
+  assertContainedPath(directory, target);
   const parent = verifyPrivateDirectory(directory);
   const guard = assertContainedPath(directory, target + ".update");
   try { mkdirSync(guard, { mode: 0o700 }); }
@@ -160,6 +161,7 @@ function sameBytesState(a, b) {
 }
 
 export function readBytes(target, limit, { missing = false } = {}) {
+  need(Number.isSafeInteger(limit) && limit >= 0, "Expected a non-negative safe integer read limit");
   const directory = recordDirectory(target);
   const file = assertContainedPath(directory, target);
   const parent = directoryIdentity(directory);
@@ -215,13 +217,19 @@ export function unlinkPublishedStage(stage, target, expected, {
   const destination = assertContainedPath(directory, target);
   const temporary = assertContainedPath(directory, stage);
   need(samePath(recordDirectory(stage), directory), "Expected a same-directory staging link");
+  need(!samePath(temporary, destination), "Expected a distinct staging link");
+  const parent = directoryIdentity(directory);
   for (let attempt = 0; ; attempt++) {
+    need(sameNode(parent, directoryIdentity(directory)), "Staging directory identity changed");
     const final = lstatSync(destination, statOptions);
     const staged = lstatSync(temporary, statOptions);
-    need(sameNode(expected, final) && final.isFile(), "Published record identity changed");
+    need(sameNode(expected, final) && final.isFile() && samePath(realpathSync.native(destination), destination),
+      "Published record identity changed");
     if (!staged && final.nlink === 1n) return;
-    need(sameNode(expected, staged) && staged.isFile() && staged.nlink === 2n,
+    need(final.nlink === 2n && sameNode(expected, staged) && staged.isFile() && staged.nlink === 2n &&
+      samePath(realpathSync.native(temporary), temporary),
       "Staging link identity changed after publication");
+    need(sameNode(parent, directoryIdentity(directory)), "Staging directory identity changed");
     try { remove(temporary); }
     catch (error) {
       if (error.code === "ENOENT") continue;
@@ -231,7 +239,8 @@ export function unlinkPublishedStage(stage, target, expected, {
       wait(15 * (attempt + 1));
       continue;
     }
-    need(sameNode(expected, leaf(destination)), "Published record identity changed");
+    need(sameNode(parent, directoryIdentity(directory)) && sameNode(expected, leaf(destination)),
+      "Published record identity changed");
     return;
   }
 }
@@ -239,9 +248,13 @@ export function unlinkPublishedStage(stage, target, expected, {
 export function recoverPublishedStage(target, pattern = /^\.[a-f0-9-]{36}\.pending$/, options) {
   const directory = recordDirectory(target);
   const file = assertContainedPath(directory, target);
+  const parent = directoryIdentity(directory);
   const published = lstatSync(file, statOptions);
-  if (!published?.isFile() || published.nlink !== 2n) return false;
-  const parent = verifyPrivateDirectory(directory);
+  if (!published) return false;
+  need(published.isFile() && samePath(realpathSync.native(file), file), "Expected a confined regular file");
+  if (published.nlink === 1n) return false;
+  need(published.nlink === 2n && sameNode(parent, verifyPrivateDirectory(directory)),
+    "Cannot verify the interrupted publication staging link");
   const staged = readdirSync(directory).filter(name => pattern.test(name))
     .map(name => assertContainedPath(directory, name)).filter(candidate =>
       sameNode(published, lstatSync(candidate, statOptions)));

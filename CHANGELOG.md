@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Harden private record I/O with validated read limits, canonical recovery
+  paths, and same-directory staging custody checks. Update
+  `release-train-supervisor` to 1.14.2, `wiki-delivery-sync` and
+  `@grewety/delivery-wiki` to 1.16.2, and `delivery-operations` to 1.23.2.
+
 - Harden GitHub issue intake against comment-only updates, cap the open issue
   listing, and enforce approval association and intake pin checks. Recover wiki
   runtime script headroom. Update `wiki-delivery-sync` and
