@@ -20,7 +20,7 @@ matrix job to pass when the native route is selected.
 
 - **WHEN** partitioning the eight Windows jobs
 - **THEN** use hosted per-file spans from Wave 56 PR #487 (run `48460018240`), Wave 57 PR #491 (run `48468286599`), and Wave 57 PR #492 (run `48479797995`)
-- **AND** compute each weight in milliseconds as `Math.ceil((81 * w56 + w57a + 118 * w57b) / 20000) * 100`
+- **AND** compute each weight in milliseconds as `Math.ceil((w56 + 2 * w57a + 3 * w57b) / 600) * 100`
 - **AND** apply that formula to every suite, including the post-split Low-Touch Delivery suite
 
 #### Scenario: Calibrate macOS shard estimates
@@ -46,8 +46,8 @@ matrix job to pass when the native route is selected.
 - **AND** Protected Finish and Delivery Runtime occupy different shards
 - **AND** each shard leaves at least 20 percent headroom against 225 seconds in the two-lane whole-file model
 - **AND** Delivery Operations, Supervisor, Candidate Review, and Read-Only Review occupy distinct shards
-- **AND** the companion lane on the Delivery Operations shard is at most 155 seconds
-- **AND** the companion lane on the Protected Finish shard is at most 130 seconds
+- **AND** the companion lane on the Delivery Operations shard is at most 150 seconds
+- **AND** the companion lane on the Protected Finish shard is at most 145 seconds
 
 #### Scenario: Balanced four-shard macOS CI estimates
 
@@ -57,7 +57,7 @@ matrix job to pass when the native route is selected.
 - **AND** Protected Finish is explicitly separated from Direct-CLI review runtime
 - **AND** the highest sum of per-file weights is at most 1.001 times the lowest while preserving all named hotspot separations
 - **AND** low-touch delivery, Direct-CLI review receipts, and Goal-First lineage occupy distinct shards
-- **AND** Delivery Operations, Supervisor, Candidate Review, and Read-Only Review occupy distinct shards with the current calibration
+- **AND** Candidate Review occupies a different shard from Delivery Operations, Supervisor, and Read-Only Review
 - **AND** each shard leaves at least eight percent headroom against 160 seconds in the two-lane whole-file model
 
 #### Scenario: Balanced macOS CI estimates
@@ -85,13 +85,14 @@ matrix job to pass when the native route is selected.
 #### Scenario: Replay the three Windows timing inputs
 
 - **WHEN** replaying the eight Windows shards with hosted spans from runs `48460018240`, `48468286599`, and `48479797995`
-- **THEN** the respective two-lane peaks stay at or below 240, 235, and 235 seconds
-- **AND** the respective summed work per shard stays at or below 351, 338, and 325 seconds
+- **THEN** the respective two-lane peaks stay at or below 240, 165, and 155 seconds
+- **AND** the respective summed work per shard stays at or below 365, 315, and 300 seconds
 
 #### Scenario: Replay the three macOS timing inputs
 
 - **WHEN** replaying the four macOS shards with hosted spans from runs `48460018240`, `48468286599`, and `48479797995`
-- **THEN** the two-lane peak stays at or below 175 seconds and summed work per shard stays at or below 340 seconds in every replay
+- **THEN** the respective two-lane peaks stay at or below 150, 145, and 135 seconds
+- **AND** the respective summed work per shard stays at or below 295, 265, and 265 seconds
 
 ### Requirement: Independently scheduled protected finish fixtures
 
@@ -118,4 +119,4 @@ using calibrated per-fixture durations.
 - **AND** closure progression and worktree retirement each register as a separate test
 - **AND** targeted PR-fix readiness and committed archive replay each register as a separate test
 - **AND** all discovered fixtures, including direct-edit custody fixtures, have measured durations
-- **AND** the four-worker estimated peak is at least eight percent below the previous 137,849 ms peak
+- **AND** every discovered fixture has an estimated duration of at most 65,000 ms, the four-worker estimated peak is at most 130,000 ms, and the heaviest worker is at most 1.05 times the lightest

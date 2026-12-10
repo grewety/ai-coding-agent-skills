@@ -843,8 +843,14 @@ test("post-release sync is advisory and strictly matches profile, installer scop
 
 function setupTargetedFinish(t) {
   const f = fixture(t, [], undefined, "receipt-only", true, true);
-  const { gateAuthority, parentGate } = f.lineage;
+  const { ref, bundle, delta, impacted, gateAuthority, parentGate, acceptanceGate, implementationGate } = f.lineage;
   const { plan, planDigest, policyRevision, targetRevision, mode } = f.identity;
+  const review = ({ session, reference, proof }) => ({ session, reference, reviewProof: proof });
+  const expectedLineage = { schemaVersion: 2, bundleSha256: ref.sha256, reviewedAncestor: f.reviewedParent,
+    head: f.head, pullRequest: f.url + "1", policyTarget: policyRevision, acceptanceChild: f.acceptanceChild,
+    taskIds: ["1.1"], acceptanceGate: acceptanceGate.wrapperSha256, revisions: [f.acceptanceChild, f.head], impacted,
+    declarationSha256: bundle.declaration.sha256, ancestorReview: review(f.opened), deltaReview: review(delta),
+    ancestorGate: parentGate.wrapperSha256, finalGate: implementationGate.wrapperSha256 };
   const input = { repo: f.workspace, change: f.change, head: f.head, base: policyRevision, plan, mode,
     target: targetRevision, "expect-plan": planDigest };
   const result = { action: "accept-result", head: f.reviewedParent, independentZeroWaiver: true,
@@ -855,14 +861,15 @@ function setupTargetedFinish(t) {
     integrated: f.bound("integrated", { head: f.head, mergeCommit: f.head, gate: f.gate(f.head, "verified-integrated").ref }),
     closure: f.bound("absent", { state: "ABSENT", complete: true, target: "main", url: null }) };
   const finish = f.request({ remote });
-  return { f, input, check, remote, finish };
+  return { f, input, check, remote, finish, expectedLineage };
 }
 
 test("protected finish and receipt provenance verify the checkbox child before a targeted PR fix", async (t) => {
-  const { f, input, check, remote, finish } = setupTargetedFinish(t);
+  const { f, input, check, remote, finish, expectedLineage } = setupTargetedFinish(t);
   const { bundle, ref, sourceRef } = f.lineage;
   const readiness = await check(ref);
   assert.equal(readiness.ready, true, JSON.stringify(readiness));
+  assert.deepEqual(readiness.prFixLineage, expectedLineage);
   assert.deepEqual(readiness.prFixLineage.revisions, [f.acceptanceChild, f.head]);
   assert.equal(readiness.prFixLineage.acceptanceGate, f.lineage.acceptanceGate.wrapperSha256);
   assert.equal(readiness.prFixLineage.finalGate, f.lineage.implementationGate.wrapperSha256);
@@ -891,15 +898,9 @@ test("protected finish and receipt provenance verify the checkbox child before a
 });
 
 test("committed archive replays the checkbox child and targeted PR-fix lineage", async (t) => {
-  const { f, finish } = setupTargetedFinish(t);
-  const { ref, bundle, delta, impacted, parentGate, acceptanceGate, implementationGate } = f.lineage;
+  const { f, finish, expectedLineage } = setupTargetedFinish(t);
+  const { ref } = f.lineage;
   const { plan, planDigest, policyRevision } = f.identity;
-  const review = ({ session, reference, proof }) => ({ session, reference, reviewProof: proof });
-  const expectedLineage = { schemaVersion: 2, bundleSha256: ref.sha256, reviewedAncestor: f.reviewedParent,
-    head: f.head, pullRequest: f.url + "1", policyTarget: policyRevision, acceptanceChild: f.acceptanceChild,
-    taskIds: ["1.1"], acceptanceGate: acceptanceGate.wrapperSha256, revisions: [f.acceptanceChild, f.head], impacted,
-    declarationSha256: bundle.declaration.sha256, ancestorReview: review(f.opened), deltaReview: review(delta),
-    ancestorGate: parentGate.wrapperSha256, finalGate: implementationGate.wrapperSha256 };
   const archive = "openspec/changes/archive/2026-11-25-sample";
   const receiptPath = archive + "/evidence/receipt.json";
   const archived = path.join(f.root, "targeted-archive");
