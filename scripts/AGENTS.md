@@ -7,6 +7,7 @@ Generate and verify the static well-known skill endpoint and Claude upload packa
 ## Ownership
 
 - `check-candidate.mjs` owns the read-only candidate gate, individual and combined active delta byte checks, native CI matrix parity, documentation test paths, and scratch build and scanner orchestration. `project-openspec-spec.mjs` applies deltas in memory.
+- `script-static-scope.mjs` analyzes source text for undeclared identifiers. The candidate gate owns script discovery, reads, and path diagnostics. The analyzer performs no filesystem access.
 - `build-well-known-skills.mjs` owns discovery, metadata validation, package inventory, and site generation.
 - `test-shard.mjs` owns deterministic, duration-weighted test-file partitioning for `npm run test:shard` and uses native job weights from `shard-weights.json`. It supports inspection with `--list` and `--json` and rejects invalid selections before executing tests. Executed shards emit `TEST_SHARD_TIMINGS_MS` from the fixture runner. `tests/fixture-shards.json` holds estimates for splitting fixtures within a file.
 - `validate-openspec-metadata.mjs` owns read-only validation of native OpenSpec Markdown identity frontmatter, including staged ADR manifests, archive/path consistency and optional proposal issue readiness. It also checks scenario bullets in current specs and active deltas. `tests/openspec-cli-compatibility.mjs` owns the opt-in pinned upstream validation/spec-update/archive probe in scratch; neither modifies a real vault or creates tickets.

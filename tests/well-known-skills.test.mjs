@@ -54,8 +54,12 @@ test("well-known build publishes every skill and all advertised files", async ()
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
-        if (["autonomous-implementation-review", "wiki-delivery-sync"].includes(skill.name) && file.startsWith("scripts/")) {
-          assert.ok(info.size <= 41_500, `${file} is ${info.size} bytes`);
+        if (file.startsWith("scripts/")) {
+          const cap = skill.name === "autonomous-implementation-review" ? 41_500 :
+            skill.name === "wiki-delivery-sync" ? (file === "scripts/wiki.mjs" ? 37_500 : 38_500) : undefined;
+          if (cap !== undefined) {
+            assert.ok(info.size <= cap, `${skill.name}/${file} is ${info.size} bytes (limit ${cap})`);
+          }
         }
       }
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
