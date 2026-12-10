@@ -11,6 +11,7 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
+import { checkModifiedSpecSemantics as directLint } from "../scripts/spec-semantic-lint.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cli = path.join(root, "scripts/check-candidate.mjs");
@@ -133,6 +134,10 @@ function semanticFailures(before, after, newline = "\n") {
   });
 }
 
+test("candidate gate re-exports the standalone semantic lint function", () => {
+  assert.strictEqual(checkModifiedSpecSemantics, directLint);
+});
+
 test("modified specs require exact scenario names or explicit removal annotations", () => {
   const keep = "#### Scenario: Keep stability\n- THEN the state stays intact.\n";
   const remove = "#### Scenario: Retire obsolete case\n- THEN return.\n";
@@ -187,10 +192,13 @@ test("modified specs detect newly merged literals and allow unchanged or unsuppo
 
 test("modified specs reject conflation that loses the distinct uncertain outcome", () => {
   const before = "Absent entries may be created. An uncertain read SHALL keep the prior record intact.";
-  for (const states of ["absent/uncertain", "uncertain/absent", "absent or uncertain", "missing/uncertain"]) {
+  for (const states of [
+    "absent/uncertain", "missing/uncertain", "absent or uncertain", "missing or uncertain",
+    "uncertain/absent", "uncertain/missing", "uncertain or absent", "uncertain or missing",
+  ]) {
     const after = "For " + states + " entries, create a record.";
-    assert.deepEqual(semanticFailures(before, after), ["Fail-closed conflation: distinct uncertain outcome lost"]);
-    assert.deepEqual(semanticFailures(before, after + " On an uncertain read, refuse the write."), []);
+    assert.deepEqual(semanticFailures(before, after), ["Fail-closed conflation: distinct uncertain outcome lost"], states);
+    assert.deepEqual(semanticFailures(before, after + " On an uncertain read, refuse the write."), [], states);
   }
   assert.deepEqual(semanticFailures("For absent or uncertain entries, keep the record intact.",
     "For absent/uncertain entries, keep the record intact."), []);
@@ -218,10 +226,10 @@ test("archived modified specs replay cleanly against comparable current requirem
       return [name, base && requirements(base)];
     })),
   ]);
-  const start = performance.now();
   const current = new Map(bases);
   const result = report();
   let replays = 0;
+  let lintMs = 0;
   for (const [file, delta] of sources) {
     const modified = delta.split(/^## MODIFIED Requirements[ \t]*$/m)[1]?.split(/^## /m)[0];
     if (!modified) continue;
@@ -237,12 +245,15 @@ test("archived modified specs replay cleanly against comparable current requirem
     })) continue;
     const base = "## Requirements\n\n" + [...blocks.keys()]
       .map(name => `### Requirement: ${name}${spec.get(name)}`).join("\n");
+    const start = performance.now();
     checkModifiedSpecSemantics(base, delta, file, result);
+    lintMs += performance.now() - start;
     replays++;
   }
   assert.ok(replays > 0, "Expected comparable archived modified delta specs");
   assert.deepEqual(result.failures, []);
-  t.diagnostic(`Replayed ${replays} archived modified delta specs in ${(performance.now() - start).toFixed(1)} ms`);
+  assert.ok(lintMs < 500, `Archived delta lint took ${lintMs.toFixed(1)} ms (expected under 500 ms)`);
+  t.diagnostic(`Replayed ${replays} archived modified delta specs in ${lintMs.toFixed(1)} ms of pure lint time`);
 });
 
 test("candidate gate rejects a semantic regression in an active modified delta", async t => {
