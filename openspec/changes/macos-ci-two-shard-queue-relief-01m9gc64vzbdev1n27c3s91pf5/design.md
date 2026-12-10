@@ -16,4 +16,4 @@ The weighted scheduler already supports two macOS shards and tests that layout a
 
 ## Trade-offs
 
-Two macOS jobs require fewer runner allocations and each job carries more test work. The modeled shard balance guards the distribution of that work. Hosted measurements are required to establish the effect on end-to-end verification time.
+Two macOS jobs require fewer runner allocations and each job carries more test work (projected around 5.5–6 minutes including setup and build, so the five-minute matrix target stays uncredited for macOS pending hosted measurements or future rebalancing). The modeled shard balance guards the distribution of that work, and four-shard-only hotspot separation scenarios are explicitly scoped to the four-shard macOS replay so the archived specification stays internally consistent.

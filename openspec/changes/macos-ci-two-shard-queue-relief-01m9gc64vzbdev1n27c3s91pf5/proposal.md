@@ -23,4 +23,4 @@ Hosted macOS runner queue waits of 16–40 minutes across Waves 61–63 delayed 
 
 ## Impact
 
-The change affects native GitHub Actions scheduling and its local verification. Hosted queue and run times require comparable runner measurements before crediting the performance target.
+The change affects native GitHub Actions scheduling and its local verification. Because each two-shard macOS job is projected around 5.5–6 minutes including checkout and build overhead, the five-minute matrix target cannot be credited for macOS without comparable hosted measurements or further rebalancing.
