@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.12.0
+version: 1.13.0
 ---
 
 # Supervise a release train

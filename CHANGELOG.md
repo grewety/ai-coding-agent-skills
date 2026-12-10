@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add an offline heartbeat for advisory dispatch and measured improvement signals,
+  require a keep-or-revert ROI check, and add daily and weekly portfolio digests.
+  Update `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.15.0,
+  `release-train-supervisor` to 1.13.0, and `delivery-operations` to 1.21.0.
+
 - Add private multi-repository portfolio planning, rolling spend and run budgets,
   failure quarantine, and a serialized Refinery checklist for protected integration.
   Update `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.14.0,

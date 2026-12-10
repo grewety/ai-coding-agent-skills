@@ -256,3 +256,45 @@ unrelated operator shells, panes outside the wiki workspace, and any pane
 without independently verified Supervisor and native agent identity. Keep
 the predecessor open whenever successor startup, prompt ingestion, or focus
 is uncertain.
+
+## Dormant heartbeat triggers
+
+Run the wiki package's deterministic pre-check with a private records binding.
+
+```sh
+node "$vault/scripts/wiki.mjs" heartbeat --root "$vault" --records-root "$records" --all-projects --json
+```
+
+Parse schema version 1. Leave `noop` dormant and surface `halt` for local
+reconciliation. Treat `dispatch` as a candidate recommendation. Before a
+launch, recheck the held grant, exact brief, phase, pause, budgets, governance
+and exclusive dispatch claim through the original Supervisor procedure.
+Treat invalid output or command failure as a stop.
+
+- **Orca AutomationService** uses a scheduled `--precheck /absolute/heartbeat-dispatch`
+  wrapper that returns zero only for a valid `dispatch`. Manual runs bypass
+  the precheck. [Orca automations](https://github.com/stablyai/orca/blob/main/skill-guides/orca-cli/references/automations.md)
+- **POSIX cron or systemd** uses `*/5 * * * * /absolute/heartbeat-observe` or
+  a timer with `OnCalendar=*:0/5` and a service with
+  `ExecStart=/absolute/heartbeat-observe`. The wrapper runs the command above.
+- **Windows Task Scheduler** repeats a task every five minutes with
+  `node.exe` as Program and the script, root and records binding as Arguments.
+- **Hermes cron** uses `hermes cron create "every 5m" --no-agent --script heartbeat-observe.sh --deliver local`
+  with the wrapper under the profile scripts directory. [Hermes script jobs](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/guides/operate-teams-meeting-pipeline.md#option-1-hermes-cron-recommended-if-you-already-run-the-hermes-gateway)
+
+The examples only check local state. Add `--propose-later` only with vault
+write authority. Use `portfolio-digest --all-projects --period weekly` for
+periodic observations and add `--write` only for an authorized ledger update.
+Both write commands leave vault changes uncommitted. A subsequent heartbeat
+halts with `dirty-or-unverified-wiki-checkout` if those writes leave the
+primary vault checkout dirty. Follow the write result's next step and review
+and commit the vault changes under the held authority. Use a linked vault
+worktree for writes when keeping the primary checkout clean.
+
+An invocation-specific pause marker adds to the global records-root marker.
+Either marker halts the invocation. Positive pending Decision Card or halt
+counts exclude that project. If no healthy sibling is dispatchable, stop
+on `pending-governance`.
+
+Apply the [measured ROI gate](self-improvement-loop.md#measured-roi-and-keep-or-revert)
+to a promoted improvement before recommending merge.

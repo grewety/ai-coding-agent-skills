@@ -197,19 +197,19 @@ function readObservations(root) {
   return { observations: observations.sort(rank), observationDiagnostics: diagnostics };
 }
 
-export function planWave(root, { project, maxDrivers = "3", readinessLint = false, portfolio = false, ...options } = {}) {
+export function planWave(root, { project, maxDrivers = "3", readinessLint = false, portfolio = false, heartbeat, ...options } = {}) {
   const limit = Number(maxDrivers);
   if (!/^[1-9]\d*$/.test(maxDrivers) || !Number.isSafeInteger(limit)) {
     throw new Error("Expected --max-drivers to be a positive safe integer. Use --help for usage.");
   }
   if (portfolio && (project !== undefined || options.online)) throw new Error("Portfolio planning is local and covers all projects.");
-  const projects = project === undefined ? projectNames(root).filter((name) => !portfolio || name !== "wiki") :
-    [requireProject(root, project, "wave-plan")];
-  const state = portfolio && portfolioState(options.recordsRoot, projects, options.now);
-  const failed = portfolio && portfolioCheckouts(root, projects);
+  const projects = heartbeat?.projects ?? (project === undefined ? projectNames(root).filter((name) => !portfolio || name !== "wiki") :
+    [requireProject(root, project, "wave-plan")]);
+  const state = portfolio && (heartbeat?.state ?? portfolioState(options.recordsRoot, projects, options.now));
+  const failed = portfolio && (heartbeat ? new Map() : portfolioCheckouts(root, projects));
   // Count occupied slots even when a project's budget, circuit or binding blocks new dispatch.
-  const activeDrivers = portfolio ? projects.reduce((total, name) =>
-    total + readLaneBriefs(root, name, "now", { includeInvalid: true }).length, 0) : 0;
+  const activeDrivers = portfolio ? (heartbeat?.activeDrivers ?? projects.reduce((total, name) =>
+    total + readLaneBriefs(root, name, "now", { includeInvalid: true }).length, 0)) : 0;
   const availableSlots = Math.max(0, limit - activeDrivers);
   const eligible = [];
   const excluded = [];
@@ -247,8 +247,14 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   }
   let candidates = eligible;
   if (portfolio) {
-    candidates = eligible.filter(({ brief }) => {
+    candidates = eligible.filter(({ brief, incomplete, mainRecovery }) => {
       const blockers = portfolioBlockers(state.get(brief.project), brief.changeId);
+      if (heartbeat) {
+        blockers.push(...incomplete);
+        if (state.get(brief.project).circuit.main_ci?.broken && !mainRecovery) {
+          blockers.push({ type: "main_ci_broken", detail: "Only an eligible main CI recovery brief can proceed." });
+        }
+      }
       if (blockers.length) excluded.push({ brief, blockers });
       return blockers.length === 0;
     });
@@ -464,7 +470,7 @@ function parseMaxChars(value) {
   return num;
 }
 
-function readPromotedPitfalls(root) {
+export function readPromotedPitfalls(root) {
   const file = safeVaultPath(root, "runbooks/pitfalls.md");
   if (!existsSync(file)) return [];
   const { body } = parseFrontmatter(readText(file));

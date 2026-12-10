@@ -38,3 +38,21 @@ Keep at most 15 active operational pitfall rules and delete a rule once a
 verified code fix handles it. Record the priorities and rule changes in the wave
 recap. Apply the existing wiki write and promotion authority when changing
 briefs or rules, and retain governance items for a human decision.
+
+## Measured ROI and keep-or-revert
+
+Before promoting an improvement, bind the metric, unit, measured baseline,
+target and measurement conditions in the brief. For heartbeat signals the score
+is `(baseline - target) / baseline` for a lower-is-better metric, with a project
+floor of 0.1 by default. Stage qualifying signals in Later. Apply the adopted
+Wave-Train promotion bounds, evidence checks and governance decisions before
+advancing a brief.
+
+Before recommending a merge, rerun the same measurement on a comparable
+candidate and baseline, and pass the project regression gates. Keep the
+candidate only if it meets the declared target and introduces no regressions.
+Record the measured result with its evidence in the recap. If the result falls
+short or regresses, halt promotion and revert or close the candidate under
+applicable authority. Stop iterating on a stale signal, an exhausted budget, an
+unchanged measurement after the allowed corrections, or a proposed scope or
+metric change. Escalate governance choices with a Decision Card.

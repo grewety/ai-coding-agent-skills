@@ -25,7 +25,7 @@ export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 export const yearMonthPattern = /^\d{4}-\d{2}$/;
 export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
-export const wikiSubcommands = ["init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim", "brief-move", "brief-ship", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "wave-recap", "doctor"];
+export const wikiSubcommands = ["init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim", "brief-move", "brief-ship", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "wave-recap", "heartbeat", "portfolio-digest", "doctor"];
 
 export function validCalendarDate(value) {
   if (typeof value !== "string" || !datePattern.test(value)) return false;
@@ -421,21 +421,50 @@ export function gitAbsolutePath(root, option) {
   return realpathSync(observed);
 }
 
-export function verifyRegisteredWorktree(wt, common) {
+export function gitCheckoutPaths(root) {
+  const result = git(root, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir",
+    "--absolute-git-dir"], { allowFailure: true });
+  if (result.status !== 0) return null;
+  const names = result.stdout.replace(gitPathTerminator, "").split(/\r?\n/);
+  if (names.length > 3) {
+    // POSIX checkout paths can contain newlines. Preserve single-field readback there.
+    const top = gitAbsolutePath(root, "--show-toplevel");
+    const common = gitAbsolutePath(root, "--git-common-dir");
+    const directory = gitAbsolutePath(root, "--absolute-git-dir");
+    return top && common && directory ? { top, common, directory } : null;
+  }
+  if (names.length !== 3 || names.some((name) => !path.isAbsolute(name))) return null;
+  const [top, common, directory] = names.map((name) => {
+    assertUnlinkedPath(name);
+    return realpathSync(name);
+  });
+  return { top, common, directory };
+}
+
+export function verifyRegisteredWorktree(wt, common, { checkoutPaths, primaryStatus = false } = {}) {
   if (wt.prunable) return null;
   try {
     assertUnlinkedPath(wt.path);
     const root = path.resolve(wt.path);
-    if (!sameNativePath(realpathSync(root), root) || !sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root) ||
-        !sameNativePath(gitAbsolutePath(root, "--git-common-dir"), common)) return null;
+    const observed = checkoutPaths ?? gitCheckoutPaths(root);
+    if (!observed || !sameNativePath(realpathSync(root), root) || !sameNativePath(observed.top, root) ||
+        !sameNativePath(observed.common, common)) return null;
     if (lstatSync(path.join(root, ".git")).isSymbolicLink()) return null;
-    const directory = gitAbsolutePath(root, "--absolute-git-dir");
+    const { directory } = observed;
     if (wt.isPrimary ? !sameNativePath(directory, common) : !directory || !sameNativePath(path.dirname(directory), path.join(common, "worktrees"))) return null;
     if (!wt.isPrimary) {
       const registration = path.join(directory, "gitdir");
       if (!lstatSync(registration).isFile()) return null;
       const pointer = readText(registration).replace(gitPathTerminator, "");
       if (!sameNativePath(path.resolve(directory, pointer), path.join(root, ".git"))) return null;
+    }
+    if (primaryStatus && wt.isPrimary && wt.head && wt.branch) {
+      const status = git(root, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2",
+        "--branch", "--untracked-files=all", "--ignore-submodules=none"], { allowFailure: true });
+      if (status.status !== 0) return null;
+      const [oid, branch, ...entries] = status.stdout.trimEnd().split(/\r?\n/);
+      if (oid !== `# branch.oid ${wt.head}` || branch !== `# branch.head ${wt.branch}`) return null;
+      return { head: wt.head, dirty: entries.some((entry) => !entry.startsWith("# ")) };
     }
     const branchResult = git(root, ["symbolic-ref", "--quiet", "HEAD"], { allowFailure: true });
     if (branchResult.status !== 0 && branchResult.status !== 1) return null;

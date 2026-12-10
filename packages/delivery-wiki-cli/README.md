@@ -41,6 +41,8 @@ npx @grewety/delivery-wiki init ~/delivery-wiki \
 | `brief-new`, `brief-move`, `brief-ship`, `log-new` | Record durable transitions with optional path-scoped `--commit` |
 | `runtime-state` | Store a complete observation from JSON on standard input in the selected private `RECORDS_ROOT` |
 | `wave-plan` | Recommend a wave from Next or plan across repositories with `--all-projects --portfolio` |
+| `heartbeat` | Emit offline advisory dispatch or improvement signals. Use `--propose-later` for bounded Later writes |
+| `portfolio-digest` | Print a daily or weekly ledger. Use `--write` for the dated vault log |
 | `budget-status` | Inspect rolling spend and run usage or explicitly update project limits, usage and dispatch history |
 | `circuit-record`, `circuit-reset` | Record failures and passes, adjust thresholds or reset a quarantine |
 | `--version` / `--help` | Print CLI version or command usage |

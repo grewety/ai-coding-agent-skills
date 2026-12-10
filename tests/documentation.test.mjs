@@ -275,6 +275,14 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     }
   }
   const guide = await readFile(new URL("docs/delivery-operations.md", root), "utf8");
+  const waveTrain = await readFile(new URL("skills/delivery-operations/release-train-supervisor/references/wave-train.md", root), "utf8");
+  for (const source of [guide, waveTrain]) {
+    assert.match(source, /dirty-or-unverified-wiki-checkout/);
+    assert.match(source, /linked vault\s+worktree/);
+    assert.match(source, /pending-governance/);
+  }
+  const contributors = await readFile(new URL("AGENTS.md", root), "utf8");
+  assert.match(contributors, /projected delivery wiki spec at 36,000 bytes or fewer/);
   assert.match(guide, /release-train-supervisor\/references\/driver-safeguards\.md/);
   assert.match(guide, /release-train-supervisor\/references\/self-improvement-loop\.md/);
   const reference = "skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md";
@@ -285,8 +293,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.20\.0/);
-      assert.match(source, /Supervisor is 1\.12\.0/);
+      assert.match(source, /1\.21\.0/);
+      assert.match(source, /Supervisor is 1\.13\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
@@ -697,7 +705,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
     "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
     ...["now", "next", "later", "parked", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
     ...["bootstrap", "lib", "record-io", "scaffold", "scaffold-paths", "wiki", "wiki-briefs", "wiki-check", "wiki-claims",
-      "wiki-env-probe", "wiki-help", "wiki-overlap", "wiki-portfolio", "wiki-publication-evidence", "wiki-runtime", "wiki-transition", "wiki-wave",
+      "wiki-env-probe", "wiki-heartbeat", "wiki-help", "wiki-overlap", "wiki-portfolio", "wiki-publication-evidence", "wiki-runtime", "wiki-transition", "wiki-wave",
       "wiki-wave-recap"].map((script) => `scripts/${script}.mjs`),
   ].sort();
   assert.equal(record.schemaVersion, 1);

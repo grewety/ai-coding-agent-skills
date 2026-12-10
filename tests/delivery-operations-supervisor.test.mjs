@@ -17,6 +17,19 @@ import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
+fixtureTest("Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence", async () => {
+  const reference = (name) => readFile(new URL(`release-train-supervisor/references/${name}.md`, skills), "utf8");
+  const [loop, train] = await Promise.all([reference("self-improvement-loop"), reference("wave-train")]);
+  assert.match(loop, /\(baseline - target\) \/ baseline/);
+  assert.match(loop, /meets the declared target and introduces no regressions/);
+  assert.match(loop, /revert or close the candidate under\s+applicable authority/);
+  assert.match(train, /heartbeat --root "\$vault" --records-root "\$records" --all-projects --json/);
+  assert.match(train, /recheck the held grant[\s\S]*exclusive dispatch claim/);
+  for (const snippet of ["--precheck", "OnCalendar=*", "Windows Task Scheduler", "--no-agent", "--period weekly"]) {
+    assert.ok(train.includes(snippet), snippet);
+  }
+});
+
 fixtureTest("Refinery serializes one origin and requires bound rebase, gates, merge and main CI", async (t) => {
   const root = await scratch(t);
   const upstream = path.join(root, "origin");

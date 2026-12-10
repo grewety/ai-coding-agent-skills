@@ -1,8 +1,11 @@
-import { constants, closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { atomicWrite, briefIdClaims, generateChangeId, lanes, safeVaultPath, sha256Hex,
-  slugPattern, validCalendarDate, withLock } from "./lib.mjs";
+  slugPattern, validCalendarDate, validChangeId, withLock } from "./lib.mjs";
 import { readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
+import { privateRecordsRoot, readPrivateJson } from "./record-io.mjs";
+import { portfolioState } from "./wiki-portfolio.mjs";
+import { managedProjects, observationClock, readObservationEvidence, vaultWriteNextAction } from "./wiki-heartbeat.mjs";
 
 const digestPattern = /^[a-f0-9]{64}$/;
 const evidencePath = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.json$/;
@@ -178,4 +181,126 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs }) {
     }
     for (const [file, content] of pending) atomicWrite(file, content, { createOnly: true });
   });
+}
+
+export function readRecentRecaps(root, project, since, now) {
+  const dir = safeVaultPath(root, `logs/wave-recaps/${project}`);
+  let names;
+  try { names = readdirSync(dir).filter((name) => name.endsWith(".json")).sort(); }
+  catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  return names.flatMap((name) => {
+    const id = name.slice(0, -5);
+    if (!slugPattern.test(id)) throw new Error("Invalid recap filename");
+    const record = readPrivateJson(safeVaultPath(root, `logs/wave-recaps/${project}/${name}`), maxEvidenceBytes);
+    if (record?.schema_version !== 1 || record.project !== project || record.wave_id !== id ||
+        !validCalendarDate(record.date) || !["completed", "halted"].includes(record.state)) {
+      throw new Error("Invalid retained recap");
+    }
+    const at = Date.parse(`${record.date}T00:00:00Z`);
+    if (at > Date.now()) throw new Error("Future recap");
+    return at >= since && at <= now ? [record] : [];
+  });
+}
+
+const publicMetrics = new Map([
+  ["failed-runs", "runs"], ["open-findings", "findings"], ["ci-wall-time", "seconds"], ["flaky-tests", "tests"],
+  ["skill-files", "files"], ["script-bytes", "bytes"], ["spec-bytes", "bytes"], ["pitfalls-count", "entries"],
+  ["friction-events", "events"],
+]);
+
+function measuredDelta(value) {
+  let parsed = value;
+  try { if (typeof value === "string") parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || !publicMetrics.has(parsed.metric) || publicMetrics.get(parsed.metric) !== parsed.unit ||
+      ![parsed.baseline, parsed.actual].every((number) => Number.isFinite(number) && number >= 0)) return null;
+  return { metric: parsed.metric, delta: parsed.baseline - parsed.actual, unit: parsed.unit };
+}
+
+function summarizeProject(root, project, records, state, since, now) {
+  const { budget, circuit } = state;
+  const halts = [];
+  const shipped = [];
+  const roi_deltas = [];
+  try {
+    for (const { file, data } of readShippedBriefs(root, project)) {
+      if (data.project !== project || data.lane !== "shipped" || !validChangeId(data.change_id) ||
+          path.basename(file, ".md") !== data.change_id || !validCalendarDate(data.shipped_date)) continue;
+      const at = Date.parse(`${data.shipped_date}T00:00:00Z`);
+      if (at < since || at > now) continue;
+      shipped.push({ change_id: data.change_id, date: data.shipped_date });
+      const metric = measuredDelta(data.roi_result);
+      if (metric) roi_deltas.push({ change_id: data.change_id, ...metric });
+    }
+  } catch { halts.push("shipped-evidence-unavailable"); }
+  let halted_waves = 0;
+  try {
+    const metrics = new Map(roi_deltas.map((entry) => [`${entry.change_id}:${entry.metric}`, entry]));
+    for (const recap of readRecentRecaps(root, project, since, now)) {
+      if (recap.state === "halted") halted_waves += 1;
+      for (const result of Array.isArray(recap.roi_results) ? recap.roi_results : []) {
+        const metric = measuredDelta(result);
+        if (metric && validChangeId(result.change_id)) {
+          const key = `${result.change_id}:${metric.metric}`;
+          if (!metrics.has(key)) metrics.set(key, { change_id: result.change_id, ...metric });
+        }
+      }
+    }
+    roi_deltas.splice(0, roi_deltas.length, ...metrics.values());
+  } catch { halts.push("recap-evidence-unavailable"); }
+  let pending = [];
+  try { ({ pending } = readObservationEvidence(records, project, now)); }
+  catch { halts.push("observation-evidence-unavailable"); }
+  if (budget.error || circuit.error) halts.push("corrupt-state");
+  if (budget.paused) halts.push("budget-paused");
+  if (circuit.project?.quarantined) halts.push("circuit-open");
+  if (circuit.main_ci?.broken) halts.push("main-ci-broken");
+  return { project, shipped, roi_deltas, pending, halted_waves, halts,
+    budget: budget.error ? null : { limits: budget.limits, usage: budget.usage, paused: budget.paused },
+    circuit: circuit.error ? null : {
+      project_open: circuit.project.quarantined, main_ci_broken: circuit.main_ci?.broken ?? false,
+      quarantined: Object.entries(circuit.briefs).filter(([, value]) => value.quarantined).map(([id]) => id).sort(),
+    } };
+}
+
+export function renderPortfolioDigest(digest) {
+  const lines = ["# Portfolio Improvement Ledger", "", `${digest.period} · ${digest.since} to ${digest.date} UTC`];
+  for (const item of digest.projects) {
+    lines.push("", `## ${item.project}`, "", `Shipped (${item.shipped.length}): ${item.shipped.map(({ change_id }) => change_id).join(", ") || "none"}`);
+    for (const { change_id, metric, delta, unit } of item.roi_deltas) {
+      lines.push(`- ${change_id} · ${metric} · ${delta} ${unit} improvement`);
+    }
+    if (item.budget) {
+      for (const [window, { usd, runs }] of Object.entries(item.budget.usage)) {
+        lines.push(`- ${window} budget · USD ${usd}/${item.budget.limits[window + "_usd"] ?? "uncapped"} · runs ${runs}/${item.budget.limits[window + "_runs"] ?? "uncapped"}`);
+      }
+    }
+    lines.push(`- Quarantined · ${item.circuit?.quarantined.join(", ") || "none reported"}`,
+      `- Halts · ${item.halts.join(", ") || "none"} · ${item.halted_waves} halted waves`);
+    for (const { kind, count } of item.pending) lines.push(`- Pending ${kind} · ${count}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+export function portfolioDigest(root, options = {}) {
+  const period = options.period ?? "weekly";
+  const durations = { daily: 1, weekly: 7 };
+  if (!Object.hasOwn(durations, period)) throw new Error("Expected --period daily or weekly");
+  const now = observationClock(options.now);
+  const date = new Date(now).toISOString().slice(0, 10);
+  const today = Date.parse(`${date}T00:00:00Z`);
+  const since = options.since ?? new Date(today - (durations[period] - 1) * 86_400_000).toISOString().slice(0, 10);
+  if (!validCalendarDate(since) || since > date) throw new Error("Expected a non-future ISO date for --since");
+  const records = privateRecordsRoot(options["records-root"] ?? process.env.RECORDS_ROOT);
+  const { projects } = managedProjects(root, options);
+  const states = portfolioState(records, projects, new Date(now).toISOString(), { validatedRoot: true, strictClock: true });
+  const result = { schema_version: 1, period, since, date, projects: projects.map((project) =>
+    summarizeProject(root, project, records, states.get(project), Date.parse(`${since}T00:00:00Z`), now)) };
+  if (options.write) withLock(root, () => {
+    atomicWrite(safeVaultPath(root, `logs/${date.slice(0, 7)}/${date}-portfolio-digest.md`), renderPortfolioDigest(result));
+    result.next_action = vaultWriteNextAction;
+  });
+  return result;
 }

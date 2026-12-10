@@ -52,12 +52,286 @@ async function portfolioFixture(t) {
   const outcome = (project, change, event, result, stage = "verification", ...flags) =>
     portfolio("circuit-record", ["--project", project, "--change", change, "--event", event,
       "--outcome", result, "--stage", stage, "--reason", event + " evidence", ...flags]);
-  return { invoke, put, records, vault, repositories, portfolio, plan, budget, outcome };
+  return { invoke, put, records, vault, primary, repositories, portfolio, plan, budget, outcome };
 }
 
 const scheduled = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
 const excludedBy = (plan, project, type) => plan.excluded.some(({ brief, blockers }) =>
   brief.project === project && blockers.some((blocker) => blocker.type === type));
+
+fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligible work", async (t) => {
+  const { put, records, vault, repositories, portfolio, budget, outcome } = await portfolioFixture(t);
+  const args = ["--all-projects"];
+  const { heartbeat } = await loadWiki("wiki-heartbeat");
+  const at = "2026-01-12T12:00:00Z";
+  let onlineCalls = 0;
+  const start = performance.now();
+  const idle = portfolio("heartbeat", args);
+  const elapsed = Math.round(performance.now() - start);
+  assert.ok(elapsed < 2000, `offline idle heartbeat took ${elapsed} ms`);
+  assert.deepEqual(idle, { schema_version: 1, action: "noop", reason: "idle",
+    signals: [], proposed: [], halts: [], selected: [], projects: ["alpha", "beta"] });
+  const providers = { online: () => { onlineCalls += 1; return []; } };
+  const options = { project: "alpha", "records-root": records, now: at };
+  assert.equal(heartbeat(vault, options, providers).action, "noop");
+  assert.equal(onlineCalls, 0);
+  assert.equal(heartbeat(vault, { ...options, online: true }, providers).action, "noop");
+  assert.equal(onlineCalls, 1);
+  const extraPause = path.join(records, "scheduler.pause");
+  await write(records, "wave-train.pause", "");
+  const pauseOptions = { ...options, online: true, "pause-file": extraPause };
+  const globallyPaused = heartbeat(vault, pauseOptions, providers);
+  assert.equal(globallyPaused.action, "halt");
+  assert.equal(globallyPaused.reason, "pause-file");
+  assert.equal(onlineCalls, 1);
+  await rm(path.join(records, "wave-train.pause"));
+  await write(records, "scheduler.pause", "");
+  const locallyPaused = heartbeat(vault, pauseOptions, providers);
+  assert.equal(locallyPaused.action, "halt");
+  assert.equal(locallyPaused.reason, "pause-file");
+  assert.equal(onlineCalls, 1);
+  await rm(extraPause);
+  const alpha = await put("alpha", "alpha-next");
+  const beta = await put("beta", "beta-next");
+  await put("beta", "governance", { gate: "human-required", priority: 999 });
+  await put("beta", "incomplete", { depends_on: "", priority: 998 });
+  const dispatch = portfolio("heartbeat", [...args, "--max-drivers", "2"]);
+  assert.equal(dispatch.action, "dispatch");
+  assert.deepEqual(dispatch.selected.map(({ changeId }) => changeId), [alpha, beta]);
+  await put("alpha", "occupied", {}, "now");
+  assert.equal(portfolio("heartbeat", ["--project", "beta", "--max-drivers", "1"]).action, "noop");
+  await write(repositories.alpha, "dirty.md", "dirty");
+  assert.equal(portfolio("heartbeat", [...args, "--max-drivers", "2"]).selected[0].changeId, beta);
+  await rm(path.join(repositories.alpha, "dirty.md"));
+  await write(records, "portfolio-alpha-budget.json", "{");
+  assert.equal(portfolio("heartbeat", ["--project", "alpha"]).reason, "corrupt-state");
+  assert.equal(portfolio("heartbeat", [...args, "--max-drivers", "2"]).selected[0].changeId, beta);
+  await rm(path.join(records, "portfolio-alpha-budget.json"));
+  budget(["--project", "alpha", "--daily-runs", "1", "--record-run", "spent"]);
+  assert.equal(portfolio("heartbeat", ["--project", "alpha"]).reason, "budget-paused");
+  outcome("beta", beta, "fail-1", "fail");
+  outcome("beta", beta, "fail-2", "fail");
+  assert.equal(portfolio("heartbeat", args).action, "halt");
+  outcome("beta", beta, "fail-3", "fail");
+  assert.equal(portfolio("heartbeat", ["--project", "beta"]).reason, "circuit-open");
+});
+
+fixtureTest("heartbeat blocks pending governance while allowing an eligible sibling to dispatch", async (t) => {
+  const { put, records, vault, portfolio } = await portfolioFixture(t);
+  const name = "portfolio-alpha-signals.json";
+  const alpha = ["--project", "alpha"];
+  const record = {
+    schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:05:00Z",
+    signals: [{ kind: "flaky-tests", key: "regression", baseline: 2, target: 0 }],
+    pending: [{ kind: "decision-card", count: 1 }, { kind: "halt", count: 2 }],
+  };
+  const awaitingDecision = { project: "alpha", reason: "pending-governance", pending: record.pending };
+  const alphaId = await put("alpha", "alpha-next");
+  await write(records, name, JSON.stringify(record));
+  const only = portfolio("heartbeat", alpha);
+  assert.equal(only.action, "halt");
+  assert.equal(only.reason, "pending-governance");
+  assert.deepEqual(only.halts, [awaitingDecision]);
+  assert.deepEqual(only.selected, []);
+  const noDispatchableSibling = portfolio("heartbeat", ["--all-projects"]);
+  assert.equal(noDispatchableSibling.action, "halt");
+  assert.equal(noDispatchableSibling.reason, "pending-governance");
+  const betaId = await put("beta", "beta-next");
+  const mixed = portfolio("heartbeat", ["--all-projects"]);
+  assert.equal(mixed.action, "dispatch");
+  assert.deepEqual(mixed.selected.map(({ changeId }) => changeId), [betaId]);
+  assert.deepEqual(mixed.halts, [awaitingDecision]);
+
+  await rm(path.join(vault, "projects/alpha/briefs/next", `${alphaId}.md`));
+  record.updated_at = "2026-01-12T12:00:00Z";
+  await write(records, name, JSON.stringify(record));
+  const noStaging = portfolio("heartbeat", [...alpha, "--propose-later"]);
+  assert.equal(noStaging.action, "halt");
+  assert.equal(noStaging.reason, "pending-governance");
+  assert.deepEqual(noStaging.proposed, []);
+  const later = path.join(vault, "projects/alpha/briefs/later");
+  assert.deepEqual((await readdir(later)).filter((name) => name.endsWith(".md")), []);
+
+  await write(records, name, JSON.stringify({ ...record, pending: [{ kind: "halt", count: 0 }] }));
+  const { heartbeat } = await loadWiki("wiki-heartbeat");
+  const lateStop = heartbeat(vault, { project: "alpha", "records-root": records, now: record.updated_at,
+    "propose-later": true }, {
+    local: () => {
+      writeFileSync(path.join(records, name), JSON.stringify(record));
+      return [];
+    },
+  });
+  assert.equal(lateStop.action, "halt");
+  assert.deepEqual(lateStop.halts, [awaitingDecision]);
+  assert.deepEqual(lateStop.proposed, []);
+  assert.deepEqual((await readdir(later)).filter((name) => name.endsWith(".md")), []);
+});
+
+fixtureTest("heartbeat accepts bounded ledger clock skew and rejects events beyond it", async (t) => {
+  const { put, records, portfolio, budget } = await portfolioFixture(t);
+  const id = await put("alpha", "alpha-next");
+  const select = ["--project", "alpha"];
+  const ahead = new Date(Date.now() + 30_000).toISOString();
+  budget([...select, "--record-run", "cross-host-clock"], ahead);
+  const accepted = portfolio("heartbeat", select, null);
+  assert.equal(accepted.action, "dispatch");
+  assert.equal(accepted.selected[0].changeId, id);
+  budget([...select, "--daily-runs", "1"], ahead);
+  assert.equal(portfolio("heartbeat", select, null).reason, "budget-paused");
+  const name = "portfolio-alpha-budget.json";
+  const ledger = JSON.parse(await read(records, name));
+  ledger.entries[0].at = Date.now() + 120_000;
+  await write(records, name, JSON.stringify(ledger));
+  const corrupt = portfolio("heartbeat", select, null);
+  assert.equal(corrupt.action, "halt");
+  assert.equal(corrupt.reason, "corrupt-state");
+});
+
+fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds Later writes", async (t) => {
+  const { outcome, put, records, repositories, vault, portfolio } = await portfolioFixture(t);
+  const privateEvidence = (signals, updated_at = "2026-01-12T12:00:00Z") =>
+    write(records, "portfolio-alpha-signals.json", JSON.stringify({ schema_version: 1, project: "alpha", updated_at, signals, pending: [] }));
+  const rows = [
+    { kind: "main-ci", key: "CI", baseline: 1, target: 0 },
+    { kind: "security", key: "Regression", baseline: 2, target: 0 },
+    { kind: "ci-wall-time", key: "Wall", baseline: 100, target: 98 },
+    { kind: "flaky-tests", key: "Timing", baseline: 4, target: 0 },
+  ];
+  const args = ["--project", "alpha"];
+  await privateEvidence([rows[2]]);
+  const low = portfolio("heartbeat", [...args, "--propose-later"]);
+  assert.equal(low.reason, "roi-floor-not-met");
+  assert.deepEqual(low.proposed, []);
+  await privateEvidence(rows, "9999-01-01T00:00:00Z");
+  assert.equal(portfolio("heartbeat", args).reason, "corrupt-state");
+  await privateEvidence(rows);
+  for (const dir of ["scripts", "openspec/specs/fixture", "runbooks", "skills/category/fixture/references"]) {
+    await mkdir(path.join(repositories.alpha, dir), { recursive: true });
+  }
+  await write(repositories.alpha, "scripts/large.mjs", " ".repeat(50_000));
+  await write(repositories.alpha, "openspec/specs/fixture/spec.md", " ".repeat(43_000));
+  await write(repositories.alpha, "runbooks/pitfalls.md", "1. Rule\n".repeat(14));
+  await write(repositories.alpha, "skills/category/fixture/SKILL.md", "# Fixture");
+  for (let index = 0; index < 45; index += 1) {
+    await write(repositories.alpha, `skills/category/fixture/references/note-${index}.md`, "fixture");
+  }
+  gitIn(repositories.alpha, "add", "--all");
+  commitFixture(repositories.alpha);
+  await mkdir(path.join(vault, "logs/wave-recaps/alpha"), { recursive: true });
+  for (const [wave_id, date] of [["first", "2026-01-10"], ["second", "2026-01-11"]]) {
+    await write(vault, `logs/wave-recaps/alpha/${wave_id}.json`, JSON.stringify({
+      schema_version: 1, project: "alpha", wave_id, date, state: "completed",
+      friction: { status: "measured", counts: { cli_error: 2 } },
+      signals: [{ kind: "ci-wall-time", key: " wall ", baseline: 200, target: 197 }],
+    }));
+  }
+  const before = gitIn(vault, "status", "--porcelain");
+  const found = portfolio("heartbeat", args);
+  assert.equal(found.reason, "signals-found-read-only");
+  assert.equal(gitIn(vault, "status", "--porcelain"), before);
+  assert.deepEqual(new Set(found.signals.map(({ kind }) => kind)), new Set([
+    ...rows.map(({ kind }) => kind), "script-bytes", "spec-bytes", "pitfalls-count", "skill-files", "friction",
+  ]));
+  const signalByKind = (kind) => found.signals.find((item) => item.kind === kind);
+  assert.equal(signalByKind("ci-wall-time").roi_metric.baseline, 100);
+  assert.equal(signalByKind("security").gate, "human-required");
+  assert.deepEqual(signalByKind("skill-files").roi_metric,
+    { metric: "skill-files", baseline: 46, target: 39, delta: 7, unit: "files", score: 7 / 46 });
+  assert.ok(signalByKind("script-bytes").roi_metric.target < 49_500 * 0.85);
+  assert.ok(signalByKind("script-bytes").roi_metric.score >= 0.15);
+  const privateConfig = "portfolio-alpha-signals.json";
+  const evidence = JSON.parse(await read(records, privateConfig));
+  await write(records, privateConfig, JSON.stringify({ ...evidence, headroom_thresholds: { "script-bytes": 50_001 } }));
+  assert.ok(!portfolio("heartbeat", args).signals.some(({ kind }) => kind === "script-bytes"));
+  await write(records, privateConfig, JSON.stringify({ ...evidence, headroom_thresholds: { "script-bytes": "50001" } }));
+  assert.equal(portfolio("heartbeat", args).reason, "corrupt-state");
+  await write(records, privateConfig, JSON.stringify(evidence));
+  for (const [lane, kind] of [["now", "main-ci"], ["next", "security"], ["later", "flaky-tests"], ["parked", "script-bytes"]]) {
+    await put("alpha", `${lane}-duplicate`, { status: "parked", signal_key: signalByKind(kind).signal_key.toUpperCase() }, lane);
+  }
+  const quarantined = signalByKind("friction").change_id;
+  outcome("alpha", quarantined, "friction-1", "fail");
+  outcome("alpha", quarantined, "friction-2", "fail");
+  const staged = portfolio("heartbeat", [...args, "--propose-later", "--max-proposals", "2"]);
+  assert.equal(staged.reason, "signals-proposed-to-later");
+  assert.equal(staged.proposed.length, 2);
+  assert.match(staged.next_action, /linked vault worktree.*primary checkout clean/);
+  assert.deepEqual(new Set(staged.signals.map(({ kind }) => kind)),
+    new Set(["ci-wall-time", "spec-bytes", "pitfalls-count", "skill-files"]));
+  for (const item of staged.proposed) {
+    const note = await read(vault, `projects/alpha/briefs/later/${item.change_id}.md`);
+    assert.match(note, /^lane: later$/m);
+    assert.deepEqual(JSON.parse(note.match(/^roi_metric: (.+)$/m)[1]), item.roi_metric);
+    assert.ok(item.roi_metric.score >= 0.1);
+  }
+  const remaining = portfolio("heartbeat", [...args, "--propose-later"]);
+  assert.equal(remaining.proposed.length, 1);
+  assert.ok(remaining.proposed[0].roi_metric.score >= 0.15);
+  assert.equal(portfolio("heartbeat", [...args, "--propose-later"]).reason, "roi-floor-not-met");
+  const projectNote = "projects/alpha/PROJECT.md";
+  await write(vault, projectNote, (await read(vault, projectNote)).replace(/^---\r?\n/, "---\nroi_floor: NaN\n"));
+  assert.equal(portfolio("heartbeat", args).reason, "corrupt-state");
+});
+
+fixtureTest("portfolio digest renders measured outcomes, budget, circuits and pending counts without private text", async (t) => {
+  const { budget, invoke, outcome, portfolio, records, vault } = await portfolioFixture(t);
+  const id = exampleId;
+  const secret = "C:\\fixture\\private-user\\token.txt";
+  await mkdir(path.join(vault, "projects/alpha/briefs/shipped/2026-01"), { recursive: true });
+  await mkdir(path.join(vault, "logs/wave-recaps/alpha"), { recursive: true });
+  await write(vault, `projects/alpha/briefs/shipped/2026-01/${id}.md`, markdown({ data: {
+    type: "brief", project: "alpha", lane: "shipped", change_id: id, shipped_date: "2026-01-10",
+    title: secret, roi_result: JSON.stringify({ metric: "ci-wall-time", baseline: 150, actual: 120, unit: "seconds" }),
+  }, body: secret }));
+  await write(vault, "logs/wave-recaps/alpha/paused-wave.json", JSON.stringify({
+    schema_version: 1, project: "alpha", wave_id: "paused-wave", date: "2026-01-12", state: "halted", reason: secret,
+  }));
+  await write(records, "portfolio-alpha-signals.json", JSON.stringify({
+    schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:00:00Z", signals: [],
+    pending: [{ kind: "decision-card", count: 2, reason: secret }, { kind: "halt", count: 1, path: secret }],
+  }));
+  budget(["--project", "alpha", "--daily-usd", "5", "--record-run", "run", "--spend-usd", "2"]);
+  outcome("alpha", id, "failure-1", "fail");
+  outcome("alpha", id, "failure-2", "fail");
+  const relative = "logs/2026-01/2026-01-12-portfolio-digest.md";
+  assert.deepEqual(portfolio("portfolio-digest", ["--project", "alpha", "--period", "daily"]).projects[0].shipped, []);
+  const weekly = portfolio("portfolio-digest", ["--all-projects", "--period", "weekly"]);
+  assert.equal(await exists(path.join(vault, relative)), false);
+  assert.equal(weekly.projects.length, 2);
+  const [alpha] = weekly.projects;
+  assert.deepEqual(alpha.shipped, [{ change_id: id, date: "2026-01-10" }]);
+  assert.deepEqual(alpha.roi_deltas, [{ change_id: id, metric: "ci-wall-time", delta: 30, unit: "seconds" }]);
+  assert.equal(alpha.budget.usage.daily.usd, 2);
+  assert.deepEqual(alpha.circuit.quarantined, [id]);
+  assert.equal(alpha.halted_waves, 1);
+  assert.deepEqual(alpha.pending, [{ kind: "decision-card", count: 2 }, { kind: "halt", count: 1 }]);
+  const rendered = invoke("portfolio-digest", "--all-projects", "--records-root", records,
+    "--now", "2026-01-12T12:00:00Z", "--write");
+  assert.ok(rendered.startsWith((await read(vault, relative)).trimEnd()));
+  assert.match(rendered, /Review and commit the vault changes before the next heartbeat/);
+  assert.match(rendered, /30 seconds improvement/);
+  assert.doesNotMatch(rendered + JSON.stringify(weekly), /private-user|token\.txt|Users\\/);
+});
+
+fixtureTest("heartbeat reports dirty primary checkout after authorized vault writes", async (t) => {
+  const { primary, records, portfolio } = await portfolioFixture(t);
+  const args = ["--project", "alpha", "--root", primary];
+  await write(records, "portfolio-alpha-signals.json", JSON.stringify({
+    schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:00:00Z",
+    signals: [{ kind: "flaky-tests", key: "measured", baseline: 2, target: 0 }], pending: [],
+  }));
+  const staged = portfolio("heartbeat", [...args, "--propose-later"]);
+  assert.equal(staged.proposed.length, 1);
+  assert.match(staged.next_action, /Review and commit/);
+  assert.equal(portfolio("heartbeat", args).reason, "dirty-or-unverified-wiki-checkout");
+  const note = path.join(primary, "projects/alpha/briefs/later", `${staged.proposed[0].change_id}.md`);
+  await rm(note);
+  assert.equal(portfolio("heartbeat", args).action, "noop");
+
+  const digest = portfolio("portfolio-digest", [...args, "--write"]);
+  assert.match(digest.next_action, /Review and commit/);
+  assert.equal(portfolio("heartbeat", args).reason, "dirty-or-unverified-wiki-checkout");
+});
 
 fixtureTest("portfolio ranking rounds across repositories, honors priorities and keeps overlap local", async (t) => {
   const { invoke, put, records, vault, repositories, plan, budget, outcome } = await portfolioFixture(t);
@@ -655,7 +929,7 @@ fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming pre
   const baselinePath = "_meta/baseline/1.json";
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
-  const additions = [added, "scripts/wiki-portfolio.mjs"];
+  const additions = [added, "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs"];
   for (const file of additions) {
     delete ownership[file];
     await rm(path.join(root, file));
@@ -679,7 +953,7 @@ fixtureTest("1.10.1 runtime ownership allows only absent paths for newly extract
   const runtimePath = "scripts/runtime-manifest.json";
   const baselinePath = "_meta/baseline/1.json";
   const additions = ["scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs",
-    "scripts/wiki-env-probe.mjs", "scripts/wiki-portfolio.mjs"];
+    "scripts/wiki-env-probe.mjs", "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs"];
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
   for (const file of additions) {
@@ -709,7 +983,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   const runtime = JSON.parse(await read(root, runtimePath));
   const additions = new Set([claimPath, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
     "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
-    "scripts/wiki-portfolio.mjs"]);
+    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs"]);
   for (const file of additions) {
     delete runtime[file];
     await rm(path.join(root, file));
@@ -729,7 +1003,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.14.0");
+  assert.equal(upgraded.recorded.skill_version, "1.15.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

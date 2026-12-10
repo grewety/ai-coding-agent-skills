@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.14.0
+version: 1.15.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -171,3 +171,8 @@ Pass a complete JSON observation through standard input to `runtime-state`
 with `--project`, `--change-id` and a private `RECORDS_ROOT`. Read it via `view`
 or `reconcile` with the same records root. Keep intermediate PR, CI, worktree
 and run state in this private record.
+
+Run `heartbeat --all-projects --json` for offline advisory dispatch and
+measured signals. `--propose-later` permits capped Later writes. Run
+`portfolio-digest --period weekly` for measured outcomes and portfolio status.
+`--write` saves the dated digest. Run each command with `--help` for its flags.

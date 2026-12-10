@@ -37,7 +37,8 @@ export { doctor } from "./wiki-check.mjs";
 import { overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
 import { planWave, renderRecap, renderView, renderWavePlan, waveHandover, watchClaim } from "./wiki-wave.mjs";
 export { DEFAULT_RECAP_MAX_CHARS, renderRecap } from "./wiki-wave.mjs";
-import { auditWave, writeWaveRecap } from "./wiki-wave-recap.mjs";
+import { auditWave, portfolioDigest, renderPortfolioDigest, writeWaveRecap } from "./wiki-wave-recap.mjs";
+import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-heartbeat.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
@@ -59,6 +60,7 @@ function parseWikiArgs(args) {
     tokens: true,
     options: {
       ...portfolioArgs,
+      ...observationArgs,
       root: { type: "string" },
       project: { type: "string" },
       repository: { type: "string" },
@@ -136,8 +138,8 @@ function main() {
   const command = positionals[0];
   const optionNames = tokens.filter(({ kind }) => kind === "option").map(({ name }) => name);
   const waveOption = optionNames.find((name) => ["max-drivers", "emit-prompt", "emit-handover"].includes(name));
-  if (waveOption && command !== "wave-plan") {
-    console.error(`--${waveOption} is only supported by wave-plan.`);
+  if (waveOption && command !== "wave-plan" && !(command === "heartbeat" && waveOption === "max-drivers")) {
+    console.error(`--${waveOption} is only supported by wave-plan${waveOption === "max-drivers" ? " or heartbeat" : ""}.`);
     process.exitCode = 1;
     return;
   }
@@ -183,6 +185,17 @@ function main() {
 
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
+    if (command === "heartbeat" || command === "portfolio-digest") {
+      validateObservationArgs(command, optionNames, positionals);
+      const result = command === "heartbeat" ? heartbeat(selectedRoot, values) : portfolioDigest(selectedRoot, values);
+      const output = values.json || command === "heartbeat" ? JSON.stringify(result, null, 2)
+        : [renderPortfolioDigest(result).trimEnd(), result.next_action].filter(Boolean).join("\n\n");
+      console.log(output);
+      return;
+    }
+    if (optionNames.some((name) => name !== "online" && Object.hasOwn(observationArgs, name))) {
+      throw new Error("Heartbeat and digest options require their respective command.");
+    }
     if (portfolioCommands.includes(command)) {
       const result = runPortfolioCommand(selectedRoot, command, values, optionNames, positionals);
       console.log(values.json ? JSON.stringify(result, null, 2) : renderPortfolioStatus(result));
