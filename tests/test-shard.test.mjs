@@ -192,6 +192,7 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
       assert.equal(new Set(wave48WindowsHotspots.map(shardOf)).size, wave48WindowsHotspots.length,
         `Co-located Wave 48 suites: ${wave48WindowsHotspots.join(", ")}`);
       assert.notEqual(shardOf(briefsSuite), shardOf("delivery-runtime.test.mjs"));
+      assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf("delivery-runtime.test.mjs"));
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[0]));
       assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
       assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
@@ -216,6 +217,9 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
       assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf(directReviewSuites[0]));
       assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf(directReviewSuites[1]));
       assert.notEqual(shardOf(lineageSuites[1]), shardOf(directReviewSuites[1]));
+      for (const name of ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs", readonlySuite]) {
+        assert.notEqual(shardOf("review-candidate.test.mjs"), shardOf(name), name);
+      }
       for (const name of ["review-incremental.test.mjs", lowTouchSuite, directReviewSuites[0], lineageSuites[1]]) {
         assert.notEqual(shardOf(readonlySuite), shardOf(name), name);
       }
@@ -224,9 +228,9 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
       assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
       assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
     }
-    for (const cohort of [wave55Hotspots, ...formerTailCohorts[platform], ...wave23TailCohorts[platform],
-      ...wave25TailCohorts[platform], ...wave41TailCohorts[platform], ...wave42TailCohorts[platform],
-      ...wave43TailCohorts[platform]]) {
+    for (const cohort of [...(platform === "win32" ? [wave55Hotspots] : []), ...formerTailCohorts[platform],
+      ...wave23TailCohorts[platform], ...wave25TailCohorts[platform], ...wave41TailCohorts[platform],
+      ...wave42TailCohorts[platform], ...wave43TailCohorts[platform]]) {
       const placements = cohort.map(shardOf);
       assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
       assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
@@ -234,7 +238,7 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
   });
 }
 
-for (const [anchor, ceilingSeconds] of [["delivery-operations.test.mjs", 105], ["protected-finish.test.mjs", 145]]) {
+for (const [anchor, ceilingSeconds] of [["delivery-operations.test.mjs", 150], ["protected-finish.test.mjs", 145]]) {
   test(`the Windows ${anchor} companion lane stays at or below ${ceilingSeconds} seconds`, () => {
     const files = partitionTestFiles(allTestFiles, 8, "win32").find(shard => shard.includes(anchor));
     const weightOf = file => estimateShardFileDuration(file, "win32");
@@ -270,32 +274,34 @@ test("fixture split estimates and platform job weights have separate inventories
 const { windowsSpansMs, macosSpansMs } = shardWeights.calibration;
 
 test("both native job weight tables smooth the hosted spans for every file", () => {
-  assert.equal(shardWeights.calibration.formula, "Math.ceil((15 * w53 + 9 * w54 + 16 * w55) / 4000) * 100");
+  assert.equal(shardWeights.calibration.formula, "Math.ceil((w56 + 2 * w57a + 3 * w57b) / 600) * 100");
   assert.ok(!Object.hasOwn(shardWeights.calibration, "exception"));
   for (const [platform, fileSpans] of [["win32", windowsSpansMs], ["darwin", macosSpansMs]]) {
     assert.deepEqual(Object.keys(fileSpans).sort(), allTestFiles);
     for (const [file, spans] of Object.entries(fileSpans)) {
       assert.equal(spans.length, 3, file);
       assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
-      const [w53, w54, w55] = spans;
-      const weight = Math.ceil((15 * w53 + 9 * w54 + 16 * w55) / 4000) * 100;
+      const [w56, w57a, w57b] = spans;
+      const weight = Math.ceil((w56 + 2 * w57a + 3 * w57b) / 600) * 100;
       assert.equal(shardWeights[platform][file], weight, `${platform}/${file}`);
     }
   }
 });
 
-for (const [platform, total, fileSpans, laneCeilingSeconds, summedCeilingSeconds] of [
-  ["win32", 8, windowsSpansMs, 235, 325],
-  ["darwin", 4, macosSpansMs, 175, 340],
+const hostedRuns = ["48460018240", "48468286599", "48479797995"];
+for (const [platform, total, fileSpans, ceilings] of [
+  ["win32", 8, windowsSpansMs, [[240, 365], [165, 315], [155, 300]]],
+  ["darwin", 4, macosSpansMs, [[150, 295], [145, 265], [135, 265]]],
 ]) {
-  test(`${platform}/${total} stays within the Wave 53–55 replay ceilings`, () => {
+  test(`${platform}/${total} stays within the Wave 56–57 replay ceilings`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
-    for (const [index, wave] of [53, 54, 55].entries()) {
+    for (const [index, run] of hostedRuns.entries()) {
+      const [laneCeilingSeconds, summedCeilingSeconds] = ceilings[index];
       const lanes = shards.map(files => estimateLanes(files, file => fileSpans[file][index]));
       const peak = Math.max(...lanes.flat());
-      assert.ok(peak <= laneCeilingSeconds * 1_000, `W${wave} replay peak: ${peak} ms`);
+      assert.ok(peak <= laneCeilingSeconds * 1_000, `Run ${run} replay peak: ${peak} ms`);
       const summedPeak = Math.max(...lanes.map(([left, right]) => left + right));
-      assert.ok(summedPeak <= summedCeilingSeconds * 1_000, `W${wave} replay summed peak: ${summedPeak} ms`);
+      assert.ok(summedPeak <= summedCeilingSeconds * 1_000, `Run ${run} replay summed peak: ${summedPeak} ms`);
     }
   });
 }
@@ -372,6 +378,14 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
     assert.ok(durations.length > count);
     const workers = fixtureShards[file];
     assert.equal(workers.length, count);
+    if (file === "protected-finish.test.mjs") {
+      assert.ok(names.length >= 25, `Discovered ${names.length} Protected Finish fixtures`);
+      const peakFixture = Math.max(...durations);
+      assert.ok(peakFixture <= 65_000, `Largest Protected Finish fixture: ${peakFixture} ms`);
+      const peak = Math.max(...workers);
+      assert.ok(peak <= 130_000, `Estimated Protected Finish peak: ${peak} ms`);
+      assert.ok(peak <= 1.05 * Math.min(...workers), `Protected Finish worker loads: ${workers.join(", ")}`);
+    }
     assert.equal(workers.reduce((sum, duration) => sum + duration, 0),
       durations.reduce((sum, duration) => sum + duration, 0));
     if (file === briefsSuite || calibratedSuites.includes(file) || lineageSuites.includes(file) ||

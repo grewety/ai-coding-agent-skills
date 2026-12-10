@@ -94,8 +94,12 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
   const repository = "example/sample";
   const url = "https://github.com/" + repository + "/pull/";
   const issue = "https://github.com/" + repository + "/issues/9";
+  let reviewPlan;
+  const readReviewPlan = () => reviewPlan ??= planning(repo, plan, change, true);
   const identity = { repo, workspace, repository, branch, change, candidate: head, policyRevision: base,
-    mode: goalFirst ? "goal-first" : "task-guided", plan, planDigest: goalFirst ? goalSnapshot(repo, plan, change, base).digest : planning(repo, plan, change, Boolean(proofLevel)).digest, target: "main", targetRevision: base, issue };
+    mode: goalFirst ? "goal-first" : "task-guided", plan,
+    planDigest: goalFirst ? goalSnapshot(repo, plan, change, base).digest : (proofLevel ? readReviewPlan() : planning(repo, plan, change, false)).digest,
+    target: "main", targetRevision: base, issue };
   const now = Date.now();
   const startedAt = iso(now - 20_000);
   const observedAt = iso(now - 100);
@@ -131,14 +135,16 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
     const session = label + "-reviewer";
     const reference = sha256(label + "-report");
     const coverage = proofLevel === "receipt-only" ? "receipt-only" : "whole-file";
-    const proof = { proofLevel, coverage, reviewedHead: target, reviewedPlan: plan, reviewedPlanDigest: goalFirst ? planning(repo, plan, change, true).digest : identity.planDigest,
+    const snapshot = readReviewPlan();
+    const planDigest = goalFirst ? snapshot.digest : identity.planDigest;
+    const proof = { proofLevel, coverage, reviewedHead: target, reviewedPlan: plan, reviewedPlanDigest: planDigest,
       statusSha256: sha256(label + "-sealed"), reference, session, zeroWaiver: true };
     const id = { candidate: target, change, workspace: path.join(root, label + "-review-checkout"),
-      inputs: planning(repo, plan, change, true).inputs, group: "1", task: "1.1", action: "1.1",
+      inputs: snapshot.inputs, group: "1", task: "1.1", action: "1.1",
       implementerSession: label + "-implementer" };
     const replay = { phase: "complete", transport: "direct-cli", coverage, proofLevel, proofComplete: true, reviewProof: proof,
       reviewTransport: "direct-cli", reviewCoverage: coverage, reviewConfigurationSha256: hostConfiguration.sha256,
-      reviewSnapshot: { target, base: baseRevision, plan, planDigest: goalFirst ? planning(repo, plan, change, true).digest : identity.planDigest, ...(special ? { prFix: special.scope } : {}) },
+      reviewSnapshot: { target, base: baseRevision, plan, planDigest, ...(special ? { prFix: special.scope } : {}) },
       sessions: [session], ...(special ? { reviewAttachments: special.attachments } : {}),
       reviewPolicyBinding: { parent: base, target: base, finishReference },
       request: { identity: id, acceptance: [`gate-run:${gateSha}`, ...(goalFirst ? [`goal-contract:${identity.planDigest}`] : []), ...(requiredAcceptance ? [requiredAcceptance] : [])], scope: ["accepted.txt"],
@@ -180,7 +186,8 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
     const gateAuthority = { schemaVersion: 1, kind: "task-guided-pr-fix-gates", change, plan, planDigest: identity.planDigest,
       policyTarget: base, policyRevision: base, workspace, reviewedAncestor: reviewedParent,
       ancestorGate: parentGate.wrapperSha256, gates: [["npm", "test"]] };
-    return { bundle, ref: save("fix-lineage", bundle), gateAuthority, parentGate, acceptanceGate, implementationGate, sourceRef };
+    return { bundle, ref: save("fix-lineage", bundle), gateAuthority, parentGate, acceptanceGate, implementationGate,
+      sourceRef, delta, impacted };
   })();
   const anchor = save("anchor", bound("ready", { kind: "finish-readiness-readback", ready: true, keepWorktree: false,
     implementationReview: opened ? verified(opened.reference, { session: opened.session,
@@ -470,13 +477,13 @@ test("next CLI routes contextual resume, and a declared preview pauses for revie
   assert.equal((await f.call("finish", { remote: { implementation, preview: { ...reviewed, deployment: "failed" } }, grantChanges })).reason, "PREVIEW_FAILED");
 });
 
-test("finish advances verified closure in order and reconciles partial multi-worktree retirement", (t) => closureFixture(t));
+test("finish advances verified closure in order through issue closeout", (t) => closureFixture(t));
 
 test("adopted finish requires a fresh current harness for an OPEN closure PR", (t) => closureFixture(t, true));
 test("prospective protected finish accepts a verified record-only closure without another review", (t) => closureFixture(t, false, true));
 test("record-only closure still requires the pinned exact-head harness", (t) => closureFixture(t, true, true));
 
-async function closureFixture(t, adopted = false, deterministic = false) {
+function setupClosureFixture(t, adopted = false, deterministic = false) {
   const adapterDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "finish-adapter-")));
   t.after(() => rmSync(adapterDir, { recursive: true, force: true }));
   const windows = process.platform === "win32";
@@ -524,6 +531,29 @@ async function closureFixture(t, adopted = false, deterministic = false) {
     try { return await f.call(verb, { remote: { implementation, ...remote }, ...args }); }
     finally { clock.mock.restore(); }
   };
+  return { f, binding, closureWorkspace, detached, ambiguous, unrelated, closureHead, acceptance, closureAbsent,
+    integrated, closureCandidate, call };
+}
+
+function reviewedClosure(f, closureHead, closureCandidate) {
+  return f.bound("closure-review", { kind: "independent-closure-review", head: closureHead,
+    gateSha256: closureCandidate.gate.sha256, session: "closure-reviewer", verdict: "pass", factual: true, findings: [] });
+}
+
+function mergeClosure(f, closureHead, acceptance) {
+  const closure = f.pr(2, closureHead, "MERGED", closureHead);
+  git(f.repo, "merge", "--ff-only", closureHead);
+  return {
+    closure,
+    issue: f.bound("issue", { url: f.issue, state: "OPEN", acceptance }),
+    pinned: { prs: { implementation: f.url + "1", closure: f.url + "2" }, closureHead },
+  };
+}
+
+async function closureFixture(t, adopted = false, deterministic = false) {
+  const { f, binding, closureHead, acceptance, closureAbsent, integrated, closureCandidate, call } =
+    setupClosureFixture(t, adopted, deterministic);
+  const { head, url } = f;
   assert.equal((await call({})).action, "verify-integrated");
   assert.equal((await call({ integrated, closure: closureAbsent })).action, "prepare-closure");
   assert.equal((await call({ integrated, closureCandidate })).action, "verify-closure");
@@ -558,8 +588,7 @@ async function closureFixture(t, adopted = false, deterministic = false) {
     return;
   }
   assert.equal((await call({ integrated, closureCandidate })).action, "review-closure");
-  const closureReview = f.bound("closure-review", { kind: "independent-closure-review", head: closureHead,
-    gateSha256: closureCandidate.gate.sha256, session: "closure-reviewer", verdict: "pass", factual: true, findings: [] });
+  const closureReview = reviewedClosure(f, closureHead, closureCandidate);
   if (adopted) {
     const closure = f.pr(2, closureHead, "OPEN", null);
     closure.eventInventories = Object.fromEntries(["merge", "push"].map((event) => [event, {
@@ -597,15 +626,22 @@ async function closureFixture(t, adopted = false, deterministic = false) {
   unpublished.triggers = { pushGrant: verified("push", { candidate: closureHead, target: f.identity.repository, finishReference: "finish-1" }),
     observed: verified("inventory", { candidate: closureHead, triggers: [] }) };
   assert.equal((await call({ integrated, closureCandidate, closureReview, closure: unpublished })).action, "publish-ready");
-  const closure = f.pr(2, closureHead, "MERGED", closureHead);
-  git(repo, "merge", "--ff-only", closureHead);
-  const issue = f.bound("issue", { url: f.issue, state: "OPEN", acceptance });
+  const { closure, issue, pinned } = mergeClosure(f, closureHead, acceptance);
   const remote = { integrated, closureCandidate, closureReview, closure, issue };
-  const pinned = { prs: { implementation: url + "1", closure: url + "2" }, closureHead };
   assert.equal((await call({ ...remote, closureReview: { ...closureReview, session: "implementation-reviewer" } }, pinned)).action, "review-closure");
   assert.equal((await call({ ...remote, issue: { ...issue, acceptance: { ...acceptance, closureMerge: head } } }, pinned)).reason, "ISSUE_ACCEPTANCE_READBACK_PENDING");
   assert.equal((await call(remote, pinned)).action, "close-issue");
+}
+
+test("finish reconciles partial multi-worktree retirement and assesses post-release sync", async (t) => {
+  const { f, closureWorkspace, detached, ambiguous, unrelated, closureHead, acceptance, integrated, closureCandidate, call } =
+    setupClosureFixture(t);
+  const { repo, workspace, change, head } = f;
+  closureCandidate.gate = f.gate(closureHead, "closure-gates").ref;
+  const closureReview = reviewedClosure(f, closureHead, closureCandidate);
+  const { closure, issue, pinned } = mergeClosure(f, closureHead, acceptance);
   issue.state = "CLOSED";
+  const remote = { integrated, closureCandidate, closureReview, closure, issue };
   const commonDirectory = realpathSync(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"));
   const proof = (workspace, role, ref, head) => verified("creation:" + role,
     { change, repository: f.identity.repository, commonDirectory, workspace, role, ref, head });
@@ -661,7 +697,7 @@ async function closureFixture(t, adopted = false, deterministic = false) {
   assert.equal(selected.action, "sync-assessment");
   assert.equal(selected.sync.action, "offer-sync");
   assert.equal(selected.profileWrites, false);
-}
+});
 
 test("protected finish replays a prospective reduced checkbox child against its reviewed parent", async (t) => {
   const f = fixture(t, [], undefined, "receipt-only", true, false, true);
@@ -687,82 +723,83 @@ test("resumed checkbox-child finish rejects a mismatched reviewed parent gate in
   await assert.rejects(protectedFinish(input, undefined, f.now, f.verifyHandover), /gate|command/i);
 });
 
-test("protected finish preserves explicit review proof through exact head, task child and committed archive replay", async (t) => {
-  for (const taskChild of [false, true]) {
-    const f = fixture(t, [], undefined, "receipt-only", taskChild);
-    const { repo, workspace, head, opened, change, identity, url } = f;
-    const reviewedHead = opened.proof.reviewedHead;
-    const implementation = f.pr(1, head, "MERGED", head);
-    const integrated = f.bound("integrated", { head, mergeCommit: head, gate: f.gate(head, "integrated-gates").ref });
-    const closureAbsent = f.bound("closure-absent", { state: "ABSENT", complete: true, url: null, target: "main" });
-    let args = { remote: { implementation, integrated, closure: closureAbsent } };
-    const call = () => protectedFinish(f.request(args), undefined, f.now, f.verifyHandover);
-    const ready = await call();
-    assert.equal(ready.action, "prepare-closure");
-    assert.deepEqual(ready.reviewProof, opened.proof);
-    assert.equal(ready.reviewProof.reviewedHead, taskChild ? f.reviewedParent : head);
-    assert.equal(ready.reviewProof.coverage, "receipt-only");
-    assert.equal(ready.reviewProof.zeroWaiver, true);
-    await assert.rejects(protectedFinish(f.request(args), undefined, f.now, async (handover) => {
-      const replay = await f.verifyHandover(handover);
-      return { ...replay, proofComplete: false, reviewCoverage: null };
-    }), /proof|zero-waiver/i);
+test("protected finish preserves exact-head review proof through committed archive replay", (t) => reviewProofArchiveFixture(t, false));
+test("protected finish preserves task-child review proof through committed archive replay", (t) => reviewProofArchiveFixture(t, true));
 
-    git(repo, "merge", "--ff-only", head);
-    const archiveWorkspace = path.join(f.root, "archive");
-    git(repo, "worktree", "add", "-b", "closure/sample", archiveWorkspace, head);
-    const archive = "openspec/changes/archive/2026-11-25-sample";
-    mkdirSync(path.join(archiveWorkspace, "openspec/changes/archive"));
-    git(archiveWorkspace, "mv", f.active, archive);
-    const gates = (commit) => [{ command: "npm test", commit, exitCode: 0, evidence: "synthetic gate" }];
-    const receipt = { schemaVersion: 1, change, issueUrl: f.issue, head, plan: identity.plan, planDigest: identity.planDigest,
-      base: identity.policyRevision, integrated: head, verified: head, integrationReference: url + "1",
-      reviewProof: ready.reviewProof, ...(taskChild ? { taskCompletion: { reviewedParent: reviewedHead, acceptanceChild: head, taskIds: ["1.1"] } } : {}),
-      gates: gates(head), review: { schemaVersion: 1, change, issueUrl: f.issue, head: reviewedHead, planDigest: identity.planDigest,
-        verdict: "pass", findings: [], reviewer: opened.session, reference: opened.reference, gates: gates(reviewedHead) } };
-    const receiptPath = archive + "/evidence/receipt.json";
-    mkdirSync(path.join(archiveWorkspace, archive, "evidence"));
-    const makeClosure = (record) => {
-      writeFileSync(path.join(archiveWorkspace, receiptPath), JSON.stringify(record));
-      git(archiveWorkspace, "add", ".");
-      git(archiveWorkspace, "commit", "-m", "archive");
-      const closureHead = git(archiveWorkspace, "rev-parse", "HEAD");
-      const gate = f.gate(closureHead, "closure-gate");
-      const retained = f.save("receipt", record);
-      const closureCandidate = f.bound("closure-candidate", { head: closureHead, archive, integrated: head,
-        receiptSha256: retained.sha256, receiptPath, receipt: retained, gate: gate.ref });
-      return { closureHead, gate, closureCandidate };
-    };
-    const forged = makeClosure({ ...receipt, reviewProof: { ...ready.reviewProof, proofLevel: "whole-file-read" } });
-    args = { remote: { implementation, integrated, closureCandidate: forged.closureCandidate } };
-    await assert.rejects(call(), /Receipt review proof differs/);
-    git(archiveWorkspace, "reset", "--hard", head);
-    mkdirSync(path.join(archiveWorkspace, "openspec/changes/archive"), { recursive: true });
-    git(archiveWorkspace, "mv", f.active, archive);
-    mkdirSync(path.join(archiveWorkspace, archive, "evidence"));
-    const { closureHead, gate, closureCandidate } = makeClosure(receipt);
-    const closure = f.pr(2, closureHead, "MERGED", closureHead);
-    const closed = f.makeReview(closureHead, head, gate.wrapperSha256, "closure", "finish-1");
-    const closureReview = f.bound(closed.reference, { kind: "independent-closure-review", head: closureHead,
-      gateSha256: gate.ref.sha256, session: closed.session, verdict: "pass", factual: true, findings: [],
-      reviewProof: closed.proof, handover: closed.handover });
-    const pinned = { prs: { implementation: url + "1", closure: url + "2" }, closureHead };
-    args = { ...pinned, remote: { implementation, integrated, closureCandidate, closure, closureReview } };
-    await assert.rejects(protectedFinish(f.request({ ...args, remote: { ...args.remote,
-      closureReview: { ...closureReview, reviewProof: { ...closed.proof, statusSha256: "f".repeat(64) } } } }),
-      undefined, f.now, f.verifyHandover), /review lacks matching proof/);
-    const closeout = await call();
-    assert.equal(closeout.archiveAccepted, true);
-    assert.deepEqual(closeout.closureReviewProof, closed.proof);
-    const { finishCheckpoint, finishRemote } = f.request(args);
-    const replay = await verifyArchive({ repo, change, verified: head, head: closureHead, archive, receiptSha256: closureCandidate.receiptSha256,
-      receiptFile: closureCandidate.receipt.file, committedReceiptPath: receiptPath, issue: f.issue, policyTarget: identity.policyRevision,
-      integrationReference: url + "1", finishCheckpoint, finishRemote, verifyHandover: f.verifyHandover });
-    assert.deepEqual(replay.reviewProof, opened.proof);
-    assert.deepEqual(replay.closureReviewProof, closed.proof);
-    assert.equal(replay.taskCompletion?.reviewedParent, taskChild ? reviewedHead : undefined);
-  }
-});
+async function reviewProofArchiveFixture(t, taskChild) {
+  const f = fixture(t, [], undefined, "receipt-only", taskChild);
+  const { repo, workspace, head, opened, change, identity, url } = f;
+  const reviewedHead = opened.proof.reviewedHead;
+  const implementation = f.pr(1, head, "MERGED", head);
+  const integrated = f.bound("integrated", { head, mergeCommit: head, gate: f.gate(head, "integrated-gates").ref });
+  const closureAbsent = f.bound("closure-absent", { state: "ABSENT", complete: true, url: null, target: "main" });
+  let args = { remote: { implementation, integrated, closure: closureAbsent } };
+  const call = () => protectedFinish(f.request(args), undefined, f.now, f.verifyHandover);
+  const ready = await call();
+  assert.equal(ready.action, "prepare-closure");
+  assert.deepEqual(ready.reviewProof, opened.proof);
+  assert.equal(ready.reviewProof.reviewedHead, taskChild ? f.reviewedParent : head);
+  assert.equal(ready.reviewProof.coverage, "receipt-only");
+  assert.equal(ready.reviewProof.zeroWaiver, true);
+  await assert.rejects(protectedFinish(f.request(args), undefined, f.now, async (handover) => {
+    const replay = await f.verifyHandover(handover);
+    return { ...replay, proofComplete: false, reviewCoverage: null };
+  }), /proof|zero-waiver/i);
+
+  git(repo, "merge", "--ff-only", head);
+  const archiveWorkspace = path.join(f.root, "archive");
+  git(repo, "worktree", "add", "-b", "closure/sample", archiveWorkspace, head);
+  const archive = "openspec/changes/archive/2026-11-25-sample";
+  mkdirSync(path.join(archiveWorkspace, "openspec/changes/archive"));
+  git(archiveWorkspace, "mv", f.active, archive);
+  const gates = (commit) => [{ command: "npm test", commit, exitCode: 0, evidence: "synthetic gate" }];
+  const receipt = { schemaVersion: 1, change, issueUrl: f.issue, head, plan: identity.plan, planDigest: identity.planDigest,
+    base: identity.policyRevision, integrated: head, verified: head, integrationReference: url + "1",
+    reviewProof: ready.reviewProof, ...(taskChild ? { taskCompletion: { reviewedParent: reviewedHead, acceptanceChild: head, taskIds: ["1.1"] } } : {}),
+    gates: gates(head), review: { schemaVersion: 1, change, issueUrl: f.issue, head: reviewedHead, planDigest: identity.planDigest,
+      verdict: "pass", findings: [], reviewer: opened.session, reference: opened.reference, gates: gates(reviewedHead) } };
+  const receiptPath = archive + "/evidence/receipt.json";
+  mkdirSync(path.join(archiveWorkspace, archive, "evidence"));
+  const makeClosure = (record) => {
+    writeFileSync(path.join(archiveWorkspace, receiptPath), JSON.stringify(record));
+    git(archiveWorkspace, "add", ".");
+    git(archiveWorkspace, "commit", "-m", "archive");
+    const closureHead = git(archiveWorkspace, "rev-parse", "HEAD");
+    const gate = f.gate(closureHead, "closure-gate");
+    const retained = f.save("receipt", record);
+    const closureCandidate = f.bound("closure-candidate", { head: closureHead, archive, integrated: head,
+      receiptSha256: retained.sha256, receiptPath, receipt: retained, gate: gate.ref });
+    return { closureHead, gate, closureCandidate };
+  };
+  const forged = makeClosure({ ...receipt, reviewProof: { ...ready.reviewProof, proofLevel: "whole-file-read" } });
+  args = { remote: { implementation, integrated, closureCandidate: forged.closureCandidate } };
+  await assert.rejects(call(), /Receipt review proof differs/);
+  git(archiveWorkspace, "reset", "--hard", head);
+  mkdirSync(path.join(archiveWorkspace, "openspec/changes/archive"), { recursive: true });
+  git(archiveWorkspace, "mv", f.active, archive);
+  mkdirSync(path.join(archiveWorkspace, archive, "evidence"));
+  const { closureHead, gate, closureCandidate } = makeClosure(receipt);
+  const closure = f.pr(2, closureHead, "MERGED", closureHead);
+  const closed = f.makeReview(closureHead, head, gate.wrapperSha256, "closure", "finish-1");
+  const closureReview = f.bound(closed.reference, { kind: "independent-closure-review", head: closureHead,
+    gateSha256: gate.ref.sha256, session: closed.session, verdict: "pass", factual: true, findings: [],
+    reviewProof: closed.proof, handover: closed.handover });
+  const pinned = { prs: { implementation: url + "1", closure: url + "2" }, closureHead };
+  args = { ...pinned, remote: { implementation, integrated, closureCandidate, closure, closureReview } };
+  await assert.rejects(protectedFinish(f.request({ ...args, remote: { ...args.remote,
+    closureReview: { ...closureReview, reviewProof: { ...closed.proof, statusSha256: "f".repeat(64) } } } }),
+    undefined, f.now, f.verifyHandover), /review lacks matching proof/);
+  const closeout = await call();
+  assert.equal(closeout.archiveAccepted, true);
+  assert.deepEqual(closeout.closureReviewProof, closed.proof);
+  const { finishCheckpoint, finishRemote } = f.request(args);
+  const replay = await verifyArchive({ repo, change, verified: head, head: closureHead, archive, receiptSha256: closureCandidate.receiptSha256,
+    receiptFile: closureCandidate.receipt.file, committedReceiptPath: receiptPath, issue: f.issue, policyTarget: identity.policyRevision,
+    integrationReference: url + "1", finishCheckpoint, finishRemote, verifyHandover: f.verifyHandover });
+  assert.deepEqual(replay.reviewProof, opened.proof);
+  assert.deepEqual(replay.closureReviewProof, closed.proof);
+  assert.equal(replay.taskCompletion?.reviewedParent, taskChild ? reviewedHead : undefined);
+}
 
 test("post-release sync is advisory and strictly matches profile, installer scope, provenance and fresh session", (t) => {
   const f = fixture(t);
@@ -804,31 +841,44 @@ test("post-release sync is advisory and strictly matches profile, installer scop
   assert.equal(readFileSync(scratchSkill, "utf8"), "prior complete fixture package");
 });
 
-test("protected finish and receipt provenance verify the checkbox child before one targeted delta", async (t) => {
+function setupTargetedFinish(t) {
   const f = fixture(t, [], undefined, "receipt-only", true, true);
-  const { bundle, ref, gateAuthority, parentGate, sourceRef } = f.lineage;
+  const { ref, bundle, delta, impacted, gateAuthority, parentGate, acceptanceGate, implementationGate } = f.lineage;
   const { plan, planDigest, policyRevision, targetRevision, mode } = f.identity;
+  const review = ({ session, reference, proof }) => ({ session, reference, reviewProof: proof });
+  const expectedLineage = { schemaVersion: 2, bundleSha256: ref.sha256, reviewedAncestor: f.reviewedParent,
+    head: f.head, pullRequest: f.url + "1", policyTarget: policyRevision, acceptanceChild: f.acceptanceChild,
+    taskIds: ["1.1"], acceptanceGate: acceptanceGate.wrapperSha256, revisions: [f.acceptanceChild, f.head], impacted,
+    declarationSha256: bundle.declaration.sha256, ancestorReview: review(f.opened), deltaReview: review(delta),
+    ancestorGate: parentGate.wrapperSha256, finalGate: implementationGate.wrapperSha256 };
   const input = { repo: f.workspace, change: f.change, head: f.head, base: policyRevision, plan, mode,
     target: targetRevision, "expect-plan": planDigest };
   const result = { action: "accept-result", head: f.reviewedParent, independentZeroWaiver: true,
     gateReference: parentGate.wrapperSha256, acceptedTaskIds: ["1.1"], approvedTaskGates: gateAuthority.gates };
   const options = { reviewReference: f.opened.reference, hostConfigurationSha256: f.hostConfiguration.sha256 };
-  const check = (lineage, accepted = result) => finishPrFixReadiness(input, accepted, lineage, f.verifyHandover, options);
+  const check = (lineage, overrides) => finishPrFixReadiness(input, { ...result, ...overrides }, lineage, f.verifyHandover, options);
+  const remote = { implementation: f.pr("1", f.head, "MERGED", f.head),
+    integrated: f.bound("integrated", { head: f.head, mergeCommit: f.head, gate: f.gate(f.head, "verified-integrated").ref }),
+    closure: f.bound("absent", { state: "ABSENT", complete: true, target: "main", url: null }) };
+  const finish = f.request({ remote });
+  return { f, input, check, remote, finish, expectedLineage };
+}
+
+test("protected finish and receipt provenance verify the checkbox child before a targeted PR fix", async (t) => {
+  const { f, input, check, remote, finish, expectedLineage } = setupTargetedFinish(t);
+  const { bundle, ref, sourceRef } = f.lineage;
   const readiness = await check(ref);
   assert.equal(readiness.ready, true, JSON.stringify(readiness));
+  assert.deepEqual(readiness.prFixLineage, expectedLineage);
   assert.deepEqual(readiness.prFixLineage.revisions, [f.acceptanceChild, f.head]);
   assert.equal(readiness.prFixLineage.acceptanceGate, f.lineage.acceptanceGate.wrapperSha256);
   assert.equal(readiness.prFixLineage.finalGate, f.lineage.implementationGate.wrapperSha256);
-  assert.equal((await check(ref, { ...result, acceptedTaskIds: ["1.2"] })).predicate, "FULL_EXACT_HEAD_REVIEW_REQUIRED");
+  assert.equal((await check(ref, { acceptedTaskIds: ["1.2"] })).predicate, "FULL_EXACT_HEAD_REVIEW_REQUIRED");
   const swapped = f.save("swapped-gate", { ...bundle, acceptanceGate: bundle.finalGate });
   assert.match((await check(swapped)).issue, /gate|identity/i);
   const wrongSource = f.save("wrong-source", { ...bundle, source: sourceRef(f.reviewedParent) });
   assert.match((await check(wrongSource)).issue, /original check evidence/);
 
-  const remote = { implementation: f.pr("1", f.head, "MERGED", f.head),
-    integrated: f.bound("integrated", { head: f.head, mergeCommit: f.head, gate: f.gate(f.head, "verified-integrated").ref }),
-    closure: f.bound("absent", { state: "ABSENT", complete: true, target: "main", url: null }) };
-  const finish = f.request({ remote });
   const protectedResult = await protectedFinish(finish, null, f.now, f.verifyHandover);
   assert.equal(protectedResult.action, "prepare-closure", JSON.stringify(protectedResult));
   assert.deepEqual(protectedResult.prFixLineage, readiness.prFixLineage);
@@ -837,27 +887,6 @@ test("protected finish and receipt provenance verify the checkbox child before o
     integrated: f.head, verified: f.head, archiveHead: f.head });
   assert.deepEqual(replay.prFix.proof, readiness.prFixLineage);
   assert.equal(replay.reviewProof.reviewedHead, f.reviewedParent);
-
-  const archive = "openspec/changes/archive/2026-11-25-sample";
-  const receiptPath = archive + "/evidence/receipt.json";
-  const archived = path.join(f.root, "targeted-archive");
-  git(f.repo, "worktree", "add", "-b", "closure/targeted", archived, f.head);
-  mkdirSync(path.join(archived, "openspec/changes/archive"));
-  git(archived, "mv", f.active, archive);
-  const gateRows = (commit) => [{ argv: ["npm", "test"], command: "npm test", commit, exitCode: 0, evidence: "synthetic gate" }];
-  const receipt = f.save("targeted-receipt", { schemaVersion: 1, change: f.change, issueUrl: f.issue, head: f.head,
-    plan, planDigest, base: policyRevision, integrated: f.head, verified: f.head, integrationReference: f.url + "1",
-    reviewProof: replay.reviewProof, prFixLineage: readiness.prFixLineage, gates: gateRows(f.head),
-    review: { schemaVersion: 1, change: f.change, issueUrl: f.issue, head: f.reviewedParent, planDigest, verdict: "pass",
-      findings: [], reviewer: f.opened.session, reference: f.opened.reference, gates: gateRows(f.reviewedParent) } });
-  mkdirSync(path.join(archived, archive, "evidence"));
-  writeFileSync(path.join(archived, receiptPath), readFileSync(receipt.file));
-  git(archived, "add", ".");
-  git(archived, "commit", "-m", "Archive targeted receipt");
-  const archivedProof = await verifyArchive({ ...finish, repo: f.repo, head: git(archived, "rev-parse", "HEAD"), archive,
-    verified: f.head, receiptSha256: receipt.sha256, receiptFile: receipt.file, committedReceiptPath: receiptPath,
-    issue: f.issue, policyTarget: policyRevision, integrationReference: f.url + "1", prFixLineage: ref, verifyHandover: f.verifyHandover });
-  assert.deepEqual(archivedProof.prFixLineage, readiness.prFixLineage);
 
   const changedTasks = path.join(f.workspace, f.active, "tasks.md");
   writeFileSync(changedTasks, readFileSync(changedTasks, "utf8").replace("[x]", "[X]"));
@@ -868,6 +897,30 @@ test("protected finish and receipt provenance verify the checkbox child before o
   await assert.rejects(protectedFinish(altered, null, f.now, f.verifyHandover), /changed a reviewed PR-fix postimage/);
 });
 
-
+test("committed archive replays the checkbox child and targeted PR-fix lineage", async (t) => {
+  const { f, finish, expectedLineage } = setupTargetedFinish(t);
+  const { ref } = f.lineage;
+  const { plan, planDigest, policyRevision } = f.identity;
+  const archive = "openspec/changes/archive/2026-11-25-sample";
+  const receiptPath = archive + "/evidence/receipt.json";
+  const archived = path.join(f.root, "targeted-archive");
+  git(f.repo, "worktree", "add", "-b", "closure/targeted", archived, f.head);
+  mkdirSync(path.join(archived, "openspec/changes/archive"));
+  git(archived, "mv", f.active, archive);
+  const gateRows = (commit) => [{ argv: ["npm", "test"], command: "npm test", commit, exitCode: 0, evidence: "synthetic gate" }];
+  const receipt = f.save("targeted-receipt", { schemaVersion: 1, change: f.change, issueUrl: f.issue, head: f.head,
+    plan, planDigest, base: policyRevision, integrated: f.head, verified: f.head, integrationReference: f.url + "1",
+    reviewProof: f.opened.proof, prFixLineage: expectedLineage, gates: gateRows(f.head),
+    review: { schemaVersion: 1, change: f.change, issueUrl: f.issue, head: f.reviewedParent, planDigest, verdict: "pass",
+      findings: [], reviewer: f.opened.session, reference: f.opened.reference, gates: gateRows(f.reviewedParent) } });
+  mkdirSync(path.join(archived, archive, "evidence"));
+  writeFileSync(path.join(archived, receiptPath), readFileSync(receipt.file));
+  git(archived, "add", ".");
+  git(archived, "commit", "-m", "Archive targeted receipt");
+  const archivedProof = await verifyArchive({ ...finish, repo: f.repo, head: git(archived, "rev-parse", "HEAD"), archive,
+    verified: f.head, receiptSha256: receipt.sha256, receiptFile: receipt.file, committedReceiptPath: receiptPath,
+    issue: f.issue, policyTarget: policyRevision, integrationReference: f.url + "1", prFixLineage: ref, verifyHandover: f.verifyHandover });
+  assert.deepEqual(archivedProof.prFixLineage, expectedLineage);
+});
 
 registerDirectEditTests({ test, fixture, git });
