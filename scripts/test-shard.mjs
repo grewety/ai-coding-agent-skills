@@ -53,6 +53,7 @@ const hotspotGroups = new Map([
   ["win32/8", [
     wave55Hotspots,
     ["delivery-operations.test.mjs", "operator-workflow.test.mjs"],
+    ["protected-finish.test.mjs", "delivery-operations-briefs.test.mjs"],
     lineageSuites, reviewSuites, ["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"],
     // The two slowest jobs in Wave 41 each combined several long suites.
     ["delivery-operations-briefs.test.mjs", "review-incremental.test.mjs",
