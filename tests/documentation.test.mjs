@@ -25,6 +25,58 @@ test("local wiki onboarding links to the packaged protocol and preserves the pri
   assert.match(protocol, /approval[\s\S]*check-ignore[\s\S]*ls-files --stage[\s\S]*wiki-check\.mjs[\s\S]*--report/);
 });
 
+test("beginner and autonomous guides preserve the navigation and delivery contracts", async () => {
+  const docs = new URL("../docs/", import.meta.url);
+  const beginner = new URL("getting-started.md", docs);
+  const autonomous = new URL("autonomous-workflow-guide.md", docs);
+  const [start, train, index] = await Promise.all([
+    readFile(beginner, "utf8"), readFile(autonomous, "utf8"), readFile(readme, "utf8"),
+  ]);
+  const activeGuides = index.split("## Active guides")[1].split("\n## ")[0];
+  assert.match(activeGuides, /\]\(docs\/autonomous-workflow-guide\.md\)/);
+  assert.match(start.split("## What goes where")[0], /\]\(autonomous-workflow-guide\.md\)/);
+  assert.match(train, /\]\(getting-started\.md\)/);
+
+  for (const [source, required] of [
+    [start, [
+      "## Stage 1: One repository", "## Stage 2: Delivery wiki", "## Stage 3: Optional review",
+      "Product repository", "Operational Delivery Wiki", "Local host state", "Independent Reviewer",
+      "core.longpaths", "install.sh", "install.ps1", "npx @grewety/delivery-wiki init",
+      "project-add", "scripts/wiki.mjs doctor", "scripts/wiki.mjs reconcile",
+      "Freeze the plan", "Merge and archive",
+    ]],
+    [train, [
+      "briefs/next/", "overlap-check", "wave-plan", "check:candidate", "Refinery", "wave-recap", "0% carried context",
+      "orchestration worker-start", "phase-brief.md", "500 characters", "worker_done",
+      "orchestration reply", "orchestration worker-stop", "tui-idle",
+      "set-pane-title", "prior_supervisor_handle", "Orca AutomationService",
+      "herdr agent get", "herdr agent wait", "180–360 second fallback", "hc.exe server status",
+      "hc.exe wait", "codex --no-daemon", "NTFS ACL", "OPENSPEC_DELIVERY_CACHE_ROOT",
+      "after_create", "before_run", "after_run", "before_remove", "Worktrunk",
+      "wave-train.pause", "portfolio-digest", "briefs/later/", "trusted_approvers", "wave:approved", "/wave-approve",
+    ]],
+  ]) {
+    for (const phrase of required) assert.ok(source.includes(phrase), `missing guide coverage: ${phrase}`);
+  }
+
+  for (const [guide, source] of [[beginner, start], [autonomous, train]]) {
+    const links = [...source.matchAll(/\]\(([^\s)]+)\)/g)].map((match) => match[1]);
+    for (const link of links) {
+      const target = new URL(link, guide);
+      if (target.protocol !== "file:") continue;
+      const anchor = decodeURIComponent(target.hash.slice(1));
+      target.hash = "";
+      const label = `${path.basename(fileURLToPath(guide))} links to ${link}`;
+      assert.ok((await stat(target)).isFile(), label);
+      if (!anchor) continue;
+      const contents = await readFile(target, "utf8");
+      const headings = [...contents.matchAll(/^#{1,6} +(.+)$/gm)].map((match) =>
+        match[1].trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/ /g, "-"));
+      assert.ok(headings.includes(anchor), `${label} but the anchor is missing`);
+    }
+  }
+});
+
 test("review and archive docs use the packaged entrypoints", async () => {
   const [delivery, reviewer, integration] = await Promise.all([
     "../skills/software-development/openspec-delivery/SKILL.md",
