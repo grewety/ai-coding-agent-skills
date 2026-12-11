@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { parseVerdict, refreshHostOAuth, runReview } from "../scripts/run-readonly-review.mjs";
+import { parseVerdict, refreshHostOAuth, requireAncestor, runReview } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable }
@@ -64,6 +64,21 @@ async function fixture(t) {
 
 test("dry run pins exact revisions and prepares deterministic committed inventory", async (t) => {
   const { root, repo, put, git, args, base, head } = await fixture(t);
+  await t.test("terminates the ancestry range before Git can interpret it as a long path", async () => {
+    const range = base + ".." + head;
+    requireAncestor((...args) => {
+      assert.deepEqual(args, ["rev-list", "--max-count=1", "--ancestry-path", range, "--"]);
+      return Buffer.from(head + "\n");
+    }, base, head, "Expected base ancestry");
+    const worktree = path.join(root, "w".repeat(Math.max(1, 190 - root.length - 1)));
+    assert.ok(worktree.length + 1 + range.length > 260);
+    git("worktree", "add", "--detach", "--quiet", worktree, head);
+    const result = await runReview(["--repo", worktree, "--base", base, "--dry-run"], {
+      launch: () => assert.fail("Dry run launched a reviewer"),
+    });
+    assert.equal(result.preDigest.base, base);
+    assert.equal(result.preDigest.head, head);
+  });
   const checkFile = path.join(root, "check.json");
   const promptFile = path.join(root, "prompt.txt");
   const resultFile = path.join(root, "dry-run.json");
@@ -790,12 +805,24 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     await refresh({ PATH: [root, ...blocked, config].join(path.delimiter), ...safeVars },
       { PATH: externalPaths.join(path.delimiter), ...safeVars });
     const spaced = path.join(root, "Program Files", "fixture");
-    const quoted = [spaced, path.join(repoAlias, "missing"), path.join(gitAlias, "missing")]
-      .map(value => `"${value}"`);
-    const trailingQuote = `${config}"`;
-    const expected = process.platform === "win32" ? [root, spaced] : [root, trailingQuote];
-    await refresh({ PATH: [root, ...quoted, `"${config}`, trailingQuote].join(path.delimiter) },
-      { PATH: expected.join(path.delimiter) });
+    const internal = path.join(root, '"Program Files"', "fixture");
+    const semicolon = path.join(root, "Program Files", "tool;v2", "bin");
+    const quotedAliases = [repoAlias, gitAlias].map(alias =>
+      path.join(root, `"${path.basename(alias)}"`, "missing"));
+    if (process.platform === "win32") {
+      await mkdir(semicolon, { recursive: true });
+      await refresh({ PATH: [root, `"${spaced}"`, internal, `"${semicolon}"`, ...quotedAliases,
+        `"${config}`, path.join(repo, "bin")].join(";") },
+      { PATH: [root, spaced, spaced, `"${semicolon}"`].join(";") });
+      await refresh({ PATH: [root, `${config}"`].join(";") }, { PATH: root });
+    } else {
+      const trailingQuote = `${config}"`;
+      await mkdir(internal, { recursive: true });
+      await symlink(repo, path.join(root, '"literal-repo-alias"'), linkType);
+      await refresh({ PATH: [root, `"${spaced}"`, internal, semicolon, ...quotedAliases,
+        trailingQuote, path.join(root, '"literal-repo-alias"', "missing")].join(":") },
+      { PATH: [root, internal, semicolon, ...quotedAliases, trailingQuote].join(":") });
+    }
   });
 
   await t.test("refuses a default refresh executable in the checkout", async () => {
