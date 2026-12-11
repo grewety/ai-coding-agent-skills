@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import * as nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,7 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
+import { checkFixtureDurationParity } from "../scripts/fixture-duration-parity.mjs";
 import { firstUndeclaredIdentifier } from "../scripts/script-static-scope.mjs";
 import { checkModifiedSpecSemantics as directLint } from "../scripts/spec-semantic-lint.mjs";
 
@@ -114,7 +116,22 @@ test("candidate static scope reports the first undeclared identifier in packaged
   }
 });
 
-test("candidate checks calibrated fixture registrations without executing test bodies", async t => {
+test("fixture duration parity gives a version diagnostic when module hooks are unavailable", async t => {
+  const { repo, put } = await fixture(t);
+  await put("tests/fixture-shards.json", "{}");
+  await put("tests/fixture-durations.json", "{}");
+  await put("tests/test-shards.mjs", "");
+  const options = { moduleApi: {}, read: t.mock.fn(), run: t.mock.fn() };
+  const result = checkFixtureDurationParity(repo, options);
+  assert.equal(result.status, "skipped");
+  assert.match(result.reason, /Node\.js 22\.15\.0.*registerHooks.*Upgrade Node\.js.*npm run check:candidate/);
+  assert.equal(options.read.mock.callCount(), 0);
+  assert.equal(options.run.mock.callCount(), 0);
+});
+
+test("candidate checks calibrated fixture registrations without executing test bodies", {
+  skip: typeof nodeModule.registerHooks !== "function" && "Requires Node.js 22.15.0 or newer",
+}, async t => {
   const { repo, put } = await fixture(t);
   const git = (...args) => execFileSync("git", [
     "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
@@ -122,7 +139,11 @@ test("candidate checks calibrated fixture registrations without executing test b
   ], { cwd: repo, windowsHide: true });
   git("init", "--quiet");
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
-  await put("tests/fixture-shards.json", '{"first.test.mjs":[1],"second.test.mjs":[1]}');
+  await put("tests/fixture-shards.json", JSON.stringify({
+    "delivery-runtime.test.mjs": [100],
+    "first.test.mjs": [2, 3],
+    "second.test.mjs": [5],
+  }));
   await put("tests/test-shards.mjs", `
     import test from "node:test";
     const names = [];
@@ -135,6 +156,7 @@ test("candidate checks calibrated fixture registrations without executing test b
   await put("tests/shared.mjs", `
     import { fixtureTest } from "./test-shards.mjs";
     fixtureTest("shared", () => { throw new Error("fixture body ran"); });
+    fixtureTest("another shared fixture", () => { throw new Error("fixture body ran"); });
   `);
   await put("tests/first.test.mjs", `
     import test from "node:test";
@@ -142,6 +164,10 @@ test("candidate checks calibrated fixture registrations without executing test b
     test("ordinary test", () => { throw new Error("ordinary test body ran"); });
   `);
   await put("tests/second.test.mjs", 'import "./shared.mjs";\n');
+  await put("tests/delivery-runtime.test.mjs", [
+    'import { fixtureTest } from "./test-shards.mjs";',
+    'fixtureTest("uncalibrated", () => { throw new Error("fixture body ran"); });',
+  ].join("\n"));
 
   const run = async () => {
     const { checks, failures } = await checkCandidate({
@@ -162,10 +188,25 @@ test("candidate checks calibrated fixture registrations without executing test b
     assert.match(errors[0], /Add the duration to tests\/fixture-durations\.json .* or nest under an existing fixtureTest via await t\.test\(\.\.\.\)/);
   });
 
-  await put("tests/fixture-durations.json", '{"shared":1}');
+  await put("tests/fixture-durations.json", '{"shared":2,"another shared fixture":5}');
+  const mismatch = await run();
+  assert.equal(mismatch.check?.status, "failed");
+  assert.equal(mismatch.errors.length, 1);
+  assert.match(mismatch.errors[0],
+    /first\.test\.mjs: expected 7 ms from tests\/fixture-durations\.json, actual worker sum 5 ms in tests\/fixture-shards\.json\. Update the worker estimates\./);
+
+  await put("tests/fixture-durations.json", '{"shared":2,"another shared fixture":3}');
   const passing = await run();
   assert.equal(passing.check?.status, "passed", passing.errors.join("\n"));
   assert.ok(Number.isInteger(passing.check.durationMs));
+
+  const legacySuite = "tests/delivery-runtime.test.mjs";
+  const legacySource = await readFile(path.join(repo, legacySuite), "utf8");
+  await put(legacySuite, legacySource + '\nfixtureTest("uncalibrated", () => {});\n');
+  const legacyDuplicate = await run();
+  assert.equal(legacyDuplicate.check?.status, "failed");
+  assert.match(legacyDuplicate.errors.join("\n"), /delivery-runtime\.test\.mjs: duplicate registered fixture "uncalibrated"/);
+  await put(legacySuite, legacySource);
 
   await put("tests/second.test.mjs", `
     import "./shared.mjs";
