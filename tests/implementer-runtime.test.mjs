@@ -276,7 +276,7 @@ test("delivery verifies historical Direct-CLI and consolidated Core runtime inve
   assert.throws(() => verifyRuntimeInventory({ ...pin, runtimeSha256: "f".repeat(64) }, scripts), /inventory changed/);
 
   const scratch = privateTemporaryDirectory("legacy-reviewer-inventory-");
-  t.after(() => fsPromises.rm(scratch, { recursive: true, force: true }));
+  t.after(() => fsPromises.rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const legacyScripts = path.join(scratch, "scripts");
   await cp(scripts, legacyScripts, { recursive: true });
   const historical = { ...legacyFiles };

@@ -319,7 +319,7 @@ test("derives claim limits from a verified representation and refuses free input
 const cli = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs", import.meta.url));
 async function evidenceFixture(t) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "lossless-cli-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   let index = 0;
   const save = async (name, value) => {
     const file = path.join(root, name);

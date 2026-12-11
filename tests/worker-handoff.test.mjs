@@ -11,7 +11,7 @@ import { syncBuiltinESMExports } from "node:module";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 async function fixture(t, role = "implementer") {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "handoff-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const workspace = path.join(root, "checkout");
   const scratch = path.join(root, "worker-scratch");
   const profile = path.join(root, "profile");
@@ -47,7 +47,7 @@ test("portable adapter publication binds immutable request and complete retained
   const expected = await prepare(f);
   assert.ok(Object.isFrozen(expected.request.identity));
   await core.publishResult({ expected, runtime: f.runtime, result: f.result, files: f.files });
-  await rm(f.scratch, { recursive: true });
+  await rm(f.scratch, { recursive: true, maxRetries: 6, retryDelay: 50 });
   for (const name of ["request.md", "result.json", ...Object.keys(f.files)]) {
     const file = path.join(f.directory, name);
     assert.equal((await stat(file)).mode & 0o222, 0, name);

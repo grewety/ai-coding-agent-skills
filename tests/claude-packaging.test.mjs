@@ -99,7 +99,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   assert.ok(script, "distribution builder must generate Claude upload packages");
   const { buildDistribution } = await import("../scripts/build-distribution.mjs");
   const output = await mkdtemp(path.join(os.tmpdir(), "claude-packages-"));
-  t.after(() => rm(output, { recursive: true, force: true }));
+  t.after(() => rm(output, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await buildDistribution({ root, output });
   const packages = await discoverSkillPackages({ root });
   const catalog = JSON.parse(await readFile(path.join(output, "downloads/index.json"), "utf8"));
@@ -325,7 +325,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
 
 async function fixture(t) {
   const scratch = await mkdtemp(path.join(os.tmpdir(), "claude-validation-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const source = path.join(scratch, "source");
   await mkdir(source);
   await cp(path.join(root, "LICENSE"), path.join(source, "LICENSE"));

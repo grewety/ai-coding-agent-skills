@@ -15,7 +15,7 @@ export async function scratch(t) {
       for (const entry of await readdir(dir, { withFileTypes: true })) if (entry.isDirectory()) await restore(path.join(dir, entry.name));
     }
     await restore(root);
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   });
   return root;
 }

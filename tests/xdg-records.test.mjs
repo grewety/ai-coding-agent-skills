@@ -113,7 +113,7 @@ test("atomic rename retries only the three Windows transient errors within a fin
 
 function repository(t) {
   const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "xdg-records-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const repo = path.join(root, "repo");
   mkdirSync(repo, { mode: 0o700 });
   const gitAt = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();

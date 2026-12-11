@@ -22,7 +22,7 @@ const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomou
 
 test("portable planning batches check object bytes, framing and Git metadata on every host", async (t) => {
   const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), "planning-batch-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const { execFileSync } = childProcess;
   const nullDevice = process.platform === "win32" ? "NUL" : os.devNull;
   const env = gitEnvironment({ ...process.env, GIT_CONFIG_GLOBAL: nullDevice, GIT_CONFIG_NOSYSTEM: "1" });
@@ -462,7 +462,7 @@ const exclusiveFixture = (f) => buildExclusiveFixture(f, { workerRequest, contai
 
 test("exclusive delivery verifies the complete transitive inventory before loading code", { skip: process.platform !== "linux" }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "verify-worker-inventory-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const source = path.dirname(verifier);
   const scripts = path.join(root, "scripts");
   await cp(source, scripts, { recursive: true });

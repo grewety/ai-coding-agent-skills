@@ -16,7 +16,7 @@ import { makePrivateTempDir } from './helpers/private-temp.mjs';
 function fixture(t, { privateRoot = false } = {}) {
   const root = privateRoot ? makePrivateTempDir('gates-test-', t) :
     mkdtempSync(path.join(realpathSync(os.tmpdir()), 'gates-test-'));
-  if (!privateRoot) t.after(() => rmSync(root, { recursive: true, force: true }));
+  if (!privateRoot) t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const previousPath = process.env.PATH;
   process.env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${previousPath}`;
   t.after(() => { process.env.PATH = previousPath; });

@@ -15,7 +15,7 @@ const pending = directory => path.join(directory, `.${randomUUID()}.pending`);
 
 async function fixture(t) {
   const scratch = await realpath(await mkdtemp(path.join(tmpdir(), "record-io-")));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const directory = path.join(scratch, "records");
   await mkdir(directory, { mode: 0o700 });
   return { scratch, directory, file: path.join(directory, "record.json") };
@@ -239,7 +239,7 @@ test("private record updates verify directory custody and reject an outstanding 
   await mkdir(guard, { mode: 0o700 });
   assert.throws(() => withPrivateRecordUpdate(file, assert.fail), /outstanding private record update/);
   assert.ok((await lstat(guard)).isDirectory());
-  await rm(guard, { recursive: true });
+  await rm(guard, { recursive: true, maxRetries: 6, retryDelay: 50 });
   assert.equal(withPrivateRecordUpdate(file, () => {
     assert.ok(lstatSync(guard).isDirectory());
     return "updated";
