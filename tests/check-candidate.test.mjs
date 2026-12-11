@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import fs, { readdirSync } from "node:fs";
 import fsPromises, { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import * as nodeModule from "node:module";
 import os from "node:os";
@@ -118,6 +118,9 @@ test("recursive cleanup guard requires positive integer retry literals", async t
     "await rm(root, { recursive: true, maxRetries: retryCount + 1 });",
     "await rm(root, { recursive: true, maxRetries: (2 + 3) * 2 });",
     "await rm(root, { recursive: false, maxRetries: 0 });",
+    "await rm(root, { recursive: true, maxRetries: (-2) ** 2 });",
+    "await rm(root, { recursive: true, maxRetries: 2 ** -0 });",
+    "await rm(root, { recursive: true, maxRetries: 5 + -(2 ** 2) });",
   ].join("\n"));
   for (const value of ["Infinity", "NaN", "undefined"]) {
     await put(`tests/${value}.mjs`, `await rm(root, { recursive: true, maxRetries: ${value} });`);
@@ -127,6 +130,8 @@ test("recursive cleanup guard requires positive integer retry literals", async t
     "+[]", "+void 0", "+-1", "+1", "~0", "!0", "(x, 0)", "((x, 1))",
     "typeof retries", "await retries", "new Number(1)", "delete obj.retries",
     "1 - 1", "0 + 0", "0 * 2", "1 + -1", "0 ** 2", "(1 + 1) - 3", "6 / 4", "1 / 0",
+    "-2 ** 2", "+2 ** 2", "-(2 ** 2)", "1 + (-2 ** 2)", "1 + (+2 ** 2)",
+    "1n + 1n", "1n ** 0", "(1n + 1n) ** 0",
   ];
   await put("scripts/expressions.mjs", invalidExpressions.map(value =>
     `rmSync(root, { recursive: true, maxRetries: ${value} });`).join("\n"));
@@ -306,19 +311,27 @@ test("candidate script checks reuse content reads across cleanup, static scope, 
 
   const open = t.mock.method(fsPromises, "open");
   const readFile = t.mock.method(fsPromises, "readFile");
+  const readFileSync = t.mock.method(fs, "readFileSync");
   nodeModule.syncBuiltinESMExports();
   try {
     const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
     for (const name of ["recursive_cleanup_retries", "script_static_scope", "script_sast_sinks", "export_host_paths"]) {
       assert.equal(result.checks.find(check => check.name === name)?.status, "passed", JSON.stringify(result.failures));
     }
-    const opened = [...open.mock.calls, ...readFile.mock.calls].map(call => call.arguments[0]);
+    const readPath = ({ arguments: [target] }) => {
+      if (target instanceof URL) return fileURLToPath(target);
+      if (typeof target === "string" || Buffer.isBuffer(target)) return path.resolve(String(target));
+    };
+    const opened = [...open.mock.calls, ...readFile.mock.calls].map(readPath);
+    const syncReads = readFileSync.mock.calls.map(readPath);
     for (const name of names) {
       assert.equal(opened.filter(file => file === path.join(repo, name)).length, 1, name);
+      assert.equal(syncReads.filter(file => file === path.join(repo, name)).length, 0, name);
     }
   } finally {
     open.mock.restore();
     readFile.mock.restore();
+    readFileSync.mock.restore();
     nodeModule.syncBuiltinESMExports();
   }
 });
@@ -1146,12 +1159,24 @@ test("release manifest read exemption covers only its original call", async t =>
   git("init", "--quiet");
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const script = "scripts/build-release-notes.mjs";
-  const source = await readFile(path.join(root, script), "utf8");
-  await put(script, source);
+  const helper = '  const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));';
+  const releaseSource = await readFile(path.join(root, script), "utf8");
+  for (const decoy of [`/*\n${helper}\n*/`, `const note = \`\n${helper}\n\`;`]) {
+    const messages = [];
+    lintScriptSinks(`${decoy}\n${releaseSource}`, script, message => messages.push(message), true);
+    assert.deepEqual(messages, []);
+  }
+  const sameLine = releaseSource.replace(helper, `${helper} { ${helper} }`);
+  const messages = [];
+  lintScriptSinks(sameLine, script, message => messages.push(message), true);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /^scripts\/build-release-notes\.mjs:\d+: readFile uses a dynamic path\./);
+
+  await put(script, releaseSource);
   const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
   assert.equal((await run()).checks.find(check => check.name === "script_sast_sinks")?.status, "passed");
 
-  await put(script, source + '\nimport { readFileSync } from "node:fs";\nconst readJson = (x) => readFileSync(x);\n');
+  await put(script, releaseSource + '\nimport { readFileSync } from "node:fs";\nconst readJson = (x) => readFileSync(x);\n');
   const result = await run();
   assert.equal(result.checks.find(check => check.name === "script_sast_sinks")?.status, "failed");
   const failures = result.failures.filter(({ check }) => check === "script_sast_sinks");

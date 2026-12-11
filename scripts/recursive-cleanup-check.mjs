@@ -89,7 +89,8 @@ const retryOperators = new Map([
 function constantRetry(value) {
   const parts = [...value.matchAll(retryArithmetic)].map(match => match[0]);
   if (parts.join("") !== value) return undefined;
-  if (parts.length > 128) return NaN;
+  // maxRetries requires a Number. BigInt arithmetic stays BigInt or throws.
+  if (parts.length > 128 || parts.some(part => /n$/i.test(part))) return NaN;
   let index = 0;
   function expression(minimum) {
     const first = parts[index++];
@@ -99,6 +100,8 @@ function constantRetry(value) {
       if (parts[index++] !== ")") return undefined;
     } else if (first === "+" || first === "-") {
       const operand = expression(4);
+      // JavaScript requires parentheses around a unary left operand of **.
+      if (parts[index] === "**") return undefined;
       if (operand !== undefined) result = first === "-" ? -operand : operand;
     } else if (retryNumber.test(first ?? "")) {
       result = Number(first.replace(/_/g, ""));
@@ -113,7 +116,8 @@ function constantRetry(value) {
     return result;
   }
   const result = expression(1);
-  return index === parts.length ? result : undefined;
+  // Invalid arithmetic must fail the retry check instead of falling back.
+  return index === parts.length ? result ?? NaN : NaN;
 }
 
 function hasValidRetries(tokens, start, end) {
