@@ -187,9 +187,10 @@ test('PR watch retries stderr transport failures when the command message echoes
         stderr,
       });
       const { result, sleeps } = await watchPolls([error, 'success']);
-      assert.equal(result.state, 'complete', `HTTP ${status} with ${stderr.trim()}`);
-      assert.equal(result.observations, 2);
-      assert.deepEqual(sleeps, [1000]);
+      const pair = `HTTP ${status} with ${stderr.trim()}`;
+      assert.equal(result.state, 'complete', pair);
+      assert.equal(result.observations, 2, pair);
+      assert.deepEqual(sleeps, [1000], pair);
     }
   }
 });
