@@ -50,7 +50,10 @@ test("inside includes the root and its descendants and excludes similarly named 
 
 test("safePath accepts repository-relative paths and rejects unsafe components", () => {
   assert.equal(safePath(root, "tests/example.mjs"), path.join(root, "tests", "example.mjs"));
-  for (const name of ["../example.mjs", "tests/../example.mjs", "tests\\example.mjs", "tests/exam\nple.mjs"]) {
+  for (const name of [
+    "../example.mjs", "tests/../example.mjs", "tests\\example.mjs", "tests/exam\nple.mjs",
+    "C:foo", "/etc/passwd", "a//b", ".", "a/./b", "a\x00b",
+  ]) {
     assert.throws(() => safePath(root, name), /Invalid repository-relative path/, JSON.stringify(name));
   }
 });
