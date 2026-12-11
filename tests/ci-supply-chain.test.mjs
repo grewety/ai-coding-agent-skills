@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { Script, runInNewContext } from "node:vm";
 import { parseDocument } from "yaml";
 
+const removeTempDirOptions = { recursive: true, force: true, maxRetries: 6, retryDelay: 50 };
+
 const actionPin = /^([\w.-]+\/[\w.-]+(?:\/[\w.-]+)*)@[0-9a-f]{40}$/;
 const localWorkflow = /^(?:\.\/|\$\/)\.github\/workflows\/[^/@\\\r\n]+\.ya?ml$/;
 
@@ -384,7 +386,7 @@ test("the Pages archive rejects a hard link before producing an upload", async (
   const { build } = (await readWorkflow("publish-skills.yml")).jobs;
   const archive = build.steps.find(({ name }) => name === "Archive complete site");
   const cwd = await mkdtemp(path.join(tmpdir(), "pages-links-"));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(cwd, removeTempDirOptions));
   await mkdir(path.join(cwd, "dist"));
   await writeFile(path.join(cwd, "source.txt"), "fixture");
   await link(path.join(cwd, "source.txt"), path.join(cwd, "dist", "linked.txt"));
@@ -404,7 +406,7 @@ test("versioned release checks protection, event identity and actual Git ancestr
   assert.equal(verify.steps.findIndex(({ run }) => run === "npm ci"), 4);
 
   const cwd = await mkdtemp(path.join(tmpdir(), "release-ancestry-"));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(cwd, removeTempDirOptions));
   const git = (...args) => execFileSync("git", [
     "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false",
     "-c", "tag.gpgsign=false", ...args,
@@ -603,7 +605,7 @@ test("classifier accepts only complete nonempty allowlisted path inventories", a
 test("classifier verifies PR and push comparisons and counts deletes and both rename paths", async (t) => {
   const script = await classifierFixture();
   const cwd = await mkdtemp(path.join(tmpdir(), "pr-paths-"));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(cwd, removeTempDirOptions));
   const git = (args, input) => execFileSync("git", [
     "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false", ...args,
   ], { cwd, input, stdio: "pipe" });
@@ -781,7 +783,7 @@ test("workflow check accepts valid same-repository references", () => {
 
 test("directory check requires CI alongside the publishing workflow", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "workflow-pins-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, removeTempDirOptions));
   await writeFile(path.join(directory, "publish-skills.yml"), checkoutFixture());
   await assert.rejects(checkWorkflowDirectory(directory), /missing required workflow ci\.yml/);
 });
@@ -789,7 +791,7 @@ test("directory check requires CI alongside the publishing workflow", async (t) 
 for (const filename of ["added.yml", "added.yaml"]) {
   test(`directory check discovers and validates ${filename}`, async (t) => {
     const directory = await mkdtemp(path.join(tmpdir(), "workflow-pins-"));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    t.after(() => rm(directory, removeTempDirOptions));
     await writeFile(path.join(directory, "ci.yml"), checkoutFixture());
     await writeFile(path.join(directory, "publish-skills.yml"), checkoutFixture());
     await writeFile(path.join(directory, "README.md"), "ignored");

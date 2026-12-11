@@ -6,7 +6,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import path from "node:path";
 import nodeTest from "node:test";
 import { fileURLToPath } from "node:url";
-import { date, digest, exists, gitIn, note, privateFixtureDirectory, read, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
+import { date, digest, exists, gitIn, note, privateFixtureDirectory, read, removeScratch, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
 
 export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
@@ -236,7 +236,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(missing.evidence.source, source);
     await mkdir(path.join(records, source));
     assert.equal(recap().friction.reason, "unreadable");
-    await rm(path.join(records, source), { recursive: true });
+    await removeScratch(path.join(records, source));
     await write(records, source, log + " ");
     assert.equal(recap().friction.reason, "digest_mismatch");
     for (const [complete, observed, reason] of [[false, [], "incomplete_or_invalid"],
@@ -447,7 +447,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       await create();
       assert.throws(() => claimWave(input), /paused/);
       assert.deepEqual(await readdir(directory), [grant.pause_file]);
-      await rm(pause, { recursive: true });
+      await removeScratch(pause);
     }
     assert.equal(claimWave(input).wave, 1);
   });

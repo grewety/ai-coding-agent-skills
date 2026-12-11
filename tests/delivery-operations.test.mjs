@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
   boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, privateNote,
-  privateFixtureDirectory, read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki, wikiCli, write,
+  privateFixtureDirectory, read, registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
 
@@ -1345,7 +1345,8 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
   await writeFile(path.join(templateProposal, "proposal.md"), `\`\`\`openspec-goal-contract\n{"scope":["shared/file.mjs"]}\n\`\`\`\n`);
   await writeFile(path.join(templateOther, "proposal.md"), `\`\`\`openspec-goal-contract\n{"scope":["shared/file.mjs"]}\n\`\`\`\n`);
   assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), (error) => /path_overlap/.test(error.stdout));
-  await rm(templateProposal, { recursive: true }); await rm(templateOther, { recursive: true });
+  await removeScratch(templateProposal);
+  await removeScratch(templateOther);
   const stale = path.join(root, "stale-worktree");
   gitIn(repo, "worktree", "add", "-q", "-b", `change/${id}`, stale);
   await rename(stale, `${stale}-moved`); await mkdir(stale);
@@ -1408,7 +1409,7 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
     const invalidMonth = path.join(vault, "projects/alpha/briefs/shipped", "2026\\01");
     await mkdir(invalidMonth);
     assert.throws(() => readShippedBriefs(vault, "alpha"), /Unsupported filename/);
-    await rm(invalidMonth, { recursive: true });
+    await removeScratch(invalidMonth);
     const shippedMonth = path.join(vault, "projects/alpha/briefs/shipped/2026-01");
     await mkdir(shippedMonth);
     await writeFile(path.join(shippedMonth, "bad\\name.md"), "---\ntype: brief\n---\n");

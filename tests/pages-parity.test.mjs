@@ -11,6 +11,8 @@ import { MAX_PAGES_FILE_BYTES, verifyPagesParity } from '../scripts/verify-pages
 
 const cli = fileURLToPath(new URL('../scripts/verify-pages-parity.mjs', import.meta.url));
 
+const removeTempDirOptions = { recursive: true, force: true, maxRetries: 6, retryDelay: 50 };
+
 test('Pages parity CLI help respects string option values and the terminator', () => {
   for (const flag of ['--help', '-h']) {
     const help = spawnSync(process.execPath, [cli, flag], { encoding: 'utf8' });
@@ -38,7 +40,7 @@ test('Pages parity CLI help respects string option values and the terminator', (
 
 test('default Pages reader accepts an aliased distribution root', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'parity-alias-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, removeTempDirOptions));
   const site = path.join(dir, 'site');
   const alias = path.join(dir, 'alias');
   await mkdir(site);
@@ -59,7 +61,7 @@ test('default Pages reader accepts an aliased distribution root', async (t) => {
 test('default Pages reader rejects a file over the configured limit before fetching', async (t) => {
   assert.equal(MAX_PAGES_FILE_BYTES, 100 * 1024 * 1024);
   const directory = await mkdtemp(path.join(tmpdir(), 'parity-size-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, removeTempDirOptions));
   await writeFile(path.join(directory, 'oversized.zip'), Buffer.alloc(17));
   await assert.rejects(verifyPagesParity({
     directory, base: 'https://example.invalid/', retries: 0, maxFileBytes: 16,
@@ -69,7 +71,7 @@ test('default Pages reader rejects a file over the configured limit before fetch
 
 test('Pages parity forwards the default 100 MiB limit to the reader', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'parity-default-limit-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, removeTempDirOptions));
   const file = path.join(directory, 'index.html');
   const limits = [];
   const bytes = Buffer.from('expected');
@@ -97,7 +99,7 @@ test('invalid API file size limits fail before parity work', async () => {
 
 test('Pages parity checks encoded paths, missing responses and byte mismatches', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'parity-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, removeTempDirOptions));
   await mkdir(path.join(dir, 'sub dir'));
   await writeFile(path.join(dir, 'sub dir', 'a#.txt'), 'abc');
   await writeFile(path.join(dir, 'other'), 'xyz');
@@ -123,7 +125,7 @@ test('Pages parity checks encoded paths, missing responses and byte mismatches',
 
 test('parallel parity keeps complete file checks bounded and reports failures in path order', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'parity-pool-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, removeTempDirOptions));
   const names = ['a', 'b', 'c', 'd'];
   await Promise.all(names.map(name => writeFile(path.join(directory, name), 'expected')));
   const completed = [];
@@ -189,7 +191,7 @@ test('invalid API and CLI concurrency fails before parity work', async () => {
 
 test('a fatal file read stops new work and waits for an active worker', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'parity-fatal-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, removeTempDirOptions));
   await Promise.all(['a', 'b', 'c', 'd'].map(name => writeFile(path.join(directory, name), 'expected')));
 
   const attemptedReads = [];
