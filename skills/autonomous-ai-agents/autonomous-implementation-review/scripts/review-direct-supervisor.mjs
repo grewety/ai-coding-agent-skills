@@ -97,6 +97,11 @@ export async function superviseReview(python, launch, { cwd, timeoutMs, signal, 
         need(code === 0, "Native supervisor failed");
         const result = parseStrictJson(Buffer.concat(chunks));
         fields(result, ["code", "signal", "outcome", "quiescent", "stdout", "stderr"], "supervisor result");
+        need(["exit", "timeout", "canceled", "capture-quota", "surviving-descendants"].includes(result.outcome) &&
+          typeof result.quiescent === "boolean" &&
+          (result.code === null || (Number.isSafeInteger(result.code) && result.code >= 0)) &&
+          (result.signal === null || (typeof result.signal === "string" && /^[A-Z0-9_]{1,24}$/.test(result.signal))),
+        "Invalid supervisor settlement");
         const captures = {};
         for (const [name, limit] of [["stdout", stdoutLimit], ["stderr", stderrLimit]]) {
           const value = Buffer.from(result[name], "base64");

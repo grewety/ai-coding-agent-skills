@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Validate native supervisor settlement fields before they reach reviewer
+  diagnostics and shorten the reviewer skill to recover character headroom.
+  Update `autonomous-implementation-review` to 0.38.11 and
+  `autonomous-orchestration` to 1.28.11.
+
 - Report the outcome, quiescence, exit code and optional signal when a native
   reviewer metadata probe fails its settlement check. Keep captured child output
   private. Update `autonomous-implementation-review` to 0.38.10 and

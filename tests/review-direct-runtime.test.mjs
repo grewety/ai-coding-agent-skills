@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import childProcess, { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, realpathSync } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -506,20 +506,41 @@ test("strict proof rejects a weaker host pin", { skip: process.platform === "win
 test("native metadata settlement failures report bounded telemetry", async (t) => {
   const f = await directFixture(t, "ok", { standalone: true });
   const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"), "utf8")));
+  const clean = { outcome: "exit", quiescent: true, code: 0, signal: null };
+  const malformed = [
+    { outcome: "untrusted outcome" },
+    { quiescent: "true" },
+    { code: "23" },
+    { code: -1 },
+    { code: 1.5 },
+    { code: Number.MAX_SAFE_INTEGER + 1 },
+    { signal: "A".repeat(25) },
+    { signal: "SIGKILL\nuntrusted signal" },
+    { signal: ["SIGKILL"] },
+  ];
   const cases = [
     [{ outcome: "exit", quiescent: true, code: 23, signal: null }, "outcome=exit, quiescent=true, code=23"],
     [{ outcome: "surviving-descendants", quiescent: false, code: null, signal: "SIGKILL" },
       "outcome=surviving-descendants, quiescent=false, code=null, signal=SIGKILL"],
+    ...malformed.map((fields) => [{ ...clean, ...fields }, "outcome=supervisor-failed, quiescent=false, code=null"]),
   ];
-  const clean = { outcome: "exit", quiescent: true, code: 0, signal: null };
   const stdoutByOption = { "--help": "untrusted fixture stdout", "--version": "2.1.332 (Claude Code)" };
   let failure;
+  const probeDirectories = [];
+  let macosProbes = 0;
+  const nativeSpawnSync = childProcess.spawnSync;
   // Replay supervisor results through the native transport without timing a process tree.
-  const spawn = t.mock.method(childProcess, "spawn", () => {
+  const syncProbe = t.mock.method(childProcess, "spawnSync", (executable, args, options) => {
+    if (args.at(-1) !== "--macos-probe") return nativeSpawnSync(executable, args, options);
+    macosProbes += 1;
+    return { status: 0, stdout: "macos-nproc-zero\n" };
+  });
+  const spawn = t.mock.method(childProcess, "spawn", (_executable, _args, options) => {
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
     child.stdin.once("data", (chunk) => queueMicrotask(() => {
       const { argv } = JSON.parse(chunk.toString());
       const option = argv.at(-1);
+      if (Object.hasOwn(stdoutByOption, option)) probeDirectories.push(realpathSync.native(options.cwd));
       const help = option === "--help";
       const stdout = stdoutByOption[option] ?? "review-supervisor";
       const stderr = help ? "untrusted fixture stderr" : "";
@@ -534,16 +555,30 @@ test("native metadata settlement failures report bounded telemetry", async (t) =
   process.env = f.env;
   try {
     await withFixtureTempDir(t, f.root, async () => {
+      const fixtureRoot = realpathSync.native(f.root);
       for (const [settlement, fields] of cases) {
+        const before = await readdir(fixtureRoot);
         failure = settlement;
         await assert.rejects(observeDirectRuntime(config, [f.workspace, f.output], { probe: true }), {
           message: `claude did not settle successfully while reporting native help (${fields})`,
         });
+        assert.equal(probeDirectories.length, 2);
+        const [versionDirectory, helpDirectory] = probeDirectories.splice(0);
+        assert.equal(helpDirectory, versionDirectory);
+        assert.equal(path.dirname(helpDirectory), fixtureRoot);
+        const probeName = path.basename(helpDirectory);
+        assert.match(probeName, /^direct-review-probe-/);
+        assert.ok(!before.includes(probeName));
+        // The fixture owns retained scratch when native settlement is unverified.
+        const expected = settlement.code === 23 ? before : [...before, probeName];
+        assert.deepEqual((await readdir(fixtureRoot)).sort(), expected.sort());
       }
+      assert.equal(macosProbes, process.platform === "darwin" ? cases.length : 0);
     });
   } finally {
     process.env = previousEnvironment;
     spawn.mock.restore();
+    syncProbe.mock.restore();
     syncBuiltinESMExports();
   }
 });
