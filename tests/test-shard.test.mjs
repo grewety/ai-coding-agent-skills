@@ -169,9 +169,13 @@ test("the two-shard Blacksmith macOS layout covers the full inventory and keeps 
   assert.deepEqual(shards.flat().sort(), allTestFiles);
   assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 2, "darwin"), shards);
   const shardOf = name => shards.findIndex(files => files.includes(name));
-  for (const [left, right] of [lineageSuites, directReviewSuites,
-    ["protected-finish.test.mjs", lowTouchSuite],
-    ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs"]]) {
+  for (const [left, right] of [
+    ["item55-pr-fix-lineage-goal-first.test.mjs", "item55-pr-fix-lineage-task-guided.test.mjs"],
+    ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"],
+    ["protected-finish.test.mjs", "low-touch-delivery.test.mjs"],
+    ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs"],
+  ]) {
+    assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
     assert.notEqual(shardOf(left), shardOf(right), `${left} and ${right} share a shard`);
   }
   assertShardBalance(shards, "darwin", 1.005, 125_000, 0);
