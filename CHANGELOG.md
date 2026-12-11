@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Report the outcome, quiescence, exit code and optional signal when a native
+  reviewer metadata probe fails its settlement check. Keep captured child output
+  private. Update `autonomous-implementation-review` to 0.38.10 and
+  `autonomous-orchestration` to 1.28.10.
+
 - Retry allowlisted HTTP errors during `pr-watch` only when GitHub CLI stderr
   reports the status. Keep EOF retries tied to stderr, including when the
   command error message echoes an HTTP status. Update `openspec-delivery` and

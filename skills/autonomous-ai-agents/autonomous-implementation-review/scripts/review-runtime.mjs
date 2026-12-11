@@ -97,7 +97,9 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
         { cwd: scratch, timeoutMs, noFork: process.platform === "darwin" });
       settled = proc.quiescent;
       need(proc.outcome === "exit" && proc.quiescent && proc.code === expectedCode,
-        `${config.client} did not settle successfully while reporting native ${label}`);
+        `${config.client} did not settle successfully while reporting native ${label}` +
+        ` (outcome=${proc.outcome ?? "unknown"}, quiescent=${Boolean(proc.quiescent)}, code=${proc.code ?? "null"}` +
+        `${proc.signal ? `, signal=${proc.signal}` : ""})`);
       return proc;
     };
     const label = ({ grok: "grok-build", claude: "claude-code" })[config.client] ?? config.client;
