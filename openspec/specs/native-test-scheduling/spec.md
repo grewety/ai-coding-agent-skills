@@ -506,20 +506,31 @@ fields diagnostics SHALL run as independent fixtures.
 ### Requirement: Deterministic native verification matrix
 
 The native verification route SHALL cover every file in the discovered
-`tests/*.test.mjs` inventory exactly once per operating system across ten jobs,
-with one `ubuntu-latest` job, one `macos-latest` job and eight
-`windows-latest` shards. Each job SHALL execute its
-selected files through the existing platform fixture scheduler and run the
-distribution build. The required `verify` check SHALL require every native
-matrix job to pass when the native route is selected.
+`tests/*.test.mjs` inventory exactly once per operating system in each
+supported matrix. Each job SHALL execute its selected files through the
+existing platform fixture scheduler and run the distribution build.
+The required `verify` check SHALL require every selected native matrix job
+to pass when the native route is selected.
 
 #### Scenario: Complete native matrix
 
-- **WHEN** a pull request or push takes the native route
-- **THEN** each operating system runs its complete test inventory across its jobs
-- **AND** Ubuntu and macOS each run the full `npm test` inventory in one unsharded job
-- **AND** Windows runs shards 1/8 through 8/8 with `npm run test:shard`
+- **WHEN** a pull request or push takes either native route
+- **THEN** each operating system covers the full test inventory through the selected matrix
 - **AND** the required check fails if any selected matrix job fails
+
+#### Scenario: Complete trusted Blacksmith matrix
+
+- **WHEN** an eligible owner event takes the Blacksmith native route
+- **THEN** `blacksmith-4vcpu-ubuntu-2404` runs the full `npm test` inventory
+- **AND** `blacksmith-6vcpu-macos-latest` runs shards 1/2 through 2/2 and `blacksmith-4vcpu-windows-2025` runs shards 1/6 through 6/6 with `npm run test:shard`
+- **AND** macOS shard timing is enabled
+
+#### Scenario: Complete GitHub-hosted fallback matrix
+
+- **WHEN** the GitHub-hosted fallback takes the native route
+- **THEN** `ubuntu-latest` and `macos-latest` each run the full `npm test` inventory in one unsharded job
+- **AND** `windows-latest` runs shards 1/8 through 8/8 with `npm run test:shard`
+- **AND** macOS timing is enabled
 
 #### Scenario: Calibrate Windows shard estimates
 

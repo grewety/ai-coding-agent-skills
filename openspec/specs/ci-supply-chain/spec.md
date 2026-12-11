@@ -209,7 +209,7 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 #### Scenario: A main push cannot qualify for fast verification
 
 - **WHEN** a push fails any eligibility check, checkout or Git fails, or diff output is malformed or incomplete
-- **THEN** the classifier outputs `false` and the full ten-job native matrix runs
+- **THEN** the classifier outputs `false` and the selected full native matrix runs
 
 #### Scenario: Fast verification executes the local checks
 
@@ -265,9 +265,9 @@ benchmark runs SHALL retain independent slots.
 
 #### Scenario: An operator selects a provider and workload
 
-- **WHEN** an operator dispatches with a supported provider, OS filter, and Windows shard count of one, four, or eight
+- **WHEN** an operator dispatches with a supported provider, OS filter, a macOS shard count of one or two, and a Windows shard count of one, four, or eight
 - **THEN** only the selected operating systems run on the chosen provider's approved labels
-- **AND** each selected OS covers the full test inventory through one unsharded invocation or disjoint Windows shards
+- **AND** each selected OS covers the full test inventory through one unsharded invocation or disjoint macOS or Windows shards
 
 #### Scenario: A benchmark job collects timing evidence
 
@@ -281,9 +281,30 @@ benchmark runs SHALL retain independent slots.
 - **WHEN** a Windows benchmark job prepares fixture tools
 - **THEN** the job exposes Git for Windows fixture tools and probes x64 Python 3 in the tool cache before checking PATH and standard locations
 - **AND** the job logs Python discovery and ACL setup results and probes the .NET Framework compiler used by the fixtures
+- **AND** the timed workload runs in PowerShell and propagates the first failing phase's exit status
 
 #### Scenario: Ordinary repository events occur
 
 - **WHEN** a push or pull request occurs, including a pull request from a fork
 - **THEN** the benchmark workflow does not start
 - **AND** no benchmark check is required for verification
+
+### Requirement: Restrict managed native runners to verified owner events
+
+The workflow SHALL emit `use_blacksmith=true` only for verified comparisons
+in `grewety/ai-coding-agent-skills` on a push to `refs/heads/main` or
+a pull request whose head repository exactly matches the workflow repository.
+Event fields used by the classifier SHALL enter through environment variables.
+The classifier SHALL emit one fixed native matrix as JSON for the downstream
+job and preserve the focused verification path.
+
+#### Scenario: An owner event selects native verification
+
+- **WHEN** a verified main push or same-repository pull request in the canonical repository takes the native route
+- **THEN** the classifier outputs `use_blacksmith=true` and the fixed nine-job Blacksmith matrix
+
+#### Scenario: Trust cannot be established
+
+- **WHEN** a fork pull request, a run outside the canonical repository, missing trust metadata, or a recoverable comparison error takes the native route
+- **THEN** the classifier outputs `use_blacksmith=false` and the fixed ten-job GitHub-hosted matrix
+- **AND** native verification requests no Blacksmith runner
