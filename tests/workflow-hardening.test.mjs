@@ -25,9 +25,10 @@ function jobCondition(value) {
       ? /^![\s(]*$/.test(negation) && /^(?:cancelled|failure)$/i.test(status)
       : /^(?:always|failure)$/i.test(status));
   return {
+    hasExplicitStatus: statuses.length > 0,
     hasBypassStatus,
     results: new Set(matches.map(match => match.property ?? match.index).filter(Boolean)),
-    acceptsAllResults: /^always\s*\(\s*\)$/i.test(expression),
+    usesStatusOnlyOptIn: /^(?:always|failure)\s*\(\s*\)$/i.test(expression),
   };
 }
 
@@ -50,8 +51,8 @@ function skippedAncestorViolations(workflow, workflowName) {
     const upstream = needs.map(visit);
     const affected = needs.filter((_, index) => upstream[index].hasSkippedAncestorBypass);
     for (const need of affected) {
-      if (!condition.acceptsAllResults && (!condition.hasBypassStatus || !condition.results.has(need))) {
-        violations.push(`${workflowName}: ${id} needs a status function other than success() that can bypass skips and a needs.${need}.result check, or standalone always()`);
+      if (!condition.usesStatusOnlyOptIn && (!condition.hasBypassStatus || !condition.results.has(need))) {
+        violations.push(`${workflowName}: ${id} needs a status function that permits skips and a needs.${need}.result check, or standalone always() or failure()`);
       }
     }
 
@@ -59,8 +60,8 @@ function skippedAncestorViolations(workflow, workflowName) {
     const summary = {
       isConditional: Object.hasOwn(job, "if"),
       hasConditionalAncestor,
-      // The skipped ancestor can affect later jobs even if this job ran successfully.
-      hasSkippedAncestorBypass: affected.length > 0 || (hasConditionalAncestor && condition.hasBypassStatus),
+      // Any status call removes GitHub's implicit success() check on this hop.
+      hasSkippedAncestorBypass: affected.length > 0 || (hasConditionalAncestor && condition.hasExplicitStatus),
     };
     visiting.delete(id);
     visited.set(id, summary);
@@ -94,9 +95,13 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main' && needs.build.result == 'success'
 `);
-  assert.deepEqual(skippedAncestorViolations(workflow, "pages-fixture.yml"), [
-    "pages-fixture.yml: deploy needs a status function other than success() that can bypass skips and a needs.build.result check, or standalone always()",
-  ]);
+  const expected = [
+    "pages-fixture.yml: deploy needs a status function that permits skips and a needs.build.result check, or standalone always() or failure()",
+  ];
+  assert.deepEqual(skippedAncestorViolations(workflow, "pages-fixture.yml"), expected);
+
+  workflow.jobs.build.if = "success() || needs.check_dispatch.result == 'skipped'";
+  assert.deepEqual(skippedAncestorViolations(workflow, "pages-fixture.yml"), expected);
 });
 
 test("skipped ancestor guard follows bypasses across direct and multi-hop dependencies", () => {
@@ -116,9 +121,9 @@ jobs:
 `);
   const { jobs } = workflow;
   const violations = () => skippedAncestorViolations(workflow, "fixture.yml");
-  const deployViolation = "fixture.yml: deploy needs a status function other than success() that can bypass skips and a needs.package-site.result check, or standalone always()";
+  const deployViolation = "fixture.yml: deploy needs a status function that permits skips and a needs.package-site.result check, or standalone always() or failure()";
   assert.deepEqual(violations(), [
-    "fixture.yml: package-site needs a status function other than success() that can bypass skips and a needs.build.result check, or standalone always()",
+    "fixture.yml: package-site needs a status function that permits skips and a needs.build.result check, or standalone always() or failure()",
     deployViolation,
   ]);
 
@@ -145,12 +150,14 @@ jobs:
     assert.deepEqual(violations(), [], status);
   }
 
-  jobs.deploy.if = "${{ always() }}";
-  assert.deepEqual(violations(), []);
+  for (const status of ["always()", "failure()"]) {
+    jobs.deploy.if = `\${{ ${status} }}`;
+    assert.deepEqual(violations(), [], status);
+  }
 
   delete jobs["package-site"].if;
   delete jobs.deploy.if;
-  jobs.build.if = "success()";
+  jobs.build.if = "contains('success()', 'success')";
   assert.deepEqual(violations(), []);
 });
 

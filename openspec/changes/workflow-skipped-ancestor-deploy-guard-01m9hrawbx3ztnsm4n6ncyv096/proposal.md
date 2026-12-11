@@ -16,9 +16,10 @@ then skip `deploy` if its condition relies on implicit `success()`.
 Check every workflow's job graph in the existing workflow-hardening suite.
 Require jobs downstream of a skipped-ancestor bypass to use a status function
 that permits skips and check the affected direct dependency results. A job can
-also use standalone `always()` to accept every result. Explicit `success()`
-still propagates skips. Exercise the Pages regression and multi-hop graphs
-offline in under one second with the existing YAML dependency.
+also opt into status-only handling with standalone `always()` or `failure()`.
+The guard flags `success()` in downstream conditions. Exercise the Pages
+regression and multi-hop graphs offline in under one second with the existing
+YAML dependency.
 
 ## Capabilities
 
