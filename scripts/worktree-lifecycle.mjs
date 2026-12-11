@@ -447,7 +447,7 @@ export function retireWorktree({
   if (copied) {
     for (const file of containedLinks) unlinkSync(file);
     if (!checkedPath(link).isDirectory()) throw new Error("Worktree node_modules changed before removal");
-    rmSync(link, { recursive: true });
+    rmSync(link, { recursive: true, maxRetries: 6, retryDelay: 50 });
     if (primaryDirectoryBefore && primaryDirectoryBefore !== dependencyDirectoryIdentity(dependencyDirectory(repo))) {
       throw new Error("Primary node_modules identity changed during copied dependency cleanup");
     }

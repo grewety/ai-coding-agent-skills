@@ -673,7 +673,7 @@ export async function checkCandidate({
         ? skip(hermesReason ?? "Scratch directory unavailable")
         : checkHermes(repo, revision, scratch, output, built, timeoutMs));
     } finally {
-      if (scratch) await check("scratch_cleanup", () => rmSync(scratch, { recursive: true, force: true }));
+      if (scratch) await check("scratch_cleanup", () => rmSync(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
     }
   }
   return result();
@@ -711,7 +711,7 @@ async function writeReport(file, json) {
     throw error;
   } finally {
     try {
-      rmSync(stage, { recursive: true, force: true });
+      rmSync(stage, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
     } catch (cleanupError) {
       if (!primaryError) throw cleanupError;
     }

@@ -212,7 +212,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   const catalog = { plugins, skills, starters };
   const result = await buildWellKnownSkills({ root: canonicalRoot, output: destination });
   const downloads = path.join(destination, "downloads");
-  await rm(downloads, { recursive: true, force: true });
+  await rm(downloads, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   await mkdir(downloads, { recursive: true });
   for (const [file, bytes] of archives) await writeFile(path.join(downloads, file), bytes);
   for (const [file, bytes] of installers) await writeFile(path.join(destination, file), bytes, { mode: 0o755 });

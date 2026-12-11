@@ -96,7 +96,7 @@ export async function buildWellKnownSkills({ root = scriptRoot, output }) {
   const endpoint = path.join(destinationRoot, ".well-known", "skills");
   const packages = await discoverSkillPackages({ root });
 
-  await rm(endpoint, { recursive: true, force: true });
+  await rm(endpoint, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   await mkdir(endpoint, { recursive: true });
   for (const { name, files, directory } of packages) {
     const destination = path.join(endpoint, name);

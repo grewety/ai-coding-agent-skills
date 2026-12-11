@@ -551,7 +551,7 @@ export async function installLocalSkills({
     } catch (error) {
       throw new Error(`Installation stopped: ${error.message}. Earlier packages may already be installed, updated, or purged. Preserved backup locations: ${backups.map((entry) => entry.path).join(", ") || "none"}`, { cause: error });
     } finally {
-      for (const directory of staging.values()) await rm(directory, { recursive: true, force: true });
+      for (const directory of staging.values()) await rm(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
     }
   }
 
