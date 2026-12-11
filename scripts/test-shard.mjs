@@ -15,6 +15,7 @@ export const hostedWindowsSixShardCeilings = Object.freeze([
   Object.freeze([197_604, 394_843]),
   Object.freeze([186_163, 371_190]),
 ]);
+const blacksmithWindowsReplayCeilings = [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]];
 const blacksmithWindowsFileDurations = new Map(Object.entries(blacksmithWindows.weightsMs));
 const blacksmithFileDurations = new Map([
   ["win32/6", blacksmithWindowsFileDurations],
@@ -35,6 +36,8 @@ const wave55Hotspots = [
   "review-candidate.test.mjs", readonlySuite,
 ];
 const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
+// Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
+const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
@@ -69,6 +72,7 @@ const hotspotGroups = new Map([
     wave55Hotspots,
     // These four suites ran together on the Wave 71 Blacksmith tail.
     [lineageSuites[1], "delivery-operations-briefs.test.mjs", "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"],
+    blacksmithWindowsAnchors,
     wave48WindowsHotspots,
     lineageSuites,
     reviewSuites,
@@ -198,14 +202,23 @@ function partitionWindowsJobs(jobs, total, separate) {
     files.map(name => spans[name]?.[wave] ?? fallbackWeights.get(name) ?? estimateTestFileDuration(name, "win32"));
   const sum = weights => weights.reduce((total, weight) => total + weight, 0);
 
+  const replayExcess = (weights, [peak, total]) => Math.max(0, twoLanePeak(weights) - peak, sum(weights) - total);
+
   function scoreBlacksmithBin({ files }) {
-    const historicalExcess = Math.max(0, ...hostedWindowsSixShardCeilings.map(([peak, total], wave) => {
+    const hostedExcess = Math.max(...hostedWindowsSixShardCeilings.map((ceiling, wave) => {
       const weights = replayWeights(files, windowsSpansMs, wave, hostedWindowsFileDurations);
-      return Math.max(twoLanePeak(weights) - peak, sum(weights) - total);
+      return replayExcess(weights, ceiling);
     }));
     const live = blacksmithWindows.runs.map((_, wave) =>
       replayWeights(files, blacksmithWindows.spansMs, wave, blacksmithWindowsFileDurations));
-    return { historicalExcess, livePeak: Math.max(...live.map(twoLanePeak)), liveSum: Math.max(...live.map(sum)) };
+    const liveExcess = Math.max(...live.map((weights, wave) => replayExcess(weights, blacksmithWindowsReplayCeilings[wave])));
+    const medianSum = sum(files.map(name => estimateShardFileDuration(name, "win32", 6)));
+    return {
+      medianSum,
+      replayPenalty: hostedExcess ** 2 + liveExcess ** 2,
+      livePeak: Math.max(...live.map(twoLanePeak)),
+      liveSum: Math.max(...live.map(sum)),
+    };
   }
 
   // Refinement only replaces the two bins being evaluated. Reuse the scores
@@ -222,14 +235,19 @@ function partitionWindowsJobs(jobs, total, separate) {
 
   function scoreBlacksmith(bins, refine) {
     const scores = bins.map(refine ? getRefinementScore : scoreBlacksmithBin);
-    const historicalExcess = Math.max(...scores.map(score => score.historicalExcess));
+    const medians = scores.map(score => score.medianSum);
+    const highest = Math.max(...medians);
+    const medianExcess = Math.max(0, highest - 177_000, highest - 1.03 * Math.min(...medians));
+    // Score each shard's replay excess so improving one shard still counts
+    // when a different shard has the highest excess.
+    const penalty = sum(scores.map(score => score.replayPenalty)) + 5 * medianExcess ** 2;
     const liveScore = Math.max(...scores.map(score => score.livePeak)) + Math.max(...scores.map(score => score.liveSum));
-    // Penalize hosted overshoot during initial placement so the search can
-    // traverse competing layouts. Refinement prioritizes eliminating it.
+    // Initial placement trades off replay performance against excess.
+    // Refinement prioritizes meeting the balance and replay limits.
     return {
       bins,
-      constraintExcess: refine ? historicalExcess : 0,
-      replayScore: refine ? liveScore : liveScore + 5 * historicalExcess,
+      constraintExcess: refine ? penalty : 0,
+      replayScore: refine ? liveScore : liveScore + 5 * Math.sqrt(penalty),
     };
   }
 
@@ -253,18 +271,20 @@ function partitionWindowsJobs(jobs, total, separate) {
     return { files, duration };
   }
 
-  // Keep the anchors fixed while moving or swapping eligible companions.
-  function improve(initial, scoreLayout) {
+  // Keep anchors fixed during initial placement. Blacksmith refinement
+  // can also move them while still enforcing all hotspot separations.
+  function improve(initial, scoreLayout, allowAnchorMoves = false) {
     let core = initial;
     let best = scoreLayout(core);
     const minimumFiles = Math.min(5, ...best.bins.map(bin => bin.files.length));
+    const firstMovable = allowAnchorMoves ? 0 : 1;
     for (let pass = 0; pass < 15; pass++) {
       let improved = core;
       for (const [left, leftBin] of core.entries()) {
         for (let right = left + 1; right < core.length; right++) {
           const rightBin = core[right];
-          for (const fromLeft of [...leftBin.files.slice(1), undefined]) {
-            for (const fromRight of [...rightBin.files.slice(1), undefined]) {
+          for (const fromLeft of [...leftBin.files.slice(firstMovable), undefined]) {
+            for (const fromRight of [...rightBin.files.slice(firstMovable), undefined]) {
               if (fromLeft === fromRight) continue;
               const nextLeft = replaceCompanion(leftBin, fromLeft, fromRight);
               const nextRight = replaceCompanion(rightBin, fromRight, fromLeft);
@@ -289,7 +309,7 @@ function partitionWindowsJobs(jobs, total, separate) {
     return best.bins;
   }
   const balanced = improve(seededShards, finishLayout);
-  const result = total === 6 ? improve(balanced, bins => scoreBlacksmith(bins, true)) : balanced;
+  const result = total === 6 ? improve(balanced, bins => scoreBlacksmith(bins, true), true) : balanced;
   return result.map(bin => bin.files.sort());
 }
 
@@ -299,7 +319,7 @@ function placementDuration(name, platform, total) {
   // Hosted spans are roughly twice as long. Blend comparable weights for the
   // initial placement, then evaluate the original spans during replay.
   const hostedWeight = jobFileDurations.get(platform).get(name);
-  return hostedWeight === undefined ? nativeWeight : Math.round(0.55 * hostedWeight + 0.9 * nativeWeight);
+  return hostedWeight === undefined ? nativeWeight : Math.round(0.56 * hostedWeight + 0.9 * nativeWeight);
 }
 
 export function partitionTestFiles(filenames, total, platform = process.platform) {
@@ -314,6 +334,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
   // search prefers an empty shard on equal loads, then breaks ties by index.
   const priority = name => {
+    if (layout === "win32/6") return Number(blacksmithWindowsAnchors.includes(name));
     if (layout === "darwin/2") return Number(blacksmithMacosAnchors.has(name));
     if (layout !== "darwin/4") return 0;
     if (macosFourShardAnchors.has(name)) return 2;
