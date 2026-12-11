@@ -33,7 +33,7 @@ The runner checks the worktree before and after launch and accepts only a strict
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.38.11 from the optional `autonomous-orchestration` 1.28.11 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.38.12 from the optional `autonomous-orchestration` 1.28.12 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 If a native version, help or parser probe fails its settlement check, the error
 reports the supervisor outcome, quiescence, exit code and any signal. Captured

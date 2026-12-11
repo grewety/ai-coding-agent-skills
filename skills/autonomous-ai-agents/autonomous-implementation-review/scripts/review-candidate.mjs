@@ -27,11 +27,29 @@ import { reviewProofLevels, usdMicros } from "./low-touch-policy.mjs";
 import { citationReview, retainedLocalFix, retainedPacketRetry } from "./review-direct-worktree.mjs";
 
 const probePrompt = "Do not call any tools. Reply with exactly REVIEW_PROBE_OK.";
-const writeJson = (dir, name, value) => writeClosed(path.join(dir, name), jsonBytes(value), true);
-const readSealed = (dir, name, limit) => readClosed(path.join(dir, name), limit, true);
+const readSealed = (dir, name, limit = totalLimit) => readClosed(path.join(dir, name), limit, true);
+const writeSealed = (dir, name, bytes) => writeClosed(path.join(dir, name), bytes, true);
+const writeJson = (dir, name, value) => writeSealed(dir, name, jsonBytes(value));
+const rawPath = (directory) => path.join(directory, "raw");
+const reportPath = (directory) => path.join(directory, "report.md");
+const optional = (key, value) => value ? { [key]: value } : {};
+
+async function checkAttemptDirectories(directory) {
+  await checkSealedDirectory(directory);
+  await checkSealedDirectory(rawPath(directory));
+}
+
+async function publishAttempt(directory, expected, runtime, handoff, files, resultBytes) {
+  if (handoff) return publishResult({ expected, runtime, result: handoff, files });
+  for (const [name, bytes] of Object.entries(files)) await writeSealed(directory, name, bytes);
+  await writeSealed(directory, "result.json", resultBytes());
+}
+
+const workerSessions = ({ identity, authority }) => [identity.implementerSession, authority.authorSession, authority.orchestrator];
+const nativeSessionIds = (observations) => observations.flatMap(({ nativeSession }) => nativeSession ? [nativeSession] : []);
 
 async function replay(directory, request, expect, prepared, count, schedule) {
-  const raw = path.join(directory, "raw");
+  const raw = rawPath(directory);
   const context = receiptContext(request, prepared);
   const packetCount = prepared.manifest.packets.length;
   const concurrency = packetConcurrency(expect.packetConcurrency);
@@ -39,8 +57,8 @@ async function replay(directory, request, expect, prepared, count, schedule) {
   const expectedNames = Array.from({ length: count }, (_, index) => attemptNames(index)).flat().sort();
   need(equal((await readdir(raw)).sort(), expectedNames), "Raw capture inventory mismatch");
   const probe = await replayCapture(raw, 0, expect);
-  need(![request.session, request.worker.identity.implementerSession, request.worker.authority.authorSession,
-    request.worker.authority.orchestrator].includes(probe.runtime.session), "Probe session reused");
+  const reserved = [request.session, ...workerSessions(request.worker)];
+  need(!reserved.includes(probe.runtime.session), "Probe session reused");
   const { session: probeSession, ...pin } = probe.runtime;
   const captures = [...probe.descriptors];
   const upstream = probe.upstreamStatus ? [{ packet: 0, classification: probe.upstreamStatus }] : [];
@@ -55,12 +73,11 @@ async function replay(directory, request, expect, prepared, count, schedule) {
     const observation = await replayCapture(raw, index, expect);
     const { session, ...runPin } = observation.runtime;
     need(equal(runPin, pin) && !sessions.includes(session) &&
-      (index === 1 ? session === request.session : ![request.session, request.worker.identity.implementerSession,
-        request.worker.authority.authorSession, request.worker.authority.orchestrator].includes(session)), "Packet runtime identity mismatch");
+      (index === 1 ? session === request.session : !reserved.includes(session)), "Packet runtime identity mismatch");
     sessions.push(session);
     captures.push(...observation.descriptors);
     if (observation.upstreamStatus) upstream.push({ packet: index, classification: observation.upstreamStatus });
-    const inspected = inspectPacket(observation, request, context, prepared, index, path.join(directory, "report.md"));
+    const inspected = inspectPacket(observation, request, context, prepared, index, reportPath(directory));
     packets.push(inspected);
     if (inspected.report !== undefined) reports.push({ index, report: inspected.report });
     if (inspected.receipt) receipts.push(inspected.receipt);
@@ -87,29 +104,27 @@ async function replay(directory, request, expect, prepared, count, schedule) {
 
 async function outcome(directory, request, expect, prepared, count, expected, schedule) {
   const observed = await replay(directory, request, expect, prepared, count, schedule);
+  const { phase, runtime, native, receipts, sessions, rejection } = observed;
+  const { mode } = request;
+  const { requestSha256, exportSha256, configurationSha256 } = expect;
+  const bound = { schemaVersion: 1, ...legacyReviewIdentity(expect), requestSha256 };
   const files = {};
   const describe = (name, bytes) => describeFile(directory, name, bytes);
   if (expect.osDriver) {
-    files["launch.json"] = jsonBytes({ schemaVersion: 1, ...legacyReviewIdentity(expect), runtime: observed.runtime,
-      requestSha256: expect.requestSha256, exportSha256: expect.exportSha256, sessions: observed.sessions });
-    if (observed.phase === "complete") files["receipt.json"] = jsonBytes({ schemaVersion: 1, ...legacyReviewIdentity(expect),
-      configurationSha256: expect.configurationSha256, requestSha256: expect.requestSha256,
-      exportSha256: expect.exportSha256, packets: observed.receipts });
+    files["launch.json"] = jsonBytes({ ...bound, runtime, exportSha256, sessions });
+    if (phase === "complete") files["receipt.json"] = jsonBytes({ ...bound, configurationSha256, exportSha256, packets: receipts });
   }
   let result;
   let handoff = null;
-  if (request.mode === "candidate" && observed.phase === "complete") {
-    files["native.txt"] = observed.native;
-    handoff = candidateResult(expected, observed.runtime, observed.receipts, files, describe);
-    result = handoff;
+  if (mode === "candidate" && phase === "complete") {
+    files["native.txt"] = native;
+    result = handoff = candidateResult(expected, runtime, receipts, files, describe);
   } else {
-    files["report.md"] = observed.native;
-    result = { schemaVersion: 1, ...legacyReviewIdentity(expect), mode: request.mode, requestSha256: expect.requestSha256,
-      phase: observed.phase,
-      ...(request.mode === "approach" ? {
-        native: observed.receipts[0]?.receipt ?? null, approachAction: observed.receipts[0]?.admission.action ?? null,
-      } : { ...(observed.rejection ? { rejection: observed.rejection } : { native: null, approachAction: null }) }),
-      report: describe("report.md", observed.native) };
+    files["report.md"] = native;
+    result = { ...bound, mode, phase,
+      ...(mode === "approach" ? { native: receipts[0]?.receipt ?? null, approachAction: receipts[0]?.admission.action ?? null }
+        : rejection ? { rejection } : { native: null, approachAction: null }),
+      report: describe("report.md", native) };
   }
   const resultBytes = handoff ? null : jsonBytes(result);
   return { files, observed, result, handoff, resultBytes };
@@ -121,16 +136,15 @@ function expectedAttempt(directory, request, bytes) {
 
 async function verify(directory, request, expect, prepared) {
   need(digest(expect.statusSha256) && request.worker.evidenceRoots.includes(directory), "Missing independently retained handover identity");
-  await checkSealedDirectory(directory);
-  await checkSealedDirectory(path.join(directory, "raw"));
-  const statusBytes = await readSealed(directory, "status.json", totalLimit);
+  await checkAttemptDirectories(directory);
+  const statusBytes = await readSealed(directory, "status.json");
   need(hash(statusBytes) === expect.statusSha256, "Status changed after publication");
   const status = await readJson(path.join(directory, "status.json"), totalLimit, true);
-  const requestBytes = await readSealed(directory, "request.md", totalLimit);
+  const requestBytes = await readSealed(directory, "request.md");
   need(requestBytes.equals(workerRequestBytes(request.worker)), "Worker request differs from independent identity");
   const expected = expectedAttempt(directory, request, requestBytes);
   const reconstructed = await outcome(directory, request, expect, prepared, status.count, expected, status.schedule);
-  const resultBytes = await readSealed(directory, "result.json", totalLimit);
+  const resultBytes = await readSealed(directory, "result.json");
   if (reconstructed.handoff) {
     const handoff = await readHandoff({ expected, runtime: reconstructed.observed.runtime });
     need(equal(handoff.result, reconstructed.result), "Candidate handoff differs from replay");
@@ -138,14 +152,14 @@ async function verify(directory, request, expect, prepared) {
     need(resultBytes.equals(reconstructed.resultBytes), "Result differs from replay");
   }
   for (const [name, bytes] of Object.entries(reconstructed.files)) {
-    need((await readSealed(directory, name, totalLimit)).equals(bytes), "Extracted report or lifecycle differs from raw capture");
+    need((await readSealed(directory, name)).equals(bytes), "Extracted report or lifecycle differs from raw capture");
   }
   need(statusBytes.equals(jsonBytes(legacyReviewStatus(directory, expect, legacyReviewIdentity(expect), status.count, reconstructed, resultBytes, requestBytes))),
     "Status differs from verified handover");
   need(equal((await readdir(directory)).sort(), ["raw", "status.json", "request.md", "result.json",
     ...Object.keys(reconstructed.files)].sort()), "Handover inventory mismatch");
   return {
-    phase: status.phase, ...(status.rejection ? { rejection: status.rejection } : {}), result: reconstructed.result, sessions: status.sessions, deliveryAccepted: false,
+    phase: status.phase, ...optional("rejection", status.rejection), result: reconstructed.result, sessions: status.sessions, deliveryAccepted: false,
     ...(request.mode === "approach" && reconstructed.observed.phase === "complete"
       ? { approach: reconstructed.observed.receipts[0].admission } : {}),
   };
@@ -159,7 +173,7 @@ export async function runReview({ request, expect, prepared, directory, excluded
     "Output overlaps review inputs or host authority");
   await protectedParent(directory);
   const expected = await createAttempt({ directory, request: request.worker, excludedRoots: [request.worker.identity.workspace, ...excluded] });
-  const raw = path.join(directory, "raw");
+  const raw = rawPath(directory);
   await mkdir(raw, { mode: 0o700 });
   let count = 0;
   let schedule = [];
@@ -173,9 +187,8 @@ export async function runReview({ request, expect, prepared, directory, excluded
   await capture(raw, count++, probe);
   if (audit(probe, [], true) !== null) {
     const { session: unusedProbeSession, ...probePin } = probe.runtime;
-    const sessions = new Set([probe.runtime.session, request.worker.identity.implementerSession,
-      request.worker.authority.authorSession, request.worker.authority.orchestrator]);
-    const reference = path.join(directory, "report.md");
+    const sessions = new Set([probe.runtime.session, ...workerSessions(request.worker)]);
+    const reference = reportPath(directory);
     const packetInput = (index) => {
       const packet = prepared.manifest.packets[index];
       const session = index === 0 ? request.session : randomUUID();
@@ -235,20 +248,15 @@ export async function runReview({ request, expect, prepared, directory, excluded
     }
   }
   const reconstructed = await outcome(directory, request, expect, prepared, count, expected, schedule);
-  if (reconstructed.handoff) {
-    await publishResult({ expected, runtime: reconstructed.observed.runtime, result: reconstructed.handoff, files: reconstructed.files });
-  } else {
-    for (const [name, bytes] of Object.entries(reconstructed.files)) await writeClosed(path.join(directory, name), bytes, true);
-    await writeClosed(path.join(directory, "result.json"), reconstructed.resultBytes, true);
-  }
+  const { observed, handoff, files, resultBytes } = reconstructed;
+  await publishAttempt(directory, expected, observed.runtime, handoff, files, () => resultBytes);
   const status = jsonBytes(legacyReviewStatus(directory, expect, legacyReviewIdentity(expect), count, reconstructed,
-    await readSealed(directory, "result.json", totalLimit), await readSealed(directory, "request.md", totalLimit)));
-  await writeClosed(path.join(directory, "status.json"), status, true);
+    await readSealed(directory, "result.json"), await readSealed(directory, "request.md")));
+  await writeSealed(directory, "status.json", status);
   await sealDirectories(directory);
   const statusSha256 = hash(status);
   await verify(directory, request, { ...expect, statusSha256 }, prepared);
-  return { phase: reconstructed.observed.phase, statusSha256, deliveryAccepted: false,
-    ...(reconstructed.observed.rejection ? { rejection: reconstructed.observed.rejection } : {}) };
+  return { phase: observed.phase, statusSha256, deliveryAccepted: false, ...optional("rejection", observed.rejection) };
 }
 
 const settingsFromRuntime = createRuntimeSettingsValidator({ digest, directReviewSettings, reviewerProvider, reviewerHelp, reviewBackends });
@@ -258,28 +266,30 @@ const loadDirectInputs = createDirectInputLoader({
   readJson, validateReviewRequest, digest, settingsFromRuntime, reviewProofLevels, usdMicros,
 });
 
-const directRead = (directory, name, limit = totalLimit) => readSealed(directory, name, limit);
-const packetCaptureName = (index) => String(index + 1) + ".jsonl";
+const packetCaptureName = (index) => `${index + 1}.jsonl`;
 
 async function deriveDirect(directory, request, expect, prepared, launches, schedule, retry = null, localParent = null, depth = 0) {
+  const packetNumbers = retry ? request.packetRetry.packets : null;
   need(expect.runtime && digest(expect.exportSha256) && Array.isArray(launches) &&
     launches.length <= prepared.manifest.packets.length, "Unbound Direct-CLI packet captures");
-  const raw = path.join(directory, "raw");
-  need(equal((await readdir(raw)).sort(), launches.map((_launch, index) => packetCaptureName(index)).sort()),
+  const raw = rawPath(directory);
+  need(equal((await readdir(raw)).sort(), launches.map((_, index) => packetCaptureName(index)).sort()),
     "Direct-CLI capture inventory differs");
   const sessions = [];
   const priorSessions = retry?.verified.sessions ?? [];
-  const nativeSessions = new Set(retry?.verified.replay.observations.flatMap((item) => item.nativeSession ? [item.nativeSession] : []) ?? []);
+  const priorObservations = retry?.verified.replay.observations ?? [];
+  const nativeSessions = new Set(nativeSessionIds(priorObservations));
+  const reservedSessions = workerSessions(request.worker);
   const replacements = [];
   const captures = [];
   const diagnostics = [];
   for (const [ordinal, launch] of launches.entries()) {
-    const index = retry ? request.packetRetry.packets[ordinal] - 1 : ordinal;
+    const index = packetNumbers ? packetNumbers[ordinal] - 1 : ordinal;
     need(Number.isSafeInteger(index) && index >= 0 && index < prepared.manifest.packets.length, "Unexpected retry packet");
     const name = packetCaptureName(ordinal);
-    const stdout = await directRead(raw, name, 4 * 1024 * 1024);
-    need(!sessions.includes(launch.session) && !priorSessions.includes(launch.session) && (!retry || !nativeSessions.has(launch.session)) && ![request.worker.identity.implementerSession,
-      request.worker.authority.authorSession, request.worker.authority.orchestrator].includes(launch.session) &&
+    const stdout = await readSealed(raw, name, 4 * 1024 * 1024);
+    need(!sessions.includes(launch.session) && !priorSessions.includes(launch.session) &&
+      (!retry || !nativeSessions.has(launch.session)) && !reservedSessions.includes(launch.session) &&
       (ordinal === 0 ? launch.session === request.session : launch.session !== request.session),
     "Reused Direct-CLI reviewer session");
     sessions.push(launch.session);
@@ -288,28 +298,27 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
     if (!reviewed.failure) {
       need(equal(launch.before, launches[0].before), "Worktree drifted between reviewer packets");
       need(!reviewed.nativeSession || !nativeSessions.has(reviewed.nativeSession) &&
-        ![request.worker.identity.implementerSession, request.worker.authority.authorSession,
-          request.worker.authority.orchestrator].includes(reviewed.nativeSession), "Reused native reviewer session");
+        !reservedSessions.includes(reviewed.nativeSession), "Reused native reviewer session");
       if (reviewed.nativeSession) nativeSessions.add(reviewed.nativeSession);
     }
     replacements.push(reviewed);
     captures.push({ packet: index + 1, sha256: hash(stdout), bytes: stdout.length });
     if (reviewed.failure) diagnostics.push({ packet: index + 1, classification: reviewed.failure,
-      ...(reviewed.reason ? { reason: reviewed.reason } : {}),
-      ...(reviewed.detail ? { detail: reviewed.detail } : {}) });
+      ...optional("reason", reviewed.reason), ...optional("detail", reviewed.detail) });
   }
   const failure = replayPacketSchedule(schedule, expect.runtime.packetConcurrency, replacements, true);
   if (localParent) {
-    const priorSessions = new Set([...localParent.sessions, ...localParent.replay.observations.flatMap((item) => item.nativeSession ? [item.nativeSession] : [])]);
+    const priorSessions = new Set([...localParent.sessions, ...nativeSessionIds(localParent.replay.observations)]);
     need(sessions.every((session) => !priorSessions.has(session)) &&
       replacements.every((item) => !item.nativeSession || !priorSessions.has(item.nativeSession)),
     "Local fix reviewer session is not independent of the parent review");
   }
-  const observations = retry ? retry.verified.replay.observations.map((item, index) => {
-    const ordinal = request.packetRetry.packets.indexOf(index + 1);
+  const observations = retry ? priorObservations.map((item, index) => {
+    const ordinal = packetNumbers.indexOf(index + 1);
     return ordinal < 0 ? item : replacements[ordinal];
   }) : replacements;
-  const phase = failure?.failure ?? (launches.length === (retry ? request.packetRetry.packets.length : prepared.manifest.packets.length) ? "complete" : "incomplete-packets");
+  const count = packetNumbers?.length ?? prepared.manifest.packets.length;
+  const phase = failure?.failure ?? (launches.length === count ? "complete" : "incomplete-packets");
   const complete = phase === "complete";
   const citations = request.mode === "candidate" && (complete || expect.maxBudgetUsd === undefined)
     ? await citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth, complete) : undefined;
@@ -322,18 +331,16 @@ async function deriveDirect(directory, request, expect, prepared, launches, sche
 
 async function verifyDirect(directory, request, expect, prepared, internal = false, retry = null, localParent = null, depth = 0) {
   need(digest(expect.statusSha256) && request.worker.evidenceRoots.includes(directory), "Missing independent Direct-CLI status pin");
-  await checkSealedDirectory(directory);
-  await checkSealedDirectory(path.join(directory, "raw"));
-  const statusBytes = await directRead(directory, "status.json");
+  await checkAttemptDirectories(directory);
+  const statusBytes = await readSealed(directory, "status.json");
   need(hash(statusBytes) === expect.statusSha256, "Direct-CLI status changed after publication");
-  const launchBytes = await directRead(directory, "launch.json");
-  const launch = parseStrictJson(launchBytes);
+  const launch = parseStrictJson(await readSealed(directory, "launch.json"));
   const replay = await deriveDirect(directory, request, expect, prepared, launch.launches, launch.schedule, retry, localParent, depth);
-  need((await directRead(directory, "request.md")).equals(workerRequestBytes(request.worker)), "Changed Direct-CLI worker request");
+  need((await readSealed(directory, "request.md")).equals(workerRequestBytes(request.worker)), "Changed Direct-CLI worker request");
   for (const [name, bytes] of Object.entries(replay.files)) {
-    need((await directRead(directory, name)).equals(bytes), "Direct-CLI reconstructed evidence differs");
+    need((await readSealed(directory, name)).equals(bytes), "Direct-CLI reconstructed evidence differs");
   }
-  const resultBytes = await directRead(directory, "result.json");
+  const resultBytes = await readSealed(directory, "result.json");
   if (replay.handoff) {
     const handoff = await readHandoff({ expected: replay.bound, runtime: replay.runtime });
     need(equal(handoff.result, replay.handoff), "Direct-CLI handoff differs from offline replay");
@@ -341,11 +348,12 @@ async function verifyDirect(directory, request, expect, prepared, internal = fal
   need(statusBytes.equals(replay.status(resultBytes)) &&
     equal((await readdir(directory)).sort(), ["request.md", "result.json", "status.json", "raw", ...Object.keys(replay.files)].sort()),
     "Direct-CLI evidence inventory or disposition differs");
-  return { phase: replay.phase, transport: "direct-cli", coverage: replay.coverage, ...replay.proof, sessions: replay.sessions,
-    ...(replay.failure?.rejection ? { rejection: replay.failure.rejection } : {}),
-    result: replay.result, ...(replay.approach ? { approach: replay.approach } : {}), deliveryAccepted: false,
-    ...(replay.reviewerExecution ? { reviewerExecution: replay.reviewerExecution } : {}),
-    ...(replay.citations?.pending.length ? { citationWarnings: replay.citations.pending.map(({ warning }) => warning) } : {}),
+  const { phase, coverage, proof, sessions, result, approach, reviewerExecution, citations } = replay;
+  return { phase, transport: "direct-cli", coverage, ...proof, sessions,
+    ...optional("rejection", replay.failure?.rejection),
+    result, ...optional("approach", approach), deliveryAccepted: false,
+    ...optional("reviewerExecution", reviewerExecution),
+    ...(citations?.pending.length ? { citationWarnings: citations.pending.map(({ warning }) => warning) } : {}),
     ...(internal ? { replay } : {}) };
 }
 
@@ -353,13 +361,14 @@ async function verifyDirect(directory, request, expect, prepared, internal = fal
 async function directLaunch({ directory, request, expect, prepared, config, executable, python, exportDirectory, excluded, repositoryRoots, retry, localParent }) {
   await protectedParent(directory);
   await createAttempt({ directory, request: request.worker, excludedRoots: [...excluded, ...repositoryRoots] });
-  const raw = path.join(directory, "raw");
+  const raw = rawPath(directory);
   await mkdir(raw, { mode: 0o700 });
   const cancellation = new AbortController();
   const cancel = () => cancellation.abort();
   const signalNames = ["SIGINT", "SIGTERM"];
   for (const name of signalNames) process.on(name, cancel);
-  const count = retry ? request.packetRetry.packets.length : prepared.manifest.packets.length;
+  const packetNumbers = retry ? request.packetRetry.packets : null;
+  const count = packetNumbers?.length ?? prepared.manifest.packets.length;
   const { budget } = request.worker;
   const heldLimit = budget.unit === "minutes" ? budget.limit * 60_000 : Infinity;
   const defaultLimit = count * config.timeoutMs + Math.max(0, count - 1) * (config.interPacketDelayMs ?? 0);
@@ -373,7 +382,7 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
   try {
     const schedule = await schedulePackets(count, config.packetConcurrency, clock, async (packet, begin, halt, stop) => {
       const ordinal = packet - 1;
-      const index = retry ? request.packetRetry.packets[ordinal] - 1 : ordinal;
+      const index = packetNumbers ? packetNumbers[ordinal] - 1 : ordinal;
       const session = ordinal === 0 ? request.session : randomUUID();
       need(!retry || !retry.verified.sessions.includes(session), "Retried reviewer session is not fresh");
       const prompt = directPacketPrompt(packetRequest, context, prepared, index, session, config.reviewer, config.maxBudgetUsd, expect.proofLevel);
@@ -392,29 +401,24 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
       launches[ordinal] = launch;
       const reviewed = directPacket(packetRequest, expect, prepared, index, launch, stdout);
       if (reviewed.failure) halt();
-      await writeClosed(path.join(raw, packetCaptureName(ordinal)), stdout, true);
+      await writeSealed(raw, packetCaptureName(ordinal), stdout);
       return !reviewed.failure;
     });
     if (retry) retry = await retainedPacketRetry(request, expect, exportDirectory, verifyDirect);
     if (localParent) localParent = await retainedLocalFix(request, expect, prepared, verifyDirect);
     const replay = await deriveDirect(directory, request, expect, prepared, launches, schedule, retry, localParent);
-    if (replay.handoff) {
-      await publishResult({ expected: replay.bound, runtime: replay.runtime, result: replay.handoff, files: replay.files });
-    } else {
-      for (const [name, bytes] of Object.entries(replay.files)) await writeClosed(path.join(directory, name), bytes, true);
-      await writeJson(directory, "result.json", replay.result);
-    }
-    const status = replay.status(await directRead(directory, "result.json"));
-    await writeClosed(path.join(directory, "status.json"), status, true);
+    const { bound, runtime, handoff, files, result, citations, proof } = replay;
+    await publishAttempt(directory, bound, runtime, handoff, files, () => jsonBytes(result));
+    const status = replay.status(await readSealed(directory, "result.json"));
+    await writeSealed(directory, "status.json", status);
     await sealDirectories(directory);
     const statusSha256 = hash(status);
     const verified = await verifyDirect(directory, request, { ...expect, statusSha256 }, prepared, false, retry, localParent);
-    return { phase: verified.phase, transport: verified.transport, coverage: verified.coverage, ...replay.proof, statusSha256,
-      ...(verified.reviewerExecution ? { reviewerExecution: verified.reviewerExecution } : {}),
-      ...(config.schemaVersion === 4 ? { openCitations: Boolean(replay.citations?.pending.length),
-        citationResolved: Boolean(request.snapshot.citationPrior && replay.proof.proofComplete &&
-          replay.citations?.pending.length === 0) } : {}),
-      ...(verified.rejection ? { rejection: verified.rejection } : {}),
+    const { phase, transport, coverage, reviewerExecution, rejection } = verified;
+    return { phase, transport, coverage, ...proof, statusSha256, ...optional("reviewerExecution", reviewerExecution),
+      ...(config.schemaVersion === 4 ? { openCitations: Boolean(citations?.pending.length),
+        citationResolved: Boolean(request.snapshot.citationPrior && proof.proofComplete && citations?.pending.length === 0) } : {}),
+      ...optional("rejection", rejection),
       settled: launches.every(({ process, fallback }) => process.quiescent === true && (!fallback || fallback.process.quiescent === true)), ...(config.tokenAccounting ? { tokenTelemetry: telemetry.flat(), tokenLaunches: launches.map(tokenLaunchIdentity) } : { costTelemetry: telemetry.flat() }), deliveryAccepted: false };
   } finally {
     for (const name of signalNames) process.off(name, cancel);
@@ -422,18 +426,20 @@ async function directLaunch({ directory, request, expect, prepared, config, exec
 }
 
 async function directCommand(command, mode, options) {
-  const { request, expect } = await loadDirectInputs(options.request, options.expect);
+  const { request: requestFile, expect: expectFile, export: exportDirectory, output: directory, project: projectOption,
+    admission, template, "host-config": hostOverride, "operator-key": operatorKey, "budget-extension": extension } = options;
+  const { request, expect } = await loadDirectInputs(requestFile, expectFile);
   need(!request.packetRetry || command !== "--prepare", "Packet retry reuses the original sealed export");
   need(mode === null || request.mode === mode, "CLI mode differs from Direct-CLI request");
-  const exportDirectory = options.export;
-  const { workspace, change } = request.worker.identity;
+  const { identity: { workspace, change }, evidenceRoots } = request.worker;
+  const { packetRetry } = request;
   const source = await preparationSource(command, options, request);
-  const needsLayout = command !== "--verify" && (!options["host-config"] || options.project ||
+  const needsLayout = command !== "--verify" && (!hostOverride || projectOption ||
     source && path.basename(workspace) === change + "-candidate");
-  const project = needsLayout ? options.project ?? (source ?
+  const project = needsLayout ? projectOption ?? (source ?
     path.basename(utf8(git(source, "worktree", "list", "--porcelain", "-z")).split("\0")[0].slice(9)) : null) : null;
   need(!needsLayout || project, "Select --project when using the default review host configuration");
-  const layout = needsLayout ? resolveRecordsLayout({ project, change, repo: source, hostConfig: options["host-config"],
+  const layout = needsLayout ? resolveRecordsLayout({ project, change, repo: source, hostConfig: hostOverride,
     configRoot: options["config-root"], recordsRoot: options["records-root"], cacheRoot: options["cache-root"] }) : null;
   const autoWorkspace = command === "--prepare" && source ? await autoDetachedWorkspace(request, source, layout) : null;
   const policy = request.standalone
@@ -452,20 +458,24 @@ async function directCommand(command, mode, options) {
   need(!citation || versioned, "Citation disposition requires versioned review authority");
   const localRoots = [...(localFix ? [localFix.parentDirectory, localFix.parentRequestPath, localFix.parentExport] : []),
     ...(citation ? [citation.directory, citation.request, citation.export] : [])];
-  const protectedRoots = [workspace, options.request, options.expect, ...request.worker.evidenceRoots,
-    ...(request.packetRetry ? [request.packetRetry.priorDirectory, request.packetRetry.priorRequestPath] : []), ...localRoots];
+  const retryRoots = packetRetry ? [packetRetry.priorDirectory, packetRetry.priorRequestPath] : [];
+  const protectedRoots = [workspace, requestFile, expectFile, ...evidenceRoots, ...retryRoots, ...localRoots];
   need(protectedRoots.every((root) => separate(exportDirectory, root)), "Export overlaps retained review inputs or evidence");
   const excluded = [...protectedRoots, exportDirectory];
-  const directory = options.output;
-  if (request.packetRetry && directory) need([request.packetRetry.priorDirectory, request.packetRetry.priorRequestPath]
-    .every((prior) => separate(directory, prior)), "Retry output overlaps retained prior evidence");
-  if (directory) need(localRoots.every((prior) => separate(directory, prior)), "Local fix output overlaps parent review evidence");
-  if (command === "--verify") {
-    need([exportDirectory, options.request, options.expect].every((root) => separate(directory, root)),
-      "Output overlaps retained inputs");
-    const retry = request.packetRetry ? await retainedPacketRetry(request, expect, exportDirectory, verifyDirect) : null;
+  if (directory) {
+    need(retryRoots.every((prior) => separate(directory, prior)), "Retry output overlaps retained prior evidence");
+    need(localRoots.every((prior) => separate(directory, prior)), "Local fix output overlaps parent review evidence");
+  }
+  const loadEvidence = async () => {
+    const retry = packetRetry ? await retainedPacketRetry(request, expect, exportDirectory, verifyDirect) : null;
     const prepared = retry?.prepared ?? await checkExport(exportDirectory, expect.exportSha256, request);
     const localParent = localFix ? await retainedLocalFix(request, expect, prepared, verifyDirect) : null;
+    return { retry, prepared, localParent };
+  };
+  if (command === "--verify") {
+    need([exportDirectory, requestFile, expectFile].every((root) => separate(directory, root)),
+      "Output overlaps retained inputs");
+    const { retry, prepared, localParent } = await loadEvidence();
     await checkPrior(request, expect, prepared);
     return verifyDirect(directory, request, expect, prepared, false, retry, localParent);
   }
@@ -473,8 +483,8 @@ async function directCommand(command, mode, options) {
     "New approach reviews require compact receipt schema 2");
   const repositoryRoots = reviewRepositoryRoots(workspace);
   need(repositoryRoots.every((root) => separate(exportDirectory, root)), "Export overlaps a Git worktree or common directory");
-  const hostFile = options["host-config"] ?? layout.hostConfig;
-  if (!options["host-config"]) {
+  const hostFile = hostOverride ?? layout.hostConfig;
+  if (!hostOverride) {
     need(recordsPath(path.dirname(hostFile), { privateDirectory: true }), "Missing private host configuration directory");
     const info = await lstat(hostFile);
     need(privatePath(hostFile, info) && (process.platform === "win32" || (info.mode & 0o7777) === 0o600),
@@ -482,9 +492,9 @@ async function directCommand(command, mode, options) {
   } else if (!layout && path.basename(path.dirname(hostFile)).toLowerCase() === "host-configs") {
     process.emitWarning(`Using pinned legacy host configuration at ${hostFile}; it will be retained in place.`);
   }
-  const host = await trustedJson(hostFile, excluded);
-  need(host.configurationSha256 === expect.configurationSha256, "Direct-CLI host configuration pin differs");
-  const hostConfig = directReviewHost(host.value);
+  const { value, configurationSha256 } = await trustedJson(hostFile, excluded);
+  need(configurationSha256 === expect.configurationSha256, "Direct-CLI host configuration pin differs");
+  const hostConfig = directReviewHost(value);
   need(hostConfig.proofLevel === undefined || hostConfig.proofLevel === (proofLevel ?? "whole-file-read"),
     "Host review proof level differs from the integrated parent");
   need(versioned === (hostConfig.schemaVersion === 4), "Host accounting differs from the selected review policy");
@@ -497,41 +507,38 @@ async function directCommand(command, mode, options) {
   if (request.mode === "approach") need(config.client === request.snapshot.record.binding.client,
     "Direct-CLI client differs from the approach binding");
   if (config.localHarness !== undefined) {
-    const retained = await trustedJson(options.expect, excluded.filter((root) => root !== options.expect), true);
+    const retained = await trustedJson(expectFile, excluded.filter((root) => root !== expectFile), true);
     need(equal(retained.value, expect), "Host expectation changed during admission");
   }
-  const launchRoots = [...excluded, ...repositoryRoots, hostFile, directory, options.admission, options.template, options["operator-key"],
-    options["budget-extension"], options["cost-control"], options["static-agy"]].filter(Boolean);
+  const launchRoots = [...excluded, ...repositoryRoots, hostFile, directory, admission, template, operatorKey,
+    extension, options["cost-control"], options["static-agy"]].filter(Boolean);
   const observed = await observeDirectRuntime(config, launchRoots);
-  const { python } = observed;
-  if (expect.runtime) need(equal(expect.runtime, observed.runtime), "Installed Direct-CLI runtime differs from independent expectation");
-  const runtimeReadback = { runtime: observed.runtime, ...(versioned ? {} : { maxBudgetUsd: config.maxBudgetUsd }), ...(proofLevel ? { proofLevel } : {}),
-    ...(config.fallbackReviewer ? { fallbackRuntime: pinnedFallbackRuntime(observed.runtime, config.fallbackReviewer) } : {}) };
+  const { python, executable, runtime } = observed;
+  if (expect.runtime) need(equal(expect.runtime, runtime), "Installed Direct-CLI runtime differs from independent expectation");
+  const runtimeReadback = { runtime, ...(versioned ? {} : { maxBudgetUsd: config.maxBudgetUsd }), ...optional("proofLevel", proofLevel),
+    ...(config.fallbackReviewer ? { fallbackRuntime: pinnedFallbackRuntime(runtime, config.fallbackReviewer) } : {}) };
   if (expect.runtime) need(equal(expect.fallbackRuntime ?? null, runtimeReadback.fallbackRuntime ?? null), "Fallback runtime pin differs");
 
+  const bound = { ...expect, ...runtimeReadback };
   const preflight = (prepared) => reviewExportPreflight({ prepared, command, request, config, expect, options,
-    excluded, hostFile, source, directory, configurationSha256: host.configurationSha256 });
+    excluded, hostFile, source, directory, configurationSha256 });
   if (command === "--prepare") {
     if (localFix || citation) {
       const prepared = await buildExport(request);
-      const bound = { ...expect, ...runtimeReadback };
       if (localFix) await retainedLocalFix(request, bound, prepared, verifyDirect);
       if (citation) await citationReview(request, bound, prepared, [], [], verifyDirect);
     }
-    return prepareDirectExport({ request, options, expect, hostFile, configurationSha256: host.configurationSha256,
+    return prepareDirectExport({ request, options, expect, hostFile, configurationSha256,
       exportDirectory, launchRoots, observed, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight });
   }
-  const retry = request.packetRetry ? await retainedPacketRetry(request, expect, exportDirectory, verifyDirect) : null;
-  const prepared = retry?.prepared ?? await checkExport(exportDirectory, expect.exportSha256, request);
-  const localParent = localFix ? await retainedLocalFix(request, expect, prepared, verifyDirect) : null;
+  const { retry, prepared, localParent } = await loadEvidence();
   preflight(prepared);
   if (citation) await citationReview(request, expect, prepared, [], [], verifyDirect);
   receiptContext(request, prepared);
   await checkPrior(request, expect, prepared);
-  const spendContext = { transport: "direct-cli", file: options.admission, policy, request,
-    expect: { ...expect, ...runtimeReadback }, prepared, config, excluded: [...excluded, hostFile, observed.executable, python],
-    extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
-      record: options["budget-extension"] } };
+  const spendContext = { transport: "direct-cli", file: admission, policy, request, expect: bound, prepared, config,
+    excluded: [...excluded, hostFile, executable, python],
+    extensionFiles: operatorKey && { key: operatorKey, sha256: options["operator-key-sha256"], record: extension } };
   const checkEnvironment = (spend) => {
     if (spend.policy.budget?.mode === "tokens") checkPacketInputs(request, prepared, config, spend.tokenLimits);
     reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
@@ -539,44 +546,45 @@ async function directCommand(command, mode, options) {
   if (command === "--admit") {
     need(expect.runtime, "Offline admission requires a retained runtime");
     spendContext.excluded.push(...repositoryRoots);
-    await writeReviewAdmission({ ...spendContext, template: options.template }, checkEnvironment);
+    await writeReviewAdmission({ ...spendContext, template }, checkEnvironment);
   }
-  const spend = options.admission ? await checkReviewSpend(spendContext) : null;
+  const spend = admission ? await checkReviewSpend(spendContext) : null;
   if (spend) checkEnvironment(spend);
-  if (command === "--check" || command === "--admit") return { exportSha256: expect.exportSha256, packets: prepared.manifest.packets.length,
+  if (["--check", "--admit"].includes(command)) return { exportSha256: expect.exportSha256, packets: prepared.manifest.packets.length,
     ...runtimeReadback, ...(spend ? { admission: spend.policy.mode, scope: spend.scope } : {}),
-    ...(spend?.ledgerIdentity ? { ledgerIdentity: spend.ledgerIdentity } : {}) };
+    ...optional("ledgerIdentity", spend?.ledgerIdentity) };
   need(expect.runtime && expect.statusSha256 === undefined && spend, "Missing runtime expectation or durable review reservation");
-  need(request.worker.evidenceRoots.includes(directory) &&
-    [...repositoryRoots, hostFile, exportDirectory, options.request, options.expect, options.admission, observed.executable, python]
+  const retainedInputs = [hostFile, exportDirectory, requestFile, expectFile, admission];
+  need(evidenceRoots.includes(directory) &&
+    [...repositoryRoots, ...retainedInputs, executable, python]
       .every((root) => separate(directory, root)), "Direct-CLI output overlaps protected host or review paths");
   await protectedParent(directory);
   await newAttemptPath(directory);
   return withDirectReviewSettlement(spend, () => directLaunch({ directory, request, expect, prepared,
     config: { ...config, tokenAccounting: spend.tokenLimits && spend.policy.budget, maxRequests: spend.tokenLimits?.[0].maxRequests },
-    python, executable: observed.executable, exportDirectory, repositoryRoots, retry, localParent,
-    excluded: [workspace, hostFile, exportDirectory, options.request, options.expect, options.admission, spend.root,
-      options["operator-key"], options["budget-extension"], observed.executable, python, ...localRoots].filter(Boolean) }));
+    python, executable, exportDirectory, repositoryRoots, retry, localParent,
+    excluded: [workspace, ...retainedInputs, spend.root,
+      operatorKey, extension, executable, python, ...localRoots].filter(Boolean) }));
 }
 
-const { checkPrior, directProbe } = createReviewCommands({ need, loadDirectInputs, loadInputs, packetConcurrency, equal, checkExport, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, hash, jsonBytes, separate, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, mkdir, randomUUID, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, path, sealDirectories });
+const { checkPrior, directProbe } = createReviewCommands({ loadDirectInputs, loadInputs, packetConcurrency, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, sealDirectories });
 
 export const reviewCommand = argv => withReviewGitSnapshot(() => runReviewCommand(argv));
 
 async function runReviewCommand(argv) {
   const { command, mode, options } = reviewCli(argv);
   if (["--probe-check", "--probe"].includes(command)) return directProbe(command, options);
-  const schemaVersion = (await readJson(options.expect)).schemaVersion;
+  const { expect: expectFile, request: requestFile, export: exportDirectory, output } = options;
+  const { schemaVersion } = await readJson(expectFile);
   need(schemaVersion === 2 || !options["auto-detached-workspace"], "Automatic detached workspace requires Direct-CLI review");
   if (schemaVersion === 2) return directCommand(command, mode, options);
-  const { request, expect } = await loadInputs(options.request, options.expect);
+  const { request, expect } = await loadInputs(requestFile, expectFile);
   need(!(await reviewPolicy(request))?.directReviewer, "The integrated parent requires Direct-CLI evidence");
   need(command === "--verify", "Use the original independently pinned reviewer for an earlier integrated parent");
-  need([options.export, options.request, options.expect]
-    .every((root) => separate(options.output, root)), "Output overlaps retained inputs");
-  const prepared = await checkExport(options.export, expect.exportSha256, request);
+  need([exportDirectory, requestFile, expectFile].every((root) => separate(output, root)), "Output overlaps retained inputs");
+  const prepared = await checkExport(exportDirectory, expect.exportSha256, request);
   await checkPrior(request, expect, prepared);
-  return verify(options.output, request, expect, prepared);
+  return verify(output, request, expect, prepared);
 }
 
 async function newAttemptPath(directory) {
