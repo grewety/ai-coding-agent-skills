@@ -543,7 +543,7 @@ export function isTransientPollError(error) {
   const stderr = error.stderr?.trim() ?? '';
   const status = /\bHTTP\s+(\d{3})\b/i.exec(stderr)?.[1];
   if (status) return ['499', '502', '503', '504'].includes(status);
-  return /^(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN|EOF)$/.test(error.code) ||
+  return /^(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN)$/.test(error.code) ||
     /\b(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN)\b|TLS handshake timeout|(?:^|:\s*)EOF\s*$/i.test(stderr);
 }
 
