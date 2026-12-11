@@ -1,12 +1,146 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { Script } from "node:vm";
 import { parse } from "yaml";
 import { partitionTestFiles } from "../scripts/test-shard.mjs";
 import { discoverTestFiles } from "./test-shards.mjs";
 
 const read = relative => readFile(new URL(`../skills/${relative}`, import.meta.url), "utf8");
+
+// Match quoted strings as whole tokens so their contents cannot satisfy the guard.
+const conditionTokens = new RegExp([
+  /(?<![\w.-])(?<status>(?:always|success|failure)\s*\(\s*\)|!\s*cancelled\s*\(\s*\))/.source,
+  /(?<![\w.-])needs\s*(?:\.\s*(?<property>[\w-]+)|\[\s*'(?<index>[\w-]+)'\s*\])/.source +
+    /\s*(?:\.\s*result(?![\w-])|\[\s*'result'\s*\])/.source,
+  /'(?:[^']|'')*'/.source,
+].join("|"), "gi");
+
+function jobCondition(value) {
+  const expression = String(value ?? "").trim().replace(/^\$\{\{([\s\S]*)\}\}$/, "$1").trim();
+  const matches = [...expression.matchAll(conditionTokens)].map(match => match.groups);
+  return {
+    hasStatus: matches.some(match => match.status),
+    results: new Set(matches.map(match => match.property ?? match.index).filter(Boolean)),
+    acceptsAllResults: /^always\s*\(\s*\)$/i.test(expression),
+  };
+}
+
+function skippedAncestorViolations({ jobs }, workflowName) {
+  const visited = new Map();
+  const visiting = new Set();
+  const violations = [];
+
+  function visit(id) {
+    if (visited.has(id)) return visited.get(id);
+    assert.ok(Object.hasOwn(jobs, id), `${workflowName}: unknown job ${id}`);
+    assert.ok(!visiting.has(id), `${workflowName}: dependency cycle at ${id}`);
+    visiting.add(id);
+
+    const job = jobs[id];
+    const condition = jobCondition(job.if);
+    const needs = typeof job.needs === "string" ? [job.needs] : (job.needs ?? []);
+    const upstream = needs.map(visit);
+    const affected = needs.filter((_, index) => upstream[index].hasSkippedAncestorBypass);
+    for (const need of affected) {
+      if (!condition.acceptsAllResults && (!condition.hasStatus || !condition.results.has(need))) {
+        violations.push(`${workflowName}: ${id} needs an explicit status function and needs.${need}.result check, or standalone always()`);
+      }
+    }
+
+    const hasConditionalAncestor = upstream.some(ancestor => ancestor.isConditional || ancestor.hasConditionalAncestor);
+    const summary = {
+      isConditional: Object.hasOwn(job, "if"),
+      hasConditionalAncestor,
+      // The skipped ancestor can affect later jobs even if this job ran successfully.
+      hasSkippedAncestorBypass: affected.length > 0 || (hasConditionalAncestor && condition.hasStatus),
+    };
+    visiting.delete(id);
+    visited.set(id, summary);
+    return summary;
+  }
+
+  Object.keys(jobs).forEach(visit);
+  return violations;
+}
+
+test("workflow jobs explicitly handle results downstream of a skipped ancestor bypass", async () => {
+  const workflows = new URL("../.github/workflows/", import.meta.url);
+  const filenames = (await readdir(workflows)).filter(name => name.endsWith(".yml")).sort();
+  assert.ok(filenames.includes("publish-skills.yml"));
+  const violations = await Promise.all(filenames.map(async name => {
+    const workflow = parse(await readFile(new URL(name, workflows), "utf8"));
+    return skippedAncestorViolations(workflow, name);
+  }));
+  assert.deepEqual(violations.flat(), []);
+});
+
+test("the guard catches implicit success in a Pages deployment fixture", () => {
+  const workflow = parse(`
+jobs:
+  check_dispatch:
+    if: github.event_name == 'workflow_dispatch'
+  build:
+    needs: check_dispatch
+    if: \${{ !cancelled() && (github.event_name == 'push' || needs.check_dispatch.result == 'success') }}
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.result == 'success'
+`);
+  assert.deepEqual(skippedAncestorViolations(workflow, "pages-fixture.yml"), [
+    "pages-fixture.yml: deploy needs an explicit status function and needs.build.result check, or standalone always()",
+  ]);
+});
+
+test("skipped ancestor guard follows bypasses across direct and multi-hop dependencies", () => {
+  const workflow = parse(`
+jobs:
+  dispatch:
+    if: github.event_name == 'workflow_dispatch'
+  prepare:
+    needs: dispatch
+  build:
+    needs: prepare
+    if: always()
+  package-site:
+    needs: [build, prepare]
+  deploy:
+    needs: package-site
+`);
+  const { jobs } = workflow;
+  const violations = () => skippedAncestorViolations(workflow, "fixture.yml");
+  assert.deepEqual(violations(), [
+    "fixture.yml: package-site needs an explicit status function and needs.build.result check, or standalone always()",
+    "fixture.yml: deploy needs an explicit status function and needs.package-site.result check, or standalone always()",
+  ]);
+
+  jobs["package-site"].if = "${{ !cancelled() && needs.build.result == 'success' }}";
+  for (const condition of [
+    "needs.package-site.result == 'success'",
+    "always() && needs.build.result == 'success'",
+    "!cancelled() && needs.package-site.outputs.result == 'success'",
+    "!cancelled() && contains('needs.package-site.result', 'result')",
+    "contains('it''s always()', 'always') && needs.package-site.result == 'success'",
+  ]) {
+    jobs.deploy.if = condition;
+    assert.deepEqual(violations(), [
+      "fixture.yml: deploy needs an explicit status function and needs.package-site.result check, or standalone always()",
+    ], condition);
+  }
+
+  for (const status of ["!cancelled()", "ALWAYS ()", "success()", "failure()"]) {
+    jobs.deploy.if = `${status} && needs['package-site']['result'] != 'skipped'`;
+    assert.deepEqual(violations(), [], status);
+  }
+
+  jobs.deploy.if = "${{ always() }}";
+  assert.deepEqual(violations(), []);
+
+  delete jobs.build.if;
+  delete jobs["package-site"].if;
+  delete jobs.deploy.if;
+  assert.deepEqual(violations(), []);
+});
 
 test("the native workflow schedules the full test inventory on each OS", async () => {
   const workflow = parse(await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
