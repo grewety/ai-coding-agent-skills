@@ -24,10 +24,11 @@ export function cleanupExpressionEnd(tokens, start, stop = /^[,)}\]]$/) {
   return tokens.length;
 }
 
-// Find arrow and inline function parameters, optionally including declarations.
+// Find arrow and inline function parameters, optionally including declarations and methods.
 export function scriptCallbackRanges(tokens, includeFunctions = false) {
   const at = index => tokens[index]?.value;
   const identifier = /^[A-Za-z_$][\w$]*$/;
+  const controlHeads = new Set(["if", "for", "while", "switch", "catch", "with"]);
   const ranges = [];
   const parentheses = [];
   function bindings(start, end, parameters, object = false) {
@@ -55,9 +56,17 @@ export function scriptCallbackRanges(tokens, includeFunctions = false) {
     let start = open ?? index - 1;
     if (open === undefined && !identifier.test(at(start))) continue;
     if (!arrow) {
-      if (identifier.test(at(start - 1)) && at(start - 1) !== "function") start--;
-      if (at(start - 1) !== "function" || at(index + 1) !== "{") continue;
-      start--;
+      if (open === undefined || at(index + 1) !== "{") continue;
+      const name = at(open - 1);
+      if (identifier.test(name) && name !== "function") start--;
+      if (at(start - 1) === "function") {
+        start--;
+      } else {
+        if (!includeFunctions || start === open || controlHeads.has(name) ||
+            [".", "?.", "new", "return", "throw"].includes(at(start - 1)) ||
+            (name === "await" && at(start - 1) === "for")) continue;
+        while (["async", "static", "get", "set"].includes(at(start - 1))) start--;
+      }
     }
     if (at(start - 1) === "async") start--;
     if (!includeFunctions && !arrow && !["(", ","].includes(at(start - 1))) continue;

@@ -1414,6 +1414,13 @@ test("candidate preflight warns only for added packaged script path wrappers", a
   const safeChange = '// Added comment shifts the existing helper.\n' + baseline + [
     'function derived(file) { return readFileSync(file + ".txt"); }',
     'const fixed = file => fs.createReadStream("fixed.txt");',
+    'let file = "fixed.txt";',
+    'if (file) { readFileSync(file); }',
+    'for (file of []) { readFileSync(file); }',
+    'while (file) { readFileSync(file); break; }',
+    'switch (file) { default: readFileSync(file); }',
+    'try {} catch (file) { readFileSync(file); }',
+    'for await (file of []) { readFileSync(file); }',
     '',
   ].join("\n");
   await put(script, safeChange);
@@ -1426,6 +1433,14 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     'function opened(file) { return fs.promises.open(file); }',
     'const openSync = file => fs.openSync(file);',
     'const stream = file => fs.createReadStream(file);',
+    'const reader = { read(file) { return readFileSync(file); },',
+    '  async readAsync(file) { return fs.promises.readFile(file); } };',
+    'class Loader {',
+    '  read(file) { return readFileSync(file); }',
+    '  static async load(file) { return fs.promises.readFile(file); }',
+    '  get contents() { return readFileSync(file); }',
+    '  set contents(file) { fs.writeFileSync(file, ""); }',
+    '}',
     '',
   ].join("\n"));
   git("add", script);
@@ -1436,11 +1451,46 @@ test("candidate preflight warns only for added packaged script path wrappers", a
   const sinkCheck = result.checks.find(({ name }) => name === "script_sast_sinks");
   assert.equal(sinkCheck?.status, "passed");
   t.diagnostic(`Packaged wrapper sink check took ${sinkCheck.durationMs} ms`);
-  assert.deepEqual(sinkWarnings(result).map(({ message }) => message.split(" uses a dynamic path")[0]), [
-    `${script}:8: readFileSync`, `${script}:9: writeFile`, `${script}:10: writeFileSync`,
-    `${script}:11: open`, `${script}:12: openSync`, `${script}:13: createReadStream`,
-    `${skill}/scripts/untracked.mjs:2: readFile`,
-  ]);
+  const guidance = "Avoid adding dynamic-path filesystem wrappers or use the skill package's validated path or file helper.";
+  assert.deepEqual(sinkWarnings(result).map(({ message }) => message), [
+    `${script}:15: readFileSync`, `${script}:16: writeFile`, `${script}:17: writeFileSync`,
+    `${script}:18: open`, `${script}:19: openSync`, `${script}:20: createReadStream`,
+    `${script}:21: readFileSync`, `${script}:22: readFile`, `${script}:24: readFileSync`,
+    `${script}:25: readFile`, `${script}:27: writeFileSync`, `${skill}/scripts/untracked.mjs:2: readFile`,
+  ].map(location => `${location} uses a dynamic path. ${guidance}`));
+});
+
+test("script sink inspection warns for unsafe packaged script postimages and fails for root scripts", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, windowsHide: true });
+  const skill = "skills/workflows/example";
+  await put(skill + "/SKILL.md", "---\nname: example\ndescription: Fixture skill.\nversion: 1.0.0\n---\n");
+  const directories = [`${skill}/scripts/directory.mjs`, "scripts/directory.mjs"];
+  for (const name of directories) await put(name, "export {};\n");
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Base");
+  const base = git("rev-parse", "HEAD").toString().trim();
+
+  for (const name of directories) {
+    const file = path.join(repo, name);
+    await rm(file);
+    await mkdir(file);
+  }
+  await put(`${skill}/scripts/large.mjs`, " ".repeat(55_001));
+  await put("scripts/large.mjs", " ".repeat(55_001));
+  const result = await checkCandidate({ repo, base, skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const messages = diagnostics => diagnostics
+    .filter(({ check }) => check === "script_sast_sinks").map(({ message }) => message);
+  for (const [prefix, diagnostics] of [[`${skill}/scripts`, result.warnings], ["scripts", result.failures]]) {
+    assert.deepEqual(messages(diagnostics), [
+      `${prefix}/directory.mjs: Expected a regular file`,
+      `${prefix}/large.mjs: Script exceeds the inspection size limit (limit 55000 bytes)`,
+    ]);
+  }
 });
 
 test("spec byte headroom includes its threshold and admits the exact cap", async t => {
