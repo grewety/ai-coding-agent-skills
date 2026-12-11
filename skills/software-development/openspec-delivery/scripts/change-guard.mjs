@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Read-only committed OpenSpec evidence checks. Not a lock or execution attestation.
+// Read-only OpenSpec evidence checks.
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, opendirSync, readSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { childEnv, fullOid, git, immutableReads, inspectAttributeFree, inspectImmutableStore,
   rememberImmutable, repositoryTopology, runGit, scopedGit, verifyCommit as commit } from "./git-environment.mjs";
@@ -80,7 +80,7 @@ function planningImpl(repo, ref, change, custom = false) {
     const entry = tree.get(file);
     let bytes = read(file);
     modes[file] = entry.mode;
-    inputs[file] = createHash("sha256").update(bytes).digest("hex");
+    inputs[file] = sha256(bytes);
     const source = !custom || file === taskPath ? decode(bytes, `Planning input is not valid UTF-8: ${file}`) : null;
     if (file === taskPath) {
       tasks = taskLines(source);
@@ -92,8 +92,9 @@ function planningImpl(repo, ref, change, custom = false) {
     hash.update(Buffer.from([0]));
   }
   if (!batched) checkpoint.recheck();
-  return { digest: hash.digest("hex"), complete: tasks.complete, taskCount: tasks.count, taskStates: tasks.states.map(({ id, checked }) => ({ id, checked })),
-    normalizedTasksSha256: createHash("sha256").update(tasks.normalized).digest("hex"), inputs, inventory: budget.totals(), ...(custom ? { customPlanning: true, modes } : {}) };
+  const { complete, count: taskCount, states, normalized } = tasks;
+  return { digest: hash.digest("hex"), complete, taskCount, taskStates: states.map(({ id, checked }) => ({ id, checked })),
+    normalizedTasksSha256: sha256(normalized), inputs, inventory: budget.totals(), ...(custom ? { customPlanning: true, modes } : {}) };
 }
 
 export function repository(repo) {
@@ -112,7 +113,6 @@ function goalSnapshotImpl(repo, ref, change, policyRevision, snapshot = planning
   return { ...inputs, digest: goalContractIdentity({ change, policyRevision, ...inputs }) };
 }
 
-// This digest does not change existing approval or evidence bindings.
 export const goalContractContentDigest = scopedGit(goalContractContentDigestImpl);
 function goalContractContentDigestImpl(repo, ref, change, policyRevision, target) {
   const policy = integratedPolicyContext(repo, policyRevision, target);
@@ -123,10 +123,11 @@ function goalContractContentDigestImpl(repo, ref, change, policyRevision, target
   const layout = planningLayout(change);
   const proposal = `${layout.directory}/proposal.md`;
   const task = `${layout.directory}/tasks.md`;
-  // Preserve legacy content identity until the packet-cap policy is adopted.
+  // Preserve legacy content identity before packet-cap adoption.
+  const isDelta = (file) => file.startsWith(`${layout.specs}/`);
   const paths = Object.keys(snapshot.inputs).filter((file) => policy.intentAdr || policy.lowTouch?.maxPackets !== undefined ||
-    file === proposal || file === task || file.startsWith(`${layout.specs}/`)).sort();
-  requireThat(paths.includes(proposal) && paths.includes(task) && paths.some((file) => file.startsWith(`${layout.specs}/`)),
+    file === proposal || file === task || isDelta(file)).sort();
+  requireThat(paths.includes(proposal) && paths.includes(task) && paths.some(isDelta),
     "Incomplete Goal Contract content inventory");
   const tree = entries(repo, ref, paths);
   const files = paths.map((file) => {
@@ -173,41 +174,42 @@ function committedOutputHashesImpl(repo, ref, paths, maxBytes) {
 
 export const candidate = scopedGit(candidateImpl);
 function candidateImpl(o, requireCheckout = true) {
-  repository(o.repo);
-  const base = commit(o.repo, o.base);
-  const head = commit(o.repo, o.head);
-  const plan = commit(o.repo, o.plan);
+  const { repo, change, target } = o;
+  repository(repo);
+  const base = commit(repo, o.base);
+  const head = commit(repo, o.head);
+  const plan = commit(repo, o.plan);
   const mode = o.mode ?? "task-guided";
   requireThat(["goal-first", "task-guided"].includes(mode), "Unknown candidate mode");
-  root(o.change);
-  ancestor(o.repo, base, head);
-  ancestor(o.repo, plan, head);
-  if (requireCheckout) clean(o.repo, head);
-  const parents = commitParents(o.repo, plan);
+  root(change);
+  ancestor(repo, base, head);
+  ancestor(repo, plan, head);
+  if (requireCheckout) clean(repo, head);
+  const parents = commitParents(repo, plan);
   checkCandidateParent({ ...o, base, plan }, parents);
-  const context = mode === "goal-first" || o.target && parents.length === 1
-    ? policyContext({ repo: o.repo, change: o.change, plan, target: o.target }) : null;
+  const context = mode === "goal-first" || target && parents.length === 1
+    ? policyContext({ repo, change, plan, target }) : null;
   const custom = Boolean(context?.lowTouch);
   if (custom) {
     requireThat(context.parent === base, "Candidate base differs from the adopting plan parent");
-    const prefix = root(o.change);
-    requireThat(changedFiles(o.repo, plan, head).every((file) => !file.startsWith(prefix) || file === prefix + "tasks.md"),
+    const prefix = root(change);
+    requireThat(changedFiles(repo, plan, head).every((file) => !file.startsWith(prefix) || file === prefix + "tasks.md"),
       "Candidate changed the frozen planning package outside native task progress");
   }
-  const approved = planning(o.repo, plan, o.change, custom);
-  const current = planning(o.repo, head, o.change, custom);
+  const approved = planning(repo, plan, change, custom);
+  const current = planning(repo, head, change, custom);
   if (context?.intentDriven) verifyCandidateAdrs({ ...o, base, plan, head });
   let planDigest = current.digest;
   let gates;
   if (mode === "goal-first") {
     requireThat(context?.goalFirstOptIn && context.parent === base, "Candidate lacks integrated Goal-First policy");
-    const goal = goalSnapshot(o.repo, head, o.change, context.parent, current);
-    const frozen = goalSnapshot(o.repo, plan, o.change, context.parent, approved);
+    const goal = goalSnapshot(repo, head, change, context.parent, current);
+    const frozen = goalSnapshot(repo, plan, change, context.parent, approved);
     requireThat(goal.digest === frozen.digest, "Goal Contract changed after approval");
     requireThat(current.normalizedTasksSha256 === approved.normalizedTasksSha256, "Native outcome task changed after approval");
-    const allowed = [...frozen.contract.scope, `${root(o.change)}tasks.md`];
-    const outside = changedFiles(o.repo, plan, head).filter((file) => !safePlanningPath(file) || !withinScope(file, allowed));
-    if (outside.length) verifyMechanicalCompanions({ repo: o.repo, parent: context.parent,
+    const allowed = [...frozen.contract.scope, `${root(change)}tasks.md`];
+    const outside = changedFiles(repo, plan, head).filter((file) => !safePlanningPath(file) || !withinScope(file, allowed));
+    if (outside.length) verifyMechanicalCompanions({ repo, parent: context.parent,
       plan, head, scope: frozen.contract.scope, paths: outside });
     requireThat(o["expect-plan"] !== undefined, "Goal-First requires an expected contract digest");
     planDigest = goal.digest;
@@ -215,15 +217,15 @@ function candidateImpl(o, requireCheckout = true) {
   } else requireThat(current.digest === approved.digest, "Planning content changed after approval");
   requireThat(Boolean(o["gate-run"]) === Boolean(o["gate-run-sha256"]), "Provide both --gate-run and --gate-run-sha256");
   if (o["expect-plan"] !== undefined) requireThat(o["expect-plan"] === planDigest, "Approved plan digest mismatch");
-  const tree = git(o.repo, "rev-parse", `${head}^{tree}`).trim();
+  const tree = git(repo, "rev-parse", `${head}^{tree}`).trim();
   if (o["gate-run"]) {
-    const options = { implementation: o.repo, head, tree, mode, plan, planDigest, change: o.change, gates };
+    const options = { implementation: repo, head, tree, mode, plan, planDigest, change, gates };
     const bytes = readBounded(o["gate-run"]);
     requireThat(sha256(bytes) === o["gate-run-sha256"], "Retained gate evidence file identity mismatch");
     const attested = verifyGateRun(JSON.parse(decode(bytes, "Gate evidence is not valid UTF-8")), options);
     requireThat(attested.passed, "Failed exact-SHA disposable gate evidence");
   }
-  if (requireCheckout) clean(o.repo, head);
+  if (requireCheckout) clean(repo, head);
   return { base, head, plan, planDigest, tree, ...(context?.intentDriven ? { intentAdr: true } : {}), tasksComplete: current.complete, ...(custom ? { customPlanning: true } : {}) };
 }
 export const proveTaskCompletion = scopedGit(proveTaskCompletionImpl);
@@ -282,7 +284,7 @@ function evidence(file, versions = [1]) {
     let value;
     try { value = JSON.parse(source); } catch { throw new Error("Evidence file is not valid JSON"); }
     requireThat(value && typeof value === "object" && !Array.isArray(value) && versions.includes(value.schemaVersion), "Unsupported evidence schema");
-    return { value, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    return { value, bytes, sha256: sha256(bytes) };
   } finally { closeSync(descriptor); }
 }
 function identity(value, o) {
@@ -303,7 +305,7 @@ function review(value, snapshot, o) {
   requireThat(text(value.reviewer) && text(value.reference), "Missing independent review references");
   if (!o.directGates) gates(value.gates, snapshot.head);
 }
-// Check every in-range closure edge, not only the net diff.
+// Check every in-range closure edge.
 function fresh(repo, verified, target, change, limit) {
   const commits = git(repo, "rev-list", `${verified}..${target}`).trim().split("\n").filter(Boolean);
   requireThat(commits.length <= limit, `Closure history is too large to verify (${commits.length} commits > ${limit})`);
@@ -359,56 +361,57 @@ function receiptPath(value, change) {
   return value;
 }
 async function receipt(o, requireCheckout = true) {
+  const { repo, change, "receipt-path": publishedPath, directEditCustody, finishCheckpoint, finishRemote,
+    prFixLineage, verifyHandover, integrationReference } = o;
   const record = evidence(o.receipt, [1, 2, 3]);
+  const { value, sha256: receiptSha256 } = record;
   const { historicalWaivedReceipt, replayHistoricalWaivedReceipt, waivedReceiptKind, waivedReceiptProvenance } = await import("./waived-receipt.mjs");
-  if (historicalWaivedReceipt(record.value, record.sha256)) {
+  if (historicalWaivedReceipt(value, receiptSha256)) {
     const archived = replayHistoricalWaivedReceipt(record, o);
-    if (requireCheckout) clean(o.repo, archived.target, false);
+    if (requireCheckout) clean(repo, archived.target, false);
     return archived;
   }
-  const waived = record.value.schemaVersion === 3 || record.value.recordKind === waivedReceiptKind
-    ? waivedReceiptProvenance(record.value) : undefined;
-  identity(record.value, o);
-  const mode = record.value.mode ?? "task-guided";
-  const lineage = record.value.prFixLineage;
+  const waived = value.schemaVersion === 3 || value.recordKind === waivedReceiptKind
+    ? waivedReceiptProvenance(value) : undefined;
+  identity(value, o);
+  const mode = value.mode ?? "task-guided";
+  const { prFixLineage: lineage, taskCompletion: completion, directEditCustody: direct,
+    review: sealedReview, schemaVersion } = value;
+  const isArchive = () => archivePattern(change).test(publishedPath ?? "");
   const policyTarget = o.policyTarget ?? o["policy-target"] ?? lineage?.policyTarget ?? o.target;
   if (lineage) {
-    requireThat(record.value.directEditCustody && o["receipt-path"] === undefined || archivePattern(o.change).test(o["receipt-path"] ?? ""), "PR-fix receipt requires archive custody");
-    ancestor(o.repo, commit(o.repo, policyTarget), commit(o.repo, o.target));
+    requireThat(value.directEditCustody && publishedPath === undefined || isArchive(), "PR-fix receipt requires archive custody");
+    ancestor(repo, commit(repo, policyTarget), commit(repo, o.target));
   }
-  const snapshot = candidate({ ...o, target: policyTarget, mode, base: record.value.base, head: record.value.head, plan: record.value.plan,
-    "expect-plan": record.value.planDigest }, false);
+  const snapshot = candidate({ ...o, target: policyTarget, mode, base: value.base, head: value.head, plan: value.plan,
+    "expect-plan": value.planDigest }, false);
   requireThat(snapshot.tasksComplete, "Incomplete implementation tasks cannot complete a change");
-  const completion = record.value.taskCompletion;
-  const direct = record.value.directEditCustody;
-  requireThat(record.value.schemaVersion === 1 || direct && record.value.bootstrapDisposition === undefined, "Receipt schema requires direct-edit custody");
+  requireThat(schemaVersion === 1 || direct && value.bootstrapDisposition === undefined, "Receipt schema requires direct-edit custody");
   requireThat(!waived || direct && !completion && !lineage, "Waived receipt requires exact-head custody");
-  requireThat(!(direct && (o.finishCheckpoint || o.finishRemote)) &&
-    Boolean(direct) === Boolean(o.directEditCustody) && (!o.directClosure || direct), "Direct-edit custody conflicts or is missing");
-  requireThat((direct || !(completion && lineage)) && Boolean(lineage) === Boolean(o.prFixLineage), "Receipt PR-fix custody is missing or conflicts with task completion");
-  const integrated = commit(o.repo, record.value.integrated);
-  const verified = commit(o.repo, record.value.verified);
-  const target = commit(o.repo, o.target);
-  ancestor(o.repo, snapshot.head, integrated);
-  ancestor(o.repo, integrated, verified);
-  ancestor(o.repo, verified, target);
-  const policy = commitParents(o.repo, snapshot.plan).length === 1 ?
-    policyContext({ repo: o.repo, change: o.change, plan: snapshot.plan, target: policyTarget }) : null;
-  const replayRequest = { repo: o.repo, change: o.change, head: snapshot.head, base: snapshot.base,
+  requireThat(!(direct && (finishCheckpoint || finishRemote)) &&
+    Boolean(direct) === Boolean(directEditCustody) && (!o.directClosure || direct), "Direct-edit custody conflicts or is missing");
+  requireThat((direct || !(completion && lineage)) && Boolean(lineage) === Boolean(prFixLineage), "Receipt PR-fix custody is missing or conflicts with task completion");
+  const [integrated, verified, target] = [value.integrated, value.verified, o.target].map((ref) => commit(repo, ref));
+  ancestor(repo, snapshot.head, integrated);
+  ancestor(repo, integrated, verified);
+  ancestor(repo, verified, target);
+  const policy = commitParents(repo, snapshot.plan).length === 1 ?
+    policyContext({ repo, change, plan: snapshot.plan, target: policyTarget }) : null;
+  const replayRequest = { repo, change, head: snapshot.head, base: snapshot.base,
     plan: snapshot.plan, mode, target: policyTarget, "expect-plan": snapshot.planDigest };
-  const pullRequest = record.value.integrationReference;
+  const pullRequest = value.integrationReference;
   let replay;
   if (policy?.proofLevel) {
     if (direct) {
       requireThat(direct.schemaVersion === 1 && direct.kind === "direct-edit" &&
         Object.keys(direct).sort().join(",") === "custodySha256,integratedGateSha256,kind,schemaVersion" &&
-        direct.custodySha256 === o.directEditCustody.sha256, "Invalid direct-edit receipt disposition");
+        direct.custodySha256 === directEditCustody.sha256, "Invalid direct-edit receipt disposition");
       const { replayDirectEditCustody } = await import("./protected-finish.mjs");
       replay = await replayDirectEditCustody(replayRequest, { ...o, pullRequest, integrated, verified, waived,
-        archiveHead: archivePattern(o.change).test(o["receipt-path"] ?? "") ? target : null, receiptSha256: record.sha256 });
+        archiveHead: isArchive() ? target : null, receiptSha256 });
       requireThat(direct.integratedGateSha256 === replay.integratedGateSha256, "Direct-edit integrated gate hash differs");
     } else {
-      requireThat(o.finishCheckpoint && o.finishRemote, "Receipt is missing independently retained review proof custody");
+      requireThat(finishCheckpoint && finishRemote, "Receipt is missing independently retained review proof custody");
       const { replayFinishReviewProvenance } = await import("./protected-finish.mjs");
       replay = await replayFinishReviewProvenance(replayRequest,
         { ...o, pullRequest, integrated, verified, archiveHead: target });
@@ -424,77 +427,74 @@ async function receipt(o, requireCheckout = true) {
       const { replayPrFixFinish } = await import("./protected-finish.mjs");
       ({ proof: fix, gateAuthority } = await replayPrFixFinish(replayRequest, { ...o, pullRequest, integrated, verified }));
     } else {
-      ({ proof: fix } = await verifier.verifyPrFixLineage(replayRequest, o.prFixLineage, o.verifyHandover, { pullRequest }));
+      ({ proof: fix } = await verifier.verifyPrFixLineage(replayRequest, prFixLineage, verifyHandover, { pullRequest }));
     }
     requireThat(stableJson(fix) === stableJson(lineage), "Receipt PR-fix lineage differs from replay");
-    requireThat(record.value.review?.reference === fix.ancestorReview.reference &&
-      record.value.review?.reviewer === fix.ancestorReview.session, "Receipt review does not identify the independently reviewed ancestor");
+    const { reference, session } = fix.ancestorReview;
+    requireThat(sealedReview?.reference === reference && sealedReview?.reviewer === session,
+      "Receipt review does not identify the independently reviewed ancestor");
     verifier.verifyPrFixIntegration(replayRequest, fix, integrated, verified);
   }
   if (completion) {
-    const proof = proveTaskCompletion({ repo: o.repo, change: o.change, head: direct && lineage ? completion.acceptanceChild : snapshot.head, base: snapshot.base, plan: snapshot.plan,
-      mode, target: o.policyTarget ?? o.target, "expect-plan": snapshot.planDigest }, completion.reviewedParent, completion.taskIds);
+    const proof = proveTaskCompletion({ ...replayRequest, head: direct && lineage ? completion.acceptanceChild : snapshot.head,
+      target: o.policyTarget ?? o.target }, completion.reviewedParent, completion.taskIds);
     requireThat(proof.acceptanceChild === completion.acceptanceChild && JSON.stringify(proof.taskIds) === JSON.stringify(completion.taskIds),
       "Receipt task completion differs from Git proof");
   }
   const reviewedHead = replay?.rebase?.reviewedHead ?? completion?.reviewedParent ?? fix?.reviewedAncestor ?? snapshot.head;
-  let reviewRecord = record.value.review;
+  let reviewRecord = sealedReview;
   if (waived) {
     requireThat(replay?.waivedFindings && reviewRecord?.verdict === "findings" &&
       stableJson(reviewRecord.findings) === stableJson(replay.waivedFindings), "Waived receipt differs from sealed findings");
     reviewRecord = { ...reviewRecord, verdict: "pass", findings: [] };
   }
   review(reviewRecord, { ...snapshot, head: reviewedHead, planDigest: replay?.rebase?.originalPlanDigest ?? snapshot.planDigest }, { ...o, directGates: Boolean(direct) });
-  let reviewProof;
-  let closureReviewProof;
+  const { reviewProof, closureReviewProof, completion: anchoredCompletion } = replay ?? {};
   if (replay) {
-    ({ reviewProof, closureReviewProof } = replay);
-    const anchoredCompletion = replay.completion;
     requireThat(Boolean(completion) === Boolean(anchoredCompletion) &&
       (!completion || completion.reviewedParent === anchoredCompletion.reviewedParent &&
         completion.acceptanceChild === anchoredCompletion.acceptanceChild && stableJson(completion.taskIds) === stableJson(anchoredCompletion.taskIds)) &&
-      stableJson(reviewProof) === stableJson(record.value.reviewProof) && reviewProof.reviewedHead === reviewedHead &&
-      record.value.review.reference === reviewProof.reference && record.value.review.reviewer === reviewProof.session,
+      stableJson(reviewProof) === stableJson(value.reviewProof) && reviewProof.reviewedHead === reviewedHead &&
+      sealedReview.reference === reviewProof.reference && sealedReview.reviewer === reviewProof.session,
     "Receipt review proof differs from the independently sealed review");
-  } else requireThat(record.value.reviewProof === undefined, "Unexpected review proof for an earlier parent");
-  const prPrefix = o.issue === null ? null : o.issue.split("/issues/")[0] + "/pull/";
-  requireThat((o.integrationReference === undefined || record.value.integrationReference === o.integrationReference) &&
-    (prPrefix === null ? text(o.integrationReference) : typeof record.value.integrationReference === "string" &&
-      record.value.integrationReference.startsWith(prPrefix) && /^[1-9][0-9]*$/.test(record.value.integrationReference.slice(prPrefix.length))),
+  } else requireThat(value.reviewProof === undefined, "Unexpected review proof for an earlier parent");
+  const { issue } = o;
+  const prPrefix = issue === null ? null : issue.split("/issues/")[0] + "/pull/";
+  requireThat((integrationReference === undefined || pullRequest === integrationReference) &&
+    (prPrefix === null ? text(integrationReference) : typeof pullRequest === "string" &&
+      pullRequest.startsWith(prPrefix) && /^[1-9][0-9]*$/.test(pullRequest.slice(prPrefix.length))),
   "Missing canonical integration PR reference");
-  if (snapshot.intentAdr) verifyIntegrated({ ...snapshot, repo: o.repo, change: o.change }, [integrated, verified]);
+  if (snapshot.intentAdr) verifyIntegrated({ ...snapshot, repo, change }, [integrated, verified]);
   for (const ref of [integrated, verified]) {
-    const current = planning(o.repo, ref, o.change, snapshot.customPlanning);
-    const digest = mode === "goal-first" ? goalSnapshot(o.repo, ref, o.change, snapshot.base, current).digest : current.digest;
+    const current = planning(repo, ref, change, snapshot.customPlanning);
+    const digest = mode === "goal-first" ? goalSnapshot(repo, ref, change, snapshot.base, current).digest : current.digest;
     requireThat(digest === snapshot.planDigest && current.complete, "Integrated planning content changed or tasks incomplete");
   }
-  if (direct) (await import("./finish-readiness.mjs")).verifyDirectReceiptRows(record.value, o.directEditCustody, replayRequest, replay);
-  else gates(record.value.gates, verified);
-  if (replay?.hermes) requireThat(record.value.hermes?.command === "npm run test:security" &&
-    record.value.hermes.commit === verified && record.value.hermes.exitCode === 1 &&
-    record.value.hermes.baselineDisposition?.baselineSha === snapshot.base &&
-    stableJson(record.value.hermes.baselineDisposition) === stableJson(replay.hermes),
-    "Receipt Hermes disposition differs from independently verified gates");
-  else if (direct) requireThat(record.value.hermes === undefined, "Unexpected Hermes baseline disposition");
+  if (direct) (await import("./finish-readiness.mjs")).verifyDirectReceiptRows(value, directEditCustody, replayRequest, replay);
+  else gates(value.gates, verified);
+  const { hermes } = value;
+  if (replay?.hermes) requireThat(hermes?.command === "npm run test:security" &&
+    hermes.commit === verified && hermes.exitCode === 1 && hermes.baselineDisposition?.baselineSha === snapshot.base &&
+    stableJson(hermes.baselineDisposition) === stableJson(replay.hermes), "Receipt Hermes disposition differs from independently verified gates");
+  else if (direct) requireThat(hermes === undefined, "Unexpected Hermes baseline disposition");
   if (gateAuthority) {
     const { gates: approved } = gateAuthority;
-    for (const rows of [record.value.review.gates, record.value.gates]) {
+    for (const rows of [sealedReview.gates, value.gates]) {
       requireThat(stableJson(rows.map(({ argv }) => argv)) === stableJson(approved) &&
         rows.every(({ command }, index) => command === approved[index].join(" ")), "Receipt gate commands differ from approved acceptance");
     }
   }
-  fresh(o.repo, verified, target, o.change, o.limit);
-  if (o["receipt-path"] !== undefined) {
-    const published = receiptPath(o["receipt-path"], o.change);
-    const entry = entries(o.repo, target).get(published);
+  fresh(repo, verified, target, change, o.limit);
+  if (publishedPath !== undefined) {
+    const published = receiptPath(publishedPath, change);
+    const entry = entries(repo, target).get(published);
     requireThat(entry && isRegular(entry), "Published receipt must be a committed regular file");
-    requireThat(runGit(o.repo, MAX_EVIDENCE_BYTES + 1, ["cat-file", "blob", entry.oid]).equals(record.bytes), "Published receipt bytes differ from the supplied evidence file");
+    const bytes = runGit(repo, MAX_EVIDENCE_BYTES + 1, ["cat-file", "blob", entry.oid]);
+    requireThat(bytes.equals(record.bytes), "Published receipt bytes differ from the supplied evidence file");
   }
-  // Integrated verification may run detached at this exact target SHA. Candidate
-  // and review checks still require an attached implementation branch.
-  if (requireCheckout) clean(o.repo, target, false);
-  else repository(o.repo);
-  return { ...snapshot, integrated, verified, target, receiptSha256: record.sha256, ...(reviewProof ? { reviewProof } : {}),
+  if (requireCheckout) clean(repo, target, false);
+  else repository(repo);
+  return { ...snapshot, integrated, verified, target, receiptSha256, ...(reviewProof ? { reviewProof } : {}),
     ...(waived ? { ...waived, deterministicClosureEligible: false } : {}),
     ...(closureReviewProof ? { closureReviewProof } : {}), ...(completion ? { taskCompletion: completion } : {}), ...(fix ? { prFixLineage: fix } : {}) };
 }
@@ -546,71 +546,78 @@ function commitParents(repo, ref) {
 
 export const policyContext = scopedGit(policyContextImpl);
 function policyContextImpl(o, { allowUnintegratedParent = false } = {}) {
-  repository(o.repo);
-  const plan = commit(o.repo, o.plan);
-  const parents = commitParents(o.repo, plan);
+  const { repo, target, change } = o;
+  repository(repo);
+  const plan = commit(repo, o.plan);
+  const parents = commitParents(repo, plan);
   requireThat(parents.length === 1, "Plan must have one integrated parent");
-  const context = integratedPolicyContext(o.repo, parents[0], o.target, allowUnintegratedParent);
-  const result = planning(o.repo, plan, o.change, Boolean(context.lowTouch));
-  const changedPaths = changedFiles(o.repo, context.parent, plan);
-  const intentDriven = context.intentAdr && verifyPlan(o.repo, context.parent, plan, o.change, changedPaths, result.inputs);
-  return { ...context, ...(intentDriven ? { intentDriven } : {}), change: o.change, plan, planDigest: result.digest, inputs: result.inputs, ...(context.lowTouch ? { modes: result.modes } : {}),
+  const context = integratedPolicyContext(repo, parents[0], target, allowUnintegratedParent);
+  const result = planning(repo, plan, change, Boolean(context.lowTouch));
+  const changedPaths = changedFiles(repo, context.parent, plan);
+  const intentDriven = context.intentAdr && verifyPlan(repo, context.parent, plan, change, changedPaths, result.inputs);
+  return { ...context, ...(intentDriven ? { intentDriven } : {}), change, plan, planDigest: result.digest, inputs: result.inputs, ...(context.lowTouch ? { modes: result.modes } : {}),
     inventory: result.inventory, changedPaths };
 }
 export const draftPolicyContext = scopedGit(draftPolicyContextImpl);
 function draftPolicyContextImpl(o) {
-  const context = integratedPolicyContext(o.repo, o.parent, o.target);
-  const draftHead = o.draftHead ?? context.parent;
-  requireThat(git(o.repo, "rev-parse", "HEAD").trim() === draftHead, "Draft checkout is not at the declared integrated parent or predecessor");
-  if (o.draftHead) requireThat(policyContext({ ...o, plan: draftHead }).parent === context.parent,
+  const { repo, target, change } = o;
+  const context = integratedPolicyContext(repo, o.parent, target);
+  const { parent } = context;
+  const draftHead = o.draftHead ?? parent;
+  requireThat(git(repo, "rev-parse", "HEAD").trim() === draftHead, "Draft checkout is not at the declared integrated parent or predecessor");
+  if (o.draftHead) requireThat(policyContext({ ...o, plan: draftHead }).parent === parent,
     "Superseded plan does not share the integrated draft parent");
-  const draft = planningWorktree(o.repo, o.change, Boolean(context.lowTouch), context.intentAdr && context.parent, o.unattended);
-  const changes = git(o.repo, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", context.parent, "--");
-  const untracked = git(o.repo, "ls-files", "--others", "--exclude-standard", "-z");
-  const staged = git(o.repo, "diff", "--cached", "--name-only", "-z", "--no-renames", context.parent, "--");
+  const draft = planningWorktree(repo, change, Boolean(context.lowTouch), context.intentAdr && parent, o.unattended);
+  const changes = git(repo, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", parent, "--");
+  const untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z");
+  const staged = git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames", parent, "--");
   const changedPaths = [...new Set([changes, untracked, staged].flatMap((list) => list.split("\0").filter(Boolean)))].sort();
-  if (draft.intentDriven) confineAdrDraft(o.change, changedPaths, draft.inputs);
+  if (draft.intentDriven) confineAdrDraft(change, changedPaths, draft.inputs);
   return { ...context, ...draft, plan: null, planDigest: null, changedPaths };
 }
 
+const print = (value) => writeFileSync(1, `${JSON.stringify(value)}\n`);
 async function main() {
   childEnv();
   const { command, options: o } = parseGuardArguments(process.argv.slice(2));
-  repository(o.repo);
+  const { repo, change, parent, target, plan } = o;
+  const success = (value) => print({ ok: true, ...value });
+  repository(repo);
   if (command === "planning-worktree") {
-    requireThat(Boolean(o.parent) === Boolean(o.target), "Provide both draft parent and integrated target");
-    const policy = o.parent && integratedPolicyContext(o.repo, o.parent, o.target);
-    return writeFileSync(1, `${JSON.stringify(planningWorktree(o.repo, o.change, Boolean(policy?.lowTouch), policy?.intentAdr && policy.parent))}\n`);
+    requireThat(Boolean(parent) === Boolean(target), "Provide both draft parent and integrated target");
+    const policy = parent && integratedPolicyContext(repo, parent, target);
+    return print(planningWorktree(repo, change, Boolean(policy?.lowTouch), policy?.intentAdr && policy.parent));
   }
-  if (command === "policy-context") return writeFileSync(1, `${JSON.stringify(policyContext(o))}\n`);
+  if (command === "policy-context") return print(policyContext(o));
   if (command === "planning") {
-    const head = commit(o.repo, o.head);
-    requireThat(Boolean(o.plan) === Boolean(o.target), "Provide both exact plan and integrated target");
-    const context = o.plan && policyContext(o);
-    if (context) ancestor(o.repo, context.plan, head);
-    const result = planning(o.repo, head, o.change, Boolean(context?.lowTouch));
+    const head = commit(repo, o.head);
+    requireThat(Boolean(plan) === Boolean(target), "Provide both exact plan and integrated target");
+    const context = plan && policyContext(o);
+    if (context) ancestor(repo, context.plan, head);
+    const result = planning(repo, head, change, Boolean(context?.lowTouch));
     if (context?.intentDriven) verifyHead(o, head, result.inputs);
-    return writeFileSync(1, `${JSON.stringify({ ok: true, head, change: o.change, planDigest: result.digest, inputs: result.inputs, inventory: result.inventory })}\n`);
+    const { digest: planDigest, inputs, inventory } = result;
+    return success({ head, change, planDigest, inputs, inventory });
   }
-  if (command === "candidate") return writeFileSync(1, `${JSON.stringify({ ok: true, ...candidate(o) })}\n`);
+  if (command === "candidate") return success(candidate(o));
   if (command === "review") {
     requireThat(o.mode !== "goal-first", "Use the packaged delivery result decision for Goal-First review");
     const snapshot = candidate(o);
-    if (o.target && commitParents(o.repo, snapshot.plan).length === 1) {
-      const context = policyContext({ repo: o.repo, change: o.change, plan: snapshot.plan, target: o.target });
+    if (target && commitParents(repo, snapshot.plan).length === 1) {
+      const context = policyContext({ repo, change, plan: snapshot.plan, target });
       requireThat(!context.proofLevel, "Use sealed Direct-CLI handover for governed review admission");
     }
     review(evidence(o.review).value, snapshot, o);
-    return writeFileSync(1, `${JSON.stringify({ ok: true, ...snapshot })}\n`);
+    return success(snapshot);
   }
   const { limit, prFixLineage, finishCheckpoint, finishRemote, directEditCustody, directClosure } = guardReceiptOptions(o, MAX_CLOSURE_COMMITS);
   const verifyHandover = prFixLineage || finishCheckpoint || directEditCustody ? (await import("./delivery-cli.mjs")).verifyHandover : undefined;
-  writeFileSync(1, `${JSON.stringify({ ok: true, ...await receipt({ ...o, limit, prFixLineage, verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }) })}\n`);
+  success(await receipt({ ...o, limit, prFixLineage, verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }));
 }
 function isMain() {
   try { return realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url)); }
   catch { return false; }
 }
 if (isMain()) {
-  scopedGit(main)().catch((error) => { writeFileSync(1, `${JSON.stringify({ ok: false, error: error.message })}\n`); process.exitCode = 1; });
+  scopedGit(main)().catch((error) => { print({ ok: false, error: error.message }); process.exitCode = 1; });
 }
