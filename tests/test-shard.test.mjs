@@ -875,9 +875,13 @@ test("the shard CLI lists filenames without running tests", () => {
   assert.deepEqual(stdout.trimEnd().split(/\r?\n/), allTestFiles);
 });
 
-test("the shard CLI rejects invalid indices, totals and flags before running tests", () => {
-  for (const shard of ["0/3", "4/3", "abc", "1/0", "1/3\n", `1/${allTestFiles.length + 1}`]) {
-    assertRejectedCli(["--shard", shard, "--list"]);
+test("the shard CLI rejects invalid input before running tests", () => {
+  for (const [shard, error = /^Expected --shard/] of [
+    ["0/3"], ["abc"], ["1/0"], ["1/3\n"],
+    ["4/3", /^Shard index must be/],
+    [`1/${allTestFiles.length + 1}`, /^Shard count must be/],
+  ]) {
+    assertRejectedCli(["--shard", shard, "--list"], error);
   }
   assert.equal(runShardCli(["1/3", "--unknown"]).status, 1);
 });
