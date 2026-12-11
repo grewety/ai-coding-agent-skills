@@ -6,15 +6,17 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { captureGateBundle, verifyCheckboxInheritance } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
-import { captureGates, evidenceCommand } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
+import { captureCommand, captureGates, evidenceCommand } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { deliveryCommand } from '../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
 import { finishReadiness } from '../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs';
-import { verifyGateBundle, verifyGateRun } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
+import { verifyCapture, verifyGateBundle, verifyGateRun, verifyRepresentation } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
 import { policyContext } from '../skills/software-development/openspec-delivery/scripts/change-guard.mjs';
+import { makePrivateTempDir } from './helpers/private-temp.mjs';
 
-function fixture(t) {
-  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'gates-test-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+function fixture(t, { privateRoot = false } = {}) {
+  const root = privateRoot ? makePrivateTempDir('gates-test-', t) :
+    mkdtempSync(path.join(realpathSync(os.tmpdir()), 'gates-test-'));
+  if (!privateRoot) t.after(() => rmSync(root, { recursive: true, force: true }));
   const previousPath = process.env.PATH;
   process.env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${previousPath}`;
   t.after(() => { process.env.PATH = previousPath; });
@@ -115,6 +117,23 @@ test('sequential fallback runs the complete inventory in fresh snapshots', async
   assert.equal(bundle.results.length, 2);
   assert.notEqual(bundle.results[0].checkout, bundle.results[1].checkout);
   assert.equal(verifyGateBundle(bundle, { head: f.parent, gates }).passed, true);
+});
+
+test('Windows gate capture resolves Git Bash environment names and seals the original command', { skip: process.platform !== 'win32' }, async t => {
+  const f = fixture(t);
+  writeFileSync(path.join(f.root, 'npm.cmd'), '@echo captured\r\n');
+  const command = { argv: ['npm', 'run', 'fixture'], cwd: f.repo, revision: f.parent,
+    scope: 'gate', environmentScope: 'isolated-snapshot', timeoutMs: 5000 };
+  const env = { pAtH: f.root, SYSTEMROOT: process.env.SystemRoot };
+  const record = await captureCommand({ ...command, env });
+  assert.equal(record.complete, true);
+  assert.equal(record.exitStatus, 0);
+  assert.equal(record.cwd, f.repo);
+  assert.deepEqual(record.argv, command.argv);
+  assert.equal(verifyCapture(record), true);
+  assert.match(verifyRepresentation(record.stdout).toString(), /^captured\r?\n$/);
+  await assert.rejects(captureCommand({ ...command, env: { ...env, SystemRoot: env.SYSTEMROOT } }),
+    /Ambiguous Windows gate environment variable: SYSTEMROOT/);
 });
 
 test('security baseline disposition verifies captured reports and controls', async t => {
@@ -222,7 +241,7 @@ test('checkbox inheritance requires a direct eligible child and matching passing
 });
 
 test('bound bundles pass candidate admission and checkbox-child finish proof', async t => {
-  const f = fixture(t);
+  const f = fixture(t, { privateRoot: true });
   const gates = [spec('process.exit(0)')];
   const planDigest = policyContext({ repo: f.repo, change: 'sample', plan: f.plan, target: f.base }).planDigest;
   const identity = { repo: f.repo, change: 'sample', base: f.base, target: f.base, plan: f.plan, planDigest,
