@@ -23,6 +23,7 @@ const wave55Hotspots = [
   "delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs",
   "review-candidate.test.mjs", readonlySuite,
 ];
+const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
@@ -50,6 +51,14 @@ const macosHotspots = [
   ["review-incremental.test.mjs", "delivery-runtime.test.mjs"],
 ];
 const hotspotGroups = new Map([
+  ["win32/6", [
+    // Wave 69's slowest Blacksmith job combined these three suites.
+    ["protected-finish.test.mjs", lowTouchSuite, readonlySuite],
+    wave55Hotspots,
+    wave48WindowsHotspots,
+    lineageSuites,
+    reviewSuites,
+  ]],
   ["win32/8", [
     wave55Hotspots,
     ["delivery-operations.test.mjs", "operator-workflow.test.mjs"],
@@ -60,7 +69,7 @@ const hotspotGroups = new Map([
       "review-candidate.test.mjs", "documentation.test.mjs"],
     [readonlySuite, "delivery-operations-supervisor.test.mjs", reviewSuites[0]],
     // Keep the high-variance suites from the two Wave 48 Windows tails apart.
-    ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]],
+    wave48WindowsHotspots,
     [
       "delivery-operations-supervisor.test.mjs", lineageSuites[0],
       lineageSuites[1], "delivery-operations-briefs.test.mjs", "operator-workflow.test.mjs",
@@ -145,10 +154,11 @@ function placeJobs(jobs, bins, separate, together, layout) {
   }
 }
 
-function partitionWindowsJobs(jobs, separate) {
-  const seededShards = jobs.slice(0, 8).map(({ name, duration }) => ({ files: [name], duration }));
+function partitionWindowsJobs(jobs, total, separate) {
+  const layout = `win32/${total}`;
+  const seededShards = jobs.slice(0, total).map(({ name, duration }) => ({ files: [name], duration }));
   const constrained = new Set(separate.flat());
-  const remaining = jobs.slice(8);
+  const remaining = jobs.slice(total);
   const placeEarly = ({ name, duration }) => constrained.has(name) || duration >= 15_000;
   const largeJobs = remaining.filter(placeEarly);
   const smallJobs = remaining.filter(job => !placeEarly(job));
@@ -156,7 +166,7 @@ function partitionWindowsJobs(jobs, separate) {
   const eligibleAnchorCounts = new Map(largeJobs.map(({ name }) => [name,
     seededShards.filter(bin => canShareShard(name, bin.files, separate)).length]));
   largeJobs.sort((a, b) => eligibleAnchorCounts.get(a.name) - eligibleAnchorCounts.get(b.name));
-  placeJobs(largeJobs, seededShards, separate, [], "win32/8");
+  placeJobs(largeJobs, seededShards, separate, [], layout);
 
   const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
   const replaySpans = new Map(jobs.map(({ name, duration }) => {
@@ -166,7 +176,7 @@ function partitionWindowsJobs(jobs, separate) {
   }));
   function finishLayout(core) {
     const bins = core.map(bin => ({ files: [...bin.files], duration: bin.duration }));
-    placeJobs(smallJobs, bins, [], [], "win32/8");
+    placeJobs(smallJobs, bins, [], [], layout);
     const totals = bins.map(bin => bin.duration);
     const spread = Math.max(...totals) / Math.min(...totals);
     const replayLoads = bins.flatMap(({ files }) => [0, 1, 2].map(wave =>
@@ -183,7 +193,7 @@ function partitionWindowsJobs(jobs, separate) {
     return { files, duration };
   }
 
-  // Keep the eight anchors fixed. Try moving or swapping longer companions,
+  // Keep the anchors fixed. Try moving or swapping longer companions,
   // then refill the small jobs and compare the two worst replay loads.
   let core = seededShards;
   let best = finishLayout(core);
@@ -238,7 +248,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   };
   jobs.sort((a, b) => priority(b.name) - priority(a.name) || b.duration - a.duration);
   const separate = hotspotGroups.get(layout) ?? [];
-  if (layout === "win32/8") return partitionWindowsJobs(jobs, separate);
+  if (layout === "win32/6" || layout === "win32/8") return partitionWindowsJobs(jobs, total, separate);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
   placeJobs(jobs, bins, separate, together, layout);
