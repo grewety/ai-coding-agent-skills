@@ -17,8 +17,8 @@ and require same-runner evidence before any higher concurrency is credited.
 
 Without a valid concurrency override, the test runner SHALL schedule sharded
 native fixture runs with at most the smaller of the platform process limit —
-four processes on macOS and other platforms, eight on Windows — and the
-available parallelism, and SHALL never schedule fewer than one process.
+six processes on macOS, eight on Windows, and four on other platforms — and
+the available parallelism, and SHALL never schedule fewer than one process.
 
 #### Scenario: Sharded macOS run
 
@@ -29,7 +29,7 @@ available parallelism, and SHALL never schedule fewer than one process.
 #### Scenario: Sharded macOS run on a larger host
 
 - **WHEN** a sharded native run starts on macOS reporting eight available CPUs without a concurrency override
-- **THEN** the runner schedules at most four concurrent fixture processes
+- **THEN** the runner schedules at most six concurrent fixture processes
 
 #### Scenario: Sharded Windows run
 
@@ -215,7 +215,7 @@ Explicit shard runs and the full macOS native verification run SHALL emit one fi
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
-The shard command SHALL place whole files by descending estimated duration on the least-loaded eligible shard. It SHALL use fixture estimates for files without platform weights. The eight Windows CI shards and the two- and four-shard macOS replays SHALL separate the named hotspots. Assignments SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before running tests and support filename and JSON inspection without execution.
+The shard command SHALL place whole files by descending estimated duration on the least-loaded eligible shard, using fixture estimates when platform weights are absent. The `win32/8`, hosted `darwin/4`, and Blacksmith `darwin/2` layouts SHALL enforce their named hotspot separations. Assignments SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before execution and support filename and JSON inspection without running tests.
 
 #### Scenario: Inspect weighted shards
 
@@ -236,11 +236,20 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate macOS hotspots
 
-- **WHEN** replaying the two-shard or four-shard macOS layout
+- **WHEN** replaying the four-shard macOS layout
 - **THEN** the two PR-fix lineage suites occupy different shards
 - **AND** the two Direct-CLI review suites occupy different shards
 - **AND** delivery runtime occupies a different shard from Direct-CLI review runtime
 - **AND** low-touch delivery occupies a different shard from Task-Guided PR-fix lineage
+
+#### Scenario: Separate Blacksmith macOS hotspots
+
+- **WHEN** partitioning the current inventory for two Blacksmith macOS shards
+- **THEN** Goal-First PR-fix lineage and Task-Guided PR-fix lineage occupy different shards
+- **AND** Direct-CLI review receipts and Direct-CLI review runtime occupy different shards
+- **AND** Protected Finish and Low-Touch Delivery occupy different shards
+- **AND** Delivery Operations and Delivery Operations Supervisor occupy different shards
+- **AND** regression tests name all four pairs independently of the scheduler's hotspot groups
 
 #### Scenario: Separate the delivery-operations macOS hotspots
 
@@ -254,18 +263,18 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate former native tail cohorts
 
-- **WHEN** partitioning the eight Windows jobs or replaying the two-shard or four-shard macOS layout
+- **WHEN** partitioning the eight Windows jobs or replaying the four-shard macOS layout
 - **THEN** on Windows, delivery-operations briefs, Direct-CLI review receipts, and delivery operations occupy three distinct shards, and delivery runtime and delivery-operations supervisor occupy different shards
 - **AND** on Windows, delivery-operations briefs and Direct-CLI review runtime occupy different shards, and low-touch delivery and delivery-operations supervisor occupy different shards
-- **AND** both macOS replays place Direct-CLI review runtime apart from low-touch delivery
-- **AND** both macOS replays place incremental review apart from protected finish
+- **AND** the four-shard macOS replay places Direct-CLI review runtime apart from low-touch delivery
+- **AND** the four-shard macOS replay places incremental review apart from protected finish
 - **AND** regression tests name the cohorts independently of the scheduler's hotspot groups
 
 #### Scenario: Separate Wave 25 tail cohorts
 
-- **WHEN** partitioning the eight Windows jobs or replaying the two-shard or four-shard macOS layout
+- **WHEN** partitioning the eight Windows jobs or replaying the four-shard macOS layout
 - **THEN** Windows places delivery-operations briefs apart from Task-Guided PR-fix lineage and gate capture
-- **AND** both macOS replays place incremental review apart from low-touch delivery and delivery-operations briefs
+- **AND** the four-shard macOS replay places incremental review apart from low-touch delivery and delivery-operations briefs
 - **AND** regression tests assert those placements independently of the scheduler
 
 #### Scenario: Separate the Wave 26 Windows tail
@@ -276,22 +285,21 @@ The shard command SHALL place whole files by descending estimated duration on th
 
 #### Scenario: Separate the Wave 34 review cohorts
 
-- **WHEN** partitioning the eight Windows jobs or replaying the two-shard or four-shard macOS layout
+- **WHEN** partitioning the eight Windows jobs or replaying the four-shard macOS layout
 - **THEN** Windows places incremental review apart from OpenSpec integration
-- **AND** both macOS replays place incremental review apart from delivery runtime
-- **AND** the two-shard macOS replay also places incremental review apart from Direct-CLI review receipts
+- **AND** the four-shard macOS replay places incremental review apart from delivery runtime
 
 #### Scenario: Separate the Wave 35 review hotspots
 
-- **WHEN** partitioning the eight Windows jobs or replaying the two-shard or four-shard macOS layout
+- **WHEN** partitioning the eight Windows jobs or replaying the four-shard macOS layout
 - **THEN** Windows places incremental review apart from Direct-CLI review receipts
-- **AND** both macOS replays place Goal-First PR-fix lineage apart from Direct-CLI review runtime
+- **AND** the four-shard macOS replay places Goal-First PR-fix lineage apart from Direct-CLI review runtime
 
 #### Scenario: Separate the Wave 36 native hotspots
 
-- **WHEN** partitioning the eight Windows jobs or replaying the two-shard or four-shard macOS layout
+- **WHEN** partitioning the eight Windows jobs or replaying the four-shard macOS layout
 - **THEN** Windows places OpenSpec integration apart from Direct-CLI review receipts
-- **AND** both macOS replays place Task-Guided PR-fix lineage apart from delivery runtime
+- **AND** the four-shard macOS replay places Task-Guided PR-fix lineage apart from delivery runtime
 
 #### Scenario: Separate the Wave 38 Windows tail
 
@@ -588,11 +596,13 @@ to pass when the native route is selected.
 #### Scenario: Balanced macOS replay estimates
 
 - **WHEN** partitioning the current two-shard Blacksmith macOS inventory
-- **THEN** incremental review, Direct-CLI review runtime, and Task-Guided PR-fix lineage share one shard while Goal-First PR-fix lineage, Direct-CLI review receipts, protected finish, low-touch delivery, delivery-operations briefs, and delivery runtime share the other
-- **AND** place those cohorts before assigning the other files by estimated load
-- **AND** the highest sum of per-file weights is at most 1.005 times the lowest
-- **AND** each shard stays at or below 125 seconds in the median-weight two-lane model
-- **AND** the two-lane peak stays at or below 140 seconds when replaying each of the five Blacksmith timing inputs
+- **THEN** the two PR-fix lineage suites occupy different shards, and the two Direct-CLI review suites occupy different shards
+- **AND** Protected Finish and Low-Touch Delivery occupy different shards, and Delivery Operations and its Supervisor suite occupy different shards
+- **AND** place those pairs before assigning the other files by estimated load
+- **AND** each shard has at most 255 seconds of median-weight summed work and the highest sum is at most 1.005 times the lowest
+- **AND** each shard stays at or below 125 seconds in the median-weight two-lane whole-file model
+- **AND** each shard stays at or below 270 seconds of summed work and 135 seconds of two-lane peak in each of runs `48717129518`, `48716512369`, `48717735568`, and `48720658192`
+- **AND** each shard stays at or below 277.3 seconds of summed work and 139 seconds of two-lane peak in run `48723594760`, whose combined spans require at least 277.238 seconds of work on one shard
 
 #### Scenario: Credit the hosted performance target
 
