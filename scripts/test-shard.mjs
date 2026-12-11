@@ -51,24 +51,23 @@ const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime
 // Replay seeds apply only when every seeded file is selected (useReplaySeeds).
 const blacksmithWindowsSeedGroups = [
   [
-    "evidence-retention.test.mjs", reviewSuites[0], "delivery-preflight.test.mjs",
-    "record-io-containment.test.mjs", "low-touch-review.test.mjs", "implementer-claims.test.mjs",
-    "terminal-adapters.test.mjs", "pages-parity.test.mjs", "skills.test.mjs", "herdr-lifecycle-watch.test.mjs",
+    "evidence-retention.test.mjs", reviewSuites[0], "record-io-containment.test.mjs",
+    "implementer-claims.test.mjs", "terminal-adapters.test.mjs", "pages-parity.test.mjs",
   ],
   [
     "check-candidate.test.mjs", lineageSuites[1], "openspec-delivery.test.mjs",
     "native-installation.test.mjs", "release-notes.test.mjs",
   ],
   [
-    "herdr-selection.test.mjs", "delivery-operations.test.mjs", "operator-workflow.test.mjs",
-    "planning-boundary.test.mjs", "implementer-sandbox.test.mjs", "executable-specs-and-tdd.test.mjs",
+    "delivery-operations.test.mjs", "operator-workflow.test.mjs",
+    "planning-boundary.test.mjs", "implementer-sandbox.test.mjs",
     "intent-driven-adr.test.mjs", "worker-handoff.test.mjs", "openspec-policy.test.mjs",
   ],
   [
     "documentation.test.mjs", "git-environment.test.mjs", "delivery-operations-briefs.test.mjs",
     "external-verification.test.mjs", "openspec-worker-continuation.test.mjs",
     "bounded-worker.test.mjs", "implementer-observations.test.mjs",
-    "orchestration-corrections.test.mjs", "agy-implementer.test.mjs",
+    "orchestration-corrections.test.mjs",
     "delivery-operations-supervisor.test.mjs",
     "herdr-pane-state.test.mjs", "implementer-runtime.test.mjs", "native-test-scheduling.test.mjs",
     "generator-safety.test.mjs", "openspec-workspace.test.mjs", "ci-supply-chain.test.mjs",
@@ -76,7 +75,7 @@ const blacksmithWindowsSeedGroups = [
     "openspec-orchestration-core.test.mjs",
   ],
   [
-    "publishing.test.mjs", "test-shard.test.mjs", "delivery-runtime.test.mjs",
+    "publishing.test.mjs", "delivery-runtime.test.mjs",
     "openspec-integration.test.mjs", reviewSuites[1], "review-incremental.test.mjs",
   ],
   [
