@@ -294,6 +294,8 @@ function transportVerdict({ stdout, format }, head, session) {
     need(plain(result) && result.status === "SUCCESS" && text(result.conversation_id) &&
       (result.error === undefined || result.error === "") && typeof result.response === "string",
     "Unsuccessful or invalid AgY result");
+    need(!result.denied_actions?.length, "AgY result contains denied actions");
+    need(result.response.trim(), "AgY result has an empty response");
     return parseVerdict(result.response, head);
   }
   const events = utf8(stdout).trim().split(/\r?\n/).map(json);
@@ -537,8 +539,7 @@ async function launchNativeReview(request, { resolveExecutable, resolvePython, s
       : await prepareWindowsHostClaude(request, scratch, oauthToken);
     const { args, input, format } = adapter;
     const roots = reviewerEnvironmentRoots(executable, python);
-    // AgY forwards SystemRoot only through its checked host environment.
-    const env = { ...(settings.client === "agy" ? { PATH: roots.PATH } : roots), ...adapter.env };
+    const env = { ...roots, ...adapter.env };
     settled = false;
     const result = await supervise(python, { executable, args, env, input },
       { cwd: workspace, timeoutMs, ...(signal ? { signal } : {}) });

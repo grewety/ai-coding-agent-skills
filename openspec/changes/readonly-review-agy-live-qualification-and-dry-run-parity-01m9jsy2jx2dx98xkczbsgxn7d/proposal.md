@@ -7,19 +7,23 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/672
 
 ## Why
 
-The supervised Windows AgY review timed out while a standalone invocation
-completed. The runner omitted host runtime variables and used a tool
-permission mode that could request interactive approval. Dry runs also omitted
-the committed diff for the direct host review routes.
+The supervised Windows AgY review timed out because the runner omitted host
+`APPDATA`, `LOCALAPPDATA`, `TEMP`, and `TMP`. Live qualification observed
+settlement in 17 seconds after the runner forwarded those variables. The same
+qualification found that AgY 1.5.25 in `strict` mode denied headless
+`read_file` calls even with an explicit allowlist. Dry runs also omitted the
+committed diff for the direct host review routes.
 
 ## What Changes
 
 - Forward allowlisted AgY host settings after checking environment paths
   against the checkout and both Git metadata directories.
-- Use strict headless permissions with the existing read-only tools and
-  sandboxed plan mode.
+- Use `request-review` with an explicit read-only tool allowlist and sandboxed
+  plan mode so AgY can read the prompt and checkout files in headless mode.
+- Report denied actions and empty AgY responses as review failures.
 - Generate identical live and dry-run prompts for host AgY and direct Windows
-  Claude, including the exact committed candidate diff.
+  Claude, including the exact committed candidate diff. Enforce the same
+  clean-worktree guard for both live runs and `--host-auth --dry-run`.
 
 ## Impact
 

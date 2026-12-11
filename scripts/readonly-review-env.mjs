@@ -57,46 +57,49 @@ function windowsPathEntries(value) {
   return entries;
 }
 
-async function externalPath(value, excluded, cwd) {
-  if (!value || !path.isAbsolute(value) || value.includes("\0")) return;
+async function externalPath(value, excluded, { cwd, platform = process.platform } = {}) {
+  if (!value || value.includes("\0")) return;
   // Drive-less Windows paths only have a fixed meaning with an explicit child drive.
-  if (process.platform === "win32" && path.parse(value).root.length === 1) {
+  // On POSIX, slash-rooted paths remain native filesystem locations.
+  if (platform === "win32" && (path.sep === "\\" || value.startsWith("\\")) &&
+      path.win32.parse(value).root.length === 1) {
     if (!cwd) return;
     value = path.resolve(cwd, value);
   }
+  if (!path.isAbsolute(value)) return;
   const canonical = await canonicalAncestorPath(value).catch(() => undefined);
   if (canonical && excluded.every(root => !within(root, value) && !within(root, canonical))) {
     return { requested: value, canonical };
   }
 }
 
-async function hostNetworkAndPaths(hostEnv, excluded, pathNames, cwd) {
+async function hostNetworkAndPaths(hostEnv, excluded, pathNames, pathOptions) {
   const env = {};
   for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"]) {
     if (hostEnv[name] !== undefined) env[name] = hostEnv[name];
   }
   for (const name of [...pathNames, "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
-    const location = await externalPath(hostEnv[name], excluded, cwd);
+    const location = await externalPath(hostEnv[name], excluded, pathOptions);
     if (location) env[name] = location.requested;
   }
   return env;
 }
 
-export async function prepareHostAgy({ settings, prompt }, scratch, { hostEnv, excluded, platform }) {
+export async function prepareHostAgy({ settings, prompt }, scratch, { hostEnv, excluded, platform = process.platform }) {
   const windows = platform === "win32";
   const externalRoots = [...excluded, ...await Promise.all(excluded.map(root => realpath(root)))];
   const profileName = windows ? "USERPROFILE" : "HOME";
-  const profile = await externalPath(hostEnv[profileName] || homedir(), externalRoots);
+  const profile = await externalPath(hostEnv[profileName] || homedir(), externalRoots, { platform });
   need(profile && (await lstat(profile.canonical)).isDirectory(), "Invalid AgY host home");
   const env = await hostNetworkAndPaths(hostEnv, externalRoots,
-    windows ? ["HOME", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP"] : []);
+    windows ? ["HOME", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP"] : [], { platform });
   env.HOME ??= profile.canonical;
   if (windows) env.USERPROFILE = profile.canonical;
 
   const config = path.join(scratch, "agy-settings.json");
   const promptFile = path.join(scratch, "review-prompt.txt");
   await writeClosed(config, Buffer.from(JSON.stringify({
-    toolPermission: "strict",
+    toolPermission: "request-review",
     allowNonWorkspaceAccess: false,
     title: { enabled: false },
     statusLine: { enabled: false },
@@ -124,12 +127,13 @@ export async function refreshHostOAuth({ config, signal }, { excluded, resolveEx
     "Host refresh requires an external executable and profile");
   const cwd = path.dirname(executable);
   const env = await untilAborted(signal, async () => {
+    const pathOptions = { cwd };
     const forwarded = await hostNetworkAndPaths(hostEnv, excludedRoots,
-      ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP"], cwd);
+      ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP"], pathOptions);
     const windows = process.platform === "win32";
     const hostPath = hostEnv.PATH ?? "";
     const entries = windows ? windowsPathEntries(hostPath) : hostPath.split(path.delimiter);
-    const externalEntries = (await Promise.all(entries.map(value => externalPath(value, excludedRoots, cwd)))).filter(Boolean);
+    const externalEntries = (await Promise.all(entries.map(value => externalPath(value, excludedRoots, pathOptions)))).filter(Boolean);
     const searchPath = externalEntries.map(({ requested }) =>
       windows && requested.includes(";") ? `"${requested}"` : requested).join(path.delimiter);
     return { CLAUDE_CONFIG_DIR: configDir, ...forwarded, ...(searchPath ? { PATH: searchPath } : {}) };

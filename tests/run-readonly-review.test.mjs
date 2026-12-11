@@ -663,6 +663,9 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
   await assert.rejects(readFile(path.join(root, "review.json")), { code: "ENOENT" });
   await assert.rejects(run([...requested, "--allow-dirty"], () => assert.fail("Launched with dirty inputs")),
     /Direct Windows Claude review requires a clean worktree/);
+  await assert.rejects(runReview([...requested, "--allow-dirty", "--dry-run"], {
+    platform: "win32", hostEnv: {},
+  }), /Direct Windows Claude review requires a clean worktree/);
   await put("README.md", "Baseline\n");
   assert.deepEqual(await run(requested), advisory);
   assert.equal(removals.length, 2);
@@ -1067,6 +1070,7 @@ test("review transport uses the read-only adapters and validates mock subprocess
     assert.equal(await readFile(promptOut, "utf8"), preview);
     const envelope = {
       conversation_id: "fixture-session", status: "SUCCESS", response: `\`\`\`json\n${JSON.stringify(vote)}\n\`\`\``,
+      denied_actions: [],
     };
     const signal = new AbortController().signal;
     const windowsHome = path.join(root, "windows-home");
@@ -1075,6 +1079,9 @@ test("review transport uses the read-only adapters and validates mock subprocess
     const gitDir = path.join(common, "worktrees", path.basename(linked));
     const gitAlias = path.join(root, "agy-git-alias");
     await symlink(common, gitAlias, process.platform === "win32" ? "junction" : "dir");
+    const systemRoot = process.platform === "win32"
+      ? path.dirname(await realpath(path.join(process.env.SystemRoot, "System32"))) : undefined;
+    const driveLessHome = "\\" + windowsHome.slice(path.parse(windowsHome).root.length).replaceAll("/", "\\");
     const externalEnv = {
       APPDATA: path.join(windowsHome, "app data"), LOCALAPPDATA: path.join(windowsHome, "local app data"),
       TEMP: root, TMP: root, SystemRoot: path.join(windowsHome, "system"),
@@ -1083,13 +1090,17 @@ test("review transport uses the read-only adapters and validates mock subprocess
     };
     const internalEnv = {
       HOME: common, APPDATA: path.join(reviewRepo, "appdata"), LOCALAPPDATA: path.join(gitAlias, "local"),
-      TEMP: path.join(gitDir, "temp"), TMP: path.join(reviewRepo, "tmp"), SystemRoot: reviewRepo, SSL_CERT_FILE: "ca.pem",
+      TEMP: path.join(gitDir, "temp"), TMP: path.join(reviewRepo, "tmp"),
+      SystemRoot: reviewRepo, SSL_CERT_FILE: driveLessHome,
     };
     for (const [platform, result, rejection, quiescent = true, forwarded = {}, blocked = {}] of [
       ["win32", envelope, undefined, true, externalEnv],
       ["win32", envelope, undefined, true, {}, internalEnv],
+      ["win32", envelope],
       ["linux", envelope],
       ["linux", { ...envelope, status: "ERROR" }, /invalid AgY result/],
+      ["linux", { ...envelope, response: " \r\n" }, /AgY result has an empty response/],
+      ["linux", { ...envelope, denied_actions: [{ action: "read_file" }] }, /AgY result contains denied actions/],
       ["linux", { ...envelope, response: JSON.stringify(approve(target)) }, /target differs/],
       ["linux", '{"status":"SUCCESS","status":"ERROR"}', /Invalid or duplicate JSON fields/],
       ["linux", null, /Worktree review client failed/],
@@ -1113,9 +1124,10 @@ test("review transport uses the read-only adapters and validates mock subprocess
           assert.equal(command.env.HOME, blocked.HOME ? windowsHome : root);
           assert.equal(command.env.USERPROFILE, platform === "win32" ? windowsHome : undefined);
           assert.equal(command.env.GEMINI_API_KEY, undefined);
+          assert.equal(command.env.SystemRoot?.toLowerCase(), (forwarded.SystemRoot ?? systemRoot)?.toLowerCase());
           for (const [name, value] of Object.entries(forwarded)) assert.equal(command.env[name], value);
           for (const name of Object.keys(blocked)) {
-            if (name !== "HOME") assert.equal(command.env[name], undefined);
+            if (name !== "HOME" && name !== "SystemRoot") assert.equal(command.env[name], undefined);
           }
           assert.equal(command.input, "");
           assert.deepEqual(bounds, { cwd: reviewRepo, timeoutMs: 700000, signal });
@@ -1129,7 +1141,7 @@ test("review transport uses the read-only adapters and validates mock subprocess
             "--print=Read and follow the full review prompt in " + JSON.stringify(prompt),
           ]);
           assert.deepEqual(JSON.parse(await readFile(settings, "utf8")), {
-            toolPermission: "strict",
+            toolPermission: "request-review",
             allowNonWorkspaceAccess: false,
             title: { enabled: false },
             statusLine: { enabled: false },
@@ -1161,9 +1173,12 @@ test("review transport uses the read-only adapters and validates mock subprocess
     const dirtyFile = path.join(repo, "untracked.txt");
     await writeFile(dirtyFile, "Uncommitted content\n");
     try {
-      await assert.rejects(runReview([...args, "--client", "agy", "--host-auth", "--allow-dirty"], {
-        resolveExecutable: () => assert.fail("Resolved a reviewer for a dirty checkout"),
-      }), /Host AgY review requires a clean worktree/);
+      const dirtyArgs = [...args, "--client", "agy", "--host-auth", "--allow-dirty"];
+      for (const options of [dirtyArgs, [...dirtyArgs, "--dry-run"]]) {
+        await assert.rejects(runReview(options, {
+          resolveExecutable: () => assert.fail("Resolved a reviewer for a dirty checkout"),
+        }), /Host AgY review requires a clean worktree/);
+      }
     } finally {
       await rm(dirtyFile);
     }
