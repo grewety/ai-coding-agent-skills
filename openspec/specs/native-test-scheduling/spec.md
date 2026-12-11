@@ -215,7 +215,7 @@ Explicit shard runs and the full macOS native verification run SHALL emit one fi
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
-The shard command SHALL place whole files by descending estimated duration on the least-loaded eligible shard, using fixture estimates when platform weights are absent. The `win32/8`, hosted `darwin/4`, and Blacksmith `darwin/2` layouts SHALL enforce their named hotspot separations. Assignments SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before execution and support filename and JSON inspection without running tests.
+The shard command SHALL place whole files on the least-loaded eligible shard during initial assignment, falling back to fixture estimates when platform weights are absent. Both Windows and both macOS sharded layouts SHALL enforce their named hotspot separations. Assignments SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before execution and list filenames or JSON without running tests.
 
 #### Scenario: Inspect weighted shards
 
@@ -233,6 +233,15 @@ The shard command SHALL place whole files by descending estimated duration on th
 - **AND** delivery-operations briefs and delivery runtime occupy different shards
 - **AND** operator workflow, incremental review, read-only review, and Task-Guided PR-fix lineage occupy four distinct shards
 - **AND** a bounded replay balancing pass keeps the eight heaviest files and all named separations fixed
+
+#### Scenario: Balance six Blacksmith Windows shards
+
+- **WHEN** partitioning the current 75-file inventory into six Windows shards
+- **THEN** Protected Finish and Delivery Runtime occupy different shards and all prior hotspot separations hold
+- **AND** each shard has at most 177 seconds of median-weight summed work and a two-lane peak of at most 90 seconds
+- **AND** the highest summed work is at most 1.03 times the lowest
+- **AND** Wave 57–59 hosted peak/sum maxima stay within 197,234/394,402, 197,604/394,843, and 186,163/371,190 ms respectively
+- **AND** the eight-shard Windows and both macOS assignments are unchanged
 
 #### Scenario: Separate macOS hotspots
 
