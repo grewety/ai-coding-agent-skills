@@ -68,7 +68,7 @@ function read(repo, name, encoding = "utf8") {
 function regularRepositoryFile(repo, name) {
   const file = safePath(repo, name);
   if (!inside(repo, realpathSync(file)) || !lstatSync(file).isFile()) {
-    throw new Error("Expected a regular repository file");
+    throw new Error(`Expected a regular repository file: ${name}`);
   }
   return file;
 }
@@ -80,12 +80,16 @@ export const checkMatrixParity = createMatrixParity({
 });
 
 function scriptReader(repo) {
+  // Share one promise for the raw bytes per path and per candidate run.
+  // Consumers decode for analysis and keep the original bytes for export.
   const cache = new Map();
   const flag = constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0);
-  return async name => {
-    if (cache.has(name)) return cache.get(name);
+  const load = async name => {
     const target = regularRepositoryFile(repo, name);
-    cache.set(name, rootScript.test(name) ? readClosed(target) : readFile(target, { flag }));
+    return rootScript.test(name) ? readClosed(target) : readFile(target, { flag });
+  };
+  return name => {
+    if (!cache.has(name)) cache.set(name, load(name));
     return cache.get(name);
   };
 }
@@ -309,17 +313,18 @@ const sinkExemptions = new Set([
 const fsModule = /^(?:"(?:node:)?fs(?:\/promises)?"|'(?:node:)?fs(?:\/promises)?')$/;
 const identifier = /^[A-Za-z_$][\w$]*$/;
 const rootScript = /^scripts\/[^/]+\.mjs$/;
+const releaseManifestRead = '  const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));';
 
 export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
   const callbacks = scriptCallbackRanges(tokens);
-  // The release manifest helper has only literal path.join callers.
-  const releaseHelper = name === "scripts/build-release-notes.mjs" &&
+  // Exempt only the exact manifest read, while its callers use literal paths.
+  const releaseReadLine = name === "scripts/build-release-notes.mjs" &&
     tokens.every(({ value }, index) => value !== "readJson" || at(index - 1) === "const" ||
       /^\(path\.join\((?:root|output),"(?:\.?[\w-]+\/)*\.?[\w-]+\.json"\)\)$/
         .test(tokens.slice(index + 1, index + 11).map(token => token.value).join(""))) &&
-    /^  const readJson = async \(file\) => JSON\.parse\(await readFile\(file, "utf8"\)\);$/m.test(source);
+    source.split(/\r\n|[\n\r\u2028\u2029]/u).indexOf(releaseManifestRead) + 1;
   const namespaces = new Set();
   const direct = new Map();
   // Resolve direct ESM imports. This check is lexical and does not infer
@@ -357,6 +362,7 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
     }
     if (at(call) === "?.") call++;
     if (!sinkMethods.has(sink) || at(call) !== "(" || [")", undefined].includes(at(call + 1))) continue;
+    if (sink === "readFile" && tokens[index].line === releaseReadLine) continue;
     let argument = call + 1;
     while (at(argument) === "(") argument++;
     const first = at(argument) ?? "";
@@ -366,8 +372,7 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
     const directArgument = tokens.slice(argument + 1, end).every(token => token.value === ")") && [",", ")"].includes(at(end));
     const raw = at(argument) === "." && at(argument + 1) === "." && at(argument + 2) === "." ? at(argument + 3) : first;
     const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) &&
-      callbacks.some(({ start, body, end, parameters }) => index >= body && index < end && parameters.has(raw) &&
-        !(releaseHelper && at(start - 2) === "readJson"));
+      callbacks.some(({ body, end, parameters }) => index >= body && index < end && parameters.has(raw));
     if (!rawCallbackRead && (callbacksOnly || ((literal || descriptor) && directArgument))) continue;
     fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. Use readClosed/writeClosed for file I/O or lstatSync for metadata.`);
   }
