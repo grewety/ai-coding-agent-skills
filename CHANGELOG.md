@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Recover byte headroom in PR-fix lineage, change guard, and finish readiness.
+  Update `openspec-delivery` and `openspec-development` to 1.24.16.
+
 - Recover byte headroom in the wiki CLI, overlap checks, and environment
   probe. Update `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.16.5
   and `delivery-operations` to 1.23.6.
