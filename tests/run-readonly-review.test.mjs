@@ -792,8 +792,9 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     const spaced = path.join(root, "Program Files", "fixture");
     const quoted = [spaced, path.join(repoAlias, "missing"), path.join(gitAlias, "missing")]
       .map(value => `"${value}"`);
-    const expected = process.platform === "win32" ? [root, spaced] : [root];
-    await refresh({ PATH: [root, ...quoted, `"${config}`, `${config}"`].join(path.delimiter) },
+    const trailingQuote = `${config}"`;
+    const expected = process.platform === "win32" ? [root, spaced] : [root, trailingQuote];
+    await refresh({ PATH: [root, ...quoted, `"${config}`, trailingQuote].join(path.delimiter) },
       { PATH: expected.join(path.delimiter) });
   });
 
