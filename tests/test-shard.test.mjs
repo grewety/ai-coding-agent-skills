@@ -18,6 +18,7 @@ import fixtureDurations from "./fixture-durations.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 
 const cli = fileURLToPath(new URL("../scripts/test-shard.mjs", import.meta.url));
+const fixtureRunner = JSON.stringify(new URL("./test-shards.mjs", import.meta.url).href);
 const allTestFiles = readdirSync(new URL(".", import.meta.url)).filter(name => name.endsWith(".test.mjs")).sort();
 
 function runCli(args) {
@@ -31,19 +32,35 @@ function runShardCli(args) {
 }
 
 function assertSuccessfulOutput({ status, stderr, stdout }) {
-  assert.equal(status, 0, stderr);
+  assert.equal(status, 0, stderr + stdout);
   return stdout;
+}
+
+function assertRejectedCli(args, error) {
+  const { status, stderr, stdout } = runCli([...args, "--json"]);
+  const input = JSON.stringify(args);
+  assert.equal(status, 1, input);
+  if (error) assert.match(stderr, error, input);
+  assert.equal(stdout, "");
 }
 
 function partitionInventory(total, platform, options) {
   return partitionTestFiles(allTestFiles, total, platform, options);
 }
 
+function blacksmithWindowsLayout(weights) {
+  return partitionInventory(6, "win32", { blacksmithWindowsWeights: weights });
+}
+
 function assertCompleteLayout(shards, total, platform) {
   assert.equal(shards.length, total);
   assert.equal(shards.flat().length, 75);
-  assert.deepEqual(shards.flat().sort(), allTestFiles);
-  assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), total, platform), shards);
+  assertInventory(shards, total, platform);
+}
+
+function assertInventory(shards, total, platform) {
+  assert.deepEqual(shards, partitionTestFiles(allTestFiles.toReversed(), total, platform));
+  assert.deepEqual(shards.flat().sort(), allTestFiles, platform);
 }
 
 function shardIndex(shards, file) {
@@ -56,9 +73,28 @@ function assertSeparated(shards, cohort) {
   assert.equal(new Set(placements).size, cohort.length, `Co-located hotspots: ${cohort.join(", ")}`);
 }
 
+function sum(values) {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+function positiveDuration(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
 function runFixtureCode(code, env = { ...process.env }) {
   delete env.NODE_TEST_CONTEXT;
-  return spawnSync(process.execPath, ["--input-type=module", "--eval", code], { encoding: "utf8", env });
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", code], { encoding: "utf8", env });
+  if (result.error) throw result.error;
+  return result;
+}
+
+function setFixtureEnv(t, name, value) {
+  const previous = process.env[name];
+  process.env[name] = value;
+  t.after(() => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  });
 }
 
 test("the npm test:shard script points to the shard CLI", () => {
@@ -69,12 +105,10 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
   test(`partitioning into ${total} shard(s) covers the complete inventory exactly once`, () => {
     const shards = partitionInventory(total);
     assert.equal(shards.length, total);
-    assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total));
-    assert.deepEqual(shards.flat().sort(), allTestFiles);
+    assertInventory(shards, total);
     for (const platform of ["linux", "darwin", "win32"]) {
       const assigned = partitionInventory(total, platform);
-      assert.deepEqual(assigned, partitionTestFiles([...allTestFiles].reverse(), total, platform));
-      assert.deepEqual(assigned.flat().sort(), allTestFiles, platform);
+      assertInventory(assigned, total, platform);
       assert.ok(assigned.every(files => files.length > 0), platform);
     }
 
@@ -88,10 +122,10 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
   test(`partitioning into ${total} shard(s) balances Windows and macOS duration estimates`, () => {
     for (const platform of ["win32", "darwin"]) {
       const weights = new Map(allTestFiles.map(name => [name, estimateShardFileDuration(name, platform, total)]));
-      const average = [...weights.values()].reduce((sum, duration) => sum + duration, 0) / total;
+      const average = sum([...weights.values()]) / total;
       const lowerBound = Math.max(average, ...weights.values());
       const loads = partitionInventory(total, platform)
-        .map(files => files.reduce((sum, name) => sum + weights.get(name), 0));
+        .map(files => sum(files.map(name => weights.get(name))));
       assert.ok(Math.max(...loads) <= 1.15 * lowerBound, `${platform} estimated loads: ${loads.join(", ")}`);
     }
   });
@@ -116,46 +150,15 @@ const gateCapture = "gate-capture.test.mjs";
 const candidateReview = "review-candidate.test.mjs";
 const recordContainment = "record-io-containment.test.mjs";
 const localInstallation = "local-profile-installation.test.mjs";
+const schedulingSuite = "test-shard.test.mjs";
+const metadataSuite = "openspec-metadata.test.mjs";
+const referencesSuite = "openspec-references.test.mjs";
 const calibratedSuites = [deliveryOperations, protectedFinish];
 const wave55Hotspots = [
   deliveryOperations, supervisorSuite,
   candidateReview, readonlySuite,
 ];
-const wave41TailCohorts = {
-  win32: [
-    // PR #428, Windows jobs 8/8 and 6/8.
-    [briefsSuite, incrementalReview, candidateReview, "documentation.test.mjs"],
-    [readonlySuite, supervisorSuite, directReviewSuites[0]],
-  ],
-  // PR #428, macOS job 1/4.
-  darwin: [[lowTouchSuite, directReviewSuites[0], lineageSuites[0]]],
-};
-const wave42TailCohorts = {
-  win32: [
-    [protectedFinish, supervisorSuite, incrementalReview],
-    [lowTouchSuite, deliveryRuntime],
-  ],
-  darwin: [[operatorWorkflow, directReviewSuites[0]]],
-};
-const wave43TailCohorts = {
-  win32: [
-    [readonlySuite, lineageSuites[0]],
-    [openspecIntegration, supervisorSuite, deliveryOperations],
-    [deliveryRuntime, deliveryOperations],
-    [lineageSuites[1], "documentation.test.mjs"],
-  ],
-  darwin: [
-    [protectedFinish, lowTouchSuite],
-    [protectedFinish, lineageSuites[1]],
-    [readonlySuite, operatorWorkflow],
-  ],
-};
-const wave48WindowsHotspots = [
-  operatorWorkflow,
-  incrementalReview,
-  readonlySuite,
-  lineageSuites[1],
-];
+const wave48WindowsHotspots = [operatorWorkflow, incrementalReview, readonlySuite, lineageSuites[1]];
 const hotspotPairs = {
   win32: [[briefsSuite, openspecIntegration]],
   darwin: [
@@ -181,32 +184,41 @@ const hotspotNeighbors = {
     [readonlySuite, [incrementalReview, lowTouchSuite, directReviewSuites[0], lineageSuites[1]]],
   ],
 };
-// Retained separations from the Wave 22 native tails.
-const formerTailCohorts = {
+const tailCohorts = {
   win32: [
+    // Waves 22, 23 and 25.
     [briefsSuite, directReviewSuites[1]],
     [lowTouchSuite, supervisorSuite],
-  ],
-  darwin: [],
-};
-const wave23TailCohorts = {
-  win32: [
     [briefsSuite, directReviewSuites[0], deliveryOperations],
     [deliveryRuntime, supervisorSuite],
+    [briefsSuite, lineageSuites[1]],
+    [briefsSuite, gateCapture],
+    // Wave 41, PR #428 jobs 8/8 and 6/8.
+    [briefsSuite, incrementalReview, candidateReview, "documentation.test.mjs"],
+    [readonlySuite, supervisorSuite, directReviewSuites[0]],
+    // Wave 42.
+    [protectedFinish, supervisorSuite, incrementalReview],
+    [lowTouchSuite, deliveryRuntime],
+    // Wave 43.
+    [readonlySuite, lineageSuites[0]],
+    [openspecIntegration, supervisorSuite, deliveryOperations],
+    [deliveryRuntime, deliveryOperations],
+    [lineageSuites[1], "documentation.test.mjs"],
   ],
   darwin: [
+    // Waves 23 and 25.
     [directReviewSuites[1], lowTouchSuite],
     [incrementalReview, protectedFinish],
-  ],
-};
-const wave25TailCohorts = {
-  win32: [
-    [briefsSuite, "item55-pr-fix-lineage-task-guided.test.mjs"],
-    [briefsSuite, gateCapture],
-  ],
-  darwin: [
     [incrementalReview, lowTouchSuite],
     [incrementalReview, briefsSuite],
+    // Wave 41, PR #428 job 1/4.
+    [lowTouchSuite, directReviewSuites[0], lineageSuites[0]],
+    // Wave 42.
+    [operatorWorkflow, directReviewSuites[0]],
+    // Wave 43.
+    [protectedFinish, lowTouchSuite],
+    [protectedFinish, lineageSuites[1]],
+    [readonlySuite, operatorWorkflow],
   ],
 };
 
@@ -218,10 +230,17 @@ function estimateLanes(files, weightOf) {
   return lanes;
 }
 
+function shardLoads(shards, weightOf) {
+  return shards.map(files => {
+    const [left, right] = estimateLanes(files, weightOf);
+    return { sum: left + right, peak: Math.max(left, right) };
+  });
+}
+
 function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadroom) {
   assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
   const weight = name => estimateShardFileDuration(name, platform, shards.length);
-  const loads = shards.map(files => files.reduce((sum, name) => sum + weight(name), 0));
+  const loads = shards.map(files => sum(files.map(weight)));
   assert.ok(Math.max(...loads) <= maxLoadRatio * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
   const peak = Math.max(...shards.flatMap(files => estimateLanes(files, weight)));
   assert.ok(peak <= wallLimit * (1 - minHeadroom),
@@ -243,7 +262,7 @@ test("the two-shard Blacksmith macOS layout covers the full inventory and keeps 
 });
 
 test("six Blacksmith Windows shards cover the full inventory and keep hotspot cohorts apart", () => {
-  const shards = partitionInventory(6, "win32");
+  const shards = blacksmithWindowsLayout();
   assertCompleteLayout(shards, 6, "win32");
   const wave69Hotspots = [protectedFinish, lowTouchSuite, readonlySuite];
   const wave71Hotspots = [lineageSuites[1], briefsSuite,
@@ -263,18 +282,18 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
     assertSeparated(shards, cohort);
   }
   assertShardBalance(shards, "win32", 1.03, 90_000, 0);
-  const summedWork = shards.map(files => files.reduce((total, file) => total + blacksmithWindows.weightsMs[file], 0));
+  const summedWork = shards.map(files => sum(files.map(file => blacksmithWindows.weightsMs[file])));
   assert.ok(Math.max(...summedWork) <= 176_800, `Median-weight summed work in ms: ${summedWork.join(", ")}`);
 });
 
 test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6", () => {
-  const shards = partitionInventory(6, "win32");
+  const shards = blacksmithWindowsLayout();
   for (const [shard, file] of [
     [1, "evidence-retention.test.mjs"],
     [1, directReviewSuites[0]],
     [2, lineageSuites[1]],
     [2, "openspec-delivery.test.mjs"],
-    [5, "test-shard.test.mjs"],
+    [5, schedulingSuite],
   ]) {
     assert.ok(shards[shard - 1].includes(file), `${file} should run on shard ${shard}/6`);
   }
@@ -285,17 +304,14 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
   for (const file of ["item55-finish-credits.test.mjs", "implementer-claims.test.mjs", localInstallation]) {
     assert.ok(!shards[3].includes(file), `${file} should run outside shard 4/6`);
   }
-  const loads = shards.map(files => {
-    const [left, right] = estimateLanes(files, file => estimateShardFileDuration(file, "win32", 6));
-    return { sum: left + right, peak: Math.max(left, right) };
-  });
+  const loads = shardLoads(shards, file => estimateShardFileDuration(file, "win32", 6));
   for (const [metric, label, absoluteCap] of [
     ["sum", "median-weight sum", 175_500],
     ["peak", "median-weight two-lane peak", 88_500],
   ]) {
     const values = loads.map(load => load[metric]);
     const ordered = values.toSorted((a, b) => a - b);
-    const mean = values.reduce((total, value) => total + value, 0) / values.length;
+    const mean = sum(values) / values.length;
     const median = (ordered[2] + ordered[3]) / 2;
     const otherMax = Math.max(values[0], values[1], values[2], values[4]);
     for (const index of [3, 5]) {
@@ -318,7 +334,7 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
 test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights change the layout", () => {
   const { weightsMs } = blacksmithWindows;
   const originalWeights = new Map(Object.entries(weightsMs));
-  const baseline = partitionInventory(6, "win32");
+  const baseline = blacksmithWindowsLayout();
   for (const [file, delta] of [
     [recordContainment, -250],
     ["bounded-worker.test.mjs", 250],
@@ -327,16 +343,16 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
     ["agent-setup.test.mjs", -2_500],
     ["publishing.test.mjs", 2_500],
   ]) {
-    const blacksmithWindowsWeights = new Map(originalWeights);
-    blacksmithWindowsWeights.set(file, originalWeights.get(file) + delta);
-    const shards = partitionInventory(6, "win32", { blacksmithWindowsWeights });
+    const weights = new Map(originalWeights);
+    weights.set(file, originalWeights.get(file) + delta);
+    const shards = blacksmithWindowsLayout(weights);
     const context = `Changing ${file} by ${delta} ms`;
     assert.notDeepEqual(shards, baseline, `${context} should change the layout`);
     assert.deepEqual(shards.flat().sort(), allTestFiles, `${context} should preserve coverage`);
-    assert.ok(shards[4].includes("test-shard.test.mjs"), `${context} moved the scheduling suite`);
+    assert.ok(shards[4].includes(schedulingSuite), `${context} moved the scheduling suite`);
   }
   assert.deepEqual(weightsMs, Object.fromEntries(originalWeights));
-  assert.deepEqual(partitionInventory(6, "win32"), baseline);
+  assert.deepEqual(blacksmithWindowsLayout(), baseline);
 });
 
 // Fingerprints of the exact ordered assignments retained by the Wave 85 audit.
@@ -348,8 +364,7 @@ for (const [platform, total, expected] of [
 ]) {
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
     const shards = partitionInventory(total, platform);
-    assert.deepEqual(shards.flat().sort(), allTestFiles);
-    assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), total, platform), shards);
+    assertInventory(shards, total, platform);
     assert.equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"), expected);
   });
 }
@@ -372,38 +387,34 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
       : [protectedFinish, lowTouchSuite, ...directReviewSuites];
     assertSeparated(shards, anchors);
     if (platform === "win32") {
-      assert.equal(new Set(wave48WindowsHotspots.map(shardOf)).size, wave48WindowsHotspots.length,
-        `Co-located Wave 48 suites: ${wave48WindowsHotspots.join(", ")}`);
-      assertSeparated(shards, [protectedFinish, lowTouchSuite, directReviewSuites[0]]);
+      assertSeparated(shards, wave48WindowsHotspots);
     }
     if (platform === "darwin") {
       assert.equal(shardOf(protectedFinish), shardOf(lineageSuites[0]));
     }
     for (const [anchor, files] of hotspotNeighbors[platform]) {
       for (const file of files) {
-        assert.notEqual(shardOf(anchor), shardOf(file), `${anchor} shares a shard with ${file}`);
+        assertSeparated(shards, [anchor, file]);
       }
     }
-    for (const cohort of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
-      assertSeparated(shards, cohort);
-    }
-    for (const cohort of [...(platform === "win32" ? [wave55Hotspots] : []), ...formerTailCohorts[platform],
-      ...wave23TailCohorts[platform], ...wave25TailCohorts[platform], ...wave41TailCohorts[platform],
-      ...wave42TailCohorts[platform], ...wave43TailCohorts[platform]]) {
+    const windowsCohorts = platform === "win32"
+      ? [wave55Hotspots, [protectedFinish, lowTouchSuite, directReviewSuites[0]]]
+      : [];
+    for (const cohort of [lineageSuites, directReviewSuites, ...hotspotPairs[platform],
+      ...windowsCohorts, ...tailCohorts[platform]]) {
       assertSeparated(shards, cohort);
     }
   });
 }
 
-test("win32/8 keeps Delivery Operations and Operator Workflow on different shards", () => {
-  const shards = partitionInventory(8, "win32");
-  assertSeparated(shards, [deliveryOperations, operatorWorkflow]);
-});
-
-test("win32/8 keeps Protected Finish and Delivery Operations Briefs on different shards", () => {
-  const shards = partitionInventory(8, "win32");
-  assertSeparated(shards, [protectedFinish, briefsSuite]);
-});
+for (const [label, pair] of [
+  ["Delivery Operations and Operator Workflow", [deliveryOperations, operatorWorkflow]],
+  ["Protected Finish and Delivery Operations Briefs", [protectedFinish, briefsSuite]],
+]) {
+  test(`win32/8 keeps ${label} on different shards`, () => {
+    assertSeparated(partitionInventory(8, "win32"), pair);
+  });
+}
 
 for (const [anchor, ceilingSeconds] of [[deliveryOperations, 140], [protectedFinish, 145]]) {
   test(`the Windows ${anchor} companion lane stays at or below ${ceilingSeconds} seconds`, () => {
@@ -420,12 +431,12 @@ test("fixture split estimates and platform job weights have separate inventories
   for (const [file, estimates] of Object.entries(fixtureShards)) {
     assert.ok(allTestFiles.includes(file), file);
     assert.ok(Array.isArray(estimates) && estimates.length > 1, file);
-    assert.ok(estimates.every(estimate => Number.isSafeInteger(estimate) && estimate > 0), file);
+    assert.ok(estimates.every(positiveDuration), file);
   }
   assert.deepEqual(Object.keys(shardWeights).sort(), ["calibration", "darwin", "win32"]);
   for (const platform of ["darwin", "win32"]) {
     const weights = shardWeights[platform];
-    assert.deepEqual(Object.keys(weights).sort(), [...allTestFiles].sort(), `${platform} calibration inventory`);
+    assert.deepEqual(Object.keys(weights).sort(), allTestFiles, `${platform} calibration inventory`);
     for (const [file, weight] of Object.entries(weights)) {
       assert.ok(allTestFiles.includes(file), file);
       assert.ok(Number.isSafeInteger(weight) && weight >= 100 && weight % 100 === 0,
@@ -443,6 +454,11 @@ const hostedRuns = ["48479797995", "48490642657", "48494840076"];
 const blacksmithWindowsRuns = ["48717129518", "48716512369", "48717735568"];
 const blacksmithMacosRuns = [...blacksmithWindowsRuns, "48720658192", "48723594760"];
 
+function assertSpans(spans, count, file) {
+  assert.equal(spans.length, count, file);
+  assert.ok(spans.every(positiveDuration), file);
+}
+
 test("both native job weight tables smooth the hosted spans for every file", () => {
   assert.deepEqual(shardWeights.calibration.runs, hostedRuns);
   assert.equal(shardWeights.calibration.formula, "Math.ceil((w57 + 2 * w58 + 3 * w59) / 600) * 100");
@@ -450,8 +466,7 @@ test("both native job weight tables smooth the hosted spans for every file", () 
   for (const [platform, fileSpans] of [["win32", windowsSpansMs], ["darwin", macosSpansMs]]) {
     assert.deepEqual(Object.keys(fileSpans).sort(), allTestFiles);
     for (const [file, spans] of Object.entries(fileSpans)) {
-      assert.equal(spans.length, 3, file);
-      assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
+      assertSpans(spans, 3, file);
       const [w57, w58, w59] = spans;
       const weight = Math.ceil((w57 + 2 * w58 + 3 * w59) / 600) * 100;
       assert.equal(shardWeights[platform][file], weight, `${platform}/${file}`);
@@ -471,8 +486,7 @@ for (const [platform, liveTotal, hostedTotal, runner, calibration, expectedRuns]
     assert.deepEqual(Object.keys(spansMs).sort(), allTestFiles);
     assert.deepEqual(Object.keys(weightsMs).sort(), allTestFiles);
     for (const [file, spans] of Object.entries(spansMs)) {
-      assert.equal(spans.length, expectedRuns.length, file);
-      assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
+      assertSpans(spans, expectedRuns.length, file);
       const median = spans.toSorted((a, b) => a - b)[Math.floor(spans.length / 2)];
       const weight = Math.ceil(median / 100) * 100;
       assert.equal(weightsMs[file], weight, file);
@@ -559,12 +573,12 @@ test("the partitioner rejects malformed Blacksmith Windows weight entries", () =
 test("the partitioner accepts Blacksmith Windows weight maps and entry iterables", () => {
   const file = recordContainment;
   const entries = [[file, blacksmithWindows.weightsMs[file] - 250], ["unselected.test.mjs", 0]];
-  const baseline = partitionInventory(6, "win32");
-  const fromMap = partitionInventory(6, "win32", { blacksmithWindowsWeights: new Map(entries) });
+  const baseline = blacksmithWindowsLayout();
+  const fromMap = blacksmithWindowsLayout(new Map(entries));
   assert.notDeepEqual(fromMap, baseline);
   assert.deepEqual(fromMap.flat().sort(), allTestFiles);
-  for (const blacksmithWindowsWeights of [entries, entries.values()]) {
-    assert.deepEqual(partitionInventory(6, "win32", { blacksmithWindowsWeights }), fromMap);
+  for (const weights of [entries, entries.values()]) {
+    assert.deepEqual(blacksmithWindowsLayout(weights), fromMap);
   }
   assert.deepEqual(
     partitionInventory(2, "darwin", { blacksmithWindowsWeights: entries }),
@@ -581,9 +595,9 @@ test("the partitioner reads each getter-backed Blacksmith Windows weight index o
     1: { get: () => reads[1]++ === 0 ? weight : "invalid" },
   });
 
-  const expected = partitionInventory(6, "win32", { blacksmithWindowsWeights: [[file, weight]] });
-  assert.notDeepEqual(expected, partitionInventory(6, "win32"));
-  const actual = partitionInventory(6, "win32", { blacksmithWindowsWeights: [entry] });
+  const expected = blacksmithWindowsLayout([[file, weight]]);
+  assert.notDeepEqual(expected, blacksmithWindowsLayout());
+  const actual = blacksmithWindowsLayout([entry]);
   assert.deepEqual(reads, [1, 1]);
   assert.deepEqual(actual, expected);
 });
@@ -605,10 +619,7 @@ test("both Blacksmith macOS shards stay within the median and five historical re
     const weight = index === 0
       ? file => estimateShardFileDuration(file, "darwin", 2)
       : file => blacksmithMacos.spansMs[file][index - 1];
-    const results = shards.map(files => {
-      const [left, right] = estimateLanes(files, weight);
-      return [left + right, Math.max(left, right)];
-    });
+    const results = shardLoads(shards, weight).map(({ sum, peak }) => [sum, peak]);
     const [sumCeiling, peakCeiling] = ceilings[index];
     for (const [shard, [sum, peak]] of results.entries()) {
       assert.ok(sum <= sumCeiling && peak <= peakCeiling, `${run} shard ${shard + 1}: ${sum} ms sum, ${peak} ms peak`);
@@ -627,10 +638,10 @@ for (const [platform, total, fileSpans, runs, wave, ceilings] of [
     const shards = partitionInventory(total, platform);
     for (const [index, run] of runs.entries()) {
       const [laneCeiling, summedCeiling] = ceilings[index];
-      const lanes = shards.map(files => estimateLanes(files, file => fileSpans[file][index]));
-      const peak = Math.max(...lanes.flat());
+      const loads = shardLoads(shards, file => fileSpans[file][index]);
+      const peak = Math.max(...loads.map(load => load.peak));
       assert.ok(peak <= laneCeiling, `Run ${run} replay peak: ${peak} ms`);
-      const summedPeak = Math.max(...lanes.map(([left, right]) => left + right));
+      const summedPeak = Math.max(...loads.map(load => load.sum));
       assert.ok(summedPeak <= summedCeiling, `Run ${run} replay summed peak: ${summedPeak} ms`);
     }
   });
@@ -660,13 +671,12 @@ test("lineage fixtures preserve the Wave 46 worker peak reductions", () => {
 for (const file of [briefsSuite, supervisorSuite, ...calibratedSuites,
   ...lineageSuites, readonlySuite]) {
   test(`${file} uses two workers on low-CPU Linux and four at native capacity`, () => {
-    assert.equal(fixtureWorkerCount(file, "linux", 1), 1);
-    for (const capacity of [2, 3, 4]) assert.equal(fixtureWorkerCount(file, "linux", capacity), 2);
-    assert.equal(fixtureWorkerCount(file, "linux", 5), 4);
-    for (const platform of ["darwin", "win32"]) {
-      assert.equal(fixtureWorkerCount(file, platform, 8), 4);
-      assert.equal(fixtureWorkerCount(file, platform, 4), 4);
-      assert.equal(fixtureWorkerCount(file, platform, 3), 3);
+    const linux = [[1, 1], [2, 2], [3, 2], [4, 2], [5, 4]];
+    const native = [[8, 4], [4, 4], [3, 3]];
+    for (const [platform, cases] of [["linux", linux], ["darwin", native], ["win32", native]]) {
+      for (const [capacity, workers] of cases) {
+        assert.equal(fixtureWorkerCount(file, platform, capacity), workers, `${platform} at capacity ${capacity}`);
+      }
     }
   });
 }
@@ -675,10 +685,9 @@ for (const [file, count] of [[operatorWorkflow, 4], [incrementalReview, 3],
   [briefsSuite, 4], ...calibratedSuites.map(file => [file, 4]), ...lineageSuites.map(file => [file, 4]),
   [readonlySuite, 4], [lowTouchSuite, 4]]) {
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
-    const runner = new URL("./test-shards.mjs", import.meta.url).href;
     const suite = new URL(file, import.meta.url).href;
     const marker = "FIXTURE_NAMES_JSON ";
-    const code = `const { fixtureNames } = await import(${JSON.stringify(runner)});
+    const code = `const { fixtureNames } = await import(${fixtureRunner});
       globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: ${count} };
       await import(${JSON.stringify(suite)});
       console.log(${JSON.stringify(marker)} + JSON.stringify(fixtureNames()));`;
@@ -696,7 +705,7 @@ for (const [file, count] of [[operatorWorkflow, 4], [incrementalReview, 3],
     const durations = names.map(name => {
       assert.ok(Object.hasOwn(fixtureDurations, name), `${file} has no recorded duration for "${name}"`);
       const duration = fixtureDurations[name];
-      assert.ok(Number.isSafeInteger(duration) && duration > 0, `Invalid duration for "${name}"`);
+      assert.ok(positiveDuration(duration), `Invalid duration for "${name}"`);
       return duration;
     });
     assert.ok(durations.length > count);
@@ -710,8 +719,7 @@ for (const [file, count] of [[operatorWorkflow, 4], [incrementalReview, 3],
       assert.ok(peak <= 130_000, `Estimated Protected Finish peak: ${peak} ms`);
       assert.ok(peak <= 1.05 * Math.min(...workers), `Protected Finish worker loads: ${workers.join(", ")}`);
     }
-    assert.equal(workers.reduce((sum, duration) => sum + duration, 0),
-      durations.reduce((sum, duration) => sum + duration, 0));
+    assert.equal(sum(workers), sum(durations));
     if (file === briefsSuite || calibratedSuites.includes(file) || lineageSuites.includes(file) ||
         file === readonlySuite || file === lowTouchSuite) {
       const expectedLoads = Array(count).fill(0);
@@ -760,27 +768,22 @@ test("Windows fixture pre-warm retries once and warns only when workers must com
     await Promise.resolve();
     backoffFinished = true;
   });
-  const prewarm = t.mock.fn(async () => {});
-  assert.equal(await prepareWindowsFixtureCache(prewarm, warn, { wait }), true);
-  assert.equal(prewarm.mock.callCount(), 1);
-  assert.equal(wait.mock.callCount(), 0);
-
   const transient = t.mock.fn(async () => {
     assert.ok(backoffFinished, "retry waits for the backoff");
   });
-  transient.mock.mockImplementationOnce(async () => { throw failure; });
-  assert.equal(await prepareWindowsFixtureCache(transient, warn, { wait }), true);
-  assert.equal(transient.mock.callCount(), 2);
-  assert.deepEqual(wait.mock.calls[0].arguments, [250]);
-  assert.equal(warn.mock.callCount(), 0);
-
-  const unavailable = t.mock.fn(async () => { throw failure; });
-  assert.equal(await prepareWindowsFixtureCache(unavailable, warn, { retryDelayMs: 0, wait }), false);
-  assert.equal(unavailable.mock.callCount(), 2);
-  assert.equal(wait.mock.callCount(), 2);
-  assert.deepEqual(wait.mock.calls[1].arguments, [0]);
-  assert.equal(warn.mock.callCount(), 1);
-  assert.match(warn.mock.calls[0].arguments[0], /compile locally: compiler unavailable/);
+  const fail = async () => { throw failure; };
+  transient.mock.mockImplementationOnce(fail);
+  for (const [compile, retryDelayMs, success, attempts, delays, warnings] of [
+    [t.mock.fn(async () => {}), undefined, true, 1, [], 0],
+    [transient, undefined, true, 2, [[250]], 0],
+    [t.mock.fn(fail), 0, false, 2, [[250], [0]], 1],
+  ]) {
+    assert.equal(await prepareWindowsFixtureCache(compile, warn, { wait, retryDelayMs }), success);
+    assert.equal(compile.mock.callCount(), attempts);
+    assert.deepEqual(wait.mock.calls.map(call => call.arguments), delays);
+    assert.equal(warn.mock.callCount(), warnings);
+    if (warnings) assert.match(warn.mock.calls[0].arguments[0], /compile locally: compiler unavailable/);
+  }
 });
 
 test("Windows fixture pre-warm publishes only a completed binary and workers reuse it",
@@ -799,43 +802,30 @@ test("Windows fixture pre-warm publishes only a completed binary and workers reu
     const contents = readFileSync(cached);
     assert.equal(contents.subarray(0, 2).toString("ascii"), "MZ");
 
-    const previous = process.env.AI_SKILLS_GIT_TEMPLATES;
-    process.env.AI_SKILLS_GIT_TEMPLATES = templates;
-    t.after(() => {
-      if (previous === undefined) delete process.env.AI_SKILLS_GIT_TEMPLATES;
-      else process.env.AI_SKILLS_GIT_TEMPLATES = previous;
-    });
+    setFixtureEnv(t, "AI_SKILLS_GIT_TEMPLATES", templates);
     const executable = await buildWindowsReviewFixture(bin, "claude", missingCompiler);
     assert.deepEqual(readFileSync(executable), contents);
     assert.equal(readFileSync(path.join(bin, "node-path.txt"), "utf8"), process.execPath);
 
-    const previousLocal = process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL;
-    process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL = "1";
-    t.after(() => {
-      if (previousLocal === undefined) delete process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL;
-      else process.env.AI_SKILLS_WINDOWS_FIXTURE_LOCAL = previousLocal;
-    });
+    setFixtureEnv(t, "AI_SKILLS_WINDOWS_FIXTURE_LOCAL", "1");
     await assert.rejects(buildWindowsReviewFixture(bin, "local", missingCompiler), { code: "ENOENT" });
     const local = await buildWindowsReviewFixture(bin, "local");
     assert.equal(readFileSync(local).subarray(0, 2).toString("ascii"), "MZ");
   });
 
 test("a timed fixture run ends with one deterministic per-file wall-time summary", () => {
-  const runner = new URL("./test-shards.mjs", import.meta.url).href;
   const filenames = ["openspec-naming.test.mjs", "native-test-scheduling.test.mjs"];
-  const code = `const { runTestFiles } = await import(${JSON.stringify(runner)});
+  const code = `const { runTestFiles } = await import(${fixtureRunner});
     process.exitCode = await runTestFiles(${JSON.stringify(filenames)});`;
-  const result = runFixtureCode(code, { ...process.env, TEST_SHARD_TIMINGS: "1" });
-  if (result.error) throw result.error;
-  assert.equal(result.status, 0, result.stderr + result.stdout);
-  const lines = result.stdout.trimEnd().split(/\r?\n/);
+  const stdout = assertSuccessfulOutput(runFixtureCode(code, { ...process.env, TEST_SHARD_TIMINGS: "1" }));
+  const lines = stdout.trimEnd().split(/\r?\n/);
   const prefix = "TEST_SHARD_TIMINGS_MS ";
   const summaries = lines.filter(line => line.startsWith(prefix));
   assert.deepEqual(summaries, lines.slice(-1));
   const timings = JSON.parse(summaries[0].slice(prefix.length));
   assert.deepEqual(Object.keys(timings), filenames.sort());
   for (const duration of Object.values(timings)) {
-    assert.ok(Number.isSafeInteger(duration) && duration > 0, duration);
+    assert.ok(positiveDuration(duration), duration);
   }
 });
 
@@ -887,56 +877,49 @@ test("the shard CLI lists filenames without running tests", () => {
 
 test("the shard CLI rejects invalid indices, totals and flags before running tests", () => {
   for (const shard of ["0/3", "4/3", "abc", "1/0", "1/3\n", `1/${allTestFiles.length + 1}`]) {
-    const { status, stdout } = runShardCli([shard, "--list", "--json"]);
-    assert.equal(status, 1, JSON.stringify(shard));
-    assert.equal(stdout, "");
+    assertRejectedCli(["--shard", shard, "--list"]);
   }
   assert.equal(runShardCli(["1/3", "--unknown"]).status, 1);
 });
 
 test("the shard CLI lists comma-separated targeted files in caller order", () => {
   const stdout = assertSuccessfulOutput(runCli([
-    "--files", "test-shard.test.mjs, ./tests/openspec-references.test.mjs,.\\tests\\openspec-metadata.test.mjs", "--list",
+    "--files", `${schedulingSuite}, ./tests/${referencesSuite},.\\tests\\${metadataSuite}`, "--list",
   ]));
-  assert.deepEqual(stdout.trimEnd().split(/\r?\n/), [
-    "test-shard.test.mjs", "openspec-references.test.mjs", "openspec-metadata.test.mjs",
-  ]);
+  assert.deepEqual(stdout.trimEnd().split(/\r?\n/), [schedulingSuite, referencesSuite, metadataSuite]);
 });
 
 test("the shard CLI combines repeated --file and --files options and emits JSON without execution", () => {
   const stdout = assertSuccessfulOutput(runCli([
-    "--file", ".\\tests\\test-shard.test.mjs",
-    "--files", "openspec-references.test.mjs",
-    "--file", "./tests/openspec-metadata.test.mjs", "--json",
+    "--file", `.\\tests\\${schedulingSuite}`,
+    "--files", referencesSuite,
+    "--file", `./tests/${metadataSuite}`, "--json",
   ]));
-  assert.deepEqual(JSON.parse(stdout), [
-    "test-shard.test.mjs", "openspec-references.test.mjs", "openspec-metadata.test.mjs",
-  ]);
+  assert.deepEqual(JSON.parse(stdout), [schedulingSuite, referencesSuite, metadataSuite]);
 });
 
 test("the shard CLI rejects invalid targeted selections before execution", () => {
+  for (const file of ["missing.test.mjs", `../tests/${schedulingSuite}`,
+    `./tests/../${schedulingSuite}`, ".\\tests\\missing.test.mjs", `./${schedulingSuite}`]) {
+    assertRejectedCli(["--file", file], /Unknown test filename/);
+  }
+  for (const file of ["tests/", "./tests/", " "]) {
+    assertRejectedCli(["--file", file], /Empty test filename/);
+  }
+  assertRejectedCli(["--files", `${schedulingSuite},,${metadataSuite}`], /Empty test filename/);
+  for (const flag of ["--file", "--files"]) {
+    assertRejectedCli([flag], new RegExp(`^Missing value for ${flag}\\s*$`));
+  }
+  const slashPath = `tests/${schedulingSuite}`;
+  const backslashPath = `tests\\${schedulingSuite}`;
   for (const [args, error] of [
-    [["--file", "missing.test.mjs"], /Unknown test filename/],
-    [["--file", "../tests/test-shard.test.mjs"], /Unknown test filename/],
-    [["--file", "./tests/../test-shard.test.mjs"], /Unknown test filename/],
-    [["--file", ".\\tests\\missing.test.mjs"], /Unknown test filename/],
-    [["--file", "./test-shard.test.mjs"], /Unknown test filename/],
-    [["--files", "test-shard.test.mjs,,openspec-metadata.test.mjs"], /Empty test filename/],
-    [["--file", "tests/"], /Empty test filename/],
-    [["--file", "./tests/"], /Empty test filename/],
-    [["--file", " "], /Empty test filename/],
-    [["--file", "test-shard.test.mjs", "--file", "tests/test-shard.test.mjs"], /Duplicate test filename/],
-    [["--files", "test-shard.test.mjs,tests\\test-shard.test.mjs"], /Duplicate test filename/],
-    [["--files", "./tests/test-shard.test.mjs,.\\tests\\test-shard.test.mjs"], /Duplicate test filename/],
-    [["--shard", "1/3", "--files", "test-shard.test.mjs"], /Cannot mix --shard/],
-    [["--file", "test-shard.test.mjs", "--shard", "1/3"], /Cannot mix --shard/],
-    [["--file"], /Missing value for --file/],
-    [["--files"], /Missing value for --files/],
+    [["--file", schedulingSuite, "--file", slashPath], /Duplicate test filename/],
+    [["--files", `${schedulingSuite},${backslashPath}`], /Duplicate test filename/],
+    [["--files", `./${slashPath},.\\${backslashPath}`], /Duplicate test filename/],
+    [["--shard", "1/3", "--files", schedulingSuite], /Cannot mix --shard/],
+    [["--file", schedulingSuite, "--shard", "1/3"], /Cannot mix --shard/],
   ]) {
-    const { status, stderr, stdout } = runCli([...args, "--json"]);
-    assert.equal(status, 1, JSON.stringify(args));
-    assert.match(stderr, error, JSON.stringify(args));
-    assert.equal(stdout, "");
+    assertRejectedCli(args, error);
   }
 });
 
