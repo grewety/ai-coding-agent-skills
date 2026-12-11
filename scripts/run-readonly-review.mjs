@@ -252,7 +252,8 @@ function claudeVerdict(report, session, live) {
         "Claude transcript session differs from the result", event);
       const info = event.rate_limit_info;
       const allowedOverage = event.type === "rate_limit_event" &&
-        info.overageStatus === "allowed" && info.isUsingOverage === true;
+        (info.overageStatus === "allowed" || info.overageStatus === "allowed_warning") &&
+        info.isUsingOverage === true;
       requireClaudeEvent(claudeEventSucceeded(event) && event.event !== "error" &&
         (info?.status !== "rejected" || allowedOverage) &&
         (event.subtype === undefined || text(event.subtype) && !/(^|[_.-])(error|failed)([_.-]|$)/i.test(event.subtype)),
@@ -454,7 +455,8 @@ async function outputPaths(options, read, roots) {
     const canonical = path.join(await realpath(path.dirname(filename)), path.basename(filename));
     need([...roots, ...worktrees].every((root) => separate(root, canonical)),
       "Review outputs must be outside source worktrees and shared Git metadata");
-    need(!await lstatIfPresent(canonical), "Review output file already exists");
+    const role = flag === "prompt-out" ? "prompt" : "verdict";
+    need(!await lstatIfPresent(canonical), `Review ${role} output file already exists (--${flag})`);
     files[flag] = canonical;
   }
   if (files.out && files["prompt-out"]) {

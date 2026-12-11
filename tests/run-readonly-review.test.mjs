@@ -106,8 +106,12 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   const dryArgs = [...args, "--dry-run", "--check-candidate", checkFile];
   const failLaunch = { launch: () => assert.fail("Dry run launched a reviewer") };
   await t.test("binds a candidate report's repository base to the resolved review base", async () => {
+    assert.notEqual(base.toUpperCase(), base);
     for (const repository of [
       { name: "repository", status: "passed", base },
+      { name: "repository", status: "passed", base: base.toUpperCase() },
+      { name: "repository", status: "passed", base: first.slice(0, 12) },
+      { name: "repository", status: "passed", base: `${first}0` },
       { name: "repository", status: "passed" },
     ]) {
       const report = { ok: true, checks: [repository] };
@@ -392,14 +396,17 @@ test("Claude accepts an explicit overage transition followed by a successful res
   const rateEvent = info => ({ ...rateLimit, rate_limit_info: { status: "rejected", ...info } });
   const parse = (event, terminal = result) => parseVerdict(JSON.stringify([init, event, terminal]), target,
     { format: "claude-json", session });
-  const overage = rateEvent({ overageStatus: "allowed", isUsingOverage: true });
-  assert.deepEqual(parse(overage), vote);
+  for (const overageStatus of ["allowed", "allowed_warning"]) {
+    const overage = rateEvent({ overageStatus, isUsingOverage: true });
+    assert.deepEqual(parse(overage), vote);
+    assert.throws(() => parse({ ...overage, is_error: true }), /unsuccessful event/);
+    assert.throws(() => parse(overage, { ...result, is_error: true }), /unsuccessful.*type=result, subtype=success/);
+  }
   for (const info of [{}, { overageStatus: "rejected", isUsingOverage: true },
+    { isUsingOverage: true }, { overageStatus: "allowed_warning", isUsingOverage: false },
     { overageStatus: "allowed", isUsingOverage: false }, { overageStatus: "allowed", isUsingOverage: "true" }]) {
     assert.throws(() => parse(rateEvent(info)), /unsuccessful event.*rate_limit_info\.status=rejected/);
   }
-  assert.throws(() => parse({ ...overage, is_error: true }), /unsuccessful event/);
-  assert.throws(() => parse(overage, { ...result, is_error: true }), /unsuccessful.*type=result, subtype=success/);
 });
 
 test("Claude transcript diagnostics expose protocol fields only", () => {
@@ -1081,10 +1088,27 @@ test("review transport uses the read-only adapters and validates mock subprocess
     await assert.rejects(runReview([...args, "--timeout-ms=" + timeout]), /positive integer/);
   }
   const output = path.join(root, "verdict.json");
-  await assert.rejects(runReview([...args, "--out", output], {
+  const promptFile = path.join(root, "prompt.txt");
+  const outputArgs = [...args, "--out", output, "--prompt-out", promptFile];
+  await assert.rejects(runReview(outputArgs, {
     launch: () => ({ format: "text", stdout: JSON.stringify(approve(target)) }),
   }), /target differs/);
   await assert.rejects(readFile(output), { code: "ENOENT" });
+  const savedPrompt = await readFile(promptFile, "utf8");
+  assert.ok(savedPrompt.length > 0);
+  const failLaunch = { launch: () => assert.fail("An output collision launched a reviewer") };
+  await assert.rejects(runReview(outputArgs, failLaunch), {
+    message: "Review prompt output file already exists (--prompt-out)",
+  });
+  assert.equal(await readFile(promptFile, "utf8"), savedPrompt);
+
+  const freshPrompt = path.join(root, "retry-prompt.txt");
+  await writeFile(output, "previous verdict\n", { flag: "wx" });
+  await assert.rejects(runReview([...args, "--out", output, "--prompt-out", freshPrompt], failLaunch), {
+    message: "Review verdict output file already exists (--out)",
+  });
+  assert.equal(await readFile(output, "utf8"), "previous verdict\n");
+  await assert.rejects(readFile(freshPrompt), { code: "ENOENT" });
   await assert.rejects(runReview(args, { launch: () => { throw new Error("transport failure"); } }), /transport failure/);
   await assert.rejects(runReview(args, { launch: async (request) => {
     await put("scripts/check.mjs", "mutated during transport\n");
