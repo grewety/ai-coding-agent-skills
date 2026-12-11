@@ -45,8 +45,8 @@ six on macOS, eight on Windows, and four elsewhere, with a minimum of one proces
 The runner SHALL use one fixture process for `--serial` and cap unsharded native
 runs at four processes or available parallelism, whichever is lower. Both SHALL
 ignore the environment override. Configured shard counts, duration estimates,
-job ordering and fixture isolation SHALL NOT depend on the override. Effective
-concurrency bounds effective per-file shards.
+job ordering and fixture isolation SHALL NOT depend on the override, except
+that effective concurrency bounds effective per-file shards.
 
 #### Scenario: Serial inventory
 
@@ -156,7 +156,7 @@ across three independently scheduled files.
 #### Scenario: Split the remaining delivery-operations fixtures
 
 - **WHEN** the runner schedules the remaining delivery-operations suite with three available shards
-- **THEN** assign each suite and imported workflow test once across three workers
+- **THEN** assign each suite test and imported workflow test once across three workers
 - **AND** direct invocation registers all tests with existing guards
 
 #### Scenario: Weight delivery-operations fixtures
@@ -449,7 +449,7 @@ one worker by calibrated duration and preserve coverage and platform guards.
 - **AND** closure progression and worktree retirement register separately
 - **AND** targeted PR-fix readiness and committed archive replay register separately
 - **AND** all discovered fixtures, including direct-edit custody, have measured durations
-- **AND** estimates cap each discovered fixture at 65,000 ms and the four-worker peak at 130,000 ms, with heaviest/lightest at most 1.05
+- **AND** estimates cap each discovered fixture at 65,000 ms and the four-worker peak at 130,000 ms, with heaviest worker at most 1.05 times the lightest
 
 ### Requirement: Independently scheduled OpenSpec integration and low-touch delivery fixtures
 
@@ -466,7 +466,7 @@ while preserving coverage and platform guards.
 
 - **WHEN** the runner selects Low-Touch Delivery
 - **THEN** candidate export and configured-reviewer seal checks register separately with isolated fixture state
-- **AND** four-worker placement uses case durations, with estimated heaviest/lightest at most 1.05
+- **AND** four-worker placement uses case durations, with estimated heaviest worker at most 1.05 times the lightest
 - **AND** direct invocation runs both cases with existing assertions
 
 ### Requirement: Independently scheduled Operator Workflow fixtures
@@ -588,7 +588,7 @@ check SHALL require every selected native job to pass on the native route.
 #### Scenario: Current shard calibration coverage
 
 - **WHEN** checking the current inventory
-- **THEN** each discovered file has distinct hosted and Blacksmith weights of at least 100 ms for Windows and macOS
+- **THEN** each discovered file has separate hosted and Blacksmith weights of at least 100 ms for Windows and macOS
 - **AND** coverage stays exact and deterministic
 
 #### Scenario: Balanced Windows CI estimates
