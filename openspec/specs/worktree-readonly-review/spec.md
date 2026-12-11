@@ -369,7 +369,8 @@ The runner SHALL verify the canonical host profile, pass only allowed environmen
 
 - **WHEN** a Windows host PATH includes whole-entry quotes, internal quotes, or quoted semicolons
 - **THEN** the runner splits at unquoted semicolons and removes matched quotes before checking lexical and canonical containment
-- **AND** it keeps semicolons within accepted entries quoted when forwarding PATH and drops an entry with unmatched quotes
+- **AND** it keeps semicolons within accepted entries quoted when forwarding PATH
+- **AND** if the PATH contains an unmatched quote, it fails closed by discarding the unfinished quoted entry through the end of the PATH input
 - **AND** on POSIX the runner treats quotes as literal path characters
 
 #### Scenario: Validate the injected refresh option
