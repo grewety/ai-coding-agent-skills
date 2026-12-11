@@ -222,10 +222,13 @@ test("candidate checks calibrated fixture registrations without executing test b
   assert.match(mismatch.errors[0],
     /first\.test\.mjs: expected 7 ms from tests\/fixture-durations\.json, actual worker sum 5 ms in tests\/fixture-shards\.json\. Update the worker estimates\./);
 
-  await put("tests/fixture-durations.json", JSON.stringify({
+  const durations = {
     shared: 2, "another shared fixture": 2, "third shared fixture": 1,
     "calibrated 1": 1, "calibrated 2": 1, "calibrated 3": 1, "calibrated 4": 1, "calibrated 5": 1,
-  }));
+  };
+  const putDurations = (manifest = durations) =>
+    put("tests/fixture-durations.json", JSON.stringify(manifest));
+  await putDurations();
   await t.test("accepts enforced suites with the exact worker counts", async () => {
     const passing = await run();
     assert.equal(passing.check?.status, "passed", passing.errors.join("\n"));
@@ -245,6 +248,21 @@ test("candidate checks calibrated fixture registrations without executing test b
     ]);
   });
 
+  for (const [file, putManifest] of [
+    ["tests/fixture-shards.json", putShards],
+    ["tests/fixture-durations.json", putDurations],
+  ]) {
+    for (const [label, manifest] of [["null", null], ["an array", []]]) {
+      await t.test(`rejects ${file} containing ${label}`, async subtest => {
+        subtest.after(() => putManifest());
+        await putManifest(manifest);
+        const { check, errors } = await run();
+        assert.equal(check?.status, "failed");
+        assert.deepEqual(errors, [file + ": expected a JSON object"]);
+      });
+    }
+  }
+
   await t.test("enforced worker count rejects a same-sum array of the wrong length", async subtest => {
     subtest.after(() => putShards());
     await putShards({ ...shards, [reviewSuite]: [2, 3] });
@@ -256,7 +274,8 @@ test("candidate checks calibrated fixture registrations without executing test b
   });
 
   for (const workers of [[2, 2, 1], [1, 1, 1, 2]]) {
-    await t.test(`rejects 3 registered fixtures with ${workers.length} workers`, async () => {
+    await t.test(`rejects 3 registered fixtures with ${workers.length} workers`, async subtest => {
+      subtest.after(() => putShards());
       await putShards({ ...shards, "first.test.mjs": workers });
       const { check, errors } = await run();
       assert.equal(check?.status, "failed");
@@ -268,7 +287,6 @@ test("candidate checks calibrated fixture registrations without executing test b
       ), errors[0]);
     });
   }
-  await putShards();
 
   const legacySuite = "tests/delivery-runtime.test.mjs";
   const legacySource = await readFile(path.join(repo, legacySuite), "utf8");
