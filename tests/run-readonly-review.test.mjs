@@ -63,27 +63,31 @@ async function fixture(t) {
 }
 
 test("dry run pins exact revisions and prepares deterministic committed inventory", async (t) => {
-  const { root, repo, put, git, args, base, head } = await fixture(t);
+  const { root, repo, put, git, args, base, first, head } = await fixture(t);
+  const calls = [];
+  const observeAncestry = {
+    onAncestryCheck(gitArgs) {
+      calls.push(gitArgs.slice());
+      gitArgs.pop();
+      return Buffer.from("ok");
+    },
+    launch: () => assert.fail("Dry run launched a reviewer"),
+  };
   await t.test("terminates the ancestry range before Git can interpret it as a long path", async () => {
     const range = base + ".." + head;
-    const calls = [];
-    // The injected Git read enforces the argument invariant on every platform.
-    await runReview([...args, "--dry-run"], {
-      readAncestry: (...gitArgs) => {
-        calls.push(gitArgs);
-        return Buffer.from(head + "\n");
-      },
-      launch: () => assert.fail("Dry run launched a reviewer"),
-    });
-    assert.deepEqual(calls, [["rev-list", "--max-count=1", "--ancestry-path", range, "--"]]);
+    const revList = (range) => ["rev-list", "--max-count=1", "--ancestry-path", range, "--"];
+    const priorFile = path.join(root, "ancestry-prior.json");
+    await writeFile(priorFile, JSON.stringify(approve(first)));
+    await runReview([...args, "--dry-run"], observeAncestry);
+    assert.deepEqual(calls.splice(0), [revList(range)]);
+    await runReview([...args, "--dry-run", "--prior-head", first, "--prior-review", priorFile], observeAncestry);
+    assert.deepEqual(calls.splice(0), [revList(range), revList(first + ".." + head), revList(base + ".." + first)]);
 
     // Real Git exercises native Windows MAX_PATH when resolving the range.
     const worktree = path.join(root, "w".repeat(Math.max(1, 190 - root.length - 1)));
     assert.ok(worktree.length + 1 + range.length > 260);
     git("worktree", "add", "--detach", "--quiet", worktree, head);
-    const result = await runReview(["--repo", worktree, "--base", base, "--dry-run"], {
-      launch: () => assert.fail("Dry run launched a reviewer"),
-    });
+    const result = await runReview(["--repo", worktree, "--base", base, "--dry-run"], observeAncestry);
     assert.equal(result.preDigest.base, base);
     assert.equal(result.preDigest.head, head);
   });
@@ -104,6 +108,8 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   assert.equal(preDigest.base, base);
   const siblingBase = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", base, "-m", "Sibling merge");
   git("update-ref", "refs/remotes/origin/main", siblingBase);
+  await assert.rejects(runReview(["--repo", repo, "--base", "origin/main", "--dry-run"], observeAncestry),
+    /--base is not an ancestor of --head/);
   const diverged = spawnSync(process.execPath, [cli, "--repo", repo, "--base", "origin/main",
     "--head", head, "--dry-run"], { encoding: "utf8" });
   assert.equal(diverged.status, 1);
