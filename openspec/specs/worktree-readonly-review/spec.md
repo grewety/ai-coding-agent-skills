@@ -363,8 +363,14 @@ The runner SHALL verify the canonical host profile, pass only allowed environmen
 - **WHEN** starting the default refresh child
 - **THEN** the runner allowlists the canonical profile, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `SystemRoot`, `PATH`, `TEMP`, `TMP`, uppercase and lowercase HTTP and HTTPS proxy and bypass variables, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`
 - **AND** forwarded paths are absolute and remain outside the review checkout and both Git metadata directories before and after canonical resolution
-- **AND** on Windows the runner removes matched surrounding double quotes from `PATH` entries before applying the path checks
 - **AND** the runner excludes unrelated variables, API keys, and OAuth token overrides
+
+#### Scenario: Interpret quoted host search paths
+
+- **WHEN** a Windows host PATH includes whole-entry quotes, internal quotes, or quoted semicolons
+- **THEN** the runner splits at unquoted semicolons and removes matched quotes before checking lexical and canonical containment
+- **AND** it keeps semicolons within accepted entries quoted when forwarding PATH and drops an entry with unmatched quotes
+- **AND** on POSIX the runner treats quotes as literal path characters
 
 #### Scenario: Validate the injected refresh option
 
@@ -381,6 +387,11 @@ The runner SHALL verify the canonical host profile, pass only allowed environmen
 ### Requirement: Review range ancestry diagnostics
 
 The runner SHALL validate ancestry between the resolved base, candidate and optional prior review commits before preparing a review.
+
+#### Scenario: Resolve an ancestry range in a long worktree path
+
+- **WHEN** the runner checks ancestry between distinct resolved review commits
+- **THEN** it passes a trailing `--` to `git rev-list` so Git handles the range only as revisions, even when testing it as a filename would exceed Windows path limits
 
 #### Scenario: The base diverges from the candidate
 
