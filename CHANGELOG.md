@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Recover byte headroom in the wiki CLI, overlap checks, and environment
+  probe. Update `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.16.5
+  and `delivery-operations` to 1.23.6.
+
 - Recover byte headroom in four reviewer scripts by sharing worktree,
   spend ledger, receipt replay, and packet export helpers. Update
   `autonomous-implementation-review` to 0.38.12 and

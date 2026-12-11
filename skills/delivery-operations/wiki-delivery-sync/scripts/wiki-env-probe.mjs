@@ -8,6 +8,7 @@ import { assertContainedPath, readBytes } from "./record-io.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
 import { boundRepositoryState, privateSafe, readBindings, verifyRoot } from "./scaffold-paths.mjs";
 import { checkVault } from "./wiki-check.mjs";
+import { workspaceOverview } from "./wiki-help.mjs";
 
 const localNote = "_meta/local.md";
 const hostNote = "host.json";
@@ -34,17 +35,17 @@ function probeContext(options) {
   const paths = options.paths ?? (windows ? path.win32 : path.posix);
   const get = (name) => env[name] ?? (windows ? Object.entries(env)
     .find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] : undefined);
-  const childEnv = Object.fromEntries(["PATH", "SystemRoot", "WINDIR"].flatMap((key) =>
-    get(key) ? [[key, get(key)]] : []));
+  const pickEnv = (keys) => Object.fromEntries(keys.flatMap((key) => get(key) ? [[key, get(key)]] : []));
+  const childEnv = pickEnv(["PATH", "SystemRoot", "WINDIR"]);
   Object.assign(childEnv, { NO_COLOR: "1", CI: "1", DO_NOT_TRACK: "1", DISABLE_TELEMETRY: "1",
     DISABLE_AUTOUPDATER: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_OPTIONAL_LOCKS: "0",
     PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" });
   const localEnv = { ...childEnv, HOME: home, ...(windows ? { USERPROFILE: home } : {}) };
-  const runtimeEnv = { ...localEnv, ...Object.fromEntries([
+  const runtimeEnv = { ...localEnv, ...pickEnv([
     "APPDATA", "LOCALAPPDATA", "USERNAME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
     "TMPDIR", "TEMP", "TMP", "HC_SESSION", "HC_SOCKET", "HERDR_SESSION", "HERDR_SOCKET_PATH",
     "CLAUDE_CONFIG_DIR", "CODEX_HOME", "HERMES_HOME", "ORCA_USER_DATA_PATH", "ORCA_DEV_REPO_ROOT",
-  ].flatMap((key) => get(key) ? [[key, get(key)]] : [])) };
+  ]) };
   const run = (file, args, { cwd, git = false, runtime = false, core = false, captureStderr = false } = {}) => attempt(() => command(file, args, {
     // On Windows Core resolves its named pipe independently of its state directory.
     // Point state at an existing file so even an autostart attempt cannot create state.
@@ -65,6 +66,14 @@ function shellName({ get, paths, windows }) {
 
 const windowsApps = /[\\/]WindowsApps(?:[\\/]|$)/i;
 
+function isExecutable(file, filesystem, windows) {
+  return attempt(() => {
+    if (!filesystem.statSync(file).isFile()) return false;
+    if (!windows) filesystem.accessSync(file, fs.constants.X_OK);
+    return true;
+  }, false);
+}
+
 function* executables(name, { get, absolute, paths, windows, filesystem }, directOnly = false) {
   const suffixes = windows ? (directOnly ? [".exe"] : [".exe", ".com", ".cmd", ".bat", ".ps1"]) : [""];
   for (const raw of (get("PATH") ?? "").split(paths.delimiter)) {
@@ -73,11 +82,7 @@ function* executables(name, { get, absolute, paths, windows, filesystem }, direc
     if (!absolute(dir) || (windows && windowsApps.test(paths.normalize(dir)))) continue;
     for (const suffix of suffixes) {
       const file = paths.join(dir, name + suffix);
-      if (attempt(() => {
-        if (!filesystem.statSync(file).isFile()) return false;
-        if (!windows) filesystem.accessSync(file, fs.constants.X_OK);
-        return true;
-      }, false)) yield file;
+      if (isExecutable(file, filesystem, windows)) yield file;
     }
   }
 }
@@ -91,8 +96,7 @@ function directExecutable(file, context) {
 }
 
 function toolRecord(command, context, file = executable(command, context), options) {
-  const canRun = directExecutable(file, context);
-  const result = canRun ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
+  const result = directExecutable(file, context) ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
   const output = result.stdout?.trim();
   // Return one numeric version, never banners, stderr, build metadata or arbitrary output.
   const version = result.status === 0 && !result.error ?
@@ -105,11 +109,8 @@ function linuxOrcaRecord(context) {
   const candidates = [get("ORCA_CLI_COMMAND"), get("ORCA_DEV_REPO_ROOT") ? "orca-dev" : null, "orca-ide"];
   for (const selector of candidates) {
     if (!selector || selector === "orca") continue;
-    const file = absolute(selector) ? attempt(() => {
-      if (!filesystem.statSync(selector).isFile()) return null;
-      filesystem.accessSync(selector, fs.constants.X_OK);
-      return selector;
-    }) : /^[a-z0-9][a-z0-9._-]*$/i.test(selector) ? executable(selector, context) : null;
+    const file = absolute(selector) ? isExecutable(selector, filesystem, false) && selector :
+      /^[a-z0-9][a-z0-9._-]*$/i.test(selector) ? executable(selector, context) : null;
     if (!file) continue;
     const resolved = filesystem.realpathSync ? attempt(() => filesystem.realpathSync(file)) : file;
     if (!resolved || resolved === "/usr/bin/orca" || resolved === "/bin/orca") continue;
@@ -132,8 +133,7 @@ function multiplexerRecord(name, context) {
 
 function worktrunkRecord(context, herdrEntry) {
   const { filesystem, windows, paths } = context;
-  const plugins = herdrEntry.path ?
-    runtimeRows(runtimeJson(herdrEntry, ["plugin", "list", "--json"], context), "plugins") : null;
+  const plugins = herdrEntry.path ? runtimeList(herdrEntry, "plugin", context) : null;
   const herdrPlugin = {
     detected: Boolean(plugins?.some(({ plugin_id }) => ["worktrunk", "herdr-worktrunk"].includes(plugin_id))),
     source: plugins ? "herdr-plugin-list" : null,
@@ -184,8 +184,7 @@ function readLocalFile(base, target, context, maxSize = limit) {
 }
 
 function privateFile(base, target, context) {
-  const present = context.absolute(base) && Boolean(attempt(() =>
-    privateLeaf(context.paths.join(base, target), context)));
+  const present = context.absolute(base) && Boolean(attempt(() => privateLeaf(context.paths.join(base, target), context)));
   return { present, bytes: present ? attempt(() => readLocalFile(base, target, context)) : null };
 }
 
@@ -241,8 +240,8 @@ function standaloneRoots(project, { paths, windows, get, absolute, home }) {
 
 function hostSummary(configRoot, context) {
   const file = configRoot ? context.paths.join(configRoot, hostNote) : null;
-  const observed = privateFile(configRoot, hostNote, context);
-  const data = observed?.bytes ? attempt(() => JSON.parse(observed.bytes)) : null;
+  const { present, bytes } = privateFile(configRoot, hostNote, context);
+  const data = bytes ? attempt(() => JSON.parse(bytes)) : null;
   const schemaVersion = Number.isSafeInteger(data?.schemaVersion) && data.schemaVersion > 0 ? data.schemaVersion : null;
   const reviewerClient = reviewerClients.includes(data?.reviewer?.client) ? data.reviewer.client : null;
   const model = data?.reviewer?.model;
@@ -252,7 +251,7 @@ function hostSummary(configRoot, context) {
   const publicFields = { schemaVersion, reviewerClient, reviewerModel };
   const configurationSha256 = schemaVersion ?
     createHash("sha256").update(JSON.stringify(publicFields)).digest("hex") : null;
-  return { present: Boolean(observed?.present), path: file, ...publicFields, configurationSha256 };
+  return { present, path: file, ...publicFields, configurationSha256 };
 }
 
 function noteOwnership(body) {
@@ -312,11 +311,18 @@ function localPathMatch(candidate, root, context) {
   return context.absolute(candidate) && context.absolute(root) && sameNativePath(candidate, root, context.paths);
 }
 
+function runtimeStatus(entry, observed) {
+  return !entry.path ? "missing" : observed ? "reachable" : "runtime_unavailable";
+}
+
+function runtimeList(entry, name, context) {
+  return runtimeRows(runtimeJson(entry, [name, "list", "--json"], context), name + "s");
+}
+
 function inspectOrca(entry, context) {
-  if (!entry.path) return { status: "missing", repos: null, worktrees: null };
-  const repos = runtimeRows(runtimeJson(entry, ["repo", "list", "--json"], context), "repos");
-  const worktrees = repos ? runtimeRows(runtimeJson(entry, ["worktree", "list", "--json"], context), "worktrees") : null;
-  return { status: repos && worktrees ? "reachable" : "runtime_unavailable", repos, worktrees };
+  const repos = entry.path ? runtimeList(entry, "repo", context) : null;
+  const worktrees = repos ? runtimeList(entry, "worktree", context) : null;
+  return { status: runtimeStatus(entry, repos && worktrees), repos, worktrees };
 }
 
 function inspectHerdr(entry, inventory, context) {
@@ -340,7 +346,7 @@ function inspectHerdr(entry, inventory, context) {
     rows = herdrWorkspaces(runtimeCommand(entry, ["workspace", "list"], context), context);
   }
   const integrations = Object.fromEntries(agents.map((agent) => [agent, statuses.get(agent) ?? "unverified"]));
-  return { mode, status: !entry.path ? "missing" : rows ? "reachable" : "runtime_unavailable", integrations, rows };
+  return { mode, status: runtimeStatus(entry, rows), integrations, rows };
 }
 
 function orcaProject(root, observation, context) {
@@ -374,15 +380,18 @@ function trackedOrcaHook(root, context) {
 }
 
 function setupHints(files) {
+  const pnpm = files.includes("pnpm-lock.yaml");
+  const npm = files.includes("package-lock.json");
+  const nodeSetup = pnpm && npm ? "Confirm which Node lockfile and package manager the repo owns." :
+    pnpm ? "pnpm install --offline --frozen-lockfile --ignore-scripts" :
+    npm ? "npm ci --offline --ignore-scripts" :
+    files.includes("package.json") && "Confirm the Node package manager and lockfile before setup.";
   return [
-    ...(files.some((file) => ["package.json", "pnpm-lock.yaml", "package-lock.json"].includes(file)) ?
-      [files.includes("pnpm-lock.yaml") && files.includes("package-lock.json") ? "Confirm which Node lockfile and package manager the repo owns." :
-        files.includes("pnpm-lock.yaml") ? "pnpm install --offline --frozen-lockfile --ignore-scripts" :
-          files.includes("package-lock.json") ? "npm ci --offline --ignore-scripts" : "Confirm the Node package manager and lockfile before setup."] : []),
-    ...(files.includes("pyproject.toml") ? ["python -m venv .venv (create only when absent)"] : []),
-    ...(files.includes("Cargo.toml") ? ["cargo metadata --offline --locked --format-version 1"] : []),
-    ...(files.includes("go.mod") ? ["go version (verify the pinned toolchain with GOTOOLCHAIN=local)"] : []),
-  ];
+    nodeSetup,
+    files.includes("pyproject.toml") && "python -m venv .venv (create only when absent)",
+    files.includes("Cargo.toml") && "cargo metadata --offline --locked --format-version 1",
+    files.includes("go.mod") && "go version (verify the pinned toolchain with GOTOOLCHAIN=local)",
+  ].filter(Boolean);
 }
 
 function isBelow(dir, file, { absolute, paths }) {
@@ -395,18 +404,20 @@ function worktreePolicy(root, { wiki, checkoutVerified, configuredMode, worktree
   const availableRoot = checkoutVerified ? root : null;
   const { registered, externalWorktreeVisibility, localHookDetected, worktrees } =
     orcaProject(availableRoot, orca, context);
+  const core = herdr.mode === "windows-core";
+  const cwd = (row) => row.cwd ?? row.root_cwd;
   const herdrMatched = herdr.rows?.some((row) => {
-    if (herdr.mode === "windows-core" && (row.on || row.machine ||
+    if (core && (row.on || row.machine ||
       (typeof row.address === "string" && row.address.includes("/")))) return false;
-    return localPathMatch(row.cwd ?? row.root_cwd, availableRoot, context);
+    return localPathMatch(cwd(row), availableRoot, context);
   });
-  const herdrRegistration = herdrMatched === false &&
-    herdr.rows.some((row) => !context.absolute(row.cwd ?? row.root_cwd)) ? null : herdrMatched;
+  const herdrRegistration = herdrMatched === false && herdr.rows.some((row) => !context.absolute(cwd(row))) ? null : herdrMatched;
   const toolchainManifests = !wiki && availableRoot ? manifests.filter((file) =>
-    attempt(() => privateLeaf(context.paths.join(availableRoot, file), context)?.isFile(), false)) : [];
+    attempt(() => privateLeaf(context.paths.join(availableRoot, file), context)?.isFile())) : [];
+  const worktreePath = (row) => row.path ?? row.worktreePath;
   const detectedModes = new Set();
   for (const row of worktrees ?? []) {
-    const file = row.path ?? row.worktreePath;
+    const file = worktreePath(row);
     if (!context.absolute(file) || localPathMatch(file, root, context)) continue;
     if (row.ownership === "orca-managed" || row.managedByOrca === true ||
         row.isOrcaManaged === true || row.source === "orca") detectedModes.add("orca-managed");
@@ -420,13 +431,13 @@ function worktreePolicy(root, { wiki, checkoutVerified, configuredMode, worktree
     recommendedMode: mode === "unconfigured" ? "external-adr005" : null,
     ownershipConflict: !wiki && (detectedModes.size > 1 || Boolean(configuredMode && detectedMode && configuredMode !== detectedMode)),
     ...(wiki ? { linkedWorktreeWarning: Boolean(worktrees && (worktrees.length > 1 || worktrees.some((row) => {
-      const file = row.path ?? row.worktreePath;
+      const file = worktreePath(row);
       return row.isMain === false || (context.absolute(file) && !localPathMatch(file, root, context));
     }))) } : {}),
     orca: { registered: availableRoot ? registered : null, externalWorktreeVisibility,
       localHookDetected, worktreeCount: worktrees?.length ?? null },
-    herdr: { registered: availableRoot && herdr.mode === "posix-standalone" ? herdrRegistration ?? null : null,
-      coreTerminalObserved: availableRoot && herdr.mode === "windows-core" ? herdrMatched ?? null : null },
+    herdr: { registered: availableRoot && !core ? herdrRegistration ?? null : null,
+      coreTerminalObserved: availableRoot && core ? herdrMatched ?? null : null },
     toolchainManifests,
     setupHook: {
       repoTracked, localHookDetected,
@@ -466,12 +477,13 @@ function vaultObservation(root, context, hooks) {
   const baselineRecorded = vault.baselineStatus === "recorded";
   const hooksConfigured = hooksPath === ".githooks";
   const wikiCheckOk = Boolean(checks && checks.length === 0 && local.state.bodyState !== "unverified");
-  const pendingActions = [];
-  if (!vault.scaffolded) pendingActions.push("Preview wiki init or reconcile runtime ownership.");
-  if (!baselineRecorded) pendingActions.push("Check baseline provenance with doctor.");
-  if (!hooksConfigured) pendingActions.push("Review the vault's core.hooksPath with doctor.");
-  if (!wikiCheckOk) pendingActions.push("Resolve findings from wiki-check --strict and recheck private bindings.");
-  if (local.state.bodyState !== "populated") pendingActions.push("Review a private onboarding note with the operator.");
+  const pendingActions = [
+    !vault.scaffolded && "Preview wiki init or reconcile runtime ownership.",
+    !baselineRecorded && "Check baseline provenance with doctor.",
+    !hooksConfigured && "Review the vault's core.hooksPath with doctor.",
+    !wikiCheckOk && "Resolve findings from wiki-check --strict and recheck private bindings.",
+    local.state.bodyState !== "populated" && "Review a private onboarding note with the operator.",
+  ].filter(Boolean);
   return { vault, rootVerified: Boolean(canonical), local,
     verification: { wikiCheckOk, hooksConfigured, baselineRecorded, pendingActions } };
 }
@@ -479,13 +491,14 @@ function vaultObservation(root, context, hooks) {
 export function envProbe(root, hooks = {}) {
   const context = probeContext(hooks);
   const { vault, rootVerified, local, verification } = vaultObservation(root, context, hooks);
-  const inventory = Object.fromEntries(tools.map((name) => [name, toolRecord(name, context)]));
+  const collect = (names, probe) => Object.fromEntries(names.map((name) => [name, probe(name, context)]));
+  const inventory = collect(tools, toolRecord);
   if (inventory.python.status === "missing") {
     const alternate = toolRecord(context.windows ? "py" : "python3", context);
     if (alternate.status === "found") inventory.python = alternate;
   }
   const { verifyPrivate = privateSafe, repositoryState = boundRepositoryState } = hooks;
-  const multiplexerInventory = Object.fromEntries(multiplexers.map((name) => [name, multiplexerRecord(name, context)]));
+  const multiplexerInventory = collect(multiplexers, multiplexerRecord);
   const orca = inspectOrca(multiplexerInventory.orca, context);
   const herdrEntry = multiplexerInventory[context.windows ? "hc" : "herdr"];
   const herdr = inspectHerdr(herdrEntry, inventory, context);
@@ -499,15 +512,16 @@ export function envProbe(root, hooks = {}) {
   const projects = entries.map((binding, index) => {
     const { project_key, repository, repository_root, repository_host } = binding;
     const roots = standaloneRoots(project_key, context);
-    const checkoutVerified = index === 0 ? rootVerified : context.absolute(repository_root) &&
+    const wiki = index === 0;
+    const checkoutVerified = wiki ? rootVerified : context.absolute(repository_root) &&
       attempt(() => repositoryState(repository_root, repository, repository_host)) === "verified";
-    const reciprocalPointerStatus = index === 0 ? "not-applicable" : checkoutVerified ?
+    const reciprocalPointerStatus = wiki ? "not-applicable" : checkoutVerified ?
       reciprocalPointer(vault.root, binding, context, verifyPrivate) : "checkout-unverified";
-    if (index && reciprocalPointerStatus !== "verified") {
+    if (!wiki && reciprocalPointerStatus !== "verified") {
       verification.pendingActions.push(`Verify the reciprocal private pointer for ${project_key}.`);
     }
     const policy = worktreePolicy(repository_root, {
-      wiki: index === 0, checkoutVerified, configuredMode: local.ownership.get(project_key),
+      wiki, checkoutVerified, configuredMode: local.ownership.get(project_key),
       worktreesRoot: roots.worktreesRoot, orca, herdr,
     }, context);
     if (policy.linkedWorktreeWarning) {
@@ -519,60 +533,6 @@ export function envProbe(root, hooks = {}) {
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },
     vault, tools: inventory, multiplexers: { ...multiplexerInventory, workspaces, worktrunk },
     ssh: sshAgent(context), projects, localConfig: local.state, verification };
-}
-
-function workspaceOverview(workspaces, projects) {
-  if (!workspaces) return ["- Optional — not configured."];
-  const { orca, herdr } = workspaces;
-  const label = (state) => state === null ? "unverified" : state ? "registered" : "not registered";
-  const actions = new Set();
-  const details = [];
-  for (const { project_key, worktreePolicy: policy } of projects) {
-    const registration = herdr.mode === "windows-core" ?
-      (policy.herdr.coreTerminalObserved === true ? "local Core terminal observed" : "Desktop workspace unverified") :
-      label(policy.herdr.registered);
-    details.push(`- ${project_key}: Orca ${label(policy.orca.registered)}, external worktree visibility ${policy.orca.externalWorktreeVisibility ?? "unverified"}, Herdr ${registration}.`,
-      `  Ownership: ${policy.mode}${policy.recommendedMode ? ` (recommended: ${policy.recommendedMode})` : ""}.`);
-    if (policy.toolchainManifests.length) details.push(`  Manifests: ${policy.toolchainManifests.join(", ")}.`);
-    const { repoTracked, localHookDetected, recommendedCommands } = policy.setupHook;
-    if (repoTracked) details.push("  Setup hook detected in tracked orca.yaml. Review the script in the target checkout.");
-    if (localHookDetected) details.push("  Local Orca setup hook detected. Review its command in Repository settings.");
-    if (!repoTracked && !localHookDetected && recommendedCommands.length) {
-      details.push(`  Suggested setup checks after approval: ${recommendedCommands.join(" / ")}.`);
-      if (orca.status !== "missing") {
-        details.push("  A local hook needs a one-time paste in Orca Settings → Repository → Worktree Hooks.");
-      }
-    }
-    if (orca.status !== "missing" && project_key !== "wiki" && (repoTracked || localHookDetected)) {
-      details.push("  For an approved Orca-owned create, use --setup run after reviewing the selected hook.");
-    }
-    if (policy.ownershipConflict) actions.add(`Reconcile conflicting worktree ownership for ${project_key}.`);
-    if (orca.status !== "missing" && policy.orca.registered !== true) {
-      actions.add(`Verify Orca registration for ${project_key} before proposing any registration change.`);
-    }
-    if (herdr.status !== "missing" && policy.herdr.registered !== true) {
-      actions.add(`Verify the exact Herdr workspace for ${project_key} in the selected session or Desktop UI.`);
-    }
-    if (project_key !== "wiki" && (policy.mode === "unconfigured" || (!repoTracked && !localHookDetected))) {
-      actions.add(`Confirm the worktree owner, visibility and setup hook for ${project_key} separately.`);
-    }
-  }
-  for (const [agent, state] of Object.entries(herdr.integrations)) {
-    if (state === "missing") actions.add(`Preview herdr integration install ${agent} and confirm the host change separately.`);
-  }
-  if (orca.status === "runtime_unavailable") actions.add("Check the running Orca app and CLI registration, then rerun the probe.");
-  if (herdr.status === "runtime_unavailable") actions.add("Check the selected Herdr runtime and client binding, then rerun the probe.");
-  if (herdr.status !== "missing" && Object.values(herdr.integrations).includes("unverified")) {
-    actions.add("Verify unknown Herdr integrations on the host before proposing any installation.");
-  }
-  return [
-    `- Orca (${orca.command}): ${orca.status}.`,
-    `- Herdr (${herdr.command}, ${herdr.mode}): ${herdr.status}.`,
-    `- Herdr integrations for installed CLIs: ${Object.entries(herdr.integrations)
-      .map(([agent, state]) => `${agent} (${state})`).join(", ") || "none observed"}.`,
-    ...details,
-    ...(actions.size ? ["- Manual UI or host steps if you opt in", ...[...actions].map((action) => `  - [ ] ${action}`)] : []),
-  ];
 }
 
 export function renderOverview({ vault, localConfig, projects, tools, multiplexers, ssh, platform, verification }) {
