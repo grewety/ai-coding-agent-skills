@@ -9,13 +9,31 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note,
-  privateFixtureDirectory, read, registerProject, repoPair, run, scratch, setupProviderProbe, skills,
+  privateFixtureDirectory, read, registerProject, removeScratch, repoPair, run, scratch, setupProviderProbe, skills,
   snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
 import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
+
+fixtureTest("scratch cleanup removes nested Git files and enables native filesystem retries", async t => {
+  const root = await scratch(t);
+  const pack = path.join(root, "vault", ".git", "objects", "pack");
+  await mkdir(pack, { recursive: true });
+  await writeFile(path.join(pack, "test.pack"), "fixture data");
+
+  await removeScratch(root);
+  assert.equal(await exists(root), false);
+
+  // Node handles ENOTEMPTY, EBUSY and EPERM when these retry options are set.
+  const remove = t.mock.fn();
+  await removeScratch(root, remove);
+  assert.equal(remove.mock.callCount(), 1);
+  assert.deepEqual(remove.mock.calls[0].arguments, [
+    root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 },
+  ]);
+});
 
 function decisionInput(letter = "A") {
   return { changeId: exampleId, gateType: "finish", summary: "Review the verified candidate",
@@ -618,7 +636,7 @@ fixtureTest("private Driver briefs preserve literal bytes, quote paths and bind 
   const { prepareDriverPrompt } = await loadSupervisor("driver-prompt");
   const root = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "brief-$'")));
   privateFixtureDirectory(root);
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeScratch(root));
   const directory = path.join(root, "changes", exampleId);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const options = { recordsRoot: root, change: exampleId, request: "request-1",
@@ -643,7 +661,7 @@ fixtureTest("descriptor publication preserves destination and rejects hard-linke
   const { publishBytes, readBytes, unlinkPublishedStage } = await loadSupervisor("record-io");
   const directory = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "record-")));
   privateFixtureDirectory(directory);
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => removeScratch(directory));
   const file = path.join(directory, "record");
   const alias = path.join(directory, "alias");
   publishBytes(file, Buffer.from("original"));
@@ -781,7 +799,7 @@ fixtureTest("retirement retries after an ambiguous terminal close and never fall
 fixtureTest("Core retirement removes only the owned terminal and quarantines eligible scratch", async t => {
   const { retireDriver } = await loadSupervisor("driver-retirement");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "retirement-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeScratch(root));
   const source = path.join(root, "active", "attempt");
   const destination = path.join(root, "quarantine", "attempt");
   for (const directory of [path.dirname(source), path.dirname(destination), source]) {
@@ -831,7 +849,7 @@ fixtureTest("Core retirement removes only the owned terminal and quarantines eli
 fixtureTest("companion preflight retains literal coupling and blocks unresolved plan scope", async t => {
   const { companionPreflight } = await loadSupervisor("companion-preflight");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "companion-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeScratch(root));
   const projectFile = path.join(root, "PROJECT.md");
   await writeFile(projectFile, "---\nparallel_companions: README.md\n---\n");
   const repo = fileURLToPath(new URL("../", import.meta.url)).replace(/[\\/]$/, "");
@@ -933,7 +951,7 @@ fixtureTest("exact-head watch waits for a late Deep Review and squash refuses dr
 fixtureTest("delivery watch runs from a private copy and rejects a drifted dependency", async t => {
   const { invokeDeliveryWatch } = await loadSupervisor("driver-closeout");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "watch-copy-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeScratch(root));
   const pkg = path.join(root, "package");
   const records = path.join(root, "records");
   await mkdir(pkg, { mode: 0o700 });
@@ -964,7 +982,7 @@ fixtureTest("delivery watch runs from a private copy and rejects a drifted depen
 fixtureTest("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "herdr-stdin-")));
   privateFixtureDirectory(root);
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeScratch(root));
   const runner = fileURLToPath(new URL("release-train-supervisor/scripts/herdr-windows-run.mjs", skills));
   const attempt = "fixture-attempt";
   const promptFile = path.join(root, "instruction.txt");

@@ -54,9 +54,13 @@ $directory.SetAccessControl($acl)
   return directory;
 }
 
+export function removeScratch(target, remove = rm) {
+  return remove(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+}
+
 async function scratch(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "delivery-operations-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => removeScratch(directory));
   return realpathSync.native(directory);
 }
 
