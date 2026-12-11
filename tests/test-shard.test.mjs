@@ -908,7 +908,7 @@ test("the shard CLI rejects invalid targeted selections before execution", () =>
   }
   assertRejectedCli(["--files", `${schedulingSuite},,${metadataSuite}`], /Empty test filename/);
   for (const flag of ["--file", "--files"]) {
-    assertRejectedCli([flag], /Missing value for --file/);
+    assertRejectedCli([flag], new RegExp(`^Missing value for ${flag}\\s*$`));
   }
   const slashPath = `tests/${schedulingSuite}`;
   const backslashPath = `tests\\${schedulingSuite}`;
