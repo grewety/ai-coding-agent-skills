@@ -73,6 +73,15 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
     },
     launch: () => assert.fail("Dry run launched a reviewer"),
   };
+  await t.test("rejects the review when the ancestry observer throws", async () => {
+    const failure = new Error("Ancestry observer failed");
+    const observeAncestryArgs = t.mock.fn(() => { throw failure; });
+    const launch = t.mock.fn();
+    await assert.rejects(runReview(args, { onAncestryCheck: observeAncestryArgs, launch }),
+      error => error === failure);
+    assert.equal(observeAncestryArgs.mock.callCount(), 1);
+    assert.equal(launch.mock.callCount(), 0);
+  });
   await t.test("terminates the ancestry range before Git can interpret it as a long path", async () => {
     const range = base + ".." + head;
     const revList = (range) => ["rev-list", "--max-count=1", "--ancestry-path", range, "--"];
