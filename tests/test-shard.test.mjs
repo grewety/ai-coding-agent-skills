@@ -191,12 +191,15 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   const wave71Hotspots = [lineageSuites[1], "delivery-operations-briefs.test.mjs",
     "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"];
   for (const cohort of [wave69Hotspots, wave71Hotspots, wave55Hotspots, wave48WindowsHotspots,
-    directReviewSuites, lineageSuites, [lowTouchSuite, "review-candidate.test.mjs"]]) {
+    directReviewSuites, lineageSuites, [lowTouchSuite, "review-candidate.test.mjs"],
+    ["protected-finish.test.mjs", "delivery-runtime.test.mjs"]]) {
     const placements = cohort.map(name => shards.findIndex(files => files.includes(name)));
     assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
     assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
   }
-  assertShardBalance(shards, "win32", 1.10, 115_000, 0.17);
+  assertShardBalance(shards, "win32", 1.03, 90_000, 0);
+  const summedWork = shards.map(files => files.reduce((total, file) => total + blacksmithWindows.weightsMs[file], 0));
+  assert.ok(Math.max(...summedWork) <= 177_000, `Median-weight summed work in ms: ${summedWork.join(", ")}`);
 });
 
 for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
