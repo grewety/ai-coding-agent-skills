@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import * as nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -121,7 +121,10 @@ test("recursive cleanup guard requires positive integer retry literals", async t
   for (const value of ["Infinity", "NaN", "undefined"]) {
     await put(`tests/${value}.mjs`, `await rm(root, { recursive: true, maxRetries: ${value} });`);
   }
-  const invalidExpressions = ["void 0", "void retryCount", "[]", "({})", "-0", "-(1)", "-retryCount"];
+  const invalidExpressions = [
+    "void 0", "void retryCount", "[]", "({})", "-0", "-(1)", "-retryCount",
+    "+[]", "+void 0", "+-1", "+1", "~0", "!0", "(x, 0)", "((x, 1))",
+  ];
   await put("scripts/expressions.mjs", invalidExpressions.map(value =>
     `rmSync(root, { recursive: true, maxRetries: ${value} });`).join("\n"));
   const messages = [];
@@ -147,7 +150,10 @@ test("extracted recursive cleanup scanner reads regular sources and reports timi
   const fail = t.mock.fn();
   const warn = t.mock.fn();
   const times = [0, 100, 100, 201];
-  const now = () => times.shift();
+  const now = () => {
+    assert.equal(read.mock.callCount(), times.length > 2 ? 1 : 2);
+    return times.shift();
+  };
   const report = { fail, warn };
   assert.deepEqual(await scanRecursiveCleanup(repo, report, read, now), { files: 1, durationMs: 100 });
   assert.equal(warn.mock.callCount(), 0);
@@ -167,14 +173,20 @@ test("recursive cleanup read failures omit absolute paths and raw messages", asy
   const { repo, put } = await fixture(t);
   await put("scripts/nested/denied.mjs", "");
   await put("tests/unknown.mjs", "");
+  const safeMessages = [
+    "Expected a regular repository file", "Invalid repository-relative path", "Artifact changed during read",
+  ];
+  await Promise.all(safeMessages.map((_, index) => put(`tests/safe-${index}.mjs`, "")));
   const messages = [];
   await scanRecursiveCleanup(repo, { fail: message => messages.push(message) }, name => {
+    if (name.startsWith("tests/safe-")) throw new Error(safeMessages[Number(name.at(-5))]);
     const error = new Error(`open '${path.join(repo, name)}'`);
     if (name.startsWith("scripts/")) error.code = "EACCES";
     throw error;
   });
   assert.deepEqual(messages, [
     "scripts/nested/denied.mjs: EACCES",
+    ...safeMessages.map((message, index) => `tests/safe-${index}.mjs: ${message}`),
     "tests/unknown.mjs: Unable to read regular repository file",
   ]);
 });
@@ -1039,6 +1051,7 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.deepEqual(result.failures.filter(failure => failure.check === "script_sast_sinks")
     .map(({ message }) => message.split(": ")[0]), [
     "scripts/check-candidate.mjs:3", "scripts/check-candidate.mjs:4", "scripts/check-candidate.mjs:5",
+    "scripts/check-candidate.mjs:11",
     "scripts/committed.mjs:2", "scripts/staged.mjs:2", "scripts/template.mjs:3", "scripts/unstaged.mjs:2", "scripts/untracked.mjs:2",
   ]);
   assert.deepEqual(git("status", "--porcelain=v1", "--untracked-files=all"), before);
@@ -1068,6 +1081,70 @@ test("callback reads pass the sink check across the current root script inventor
       message => messages.push(message), true);
   }
   assert.deepEqual(messages, []);
+});
+
+test("sink check follows assigned and returned arrows and their destructured bindings", () => {
+  const source = [
+    'import fs from "node:fs";',
+    'import { readFile as load } from "node:fs/promises";',
+    'const readJson = (file) => fs.readFileSync(file);',
+    'function reader() { return ({ file }) => load(file); }',
+    'const nested = ({ entry: [file = fallback] }) => load(file);',
+    'const readFirst = (...paths) => load(paths[0]);',
+    'const spread = (...paths) => load(...paths);',
+    'const { reader: raw } = { reader: ({ path: file, ...rest }) => load(file ?? rest.file) };',
+    'const safe = ({ file }) => {',
+    '  const target = safePath(repo, file);',
+    '  if (!inside(repo, target)) throw new Error("outside repository");',
+    '  return load(target);',
+    '};',
+    'const renamed = ({ file: other }) => load("literal.json");',
+    'const descriptors = (file) => fs.readFileSync(0);',
+  ].join("\n");
+  const messages = [];
+  lintScriptSinks(source, "scripts/check-candidate.mjs", message => messages.push(message), true);
+  assert.deepEqual(messages.map(message => Number(message.split(":")[1])), [3, 4, 5, 6, 7, 8]);
+});
+
+test("base diff rejects same-capability active and current spec edits and admits archive moves", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, encoding: "utf8", windowsHide: true });
+  const current = "openspec/specs/shared/spec.md";
+  const delta = "openspec/changes/active/specs/shared/spec.md";
+  const previous = "openspec/changes/previous/specs/archived/spec.md";
+  const archived = path.join(repo, "openspec/changes/archive/previous");
+  await put(current, "Current spec");
+  await put(previous, "Archived delta");
+  await put("openspec/specs/archived/spec.md", "Current archive capability");
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Base");
+  const base = git("rev-parse", "HEAD").trim();
+  const run = async () => (await checkCandidate({ repo, base, skipBuild: true, skipOpenspec: true, skipHermes: true }))
+    .failures.filter(({ check }) => check === "main_spec_edits").map(({ message }) => message);
+  const rejection = [`${current} was edited alongside active delta ${delta}. Apply active deltas through OpenSpec archive.`];
+
+  await put(current, "Edited current spec");
+  await put("openspec/changes/other/specs/different/spec.md", "Unrelated active delta");
+  assert.deepEqual(await run(), []);
+  await put(delta, "New active delta");
+  assert.deepEqual(await run(), rejection);
+  git("add", current, delta);
+  assert.deepEqual(await run(), rejection);
+  git("commit", "--quiet", "-m", "Direct edit and delta");
+  assert.deepEqual(await run(), rejection);
+
+  await put(current, "Current spec");
+  await mkdir(path.dirname(archived), { recursive: true });
+  await rename(path.join(repo, "openspec/changes/previous"), archived);
+  await put("openspec/specs/archived/spec.md", "Promoted archive capability");
+  assert.deepEqual(await run(), []);
+  git("add", "-A");
+  git("commit", "--quiet", "-m", "Archive and restore shared current spec");
+  assert.deepEqual(await run(), []);
 });
 
 test("Pages parity source passes the sink check and a direct dynamic read fails", async t => {
