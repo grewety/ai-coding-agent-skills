@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
@@ -14,12 +13,14 @@ import { canonicalSkillVersion } from "./build-distribution.mjs";
 import { projectSpec } from "./project-openspec-spec.mjs";
 import { firstUndeclaredIdentifier } from "./script-static-scope.mjs";
 import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
-import { checkExportHostPaths } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import { checkHostPaths, run } from "./candidate-subprocess.mjs";
+import { checkFixtureDurationParity } from "./fixture-duration-parity.mjs";
 import { readClosed, safePath as safeArtifactPath, writeClosed }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 export { checkModifiedSpecSemantics };
+export { checkHostPaths, probeHostPaths } from "./candidate-subprocess.mjs";
 
 const reviewer = "autonomous-implementation-review";
 const delivery = "openspec-delivery";
@@ -40,19 +41,6 @@ const companionGuides = [
 const endpointPath = path.join(".well-known", "skills");
 const posix = (file) => file.split(path.sep).join("/");
 const list = (output) => output.toString("utf8").split("\0").filter(Boolean);
-
-function run(command, args, { cwd, env = process.env, optional = false, input, timeout = 20_000 } = {}) {
-  const result = spawnSync(command, args, { cwd, env, input, shell: false, windowsHide: true,
-    maxBuffer: 32 * 1024 * 1024, timeout });
-  if (optional && result.error?.code === "ENOENT") return null;
-  if (result.error?.code === "ETIMEDOUT") throw new Error(`${path.basename(command)} timed out after ${timeout} ms`);
-  if (result.error) throw new Error(`${path.basename(command)}: ${result.error.code}`);
-  if (result.status !== 0) {
-    const output = (result.stderr.length ? result.stderr : result.stdout).toString("utf8").trim();
-    throw new Error(`${path.basename(command)} exited ${result.status ?? result.signal}: ${output.slice(-2000)}`);
-  }
-  return result.stdout;
-}
 
 function git(repo, args, timeout) {
   return run("git", args, { cwd: repo, env: gitEnvironment(process.env), timeout });
@@ -458,37 +446,6 @@ export function collectExportFiles(repo, base, timeout) {
   return files;
 }
 
-export function probeHostPaths(files, repo) {
-  const failures = [];
-  for (const [name, bytes] of files) {
-    try { checkExportHostPaths({ files: new Map([[name, bytes]]) }, [repo]); }
-    catch (error) { failures.push(`${name}: ${error.message}`); }
-  }
-  return failures;
-}
-
-export function checkHostPaths(files, repo, timeout) {
-  const native = probeHostPaths(files, repo);
-  // Set the child temp selectors before Node starts. Keep the actual operator
-  // identity and private roots in the second pass.
-  const source = `
-    import { readFileSync } from "node:fs";
-    import { tmpdir } from "node:os";
-    const { probeHostPaths } = await import(process.argv[1]);
-    if (tmpdir() !== "/tmp") throw new Error("Could not simulate Linux temp root");
-    const { repo, entries } = JSON.parse(readFileSync(0, "utf8"));
-    const files = entries.map(([name, bytes]) => [name, Buffer.from(bytes, "base64")]);
-    console.log(JSON.stringify(probeHostPaths(files, repo)));
-  `;
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:TEMP|TMP|TMPDIR)$/i.test(key)));
-  const simulated = JSON.parse(run(process.execPath, ["--input-type=module", "--eval", source, "--", import.meta.url], {
-    env: { ...env, TEMP: "/tmp", TMP: "/tmp", TMPDIR: "/tmp" },
-    input: JSON.stringify({ repo, entries: [...files].map(([name, bytes]) => [name, bytes.toString("base64")]) }),
-    timeout,
-  }));
-  return [...new Set([...native, ...simulated])];
-}
-
 function runOpenSpec(repo, timeout) {
   const args = ["validate", "--all", "--strict"];
   const opts = { cwd: repo, env: { ...process.env, OPENSPEC_TELEMETRY: "0" }, optional: true, timeout };
@@ -709,39 +666,6 @@ export function checkMatrixParity(repo, { fail }) {
   }
 }
 
-function checkFixtureDurationParity(repo, timeoutMs) {
-  const start = performance.now();
-  const files = ["tests/fixture-shards.json", "tests/fixture-durations.json", "tests/test-shards.mjs"];
-  const missing = files.find(file => !lstatSync(path.join(repo, file), { throwIfNoEntry: false }));
-  if (missing) return { status: "skipped", reason: `${missing} is absent` };
-  files.forEach(file => read(repo, file));
-  const dir = pathToFileURL(path.join(repo, "tests") + path.sep).href;
-  const code = [
-    'import { registerHooks } from "node:module";',
-    'import { readFileSync } from "node:fs";',
-    'const d = process.argv[1], j = f => JSON.parse(readFileSync(new URL(f, d), "utf8"));',
-    'const dur = j("fixture-durations.json"), run = d + "test-shards.mjs";',
-    'const legacy = new Set(["delivery-runtime.test.mjs","implementer-runtime.test.mjs","review-direct-receipts.test.mjs","review-direct-runtime.test.mjs","delivery-operations-supervisor.test.mjs"]);',
-    'const { fixtureNames } = await import(run); process.setMaxListeners(0); let s;',
-    'registerHooks({ resolve(sp, cx, next) { const r = next(sp, cx); return !r.url.startsWith(d) || r.url === run ? r : { ...r, url: r.url + "#" + s }; } });',
-    'all: for (const [f, w] of Object.entries(j("fixture-shards.json"))) {',
-    '  if (!/^[\\w.-]+\\.test\\.mjs$/u.test(f) || !Array.isArray(w) || !w.length) throw new Error("Invalid calibrated suite: " + f);',
-    '  s = f; globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: w.length };',
-    '  const n0 = fixtureNames().length; await import(d + f); const seen = new Set();',
-    '  for (const n of fixtureNames().slice(n0)) {',
-    '    const v = Object.hasOwn(dur, n) ? dur[n] : undefined;',
-    '    const err = seen.has(n) ? "duplicate registered fixture" : !legacy.has(f) && (!Number.isSafeInteger(v) || v <= 0) ? "missing or invalid duration for fixture" : "";',
-    '    if (err) { console.error(`${f}: ${err} ${JSON.stringify(n)}. Add the duration to tests/fixture-durations.json (and update tests/fixture-shards.json) or nest under an existing fixtureTest via await t.test(...).`); process.exitCode = 1; break all; }',
-    '    seen.add(n);',
-    '  }',
-    '}',
-  ].join("\n");
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
-  run(process.execPath, ["--test-name-pattern=(?!)", "--input-type=module", "--eval", code, dir], { cwd: repo, env, timeout: timeoutMs });
-  return { durationMs: Math.round(performance.now() - start) };
-}
-
 export async function checkCandidate({
   repo = fileURLToPath(new URL("..", import.meta.url)),
   base, skipBuild = false, skipOpenspec = false, skipHermes = false, timeoutMs,
@@ -801,7 +725,7 @@ export async function checkCandidate({
     await check("byte_caps", report => checkByteCaps(repo, report));
     await check("archive_projection", report => checkArchiveProjection(repo, report));
     await check("matrix_parity", report => checkMatrixParity(repo, report));
-    await check("fixture_duration_parity", () => checkFixtureDurationParity(repo, timeoutMs));
+    await check("fixture_duration_parity", () => checkFixtureDurationParity(repo, { read, run, timeoutMs }));
     await check("export_host_paths", ({ fail }) => {
       const files = collectExportFiles(repo, revision, timeoutMs);
       checkHostPaths(files, repo, timeoutMs).forEach(fail);
