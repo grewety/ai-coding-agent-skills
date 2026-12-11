@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.38.10
+version: 0.38.11
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -25,12 +25,12 @@ One authorized change, one task group per worker; no GitHub writes.
 
 ## Portable core
 
-Use [portable core](references/worker-handoff.md) without Hermes or Herdr.
+[Portable core](references/worker-handoff.md) needs neither Hermes nor Herdr.
 Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
-## Optional worker runtime and reviewer
+## Optional runtime and review
 
-Use `scripts/detect-agents.mjs` and `scripts/setup.mjs` to bind roles.
+Bind roles with `scripts/detect-agents.mjs` and `scripts/setup.mjs`.
 [Worker runtime](references/terminal-adapters.md#worker-runtime) and [Direct-CLI review](references/worker-handoff.md#direct-cli-candidate-and-approach-review)
 require qualification and inference authority. Codex Auto-review uses retained admission:
 
@@ -38,7 +38,7 @@ require qualification and inference authority. Codex Auto-review uses retained a
 node "$review_cli" --mode candidate --request REQUEST --expect EXPECT --export EXPORT --host-config HOST --admission ADMISSION --output OUTPUT
 ```
 
-Authorized [Windows/Linux worktree review](references/worker-handoff.md#read-only-worktree-review) (`worktree_review_cli=scripts/review-direct-worktree.mjs`):
+For authorized [Windows/Linux worktree review](references/worker-handoff.md#read-only-worktree-review), set `worktree_review_cli=scripts/review-direct-worktree.mjs`.
 
 ```text
 node "$worktree_review_cli" --repo WORKTREE --base BASE_SHA --head HEAD_SHA --implementer-family openai --client claude --model claude-opus-5-5 --prompt-file PROMPT
@@ -52,22 +52,22 @@ without fallback or `.claude/agents` edits. `HERDR_ENV` selects no role transpor
 [Herdr](references/terminal-adapters.md#herdr) and `references/terminal-adapters.md#lifecycle-watch`
 govern only the Herdr interaction fallback.
 
-Legacy bindings: Dispatch failed prerequisites to a fresh implementer session;
-the orchestrator does not edit worker code; the orchestrator alone decides continuation.
+Legacy prerequisite failures go to a fresh implementer.
+The orchestrator alone decides continuation and never edits worker code.
 
 ## Preconditions and roles
 
-- Read the contract, change, checkout, gates and authority. A planning-only request stops after proposal/spec/design/tasks.
-- Driver owns source, tests, docs, Git and `tasks.md` in its isolated worktree; Independent Reviewer is fresh, read-only and separate. Earlier frozen plans keep their role bindings.
-- Exclusive runtime requires a pinned, qualified `codex` or `agy` binding ([Runtime contract](references/terminal-adapters.md#packaged-implementer-command)).
-- Terminal execution requires a qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`); see `references/terminal-adapters.md#openspec`.
+- Read contract, change, checkout, gates and authority. Planning-only stops after proposal/spec/design/tasks.
+- The isolated Driver owns source, tests, docs, Git and `tasks.md`. The Reviewer is fresh, read-only and separate. Preserve earlier frozen role bindings.
+- Exclusive runtime needs a pinned, qualified [`codex` or `agy` binding](references/terminal-adapters.md#packaged-implementer-command).
+- Terminal execution needs a qualified adapter (`hermes`, `claude-code`, `codex`, `grok-build`). See `references/terminal-adapters.md#openspec`.
 - Enforce session, provider and model independence. Sub-workers must not edit `tasks.md`. No implicit consent, `delegate_task`, subagent, or multiplexer fallback.
-- Use model keys as session selectors. Follow [session preconditions](references/worker-handoff.md#session-preconditions).
+- Select sessions by model key under [session preconditions](references/worker-handoff.md#session-preconditions).
 
 ## Goal and repository truth
 
 Under short-invocation policy, `/openspec-next` or `/openspec-delivery <name>`
-selects one approved group. Local setup/commits exclude push/PR/merge; restrictions win.
+selects one approved group for local setup and commits, subject to restrictions. Push/PR/merge need separate authority.
 
 Optional persisted-goal launch (display grants no authority):
 
@@ -75,31 +75,29 @@ Optional persisted-goal launch (display grants no authority):
 /goal draft /openspec-delivery <name>
 ```
 
-`/goal draft` starts execution; inspect `/goal show`. Resume from repository truth.
+`/goal draft` starts execution. Inspect `/goal show`. Resume from repository truth.
 
 Use `/goal`, not `/loop`. The operator controls `/subgoal` and pause/resume.
 For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume`.
 
 ## Procedure
 
-1. Reconcile the isolated checkout via `openspec-delivery`; keep one writer. Stop discovery once context is bound. Reuse verified evidence.
-2. Check installed version against source and verify integrated-parent authority before edits. Driver writes source unless a sub-worker is assigned; follow [worker launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
-3. Verify sealed settlement and exact-path output before gates. On waiting sessions use `readHandoff` and `exposeOperatorInteraction` (Herdr fallback, one `--resume-from` on `inconclusive`). Apply turn-cap recovery below.
-4. Freeze the committed candidate via `openspec-delivery`; send review packet and gate evidence to a fresh read-only reviewer.
-5. Apply `references/worker-handoff.md` criteria: require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
-6. Reproduce and fix confirmed findings under the original contract; rerun gates and review (cap 8 cycles, 2 for legacy frozen work).
-7. Delivery owns publication. Use `git-commit-message` and verify separate push/PR/merge authority and remote refs.
-8. Stop at the task-group boundary or a blocker.
+1. Reconcile the isolated checkout via `openspec-delivery`. Keep one writer. Reuse verified evidence. Stop discovery once bound.
+2. Before edits, check installed version against source and verify integrated-parent authority. The Driver edits unless a sub-worker is assigned. Follow [launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
+3. Before gates, verify sealed settlement and exact-path output. On waits use `readHandoff` and `exposeOperatorInteraction` (Herdr fallback, one `--resume-from` on `inconclusive`).
+4. Freeze the committed candidate via `openspec-delivery`. Send its packet and gate evidence to the Reviewer.
+5. Follow `references/worker-handoff.md`. Require actionable findings or literal `Verdict: No findings` with empty findings and coverage limitations.
+6. Reproduce and fix confirmed findings under the original contract. Rerun gates and review (cap 8 cycles, 2 for frozen legacy work).
+7. Delivery publishes. Use `git-commit-message`. Verify separate push/PR/merge authority and remote refs.
+8. Stop at group boundary or blocker.
 
 ## Executor turn-cap recovery
 
-`Iteration budget exhausted` stops the worker; it never self-continues or switches role. Only the Driver authorizes continuation.
-The Driver decides via delivery's `workerContinuationDecision`
-before every cap handoff: once per native task in the existing checkout.
-Never split, relabel or change sessions to reset it; a second cap stops.
-Preserve identity, budget, review and native-input gates; follow
-`references/worker-handoff.md`. Legacy handoff approvals still apply.
+`Iteration budget exhausted` stops the worker. It never self-continues or switches role.
+Only the Driver decides each cap handoff via delivery's `workerContinuationDecision`.
+Allow one continuation per native task in the existing checkout. A second cap stops. Never reset by splitting, relabeling or switching sessions.
+Keep identity, budget, review, native-input gates and legacy approvals under `references/worker-handoff.md`.
 
-## Pitfalls and verification
+## Verification
 
-- Preserve conflicting checkout changes. Run targeted tests, then run the full suite and review the exact candidate.
+Preserve conflicting changes. Run targeted tests, the full suite and exact candidate review.
