@@ -105,18 +105,25 @@ test('settle-all rejects a legacy-only rollup with a hidden pending check run', 
   const head = 'a'.repeat(40);
   const input = { repository: 'owner/repo', number: 42, head, timeoutMs: 2000, intervalMs: 1000,
     requiredChecks: ['verify'], settleAll: true };
-  let queriedInventory = false;
+  let time = 0;
+  let inventoryQueries = 0;
   const run = async (_command, args) => {
     if (args[0] === 'pr') return { stdout: JSON.stringify({ headRefOid: head, state: 'OPEN', mergeStateStatus: 'BLOCKED',
       statusCheckRollup: [{ __typename: 'StatusContext', context: 'verify', state: 'SUCCESS' }] }) };
     assert.ok(args.includes('--paginate'));
-    queriedInventory = true;
+    inventoryQueries++;
     return { stdout: JSON.stringify({ total_count: 1, check_runs: [
       { name: 'Aikido Security: Deep Review', head_sha: head, id: 2, status: 'in_progress', conclusion: null },
     ] }) };
   };
-  const result = await watchPullRequest(input, { observe: (query) => observePullRequest(query, run) });
-  assert.ok(queriedInventory);
+  const result = await watchPullRequest(input, {
+    observe: (query) => observePullRequest(query, run),
+    now: () => time,
+    sleep: async (ms) => { time += ms; },
+  });
+  assert.equal(time, input.timeoutMs);
+  assert.equal(result.observations, 2);
+  assert.equal(inventoryQueries, 2);
   assert.equal(result.state, 'unverified');
   assert.match(result.detail, /Incomplete check-run rollup/);
 });

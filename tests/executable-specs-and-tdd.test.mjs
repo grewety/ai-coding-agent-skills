@@ -16,7 +16,7 @@ async function put(root, name, text) { const f = path.join(root, name); await mk
 function run(binding, mode, source, output) { return execFixtureSync(binding[0], [binding[1], mode, source, output], {encoding:'utf8', stdio:'pipe'}); }
 
 test('both bindings preserve source lines and compose active deltas without archive', async t => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'executable-specs-')); t.after(() => rm(tmp,{recursive:true,force:true}));
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'executable-specs-')); t.after(() => rm(tmp,{recursive:true,force:true, maxRetries: 6, retryDelay: 50 }));
   const source = path.join(tmp, 'openspec');
   const current = `# Orders\n## Requirements\n### Requirement: Keep\n${scenario('kept','one')}### Requirement: Change\n${scenario('old','two')}### Requirement: Remove\n${scenario('removed','three')}`;
   const delta = `# Orders\n## MODIFIED Requirements\n### Requirement: Change\n${scenario('new','four')}## REMOVED Requirements\n### Requirement: Remove\n## ADDED Requirements\n### Requirement: Added\n${scenario('added','five')}`;
@@ -46,7 +46,7 @@ test('both bindings preserve source lines and compose active deltas without arch
 });
 
 test('both bindings reject malformed scenarios and conflicting active deltas', async t => {
-  const tmp=await mkdtemp(path.join(os.tmpdir(),'executable-specs-errors-')); t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const tmp=await mkdtemp(path.join(os.tmpdir(),'executable-specs-errors-')); t.after(()=>rm(tmp,{recursive:true,force:true, maxRetries: 6, retryDelay: 50 }));
   const source=path.join(tmp,'openspec');
   await put(source,'specs/orders/spec.md','# Orders\n### Requirement: Broken\n#### Scenario: no steps\n');
   scripts.forEach((s,i)=>assert.throws(()=>run(s,'extract',source,path.join(tmp,`bad-${i}`))));
@@ -57,7 +57,7 @@ test('both bindings reject malformed scenarios and conflicting active deltas', a
 });
 
 test('both bindings reject a symlinked specification root', async t => {
-  const tmp=await mkdtemp(path.join(os.tmpdir(),'executable-specs-links-')); t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const tmp=await mkdtemp(path.join(os.tmpdir(),'executable-specs-links-')); t.after(()=>rm(tmp,{recursive:true,force:true, maxRetries: 6, retryDelay: 50 }));
   const source=path.join(tmp,'openspec'); await mkdir(source); await mkdir(path.join(tmp,'outside'));
   await symlink(path.join(tmp,'outside'),path.join(source,'specs'));
   scripts.forEach((s,i)=>assert.throws(()=>run(s,'extract',source,path.join(tmp,`link-${i}`))));

@@ -38,7 +38,7 @@ async function releaseSource(directory, source = root) {
 
 test("release notes are deterministic, complete and bind the actual assets", async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-fixture-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const output = path.join(scratch, "dist");
   const config = { root: await releaseSource(path.join(scratch, "source")), output, tag };
   const { catalog } = await buildDistribution({ root, output });
@@ -82,7 +82,7 @@ test("distribution refuses direct and aliased installer-source overlap without c
   skip: process.platform === "win32",
 }, async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-installer-overlap-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const source = path.join(scratch, "source");
   const installers = path.join(source, "scripts/installers");
   const alias = path.join(scratch, "alias");
@@ -100,7 +100,7 @@ test("distribution refuses direct and aliased installer-source overlap without c
 
 test("release notes reject cross-category entries and plugin README drift with matching checksums", async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "wiki-release-catalog-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const output = path.join(scratch, "dist");
   const config = { root: await releaseSource(path.join(scratch, "source")), output, tag };
   const { catalog } = await buildDistribution({ root, output });

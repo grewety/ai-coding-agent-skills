@@ -23,7 +23,7 @@ import { finishPrFixReadiness } from "../skills/software-development/openspec-de
 
 function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = false, targeted = false, reduced = false, goalFirst = false, remediation = false, finishReadyPolicy = false) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "protected-finish-")));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const repo = path.join(root, "repo");
   const workspace = path.join(root, "implementation");
   const records = path.join(root, "records");
@@ -323,7 +323,7 @@ test("protected finish reserves at most one scoped remediation under held spend"
   const lock = path.join(ledger, "lock");
   mkdirSync(lock);
   await assert.rejects(protectedFinish({ ...request, remediation: control }, undefined, f.now, f.verifyHandover), /ledger is busy/);
-  rmSync(lock, { recursive: true });
+  rmSync(lock, { recursive: true, maxRetries: 6, retryDelay: 50 });
   const accepted = await protectedFinish({ ...request, remediation: control }, undefined, f.now, f.verifyHandover);
   assert.equal(accepted.action, "remediation-ready");
   await assert.rejects(protectedFinish({ ...request, remediation: control }, undefined, f.now, f.verifyHandover), /already consumed/);
@@ -485,7 +485,7 @@ test("record-only closure still requires the pinned exact-head harness", (t) => 
 
 function setupClosureFixture(t, adopted = false, deterministic = false) {
   const adapterDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "finish-adapter-")));
-  t.after(() => rmSync(adapterDir, { recursive: true, force: true }));
+  t.after(() => rmSync(adapterDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const windows = process.platform === "win32";
   const executable = path.join(adapterDir, windows ? "adapter.exe" : "adapter");
   const adapter = windows ? readFileSync(path.join(process.env.SystemRoot, "System32", "whoami.exe")) : "#!/bin/sh\nexit 1\n";

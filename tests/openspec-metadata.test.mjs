@@ -30,7 +30,7 @@ function invoke(repo, ...args) {
   } finally {
     if (stdout !== undefined) closeSync(stdout);
     if (stderr !== undefined) closeSync(stderr);
-    rmSync(capture, { recursive: true, force: true });
+    rmSync(capture, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 }
 
@@ -59,7 +59,7 @@ test("current specs fit review exports", async () => {
 
 async function fixture(t) {
   const repo = await mkdtemp(path.join(os.tmpdir(), "openspec-metadata-"));
-  t.after(() => rm(repo, { recursive: true, force: true }));
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const files = {
     [proposalPath]: proposal,
     [`openspec/changes/${change}/design.md`]: header("design") + "# Design\nA fixture.\n",
@@ -348,7 +348,7 @@ test("legacy unsuffixed change names stay valid while active and after an archiv
 
 test("opt-in upstream probe runs scratch controls offline", { skip: process.platform !== "linux" }, async (t) => {
   const scratch = await mkdtemp(path.join(os.tmpdir(), "openspec-offline-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const probe = path.join(root, "tests/openspec-cli-compatibility.mjs");
   const capturePath = path.join(scratch, "output");
   const capture = await open(capturePath, "wx");
