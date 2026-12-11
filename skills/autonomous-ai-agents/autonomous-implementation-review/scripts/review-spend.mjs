@@ -26,6 +26,17 @@ const accountingFields = (scope) => scope.budget
 const reservationFields = (scope) => [...scopeFields, ...accountingFields(scope)];
 const sameScope = (left, right) => reservationFields(right).every((name) => equal(left[name], right[name]));
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
+const jsonHash = (value) => hash(jsonBytes(value));
+const runMarker = (root, change) => path.join(root, ".direct-review-" + jsonHash(change));
+const recoveryFields = ["kind", "priorAttempt", "diagnostic", "statusSha256", "verified"];
+const retryable = ({ kind, diagnostic }) => ["framing-retry", "transport-retry"].includes(kind) &&
+  ["invalid-receipt", "invalid-native-output", "timeout", "upstream-rate-limited", "upstream-overloaded", "client-failed"].includes(diagnostic);
+const unused = (records, reference) => !records.some(({ grantReference, retryReference }) =>
+  grantReference === reference || retryReference === reference);
+const tokenCharge = (entry, settlements) =>
+  (entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens;
+const samePhase = (a, b) => a.phase === b.phase && a.purpose === b.purpose;
+const recoveryPrior = (records, recovery) => records.find(({ attempt }) => attempt === recovery.priorAttempt);
 const validReservation = (record) => record.budget
   ? record.schemaVersion === 2 && (record.citationPriorStatus === null || digest(record.citationPriorStatus)) && equal(reviewBudget(record.budget), record.budget) &&
     reviewRunTokenReservation(record.budget, record.invocations, reviewPacketCount(record)) === record.upperTokens
@@ -37,26 +48,26 @@ const withinPacketAllowance = (policy, count) => {
 
 export function reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin) {
   const { identity, authority, acceptance, scope, nonGoals } = request.worker;
+  const { schemaVersion, requestSha256, exportSha256, configurationSha256, explicit, generator, runtime, proofLevel } = expect;
   const packets = (budget && request.packetRetry?.packets) || prepared.manifest.packets.map((_packet, index) => index + 1);
   const fallback = Boolean(config.fallbackReviewer);
-  const invocations = packets.length * (fallback ? 2 : 1) + (expect.schemaVersion === 2 ? 0 : 1);
+  const invocations = packets.length * (fallback ? 2 : 1) + (schemaVersion === 2 ? 0 : 1);
   const target = request.mode === "candidate" ? request.snapshot.target :
-    hash(jsonBytes({ inputs: identity.inputs, modes: request.policy?.planningModes }));
+    jsonHash({ inputs: identity.inputs, modes: request.policy?.planningModes });
   const reservation = budget ? {
     budget, citationPriorStatus: request.snapshot?.citationPrior?.statusSha256 ?? null,
     ...(budget.mode === "tokens" || fallback ? { tokenInvocations: { packets, fallback } } : {}),
     ...(budget.mode === "tokens" ? { upperTokens: reviewRunTokenReservation(budget, invocations, packets.length) } : {}),
   } : { upperUsdMicros: invocations * usdMicros(config.maxBudgetUsd) };
   need(budget || positive(reservation.upperUsdMicros), "Unproved full review cost");
+  const qualifications = Object.fromEntries(["tokenQualification", "nativeQualification", "concurrencyQualification"]
+    .filter((key) => admission[key]).map((key) => [key + "Sha256", jsonHash(admission[key])]));
   return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
-    requestSha256: expect.requestSha256, exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256,
-    attempt: identity.attempt, scopeSha256: hash(jsonBytes({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
+    requestSha256, exportSha256, configurationSha256,
+    attempt: identity.attempt, scopeSha256: jsonHash({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
       ...(identityPin ? { ledgerIdentity: identityPin, budget } : {}),
-      ...(admission.tokenQualification ? { tokenQualificationSha256: hash(jsonBytes(admission.tokenQualification)) } : {}),
-      ...(admission.nativeQualification ? { nativeQualificationSha256: hash(jsonBytes(admission.nativeQualification)) } : {}),
-      ...(admission.concurrencyQualification ? { concurrencyQualificationSha256: hash(jsonBytes(admission.concurrencyQualification)) } : {}),
-      ...(expect.explicit ? { explicit: expect.explicit, generator: expect.generator } : {}),
-      ...(expect.schemaVersion === 2 ? { reviewer: expect.runtime, ...(expect.proofLevel ? { proofLevel: expect.proofLevel } : {}) } : {}) })),
+      ...qualifications, ...(explicit ? { explicit, generator } : {}),
+      ...(schemaVersion === 2 ? { reviewer: runtime, ...(proofLevel ? { proofLevel } : {}) } : {}) }),
     ...reservation, invocations };
 }
 
@@ -73,10 +84,15 @@ async function protectedLedger(root, excluded) {
   need(st.isDirectory() && privatePath(root, st), "Expected a private host-owned review ledger directory");
 }
 
-const extensionName = (reference) => "extension-" + hash(jsonBytes(reference)) + ".json";
+const extensionName = (reference) => "extension-" + jsonHash(reference) + ".json";
 export async function ledgerIdentity(directory, excluded) {
   await protectedLedger(directory, excluded);
   return reviewLedgerIdentity(directory, await lstat(directory, { bigint: true }));
+}
+
+async function checkLedgerPin(root, excluded, pin) {
+  await protectedLedger(root, excluded);
+  need(!pin || await ledgerIdentity(root, excluded) === pin, "Review admission ledger identity changed");
 }
 
 async function changeLedger(root, change, excluded, { provision = false, pin } = {}) {
@@ -104,11 +120,13 @@ function validLedgerNames(names, extension) {
   "Incomplete or exhausted review ledger");
 }
 
+const extensionFile = (name) => name.startsWith("extension-");
+const settlementFile = (name) => name.startsWith("settlement-");
+
 async function retainedReservations(directory, names, change) {
   const records = [];
-  for (const name of names.filter((file) => !file.startsWith("extension-") && !file.startsWith("settlement-"))) {
-    const record = await readJson(path.join(directory, name), 4096, true);
-    fields(record, ["schemaVersion", "mode", ...reservationFields(record), "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
+  for (const name of names.filter((file) => !extensionFile(file) && !settlementFile(file))) {
+    const record = await readReservation(directory, name);
     need(reservationName(record) === name && record.change === change && validReservation(record) &&
       ["auto-approved", "explicit"].includes(record.mode) && positive(record.invocations), "Invalid retained review reservation");
     records.push(record);
@@ -116,9 +134,16 @@ async function retainedReservations(directory, names, change) {
   return records;
 }
 
+async function readReservation(directory, name) {
+  const record = await readJson(path.join(directory, name), 4096, true);
+  fields(record, ["schemaVersion", "mode", ...reservationFields(record), "reservedAt", "grantReference",
+    "retryReference"], "review reservation", ["recovery"]);
+  return record;
+}
+
 async function retainedSettlements(directory, names, records) {
   const settlements = new Map();
-  for (const name of names.filter((file) => file.startsWith("settlement-"))) {
+  for (const name of names.filter(settlementFile)) {
     const bytes = await readClosed(path.join(directory, name), settlementLimit(), true);
     const entry = parseStrictJson(bytes);
     const record = records.find((item) => settlementName(item) === name);
@@ -131,7 +156,7 @@ async function retainedSettlements(directory, names, records) {
 
 async function retainedExtensions(directory, names, records, change, identity) {
   const retained = [];
-  for (const name of names.filter((file) => file.startsWith("extension-"))) {
+  for (const name of names.filter(extensionFile)) {
     const bytes = await readClosed(path.join(directory, name), 65536, true);
     const entry = parseStrictJson(bytes);
     fields(entry, ["envelope", "publicKey", "keySha256", "acceptedAt", "attempt"], "retained review extension");
@@ -139,7 +164,7 @@ async function retainedExtensions(directory, names, records, change, identity) {
     const acceptedAt = timestamp(entry.acceptedAt);
     need(bytes.equals(jsonBytes(entry)) && name === extensionName(grant.reference) &&
       grant.change === change && grant.ledgerIdentity === identity &&
-      entry.keySha256 === hash(jsonBytes({ publicKey: entry.publicKey })) &&
+      entry.keySha256 === jsonHash({ publicKey: entry.publicKey }) &&
       acceptedAt >= timestamp(grant.validFrom) && acceptedAt < timestamp(grant.expiresAt) &&
       records.some((record) => record.attempt === entry.attempt && record.reservedAt === entry.acceptedAt &&
         record.mode === "auto-approved" && record.phase === "execution"),
@@ -153,6 +178,19 @@ async function syncDirectory(location) {
   if (process.platform === "win32") return; // Close/flush each reservation file before linking it on NTFS.
   const handle = await open(location, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try { await handle.sync(); } finally { await handle.close(); }
+}
+
+async function withLedgerLock(directory, update) {
+  const lock = path.join(directory, "lock");
+  try { await mkdir(lock, { mode: 0o700 }); }
+  catch { throw new Error("Review ledger reservation is busy or unsettled"); }
+  try {
+    return await update(lock);
+  } finally {
+    // A partial publication or crash can leave a nonempty lock for recovery.
+    await rmdir(lock);
+    await syncDirectory(directory);
+  }
 }
 
 export async function checkProbeSpend({ file, configurationSha256, maxBudgetUsd, excluded, explicitRuntimeSha256, nativeCap = true }) {
@@ -179,7 +217,7 @@ export async function checkProbeSpend({ file, configurationSha256, maxBudgetUsd,
 }
 
 export async function claimProbeRun({ grant, excluded }) {
-  const root = grant.ledger;
+  const { ledger: root, reference } = grant;
   await protectedLedger(root, excluded);
   // The leading dot keeps this namespace distinct from all per-change ledgers.
   const directory = path.join(root, ".standalone-probes");
@@ -187,7 +225,7 @@ export async function claimProbeRun({ grant, excluded }) {
   catch (error) { if (error.code !== "EEXIST") throw error; }
   await protectedLedger(directory, excluded);
   await syncDirectory(root);
-  const file = path.join(directory, hash(jsonBytes(grant.reference)) + ".json");
+  const file = path.join(directory, jsonHash(reference) + ".json");
   try {
     await writeClosed(file, jsonBytes({ ...grant, reservedAt: new Date().toISOString() }), true);
   } catch (error) {
@@ -198,54 +236,40 @@ export async function claimProbeRun({ grant, excluded }) {
 }
 
 export async function withProbeSettlement(spend, run) {
-  const { grant, excluded } = spend;
-  await protectedLedger(grant.ledger, excluded);
-  const marker = path.join(grant.ledger, ".standalone-probe-active");
-  try { await mkdir(marker, { mode: 0o700 }); }
-  catch (error) {
-    if (error.code === "EEXIST") throw new Error("Previous standalone probe settlement is unverified");
-    throw error;
-  }
-  let settled = true;
-  try {
-    await syncDirectory(grant.ledger);
-    await claimProbeRun(spend);
-    settled = false;
-    const result = await run();
-    settled = result.settled === true;
-    return result;
-  } finally {
-    if (settled) {
-      await rmdir(marker);
-      await syncDirectory(grant.ledger);
-    }
-  }
+  const { grant: { ledger }, excluded } = spend;
+  return withActiveMarker(ledger, excluded, () => path.join(ledger, ".standalone-probe-active"),
+    "Previous standalone probe settlement is unverified", () => claimProbeRun(spend), run);
 }
 
 export async function withDirectReviewSettlement(spend, run) {
   const { root, scope, excluded } = spend;
+  return withActiveMarker(root, excluded, () => runMarker(root, scope.change),
+    "Previous Direct-CLI process settlement is unverified", () => claimReviewRun({ ...spend, [ownedMarker]: true }),
+    run, (result) => settleReviewRun(spend, result));
+}
+
+async function withActiveMarker(root, excluded, markerPath, duplicate, claim, run, settle) {
   await protectedLedger(root, excluded);
-  const marker = path.join(root, ".direct-review-" + hash(jsonBytes(scope.change)));
-  try {
-    await mkdir(marker, { mode: 0o700 });
-  } catch (error) {
-    if (error.code === "EEXIST") throw new Error("Previous Direct-CLI process settlement is unverified");
+  const marker = markerPath();
+  try { await mkdir(marker, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code === "EEXIST") throw new Error(duplicate);
     throw error;
   }
-  let remove = true;
+  let removable = true;
   try {
     await syncDirectory(root);
-    await claimReviewRun({ ...spend, [ownedMarker]: true });
-    remove = false;
+    await claim();
+    removable = false;
     const result = await run();
     if (result.settled === true) {
-      await settleReviewRun(spend, result);
-      remove = true;
+      if (settle) await settle(result);
+      removable = true;
     }
     return result;
   } finally {
     // Interrupted or unproved settlements leave the marker for operator disposition.
-    if (remove) {
+    if (removable) {
       await rmdir(marker);
       await syncDirectory(root);
     }
@@ -253,82 +277,78 @@ export async function withDirectReviewSettlement(spend, run) {
 }
 
 export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, identityPin, correctionCleared = false, briefLedger, [ownedMarker]: markerHeld = false }) {
-  await protectedLedger(root, excluded);
-  need(!identityPin || await ledgerIdentity(root, excluded) === identityPin, "Review admission ledger identity changed");
-  need(Number.isSafeInteger(scope.invocations) && scope.invocations > 0 && (!scope.budget || scope.invocations <= maximumInvocations()), "Invalid review reservation packet count");
-  need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(scope.change) && scope.change.length <= 200, "Invalid review ledger change");
-  const directory = path.join(root, scope.change);
-  const changePin = scope.budget ? await changeLedger(root, scope.change, excluded, {
+  await checkLedgerPin(root, excluded, identityPin);
+  const { change, budget, purpose, phase, target, attempt, invocations } = scope;
+  const { mode } = policy;
+  const schemaVersion = budget ? 2 : 1;
+  need(positive(invocations) && (!budget || invocations <= maximumInvocations()), "Invalid review reservation packet count");
+  need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(change) && change.length <= 200, "Invalid review ledger change");
+  const directory = path.join(root, change);
+  const changePin = budget ? await changeLedger(root, change, excluded, {
     provision: !extension?.envelope && !briefLedger, pin: briefLedger?.identity,
   }) : undefined;
-  if (!scope.budget && !extension?.envelope) {
+  if (!budget && !extension?.envelope) {
     try { await mkdir(directory, { mode: 0o700 }); }
     catch (error) { if (error.code !== "EEXIST") throw error; }
   }
   await protectedLedger(directory, excluded);
   await syncDirectory(root);
-  const lock = path.join(directory, "lock");
-  try { await mkdir(lock, { mode: 0o700 }); }
-  catch { throw new Error("Review ledger reservation is busy or unsettled"); }
-  try {
-    if (changePin) await changeLedger(root, scope.change, excluded, { pin: changePin });
+  return withLedgerLock(directory, async (lock) => {
+    if (changePin) await changeLedger(root, change, excluded, { pin: changePin });
     const names = (await readdir(directory)).filter((name) => name !== "lock");
     validLedgerNames(names, extension?.envelope);
-    const records = await retainedReservations(directory, names, scope.change);
-    need(records.every((entry) => entry.schemaVersion === (scope.budget ? 2 : 1) &&
-      entry.budget?.mode === scope.budget?.mode), "Ledger accounting mode differs from the authorized budget");
+    const records = await retainedReservations(directory, names, change);
+    need(records.every((entry) => entry.schemaVersion === schemaVersion && entry.budget?.mode === budget?.mode),
+      "Ledger accounting mode differs from the authorized budget");
     const settlements = await retainedSettlements(directory, names, records);
     for (const record of records.filter((entry) => entry.recovery)) {
       const recovery = record.recovery;
-      fields(recovery, ["kind", "priorAttempt", "diagnostic", "statusSha256", "verified"], "retained automatic recovery");
-      const prior = records.find((entry) => entry.attempt === recovery.priorAttempt);
+      fields(recovery, recoveryFields, "retained automatic recovery");
+      const prior = recoveryPrior(records, recovery);
       need(record.mode === "auto-approved" && recovery.verified === true && prior && prior.attempt !== record.attempt &&
-        prior.change === record.change && prior.phase === record.phase && prior.purpose === record.purpose &&
+        prior.change === record.change && samePhase(prior, record) &&
         timestamp(prior.reservedAt) <= timestamp(record.reservedAt) &&
         settlements.get(prior.attempt)?.statusSha256 === recovery.statusSha256 &&
-        (["framing-retry", "transport-retry"].includes(recovery.kind) &&
-          ["invalid-receipt", "invalid-native-output", "timeout", "upstream-rate-limited", "upstream-overloaded", "client-failed"].includes(recovery.diagnostic) ||
+        (retryable(recovery) ||
          recovery.kind === "cycle1-baseline-reset" && record.purpose === "approach" && prior.target === record.target),
       "Invalid retained automatic recovery");
     }
     if (briefLedger) {
       const accounted = records.filter((entry) => entry.phase === "planning").reduce((total, entry) =>
-        total + ((entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens), 0);
+        total + tokenCharge(entry, settlements), 0);
       need(Number.isSafeInteger(accounted) && accounted === briefLedger.tokens, "Brief planning charges or holds differ from the bound ledger");
     }
-    const extensionNames = names.filter((name) => name.startsWith("extension-"));
+    const extensionNames = names.filter(extensionFile);
     const identity = extensionNames.length || extension?.envelope ? await ledgerIdentity(directory, excluded) : null;
-    const retained = await retainedExtensions(directory, extensionNames, records, scope.change, identity);
-    need(!extension?.envelope || (policy.mode === "auto-approved" && scope.phase === "execution" &&
-      scope.purpose === "candidate" && records.length > 0), "Review extension requires an existing ledger and automatic candidate execution");
+    const retained = await retainedExtensions(directory, extensionNames, records, change, identity);
+    need(!extension?.envelope || (mode === "auto-approved" && phase === "execution" &&
+      purpose === "candidate" && records.length > 0), "Review extension requires an existing ledger and automatic candidate execution");
     if (extension?.envelope) {
       verifyExtension(extension.envelope, extension.publicKey);
-      need(extension.keySha256 === hash(jsonBytes({ publicKey: extension.publicKey })), "Operator verification key pin mismatch");
+      need(extension.keySha256 === jsonHash({ publicKey: extension.publicKey }), "Operator verification key pin mismatch");
     }
     const extensionReference = extension?.envelope?.grant.reference;
-    need(!extensionReference ||
-      !records.some(({ grantReference, retryReference }) => [grantReference, retryReference].includes(extensionReference)),
-    "Review extension reference was already consumed as run authority");
+    need(!extensionReference || unused(records, extensionReference),
+      "Review extension reference was already consumed as run authority");
     const runReferences = [explicitGrant?.reference, retryGrant?.reference];
     need(!retained.some(({ envelope }) => runReferences.includes(envelope.grant.reference)),
       "Run authority cannot reuse a retained review extension reference");
-    need(!records.some(({ attempt }) => attempt === scope.attempt), "Review reservation already redeemed");
-    const repeated = records.some(({ purpose, target }) => purpose === scope.purpose && target === scope.target);
+    need(!records.some((entry) => entry.attempt === attempt), "Review reservation already redeemed");
+    const repeated = records.some((entry) => entry.purpose === purpose && entry.target === target);
     if (recovery !== undefined) {
-      fields(recovery, ["kind", "priorAttempt", "diagnostic", "statusSha256", "verified"], "automatic recovery");
-      const prior = records.find((entry) => entry.attempt === recovery.priorAttempt);
+      fields(recovery, recoveryFields, "automatic recovery");
+      const prior = recoveryPrior(records, recovery);
       const settlement = settlements.get(recovery.priorAttempt);
-      need(policy.mode === "auto-approved" && !retryGrant && recovery.verified === true && digest(recovery.statusSha256) &&
-        prior && prior.change === scope.change && prior.phase === scope.phase && prior.purpose === scope.purpose &&
+      need(mode === "auto-approved" && !retryGrant && recovery.verified === true && digest(recovery.statusSha256) &&
+        prior && prior.change === change && samePhase(prior, scope) &&
         settlement?.statusSha256 === recovery.statusSha256 &&
-        (["framing-retry", "transport-retry"].includes(recovery.kind) &&
-          ["invalid-receipt", "invalid-native-output", "timeout", "upstream-rate-limited", "upstream-overloaded", "client-failed"].includes(recovery.diagnostic) ||
-         recovery.kind === "cycle1-baseline-reset" && scope.purpose === "approach" && correctionCleared === true &&
-          prior.target === scope.target), "Invalid automatic review recovery");
+        (retryable(recovery) ||
+         recovery.kind === "cycle1-baseline-reset" && purpose === "approach" && correctionCleared === true &&
+          prior.target === target), "Invalid automatic review recovery");
       if (!markerHeld) {
         // A present marker represents an unverified process tree.
         let active = true;
-        try { await lstat(path.join(root, ".direct-review-" + hash(jsonBytes(scope.change)))); }
+        try { await lstat(runMarker(root, change)); }
         catch (error) { if (error.code === "ENOENT") active = false; else throw error; }
         need(!active, "Previous Direct-CLI process settlement is unverified");
       }
@@ -336,18 +356,18 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     if ((repeated && !recovery) || retryGrant !== undefined) {
       verifyGrant(retryGrant, "contained-review-retry", scope);
       need(retryGrant.reference !== explicitGrant?.reference &&
-        !records.some(({ grantReference, retryReference }) => [grantReference, retryReference].includes(retryGrant.reference)),
+        unused(records, retryGrant.reference),
       "Retry authority was already consumed");
     }
     const reservedAt = new Date().toISOString();
-    need(Boolean(policy.budget) === Boolean(scope.budget), "Reservation accounting differs from authority");
+    need(Boolean(policy.budget) === Boolean(budget), "Reservation accounting differs from authority");
     const effective = extensionCaps(policy, extension, retained, identity, reservedAt);
     if (reviewPacketLimit(effective) !== undefined) {
       const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry), reviewPacketCount(scope));
       need(Number.isSafeInteger(packets) && withinPacketAllowance(effective, packets), "Review packet cap exceeded");
     }
-    if (scope.budget) {
-      const priorRuns = records.filter((entry) => entry.purpose === scope.purpose);
+    if (budget) {
+      const priorRuns = records.filter((entry) => entry.purpose === purpose);
       const superseded = new Set(priorRuns.filter(({ attempt }) => {
         const settlement = settlements.get(attempt);
         return settlement?.openCitations || settlement?.citationResolved;
@@ -357,36 +377,35 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
       need(unresolved.length ? unresolved.every(({ statusSha256 }) => statusSha256 === scope.citationPriorStatus) :
         scope.citationPriorStatus === null,
         "An unresolved citation requires a review bound to its retained evidence");
-      need((scope.budget.mode !== "tokens" || scope.tokenInvocations) && equal(scope.budget, policy.budget) && validReservation({ ...scope, schemaVersion: 2 }),
+      need((budget.mode !== "tokens" || scope.tokenInvocations) && equal(budget, policy.budget) && validReservation({ ...scope, schemaVersion }),
         "Review reservation differs from authorized budget");
-      const rounds = records.filter((entry) => !entry.recovery && entry.phase === scope.phase && entry.purpose === scope.purpose);
+      const rounds = records.filter((entry) => !entry.recovery && samePhase(entry, scope));
       need(recovery || rounds.length < effective.budget.maxRounds,
         "Review round cap reached. Seek a cross-family second opinion or an operator Decision Card for unresolved findings.");
       const recoveries = records.filter((entry) => entry.recovery).length;
       need(recovery ? recoveries < effective.maxAutoRecoveries : records.length - recoveries < effective.maxReviews,
         "Review count cap exceeded");
-      if (scope.budget.mode === "tokens") {
-        const used = records.reduce((sum, entry) => sum + ((entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens),
-          scope.upperTokens);
+      if (budget.mode === "tokens") {
+        const used = records.reduce((sum, entry) => sum + tokenCharge(entry, settlements), scope.upperTokens);
         need(positive(used) && used <= Math.min(effective.budget.maxChangeTokens, briefLedger?.maxChangeTokens ?? Infinity), "Review change token cap exceeded");
       }
     }
-    if (policy.mode === "explicit") {
+    if (mode === "explicit") {
       verifyGrant(explicitGrant, "contained-review-single-run", scope);
-      need(!records.some(({ grantReference, retryReference }) => [grantReference, retryReference].includes(explicitGrant.reference)),
-        "Single-run authority was already consumed");
-    } else if (!scope.budget) {
+      need(unused(records, explicitGrant.reference), "Single-run authority was already consumed");
+    } else if (!budget) {
       const automatic = records.filter(({ mode }) => mode === "auto-approved");
       let total = scope.upperUsdMicros;
       for (const entry of automatic) {
         total += settlements.get(entry.attempt)?.settledUsdMicros ?? entry.upperUsdMicros;
         need(Number.isSafeInteger(total), "Review ledger cost overflow");
       }
-      need((recovery ? automatic.filter((entry) => entry.recovery).length < (effective.maxAutoRecoveries ?? 3) :
-        automatic.filter((entry) => !entry.recovery).length < effective.maxReviews) && total <= effective.limitMicros,
+      const retries = automatic.filter((entry) => entry.recovery).length;
+      need((recovery ? retries < (effective.maxAutoRecoveries ?? 3) : automatic.length - retries < effective.maxReviews) &&
+        total <= effective.limitMicros,
       "Automatic review count or cost cap exceeded");
     }
-    const record = { schemaVersion: scope.budget ? 2 : 1, mode: policy.mode, ...scope, reservedAt,
+    const record = { schemaVersion, mode, ...scope, reservedAt,
       grantReference: explicitGrant?.reference ?? null, retryReference: retryGrant?.reference ?? null,
       ...(recovery ? { recovery } : {}) };
     const file = path.join(directory, reservationName(record));
@@ -396,7 +415,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     if (extension?.envelope) {
       const staged = path.join(lock, "extension");
       const { envelope, publicKey, keySha256 } = extension;
-      await writeClosed(staged, jsonBytes({ envelope, publicKey, keySha256, acceptedAt: reservedAt, attempt: scope.attempt }), true);
+      await writeClosed(staged, jsonBytes({ envelope, publicKey, keySha256, acceptedAt: reservedAt, attempt }), true);
       await link(staged, path.join(directory, extensionName(envelope.grant.reference)));
       await syncDirectory(directory);
       await unlink(staged);
@@ -404,46 +423,38 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     await link(temporary, file); // No replacement or replay.
     await unlink(temporary);
     await syncDirectory(directory);
-    return { file, sha256: hash(bytes), scope, mode: policy.mode };
-  } finally {
-    // A partial reservation or crash deliberately retains the lock and blocks resume.
-    await rmdir(lock);
-    await syncDirectory(directory);
-  }
+    return { file, sha256: hash(bytes), scope, mode };
+  });
 }
 
-const reservationName = (record) => hash(jsonBytes([record.change, record.attempt])) + ".json";
+const reservationName = ({ change, attempt }) => jsonHash([change, attempt]) + ".json";
 const settlementName = (record) => "settlement-" + reservationName(record);
 
-export async function settleReviewRun({ root, excluded, scope, identityPin }, result) {
-  need(result.settled === true && digest(result.statusSha256), "Unverified review process settlement");
-  const telemetry = result.tokenTelemetry === undefined ? [] : result.tokenTelemetry;
+export async function settleReviewRun(context, result) {
+  const { scope } = context;
+  const { settled, statusSha256, tokenTelemetry: telemetry = [], tokenLaunches, costTelemetry,
+    openCitations, citationResolved } = result;
+  need(settled === true && digest(statusSha256), "Unverified review process settlement");
+  const launches = tokenLaunches ?? [];
   const value = scope.budget ? {
-    schemaVersion: 2, openCitations: result.openCitations === true, citationResolved: result.citationResolved === true,
-    ...(scope.budget.mode === "tokens" ? {
-      chargedTokens: chargedTokens(scope, telemetry, result.tokenLaunches ?? []), telemetry, launches: result.tokenLaunches ?? [],
-    } : {}),
-  } : legacySettlement(scope, result.costTelemetry);
-  return publishSettlement({ root, excluded, scope, identityPin }, result.statusSha256, value);
+    schemaVersion: 2, openCitations: openCitations === true, citationResolved: citationResolved === true,
+    ...(scope.budget.mode === "tokens" ? { chargedTokens: chargedTokens(scope, telemetry, launches), telemetry, launches } : {}),
+  } : legacySettlement(scope, costTelemetry);
+  return publishSettlement(context, statusSha256, value);
 }
 
 async function publishSettlement({ root, excluded, scope, identityPin }, statusSha256, value) {
-  await protectedLedger(root, excluded);
-  need(!identityPin || await ledgerIdentity(root, excluded) === identityPin, "Review admission ledger identity changed");
+  await checkLedgerPin(root, excluded, identityPin);
   const directory = path.join(root, scope.change);
   const changePin = scope.budget ? await changeLedger(root, scope.change, excluded) : undefined;
   await protectedLedger(directory, excluded);
-  const lock = path.join(directory, "lock");
-  try { await mkdir(lock, { mode: 0o700 }); }
-  catch { throw new Error("Review ledger reservation is busy or unsettled"); }
-  try {
+  return withLedgerLock(directory, async (lock) => {
     if (changePin) await changeLedger(root, scope.change, excluded, { pin: changePin });
-    const record = await readJson(path.join(directory, reservationName(scope)), 4096, true);
-    fields(record, ["schemaVersion", "mode", ...reservationFields(record), "reservedAt", "grantReference", "retryReference"], "review reservation", ["recovery"]);
+    const record = await readReservation(directory, reservationName(scope));
     need(validReservation(record) && ["auto-approved", "explicit"].includes(record.mode) &&
       sameScope(record, scope), "Review settlement reservation differs");
-    const entry = { ...value, attempt: scope.attempt, requestSha256: scope.requestSha256, statusSha256,
-      settledAt: new Date().toISOString() };
+    const { attempt, requestSha256 } = scope;
+    const entry = { ...value, attempt, requestSha256, statusSha256, settledAt: new Date().toISOString() };
     validateSettlement(entry, record);
     const file = path.join(directory, settlementName(record));
     try {
@@ -461,10 +472,7 @@ async function publishSettlement({ root, excluded, scope, identityPin }, statusS
     await unlink(temporary);
     await syncDirectory(directory);
     return entry;
-  } finally {
-    await rmdir(lock);
-    await syncDirectory(directory);
-  }
+  });
 }
 
 export async function checkReviewSpend({ file, excluded, ...context }) {
@@ -476,13 +484,15 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   const standalone = request.standalone === true;
   fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", ...(standalone ? [] : ["phaseGrant"])],
     "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "concurrencyQualification", "budget", "tokenQualification"]);
-  need(admission.schemaVersion === (policy?.budget || standalone ? 2 : 1) && digest(admission.configurationSha256) &&
-    admission.configurationSha256 === expect.configurationSha256, "Trusted host.json configuration pin mismatch");
-  need(request.mode === "approach" ? admission.phase === "planning" : ["execution", "finish"].includes(admission.phase),
+  const { phase, ledger, phaseGrant: grant, explicitGrant, retryGrant, recovery,
+    nativeQualification: qualification, configurationSha256: hostPin } = admission;
+  const { mode, worker: { identity: { plan, planDigest }, authority: workerAuthority } } = request;
+  need(admission.schemaVersion === (policy?.budget || standalone ? 2 : 1) && digest(hostPin) &&
+    hostPin === expect.configurationSha256, "Trusted host.json configuration pin mismatch");
+  need(mode === "approach" ? phase === "planning" : ["execution", "finish"].includes(phase),
     "Review purpose differs from its authorized phase");
   checkConcurrencyQualification(request, expect, config, admission.concurrencyQualification, admission);
-  await protectedLedger(admission.ledger, excluded);
-  const qualification = admission.nativeQualification;
+  await protectedLedger(ledger, excluded);
   const staticAgy = config.schemaVersion === 4 && config.client === "agy";
   const requiresQualification = expect.schemaVersion === 2 && (staticAgy || config.authentication ||
     config.client === "grok" && config.proofLevel === "receipt-only" && config.packetConcurrency > 1);
@@ -492,32 +502,31 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     "private native reviewer qualification");
     need(qualification.schemaVersion === 1 && qualification.kind === "native-reviewer-qualification" &&
       qualification.verified === true && text(qualification.reference) && text(qualification.accountReference) &&
-      qualification.reference !== admission.phaseGrant?.reference &&
-      qualification.reference !== admission.explicitGrant?.reference &&
-      qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
+      qualification.reference !== grant?.reference && qualification.reference !== explicitGrant?.reference &&
+      qualification.runtimeSha256 === jsonHash(expect.runtime) &&
       qualification.configurationSha256 === expect.configurationSha256 &&
       qualification.proofLevel === (expect.proofLevel ?? "whole-file-read"),
     "Native reviewer qualification differs from the exact host, runtime, account or proof level");
     if (staticAgy) verifyAgyCommandDenial(config, qualification.commandDenial);
   }
   const authority = reviewAuthority(standalone ? null : policy, admission);
-  need(!standalone || authority.budget && admission.phase === "execution",
+  const { budget } = authority;
+  need(!standalone || budget && phase === "execution",
     "Standalone review requires explicit versioned execution authority");
-  need(Boolean(authority.budget) === (transport === "direct-cli" && config.schemaVersion === 4), "Host accounting schema differs from review authority");
-  const tokenLimits = qualifiedTokenLimits(admission, expect, authority.budget);
-  const reference = request.worker.authority.executionReference;
+  need(Boolean(budget) === (transport === "direct-cli" && config.schemaVersion === 4), "Host accounting schema differs from review authority");
+  const tokenLimits = qualifiedTokenLimits(admission, expect, budget);
+  const { executionReference, approvalReference } = workerAuthority;
   let briefLedger;
-  if (authority.budget?.mode === "tokens" && admission.phase === "execution" && reference?.startsWith("brief:")) {
-    const binding = briefLedgerBinding(reference);
+  if (budget?.mode === "tokens" && phase === "execution" && executionReference?.startsWith("brief:")) {
+    const binding = briefLedgerBinding(executionReference);
     need(binding && binding.slice(2).every((value) => Number.isSafeInteger(Number(value))) &&
-      authority.budget.maxRunTokens <= Number(binding[3]) && authority.budget.maxChangeTokens <= Number(binding[4]),
+      budget.maxRunTokens <= Number(binding[3]) && budget.maxChangeTokens <= Number(binding[4]),
     "Token continuation lacks an exact planning ledger binding or exceeds its held budget");
     briefLedger = { identity: binding[1], tokens: Number(binding[2]), maxChangeTokens: Number(binding[4]) };
   }
-  const identityPin = authority.budget ? await ledgerIdentity(admission.ledger, excluded) : undefined;
-  const scope = reviewSpendScope(request, expect, prepared, config, admission, authority.budget, identityPin);
+  const identityPin = budget ? await ledgerIdentity(ledger, excluded) : undefined;
+  const scope = reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin);
   need(!expect.explicit || authority.mode === "explicit", "Explicit reviewer binding requires an exact single-run grant");
-  const grant = admission.phaseGrant;
   if (!standalone) {
   fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference",
     ...(identityPin ? ["ledgerIdentity"] : [])], "review phase grant");
@@ -525,26 +534,26 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   need(grant.kind === "contained-review-phase" && grant.verified === true && text(grant.reference) &&
     grant.change === scope.change && grant.phase === scope.phase && grant.policyRevision === request.policy.parent &&
     grant.requestSha256 === scope.requestSha256 &&
-    grant.authorityReference === (request.mode === "approach" ? request.snapshot.authority.reference :
-      admission.phase === "execution" ? request.worker.authority.executionReference : request.policy.finishReference) &&
+    grant.authorityReference === (mode === "approach" ? request.snapshot.authority.reference :
+      phase === "execution" ? executionReference : request.policy.finishReference) &&
     text(grant.authorityReference) && grant.reference !== grant.authorityReference,
   "Review is outside the authorized phase or its exact scope");
   }
   if (authority.mode === "explicit") {
-    verifyGrant(admission.explicitGrant, "contained-review-single-run", scope);
-    need(admission.explicitGrant.reference !== grant?.reference && admission.explicitGrant.reference !== grant?.authorityReference,
+    verifyGrant(explicitGrant, "contained-review-single-run", scope);
+    need(explicitGrant.reference !== grant?.reference && explicitGrant.reference !== grant?.authorityReference,
       "Single-run authority must be separate from phase authority");
-  } else need(admission.explicitGrant === undefined, "Use the explicit per-run mode for a single-run grant");
-  if (admission.retryGrant !== undefined) {
-    verifyGrant(admission.retryGrant, "contained-review-retry", scope);
-    need(![grant?.reference, grant?.authorityReference, admission.explicitGrant?.reference].includes(admission.retryGrant.reference),
+  } else need(explicitGrant === undefined, "Use the explicit per-run mode for a single-run grant");
+  if (retryGrant !== undefined) {
+    verifyGrant(retryGrant, "contained-review-retry", scope);
+    need(![grant?.reference, grant?.authorityReference, explicitGrant?.reference].includes(retryGrant.reference),
       "Retry authority must be separate");
   }
-  const isExecution = scope.phase === "execution" && request.mode === "candidate" && authority.mode === "auto-approved";
+  const isExecution = scope.phase === "execution" && mode === "candidate" && authority.mode === "auto-approved";
   need(!extensionFiles || isExecution, "Review extension requires automatic candidate execution");
   const extension = isExecution ? { integrated: policy, plan: {
-    change: scope.change, plan: request.worker.identity.plan, planDigest: request.worker.identity.planDigest,
-    policyRevision: request.policy.parent, approvalReference: request.worker.authority.approvalReference,
+    change: scope.change, plan, planDigest,
+    policyRevision: request.policy.parent, approvalReference,
     executionReference: grant.authorityReference,
   } } : undefined;
   const packetCount = reviewPacketCount(scope);
@@ -555,15 +564,15 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     excluded = [...excluded, file, key, ...(record ? [record] : [])];
     const { value, configurationSha256 } = await trustedJson(key, excluded.filter((item) => item !== key));
     fields(value, ["publicKey"], "operator verification key");
-    need(configurationSha256 === sha256 && sha256 === hash(jsonBytes(value)), "Operator verification key pin mismatch");
-    const directory = path.join(admission.ledger, scope.change);
+    need(configurationSha256 === sha256 && sha256 === jsonHash(value), "Operator verification key pin mismatch");
+    const directory = path.join(ledger, scope.change);
     identity = await ledgerIdentity(directory, excluded);
     Object.assign(extension, { publicKey: value.publicKey, keySha256: sha256 });
     if (record) {
       const loaded = await trustedJson(record, excluded.filter((item) => item !== record), true);
-      need(loaded.configurationSha256 === hash(jsonBytes(loaded.value)), "Noncanonical signed review extension");
+      need(loaded.configurationSha256 === jsonHash(loaded.value), "Noncanonical signed review extension");
       const signed = verifyExtension(loaded.value, value.publicKey);
-      need(![grant.reference, grant.authorityReference, extension.plan.approvalReference, admission.retryGrant?.reference]
+      need(![grant.reference, grant.authorityReference, approvalReference, retryGrant?.reference]
         .includes(signed.reference), "Review extension requires a separate authority reference");
       extension.envelope = loaded.value;
     }
@@ -576,9 +585,8 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     }
   }
   need(withinPacketAllowance(packetPolicy, packetCount), "Review packet cap exceeded");
-  return { root: admission.ledger, excluded, scope, policy: authority, explicitGrant: admission.explicitGrant,
-    retryGrant: admission.retryGrant, recovery: admission.recovery,
-    correctionCleared: request.mode === "approach" && request.snapshot?.correction === null,
+  return { root: ledger, excluded, scope, policy: authority, explicitGrant, retryGrant, recovery,
+    correctionCleared: mode === "approach" && request.snapshot?.correction === null,
     extension, tokenLimits, identityPin, briefLedger, ledgerIdentity: identity ?? identityPin };
 }
 
@@ -598,14 +606,17 @@ export async function writeReviewAdmission({ template, costControl, ...context }
   };
   need(costControl || plannedRounds === undefined, "Planned rounds require cost control");
   const admission = { ...bind(retained, "configurationSha256", expect.configurationSha256), budget };
-  const runtimes = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
-  need(Array.isArray(value.tokenQualification?.runtimes) && value.tokenQualification.runtimes.length === runtimes.length,
+  const { runtime, fallbackRuntime } = expect;
+  const runtimes = [runtime];
+  if (fallbackRuntime) runtimes.push(fallbackRuntime);
+  const limits = value.tokenQualification?.runtimes;
+  need(Array.isArray(limits) && limits.length === runtimes.length,
     "Admission token limits do not cover the pinned runtimes");
-  const runtimeSha256 = (runtime) => hash(jsonBytes(runtime));
+  const bindRuntime = (record, runtime) => bind(record, "runtimeSha256", jsonHash(runtime));
   admission.tokenQualification = { ...value.tokenQualification,
-    runtimes: runtimes.map((runtime, index) => bind(value.tokenQualification.runtimes[index], "runtimeSha256", runtimeSha256(runtime))) };
+    runtimes: runtimes.map((runtime, index) => bindRuntime(limits[index], runtime)) };
   for (const field of ["nativeQualification", "concurrencyQualification"]) {
-    if (value[field] !== undefined) admission[field] = bind(value[field], "runtimeSha256", runtimeSha256(expect.runtime));
+    if (value[field] !== undefined) admission[field] = bindRuntime(value[field], runtime);
   }
   const ledgerExcluded = [...excluded, file, template, ...(costControl ? [costControl] : [])];
   const spend = await verifyReviewSpend(admission, { ...context, excluded: ledgerExcluded });

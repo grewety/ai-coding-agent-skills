@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Recover byte headroom in four reviewer scripts by sharing worktree,
+  spend ledger, receipt replay, and packet export helpers. Update
+  `autonomous-implementation-review` to 0.38.12 and
+  `autonomous-orchestration` to 1.28.12.
+
 - Recover byte headroom in the delivery CLI and protected finish scripts and
   cap the reviewer skill at 5,500 characters in the well-known package test.
   Update `openspec-delivery` and `openspec-development` to 1.24.15.

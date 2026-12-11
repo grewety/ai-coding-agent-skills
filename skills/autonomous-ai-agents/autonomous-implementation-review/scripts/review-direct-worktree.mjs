@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { absolute, checkExport, digest, equal, git, hash, jsonBytes, need, parseStrictJson, relative, separate, totalLimit, utf8, validateReviewRequest, verifiedGitRoot } from "./review-inputs.mjs";
+import { absolute, checkExport, digest, equal, git, hash, jsonBytes, need, parseStrictJson, planningPrefix, relative, separate, totalLimit, utf8, validateReviewRequest, verifiedGitRoot } from "./review-inputs.mjs";
 import { readClosed, safePath } from "./worker-handoff.mjs";
 import { privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
@@ -15,35 +15,40 @@ export { worktreeReviewReceipt } from "./review-direct-supervisor.mjs";
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
+const missingEntry = (error) => ["ENOENT", "ENOTDIR"].includes(error.code);
+const sameFields = (left, right, names) => names.every((name) => left[name] === right[name]);
+const sameFile = (a, b) => sameFields(a, b, ["ino", "dev", "ctimeNs"]);
+const writePrivate = (file, value) => writeFile(file, value, { flag: "wx", mode: 0o600 });
+const privateDirectory = (dir) => mkdir(dir, { mode: 0o700 });
+const hashJson = (value) => hash(jsonBytes(value));
 
 async function fileState(file, budget, allowMissing) {
   let before;
   try {
     before = await lstat(file, { bigint: true });
   } catch (error) {
-    if (allowMissing && ["ENOENT", "ENOTDIR"].includes(error.code)) return null;
+    if (allowMissing && missingEntry(error)) return null;
     throw error;
   }
-  const metadata = [String(before.mode), String(before.ino), String(before.dev),
-    String(before.mtimeNs), String(before.ctimeNs)];
+  const { mode, ino, dev, mtimeNs, ctimeNs, size } = before;
+  const metadata = [mode, ino, dev, mtimeNs, ctimeNs].map(String);
   if (before.isSymbolicLink()) return [...metadata, hash(await readlink(file, { encoding: "buffer" }))];
-  need(before.isFile() && before.size <= BigInt(budget.remaining), "Worktree snapshot exceeds its file or byte bound");
-  budget.remaining -= Number(before.size);
+  need(before.isFile() && size <= BigInt(budget.remaining), "Worktree snapshot exceeds its file or byte bound");
+  const length = Number(size);
+  budget.remaining -= length;
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const confirmed = await handle.stat({ bigint: true });
-    need(confirmed.ino === before.ino && confirmed.dev === before.dev && confirmed.ctimeNs === before.ctimeNs,
-      "Worktree file changed while opening");
+    need(sameFile(confirmed, before), "Worktree file changed while opening");
     const sha256 = createHash("sha256");
     let bytes = 0;
-    for await (const chunk of handle.createReadStream({ autoClose: false, end: Number(before.size) })) {
+    for await (const chunk of handle.createReadStream({ autoClose: false, end: length })) {
       bytes += chunk.length;
-      need(bytes <= Number(before.size), "Worktree file grew during observation");
+      need(bytes <= length, "Worktree file grew during observation");
       sha256.update(chunk);
     }
     const after = await lstat(file, { bigint: true });
-    need(bytes === Number(before.size) && after.ino === before.ino && after.dev === before.dev &&
-      after.size === before.size && after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs,
+    need(bytes === length && sameFile(after, before) && after.size === size && after.mtimeNs === mtimeNs,
       "Worktree file changed during observation");
     return [...metadata, sha256.digest("hex")];
   } finally {
@@ -53,15 +58,16 @@ async function fileState(file, budget, allowMissing) {
 
 export async function observeWorktree(workspace, readGit = git) {
   await verifiedGitRoot(workspace, readGit);
+  const read = (...args) => readGit(workspace, ...args);
   const controls = () => {
-    const head = utf8(readGit(workspace, "rev-parse", "--verify", "HEAD")).trim();
-    const symbolic = readGit(workspace, "rev-parse", "--symbolic-full-name", "HEAD");
-    const status = readGit(workspace, "--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all");
-    const stage = zeroRecords(readGit(workspace, "ls-files", "--stage", "-z"));
+    const head = utf8(read("rev-parse", "--verify", "HEAD")).trim();
+    const symbolic = read("rev-parse", "--symbolic-full-name", "HEAD");
+    const status = read("--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all");
+    const stage = zeroRecords(read("ls-files", "--stage", "-z"));
     need(stage.every((entry) => !entry.startsWith("160000 ")), "Submodule worktree identity is unsupported");
-    const untracked = zeroRecords(readGit(workspace, "ls-files", "--others", "--exclude-standard", "-z"));
-    const tracked = zeroRecords(readGit(workspace, "ls-tree", "-r", "--name-only", "-z", head));
-    const index = path.normalize(utf8(readGit(workspace, "rev-parse", "--path-format=absolute", "--git-path", "index")).trimEnd());
+    const untracked = zeroRecords(read("ls-files", "--others", "--exclude-standard", "-z"));
+    const tracked = zeroRecords(read("ls-tree", "-r", "--name-only", "-z", head));
+    const index = path.normalize(utf8(read("rev-parse", "--path-format=absolute", "--git-path", "index")).trimEnd());
     need(absolute(index), "Invalid Git index location");
     return { head, symbolic: hash(symbolic), status: hash(status), stage, untracked, tracked, index };
   };
@@ -86,21 +92,21 @@ export async function observeWorktree(workspace, readGit = git) {
       });
       files.push([name, stat?.isDirectory() ? "directory" : await fileState(file, budget, true)]);
     } catch (error) {
-      if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+      if (!missingEntry(error)) throw error;
       files.push([name, null]);
     }
   }
-  need(hash(jsonBytes(before)) === hash(jsonBytes(controls())) &&
-    hash(jsonBytes(index)) === hash(jsonBytes(await fileState(before.index, { remaining: maximumBytes }, true))),
+  need(hashJson(before) === hashJson(controls()) &&
+    hashJson(index) === hashJson(await fileState(before.index, { remaining: maximumBytes }, true)),
   "Git identity changed during worktree observation");
   return { head: before.head, statusSha256: before.status,
-    contentSha256: hash(jsonBytes({ symbolic: before.symbolic, stage: before.stage, index, files })) };
+    contentSha256: hashJson({ symbolic: before.symbolic, stage: before.stage, index, files }) };
 }
 
 export { worktreeGitArgs };
 
 const reviewCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const cleanStatus = createHash("sha256").digest("hex");
+const cleanStatus = hash("");
 const promptLimit = 1024 * 1024;
 export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs, sample, settings, session, prompt },
   { supervise = superviseReview, resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand,
@@ -118,16 +124,15 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     need(excluded.every((root) => separate(scratch, root)), "Review scratch overlaps the repository");
     const adapter = worktreeReviewAdapter(settings, session, prompt, scratch);
     const state = adapter.env.HOME;
-    await mkdir(state, { mode: 0o700 });
-    const sandboxHome = path.join(scratch, "sandbox");
-    const sandboxTemp = path.join(scratch, "sandbox-temp");
+    await privateDirectory(state);
+    const [sandboxHome, sandboxTemp] = ["sandbox", "sandbox-temp"].map((name) => path.join(scratch, name));
     const stateTemp = path.join(state, "tmp");
-    await Promise.all([sandboxHome, sandboxTemp, stateTemp].map((dir) => mkdir(dir, { mode: 0o700 })));
+    await Promise.all([sandboxHome, sandboxTemp, stateTemp].map(privateDirectory));
     const roots = reviewerEnvironmentRoots(executable, python);
-    const tools = [executable, sandbox, gitTool, process.execPath];
-    const readable = [workspace, gitDir, common, scratch, ...tools.map((file) => path.dirname(file))];
-    if (process.platform === "win32" && path.basename(path.dirname(gitTool)).toLowerCase() === "cmd") {
-      readable.push(path.dirname(path.dirname(gitTool)));
+    const readable = [...excluded, scratch, ...[executable, sandbox, gitTool, process.execPath].map(path.dirname)];
+    const gitBin = path.dirname(gitTool);
+    if (process.platform === "win32" && path.basename(gitBin).toLowerCase() === "cmd") {
+      readable.push(path.dirname(gitBin));
     }
     const operatorHome = await realpath(homedir());
     const profiles = [".codex", ".claude", ".ssh"].map((name) => path.join(operatorHome, name));
@@ -136,24 +141,22 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     // Keep launch inputs outside the writable profile root.
     const key = (file) => JSON.stringify(file.replaceAll("\\", "/"));
     const readRules = [...new Set(readable.map(key))].map((root) => `${root} = "read"`);
-    await writeFile(path.join(sandboxHome, "config.toml"), [
+    await writePrivate(path.join(sandboxHome, "config.toml"), [
       'default_permissions = "review"', ...(process.platform === "win32" ? ['windows.sandbox = "elevated"'] : []),
       "[permissions.review.filesystem]",
       '":root" = "deny"', '":minimal" = "read"', ...readRules,
       `${key(state)} = "write"`, "[permissions.review.network]", "enabled = true", "",
-    ].join("\n"), { flag: "wx", mode: 0o600 });
+    ].join("\n"));
     const launcher = path.join(scratch, "launch_worktree.mjs");
     const request = path.join(scratch, "request.json");
-    await writeFile(launcher, launchSource, { flag: "wx", mode: 0o600 });
+    await writePrivate(launcher, launchSource);
     const auth = authenticationInputs(settings);
-    const credential = Object.fromEntries(auth
-      .filter((name) => hostEnv[name]?.trim())
-      .map((name) => [name, hostEnv[name]]));
+    const credential = Object.fromEntries(auth.filter((name) => hostEnv[name]?.trim()).map((name) => [name, hostEnv[name]]));
     need(Object.keys(credential).length, `Isolated reviewer authentication requires ${auth.join(" or ")}`);
-    const runtimePath = [roots.PATH, path.dirname(gitTool)].join(path.delimiter);
+    const PATH = [roots.PATH, gitBin].join(path.delimiter);
+    const temp = (dir) => ({ TMPDIR: dir, TMP: dir, TEMP: dir });
     const env = { ...roots, HOME: sandboxHome, USERPROFILE: sandboxHome, CODEX_HOME: sandboxHome,
-      TMPDIR: sandboxTemp, TMP: sandboxTemp, TEMP: sandboxTemp, DISABLE_TELEMETRY: "1",
-      PATH: runtimePath };
+      ...temp(sandboxTemp), DISABLE_TELEMETRY: "1", PATH };
     const sandboxCommand = (input, authentication) => ({ executable: sandbox,
       args: ["sandbox", "--permission-profile", "review", "--include-managed-config", "--",
         process.execPath, launcher, request], env: { ...env, ...authentication }, input });
@@ -168,23 +171,23 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     outside = createScratch("worktree-review-denial-");
     need([...excluded, scratch].every((root) => separate(outside, root)), "Read-denial fixture overlaps review inputs");
     const sentinel = path.join(outside, "profile-sentinel");
-    await writeFile(sentinel, "read-denial fixture", { flag: "wx", mode: 0o600 });
+    await writePrivate(sentinel, "read-denial fixture");
     const writes = [path.join(workspace, ".git"), path.join(gitDir, "HEAD"), path.join(common, "config")];
     if ((await lstat(writes[0])).isDirectory()) writes.shift();
     if (sample) writes.push(sample);
     const creates = [...new Set(excluded)].map((dir) => path.join(dir, `.review-write-probe-${randomUUID()}`));
     const probe = { writes, creates, outside: sentinel,
       profiles: profiles.filter((profile) => lstatSync(profile, { throwIfNoEntry: false })) };
-    await writeFile(request, JSON.stringify({ probe }), { flag: "wx", mode: 0o600 });
+    await writePrivate(request, JSON.stringify({ probe }));
     need(utf8(await run("sandbox probe", "", 10000)) === "review-sandbox-verified", "Sandbox read and write denial could not be verified");
     for (const [file, value] of Object.entries(adapter.config ?? {})) {
       need(relative(file), "Invalid adapter configuration path");
       const destination = path.join(state, file);
       await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
-      await writeFile(destination, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+      await writePrivate(destination, JSON.stringify(value));
     }
     if (adapter.attachment) {
-      await writeFile(adapter.attachment.file, adapter.attachment.text, { flag: "wx", mode: 0o600 });
+      await writePrivate(adapter.attachment.file, adapter.attachment.text);
     }
     const disabled = process.platform === "win32" ? "NUL" : "/dev/null";
     const gitEnvironment = { GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1",
@@ -192,8 +195,8 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
       GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false",
       GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: disabled, GIT_CONFIG_KEY_2: "diff.external", GIT_CONFIG_VALUE_2: "",
       ...(gitArgs.length ? { GIT_DIR: gitArgs[1], GIT_WORK_TREE: gitArgs[3] } : {}) };
-    const environment = { ...adapter.env, ...gitEnvironment, CODEX_HOME: path.join(state, "codex"), PATH: runtimePath,
-      TMPDIR: stateTemp, TMP: stateTemp, TEMP: stateTemp, OPENSPEC_TELEMETRY: "0", DO_NOT_TRACK: "1" };
+    const environment = { ...adapter.env, ...gitEnvironment, CODEX_HOME: path.join(state, "codex"), PATH,
+      ...temp(stateTemp), OPENSPEC_TELEMETRY: "0", DO_NOT_TRACK: "1" };
     await writeFile(request, JSON.stringify({
       executable: supervisorExecutablePath(executable), args: adapter.args, cwd: supervisorWorkingDirectory(workspace), environment,
     }));
@@ -209,19 +212,21 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
 async function reviewGitIntegrity(workspace, readGit, gitDir, common) {
   await Promise.all([safePath(gitDir), safePath(common)]);
   const budget = { remaining: maximumBytes };
-  const controls = [[gitDir, "HEAD"], [gitDir, "commondir"], [common, "config"], [common, "packed-refs"]];
-  if ((await lstat(path.join(workspace, ".git"))).isFile()) controls.push([workspace, ".git"]);
+  const controls = ["HEAD", "commondir"].map((name) => path.join(gitDir, name));
+  controls.push(path.join(common, "config"), path.join(common, "packed-refs"));
+  const marker = path.join(workspace, ".git");
+  if ((await lstat(marker)).isFile()) controls.push(marker);
   const hooks = path.join(common, "hooks");
   const hookInfo = await lstat(hooks, { throwIfNoEntry: false });
   if (hookInfo?.isDirectory()) {
     const names = await readdir(hooks);
     need(names.length <= maximumFiles, "Git hooks exceed the review inventory bound");
-    controls.push(...names.sort().map((name) => [hooks, name]));
-  } else if (hookInfo) controls.push([common, "hooks"]);
+    controls.push(...names.sort().map((name) => path.join(hooks, name)));
+  } else if (hookInfo) controls.push(hooks);
   const files = [];
-  for (const [dir, name] of controls) files.push([name, await fileState(path.join(dir, name), budget, true)]);
+  for (const file of controls) files.push([path.basename(file), await fileState(file, budget, true)]);
   const refs = readGit(workspace, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)");
-  return hash(jsonBytes({ files, refs: hash(refs) }));
+  return hashJson({ files, refs: hash(refs) });
 }
 
 export async function reviewWorktree({ repo, head, base, implementerFamily, client, model, promptFile, timeoutMs = 300000 },
@@ -234,12 +239,13 @@ export async function reviewWorktree({ repo, head, base, implementerFamily, clie
   const gitArgs = worktreeGitArgs(workspace);
   const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;
   const observe = () => observeWorktree(workspace, readGit);
+  const revParse = (...args) => utf8(readGit(workspace, "rev-parse", ...args)).trim();
   const before = await observe();
   need(before.head === head && before.statusSha256 === cleanStatus, "Review requires a clean worktree at the exact candidate");
-  need(utf8(readGit(workspace, "rev-parse", "--verify", `${base}^{commit}`)).trim() === base, "Invalid review base");
+  need(revParse("--verify", `${base}^{commit}`) === base, "Invalid review base");
   readGit(workspace, "merge-base", "--is-ancestor", base, head);
-  const gitDir = path.normalize(utf8(readGit(workspace, "rev-parse", "--absolute-git-dir")).trim());
-  const common = path.normalize(utf8(readGit(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")).trim());
+  const gitDir = path.normalize(revParse("--absolute-git-dir"));
+  const common = path.normalize(revParse("--path-format=absolute", "--git-common-dir"));
   const gitBefore = await reviewGitIntegrity(workspace, readGit, gitDir, common);
   const files = zeroRecords(readGit(workspace, "ls-files", "-z"));
   let sample;
@@ -275,15 +281,12 @@ export async function reviewWorktree({ repo, head, base, implementerFamily, clie
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let identity;
   try {
-    const { values } = parseArgs({ options: {
-      repo: { type: "string" }, head: { type: "string" }, base: { type: "string" },
-      client: { type: "string" }, model: { type: "string" }, "prompt-file": { type: "string" },
-      "implementer-family": { type: "string" }, "timeout-ms": { type: "string" },
-    } });
-    const { repo = process.cwd(), head, base, client, model } = values;
+    const flags = ["repo", "head", "base", "client", "model", "prompt-file", "implementer-family", "timeout-ms"];
+    const { values } = parseArgs({ options: Object.fromEntries(flags.map((name) => [name, { type: "string" }])) });
+    const { repo = process.cwd(), head, base, client, model, "timeout-ms": timeout } = values;
     if (client && model && reviewCommit.test(head) && reviewCommit.test(base)) identity = { client, model, head, base };
     const receipt = await reviewWorktree({ repo, head, base, client, model, promptFile: values["prompt-file"],
-      implementerFamily: values["implementer-family"], timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]) });
+      implementerFamily: values["implementer-family"], timeoutMs: timeout === undefined ? undefined : Number(timeout) });
     process.stdout.write(JSON.stringify(receipt) + "\n");
     if (receipt.findings.length || receipt.coverage_limitations.length) process.exitCode = 1;
   } catch (error) {
@@ -296,14 +299,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
 }
 
+const equalFields = (left, right, names) => names.every((name) => equal(left[name], right[name]));
+const withoutRetry = ({ packetRetry, ...expect }) => expect;
+
+async function pinnedRequest(file, sha256, message) {
+  const bytes = await readClosed(file, totalLimit);
+  const prior = parseStrictJson(bytes);
+  need(bytes.equals(jsonBytes(prior)) && hash(bytes) === sha256, message);
+  validateReviewRequest(prior);
+  return prior;
+}
+
 export async function retainedPacketRetry(request, expect, exportDirectory, verifyDirect) {
   const binding = request.packetRetry;
   need(binding && expect.proofLevel && digest(expect.exportSha256), "Packet retry requires pinned proof and export");
-  const priorBytes = await readClosed(binding.priorRequestPath, totalLimit);
-  const prior = parseStrictJson(priorBytes);
-  need(priorBytes.equals(jsonBytes(prior)) && hash(priorBytes) === binding.priorRequestSha256,
+  const prior = await pinnedRequest(binding.priorRequestPath, binding.priorRequestSha256,
     "Prior request changed after its independent pin");
-  validateReviewRequest(prior);
   const strip = (value) => {
     const copy = structuredClone(value);
     delete copy.packetRetry;
@@ -317,8 +328,7 @@ export async function retainedPacketRetry(request, expect, exportDirectory, veri
     equal(strip(prior), strip(request)) && prior.worker.evidenceRoots.includes(binding.priorDirectory) &&
     request.worker.identity.predecessor === prior.worker.identity.attempt && request.session !== prior.session,
   "Packet retry differs from its original review identity");
-  const priorExpect = { ...expect, requestSha256: binding.priorRequestSha256, statusSha256: binding.priorStatusSha256 };
-  delete priorExpect.packetRetry;
+  const priorExpect = { ...withoutRetry(expect), requestSha256: binding.priorRequestSha256, statusSha256: binding.priorStatusSha256 };
   const prepared = await checkExport(exportDirectory, expect.exportSha256, prior);
   const verified = await verifyDirect(binding.priorDirectory, prior, priorExpect, prepared, true);
   const observations = verified.replay.observations;
@@ -336,28 +346,23 @@ export async function retainedPacketRetry(request, expect, exportDirectory, veri
 
 export async function retainedLocalFix(request, expect, prepared, verifyDirect) {
   const fix = request.snapshot.localFix;
-  need(fix && expect.runtime && expect.proofLevel && [fix.parentDirectory, fix.parentRequestPath, fix.parentExport]
+  const { parentDirectory, parentRequestPath, parentExport, parentRequestSha256: requestSha256,
+    parentExportSha256: exportSha256, parentStatusSha256: statusSha256 } = fix ?? {};
+  need(fix && expect.runtime && expect.proofLevel && [parentDirectory, parentRequestPath, parentExport]
     .every((item) => separate(item, request.worker.identity.workspace)), "Local fix requires separate pinned parent review and proof level");
-  const bytes = await readClosed(fix.parentRequestPath, totalLimit);
-  const prior = parseStrictJson(bytes);
-  need(bytes.equals(jsonBytes(prior)) && hash(bytes) === fix.parentRequestSha256, "Local fix parent request pin differs");
-  validateReviewRequest(prior);
+  const prior = await pinnedRequest(parentRequestPath, requestSha256, "Local fix parent request pin differs");
   const w = request.worker;
   const p = prior.worker;
   need(prior.mode === "candidate" && prior.reviewProtocol === "incremental-v1" && !prior.packetRetry &&
-    !prior.snapshot.localFix && prior.snapshot.target === fix.parent && prior.snapshot.plan === request.snapshot.plan &&
-    prior.snapshot.planDigest === request.snapshot.planDigest && equal(prior.policy, request.policy) &&
-    p.identity.workspace === w.identity.workspace && p.identity.change === w.identity.change &&
-    p.identity.group === w.identity.group && p.identity.task === w.identity.task && p.identity.action === w.identity.action &&
-    equal(p.identity.inputs, w.identity.inputs) && equal(p.authority, w.authority) &&
-    equal(p.scope, w.scope) && equal(p.acceptance, w.acceptance) && equal(p.outcome, w.outcome) && equal(p.nonGoals, w.nonGoals) &&
+    !prior.snapshot.localFix && prior.snapshot.target === fix.parent &&
+    sameFields(prior.snapshot, request.snapshot, ["plan", "planDigest"]) && equal(prior.policy, request.policy) &&
+    sameFields(p.identity, w.identity, ["workspace", "change", "group", "task", "action"]) &&
+    equal(p.identity.inputs, w.identity.inputs) && equalFields(p, w, ["authority", "scope", "acceptance", "outcome", "nonGoals"]) &&
     equal(prior.fileAcceptance, request.fileAcceptance) &&
-    p.evidenceRoots.includes(fix.parentDirectory), "Local fix parent review binding differs");
-  const parentExpect = { ...expect, requestSha256: fix.parentRequestSha256, exportSha256: fix.parentExportSha256,
-    statusSha256: fix.parentStatusSha256 };
-  delete parentExpect.packetRetry;
-  const parentExport = await checkExport(fix.parentExport, fix.parentExportSha256, prior);
-  const verified = await verifyDirect(fix.parentDirectory, prior, parentExpect, parentExport, true);
+    p.evidenceRoots.includes(parentDirectory), "Local fix parent review binding differs");
+  const parentExpect = { ...withoutRetry(expect), requestSha256, exportSha256, statusSha256 };
+  const preparedParent = await checkExport(parentExport, exportSha256, prior);
+  const verified = await verifyDirect(parentDirectory, prior, parentExpect, preparedParent, true);
   const findings = verified.result?.findings;
   const declaration = parseStrictJson(prepared.files.get("context/" + fix.declaration));
   need(verified.phase === "complete" && verified.proofComplete === true && verified.result?.verdict === "findings" &&
@@ -373,9 +378,8 @@ export async function retainedLocalFix(request, expect, prepared, verifyDirect) 
 
 // Replay sealed predecessors and preserve the original target of each open warning.
 export async function citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth = 0, complete = false) {
-  const prior = request.snapshot.citationPrior;
-  const target = request.snapshot.target;
-  const workspace = request.worker.identity.workspace;
+  const { citationPrior: prior, target, plan, planDigest, base } = request.snapshot;
+  const { change, workspace } = request.worker.identity;
   const currentSessions = [...sessions, ...observations.map((item) => item.nativeSession).filter(Boolean)];
   let history = currentSessions;
   let outstanding = [];
@@ -386,21 +390,21 @@ export async function citationReview(request, expect, prepared, observations, se
     const bytes = await readClosed(prior.request, totalLimit);
     const old = parseStrictJson(bytes);
     validateReviewRequest(old);
-    const identity = request.worker.identity;
     const policyScope = ({ finishReference, ...policy } = {}) => policy;
     need(bytes.equals(jsonBytes(old)) && hash(bytes) === prior.requestSha256 && old.mode === "candidate" &&
-      old.worker.identity.change === identity.change && old.snapshot.plan === request.snapshot.plan &&
-      old.snapshot.planDigest === request.snapshot.planDigest && old.snapshot.base === request.snapshot.base &&
+      old.worker.identity.change === change && old.snapshot.plan === plan && old.snapshot.planDigest === planDigest &&
+      old.snapshot.base === base &&
       equal(policyScope(old.policy), policyScope(request.policy)) && old.standalone === request.standalone &&
       !old.packetRetry && !old.snapshot.localFix, "Citation predecessor differs from the original review scope");
     if (old.snapshot.target !== target) git(workspace, "merge-base", "--is-ancestor", old.snapshot.target, target);
-    const oldPrepared = await checkExport(prior.export, prior.exportSha256, old);
-    const verified = await verifyDirect(prior.directory, old, { ...expect, requestSha256: prior.requestSha256,
-      exportSha256: prior.exportSha256, statusSha256: prior.statusSha256 }, oldPrepared, true, null, null, depth + 1);
+    const { requestSha256, exportSha256, statusSha256 } = prior;
+    const oldPrepared = await checkExport(prior.export, exportSha256, old);
+    const verified = await verifyDirect(prior.directory, old, { ...expect, requestSha256, exportSha256, statusSha256 },
+      oldPrepared, true, null, null, depth + 1);
     const { pending, sessions: priorSessions } = verified.replay.citations ?? {};
     const declaration = parseStrictJson(prepared.files.get("context/" + prior.declaration));
     need(pending?.length > 0 &&
-      equal(declaration, { priorStatusSha256: prior.statusSha256, warnings: pending.map(({ warning }) => warning) }) &&
+      equal(declaration, { priorStatusSha256: statusSha256, warnings: pending.map(({ warning }) => warning) }) &&
       currentSessions.every((session) => !priorSessions.includes(session)),
     "Citation predecessor or independent disposition session is unproved");
     history = [...priorSessions, ...currentSessions];
@@ -484,71 +488,69 @@ export function checkCitationCoverage(pending, prepared, observations, dispositi
   return [...warnings.values()];
 }
 
-export function createReviewCommands({ need, loadDirectInputs, loadInputs, packetConcurrency, equal, checkExport, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, hash, jsonBytes, separate, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, mkdir, randomUUID, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, path, sealDirectories }) {
+export function createReviewCommands({ loadDirectInputs, loadInputs, packetConcurrency, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, sealDirectories }) {
 async function checkPrior(request, expect, prepared) {
-  if (request.mode !== "approach" || !request.snapshot.priorLaunches.length) return;
-  const [prior] = request.snapshot.priorLaunches;
+  const { mode, snapshot, worker, session } = request;
+  if (mode !== "approach" || !snapshot.priorLaunches.length) return;
+  const [prior] = snapshot.priorLaunches;
   const direct = expect.schemaVersion === 2;
-  const retained = await (direct ? loadDirectInputs : loadInputs)(prior.request, prior.expect);
-  need(retained.request.mode === "approach" && retained.request.snapshot.priorLaunches.length === 0 &&
-    retained.expect.configurationSha256 === expect.configurationSha256 && retained.expect.model === expect.model &&
-    packetConcurrency(retained.expect.packetConcurrency) === packetConcurrency(expect.packetConcurrency) &&
-    equal(retained.expect.explicit, expect.explicit) && equal(retained.expect.generator, expect.generator) &&
-    equal(retained.expect.runtime, expect.runtime) && retained.expect.maxBudgetUsd === expect.maxBudgetUsd &&
-    retained.expect.proofLevel === expect.proofLevel && equal(retained.request.policy, request.policy) &&
-    equal(retained.request.worker.identity.inputs, request.worker.identity.inputs) &&
-    equal(retained.request.attachments, request.attachments) && equal(retained.request.limits, request.limits) &&
-    equal(retained.request.snapshot.record, request.snapshot.record) &&
-    equal(retained.request.snapshot.correction, request.snapshot.correction) &&
-    equal(retained.request.snapshot.authority, request.snapshot.authority) &&
-    retained.request.worker.authority.authorSession === request.worker.authority.authorSession &&
-    retained.request.worker.identity.workspace === request.worker.identity.workspace &&
-    request.worker.identity.predecessor === retained.request.worker.identity.attempt,
+  const { request: old, expect: pin } = await (direct ? loadDirectInputs : loadInputs)(prior.request, prior.expect);
+  const { identity, authority } = worker;
+  need(old.mode === "approach" && old.snapshot.priorLaunches.length === 0 &&
+    sameFields(pin, expect, ["configurationSha256", "model"]) &&
+    packetConcurrency(pin.packetConcurrency) === packetConcurrency(expect.packetConcurrency) &&
+    equalFields(pin, expect, ["explicit", "generator", "runtime"]) &&
+    sameFields(pin, expect, ["maxBudgetUsd", "proofLevel"]) && equal(old.policy, request.policy) &&
+    equal(old.worker.identity.inputs, identity.inputs) && equalFields(old, request, ["attachments", "limits"]) &&
+    equalFields(old.snapshot, snapshot, ["record", "correction", "authority"]) &&
+    old.worker.authority.authorSession === authority.authorSession &&
+    old.worker.identity.workspace === identity.workspace && identity.predecessor === old.worker.identity.attempt,
     "Retry binding differs from retained launch");
-  const oldExport = await checkExport(prior.export, retained.expect.exportSha256, retained.request);
+  const oldExport = await checkExport(prior.export, pin.exportSha256, old);
   need(equal(prepared.manifest.files, oldExport.manifest.files), "Retry export bytes changed");
-  const readback = await (direct ? verifyDirect : verify)(prior.output, retained.request, retained.expect, oldExport);
-  need(readback.phase === "invalid-receipt" && !readback.sessions.includes(request.session), "Prior launch does not authorize receipt retry");
-  const decision = convergenceDecision({ record: request.snapshot.record, authority: request.snapshot.authority,
+  const readback = await (direct ? verifyDirect : verify)(prior.output, old, pin, oldExport);
+  need(readback.phase === "invalid-receipt" && !readback.sessions.includes(session), "Prior launch does not authorize receipt retry");
+  const { record } = snapshot;
+  const decision = convergenceDecision({ record, authority: snapshot.authority,
     preflight: true, launchFailures: 1, priorAttempt: { verified: true, reference: prior.output,
-      binding: request.snapshot.record.binding, inputs: request.worker.identity.inputs },
-    currentInputs: request.worker.identity.inputs, drift: false, repeated: false, contradictory: false, validation: "pass" });
+      binding: record.binding, inputs: identity.inputs },
+    currentInputs: identity.inputs, drift: false, repeated: false, contradictory: false, validation: "pass" });
   need(decision.action === "retry-launch", "Existing convergence decision stopped the retry");
 }
 
 async function directProbe(command, options) {
-  const hostFile = options["host-config"];
-  const excluded = [options.expect, options.admission, options.output].filter(Boolean);
-  const host = await trustedJson(hostFile, excluded);
-  const config = directReviewHost(host.value);
-  const nativeCap = config.client === "claude";
-  need(config.proofLevel && (nativeCap || config.proofLevel === "receipt-only" &&
-    ["grok", "codex", "pi", "agy"].includes(config.client)) && config.maxBudgetUsd <= 0.01 &&
-    config.timeoutMs <= 30_000 && (config.runTimeoutMs ?? config.timeoutMs) <= 30_000 &&
+  const { "host-config": hostFile, expect: expectFile, admission, output: directory } = options;
+  const excluded = [expectFile, admission, directory].filter(Boolean);
+  const { value, configurationSha256 } = await trustedJson(hostFile, excluded);
+  const config = directReviewHost(value);
+  const { client, proofLevel, maxBudgetUsd, reviewer, timeoutMs } = config;
+  const runTimeoutMs = config.runTimeoutMs ?? timeoutMs;
+  const nativeCap = client === "claude";
+  const outerTimeoutMs = 30_000;
+  need(proofLevel && (nativeCap || proofLevel === "receipt-only" &&
+    ["grok", "codex", "pi", "agy"].includes(client)) && maxBudgetUsd <= 0.01 &&
+    timeoutMs <= outerTimeoutMs && runTimeoutMs <= outerTimeoutMs &&
     config.packetConcurrency === 1 && !config.localHarness,
   "Probe requires an eligible reviewer and proof level, one packet and bounds of $0.01 and 30 seconds");
-  const outerTimeoutMs = 30_000;
   const deadline = performance.now() + outerTimeoutMs;
-  const observed = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true, deadline });
-  const pin = { schemaVersion: 1, kind: "standalone-review-probe", proofLevel: config.proofLevel,
-    runtime: observed.runtime, configurationSha256: host.configurationSha256, maxBudgetUsd: config.maxBudgetUsd,
+  const { runtime, executable, python } = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true, deadline });
+  const pin = { schemaVersion: 1, kind: "standalone-review-probe", proofLevel, runtime, configurationSha256, maxBudgetUsd,
     costControl: nativeCap ? "native-dollar-and-turn-caps" : "external-bound-required",
-    outerTimeoutMs, timeoutMs: Math.min(config.timeoutMs, config.runTimeoutMs ?? config.timeoutMs) };
+    outerTimeoutMs, timeoutMs: Math.min(timeoutMs, runTimeoutMs) };
   const explicitRuntimeSha256 = hash(jsonBytes(pin));
   need(performance.now() < deadline, "Standalone probe metadata deadline exhausted");
   if (command === "--probe-check") return { ...pin, explicitRuntimeSha256 };
-  const directory = options.output;
-  const protectedPaths = [hostFile, observed.executable, observed.python, ...excluded];
+  const protectedPaths = [hostFile, executable, python, ...excluded];
   need(protectedPaths.filter((file) => file !== directory).every((file) => separate(directory, file)),
     "Probe output overlaps protected inputs");
-  const expectation = await trustedJson(options.expect, protectedPaths.filter((file) => file !== options.expect), true);
+  const expectation = await trustedJson(expectFile, protectedPaths.filter((file) => file !== expectFile), true);
   need(equal(expectation.value, pin), "Standalone probe expectation differs from the exact runtime or bounds");
-  const spend = await checkProbeSpend({ file: options.admission, configurationSha256: pin.configurationSha256,
-    maxBudgetUsd: pin.maxBudgetUsd, explicitRuntimeSha256, nativeCap,
-    excluded: protectedPaths.filter((file) => file !== options.admission) });
+  const spend = await checkProbeSpend({ file: admission, configurationSha256, maxBudgetUsd, explicitRuntimeSha256,
+    nativeCap, excluded: protectedPaths.filter((file) => file !== admission) });
   await protectedParent(directory);
   await newAttemptPath(directory);
-  reviewerAuthHome(config, { excluded: [...protectedPaths, spend.grant.ledger] });
+  const launchRoots = [...protectedPaths, spend.grant.ledger];
+  reviewerAuthHome(config, { excluded: launchRoots });
   return withProbeSettlement(spend, async () => {
     await mkdir(directory, { mode: 0o700 });
     const session = randomUUID();
@@ -558,17 +560,15 @@ async function directProbe(command, options) {
     const prepared = { manifest, files: new Map([[name, bytes]]) };
     const request = { mode: "candidate", session, snapshot: { target: hash(bytes).slice(0, 40) } };
     const context = receiptContext(request, prepared);
-    const prompt = directPacketPrompt(request, context, prepared, 0, session, config.reviewer, pin.maxBudgetUsd, pin.proofLevel);
+    const prompt = directPacketPrompt(request, context, prepared, 0, session, reviewer, maxBudgetUsd, proofLevel);
     const expect = { ...pin, exportSha256: hash(jsonBytes(manifest)) };
-    const observation = await runDirectPacket({ request, expect, prepared, config, executable: observed.executable,
-      python: observed.python, excluded: [...protectedPaths, spend.grant.ledger], index: 0, session, prompt,
-      begin: () => pin.timeoutMs, probe: true, deadline });
-    const { launch, stdout } = observation;
+    const { launch, stdout } = await runDirectPacket({ request, expect, prepared, config, executable, python,
+      excluded: launchRoots, index: 0, session, prompt, begin: () => pin.timeoutMs, probe: true, deadline });
     const packet = directPacket(request, expect, prepared, 0, launch, stdout);
     const expired = performance.now() >= deadline;
     const compatible = !expired && !packet.failure && packet.receipt.verdict === "Verdict: No findings" &&
       packet.receipt.coverageLimitations.length === 0 &&
-      packet.coverage === (pin.proofLevel === "whole-file-read" ? "whole-file" : "receipt-only");
+      packet.coverage === (proofLevel === "whole-file-read" ? "whole-file" : "receipt-only");
     const result = { ...pin, costControl: nativeCap ? pin.costControl : spend.grant.costControl.class,
       explicitRuntimeSha256, compatible, session, packetSha256: launch.inventorySha256,
       classification: expired ? "timeout" : packet.failure ?? (compatible ? "compatible" : "review-incomplete"),
@@ -585,7 +585,6 @@ async function directProbe(command, options) {
 return { checkPrior, directProbe };
 }
 
-const activePrefix = (change) => `openspec/changes/${change}/`;
 const archiveRoot = "openspec/changes/archive/";
 const same = (a, b) => Boolean(a && b && a.oid === b.oid && a.mode === b.mode);
 const regular = (entry) => ["100644", "100755"].includes(entry?.mode);
@@ -594,21 +593,21 @@ const under = (entries, prefix) => [...entries.keys()].filter((name) => name.sta
 function archivePrefixes(entries, change) {
   const prefixes = new Set();
   for (const name of under(entries, archiveRoot)) {
-    const directory = name.slice(archiveRoot.length).split("/")[0];
+    const directory = name.slice(archiveRoot.length).split("/", 1)[0];
     if (directory !== change && (directory.length !== change.length + 11 || directory.slice(10) !== "-" + change)) continue;
     const date = directory.slice(0, -(change.length + 1));
     const parsed = new Date(date + "T00:00:00.000Z");
+    const prefix = archiveRoot + directory + "/";
     need(/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(+parsed) &&
-      parsed.toISOString().slice(0, 10) === date &&
-      name.startsWith(archiveRoot + directory + "/"), "Noncanonical archive change path");
-    prefixes.add(archiveRoot + directory + "/");
+      parsed.toISOString().slice(0, 10) === date && name.startsWith(prefix), "Noncanonical archive change path");
+    prefixes.add(prefix);
   }
   return [...prefixes];
 }
 
 // Logically map to the active coordinates only after verifying the exact move.
 export function relocatedPlan({ change, targetTree, baseTree, frozenTree, predecessor, additions }) {
-  const active = activePrefix(change);
+  const active = planningPrefix(change);
   const archives = archivePrefixes(targetTree, change);
   if (!archives.length) return targetTree;
   need(archives.length === 1 && !under(targetTree, active).length &&
