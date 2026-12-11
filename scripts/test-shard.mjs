@@ -94,6 +94,9 @@ const hotspotGroups = new Map([
     ["protected-finish.test.mjs", "gate-capture.test.mjs"],
     [lowTouchSuite, "delivery-operations.test.mjs"],
     [lowTouchSuite, "openspec-orchestration-core.test.mjs"],
+    // Break up the recurring Wave 77 tail on Blacksmith shard 4/6.
+    [lineageSuites[1], "local-profile-installation.test.mjs"],
+    ["delivery-operations-supervisor.test.mjs", "item55-finish-credits.test.mjs"],
     wave48WindowsHotspots,
     lineageSuites,
     reviewSuites,
@@ -192,6 +195,10 @@ export function assertBlacksmithWindowsSeedGroups(seedGroups, separate) {
   }
 }
 
+export function assertShippedBlacksmithWindowsSeedGroups() {
+  assertBlacksmithWindowsSeedGroups(blacksmithWindowsSeedGroups, hotspotGroups.get("win32/6"));
+}
+
 export function assertBlacksmithWindowsReplayConfig(runs, ceilings) {
   if (runs.length !== ceilings.length) {
     throw new Error("Blacksmith Windows replay runs and ceilings must have the same count");
@@ -223,7 +230,7 @@ function partitionWindowsJobs(jobs, total, separate) {
   const layout = `win32/${total}`;
   if (total === 6) {
     assertBlacksmithWindowsReplayConfig(blacksmithWindows.runs, blacksmithWindowsReplayCeilings);
-    assertBlacksmithWindowsSeedGroups(blacksmithWindowsSeedGroups, separate);
+    assertShippedBlacksmithWindowsSeedGroups();
   }
   const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
   const seedNames = new Set(blacksmithWindowsSeedGroups.flat());
@@ -401,7 +408,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
 
 const usage = [
   "Usage: npm run test:shard -- (--shard <index>/<total> | --files <file1,file2,...> | --file <name> ...) [--list] [--json]",
-  "Targeted selections accept discovered basenames or tests/<name> paths (including Windows separators).",
+  "Targeted selections accept discovered basenames or tests/<name> paths with optional ./ and Windows separators.",
   "Repeat --file or combine it with --files. Selections preserve caller order.",
   "--list prints filenames and --json prints an array without running tests.",
 ].join("\n");
@@ -421,7 +428,7 @@ function selectTestFiles(inventory, requested) {
   const discovered = new Set(inventory);
   const selected = new Set();
   for (const file of requested) {
-    const name = file.trim().replaceAll("\\", "/").replace(/^tests\//, "");
+    const name = file.trim().replaceAll("\\", "/").replace(/^(?:\.\/)?tests\//, "");
     if (!name) throw new Error("Empty test filename in targeted selection");
     if (!discovered.has(name)) throw new Error(`Unknown test filename: ${file}`);
     if (selected.has(name)) throw new Error(`Duplicate test filename: ${name}`);
