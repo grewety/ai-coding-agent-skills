@@ -28,6 +28,7 @@ Verify skill packages and publish the tested static distribution site to GitHub 
 - For version tags, only the GitHub Release writer receives `contents: write`. Only the optional OIDC npm job receives `id-token: write`. The mutually exclusive token npm job uses `contents: read`. An unconfigured fork skips both npm jobs.
 - Deploy only dist/ via the Pages artifact; include `.well-known/` dot-directory explicitly and retain `downloads/` ZIPs, HTML, and checksum inventory. The source marketplace is versioned in Git, not deployed as a Pages registry.
 - Pull requests do not deploy. Serialize Pages deployments; retain the previous successful deployment if build checks fail.
+- Pages builds use Blacksmith Ubuntu only for `refs/heads/main` in `grewety/ai-coding-agent-skills`. Other repositories use GitHub-hosted Ubuntu. Manual dispatches check the exact ref on GitHub-hosted Ubuntu before build runner allocation. Pages deployment always runs on GitHub-hosted Ubuntu.
 
 ## Work Guidance
 

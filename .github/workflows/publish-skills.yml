@@ -13,9 +13,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    if: github.ref == 'refs/heads/main'
+  check_dispatch:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      # Actions expression comparisons ignore case. Check the exact ref before allocating a build runner.
+      - name: Require the main branch
+        shell: bash
+        run: test "$GITHUB_REF" = refs/heads/main
+
+  build:
+    needs: check_dispatch
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || needs.check_dispatch.result == 'success') }}
+    runs-on: ${{ github.repository == 'grewety/ai-coding-agent-skills' && github.ref == 'refs/heads/main' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       pages_artifact: ${{ steps.artifact-name.outputs.name }}
@@ -57,7 +68,7 @@ jobs:
           if-no-files-found: error
 
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.build.result == 'success' }}
     needs: build
     permissions:
       pages: write

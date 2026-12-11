@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 import { buildDistribution } from "../scripts/build-distribution.mjs";
 
@@ -103,6 +104,15 @@ test("the release workflow preserves least privilege across verification and pub
   assert.equal(await readFile(path.join(root, ".gitattributes"), "utf8"), "* text=auto eol=lf\n");
   for (const job of Object.values(ci.jobs)) assert.equal(job.permissions, undefined);
   assert.equal(pages.jobs.build.permissions, undefined);
+  const runnerFor = (repository, ref) => runInNewContext(pages.jobs.build["runs-on"].slice(4, -3), {
+    github: { repository, ref },
+  });
+  const upstream = "grewety/ai-coding-agent-skills";
+  assert.equal(runnerFor(upstream, "refs/heads/main"), "blacksmith-4vcpu-ubuntu-2404");
+  assert.equal(runnerFor("fork/ai-coding-agent-skills", "refs/heads/main"), "ubuntu-latest");
+  assert.equal(runnerFor(upstream, "refs/heads/topic"), "ubuntu-latest");
+  assert.equal(runnerFor(upstream, "refs/tags/main"), "ubuntu-latest");
+  assert.equal(pages.jobs.deploy["runs-on"], "ubuntu-latest");
   assert.deepEqual(pages.jobs.deploy.permissions, { pages: "write", "id-token": "write" });
   const { verify, "github-release": github, "npm-oidc": oidc, "npm-token": token } = release.jobs;
   assert.deepEqual(Object.keys(release.jobs).sort(), ["github-release", "npm-oidc", "npm-token", "verify"]);
