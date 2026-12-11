@@ -19,7 +19,7 @@ import { superviseReview, supervisorCommand }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { readClosed, safePath, writeClosed }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
-import { refreshHostOAuth, untilAborted } from "./readonly-review-env.mjs";
+import { prepareHostAgy, refreshHostOAuth, untilAborted } from "./readonly-review-env.mjs";
 
 export { refreshHostOAuth };
 
@@ -536,7 +536,9 @@ async function launchNativeReview(request, { resolveExecutable, resolvePython, s
       ? await prepareHostAgy(request, scratch, { hostEnv, excluded, platform })
       : await prepareWindowsHostClaude(request, scratch, oauthToken);
     const { args, input, format } = adapter;
-    const env = { ...reviewerEnvironmentRoots(executable, python), ...adapter.env };
+    const roots = reviewerEnvironmentRoots(executable, python);
+    // AgY forwards SystemRoot only through its checked host environment.
+    const env = { ...(settings.client === "agy" ? { PATH: roots.PATH } : roots), ...adapter.env };
     settled = false;
     const result = await supervise(python, { executable, args, env, input },
       { cwd: workspace, timeoutMs, ...(signal ? { signal } : {}) });
@@ -563,33 +565,6 @@ async function prepareWindowsHostClaude({ settings, session, prompt }, scratch, 
   need(allowed > 0 && nextFlag > allowed, "Unexpected Claude launcher tool options");
   args.splice(allowed, nextFlag - allowed, "Read", "Glob", "Grep");
   return { args, input, format, env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: oauthToken } };
-}
-
-async function prepareHostAgy({ settings, prompt }, scratch, { hostEnv, excluded, platform }) {
-  const windows = platform === "win32";
-  const home = await realpath((windows ? hostEnv.USERPROFILE : hostEnv.HOME) || homedir());
-  need((await lstat(home)).isDirectory() && excluded.every((root) => !within(root, home)),
-    "Invalid AgY host home");
-  const config = path.join(scratch, "agy-settings.json");
-  const promptFile = path.join(scratch, "review-prompt.txt");
-  await writeClosed(config, Buffer.from(JSON.stringify({
-    modelProvider: "",
-    toolPermission: "request-review",
-    allowNonWorkspaceAccess: false,
-    title: { enabled: false },
-    statusLine: { enabled: false },
-    permissions: {
-      allow: ["read_file(*)", "grep_search(*)", "find_by_name(*)", "list_dir(*)"],
-      ask: [],
-      deny: ["command(*)", "write_file(*)", "edit_file(*)"],
-    },
-  })));
-  await writeClosed(promptFile, Buffer.from(prompt));
-  const args = ["--model", settings.model, "--mode", "plan", "--sandbox", "--disable-slash-commands",
-    "--output-format", "json", "--settings", config, "--add-dir", scratch,
-    "--print=Read and follow the full review prompt in " + JSON.stringify(promptFile)];
-  const env = { HOME: home, ...(windows ? { USERPROFILE: home } : {}) };
-  return { args, env, input: "", format: "agy-print-json" };
 }
 
 async function readHostOAuth(config) {
@@ -681,7 +656,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   }
   const before = await observeWorktree(workspace, readGit);
   const dirty = before.statusSha256 !== clean;
-  const hostClient = options["host-auth"] && !options["dry-run"] ? options.client ?? "claude" : null;
+  const hostClient = options["host-auth"] ? options.client ?? "claude" : null;
   const hostAgy = hostClient === "agy";
   const directClaude = platform === "win32" && hostClient === "claude";
   need(!(directClaude && dirty), "Direct Windows Claude review requires a clean worktree");
@@ -723,7 +698,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
       ? overrideReviewerExecutable(options.executable, "claude", resolveExecutable)
       : resolveExecutable,
   });
-  const oauthToken = hostClient === "claude"
+  const oauthToken = hostClient === "claude" && !options["dry-run"]
     ? await hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAuth, signal)
     : undefined;
   const snapshotRefs = async () => {

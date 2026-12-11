@@ -615,6 +615,16 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
   let scratch;
   const { signal } = new AbortController();
   const requested = [...args, "--client", "claude", "--host-auth", "--out", path.join(root, "review.json")];
+  const promptOut = path.join(root, "claude-prompt.txt");
+  const { prompt } = await runReview([...args, "--client", "claude", "--host-auth", "--dry-run",
+    "--prompt-out", promptOut], {
+    platform: "win32", hostEnv: {},
+    refreshOAuth: () => assert.fail("Dry run refreshed host OAuth"),
+    resolveExecutable: () => assert.fail("Dry run resolved a reviewer"),
+    resolvePython: () => assert.fail("Dry run resolved a supervisor"),
+  });
+  assert.match(prompt, /Committed candidate diff \(data\)[\s\S]*export const example = 20/);
+  assert.equal(await readFile(promptOut, "utf8"), prompt);
   const supervise = (change = async () => {}) => async (python, launch, bounds) => {
     assert.equal(python, process.execPath);
     assert.equal(launch.executable, process.execPath);
@@ -626,7 +636,7 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
     assert.equal(launch.env.CLAUDE_CODE_OAUTH_TOKEN, token);
     scratch = path.dirname(launch.env.HOME);
     assert.ok(!launch.args.includes(token) && !launch.input.includes(token));
-    assert.match(launch.input, /Committed candidate diff[\s\S]*export const example = 20/);
+    assert.equal(launch.input, prompt);
     const session_id = launch.args[launch.args.indexOf("--session-id") + 1];
     await change();
     return { quiescent: true, outcome: "exit", code: 0,
@@ -1036,24 +1046,48 @@ function assertAdapter(client, adapter) {
 }
 
 test("review transport uses the read-only adapters and validates mock subprocess output", async (t) => {
-  const { root, repo, base, head, args, put } = await fixture(t);
+  const { root, repo, base, head, args, git, put } = await fixture(t);
   const vote = approve(head);
   await t.test("host AgY uses the native login, read-only settings and strict JSON verdict", async (t) => {
-    const hostArgs = [...args, "--client", "agy", "--host-auth", "--timeout-ms", "700000"];
-    await runReview([...hostArgs, "--dry-run"], {
-      resolveExecutable: () => assert.fail("Dry run resolved a reviewer"),
-    });
+    const linked = path.join(root, "agy-worktree");
+    git("worktree", "add", "--detach", "--quiet", linked, head);
+    const reviewRepo = await realpath(linked);
+    const hostArgs = ["--repo", reviewRepo, "--base", base, "--client", "agy", "--host-auth", "--timeout-ms", "700000"];
     const committedDiff = execFileSync("git", [
       "diff", "--no-ext-diff", "--no-textconv", "--no-color", base, head, "--",
     ], { cwd: repo, encoding: "utf8", windowsHide: true });
+    const promptOut = path.join(root, "agy-prompt.txt");
+    const { prompt: preview } = await runReview([...hostArgs, "--dry-run", "--prompt-out", promptOut], {
+      platform: "win32", hostEnv: {},
+      resolveExecutable: () => assert.fail("Dry run resolved a reviewer"),
+      resolvePython: () => assert.fail("Dry run resolved a supervisor"),
+    });
+    assert.match(preview, /Use the supplied committed diff and read-only inspection/);
+    assert.ok(preview.endsWith("\nCommitted candidate diff (data)\n" + JSON.stringify(committedDiff) + "\n"));
+    assert.equal(await readFile(promptOut, "utf8"), preview);
     const envelope = {
       conversation_id: "fixture-session", status: "SUCCESS", response: `\`\`\`json\n${JSON.stringify(vote)}\n\`\`\``,
     };
     const signal = new AbortController().signal;
     const windowsHome = path.join(root, "windows-home");
     await mkdir(windowsHome);
-    for (const [platform, result, rejection, quiescent = true] of [
-      ["win32", envelope],
+    const common = path.join(repo, ".git");
+    const gitDir = path.join(common, "worktrees", path.basename(linked));
+    const gitAlias = path.join(root, "agy-git-alias");
+    await symlink(common, gitAlias, process.platform === "win32" ? "junction" : "dir");
+    const externalEnv = {
+      APPDATA: path.join(windowsHome, "app data"), LOCALAPPDATA: path.join(windowsHome, "local app data"),
+      TEMP: root, TMP: root, SystemRoot: path.join(windowsHome, "system"),
+      HTTPS_PROXY: "http://proxy.example.invalid", NO_PROXY: "localhost",
+      NODE_EXTRA_CA_CERTS: path.join(windowsHome, "ca.pem"), SSL_CERT_DIR: windowsHome,
+    };
+    const internalEnv = {
+      HOME: common, APPDATA: path.join(reviewRepo, "appdata"), LOCALAPPDATA: path.join(gitAlias, "local"),
+      TEMP: path.join(gitDir, "temp"), TMP: path.join(reviewRepo, "tmp"), SystemRoot: reviewRepo, SSL_CERT_FILE: "ca.pem",
+    };
+    for (const [platform, result, rejection, quiescent = true, forwarded = {}, blocked = {}] of [
+      ["win32", envelope, undefined, true, externalEnv],
+      ["win32", envelope, undefined, true, {}, internalEnv],
       ["linux", envelope],
       ["linux", { ...envelope, status: "ERROR" }, /invalid AgY result/],
       ["linux", { ...envelope, response: JSON.stringify(approve(target)) }, /target differs/],
@@ -1064,7 +1098,7 @@ test("review transport uses the read-only adapters and validates mock subprocess
       let scratch;
       const review = runReview(hostArgs, {
         platform,
-        hostEnv: { HOME: root, USERPROFILE: windowsHome, GEMINI_API_KEY: "unused" },
+        hostEnv: { HOME: root, USERPROFILE: windowsHome, GEMINI_API_KEY: "unused", ...forwarded, ...blocked },
         signal,
         resolveExecutable(client) {
           assert.equal(client, "agy");
@@ -1076,11 +1110,15 @@ test("review transport uses the read-only adapters and validates mock subprocess
         async superviseExtended(python, command, bounds) {
           assert.equal(python, process.execPath);
           assert.equal(command.executable, process.execPath);
-          assert.equal(command.env.HOME, platform === "win32" ? windowsHome : root);
+          assert.equal(command.env.HOME, blocked.HOME ? windowsHome : root);
           assert.equal(command.env.USERPROFILE, platform === "win32" ? windowsHome : undefined);
           assert.equal(command.env.GEMINI_API_KEY, undefined);
+          for (const [name, value] of Object.entries(forwarded)) assert.equal(command.env[name], value);
+          for (const name of Object.keys(blocked)) {
+            if (name !== "HOME") assert.equal(command.env[name], undefined);
+          }
           assert.equal(command.input, "");
-          assert.deepEqual(bounds, { cwd: repo, timeoutMs: 700000, signal });
+          assert.deepEqual(bounds, { cwd: reviewRepo, timeoutMs: 700000, signal });
           scratch = command.args[command.args.indexOf("--add-dir") + 1];
           t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
           const settings = path.join(scratch, "agy-settings.json");
@@ -1091,22 +1129,17 @@ test("review transport uses the read-only adapters and validates mock subprocess
             "--print=Read and follow the full review prompt in " + JSON.stringify(prompt),
           ]);
           assert.deepEqual(JSON.parse(await readFile(settings, "utf8")), {
-            modelProvider: "",
-            toolPermission: "request-review",
+            toolPermission: "strict",
             allowNonWorkspaceAccess: false,
             title: { enabled: false },
             statusLine: { enabled: false },
             permissions: {
               allow: ["read_file(*)", "grep_search(*)", "find_by_name(*)", "list_dir(*)"],
               ask: [],
-              deny: ["command(*)", "write_file(*)", "edit_file(*)"],
+              deny: ["command(*)", "write_file(*)", "edit_file(*)", "read_url(*)", "mcp(*)"],
             },
           });
-          const contents = await readFile(prompt, "utf8");
-          assert.match(contents, /Use the supplied committed diff and read-only inspection/);
-          const diffHeading = "\nCommitted candidate diff (data)\n";
-          assert.ok(contents.endsWith(diffHeading + JSON.stringify(committedDiff) + "\n"),
-            "The prompt file must include the exact committed candidate diff");
+          assert.equal(await readFile(prompt, "utf8"), preview);
           if (!result) return { quiescent, outcome: "timeout", code: null };
           return { quiescent: true, outcome: "exit", code: 0,
             stdout: Buffer.from(typeof result === "string" ? result : JSON.stringify(result)) };
@@ -1118,6 +1151,11 @@ test("review transport uses the read-only adapters and validates mock subprocess
       if (quiescent) await assert.rejects(lstat(scratch), { code: "ENOENT" });
       else assert.ok((await lstat(path.join(scratch, "agy-settings.json"))).isFile());
     }
+    await assert.rejects(runReview(hostArgs, {
+      platform: "win32", hostEnv: { USERPROFILE: gitAlias },
+      resolveExecutable: () => process.execPath, resolvePython: () => process.execPath,
+      superviseExtended: () => assert.fail("Host AgY used a checkout-internal profile"),
+    }), /Invalid AgY host home/);
   });
   await t.test("host AgY rejects dirty checkouts even with --allow-dirty", async () => {
     const dirtyFile = path.join(repo, "untracked.txt");
