@@ -811,7 +811,7 @@ test("legacy establishment requires an acknowledged and separately confirmed sna
   initializeVault(initVault, root);
   const baselineDir = path.join(root, "_meta/baseline");
   const recordPath = "_meta/baseline/1.json";
-  await rm(baselineDir, { recursive: true });
+  await rm(baselineDir, { recursive: true, maxRetries: 6, retryDelay: 50 });
   const ownershipPath = "scripts/runtime-manifest.json";
   const ownership = await read(root, ownershipPath);
   const custom = "# A customized README\n";
@@ -919,7 +919,7 @@ test("missing index or committed baseline records cannot be established again", 
   const record = await read(root, recordPath);
   gitIn(root, "add", "--", recordPath);
   const establish = { dryRun: true, establish: true };
-  await rm(baselineDir, { recursive: true });
+  await rm(baselineDir, { recursive: true, maxRetries: 6, retryDelay: 50 });
   const staged = upgradeVault(root, establish);
   assert.equal(staged.baseline.status, "invalid");
   assert.equal(staged.previewId, null);
@@ -1016,7 +1016,7 @@ function note(source) {
 
 async function scratch(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "delivery-operations-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   return realpath(directory);
 }
 

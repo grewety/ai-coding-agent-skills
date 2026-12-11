@@ -54,7 +54,7 @@ function templatePermissions(dir, writable) {
   }
   if (!writable) chmodSync(dir, 0o500);
 }
-process.once("exit", () => { for (const root of templateRoots) { templatePermissions(root, true); rmSync(root, { recursive: true, force: true }); } });
+process.once("exit", () => { for (const root of templateRoots) { templatePermissions(root, true); rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }); } });
 
 function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false) {
   const root = makePrivateTempDir("lt-");
@@ -64,7 +64,7 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
       for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) entries(path.join(dir, entry.name));
     };
     entries(root);
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   });
   const repo = path.join(root, "repo");
   const key = JSON.stringify([adopt, direct, proofLevel ?? null, goalFirst]);
@@ -278,7 +278,7 @@ test("versioned brief rejects incompatible budgets before sealing", (t) => {
 
 test("one PR remediation requires verified scope, a genuine finding and held spend", (t) => {
   const root = makePrivateTempDir("pr-remediation-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const records = path.join(root, "records");
   mkdirSync(records, { mode: 0o700 });
   const head = "a".repeat(40);

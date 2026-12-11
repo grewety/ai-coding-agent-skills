@@ -35,7 +35,7 @@ const manifest = (...decisions) => "# ADR Review Manifest\n\n## New Durable ADRs
 
 function fixture(t, { adopted = true, config = "schema: intent-driven\n", selection = "created: 2026-03-10\n" } = {}) {
   const repo = mkdtempSync(path.join(realpathSync(os.tmpdir()), "adr-fixture-"));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const env = { ...process.env };
   for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete env[key];
   const git = (...args) => execFileSync("git", ["-C", repo, ...args],
@@ -347,7 +347,7 @@ test("revision assessment honors restrictions from retained feedback before chec
   f.write(adr, none);
   const plan = f.save();
   const scratch = mkdtempSync(path.join(realpathSync(os.tmpdir()), "adr-revision-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const workspace = path.join(scratch, "worktree");
   const records = path.join(scratch, "records");
   mkdirSync(records, { mode: 0o700 });
@@ -386,7 +386,7 @@ test("ADR charter correction keeps project config read-only before issuing write
   f.write(adr, none);
   const context = f.draft();
   const scratch = mkdtempSync(path.join(realpathSync(os.tmpdir()), "adr-charter-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const verifier = path.join(scratch, "orchestration-core.mjs");
   const stub = "export const acceptConvergenceReview = () => ({ action: 'correct', record: { ledger: [] } });\n" +
     "export const convergenceDecision = ({ authorizedPaths }) => authorizedPaths;\n";

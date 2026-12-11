@@ -14,7 +14,7 @@ const reviewerScripts = "skills/autonomous-ai-agents/autonomous-implementation-r
 
 test("direct-run CLI guards recognize a symlinked or junctioned skill", async (t) => {
   const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), "skill-alias-")));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   for (const [index, scripts] of [deliveryScripts, reviewerScripts].entries()) {
     const alias = path.join(scratch, `scripts-${index}`);
     const target = fileURLToPath(new URL(`../${scripts}`, import.meta.url));
@@ -36,7 +36,7 @@ test("direct-run CLI guards recognize a symlinked or junctioned skill", async (t
 
 test("archive help works and missing YAML is actionable in a linked worktree", async (t) => {
   const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), "archive-no-yaml-")));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const primary = path.join(scratch, "primary");
   const checkout = path.join(scratch, "checkout");
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1",
@@ -191,7 +191,7 @@ test("policy/textual plan self-comparison never manufactures approval, commit au
 
 test("Candidate admission rejects ignored inputs and binds gates to a fresh disposable exact-SHA checkout", async (t) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "ignored-candidate-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const repo = path.join(root, "implementation");
   const checkout = path.join(root, "disposable");
   const output = path.join(root, "good-gates.json");

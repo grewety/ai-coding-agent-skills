@@ -87,7 +87,7 @@ function fixture(t) {
   const link = path.join(worktree, "node_modules");
   t.after(() => {
     if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link);
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   });
   fs.mkdirSync(repo);
   git(repo, "init", "-b", "main");
@@ -569,7 +569,7 @@ test("copy retirement refuses a substituted dependency root and preserves its ex
     assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
   } finally {
     try {
-      fs.rmSync(displacedCopy, { recursive: true, force: true });
+      fs.rmSync(displacedCopy, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
     } catch {
       // Let the fixture's t.after hook retry without masking an assertion failure.
     }
@@ -581,7 +581,7 @@ test("copy retirement refuses a regular file at the dependency root", t => {
   const before = fs.statSync(manifest, { bigint: true });
   const created = lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
   assert.equal(created.copiedNodeModules, true);
-  fs.rmSync(link, { recursive: true });
+  fs.rmSync(link, { recursive: true, maxRetries: 6, retryDelay: 50 });
   const contents = "keep this replacement file";
   fs.writeFileSync(link, contents);
 
