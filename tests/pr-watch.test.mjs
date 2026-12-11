@@ -133,10 +133,9 @@ test('PR watch retries allowlisted status codes and transport diagnostics from g
     new Error('gh: Unavailable (HTTP 503)'),
     new Error('gh: Gateway Timeout (HTTP 504)'),
     Object.assign(new Error('request failed'), { code: 'ETIMEDOUT' }),
-    new Error('read ECONNRESET'),
-    new Error('getaddrinfo EAI_AGAIN'),
-    new Error('net/http: TLS handshake timeout'),
-    Object.assign(new Error('Command failed: gh api graphql'), { stderr: 'Post "https://api.github.com/graphql": EOF\n' }),
+    ...['read ECONNRESET', 'getaddrinfo EAI_AGAIN', 'net/http: TLS handshake timeout',
+      'Post "https://api.github.com/graphql": EOF\n'].map(stderr =>
+      Object.assign(new Error('Command failed: gh api graphql'), { code: 1, stderr })),
   ]) {
     const { result, sleeps } = await watchPolls([error, 'success']);
     assert.equal(result.state, 'complete');
@@ -152,6 +151,24 @@ test('PR watch fails closed immediately on permanent poll errors', async () => {
     Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }),
   ]) {
     const { result, sleeps } = await watchPolls([error]);
+    assert.equal(result.state, 'unverified');
+    assert.equal(result.observations, 1);
+    assert.equal(result.detail, error.message);
+    assert.deepEqual(sleeps, []);
+  }
+});
+
+test('PR watch rejects command failures that echo transport tokens in the repository name', async () => {
+  for (const token of ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'EOF']) {
+    const repository = `owner/${token}`;
+    const error = Object.assign(new Error(`Command failed: gh pr view 42 --repo ${repository} --json headRefOid,state,statusCheckRollup\n`),
+      { code: 1, stderr: '' });
+    const sleeps = [];
+    const result = await watchPullRequest({ ...input, repository }, {
+      now: () => 0,
+      sleep: async ms => { sleeps.push(ms); },
+      observe: async () => { throw error; },
+    });
     assert.equal(result.state, 'unverified');
     assert.equal(result.observations, 1);
     assert.equal(result.detail, error.message);
