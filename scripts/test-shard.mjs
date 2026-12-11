@@ -43,37 +43,44 @@ const wave55Hotspots = [
 const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
-// Seed Evidence Retention on shard 1, check-candidate.test.mjs, Task-Guided PR-fix
-// Lineage and openspec-delivery.test.mjs on 2, and Test Shard with Delivery Runtime on 5.
+// Seed Direct-CLI review receipts with Evidence Retention on shard 1 to
+// relieve the Wave 81 tail on shard 6. The remaining seeds provide the starting
+// layout for replay refinement. scoreBlacksmith ranks the candidate layouts,
+// and improve can move seeded files while enforcing hotspot separations.
+// Regression tests verify the final placements.
 // Replay seeds apply only when every seeded file is selected (useReplaySeeds).
 const blacksmithWindowsSeedGroups = [
-  ["evidence-retention.test.mjs"],
+  [
+    "evidence-retention.test.mjs", reviewSuites[0], "delivery-preflight.test.mjs",
+    "record-io-containment.test.mjs", "low-touch-review.test.mjs", "implementer-claims.test.mjs",
+    "terminal-adapters.test.mjs", "pages-parity.test.mjs", "skills.test.mjs", "herdr-lifecycle-watch.test.mjs",
+  ],
   [
     "check-candidate.test.mjs", lineageSuites[1], "openspec-delivery.test.mjs",
+    "native-installation.test.mjs", "release-notes.test.mjs",
   ],
   [
     "herdr-selection.test.mjs", "delivery-operations.test.mjs", "operator-workflow.test.mjs",
     "planning-boundary.test.mjs", "implementer-sandbox.test.mjs", "executable-specs-and-tdd.test.mjs",
-    "intent-driven-adr.test.mjs",
+    "intent-driven-adr.test.mjs", "worker-handoff.test.mjs", "openspec-policy.test.mjs",
   ],
   [
     "documentation.test.mjs", "git-environment.test.mjs", "delivery-operations-briefs.test.mjs",
     "external-verification.test.mjs", "openspec-worker-continuation.test.mjs",
     "bounded-worker.test.mjs", "implementer-observations.test.mjs",
     "orchestration-corrections.test.mjs", "agy-implementer.test.mjs",
-    "delivery-operations-supervisor.test.mjs", "herdr-lifecycle-watch.test.mjs",
+    "delivery-operations-supervisor.test.mjs",
     "herdr-pane-state.test.mjs", "implementer-runtime.test.mjs", "native-test-scheduling.test.mjs",
     "generator-safety.test.mjs", "openspec-workspace.test.mjs", "ci-supply-chain.test.mjs",
-    "worker-handoff.test.mjs",
+    "openspec-naming.test.mjs", "well-known-skills.test.mjs", "run-implementer.test.mjs",
+    "openspec-orchestration-core.test.mjs",
   ],
   [
     "publishing.test.mjs", "test-shard.test.mjs", "delivery-runtime.test.mjs",
     "openspec-integration.test.mjs", reviewSuites[1], "review-incremental.test.mjs",
   ],
   [
-    "openspec-orchestration-core.test.mjs", "openspec-routing.test.mjs", "run-implementer.test.mjs",
-    reviewSuites[0], "terminal-adapters.test.mjs", "pages-parity.test.mjs",
-    "record-io-containment.test.mjs", lineageSuites[0], "run-readonly-review.test.mjs",
+    "openspec-routing.test.mjs", lineageSuites[0], "run-readonly-review.test.mjs",
     "worktree-lifecycle.test.mjs",
   ],
 ];
