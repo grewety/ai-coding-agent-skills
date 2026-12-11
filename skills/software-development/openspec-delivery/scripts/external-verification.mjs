@@ -541,7 +541,7 @@ export const watchStates = new Set(["pending", "success", "failure", "skipped"])
 export function isTransientPollError(error) {
   if (error instanceof SyntaxError || error.code === 'ENOENT') return false;
   const stderr = error.stderr?.trim() ?? '';
-  const status = /\bHTTP\s+(\d{3})\b/i.exec(stderr || error.message)?.[1];
+  const status = /\bHTTP\s+(\d{3})\b/i.exec(stderr)?.[1];
   if (status) return ['499', '502', '503', '504'].includes(status);
   return /^(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN|EOF)$/.test(error.code) ||
     /\b(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN)\b|TLS handshake timeout|(?:^|:\s*)EOF\s*$/i.test(stderr);

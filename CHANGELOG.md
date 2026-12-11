@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Retry allowlisted HTTP errors during `pr-watch` only when GitHub CLI stderr
+  reports the status. Cover the EOF error-code retry path. Update
+  `openspec-delivery` and `openspec-development` to 1.24.13.
+
 - Retry incomplete check-run rollups during exact-head `pr-watch --settle-all`
   polling and report persistent mismatches as unverified at the deadline.
   Update `openspec-delivery` and `openspec-development` to 1.24.10.

@@ -97,8 +97,15 @@ async function watchPolls(polls, timeoutMs = 10000) {
   return { result, sleeps, budgets };
 }
 
-const http499 = new Error('gh: Request cancelled (HTTP 499)');
-const http502 = new Error('gh: Bad Gateway (HTTP 502)');
+function ghHttpError(status) {
+  return Object.assign(new Error('Command failed: gh pr view'), {
+    code: 1,
+    stderr: `gh: request failed (HTTP ${status})\n`,
+  });
+}
+
+const http499 = ghHttpError(499);
+const http502 = ghHttpError(502);
 
 test('PR watch recovers after one or two transient errors and resets after a successful poll', async () => {
   for (const [polls, delays] of [
@@ -130,9 +137,9 @@ test('PR watch fails closed on a third transient error or the watch deadline', a
 
 test('PR watch retries allowlisted status codes and transport diagnostics from gh', async () => {
   for (const error of [
-    new Error('gh: Unavailable (HTTP 503)'),
-    new Error('gh: Gateway Timeout (HTTP 504)'),
+    ...[499, 502, 503, 504].map(ghHttpError),
     Object.assign(new Error('request failed'), { code: 'ETIMEDOUT' }),
+    Object.assign(new Error('request failed'), { code: 'EOF' }),
     ...['read ECONNRESET', 'getaddrinfo EAI_AGAIN', 'net/http: TLS handshake timeout',
       'Post "https://api.github.com/graphql": EOF\n'].map(stderr =>
       Object.assign(new Error('Command failed: gh api graphql'), { code: 1, stderr })),
@@ -146,7 +153,7 @@ test('PR watch retries allowlisted status codes and transport diagnostics from g
 
 test('PR watch fails closed immediately on permanent poll errors', async () => {
   for (const error of [
-    ...[401, 403, 404, 422].map(status => new Error(`gh: request failed (HTTP ${status})`)),
+    ...[401, 403, 404, 422].map(ghHttpError),
     new SyntaxError('Invalid JSON containing "HTTP 502"'),
     Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }),
   ]) {
@@ -155,6 +162,19 @@ test('PR watch fails closed immediately on permanent poll errors', async () => {
     assert.equal(result.observations, 1);
     assert.equal(result.detail, error.message);
     assert.deepEqual(sleeps, []);
+  }
+});
+
+test('PR watch rejects HTTP statuses found only in the command error message', async () => {
+  for (const status of [499, 502, 503, 504]) {
+    for (const stderr of [undefined, '', 'gh: permission denied\n']) {
+      const error = Object.assign(new Error(`Command failed: gh pr view "HTTP ${status}"`), { code: 1, stderr });
+      const { result, sleeps } = await watchPolls([error, 'success']);
+      assert.equal(result.state, 'unverified');
+      assert.equal(result.observations, 1);
+      assert.equal(result.detail, error.message);
+      assert.deepEqual(sleeps, []);
+    }
   }
 });
 
