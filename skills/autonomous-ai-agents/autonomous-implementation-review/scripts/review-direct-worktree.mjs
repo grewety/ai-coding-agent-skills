@@ -11,14 +11,18 @@ import { privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { authenticationInputs, reviewerEnvironmentRoots, worktreeReviewAdapter, worktreeReviewerFamily } from "./review-direct-adapters.mjs";
 import { launchSource, superviseReview, worktreeReviewReceipt, supervisorCommand, supervisorExecutablePath, supervisorWorkingDirectory, worktreeGitArgs, zeroRecords } from "./review-direct-supervisor.mjs";
-export { worktreeReviewReceipt } from "./review-direct-supervisor.mjs";
+export { worktreeReviewReceipt, worktreeGitArgs };
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
 const missingEntry = (error) => ["ENOENT", "ENOTDIR"].includes(error.code);
 const sameFields = (left, right, names) => names.every((name) => left[name] === right[name]);
-const sameFile = (a, b) => sameFields(a, b, ["ino", "dev", "ctimeNs"]);
-const writePrivate = (file, value) => writeFile(file, value, { flag: "wx", mode: 0o600 });
+const fileIdentity = ["ino", "dev", "ctimeNs"];
+async function writePrivate(file, value) {
+  const handle = await open(file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+  try { await handle.writeFile(value); }
+  finally { await handle.close(); }
+}
 const privateDirectory = (dir) => mkdir(dir, { mode: 0o700 });
 const hashJson = (value) => hash(jsonBytes(value));
 
@@ -39,16 +43,16 @@ async function fileState(file, budget, allowMissing) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const confirmed = await handle.stat({ bigint: true });
-    need(sameFile(confirmed, before), "Worktree file changed while opening");
+    need(sameFields(confirmed, before, fileIdentity), "Worktree file changed while opening");
     const sha256 = createHash("sha256");
     let bytes = 0;
-    for await (const chunk of handle.createReadStream({ autoClose: false, end: length })) {
+    for await (const chunk of handle.createReadStream({ autoClose: false, end: Number(before.size) })) {
       bytes += chunk.length;
       need(bytes <= length, "Worktree file grew during observation");
       sha256.update(chunk);
     }
     const after = await lstat(file, { bigint: true });
-    need(bytes === length && sameFile(after, before) && after.size === size && after.mtimeNs === mtimeNs,
+    need(bytes === length && sameFields(after, before, fileIdentity) && after.size === size && after.mtimeNs === mtimeNs,
       "Worktree file changed during observation");
     return [...metadata, sha256.digest("hex")];
   } finally {
@@ -81,8 +85,7 @@ export async function observeWorktree(workspace, readGit = git) {
   const files = [];
   for (const name of filenames) {
     const file = path.join(workspace, name);
-    // A tracked file may have been replaced by a directory. Inventory every
-    // untracked child separately and never follow an intermediate symlink.
+    // Inventory untracked children separately and reject symlink ancestors.
     try {
       const parent = await realpath(path.dirname(file));
       need(parent === path.dirname(file), "Noncanonical worktree ancestor");
@@ -102,8 +105,6 @@ export async function observeWorktree(workspace, readGit = git) {
   return { head: before.head, statusSha256: before.status,
     contentSha256: hashJson({ symbolic: before.symbolic, stage: before.stage, index, files }) };
 }
-
-export { worktreeGitArgs };
 
 const reviewCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const cleanStatus = hash("");

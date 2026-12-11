@@ -8,7 +8,7 @@ import { customPlanningPath, intentAdrAdopted, planningBudget, planningLayout, v
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel, sha256Value as digest } from "./low-touch-policy.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
@@ -94,7 +94,19 @@ const gitText = (workspace, ...args) => utf8(git(workspace, ...args));
 const gitKey = (store, args) => store && `${store}\0${JSON.stringify(args)}`;
 const exportPath = (name) => name.slice(name.indexOf("/") + 1);
 const objectOverrides = ["info/grafts", "objects/info/alternates", "objects/info/http-alternates"];
-const readText = (root, name) => readFileSync(path.join(root, name), "utf8");
+function readText(file) {
+  const fd = openSync(file, constants.O_RDONLY);
+  try {
+    const size = Math.min(fstatSync(fd).size || 65536, 65536);
+    const chunks = [];
+    for (;;) {
+      const buffer = Buffer.allocUnsafe(size);
+      const count = readSync(fd, buffer);
+      if (!count) return Buffer.concat(chunks).toString("utf8");
+      chunks.push(buffer.subarray(0, count));
+    }
+  } finally { closeSync(fd); }
+}
 const changedPathsBetween = (before, after) => [...new Set([...before.keys(), ...after.keys()])].filter((name) => {
   const left = before.get(name);
   const right = after.get(name);
@@ -104,14 +116,13 @@ const changedPathsBetween = (before, after) => [...new Set([...before.keys(), ..
 let windowsGitVerification;
 
 function gitDirectoryFromMarker(workspace, marker) {
-  const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(marker, "utf8"));
+  const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readText(marker));
   return match ? path.resolve(workspace, match[1]) : null;
 }
 
 const statIfPresent = (file) => lstatSync(file, { throwIfNoEntry: false });
 
-// Recheck physical identity and mutable topology even when immutable objects
-// have already been read. Unusual or externally configured layouts stay live.
+// Recheck physical identity and mutable topology before reusing cached objects.
 function inspectLocalStore(workspace) {
   try {
     if (realpathSync(workspace) !== workspace) return null;
@@ -121,16 +132,16 @@ function inspectLocalStore(workspace) {
     const gitDir = info.isDirectory() ? marker : info.isFile() ? gitDirectoryFromMarker(workspace, marker) : null;
     if (!gitDir || realpathSync(gitDir) !== gitDir || !lstatSync(path.join(gitDir, "HEAD")).isFile()) return null;
     let common = gitDir;
-    try { common = path.resolve(gitDir, readText(gitDir, "commondir").trim()); }
+    try { common = path.resolve(gitDir, readText(path.join(gitDir, "commondir")).trim()); }
     catch (error) { if (error.code !== "ENOENT") return null; }
     if (realpathSync(common) !== common || !lstatSync(path.join(common, "objects")).isDirectory()) return null;
     if (statIfPresent(path.join(gitDir, "shallow"))) return null;
-    const config = readText(common, "config");
+    const config = readText(path.join(common, "config"));
     if (!simpleGitConfig(config)) return null;
     if ([...objectOverrides, "shallow"].some((name) => statIfPresent(path.join(common, name)))) return null;
     try { if (readdirSync(path.join(common, "refs/replace")).length) return null; }
     catch (error) { if (error.code !== "ENOENT") return null; }
-    try { if (readText(common, "packed-refs").includes("refs/replace/")) return null; }
+    try { if (readText(path.join(common, "packed-refs")).includes("refs/replace/")) return null; }
     catch (error) { if (error.code !== "ENOENT") return null; }
     const objects = path.join(common, "objects");
     if (realpathSync(objects) !== objects) return null;
@@ -147,7 +158,6 @@ function verifiedStore(workspace) {
   return simpleRoot(workspace) === root.identity ? root.identity : null;
 }
 
-// Keep unusual worktrees and configurations on the existing Git verification path.
 function simpleRoot(workspace) {
   const store = inspectLocalStore(workspace);
   if (!store) return null;
@@ -156,8 +166,8 @@ function simpleRoot(workspace) {
     const marker = path.join(workspace, ".git");
     const directory = lstatSync(marker).isDirectory();
     const dir = directory ? marker : gitDirectoryFromMarker(workspace, marker);
-    if (!dir || (!directory && path.resolve(dir, readText(dir, "gitdir").trim()) !== marker)) return null;
-    const head = readText(dir, "HEAD");
+    if (!dir || (!directory && path.resolve(dir, readText(path.join(dir, "gitdir")).trim()) !== marker)) return null;
+    const head = readText(path.join(dir, "HEAD"));
     if (!/^(?:ref: refs\/[A-Za-z0-9._/-]+|[a-f0-9]{40})\r?\n$/.test(head) ||
         /\.\.|\/\/|(?:^|\/)\.|\.lock(?:\/|\r?$)|[/.]\r?$/m.test(head)) return null;
     return store;
@@ -212,8 +222,7 @@ function windowsGitIdentity(searchPath) {
       accessSync(file, constants.X_OK);
     } catch { continue; }
 
-    // Include every canonical location covered by the resolver's ACL checks.
-    // Recheck the first PATH match so a newly appearing executable invalidates reuse.
+    // Recheck ACL-relevant paths and the first PATH match before reuse.
     try {
       const directory = realpathSync(entry);
       const locations = new Set([file, path.dirname(file), directory, path.dirname(directory)]);
@@ -289,13 +298,13 @@ function gitRoot(workspace, allowSimple = true, readGit = git) {
   const lines = utf8(readGit(workspace, "rev-parse", "--path-format=absolute", "--show-toplevel",
     "--git-dir", "--git-common-dir", ...["objects", ...objectOverrides].flatMap((name) => ["--git-path", name]),
     "--show-object-format")).split(/\r?\n/);
-  const [root, gitDir, common, objects, grafts, alternates, httpAlternates, format] = lines;
+  const [root, gitDir, common, objects] = lines;
+  const format = lines[7];
   need(lines.length === 9 && lines[8] === "" && path.normalize(root) === workspace &&
-    [gitDir, common, objects, grafts, alternates, httpAlternates].every(name => absolute(path.normalize(name))) &&
+    lines.slice(1, 7).every(name => absolute(path.normalize(name))) &&
     ["sha1", "sha256"].includes(format), "Git workspace identity mismatch");
   need(!utf8(readGit(workspace, "for-each-ref", "--format=%(refname)", "refs/replace/")).trim(), "Unsupported Git replace references");
-  need(![grafts, alternates, httpAlternates].some(statIfPresent),
-    "Unsupported Git graft or alternate object store");
+  need(!lines.slice(4, 7).some(statIfPresent), "Unsupported Git graft or alternate object store");
   const { dev, ino } = statSync(objects, { bigint: true });
   let configHash = null;
   try { configHash = hash(readFileSync(path.join(common, "config"))); }
@@ -429,8 +438,7 @@ async function readApproved(root, name, sha256) {
   return bytes;
 }
 
-// Re-read committed policy from the single frozen plan parent. A draft must
-// supply its independent integrated target binding and exact draft predecessor.
+// Read policy from the frozen parent or the independently bound draft parent.
 const snapshot = (read) => (...args) => withReviewGitSnapshot(() => read(...args));
 export const reviewPolicy = snapshot(readReviewPolicy);
 
