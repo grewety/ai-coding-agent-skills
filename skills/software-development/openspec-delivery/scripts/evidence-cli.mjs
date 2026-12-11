@@ -41,6 +41,7 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const runFile = promisify(execFile);
 const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+const incompleteCheckRollup = 'Incomplete check-run rollup';
 
 // This observes an already existing PR. It never starts checks or changes remote state.
 export async function watchPullRequest(input, { observe = observePullRequest, now = Date.now,
@@ -56,26 +57,30 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
   const deadline = now() + timeoutMs;
   let observations = 0;
   let last;
+  let incompleteRollup;
   const report = (state, details) => ({ schemaVersion: 1, state, repository, number, head, observations, ...details });
+  const expired = () => incompleteRollup
+    ? report("unverified", { detail: incompleteCheckRollup }) : report("timeout", last);
   const wait = async () => {
     const delay = Math.min(intervalMs, deadline - now());
     if (delay > 0) await sleep(delay);
   };
   for (;;) {
     const remaining = deadline - now();
-    if (remaining <= 0) return report("timeout", last);
+    if (remaining <= 0) return expired();
     let result;
     try {
       result = await observe({ repository, number, timeoutMs: Math.min(remaining, 30000), ...(settleAll && { settleAll }) });
     } catch (error) {
-      return now() >= deadline ? report("timeout", last) : report("unverified", { detail: String(error.message) });
+      return now() >= deadline ? expired() : report("unverified", { detail: String(error.message) });
     }
     observations++;
-    if (now() >= deadline) return report("timeout", last);
+    if (now() >= deadline) return expired();
     if (!result || !watchSha(result.head) || !Array.isArray(result.checks)) return report("unverified");
     if (result.head !== head) return report("changed-head", { observedHead: result.head });
     if (!["OPEN", "CLOSED", "MERGED"].includes(result.prState)) return report("unverified");
     if (result.prState !== "OPEN") return report("closed", { prState: result.prState });
+    incompleteRollup = settleAll && result.incompleteRollup === true;
     if (settleAll && result.checksChanged === true) {
       last = undefined;
       await wait();
@@ -110,7 +115,9 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
   }
 }
 
-async function readCheckRuns(repository, head, run) {
+const validRunIdentity = (run, head) => run?.head_sha === head && Number.isSafeInteger(run.id) && run.id > 0;
+
+async function readCheckRuns(repository, head, run, verifyIdentity) {
   need(watchSha(head), 'Missing check head');
   const response = await run('gh', ['api', '--paginate', '--jq', '{total_count, check_runs} | @json',
     `repos/${repository}/commits/${head}/check-runs?per_page=100`],
@@ -120,6 +127,10 @@ async function readCheckRuns(repository, head, run) {
     Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
   const runs = pages.flatMap((page) => page.check_runs);
   need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
+  if (verifyIdentity) {
+    need(runs.every((item) => validRunIdentity(item, head)) &&
+      new Set(runs.map((item) => item.id)).size === runs.length, 'Ambiguous or stale check-run readback');
+  }
   return runs;
 }
 
@@ -162,15 +173,20 @@ export async function observePullRequest({ repository, number, timeoutMs, settle
   const isCheckRun = (item) => item.__typename === 'CheckRun';
   const verifiedRollup = value.statusCheckRollup.slice();
   const checkRunCount = verifiedRollup.filter(isCheckRun).length;
-  const runs = settleAll || checkRunCount ? await readCheckRuns(repository, value.headRefOid, boundedRun) : [];
+  const retry = { head: value.headRefOid, prState: value.state, checks, checksChanged: true };
+  const runs = settleAll || checkRunCount ? await readCheckRuns(repository, value.headRefOid, boundedRun, settleAll) : [];
   if (settleAll || checkRunCount) {
-    need(runs.length === checkRunCount, 'Incomplete check-run rollup');
+    let incompleteRollup = runs.length !== checkRunCount;
+    need(settleAll || !incompleteRollup, incompleteCheckRollup);
     const identified = new Set();
-    for (const check of settleAll ? namedChecks.filter((_check, i) => value.statusCheckRollup[i].__typename === 'CheckRun') : duplicates) {
+    for (const check of settleAll ? namedChecks.filter((_check, i) => isCheckRun(verifiedRollup[i])) : duplicates) {
       const matches = runs.filter((run) => run.name === check.name &&
         (check.detailsUrl ? run.details_url === check.detailsUrl : settleAll));
-      need(matches.length === 1 && matches[0].head_sha === value.headRefOid &&
-        Number.isSafeInteger(matches[0].id) && matches[0].id > 0 && !identified.has(matches[0].id),
+      if (settleAll && matches.length === 0) {
+        incompleteRollup = true;
+        continue;
+      }
+      need(matches.length === 1 && validRunIdentity(matches[0], value.headRefOid) && !identified.has(matches[0].id),
       'Ambiguous or stale check-run readback');
       if (settleAll) {
         const index = namedChecks.indexOf(check);
@@ -183,6 +199,7 @@ export async function observePullRequest({ repository, number, timeoutMs, settle
       check.head = matches[0].head_sha;
       check.runId = String(matches[0].id);
     }
+    if (incompleteRollup) return { ...retry, incompleteRollup };
   }
   const reviewThreads = await readReviewThreads(repository, number, timeoutMs, boundedRun);
   if (settleAll) {
@@ -195,8 +212,8 @@ export async function observePullRequest({ repository, number, timeoutMs, settle
     // The rollup can lag the REST inventory, and a rerun can reuse a details
     // URL. Require the final rollup to agree on states and recheck REST run IDs.
     if (stableJson(rollupSnapshot(confirmed.statusCheckRollup)) !== stableJson(rollupSnapshot(verifiedRollup)) ||
-        stableJson(runSnapshot(await readCheckRuns(repository, value.headRefOid, boundedRun))) !== stableJson(runSnapshot(runs))) {
-      return { head: value.headRefOid, prState: value.state, checks, checksChanged: true };
+        stableJson(runSnapshot(await readCheckRuns(repository, value.headRefOid, boundedRun, true))) !== stableJson(runSnapshot(runs))) {
+      return retry;
     }
     value.mergeStateStatus = confirmed.mergeStateStatus;
   }
