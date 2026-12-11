@@ -73,6 +73,15 @@ async function externalPath(value, excluded, { cwd, platform = process.platform 
   }
 }
 
+async function externalDirectory(value, excluded, pathOptions) {
+  const location = await externalPath(value, excluded, pathOptions);
+  if (!location) return;
+  const entry = await lstat(location.canonical).catch(error => {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+  });
+  if (entry?.isDirectory()) return location;
+}
+
 async function hostNetworkAndPaths(hostEnv, excluded, pathNames, pathOptions) {
   const env = {};
   for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"]) {
@@ -89,11 +98,12 @@ export async function prepareHostAgy({ settings, prompt }, scratch, { hostEnv, e
   const windows = platform === "win32";
   const externalRoots = [...excluded, ...await Promise.all(excluded.map(root => realpath(root)))];
   const profileName = windows ? "USERPROFILE" : "HOME";
-  const profile = await externalPath(hostEnv[profileName] || homedir(), externalRoots, { platform });
-  need(profile && (await lstat(profile.canonical)).isDirectory(), "Invalid AgY host home");
+  const profile = await externalDirectory(hostEnv[profileName] || homedir(), externalRoots, { platform });
+  need(profile, "Invalid AgY host home");
   const env = await hostNetworkAndPaths(hostEnv, externalRoots,
-    windows ? ["HOME", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP"] : [], { platform });
-  env.HOME ??= profile.canonical;
+    windows ? ["APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP"] : [], { platform });
+  const home = windows ? await externalDirectory(hostEnv.HOME, externalRoots, { platform }) : undefined;
+  env.HOME = home?.requested ?? profile.canonical;
   if (windows) env.USERPROFILE = profile.canonical;
 
   const config = path.join(scratch, "agy-settings.json");

@@ -1075,6 +1075,11 @@ test("review transport uses the read-only adapters and validates mock subprocess
     const signal = new AbortController().signal;
     const windowsHome = path.join(root, "windows-home");
     await mkdir(windowsHome);
+    const missingHome = path.join(root, "missing-home");
+    const fileHome = path.join(root, "file-home");
+    await writeFile(fileHome, "");
+    const danglingHome = path.join(root, "dangling-home");
+    await symlink(missingHome, danglingHome, process.platform === "win32" ? "junction" : "dir");
     const common = path.join(repo, ".git");
     const gitDir = path.join(common, "worktrees", path.basename(linked));
     const gitAlias = path.join(root, "agy-git-alias");
@@ -1094,8 +1099,12 @@ test("review transport uses the read-only adapters and validates mock subprocess
       SystemRoot: reviewRepo, SSL_CERT_FILE: driveLessHome,
     };
     for (const [platform, result, rejection, quiescent = true, forwarded = {}, blocked = {}] of [
-      ["win32", envelope, undefined, true, externalEnv],
+      ["win32", envelope, undefined, true, { ...externalEnv, HOME: root }],
       ["win32", envelope, undefined, true, {}, internalEnv],
+      ["win32", envelope, undefined, true, {}, { HOME: undefined }],
+      ["win32", envelope, undefined, true, {}, { HOME: missingHome }],
+      ["win32", envelope, undefined, true, {}, { HOME: fileHome }],
+      ["win32", envelope, undefined, true, {}, { HOME: danglingHome }],
       ["win32", envelope],
       ["linux", envelope],
       ["linux", { ...envelope, status: "ERROR" }, /invalid AgY result/],
@@ -1121,7 +1130,7 @@ test("review transport uses the read-only adapters and validates mock subprocess
         async superviseExtended(python, command, bounds) {
           assert.equal(python, process.execPath);
           assert.equal(command.executable, process.execPath);
-          assert.equal(command.env.HOME, blocked.HOME ? windowsHome : root);
+          assert.equal(command.env.HOME, Object.hasOwn(blocked, "HOME") ? windowsHome : root);
           assert.equal(command.env.USERPROFILE, platform === "win32" ? windowsHome : undefined);
           assert.equal(command.env.GEMINI_API_KEY, undefined);
           assert.equal(command.env.SystemRoot?.toLowerCase(), (forwarded.SystemRoot ?? systemRoot)?.toLowerCase());
@@ -1163,11 +1172,13 @@ test("review transport uses the read-only adapters and validates mock subprocess
       if (quiescent) await assert.rejects(lstat(scratch), { code: "ENOENT" });
       else assert.ok((await lstat(path.join(scratch, "agy-settings.json"))).isFile());
     }
-    await assert.rejects(runReview(hostArgs, {
-      platform: "win32", hostEnv: { USERPROFILE: gitAlias },
-      resolveExecutable: () => process.execPath, resolvePython: () => process.execPath,
-      superviseExtended: () => assert.fail("Host AgY used a checkout-internal profile"),
-    }), /Invalid AgY host home/);
+    for (const profile of [gitAlias, missingHome, fileHome, path.join(fileHome, "child")]) {
+      await assert.rejects(runReview(hostArgs, {
+        platform: "win32", hostEnv: { USERPROFILE: profile },
+        resolveExecutable: () => process.execPath, resolvePython: () => process.execPath,
+        superviseExtended: () => assert.fail("Host AgY used an invalid profile"),
+      }), /Invalid AgY host home/);
+    }
   });
   await t.test("host AgY rejects dirty checkouts even with --allow-dirty", async () => {
     const dirtyFile = path.join(repo, "untracked.txt");
