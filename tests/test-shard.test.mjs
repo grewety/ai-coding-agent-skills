@@ -50,7 +50,7 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
 
   test(`partitioning into ${total} shard(s) balances Windows and macOS duration estimates`, () => {
     for (const platform of ["win32", "darwin"]) {
-      const weights = new Map(allTestFiles.map(name => [name, estimateShardFileDuration(name, platform)]));
+      const weights = new Map(allTestFiles.map(name => [name, estimateShardFileDuration(name, platform, total)]));
       const average = [...weights.values()].reduce((sum, duration) => sum + duration, 0) / total;
       const lowerBound = Math.max(average, ...weights.values());
       const loads = partitionTestFiles(allTestFiles, total, platform)
@@ -154,9 +154,10 @@ function estimateLanes(files, weightOf) {
 
 function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadroom) {
   assert.ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
-  const loads = shards.map(files => files.reduce((sum, name) => sum + estimateShardFileDuration(name, platform), 0));
+  const weight = name => estimateShardFileDuration(name, platform, shards.length);
+  const loads = shards.map(files => files.reduce((sum, name) => sum + weight(name), 0));
   assert.ok(Math.max(...loads) <= maxLoadRatio * Math.min(...loads), `Estimated loads in ms: ${loads.join(", ")}`);
-  const peak = Math.max(...shards.flatMap(files => estimateLanes(files, name => estimateShardFileDuration(name, platform))));
+  const peak = Math.max(...shards.flatMap(files => estimateLanes(files, weight)));
   assert.ok(peak <= wallLimit * (1 - minHeadroom),
     `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
@@ -184,16 +185,16 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   assert.equal(shards.flat().length, 75);
   assert.deepEqual(shards.flat().sort(), allTestFiles);
   assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 6, "win32"), shards);
-  const anchors = allTestFiles.toSorted((a, b) => estimateShardFileDuration(b, "win32") -
-    estimateShardFileDuration(a, "win32")).slice(0, 6);
   const wave69Hotspots = ["protected-finish.test.mjs", lowTouchSuite, readonlySuite];
-  for (const cohort of [anchors, wave69Hotspots, wave55Hotspots, wave48WindowsHotspots,
+  const wave71Hotspots = [lineageSuites[1], "delivery-operations-briefs.test.mjs",
+    "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"];
+  for (const cohort of [wave69Hotspots, wave71Hotspots, wave55Hotspots, wave48WindowsHotspots,
     directReviewSuites, lineageSuites, [lowTouchSuite, "review-candidate.test.mjs"]]) {
     const placements = cohort.map(name => shards.findIndex(files => files.includes(name)));
     assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
     assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
   }
-  assertShardBalance(shards, "win32", 1.001, 225_000, 0.18);
+  assertShardBalance(shards, "win32", 1.10, 115_000, 0.17);
 });
 
 for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
@@ -314,8 +315,9 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-const { windowsSpansMs, macosSpansMs } = shardWeights.calibration;
+const { windowsSpansMs, macosSpansMs, blacksmithWindows } = shardWeights.calibration;
 const hostedRuns = ["48479797995", "48490642657", "48494840076"];
+const blacksmithRuns = ["48717129518", "48716512369", "48717735568"];
 
 test("both native job weight tables smooth the hosted spans for every file", () => {
   assert.deepEqual(shardWeights.calibration.runs, hostedRuns);
@@ -333,14 +335,35 @@ test("both native job weight tables smooth the hosted spans for every file", () 
   }
 });
 
-for (const [platform, total, fileSpans, ceilings] of [
-  ["win32", 6, windowsSpansMs, [[198, 396], [198, 396], [187, 375]]],
-  ["win32", 8, windowsSpansMs, [[195, 350], [200, 330], [180, 330]]],
-  ["darwin", 4, macosSpansMs, [[145, 280], [160, 315], [150, 290]]],
+test("only win32/6 uses the rounded Wave 71 median file weights", () => {
+  const { runs, formula, spansMs, weightsMs } = blacksmithWindows;
+  assert.deepEqual(runs, blacksmithRuns);
+  assert.equal(formula, "Math.ceil(median(spansMs) / 100) * 100");
+  assert.deepEqual(Object.keys(spansMs).sort(), allTestFiles);
+  assert.deepEqual(Object.keys(weightsMs).sort(), allTestFiles);
+  for (const [file, spans] of Object.entries(spansMs)) {
+    assert.equal(spans.length, blacksmithRuns.length, file);
+    assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
+    const median = spans.toSorted((a, b) => a - b)[1];
+    const weight = Math.ceil(median / 100) * 100;
+    assert.equal(weightsMs[file], weight, file);
+    assert.equal(estimateShardFileDuration(file, "win32", 6), weight, file);
+    assert.equal(estimateShardFileDuration(file, "win32", 8), shardWeights.win32[file], file);
+    for (const total of [2, 4]) {
+      assert.equal(estimateShardFileDuration(file, "darwin", total), shardWeights.darwin[file], file);
+    }
+  }
+});
+
+for (const [platform, total, fileSpans, runs, wave, ceilings] of [
+  ["win32", 6, windowsSpansMs, hostedRuns, "57–59", [[197.234, 394.402], [197.604, 394.843], [186.163, 371.190]]],
+  ["win32", 8, windowsSpansMs, hostedRuns, "57–59", [[195, 350], [200, 330], [180, 330]]],
+  ["darwin", 4, macosSpansMs, hostedRuns, "57–59", [[145, 280], [160, 315], [150, 290]]],
+  ["win32", 6, blacksmithWindows.spansMs, blacksmithRuns, "71", [[92, 182], [90, 178], [102, 195]]],
 ]) {
-  test(`${platform}/${total} stays within the Wave 57–59 replay ceilings`, () => {
+  test(`${platform}/${total} stays within the Wave ${wave} replay ceilings`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
-    for (const [index, run] of hostedRuns.entries()) {
+    for (const [index, run] of runs.entries()) {
       const [laneCeilingSeconds, summedCeilingSeconds] = ceilings[index];
       const lanes = shards.map(files => estimateLanes(files, file => fileSpans[file][index]));
       const peak = Math.max(...lanes.flat());
