@@ -134,6 +134,8 @@ jobs:
     needs: classify
     if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}
     runs-on: ${{ matrix.os }}
+    env:
+      TEST_SHARD_TIMINGS: ${{ matrix.os == 'macos-latest' && '1' || '' }}
     timeout-minutes: 40
     strategy:
       fail-fast: false

@@ -12,6 +12,8 @@ test("the native workflow schedules the full test inventory on each OS", async (
   const native = workflow.jobs["verify-native"];
   const { include } = native.strategy.matrix;
   assert.equal(native.steps.find(step => step.run === "npm test")?.if, "matrix.total_shards == 1");
+  assert.equal(native.env?.TEST_SHARD_TIMINGS, "${{ matrix.os == 'macos-latest' && '1' || '' }}");
+  assert.equal(include.length, 10);
   const files = discoverTestFiles();
   assert.deepEqual(files.filter(name => /^delivery-operations.*\.test\.mjs$/.test(name)), [
     "delivery-operations-briefs.test.mjs",
@@ -20,7 +22,7 @@ test("the native workflow schedules the full test inventory on each OS", async (
   ]);
   for (const [os, platform] of [["ubuntu-latest", "linux"], ["macos-latest", "darwin"], ["windows-latest", "win32"]]) {
     const entries = include.filter(entry => entry.os === os);
-    if (platform === "darwin") assert.equal(entries.length, 1);
+    assert.equal(entries.length, platform === "win32" ? 8 : 1, os);
     const shards = partitionTestFiles(files, entries.length, platform);
     const assigned = entries.flatMap(({ shard, total_shards }) => {
       assert.equal(total_shards, entries.length);
