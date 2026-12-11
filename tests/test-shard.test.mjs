@@ -172,12 +172,22 @@ test("the two-shard Blacksmith macOS layout covers the full inventory and keeps 
   assertShardBalance(shards, "darwin", 1.005, 315_000, 0.08);
 });
 
-test("six Blacksmith Windows shards provide deterministic, disjoint inventory coverage", () => {
+test("six Blacksmith Windows shards cover the full inventory and keep hotspot cohorts apart", () => {
   const shards = partitionTestFiles(allTestFiles, 6, "win32");
   assert.equal(shards.length, 6);
-  assert.ok(shards.every(files => files.length > 0));
+  assert.equal(shards.flat().length, 75);
   assert.deepEqual(shards.flat().sort(), allTestFiles);
   assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 6, "win32"), shards);
+  const anchors = allTestFiles.toSorted((a, b) => estimateShardFileDuration(b, "win32") -
+    estimateShardFileDuration(a, "win32")).slice(0, 6);
+  const wave69Hotspots = ["protected-finish.test.mjs", lowTouchSuite, readonlySuite];
+  for (const cohort of [anchors, wave69Hotspots, wave55Hotspots, wave48WindowsHotspots,
+    directReviewSuites, lineageSuites]) {
+    const placements = cohort.map(name => shards.findIndex(files => files.includes(name)));
+    assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
+    assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
+  }
+  assertShardBalance(shards, "win32", 1.001, 225_000, 0.18);
 });
 
 for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
