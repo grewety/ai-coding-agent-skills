@@ -122,8 +122,12 @@ test("runner benchmark times the native workload and audits Windows fixture tool
   assert.equal(audit.shell, "pwsh");
   assert.match(audit.run, /usr\/bin[\s\S]*GITHUB_PATH/);
   assert.match(audit.run, /RUNNER_TOOL_CACHE[\s\S]*Get-Command python\.exe[\s\S]*standard locations/);
-  assert.match(audit.run, /win-amd64/);
+  assert.match(audit.run, /PSVersionTable\.PSVersion/);
+  assert.match(audit.run, /''win-amd64''/);
+  assert.doesNotMatch(audit.run, /"win-amd64"/);
   assert.match(audit.run, /icacls\.exe/);
+  assert.match(audit.run, /finally\s*\{\s*\$global:LASTEXITCODE = 0/);
+  assert.match(audit.run, /\$global:LASTEXITCODE = 0\s*$/);
   assert.match(audit.run, /\\csc\.exe/);
 
   const workload = steps.at(-1);

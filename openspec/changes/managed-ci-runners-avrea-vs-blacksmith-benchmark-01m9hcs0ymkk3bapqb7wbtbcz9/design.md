@@ -27,6 +27,12 @@ with selectable Windows shard counts and diagnostics for the candidate images.
 - Record UTC start and elapsed seconds for the three benchmark phases.
   Report a failed phase's elapsed time and exit status before stopping.
   Use the same per-file timing flag for all benchmark jobs.
+- Keep Windows tool-parity probes warn-only (resetting `$global:LASTEXITCODE = 0`
+  and avoiding embedded double quotes in native Python probes) so a managed
+  image parity gap logs diagnostics without aborting checkout or test timings.
+  Queue wait (`run.created_at` vs. job `started_at` via the GitHub Actions API),
+  flake rate across repeated dispatches, and Go/No-Go recommendations are
+  derived after merging and dispatching the workflow.
 
 ## Verification
 
