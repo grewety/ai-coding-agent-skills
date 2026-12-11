@@ -12,7 +12,7 @@ const cli = fileURLToPath(new URL("../skills/software-development/openspec-deliv
 const candidate = "1".repeat(40);
 async function fixture(t) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "external-authority-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   let index = 0;
   const run = async (command, input) => {
     const file = path.join(root, `input-${++index}.json`);

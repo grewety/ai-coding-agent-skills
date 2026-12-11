@@ -425,7 +425,7 @@ test("source boundary symlinks cannot redirect package reads", async (t) => {
     const { scratch, source, output } = await fixture(t);
     const external = path.join(scratch, "external-skills");
     await cp(path.join(source, "skills"), external, { recursive: true });
-    await rm(path.join(source, "skills"), { recursive: true });
+    await rm(path.join(source, "skills"), { recursive: true, maxRetries: 6, retryDelay: 50 });
     await symlink(external, path.join(source, "skills"));
     await assert.rejects(buildDistribution({ root: source, output }), /symlink/i);
   });
@@ -441,7 +441,7 @@ test("source boundary symlinks cannot redirect package reads", async (t) => {
     const { scratch, source, output } = await fixture(t);
     const external = path.join(scratch, "external-catalog");
     await cp(path.join(source, ".claude-plugin"), external, { recursive: true });
-    await rm(path.join(source, ".claude-plugin"), { recursive: true });
+    await rm(path.join(source, ".claude-plugin"), { recursive: true, maxRetries: 6, retryDelay: 50 });
     await symlink(external, path.join(source, ".claude-plugin"));
     const before = await readFile(path.join(external, "marketplace.json"), "utf8");
     await assert.rejects(buildDistribution({ root: source, output }), /symlink/i);

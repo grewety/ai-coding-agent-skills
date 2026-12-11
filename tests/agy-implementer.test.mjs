@@ -37,7 +37,7 @@ function events(workspace) {
 
 async function fixture(t, scratch = tmpdir()) {
   const root = await mkdtemp(path.join(await realpath(scratch), "agy-implementer-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const p = (...names) => path.join(root, ...names);
   const repository = p("git");
   const workspace = p("linked");

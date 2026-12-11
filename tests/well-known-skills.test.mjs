@@ -265,6 +265,6 @@ test("well-known build publishes every skill and all advertised files", async ()
       assert.deepEqual(await readFile(path.join(endpoint, "autonomous-implementation-review", file)), await readFile(path.join(root, "skills/autonomous-ai-agents/autonomous-implementation-review", file)));
     }
   } finally {
-    await rm(output, { recursive: true, force: true });
+    await rm(output, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 });

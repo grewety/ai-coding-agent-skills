@@ -25,7 +25,7 @@ async function setup(t) {
   const helper = readme.match(/```sh\n(# Native installation helper\n[\s\S]*?)\n```/)?.[1];
   assert.ok(helper, "README must provide an executable native installation helper");
   const scratch = await mkdtemp(path.join(os.tmpdir(), "native-skill-install-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await cp(path.join(root, "skills"), path.join(scratch, "ai-coding-agent-skills-review", "skills"), { recursive: true });
   const home = path.join(scratch, "home");
   await mkdir(home);

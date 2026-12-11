@@ -28,7 +28,7 @@ async function removeFixture(root) {
   // Handles can briefly outlive fixture processes. The retry delays total 5.5 seconds.
   for (let attempt = 0; ; attempt++) {
     try {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
       return;
     } catch (error) {
       if (attempt === 10 || !retryableCleanupErrors.has(error.code)) throw error;

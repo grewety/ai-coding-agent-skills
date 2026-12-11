@@ -59,7 +59,7 @@ const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-
 const pane = (id, extra = {}) => ({ pane_id: id, workspace_id: "w1", tab_id: "t1", terminal_id: "term1", agent: "hermes", agent_status: "idle", ...extra });
 async function run(t, panes, selection, inspection = { pane: "w1:p2", workspace: "w1", terminal: "term1", source: "pane-output", status: "idle" }) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "herdr-selection-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const args = ["-X", "utf8", helper, "--workspace", "w1", "--orchestrator", "w1:p1"];
   if (selection !== undefined) {
     const file = path.join(dir, "selection.json");

@@ -256,7 +256,7 @@ test("Candidate admission rejects ignored inputs and binds gates to a fresh disp
   await mkdir(path.join(checkout, "dist"));
   await writeFile(path.join(checkout, "dist/contaminated"), "ambient ignored material");
   assert.match((await capture()).error, /unclassified ignored input: dist/);
-  await rm(path.join(checkout, "dist"), { recursive: true });
+  await rm(path.join(checkout, "dist"), { recursive: true, maxRetries: 6, retryDelay: 50 });
   assert.match((await capture({ checkout: repo })).error, /isolated/);
   const verified = await capture();
   assert.equal(verified.ok, true, JSON.stringify(verified));
