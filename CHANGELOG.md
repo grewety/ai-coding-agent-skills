@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Retry incomplete check-run rollups during exact-head `pr-watch --settle-all`
+  polling and report persistent mismatches as unverified at the deadline.
+  Update `openspec-delivery` and `openspec-development` to 1.24.10.
+
 - Share string-only detection of GitHub issue intake slugs. Cover unpinned
   brief promotion, wave exclusion, and rejected label snapshots with
   regression tests. Update `wiki-delivery-sync` and `@grewety/delivery-wiki`

@@ -224,3 +224,57 @@ test('PR observation verifies paginated check-run completeness for unique names'
   await assert.rejects(observePullRequest({ repository: 'owner/repo', number: 42, timeoutMs: 5000 }, run), /Incomplete check-run rollup/);
   assert.ok(calls.some((args) => args.includes('--paginate')));
 });
+
+const settledRun = (name, id) => ({ name, id, head_sha: head, status: 'completed', conclusion: 'success',
+  details_url: `https://example.test/run/${id}` });
+const verifyRun = settledRun('verify', 1);
+const securityRun = settledRun('security', 2);
+
+function watchRollup(firstRollup, runs, { recovers = false } = {}) {
+  let time = 0;
+  const sleeps = [];
+  const run = async (_command, args) => {
+    if (args[0] === 'pr') {
+      const rollup = recovers && time > 0 ? runs : firstRollup;
+      return { stdout: JSON.stringify({ headRefOid: head, state: 'OPEN', mergeStateStatus: 'CLEAN',
+        statusCheckRollup: rollup.map(({ name, details_url }) => ({ __typename: 'CheckRun', name,
+          detailsUrl: details_url, status: 'COMPLETED', conclusion: 'SUCCESS' })) }) };
+    }
+    if (args.includes('--paginate')) return { stdout: JSON.stringify({ total_count: runs.length, check_runs: runs }) };
+    assert.ok(recovers && time > 0, 'Unreconciled inventories must not reach confirmation');
+    return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
+      nodes: [], pageInfo: { hasNextPage: false, endCursor: null },
+    } } } } }) };
+  };
+  return watchPullRequest({ ...input, settleAll: true, requiredChecks: ['verify'], timeoutMs: 2500 }, {
+    observe: (query) => observePullRequest(query, run), now: () => time,
+    sleep: async (ms) => { sleeps.push(ms); time += ms; },
+  }).then((result) => ({ result, sleeps }));
+}
+
+test('settle-all retries an initial count mismatch or missing run match and confirms the reconciled rollup', async () => {
+  for (const rollup of [[verifyRun], [verifyRun, settledRun('security', 3)]]) {
+    const { result, sleeps } = await watchRollup(rollup, [verifyRun, securityRun], { recovers: true });
+    assert.equal(result.state, 'complete');
+    assert.equal(result.observations, 2);
+    assert.deepEqual(sleeps, [1000]);
+    assert.deepEqual(result.checks.map(({ runId, state }) => [runId, state]), [['1', 'success'], ['2', 'success']]);
+  }
+});
+
+test('settle-all reports an incomplete rollup at the deadline when the count never reconciles', async () => {
+  const { result, sleeps } = await watchRollup([verifyRun], [verifyRun, securityRun]);
+  assert.equal(result.state, 'unverified');
+  assert.equal(result.detail, 'Incomplete check-run rollup');
+  assert.equal(result.observations, 3);
+  assert.deepEqual(sleeps, [1000, 1000, 500]);
+});
+
+test('settle-all rejects stale, invalid or duplicate run identities even during a count mismatch', async () => {
+  for (const invalid of [{ head_sha: 'b'.repeat(40) }, { id: 0 }, { id: verifyRun.id }]) {
+    const { result, sleeps } = await watchRollup([verifyRun], [verifyRun, { ...securityRun, ...invalid }]);
+    assert.equal(result.state, 'unverified');
+    assert.equal(result.detail, 'Ambiguous or stale check-run readback');
+    assert.deepEqual(sleeps, []);
+  }
+});

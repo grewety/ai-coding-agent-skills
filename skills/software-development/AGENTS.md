@@ -69,7 +69,7 @@ bind the staged manifest. The portable design guidance lives in
 Run the repository's `npm run check:candidate` gate before paid candidate review or PR creation. OpenSpec Delivery documents the project-specific invocation in `openspec-delivery/references/operator-workflow.md#local-candidate-self-gate`.
 
 Keep OpenSpec Delivery at 44 packaged files or fewer and each script at 42,000 bytes or fewer. Preserve existing CLI exports and keep direct CLI entrypoints safe to import.
-OpenSpec Delivery 1.24.9 ships in `openspec-development` 1.24.9. The gate capture, discovery and setup CLI guards compare native canonical paths so direct invocation works through a symlink or junction.
+OpenSpec Delivery 1.24.10 ships in `openspec-development` 1.24.10. The gate capture, discovery and setup CLI guards compare native canonical paths so direct invocation works through a symlink or junction.
 
 Resolve brief-continuation accounting from the integrated plan parent. PR watch accepts `--repo OWNER/REPO` alongside its input record and rejects conflicting repository identities while preserving read-only exact-head polling.
 
