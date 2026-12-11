@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { main as lifecycleMain, resumeEvidence, waitArmed, watch as lifecycleWatch } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr_lifecycle_watch.mjs";
 
+const removeTempDirOptions = { recursive: true, force: true, maxRetries: 6, retryDelay: 50 };
+
 const main = (args, deps) => lifecycleMain(args, { platform: "linux", ...deps });
 const watch = (options, deps) => lifecycleWatch({ platform: "linux", ...options }, deps);
 
@@ -78,7 +80,7 @@ test("a readable ambiguous frame stops at once without spending the tolerance", 
 
 test("an unreadable frame is recorded with its excerpt before the verdict", async t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-lifecycle-frame-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const receipt = path.join(scratch, "watch.jsonl");
   const f = monitor(["idle", "working", "mid-paint"]);
   const result = await main(["--pane", "w1:p1", "--workspace", "w1", "--receipt", receipt,
@@ -135,7 +137,7 @@ test("reads are bounded by the remaining deadline", async () => {
 
 test("CLI records failures and refuses receipt reuse", async t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-lifecycle-cli-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const receipt = path.join(scratch, "watch.jsonl");
   const args = ["--pane", "w1:p1", "--workspace", "w1", "--receipt", receipt];
   const f = monitor(["working"]), output = [];
@@ -155,7 +157,7 @@ test("CLI supports read-only inspection for selection and reports pane output so
 
 test("CLI records armed before terminal outcome", async t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-lifecycle-ready-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const f = monitor(["idle", "working", "idle", "idle"]), output = [];
   const result = await main(["--pane", "w1:p1", "--workspace", "w1", "--receipt", path.join(scratch, "watch.jsonl"), "--interval-ms", "100", "--debounce-ms", "100"], {
     ...f.deps, run: f.run, log: line => output.push(JSON.parse(line)),
@@ -179,7 +181,7 @@ test("CLI names the owning script when a selection flag is passed here", async (
 
 test("wait-armed reads durable receipt and fails closed", async t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-wait-armed-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const receipt = path.join(scratch, "watch.jsonl");
   writeFileSync(receipt, JSON.stringify({ outcome: "armed" }) + "\n");
   assert.equal(waitArmed(receipt, 0).outcome, "armed");
@@ -198,7 +200,7 @@ const inconclusive = identity => JSON.stringify({
 
 test("resume inherits the earlier terminal identity and working evidence", async t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-lifecycle-resume-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const prior = path.join(scratch, "prior.jsonl");
   writeFileSync(prior, inconclusive({ pane: "w1:p1", workspace: "w1", terminal: "term-1" }));
   const f = monitor(["idle", "idle"]);
@@ -210,7 +212,7 @@ test("resume inherits the earlier terminal identity and working evidence", async
 
 test("resume refuses a changed terminal", async t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-lifecycle-resume-drift-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const prior = path.join(scratch, "prior.jsonl");
   writeFileSync(prior, inconclusive({ pane: "w1:p1", workspace: "w1", terminal: "term-old" }));
   const f = monitor(["idle"]);
@@ -219,7 +221,7 @@ test("resume refuses a changed terminal", async t => {
 
 test("resume refuses a non-inconclusive prior outcome", t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-lifecycle-resume-settled-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const prior = path.join(scratch, "prior.jsonl");
   writeFileSync(prior, JSON.stringify({ outcome: "settled", at: 1, baseline: { pane: "w1:p1", workspace: "w1", terminal: "term-1" }, final: {}, sawWorking: true }) + "\n");
   assert.throws(() => resumeEvidence(prior), /not resumable/);
@@ -227,7 +229,7 @@ test("resume refuses a non-inconclusive prior outcome", t => {
 
 test("resume refuses a mismatched pane or workspace", async t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-lifecycle-resume-match-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const prior = path.join(scratch, "prior.jsonl");
   writeFileSync(prior, inconclusive({ pane: "w1:p9", workspace: "w1", terminal: "term-1" }));
   const deps = { run: () => agent("term-1"), now: () => 0, sleep: async () => {} };
@@ -241,7 +243,7 @@ test("resume refuses a mismatched pane or workspace", async t => {
 
 test("resume evidence requires a complete recorded event", t => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "herdr-lifecycle-resume-partial-"));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, removeTempDirOptions));
   const partial = path.join(scratch, "partial.jsonl");
   writeFileSync(partial, '{"outcome":"armed","at":1,"baseline":{}}\n{"outcome":"incon');
   assert.throws(() => resumeEvidence(partial), /truncated/);

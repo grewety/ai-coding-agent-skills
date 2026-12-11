@@ -12,6 +12,8 @@ import { createRepresentation, sha256 } from '../skills/software-development/ope
 import { observePullRequest, watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { compareRebasedPatches } from '../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs';
 
+const removeTempDirOptions = { recursive: true, force: true, maxRetries: 6, retryDelay: 50 };
+
 test('core scripts, current specs and package inventories retain declared headroom', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const delivery = 'skills/software-development/openspec-delivery';
@@ -164,7 +166,7 @@ test('settle-all repeats the bounded observation for a new or restarted check', 
 
 test('promotion stamps only new current specs and preserves invalid headers for diagnosis', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'promoted-spec-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const change = 'promote-fixture';
   const requirement = '### Requirement: Example\nThe system SHALL respond.\n\n#### Scenario: Example\n- **WHEN** called\n- **THEN** it responds\n';
@@ -206,7 +208,7 @@ test('archive verifies promotion, unchanged skipped specs and both validation ga
   for (const mode of ['promoted', 'new', 'skip-mutated', 'promotion-omitted']) {
     const promoted = mode === 'promoted' || mode === 'skip-mutated';
     const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'archive-spec-'));
-    t.after(() => rmSync(repo, { recursive: true, force: true }));
+    t.after(() => rmSync(repo, removeTempDirOptions));
     const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
     const change = 'sample-change';
     const active = path.join(repo, 'openspec', 'changes', change);
@@ -282,7 +284,7 @@ test('archive promotion classifies exact removals and renames without overwritin
 
 test('rebase comparison binds both ranges and refuses altered successor content', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'rebase-proof-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const commit = (name, contents, message) => { writeFileSync(path.join(repo, name), contents); git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
@@ -302,7 +304,7 @@ test('rebase comparison binds both ranges and refuses altered successor content'
 
 test('rebase exact-match parsing ignores equals signs in commit subjects', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'rebase-subject-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const save = (file, value, subject) => { writeFileSync(path.join(repo, file), value); git('add', '.'); git('commit', '-qm', subject); return git('rev-parse', 'HEAD'); };
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
@@ -316,7 +318,7 @@ test('rebase exact-match parsing ignores equals signs in commit subjects', (t) =
 
 test('rebase comparison accepts only a computed declared mechanical union', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'rebase-union-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const save = (message) => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
@@ -347,7 +349,7 @@ test('rebase comparison accepts only a computed declared mechanical union', (t) 
 
 test('mechanical union rejects a transient unreviewed non-companion edit', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'rebase-transient-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const save = (message) => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
@@ -370,7 +372,7 @@ test('mechanical union rejects a transient unreviewed non-companion edit', (t) =
 
 test('declared companions discover exact assertions and admit only scoped mechanical edits', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'mechanical-companion-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
   mkdirSync(path.join(repo, 'tests'), { recursive: true });
@@ -425,7 +427,7 @@ test('declared companions discover exact assertions and admit only scoped mechan
 
 test('mechanical companion rejects moved assertions and unrelated numeric edits', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'companion-hardening-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
   const skill = 'skills/software-development/example-skill';
@@ -441,7 +443,7 @@ test('mechanical companion rejects moved assertions and unrelated numeric edits'
 
 test('mechanical companion rejects moving an assertion into a skipped test', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'companion-move-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
   const skill = 'skills/software-development/example-skill', file = 'tests/inventory.test.mjs';
@@ -458,7 +460,7 @@ test('mechanical companion rejects moving an assertion into a skipped test', (t)
 
 test('local feasibility measures package and script bounds and refuses bad evidence', (t) => {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'feasibility-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, removeTempDirOptions));
   execFileSync('git', ['init', '-q', root]);
   for (const name of ['skills/software-development/openspec-delivery', 'skills/autonomous-ai-agents/autonomous-implementation-review']) {
     mkdirSync(path.join(root, name, 'scripts'), { recursive: true });
@@ -540,7 +542,7 @@ test('scanner probe forwards only the required environment', () => {
 
 test('pre-PR hook binds the exact command and reports a failed capture', async (t) => {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'hook-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, removeTempDirOptions));
   const checkout = path.join(root, 'checkout'); mkdirSync(checkout);
   const head = 'a'.repeat(40), argv = ['scanner', '--local'], timeoutMs = 5000;
   const authority = { schemaVersion: 1, kind: 'pre-pr-local-hook', authorized: true, reference: 'grant', checkout, head, argv, timeoutMs };
@@ -557,7 +559,7 @@ test('pre-PR hook binds the exact command and reports a failed capture', async (
 
 test('record-only proof binds the complete trees, relocation and new receipt', (t) => {
   const repo = mkdtempSync(path.join(tmpdir(), 'record-only-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
   const change = 'sample-change', active = `openspec/changes/${change}`;

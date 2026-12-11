@@ -105,7 +105,7 @@ export async function fixture(t, label = "first", mode = "task-guided", prospect
     source[prefix + "specs/fixture/spec.md"] = "# Fixture scope\n";
   }
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "worker-runtime-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const dir = (...pieces) => path.join(root, ...pieces);
   const agy = label.startsWith("agy");
   const linked = label === "agy";
