@@ -11,7 +11,7 @@ import { privateTemporaryDirectory } from "../skills/autonomous-ai-agents/autono
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { reviewerEnvironmentRoots, worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
-import { fields, git, hash, need, parseStrictJson, plain, relative, separate, text, utf8, verifiedGitRoot, within }
+import { fields, git, hash, need, parseStrictJson, plain, relative, separate, text, utf8, verifiedGitRoot }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { launchWorktreeReview, observeWorktree, worktreeGitArgs }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
@@ -19,6 +19,9 @@ import { superviseReview, supervisorCommand }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { readClosed, safePath, writeClosed }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import { refreshHostOAuth, untilAborted } from "./readonly-review-env.mjs";
+
+export { refreshHostOAuth };
 
 const sha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const clients = ["claude", "codex", "agy"];
@@ -316,8 +319,8 @@ function resolveCommit(read, ref) {
   return commit;
 }
 
-export function requireAncestor(read, ancestor, descendant, message) {
-  // An empty ancestry path means divergence. Git read failures still throw.
+function requireAncestor(read, ancestor, descendant, message) {
+  // Empty output means divergence.
   need(ancestor === descendant ||
     read("rev-list", "--max-count=1", "--ancestry-path", ancestor + ".." + descendant, "--").length > 0, message);
 }
@@ -555,125 +558,6 @@ function accessToken(oauth) {
   return token.includes("\0") ? "" : token;
 }
 
-const refreshArgs = [
-  "-p", "Reply with OK.", "--tools", "", "--disallowedTools", "mcp__*",
-  "--permission-mode", "plan", "--no-session-persistence",
-];
-
-async function untilAborted(signal, operation) {
-  signal.throwIfAborted();
-  const { promise: aborted, reject } = Promise.withResolvers();
-  const onAbort = () => reject(signal.reason);
-  signal.addEventListener("abort", onAbort, { once: true });
-  try {
-    return await Promise.race([aborted, Promise.resolve().then(operation)]);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-  }
-}
-
-async function canonicalAncestorPath(directory) {
-  try {
-    return await realpath(directory);
-  } catch (error) {
-    const parent = path.dirname(directory);
-    if (error.code !== "ENOENT" || parent === directory) throw error;
-    // An existing dangling link is not a missing path component.
-    const entry = await lstat(directory).catch(missing => {
-      if (missing.code !== "ENOENT") throw missing;
-    });
-    if (entry) throw error;
-    return path.join(await canonicalAncestorPath(parent), path.basename(directory));
-  }
-}
-
-function windowsPathEntries(value) {
-  const entries = [];
-  let entry = "";
-  let quoted = false;
-  for (const char of value) {
-    if (char === '"') {
-      quoted = !quoted;
-    } else if (char === ";" && !quoted) {
-      entries.push(entry);
-      entry = "";
-    } else {
-      entry += char;
-    }
-  }
-  // An unmatched quote makes the remaining entry boundaries ambiguous.
-  if (!quoted) entries.push(entry);
-  return entries;
-}
-
-export async function refreshHostOAuth({ config, signal }, { excluded, resolveExecutable, hostEnv, spawnRefresh }) {
-  const executable = resolveExecutable("claude", { excluded });
-  const requested = path.resolve(config);
-  const [configDir, ...canonicalExcluded] = await untilAborted(signal, () =>
-    Promise.all([canonicalAncestorPath(requested), ...excluded.map(root => realpath(root))]));
-  const excludedRoots = [...excluded, ...canonicalExcluded];
-  need(path.isAbsolute(executable) && excludedRoots.every(root =>
-    separate(root, executable) && !within(root, requested) && !within(root, configDir)),
-    "Host refresh requires an external executable and profile");
-  const cwd = path.dirname(executable);
-  const env = { CLAUDE_CONFIG_DIR: configDir };
-  for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"]) {
-    if (hostEnv[name] !== undefined) env[name] = hostEnv[name];
-  }
-  const externalPath = async value => {
-    if (!value || !path.isAbsolute(value)) return;
-    // A drive-less rooted Windows path uses the refresh child's drive.
-    const absolute = process.platform === "win32" && path.parse(value).root.length === 1
-      ? path.resolve(cwd, value) : value;
-    const canonical = await canonicalAncestorPath(absolute).catch(() => undefined);
-    if (canonical && excludedRoots.every(root => !within(root, absolute) && !within(root, canonical))) {
-      return absolute;
-    }
-  };
-  await untilAborted(signal, async () => {
-    const windows = process.platform === "win32";
-    const hostPath = hostEnv.PATH ?? "";
-    const entries = windows ? windowsPathEntries(hostPath) : hostPath.split(path.delimiter);
-    const externalEntries = (await Promise.all(entries.map(externalPath))).filter(Boolean);
-    const searchPath = externalEntries.map(entry =>
-      windows && entry.includes(";") ? `"${entry}"` : entry).join(path.delimiter);
-    if (searchPath) env.PATH = searchPath;
-    for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
-      "TEMP", "TMP", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
-      const value = await externalPath(hostEnv[name]);
-      if (value) env[name] = value;
-    }
-  });
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const child = spawnRefresh(executable, [...refreshArgs], {
-      cwd, env,
-      stdio: ["ignore", "ignore", "ignore"], windowsHide: true,
-    });
-    let grace;
-    const finish = code => {
-      clearTimeout(grace);
-      signal.removeEventListener("abort", onAbort);
-      if (signal.aborted) reject(new Error("Host OAuth refresh cancelled"));
-      else if (code === 0) resolve();
-      else reject(new Error("Host OAuth refresh failed"));
-    };
-    const onAbort = () => {
-      grace = setTimeout(finish, 1_000);
-      grace.unref?.();
-      try { child.kill("SIGKILL"); }
-      catch { /* Wait for process settlement or the grace period even if kill fails. */ }
-    };
-    child.on("error", () => {
-      if (!signal.aborted) finish();
-    });
-    child.once("exit", finish);
-    child.once("close", finish);
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) onAbort();
-  });
-}
-
 async function hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAuth, parentSignal) {
   const explicit = hostEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (explicit) return explicit;
@@ -719,7 +603,7 @@ async function hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAu
 export async function runReview(argv, { launch = launchWorktreeReview, supervise = superviseReview,
   superviseExtended = supervise, signal, hostEnv = process.env, now = Date.now, platform = process.platform,
   resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand, refreshOAuth, spawnRefresh = spawn,
-  removeScratch = rm } = {}) {
+  removeScratch = rm, readAncestry } = {}) {
   const options = parseOptions(argv);
   if (options.help) return usage;
   if (refreshOAuth !== undefined && refreshOAuth !== null && refreshOAuth !== false &&
@@ -730,19 +614,20 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const gitArgs = worktreeGitArgs(workspace);
   const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;
   const read = (...args) => readGit(workspace, ...args);
+  const ancestry = readAncestry ?? read;
   await verifiedGitRoot(workspace, readGit);
   const head = resolveCommit(read, "HEAD");
   need(!options.head || options.head === head, "Requested candidate differs from the checkout HEAD");
   const baseSha = resolveCommit(read, options.base);
-  requireAncestor(read, baseSha, head,
+  requireAncestor(ancestry, baseSha, head,
     "--base is not an ancestor of --head. Pass the worktree's base SHA or rebase the candidate onto --base.");
   const previous = options["prior-head"];
   if (previous) {
     need(previous !== baseSha && previous !== head && resolveCommit(read, previous) === previous,
       "Prior head must fall between the base and candidate HEAD");
-    requireAncestor(read, previous, head,
+    requireAncestor(ancestry, previous, head,
       "--prior-head is not an ancestor of --head. Pass the SHA of an ancestor with a matching --prior-review.");
-    requireAncestor(read, baseSha, previous,
+    requireAncestor(ancestry, baseSha, previous,
       "--base is not an ancestor of --prior-head. Pass a prior review within the selected range or use the worktree's base SHA.");
   }
   const before = await observeWorktree(workspace, readGit);

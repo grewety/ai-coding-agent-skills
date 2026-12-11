@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { parseVerdict, refreshHostOAuth, requireAncestor, runReview } from "../scripts/run-readonly-review.mjs";
+import { parseVerdict, refreshHostOAuth, runReview } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable }
@@ -66,10 +66,18 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   const { root, repo, put, git, args, base, head } = await fixture(t);
   await t.test("terminates the ancestry range before Git can interpret it as a long path", async () => {
     const range = base + ".." + head;
-    requireAncestor((...args) => {
-      assert.deepEqual(args, ["rev-list", "--max-count=1", "--ancestry-path", range, "--"]);
-      return Buffer.from(head + "\n");
-    }, base, head, "Expected base ancestry");
+    const calls = [];
+    // The injected Git read enforces the argument invariant on every platform.
+    await runReview([...args, "--dry-run"], {
+      readAncestry: (...gitArgs) => {
+        calls.push(gitArgs);
+        return Buffer.from(head + "\n");
+      },
+      launch: () => assert.fail("Dry run launched a reviewer"),
+    });
+    assert.deepEqual(calls, [["rev-list", "--max-count=1", "--ancestry-path", range, "--"]]);
+
+    // Real Git exercises native Windows MAX_PATH when resolving the range.
     const worktree = path.join(root, "w".repeat(Math.max(1, 190 - root.length - 1)));
     assert.ok(worktree.length + 1 + range.length > 260);
     git("worktree", "add", "--detach", "--quiet", worktree, head);
