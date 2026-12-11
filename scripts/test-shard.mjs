@@ -43,6 +43,7 @@ const wave55Hotspots = [
 const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
+const blacksmithWindowsShardFiveAnchor = "test-shard.test.mjs";
 // Seed Direct-CLI review receipts with Evidence Retention on shard 1 to
 // relieve the Wave 81 tail on shard 6. The remaining seeds provide the starting
 // layout for replay refinement. scoreBlacksmith ranks the candidate layouts,
@@ -72,10 +73,10 @@ const blacksmithWindowsSeedGroups = [
     "herdr-pane-state.test.mjs", "implementer-runtime.test.mjs", "native-test-scheduling.test.mjs",
     "generator-safety.test.mjs", "openspec-workspace.test.mjs", "ci-supply-chain.test.mjs",
     "openspec-naming.test.mjs", "well-known-skills.test.mjs", "run-implementer.test.mjs",
-    "openspec-orchestration-core.test.mjs",
+    "openspec-orchestration-core.test.mjs", "publishing.test.mjs",
   ],
   [
-    "publishing.test.mjs", "delivery-runtime.test.mjs",
+    "delivery-runtime.test.mjs", blacksmithWindowsShardFiveAnchor,
     "openspec-integration.test.mjs", reviewSuites[1], "review-incremental.test.mjs",
   ],
   [
@@ -361,7 +362,8 @@ function partitionWindowsJobs(jobs, total, separate) {
   }
 
   // Keep anchors fixed during initial placement. Blacksmith refinement
-  // can also move them while still enforcing all hotspot separations.
+  // can move them while enforcing hotspot separations and retaining the
+  // scheduling suite's required shard 5/6 placement when replay seeds apply.
   function improve(initial, scoreLayout, allowAnchorMoves = false) {
     let core = initial;
     let best = scoreLayout(core);
@@ -374,7 +376,8 @@ function partitionWindowsJobs(jobs, total, separate) {
           const rightBin = core[right];
           for (const fromLeft of [...leftBin.files.slice(firstMovable), undefined]) {
             for (const fromRight of [...rightBin.files.slice(firstMovable), undefined]) {
-              if (fromLeft === fromRight) continue;
+              if (fromLeft === fromRight || (useReplaySeeds &&
+                (fromLeft === blacksmithWindowsShardFiveAnchor || fromRight === blacksmithWindowsShardFiveAnchor))) continue;
               const nextLeft = replaceCompanion(leftBin, fromLeft, fromRight);
               const nextRight = replaceCompanion(rightBin, fromRight, fromLeft);
               if (!nextLeft || !nextRight) continue;
