@@ -219,7 +219,7 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   assert.ok(Math.max(...summedWork) <= 177_000, `Median-weight summed work in ms: ${summedWork.join(", ")}`);
 });
 
-test("the former Blacksmith Windows tail shards redistribute suites and stay within the other shards' load bounds", () => {
+test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6", () => {
   const shards = partitionTestFiles(allTestFiles, 6, "win32");
   for (const [shard, file] of [
     [1, "evidence-retention.test.mjs"],
@@ -227,11 +227,11 @@ test("the former Blacksmith Windows tail shards redistribute suites and stay wit
     [2, "openspec-delivery.test.mjs"],
     [5, "test-shard.test.mjs"],
   ]) {
-    assert.ok(shards[shard - 1].includes(file), `${file} should move from shard 4/6 to ${shard}/6`);
+    assert.ok(shards[shard - 1].includes(file), `${file} should run on shard ${shard}/6`);
   }
-  const receivingShards = shards.slice(0, 3).flat();
+  const firstThreeShards = shards.slice(0, 3).flat();
   for (const file of ["check-candidate.test.mjs", "gate-capture.test.mjs"]) {
-    assert.ok(receivingShards.includes(file), `${file} should run on shards 1–3`);
+    assert.ok(firstThreeShards.includes(file), `${file} should run on shards 1–3`);
   }
   for (const file of ["item55-finish-credits.test.mjs", "implementer-claims.test.mjs", "local-profile-installation.test.mjs"]) {
     assert.ok(!shards[3].includes(file), `${file} should run outside shard 4/6`);
@@ -476,6 +476,17 @@ test("the Windows partitioner rejects a shipped seed that conflicts with caller 
   const blacksmithWindowsHotspots = [["check-candidate.test.mjs", "openspec-delivery.test.mjs"]];
   assert.throws(() => partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsHotspots }),
     /win32\/6 seed group conflicts with hotspot separation: .*check-candidate\.test\.mjs.*openspec-delivery\.test\.mjs/);
+});
+
+test("the partitioner rejects malformed Blacksmith Windows hotspot groups", () => {
+  for (const [platform, total] of [["win32", 6], ["darwin", 2]]) {
+    for (const blacksmithWindowsHotspots of [null, ["a.test.mjs"], [[42]], Array(1), [Array(1)]]) {
+      assert.throws(() => partitionTestFiles(allTestFiles, total, platform, { blacksmithWindowsHotspots }), {
+        name: "TypeError",
+        message: "blacksmithWindowsHotspots must be an array of arrays of strings",
+      });
+    }
+  }
 });
 
 test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {

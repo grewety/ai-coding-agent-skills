@@ -43,10 +43,9 @@ const wave55Hotspots = [
 const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
-// Seed Evidence Retention on shard 1, Candidate Check and Task-Guided
-// lineage on 2, and Test Shard with Delivery Runtime on 5. The remaining
-// seeds give replay refinement a starting layout. Refinement enforces
-// hotspot separation, and tests verify the final placements and balance.
+// Seed Evidence Retention on shard 1, check-candidate.test.mjs, Task-Guided PR-fix
+// Lineage and openspec-delivery.test.mjs on 2, and Test Shard with Delivery Runtime on 5.
+// Replay seeds apply only when every seeded file is selected (useReplaySeeds).
 const blacksmithWindowsSeedGroups = [
   ["evidence-retention.test.mjs"],
   [
@@ -411,6 +410,10 @@ function placementDuration(name, platform, total) {
 export function partitionTestFiles(filenames, total, platform = process.platform, { blacksmithWindowsHotspots = [] } = {}) {
   if (!Number.isSafeInteger(total) || total < 1 || total > filenames.length) {
     throw new Error(`Shard count must be between 1 and ${filenames.length}`);
+  }
+  if (!Array.isArray(blacksmithWindowsHotspots) || Array.from(blacksmithWindowsHotspots).some(group =>
+    !Array.isArray(group) || Array.from(group).some(file => typeof file !== "string"))) {
+    throw new TypeError("blacksmithWindowsHotspots must be an array of arrays of strings");
   }
   const layout = `${platform}/${total}`;
   const jobs = [...filenames].sort().map(name => ({
