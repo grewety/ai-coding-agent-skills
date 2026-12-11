@@ -258,7 +258,7 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 - **AND** `evidence-retention.test.mjs` runs on shard 1/6, Task-Guided PR-fix Lineage and `openspec-delivery.test.mjs` on 2/6, and `test-shard.test.mjs` on 5/6
 - **AND** Direct-CLI review receipts run on shard 1/6
 - **AND** shards 4 and 6 cap sum/peak at 175.5 s/88.5 s and 101% of each metric's six-shard mean, six-shard median and maximum of the other four shards
-- **AND** shard 6 also caps sum/peak at 171.9 s/85.9 s
+- **AND** shard 6 also caps sum/peak at 171.8 s/85.9 s
 
 #### Scenario: Separate macOS hotspots
 
@@ -275,7 +275,6 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 - **AND** Direct-CLI review receipts and Direct-CLI review runtime run apart
 - **AND** Protected Finish and Low-Touch Delivery run apart
 - **AND** Delivery Operations and Delivery Operations Supervisor run apart
-- **AND** tests name each pair independently
 
 #### Scenario: Separate the delivery-operations macOS hotspots
 
@@ -294,7 +293,6 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 - **AND** Windows separates Briefs from Direct-CLI review runtime and Low-Touch Delivery from Supervisor
 - **AND** macOS places Direct-CLI review runtime apart from low-touch delivery
 - **AND** macOS places incremental review apart from protected finish
-- **AND** tests name cohorts independently of scheduler hotspot groups
 
 #### Scenario: Separate Wave 25 tail cohorts
 
