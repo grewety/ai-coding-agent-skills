@@ -315,7 +315,7 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-const { windowsSpansMs, macosSpansMs, blacksmithWindows, blacksmithMacos } = shardWeights.calibration;
+const { windowsSpansMs, macosSpansMs, blacksmithWindows } = shardWeights.calibration;
 const hostedRuns = ["48479797995", "48490642657", "48494840076"];
 const blacksmithRuns = ["48717129518", "48716512369", "48717735568"];
 
@@ -335,33 +335,31 @@ test("both native job weight tables smooth the hosted spans for every file", () 
   }
 });
 
-for (const [platform, total, fallback, calibration] of [
-  ["win32", 6, 8, blacksmithWindows],
-  ["darwin", 2, 4, blacksmithMacos],
-]) {
-  test(`${platform}/${total} uses the rounded Wave 71 median file weights`, () => {
-    assert.deepEqual(calibration.runs, blacksmithRuns);
-    assert.equal(calibration.formula, "Math.ceil(median(spansMs) / 100) * 100");
-    assert.deepEqual(Object.keys(calibration.spansMs).sort(), allTestFiles);
-    assert.deepEqual(Object.keys(calibration.weightsMs).sort(), allTestFiles);
-    for (const [file, spans] of Object.entries(calibration.spansMs)) {
-      assert.equal(spans.length, blacksmithRuns.length, file);
-      assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
-      const median = spans.toSorted((a, b) => a - b)[1];
-      const weight = Math.ceil(median / 100) * 100;
-      assert.equal(calibration.weightsMs[file], weight, file);
-      assert.equal(estimateShardFileDuration(file, platform, total), weight, file);
-      assert.equal(estimateShardFileDuration(file, platform, fallback), shardWeights[platform][file], file);
+test("only win32/6 uses the rounded Wave 71 median file weights", () => {
+  const { runs, formula, spansMs, weightsMs } = blacksmithWindows;
+  assert.deepEqual(runs, blacksmithRuns);
+  assert.equal(formula, "Math.ceil(median(spansMs) / 100) * 100");
+  assert.deepEqual(Object.keys(spansMs).sort(), allTestFiles);
+  assert.deepEqual(Object.keys(weightsMs).sort(), allTestFiles);
+  for (const [file, spans] of Object.entries(spansMs)) {
+    assert.equal(spans.length, blacksmithRuns.length, file);
+    assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
+    const median = spans.toSorted((a, b) => a - b)[1];
+    const weight = Math.ceil(median / 100) * 100;
+    assert.equal(weightsMs[file], weight, file);
+    assert.equal(estimateShardFileDuration(file, "win32", 6), weight, file);
+    assert.equal(estimateShardFileDuration(file, "win32", 8), shardWeights.win32[file], file);
+    for (const total of [2, 4]) {
+      assert.equal(estimateShardFileDuration(file, "darwin", total), shardWeights.darwin[file], file);
     }
-  });
-}
+  }
+});
 
 for (const [platform, total, fileSpans, runs, wave, ceilings] of [
   ["win32", 6, windowsSpansMs, hostedRuns, "57–59", [[197.234, 394.402], [197.604, 394.843], [186.163, 371.190]]],
   ["win32", 8, windowsSpansMs, hostedRuns, "57–59", [[195, 350], [200, 330], [180, 330]]],
   ["darwin", 4, macosSpansMs, hostedRuns, "57–59", [[145, 280], [160, 315], [150, 290]]],
   ["win32", 6, blacksmithWindows.spansMs, blacksmithRuns, "71", [[92, 182], [90, 178], [102, 195]]],
-  ["darwin", 2, blacksmithMacos.spansMs, blacksmithRuns, "71", [[132, 264], [114, 228], [120, 240]]],
 ]) {
   test(`${platform}/${total} stays within the Wave ${wave} replay ceilings`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);

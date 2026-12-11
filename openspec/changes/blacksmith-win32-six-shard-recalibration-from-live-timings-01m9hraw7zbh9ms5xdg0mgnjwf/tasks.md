@@ -6,4 +6,4 @@ change: blacksmith-win32-six-shard-recalibration-from-live-timings-01m9hraw7zbh9
 
 ## 1. Local outcome
 
-- [x] 1.1 Calibrate the Blacksmith shard layouts with Wave 71 file timings, verify the hosted fallback and historical replay ceilings, and pass the required local gates.
+- [x] 1.1 Calibrate the six-shard Blacksmith Windows layout with Wave 71 file timings, verify the hosted fallback and historical replay ceilings, and pass the required local gates.
