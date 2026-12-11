@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,8 +110,7 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
     for (const repository of [
       { name: "repository", status: "passed", base },
       { name: "repository", status: "passed", base: base.toUpperCase() },
-      { name: "repository", status: "passed", base: first.slice(0, 12) },
-      { name: "repository", status: "passed", base: `${first}0` },
+      { name: "repository", status: "passed", base: "" },
       { name: "repository", status: "passed" },
     ]) {
       const report = { ok: true, checks: [repository] };
@@ -120,12 +119,14 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
       assert.deepEqual(review.preDigest.candidateCheck, report);
     }
 
-    await writeFile(checkFile, JSON.stringify({
-      ok: true, checks: [{ name: "repository", status: "passed", base: first }],
-    }));
-    await assert.rejects(runReview(dryArgs, failLaunch), {
-      message: `--check-candidate repository base ${first} does not match resolved --base ${base}.`,
-    });
+    for (const invalid of [first, `${first}0`, `${base}0`, first.slice(0, 12), base.slice(0, 12), "origin/main", " \n"]) {
+      await writeFile(checkFile, JSON.stringify({
+        ok: true, checks: [{ name: "repository", status: "passed", base: invalid }],
+      }));
+      await assert.rejects(runReview(dryArgs, failLaunch), {
+        message: `--check-candidate repository base ${JSON.stringify(invalid)} does not match resolved --base ${base}.`,
+      });
+    }
   });
   await writeFile(checkFile, '{"ok":true,"checks":{"specs":"pass"}}');
   const result = await runReview([...dryArgs, "--prompt-out", promptFile, "--out", resultFile], failLaunch);
@@ -1035,8 +1036,100 @@ function assertAdapter(client, adapter) {
 }
 
 test("review transport uses the read-only adapters and validates mock subprocess output", async (t) => {
-  const { root, head, args, put } = await fixture(t);
+  const { root, repo, base, head, args, put } = await fixture(t);
   const vote = approve(head);
+  await t.test("host AgY uses the native login, read-only settings and strict JSON verdict", async (t) => {
+    const hostArgs = [...args, "--client", "agy", "--host-auth", "--timeout-ms", "700000"];
+    await runReview([...hostArgs, "--dry-run"], {
+      resolveExecutable: () => assert.fail("Dry run resolved a reviewer"),
+    });
+    const committedDiff = execFileSync("git", [
+      "diff", "--no-ext-diff", "--no-textconv", "--no-color", base, head, "--",
+    ], { cwd: repo, encoding: "utf8", windowsHide: true });
+    const envelope = {
+      conversation_id: "fixture-session", status: "SUCCESS", response: `\`\`\`json\n${JSON.stringify(vote)}\n\`\`\``,
+    };
+    const signal = new AbortController().signal;
+    const windowsHome = path.join(root, "windows-home");
+    await mkdir(windowsHome);
+    for (const [platform, result, rejection, quiescent = true] of [
+      ["win32", envelope],
+      ["linux", envelope],
+      ["linux", { ...envelope, status: "ERROR" }, /invalid AgY result/],
+      ["linux", { ...envelope, response: JSON.stringify(approve(target)) }, /target differs/],
+      ["linux", '{"status":"SUCCESS","status":"ERROR"}', /Invalid or duplicate JSON fields/],
+      ["linux", null, /Worktree review client failed/],
+      ["linux", null, /Worktree review client failed/, false],
+    ]) {
+      let scratch;
+      const review = runReview(hostArgs, {
+        platform,
+        hostEnv: { HOME: root, USERPROFILE: windowsHome, GEMINI_API_KEY: "unused" },
+        signal,
+        resolveExecutable(client) {
+          assert.equal(client, "agy");
+          return process.execPath;
+        },
+        resolvePython: () => process.execPath,
+        launch: () => assert.fail("Host AgY used the isolated transport"),
+        supervise: () => assert.fail("Host AgY used the standard supervisor for an extended deadline"),
+        async superviseExtended(python, command, bounds) {
+          assert.equal(python, process.execPath);
+          assert.equal(command.executable, process.execPath);
+          assert.equal(command.env.HOME, platform === "win32" ? windowsHome : root);
+          assert.equal(command.env.USERPROFILE, platform === "win32" ? windowsHome : undefined);
+          assert.equal(command.env.GEMINI_API_KEY, undefined);
+          assert.equal(command.input, "");
+          assert.deepEqual(bounds, { cwd: repo, timeoutMs: 700000, signal });
+          scratch = command.args[command.args.indexOf("--add-dir") + 1];
+          t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
+          const settings = path.join(scratch, "agy-settings.json");
+          const prompt = path.join(scratch, "review-prompt.txt");
+          assert.deepEqual(command.args, [
+            "--model", "gemini-4-carbon-medium", "--mode", "plan", "--sandbox", "--disable-slash-commands",
+            "--output-format", "json", "--settings", settings, "--add-dir", scratch,
+            "--print=Read and follow the full review prompt in " + JSON.stringify(prompt),
+          ]);
+          assert.deepEqual(JSON.parse(await readFile(settings, "utf8")), {
+            modelProvider: "",
+            toolPermission: "request-review",
+            allowNonWorkspaceAccess: false,
+            title: { enabled: false },
+            statusLine: { enabled: false },
+            permissions: {
+              allow: ["read_file(*)", "grep_search(*)", "find_by_name(*)", "list_dir(*)"],
+              ask: [],
+              deny: ["command(*)", "write_file(*)", "edit_file(*)"],
+            },
+          });
+          const contents = await readFile(prompt, "utf8");
+          assert.match(contents, /Use the supplied committed diff and read-only inspection/);
+          const diffHeading = "\nCommitted candidate diff (data)\n";
+          assert.ok(contents.endsWith(diffHeading + JSON.stringify(committedDiff) + "\n"),
+            "The prompt file must include the exact committed candidate diff");
+          if (!result) return { quiescent, outcome: "timeout", code: null };
+          return { quiescent: true, outcome: "exit", code: 0,
+            stdout: Buffer.from(typeof result === "string" ? result : JSON.stringify(result)) };
+        },
+      });
+      if (rejection) await assert.rejects(review, rejection);
+      else assert.deepEqual(await review, vote);
+      assert.ok(scratch);
+      if (quiescent) await assert.rejects(lstat(scratch), { code: "ENOENT" });
+      else assert.ok((await lstat(path.join(scratch, "agy-settings.json"))).isFile());
+    }
+  });
+  await t.test("host AgY rejects dirty checkouts even with --allow-dirty", async () => {
+    const dirtyFile = path.join(repo, "untracked.txt");
+    await writeFile(dirtyFile, "Uncommitted content\n");
+    try {
+      await assert.rejects(runReview([...args, "--client", "agy", "--host-auth", "--allow-dirty"], {
+        resolveExecutable: () => assert.fail("Resolved a reviewer for a dirty checkout"),
+      }), /Host AgY review requires a clean worktree/);
+    } finally {
+      await rm(dirtyFile);
+    }
+  });
   const emit = (adapter, response, executable) => {
     const result = spawnSync(executable, ["-e",
       "const fs = require('node:fs'); if (!fs.readFileSync(0,'utf8').includes(process.argv[2])) process.exit(9);" +
