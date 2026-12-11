@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,7 @@ async function removeFixture(root) {
   // Handles can briefly outlive fixture processes. The retry delays total 5.5 seconds.
   for (let attempt = 0; ; attempt++) {
     try {
-      rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+      await rm(root, { recursive: true, force: true });
       return;
     } catch (error) {
       if (attempt === 10 || !retryableCleanupErrors.has(error.code)) throw error;
