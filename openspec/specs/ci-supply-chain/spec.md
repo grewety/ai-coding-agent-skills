@@ -266,6 +266,7 @@ benchmark runs SHALL retain independent slots.
 #### Scenario: An operator selects a provider and workload
 
 - **WHEN** an operator dispatches with a supported provider, OS filter, a macOS shard count of one or two, and a Windows shard count of one, four, or eight
+- **AND** the dispatch uses the GitHub-hosted provider or targets the exact `refs/heads/main` ref in `grewety/ai-coding-agent-skills` for Avrea or Blacksmith
 - **THEN** only the selected operating systems run on the chosen provider's approved labels
 - **AND** each selected OS covers the full test inventory through one unsharded invocation or disjoint macOS or Windows shards
 
@@ -311,18 +312,27 @@ job and preserve the focused verification path.
 
 ### Requirement: Admit only main branch Pages builds
 
-The Pages publishing workflow SHALL build and deploy only for `refs/heads/main`, including manual dispatches. The build SHALL check out the event commit and reject linked or special archive entries. The deploy job SHALL use the artifact name produced by its successful build within the same workflow run.
+Pages SHALL build and deploy only for the exact `refs/heads/main` ref. Manual dispatches SHALL verify the ref on GitHub-hosted Ubuntu before allocating a build runner. Builds SHALL use Blacksmith Ubuntu only in the canonical repository and fall back to `ubuntu-latest` elsewhere. Builds SHALL check out the event commit and reject linked or special archive entries. Deployment SHALL run on `ubuntu-latest` and use the artifact name from the successful build in the same workflow run.
 
 #### Scenario: An operator dispatches Pages from another ref
 
 - **WHEN** a Pages dispatch targets a topic branch, a tag or a ref whose case differs from main
-- **THEN** it cannot build or deploy a Pages artifact
+- **THEN** the GitHub-hosted ref check prevents build runner allocation and the workflow cannot deploy a Pages artifact
+
+#### Scenario: An eligible main push or dispatch selects a build runner
+
+- **WHEN** a Pages push or manual dispatch targets the exact `refs/heads/main` ref
+- **THEN** the build uses `blacksmith-4vcpu-ubuntu-2404` in `grewety/ai-coding-agent-skills` and `ubuntu-latest` in other repositories
+
+#### Scenario: Pages rejects unsafe archive entries
+
+- **WHEN** a main build encounters symbolic links, hard links or special files in the site archive
+- **THEN** the build fails and deployment is skipped
 
 #### Scenario: Pages deploys the successful build
 
-- **WHEN** a main build packages the checked site
-- **THEN** it rejects symbolic links, hard links and special files
-- **AND** deployment selects the immutable artifact by the build's attempt-specific name
+- **WHEN** the build succeeds in an uncancelled Pages run triggered by a main push or eligible dispatch
+- **THEN** deployment runs on `ubuntu-latest` and selects the immutable artifact by the build's attempt-specific name
 
 ### Requirement: Verify release source and artifact identity
 
