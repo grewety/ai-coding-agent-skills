@@ -182,6 +182,22 @@ function canShareShard(name, files, separate) {
   return !separate.some(group => group.includes(name) && group.some(file => files.includes(file)));
 }
 
+export function assertBlacksmithWindowsSeedGroups(seedGroups, separate) {
+  for (const group of seedGroups) {
+    for (const [index, name] of group.entries()) {
+      if (!canShareShard(name, group.slice(0, index), separate)) {
+        throw new Error(`Blacksmith Windows win32/6 seed group conflicts with hotspot separation: ${group.join(", ")}`);
+      }
+    }
+  }
+}
+
+export function assertBlacksmithWindowsReplayConfig(runs, ceilings) {
+  if (runs.length !== ceilings.length) {
+    throw new Error("Blacksmith Windows replay runs and ceilings must have the same count");
+  }
+}
+
 function twoLanePeak(weights) {
   const lanes = [0, 0];
   for (const weight of [...weights].sort((a, b) => b - a)) {
@@ -205,8 +221,9 @@ function placeJobs(jobs, bins, separate, together, layout) {
 
 function partitionWindowsJobs(jobs, total, separate) {
   const layout = `win32/${total}`;
-  if (total === 6 && blacksmithWindows.runs.length !== blacksmithWindowsReplayCeilings.length) {
-    throw new Error("Blacksmith Windows replay runs and ceilings must have the same count");
+  if (total === 6) {
+    assertBlacksmithWindowsReplayConfig(blacksmithWindows.runs, blacksmithWindowsReplayCeilings);
+    assertBlacksmithWindowsSeedGroups(blacksmithWindowsSeedGroups, separate);
   }
   const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
   const seedNames = new Set(blacksmithWindowsSeedGroups.flat());
@@ -382,19 +399,68 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   return bins.map(bin => bin.files.sort());
 }
 
-async function main(args) {
-  const flags = new Set(args.slice(2));
-  const match = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(args[1] ?? "");
-  if (args[0] !== "--shard" || !match || flags.size !== args.length - 2 ||
-    [...flags].some(flag => flag !== "--list" && flag !== "--json")) {
-    throw new Error("Usage: npm run test:shard -- --shard <index>/<total> [--list] [--json]");
-  }
+const usage = [
+  "Usage: npm run test:shard -- (--shard <index>/<total> | --files <file1,file2,...> | --file <name> ...) [--list] [--json]",
+  "Targeted selections accept discovered basenames or tests/<name> paths (including Windows separators).",
+  "Repeat --file or combine it with --files. Selections preserve caller order.",
+  "--list prints filenames and --json prints an array without running tests.",
+].join("\n");
+
+function selectShard(inventory, shard) {
+  const match = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(shard);
+  if (!match) throw new Error("Expected --shard <index>/<total>");
   const index = Number(match[1]);
   const total = Number(match[2]);
   if (index > total) {
     throw new Error("Shard index must be between 1 and the shard count");
   }
-  const filenames = partitionTestFiles(discoverTestFiles(), total)[index - 1];
+  return partitionTestFiles(inventory, total)[index - 1];
+}
+
+function selectTestFiles(inventory, requested) {
+  const discovered = new Set(inventory);
+  const selected = new Set();
+  for (const file of requested) {
+    const name = file.trim().replaceAll("\\", "/").replace(/^tests\//, "");
+    if (!name) throw new Error("Empty test filename in targeted selection");
+    if (!discovered.has(name)) throw new Error(`Unknown test filename: ${file}`);
+    if (selected.has(name)) throw new Error(`Duplicate test filename: ${name}`);
+    selected.add(name);
+  }
+  return [...selected];
+}
+
+async function main(args) {
+  if (args.length === 1 && args[0] === "--help") {
+    console.log(usage);
+    return 0;
+  }
+  const flags = new Set();
+  const requested = [];
+  let shard;
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index];
+    if (flag === "--list" || flag === "--json") {
+      if (flags.has(flag)) throw new Error(`Duplicate option: ${flag}`);
+      flags.add(flag);
+      continue;
+    }
+    if (flag !== "--shard" && flag !== "--files" && flag !== "--file") {
+      throw new Error(`Unknown option: ${flag}\n${usage}`);
+    }
+    const value = args[++index];
+    if (value === undefined || value.startsWith("--")) throw new Error(`Missing value for ${flag}`);
+    if (flag === "--shard") {
+      if (shard !== undefined) throw new Error("Duplicate option: --shard");
+      shard = value;
+    } else {
+      requested.push(...(flag === "--files" ? value.split(",") : [value]));
+    }
+  }
+  if (shard !== undefined && requested.length) throw new Error("Cannot mix --shard with --files or --file");
+  if (shard === undefined && !requested.length) throw new Error(usage);
+  const inventory = discoverTestFiles();
+  const filenames = shard === undefined ? selectTestFiles(inventory, requested) : selectShard(inventory, shard);
   if (flags.has("--json") || flags.has("--list")) {
     console.log(flags.has("--json") ? JSON.stringify(filenames) : filenames.join("\n"));
     return 0;
