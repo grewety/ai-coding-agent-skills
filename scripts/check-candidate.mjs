@@ -643,14 +643,15 @@ export function checkMatrixParity(repo, { fail }) {
     fail(ci + " OS coverage disagrees with tests/workflow-hardening.test.mjs");
   }
   const expectedShardCounts = new Map([
-    ["ubuntu-latest", { count: 1, label: "one" }],
     ["macos-latest", { count: 1, label: "one" }],
     ["windows-latest", { count: 8, label: "eight" }],
   ]);
   for (const os of actualOS) {
     const shards = include.filter(entry => entry.os === os).map(({ shard, total_shards }) => [shard, total_shards]);
     const expectedCount = expectedShardCounts.get(os);
-    if (expectedCount && shards.length !== expectedCount.count) {
+    if (os === "ubuntu-latest" && shards.length !== 1) {
+      fail(ci + " must schedule one ubuntu-latest job");
+    } else if (expectedCount && shards.length !== expectedCount.count) {
       const unit = expectedCount.count === 1 ? "job" : "shards";
       fail(ci + " must schedule " + expectedCount.label + " " + os + " " + unit);
     }
@@ -658,7 +659,7 @@ export function checkMatrixParity(repo, { fail }) {
     if (!same([...shards].sort(([a], [b]) => a - b), coverage)) {
       fail(ci + " " + os + " shards do not provide full, unique coverage");
     }
-    if (!expectedCount || os === "ubuntu-latest") continue;
+    if (!expectedCount) continue;
     const variable = os.split("-")[0] + "Shards";
     const assertion = new RegExp('assert\\.deepEqual\\(' + variable +
       '\\.map\\(\\(\\{shard,total_shards\\}\\)=>\\[shard,total_shards\\]\\),(\\[[\\d,\\[\\]]+\\])\\)');
