@@ -17,6 +17,8 @@ const conditionTokens = new RegExp([
   /!=|\S/.source,
 ].join("|"), "gi");
 
+// Track unary ! on status tokens and groups. Comparisons do not change polarity,
+// and negating an outer function does not negate status calls in its arguments.
 function jobCondition(value) {
   const expression = String(value ?? "").trim().replace(/^\$\{\{([\s\S]*)\}\}$/, "$1").trim();
   const results = new Set();
@@ -164,6 +166,8 @@ jobs:
     "!(github.event_name == 'push' || failure()) && needs.package-site.result == 'success'",
     "!failure() && needs.package-site.result == 'success'",
     "!(failure()) && needs.package-site.result == 'success'",
+    "!(failure() == false) && needs.package-site.result == 'success'",
+    "cancelled() != true && needs.package-site.result == 'success'",
     "!(github.event_name == 'push' || always()) && needs.package-site.result == 'success'",
     "!(success() || cancelled()) && needs.package-site.result == 'success'",
     "!(!cancelled() || github.event_name == 'push') && needs.package-site.result == 'success'",
@@ -188,6 +192,7 @@ jobs:
     "!(!(x || failure()))",
     "!(x || cancelled()) && needs.build.outputs.msg == 'it''s success() ) !('",
     "!(x || y) && failure()",
+    "!contains(x, failure())",
   ]) {
     jobs.deploy.if = `${status} && needs['package-site']['result'] != 'skipped'`;
     assert.deepEqual(violations(), [], status);
@@ -219,6 +224,26 @@ test("the guard detects intermediate cancellation overrides and ignores quoted s
     workflow.jobs.M.if = condition;
     assert.deepEqual(violations(), [], condition);
   }
+});
+
+test("quoted status text leaves skip propagation intact across multiple hops", () => {
+  const workflow = {
+    jobs: {
+      conditional: { if: "github.event_name == 'workflow_dispatch'" },
+      a: { needs: "conditional" },
+      build: { needs: "a", if: "contains('success()', 'success')" },
+      verify: { needs: "build" },
+      deploy: { needs: "verify" },
+    },
+  };
+  const violations = () => skippedAncestorViolations(workflow, "fixture.yml");
+  assert.deepEqual(violations(), []);
+
+  workflow.jobs.build.if = "success()";
+  assert.deepEqual(violations(), [
+    "fixture.yml: verify needs a status function that permits skips and a needs.build.result check, or standalone always() or failure()",
+    "fixture.yml: deploy needs a status function that permits skips and a needs.verify.result check, or standalone always() or failure()",
+  ]);
 });
 
 test("the skipped ancestor guard requires a jobs mapping", () => {
