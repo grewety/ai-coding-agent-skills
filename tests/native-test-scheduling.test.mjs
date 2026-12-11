@@ -7,7 +7,9 @@ const sharded = (options) => nativeFixtureConcurrency({ sharded: true, ...option
 
 test("sharded native runs keep the platform process limit bounded by the CPU count", () => {
   assert.equal(sharded({ platform: "darwin", parallelism: 3 }), 3);
-  assert.equal(sharded({ platform: "darwin", parallelism: 8 }), 4);
+  assert.equal(sharded({ platform: "darwin", parallelism: 4 }), 4);
+  assert.equal(sharded({ platform: "darwin", parallelism: 6 }), 6);
+  assert.equal(sharded({ platform: "darwin", parallelism: 8 }), 6);
   assert.equal(sharded({ platform: "linux", parallelism: 8 }), 4);
   assert.equal(sharded({ platform: "win32", parallelism: 4 }), 4);
   assert.equal(sharded({ platform: "win32", parallelism: 8 }), 8);

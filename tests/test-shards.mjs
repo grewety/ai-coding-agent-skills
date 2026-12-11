@@ -20,7 +20,7 @@ export function nativeFixtureConcurrency({ sharded = false, serial = false, para
   const trimmed = typeof override === "string" ? override.trim() : "";
   const requested = typeof override === "number" ? override : /^[0-9]+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
   if (sharded && Number.isInteger(requested) && requested > 0) return Math.min(requested, 32);
-  const platformLimit = sharded && platform === "win32" ? 8 : 4;
+  const platformLimit = sharded ? ({ darwin: 6, win32: 8 }[platform] ?? 4) : 4;
   return Math.max(1, Math.min(platformLimit, parallelism));
 }
 
@@ -417,7 +417,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
     return status;
   } finally {
     if (process.platform !== "win32") unlockDirectory(path.join(root, "templates"));
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 }
 

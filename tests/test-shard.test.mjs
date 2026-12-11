@@ -162,21 +162,17 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
     `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
 
-test("the two-shard Blacksmith macOS layout covers the full inventory and keeps hotspot cohorts apart", () => {
+test("the two-shard Blacksmith macOS layout covers the full inventory and keeps hotspot pairs apart", () => {
   const shards = partitionTestFiles(allTestFiles, 2, "darwin");
   assert.equal(shards.length, 2);
   assert.equal(shards.flat().length, 75);
   assert.deepEqual(shards.flat().sort(), allTestFiles);
   assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 2, "darwin"), shards);
-  const incrementalCohort = shards.find(files => files.includes("review-incremental.test.mjs"));
-  const lineageCohort = shards.find(files => files.includes(lineageSuites[0]));
-  assert.notEqual(incrementalCohort, lineageCohort);
-  for (const name of [lineageSuites[1], directReviewSuites[1]]) {
-    assert.ok(incrementalCohort.includes(name), name);
-  }
-  for (const name of [directReviewSuites[0], "protected-finish.test.mjs", "low-touch-delivery.test.mjs",
-    "delivery-operations-briefs.test.mjs", "delivery-runtime.test.mjs"]) {
-    assert.ok(lineageCohort.includes(name), name);
+  const shardOf = name => shards.findIndex(files => files.includes(name));
+  for (const [left, right] of [lineageSuites, directReviewSuites,
+    ["protected-finish.test.mjs", lowTouchSuite],
+    ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs"]]) {
+    assert.notEqual(shardOf(left), shardOf(right), `${left} and ${right} share a shard`);
   }
   assertShardBalance(shards, "darwin", 1.005, 125_000, 0);
 });
@@ -363,12 +359,44 @@ for (const [platform, liveTotal, hostedTotal, runner, calibration, expectedRuns]
   });
 }
 
+test("the hosted six-shard Windows replay ceilings stay pinned to the baseline", () => {
+  assert.deepEqual(hostedWindowsSixShardCeilings, [[197_234, 394_402], [197_604, 394_843], [186_163, 371_190]]);
+});
+
+test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {
+  const shards = partitionTestFiles(allTestFiles, 2, "darwin");
+  // Each pair records summed work and two-lane peak in milliseconds.
+  const expected = [
+    [[246_400, 123_200], [246_300, 123_200]],
+    [[262_521, 131_262], [259_891, 129_948]],
+    [[227_866, 113_934], [224_007, 112_015]],
+    [[239_585, 119_794], [235_036, 117_527]],
+    [[234_324, 117_167], [236_413, 118_208]],
+    [[277_254, 138_631], [277_221, 138_625]],
+  ];
+  // Run 48723594760 has 554,475 ms of total spans, requiring at least 277,238 ms on one shard.
+  const ceilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
+  for (const [index, run] of ["Medians", ...blacksmithMacosRuns].entries()) {
+    const weight = index === 0
+      ? file => estimateShardFileDuration(file, "darwin", 2)
+      : file => blacksmithMacos.spansMs[file][index - 1];
+    const results = shards.map(files => {
+      const [left, right] = estimateLanes(files, weight);
+      return [left + right, Math.max(left, right)];
+    });
+    const [sumCeiling, peakCeiling] = ceilings[index];
+    for (const [shard, [sum, peak]] of results.entries()) {
+      assert.ok(sum <= sumCeiling && peak <= peakCeiling, `${run} shard ${shard + 1}: ${sum} ms sum, ${peak} ms peak`);
+    }
+    assert.deepEqual(results, expected[index], run);
+  }
+});
+
 for (const [platform, total, fileSpans, runs, wave, ceilings] of [
   ["win32", 6, windowsSpansMs, hostedRuns, "57–59", hostedWindowsSixShardCeilings],
   ["win32", 8, windowsSpansMs, hostedRuns, "57–59", [[195_000, 350_000], [200_000, 330_000], [180_000, 330_000]]],
   ["darwin", 4, macosSpansMs, hostedRuns, "57–59", [[145_000, 280_000], [160_000, 315_000], [150_000, 290_000]]],
   ["win32", 6, blacksmithWindows.spansMs, blacksmithWindowsRuns, "71", [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]]],
-  ["darwin", 2, blacksmithMacos.spansMs, blacksmithMacosRuns, "71–72", blacksmithMacosRuns.map(() => [140_000, 280_000])],
 ]) {
   test(`${platform}/${total} stays within the Wave ${wave} replay ceilings`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
