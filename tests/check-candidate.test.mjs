@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import fsPromises, { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import * as nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -116,6 +116,7 @@ test("recursive cleanup guard requires positive integer retry literals", async t
     "await rm(root, { recursive: true, maxRetries: retryCount });",
     "await rm(root, { recursive: true, maxRetries });",
     "await rm(root, { recursive: true, maxRetries: retryCount + 1 });",
+    "await rm(root, { recursive: true, maxRetries: (2 + 3) * 2 });",
     "await rm(root, { recursive: false, maxRetries: 0 });",
   ].join("\n"));
   for (const value of ["Infinity", "NaN", "undefined"]) {
@@ -124,6 +125,8 @@ test("recursive cleanup guard requires positive integer retry literals", async t
   const invalidExpressions = [
     "void 0", "void retryCount", "[]", "({})", "-0", "-(1)", "-retryCount",
     "+[]", "+void 0", "+-1", "+1", "~0", "!0", "(x, 0)", "((x, 1))",
+    "typeof retries", "await retries", "new Number(1)", "delete obj.retries",
+    "1 - 1", "0 + 0", "0 * 2", "1 + -1", "0 ** 2", "(1 + 1) - 3", "6 / 4", "1 / 0",
   ];
   await put("scripts/expressions.mjs", invalidExpressions.map(value =>
     `rmSync(root, { recursive: true, maxRetries: ${value} });`).join("\n"));
@@ -172,21 +175,33 @@ test("extracted recursive cleanup scanner reads regular sources and reports timi
 test("recursive cleanup read failures omit absolute paths and raw messages", async t => {
   const { repo, put } = await fixture(t);
   await put("scripts/nested/denied.mjs", "");
-  await put("tests/unknown.mjs", "");
+  const unknown = new Map([
+    ["tests/quoted.mjs", new Error("open 'hidden-account'")],
+    ["tests/hostname.mjs", Object.assign(new Error("internal-build-host"), { code: "EHOSTNAME" })],
+    ["tests/string.mjs", "rmSync(root, { recursive: true })"],
+    ["tests/unknown.mjs", new Error(`open '${path.join(repo, "secret.mjs")}'`)],
+  ]);
+  await Promise.all([...unknown.keys()].map(name => put(name, "")));
   const safeMessages = [
     "Expected a regular repository file", "Invalid repository-relative path", "Artifact changed during read",
   ];
   await Promise.all(safeMessages.map((_, index) => put(`tests/safe-${index}.mjs`, "")));
   const messages = [];
-  await scanRecursiveCleanup(repo, { fail: message => messages.push(message) }, name => {
-    if (name.startsWith("tests/safe-")) throw new Error(safeMessages[Number(name.at(-5))]);
-    const error = new Error(`open '${path.join(repo, name)}'`);
-    if (name.startsWith("scripts/")) error.code = "EACCES";
-    throw error;
+  await scanRecursiveCleanup(repo, { fail: message => messages.push(message) }, async name => {
+    if (name.startsWith("tests/safe-")) {
+      const index = Number(name.at(-5));
+      const suffix = [": scripts/nested/denied.mjs", `: ${path.join(repo, "hidden-account")}`, ""];
+      throw new Error(safeMessages[index] + suffix[index]);
+    }
+    if (unknown.has(name)) throw unknown.get(name);
+    throw Object.assign(new Error(`open '${path.join(repo, name)}'`), { code: "EACCES" });
   });
   assert.deepEqual(messages, [
     "scripts/nested/denied.mjs: EACCES",
+    "tests/hostname.mjs: Unable to read regular repository file",
+    "tests/quoted.mjs: Unable to read regular repository file",
     ...safeMessages.map((message, index) => `tests/safe-${index}.mjs: ${message}`),
+    "tests/string.mjs: Unable to read regular repository file",
     "tests/unknown.mjs: Unable to read regular repository file",
   ]);
 });
@@ -274,6 +289,45 @@ test("candidate static scope reports the first undeclared identifier in packaged
       message: `${script}:2: Undeclared identifier '${name}'`,
     }]);
   }
+});
+
+test("candidate script checks reuse content reads across cleanup, static scope, sinks, and export", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, windowsHide: true });
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "Base");
+  const pkg = "skills/workflows/example";
+  const names = ["scripts/example.mjs", "tests/example.mjs", `${pkg}/scripts/example.mjs`];
+  await put(`${pkg}/SKILL.md`, "---\nname: example\ndescription: Scope fixture.\nversion: 1.0.0\n---\n\n# Example\n");
+  await Promise.all(names.map(name => put(name, "export const value = 2;\n")));
+
+  const open = t.mock.method(fsPromises, "open");
+  const readFile = t.mock.method(fsPromises, "readFile");
+  nodeModule.syncBuiltinESMExports();
+  try {
+    const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+    for (const name of ["recursive_cleanup_retries", "script_static_scope", "script_sast_sinks", "export_host_paths"]) {
+      assert.equal(result.checks.find(check => check.name === name)?.status, "passed", JSON.stringify(result.failures));
+    }
+    const opened = [...open.mock.calls, ...readFile.mock.calls].map(call => call.arguments[0]);
+    for (const name of names) {
+      assert.equal(opened.filter(file => file === path.join(repo, name)).length, 1, name);
+    }
+  } finally {
+    open.mock.restore();
+    readFile.mock.restore();
+    nodeModule.syncBuiltinESMExports();
+  }
+});
+
+test("candidate version reads name a rejected repository file", async t => {
+  const { repo } = await fixture(t);
+  const catalog = ".claude-plugin/marketplace.json";
+  await mkdir(path.join(repo, catalog), { recursive: true });
+  await assert.rejects(checkVersions(repo, [], () => {}), { message: `Expected a regular repository file: ${catalog}` });
 });
 
 test("fixture duration parity gives a version diagnostic when module hooks are unavailable", async t => {
@@ -1081,6 +1135,28 @@ test("callback reads pass the sink check across the current root script inventor
       message => messages.push(message), true);
   }
   assert.deepEqual(messages, []);
+});
+
+test("release manifest read exemption covers only its original call", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, windowsHide: true });
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "Base");
+  const script = "scripts/build-release-notes.mjs";
+  const source = await readFile(path.join(root, script), "utf8");
+  await put(script, source);
+  const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  assert.equal((await run()).checks.find(check => check.name === "script_sast_sinks")?.status, "passed");
+
+  await put(script, source + '\nimport { readFileSync } from "node:fs";\nconst readJson = (x) => readFileSync(x);\n');
+  const result = await run();
+  assert.equal(result.checks.find(check => check.name === "script_sast_sinks")?.status, "failed");
+  const failures = result.failures.filter(({ check }) => check === "script_sast_sinks");
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /^scripts\/build-release-notes\.mjs:\d+: readFileSync uses a dynamic path\./);
 });
 
 test("sink check follows assigned and returned arrows and their destructured bindings", () => {

@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { getSystemErrorMap } from "node:util";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
 // Skip nested expressions while looking for an argument or property separator.
@@ -72,17 +73,55 @@ export function scriptCallbackRanges(tokens) {
 }
 
 const digits = String.raw`\d(?:_?\d)*`;
-const retryNumber = new RegExp(
-  `^(?:0x[\\da-f](?:_?[\\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|(?:${digits}\\.(?:${digits})?|\\.${digits}|${digits})(?:e[+-]?${digits})?)(n)?$`, "i",
-);
+const retryMagnitude = `(?:0x[\\da-f](?:_?[\\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|(?:${digits}\\.(?:${digits})?|\\.${digits}|${digits})(?:e[+-]?${digits})?)`;
+const retryNumber = new RegExp(`^${retryMagnitude}(n)?$`, "i");
 const invalidRetryConstant = /^(?:true|false|null|[+-]?(?:undefined|NaN|Infinity)|\[\]|\{\})$/;
+const retryUnary = new Set(["void", "typeof", "await", "new", "delete", "-", "+", "~", "!"]);
+const retryArithmetic = new RegExp(`${retryMagnitude}n?|\\*\\*|[()+*/%-]`, "giy");
+const retryOperators = new Map([
+  ["+", [1, (a, b) => a + b]], ["-", [1, (a, b) => a - b]],
+  ["*", [2, (a, b) => a * b]], ["/", [2, (a, b) => a / b]], ["%", [2, (a, b) => a % b]],
+  ["**", [3, (a, b) => a ** b]],
+]);
+
+// Fold numeric arithmetic only. An unrecognized expression remains subject to
+// the non-literal rules. No candidate code is executed.
+function constantRetry(value) {
+  const parts = [...value.matchAll(retryArithmetic)].map(match => match[0]);
+  if (parts.join("") !== value) return undefined;
+  if (parts.length > 128) return NaN;
+  let index = 0;
+  function expression(minimum) {
+    const first = parts[index++];
+    let result;
+    if (first === "(") {
+      result = expression(1);
+      if (parts[index++] !== ")") return undefined;
+    } else if (first === "+" || first === "-") {
+      const operand = expression(4);
+      if (operand !== undefined) result = first === "-" ? -operand : operand;
+    } else if (retryNumber.test(first ?? "")) {
+      result = Number(first.replace(/_/g, ""));
+    }
+    if (result === undefined) return undefined;
+    for (let operator; (operator = retryOperators.get(parts[index]))?.[0] >= minimum;) {
+      const [precedence, apply] = operator;
+      const right = expression(precedence + (parts[index++] === "**" ? 0 : 1));
+      if (right === undefined) return undefined;
+      result = apply(result, right);
+    }
+    return result;
+  }
+  const result = expression(1);
+  return index === parts.length ? result : undefined;
+}
 
 function hasValidRetries(tokens, start, end) {
   while (tokens[start]?.value === "(" && cleanupExpressionEnd(tokens, start + 1, /^\)$/) === end - 1) {
     start++;
     end--;
   }
-  if (["void", "-", "+", "~", "!"].includes(tokens[start]?.value) ||
+  if (retryUnary.has(tokens[start]?.value) ||
       cleanupExpressionEnd(tokens, start) < end) return false;
   const value = tokens.slice(start, end).map(token => token.value).join("");
   const number = retryNumber.exec(value);
@@ -90,6 +129,8 @@ function hasValidRetries(tokens, start, end) {
     const magnitude = Number(value.replace(/_/g, ""));
     return !number[1] && Number.isInteger(magnitude) && magnitude >= 1;
   }
+  const constant = constantRetry(value);
+  if (constant !== undefined) return Number.isInteger(constant) && constant >= 1;
   return end > start && !invalidRetryConstant.test(value) && (end > start + 1 || !/^["'`/]/.test(value));
 }
 
@@ -176,16 +217,21 @@ function needsCleanupTokens(source) {
     const retryProperties = [...options.matchAll(/(?:^|,)\s*["']?maxRetries["']?\s*:\s*(\w+)/g)];
     const value = retryProperties.at(-1)?.[1] ?? "";
     if (/^[1-9]\d*$/.test(value) && Number.isInteger(Number(value))) continue;
-    if (!/^[A-Za-z_$][\w$]*$/.test(value) || invalidRetryConstant.test(value)) return true;
+    if (!/^[A-Za-z_$][\w$]*$/.test(value) || invalidRetryConstant.test(value) || retryUnary.has(value)) return true;
   }
   return false;
 }
 
+const filesystemCodes = new Set([...getSystemErrorMap().values()].map(([code]) => code));
+const filesystemMessages = new Set([
+  "Invalid repository-relative path", "Expected a regular repository file", "Unsafe absolute artifact path",
+  "Unsafe symlink artifact path", "Unsafe artifact ancestor", "Unsafe or oversized artifact", "Artifact changed during read",
+]);
+
 function filesystemReason(error, fallback) {
-  if (/^E[A-Z][A-Z0-9]+(?![\s\S])/.test(error?.code ?? "")) return error.code;
-  // Keep short diagnostic text without path separators, drive markers, or control characters.
-  if (/^\w[\w .,'()-]{0,159}(?![\s\S])/.test(error?.message ?? "")) return error.message;
-  return fallback;
+  if (filesystemCodes.has(error?.code)) return error.code;
+  const [reason] = typeof error?.message === "string" ? error.message.split(": ", 1) : [];
+  return filesystemMessages.has(reason) ? reason : fallback;
 }
 
 function collectSources(directory, prefix, files, fail) {
@@ -220,18 +266,18 @@ export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {}
   }
   const sources = await Promise.all(files.map(async file => {
     try {
-      return await read(file);
+      return { ok: true, source: await read(file) };
     } catch (error) {
-      return error;
+      return { ok: false, error };
     }
   }));
   const start = now();
-  for (const [index, source] of sources.entries()) {
+  for (const [index, result] of sources.entries()) {
     const file = files[index];
-    if (typeof source !== "string") {
-      fail(`${file}: ${filesystemReason(source, "Unable to read regular repository file")}`);
-    } else if (needsCleanupTokens(source)) {
-      lintRecursiveCleanup(source, file, fail);
+    if (!result.ok) {
+      fail(`${file}: ${filesystemReason(result.error, "Unable to read regular repository file")}`);
+    } else if (needsCleanupTokens(result.source)) {
+      lintRecursiveCleanup(result.source, file, fail);
     }
   }
   const elapsed = now() - start;
