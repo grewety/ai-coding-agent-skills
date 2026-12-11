@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups,
+  assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups, assertShippedBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
 import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
@@ -205,6 +205,8 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
     ["protected-finish.test.mjs", "implementer-runtime.test.mjs"],
     ["protected-finish.test.mjs", "gate-capture.test.mjs"],
     [lowTouchSuite, "delivery-operations.test.mjs"],
+    [lineageSuites[1], "local-profile-installation.test.mjs"],
+    ["delivery-operations-supervisor.test.mjs", "item55-finish-credits.test.mjs"],
     [lowTouchSuite, "openspec-orchestration-core.test.mjs"]]) {
     const placements = cohort.map(name => shards.findIndex(files => files.includes(name)));
     assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
@@ -213,6 +215,15 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   assertShardBalance(shards, "win32", 1.03, 90_000, 0);
   const summedWork = shards.map(files => files.reduce((total, file) => total + blacksmithWindows.weightsMs[file], 0));
   assert.ok(Math.max(...summedWork) <= 177_000, `Median-weight summed work in ms: ${summedWork.join(", ")}`);
+});
+
+test("the Wave 77 Blacksmith Windows layout moves three tail suites from shard 4 to shard 5", () => {
+  const [, , , fourth, fifth] = partitionTestFiles(allTestFiles, 6, "win32");
+  assert.ok(fourth.includes(lineageSuites[1]));
+  assert.ok(fourth.includes("delivery-operations-supervisor.test.mjs"));
+  for (const file of ["item55-finish-credits.test.mjs", "implementer-claims.test.mjs", "local-profile-installation.test.mjs"]) {
+    assert.ok(fifth.includes(file), `${file} should run on shard 5/6`);
+  }
 });
 
 // Fingerprints of the exact ordered assignments before the Wave 75 tail rebalance.
@@ -419,6 +430,10 @@ test("Blacksmith Windows rejects conflicting pairs within any replay seed group"
     name: "Error",
     message: "Blacksmith Windows win32/6 seed group conflicts with hotspot separation: b.test.mjs, c.test.mjs, d.test.mjs",
   });
+});
+
+test("the shipped Blacksmith Windows seed groups satisfy the six-shard hotspot rules", () => {
+  assert.doesNotThrow(assertShippedBlacksmithWindowsSeedGroups);
 });
 
 test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {
@@ -740,7 +755,7 @@ test("the shard CLI rejects invalid indices, totals and flags before running tes
 
 test("the shard CLI lists comma-separated targeted files in caller order", () => {
   const { status, stderr, stdout } = runCli([
-    "--files", "test-shard.test.mjs, tests/openspec-references.test.mjs,tests\\openspec-metadata.test.mjs", "--list",
+    "--files", "test-shard.test.mjs, ./tests/openspec-references.test.mjs,.\\tests\\openspec-metadata.test.mjs", "--list",
   ]);
   assert.equal(status, 0, stderr);
   assert.deepEqual(stdout.trimEnd().split(/\r?\n/), [
@@ -750,9 +765,9 @@ test("the shard CLI lists comma-separated targeted files in caller order", () =>
 
 test("the shard CLI combines repeated --file and --files options and emits JSON without execution", () => {
   const { status, stderr, stdout } = runCli([
-    "--file", "tests\\test-shard.test.mjs",
+    "--file", ".\\tests\\test-shard.test.mjs",
     "--files", "openspec-references.test.mjs",
-    "--file", "tests/openspec-metadata.test.mjs", "--json",
+    "--file", "./tests/openspec-metadata.test.mjs", "--json",
   ]);
   assert.equal(status, 0, stderr);
   assert.deepEqual(JSON.parse(stdout), [
@@ -764,11 +779,16 @@ test("the shard CLI rejects invalid targeted selections before execution", () =>
   for (const [args, error] of [
     [["--file", "missing.test.mjs"], /Unknown test filename/],
     [["--file", "../tests/test-shard.test.mjs"], /Unknown test filename/],
+    [["--file", "./tests/../test-shard.test.mjs"], /Unknown test filename/],
+    [["--file", ".\\tests\\missing.test.mjs"], /Unknown test filename/],
+    [["--file", "./test-shard.test.mjs"], /Unknown test filename/],
     [["--files", "test-shard.test.mjs,,openspec-metadata.test.mjs"], /Empty test filename/],
     [["--file", "tests/"], /Empty test filename/],
+    [["--file", "./tests/"], /Empty test filename/],
     [["--file", " "], /Empty test filename/],
     [["--file", "test-shard.test.mjs", "--file", "tests/test-shard.test.mjs"], /Duplicate test filename/],
     [["--files", "test-shard.test.mjs,tests\\test-shard.test.mjs"], /Duplicate test filename/],
+    [["--files", "./tests/test-shard.test.mjs,.\\tests\\test-shard.test.mjs"], /Duplicate test filename/],
     [["--shard", "1/3", "--files", "test-shard.test.mjs"], /Cannot mix --shard/],
     [["--file", "test-shard.test.mjs", "--shard", "1/3"], /Cannot mix --shard/],
     [["--file"], /Missing value for --file/],
