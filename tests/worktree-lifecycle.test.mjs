@@ -450,12 +450,37 @@ test("retire gives recovery guidance when local dependencies replace a link and 
       const { error: message } = JSON.parse(error.stderr);
       assert.match(message, /Use --remove-copied-node-modules/);
       assert.match(message, /Run npm ci --offline in the primary checkout/);
-      assert.match(message, /--copy-node-modules for sandboxed Windows Drivers/);
+      assert.match(message, /--copy-node-modules for sandboxed Drivers such as Windows Codex/);
       return true;
     }, state);
     assert.equal(fs.readFileSync(localFile, "utf8"), "preserve local dependencies");
     assert.equal(git(worktree, "branch", "--show-current"), "topic");
   }
+});
+
+test("retire preserves its refusal when primary dependency inspection fails", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const primaryModules = path.dirname(path.dirname(manifest));
+  lifecycle(repo, worktree, "create", "--branch", "topic", "--no-link-node-modules");
+  fs.mkdirSync(link);
+  const localFile = path.join(link, "local-package");
+  fs.writeFileSync(localFile, "preserve local dependencies");
+
+  // An existing regular file fails dependency inspection on every platform.
+  fs.renameSync(primaryModules, path.join(repo, "saved-dependencies"));
+  fs.writeFileSync(primaryModules, "preserve the unexpected primary file");
+
+  assert.throws(() => lifecycle(repo, worktree, "retire"), error => {
+    assert.equal(error.status, 1);
+    assert.equal(error.stdout, "");
+    const { error: message } = JSON.parse(error.stderr);
+    assert.equal(message, "Worktree node_modules is a real directory, not a symlink or junction. " +
+      "Use --remove-copied-node-modules to safely remove a verified untracked worktree directory.");
+    return true;
+  });
+  assert.equal(fs.readFileSync(primaryModules, "utf8"), "preserve the unexpected primary file");
+  assert.equal(fs.readFileSync(localFile, "utf8"), "preserve local dependencies");
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
 });
 
 test("copy mode preflights conflicting options, a missing source and escaping links", t => {

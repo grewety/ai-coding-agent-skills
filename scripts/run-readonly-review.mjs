@@ -641,24 +641,6 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const gitDir = path.normalize(utf8(read("rev-parse", "--absolute-git-dir")).trimEnd());
   const common = path.normalize(utf8(read("rev-parse", "--path-format=absolute", "--git-common-dir")).trimEnd());
   const excluded = [workspace, gitDir, common];
-  const defaultRefresh = request => refreshHostOAuth(request, {
-    excluded, hostEnv, spawnRefresh,
-    resolveExecutable: options.executable
-      ? overrideReviewerExecutable(options.executable, "claude", resolveExecutable)
-      : resolveExecutable,
-  });
-  const oauthToken = useHostAuth
-    ? await hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAuth, signal)
-    : undefined;
-  const snapshotRefs = async () => {
-    const headFile = await readClosed(path.join(gitDir, "HEAD"), maxInput);
-    const branch = utf8(headFile).trimEnd().match(/^ref: (refs\/[^\r\n]+)$/)?.[1];
-    const branchEntry = branch && utf8(read("for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "--", branch))
-      .split("\n").find((record) => record.startsWith(branch + "\0"));
-    return { headFile: hash(headFile), branchEntry };
-  };
-  const refs = await snapshotRefs();
-  const output = await outputPaths(options, read, excluded);
   const readInput = (flag) => readClosed(path.resolve(options[flag]), maxInput);
   let candidateCheck = null;
   if (options["check-candidate"]) {
@@ -678,7 +660,33 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
       throw error;
     }
     need(plain(candidateCheck), `${label} must contain a JSON object.`);
+    if (Array.isArray(candidateCheck.checks)) {
+      for (const entry of candidateCheck.checks) {
+        if (entry?.name !== "repository" || typeof entry.base !== "string") continue;
+        const reportedBase = entry.base.toLowerCase();
+        need(!sha(reportedBase) || reportedBase === baseSha,
+          `--check-candidate repository base ${entry.base} does not match resolved --base ${baseSha}.`);
+      }
+    }
   }
+  const defaultRefresh = request => refreshHostOAuth(request, {
+    excluded, hostEnv, spawnRefresh,
+    resolveExecutable: options.executable
+      ? overrideReviewerExecutable(options.executable, "claude", resolveExecutable)
+      : resolveExecutable,
+  });
+  const oauthToken = useHostAuth
+    ? await hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAuth, signal)
+    : undefined;
+  const snapshotRefs = async () => {
+    const headFile = await readClosed(path.join(gitDir, "HEAD"), maxInput);
+    const branch = utf8(headFile).trimEnd().match(/^ref: (refs\/[^\r\n]+)$/)?.[1];
+    const branchEntry = branch && utf8(read("for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "--", branch))
+      .split("\n").find((record) => record.startsWith(branch + "\0"));
+    return { headFile: hash(headFile), branchEntry };
+  };
+  const refs = await snapshotRefs();
+  const output = await outputPaths(options, read, excluded);
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;
   const preDigest = buildPreDigest(read, { base: baseSha, head, candidateCheck });
   let prior;

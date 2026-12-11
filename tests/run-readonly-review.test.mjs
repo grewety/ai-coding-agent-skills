@@ -73,10 +73,10 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
     },
     launch: () => assert.fail("Dry run launched a reviewer"),
   };
-  await t.test("rejects the review when the ancestry observer throws", async () => {
+  await t.test("rejects the review when the ancestry observer throws", async (st) => {
     const failure = new Error("Ancestry observer failed");
-    const observeAncestryArgs = t.mock.fn(() => { throw failure; });
-    const launch = t.mock.fn();
+    const observeAncestryArgs = st.mock.fn(() => { throw failure; });
+    const launch = st.mock.fn();
     await assert.rejects(runReview(args, { onAncestryCheck: observeAncestryArgs, launch }),
       error => error === failure);
     assert.equal(observeAncestryArgs.mock.callCount(), 1);
@@ -103,9 +103,27 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   const checkFile = path.join(root, "check.json");
   const promptFile = path.join(root, "prompt.txt");
   const resultFile = path.join(root, "dry-run.json");
-  await writeFile(checkFile, '{"ok":true,"checks":{"specs":"pass"}}');
   const dryArgs = [...args, "--dry-run", "--check-candidate", checkFile];
   const failLaunch = { launch: () => assert.fail("Dry run launched a reviewer") };
+  await t.test("binds a candidate report's repository base to the resolved review base", async () => {
+    for (const repository of [
+      { name: "repository", status: "passed", base },
+      { name: "repository", status: "passed" },
+    ]) {
+      const report = { ok: true, checks: [repository] };
+      await writeFile(checkFile, JSON.stringify(report));
+      const review = await runReview(dryArgs, failLaunch);
+      assert.deepEqual(review.preDigest.candidateCheck, report);
+    }
+
+    await writeFile(checkFile, JSON.stringify({
+      ok: true, checks: [{ name: "repository", status: "passed", base: first }],
+    }));
+    await assert.rejects(runReview(dryArgs, failLaunch), {
+      message: `--check-candidate repository base ${first} does not match resolved --base ${base}.`,
+    });
+  });
+  await writeFile(checkFile, '{"ok":true,"checks":{"specs":"pass"}}');
   const result = await runReview([...dryArgs, "--prompt-out", promptFile, "--out", resultFile], failLaunch);
   await writeFile(checkFile, '\uFEFF{"ok":true,"checks":{"specs":"pass"}}');
   assert.deepEqual(result, await runReview(dryArgs, failLaunch));

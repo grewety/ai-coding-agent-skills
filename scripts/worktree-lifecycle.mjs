@@ -427,7 +427,7 @@ export function retireWorktree({
     try {
       const primary = dependencyDirectory(repo);
       if (!primary || readdirSync(primary).length === 0) {
-        recovery = " Primary node_modules is missing or empty. Run npm ci --offline in the primary checkout and use --copy-node-modules for sandboxed Windows Drivers.";
+        recovery = " Primary node_modules is missing or empty. Run npm ci --offline in the primary checkout and use --copy-node-modules for sandboxed Drivers such as Windows Codex.";
       }
     } catch {
       // An unavailable inspection must preserve the original retirement refusal.
