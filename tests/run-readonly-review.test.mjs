@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { parseVerdict, runReview } from "../scripts/run-readonly-review.mjs";
+import { parseVerdict, refreshHostOAuth, runReview } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable }
@@ -536,6 +536,8 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
   const { root, repo, head, args, put } = await fixture(t);
   const token = "fixture-host-token";
   const advisory = { ...approve(head), findings: [{ ...finding, severity: "low" }] };
+  const removals = [];
+  let scratch;
   const { signal } = new AbortController();
   const requested = [...args, "--client", "claude", "--host-auth", "--out", path.join(root, "review.json")];
   const supervise = (change = async () => {}) => async (python, launch, bounds) => {
@@ -547,6 +549,7 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
     assert.ok(launch.args.includes("Edit,Write,NotebookEdit"));
     assert.ok(!launch.args.some(arg => arg.includes("Bash")));
     assert.equal(launch.env.CLAUDE_CODE_OAUTH_TOKEN, token);
+    scratch = path.dirname(launch.env.HOME);
     assert.ok(!launch.args.includes(token) && !launch.input.includes(token));
     assert.match(launch.input, /Committed candidate diff[\s\S]*export const example = 20/);
     const session_id = launch.args[launch.args.indexOf("--session-id") + 1];
@@ -563,6 +566,10 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
     },
     resolvePython: () => process.execPath,
     supervise: () => assert.fail("Used the normal supervisor for an extended timeout"),
+    async removeScratch(directory, options) {
+      removals.push({ directory, options });
+      await rm(directory, options);
+    },
   };
   const run = (options, change) => runReview([...options, "--timeout-ms", "1200000"], {
     ...controls, superviseExtended: supervise(change),
@@ -573,6 +580,11 @@ test("Windows Claude OAuth launches directly in plan mode and checks worktree in
     /Direct Windows Claude review requires a clean worktree/);
   await put("README.md", "Baseline\n");
   assert.deepEqual(await run(requested), advisory);
+  assert.equal(removals.length, 2);
+  assert.equal(removals[1].directory, scratch);
+  for (const { options } of removals) {
+    assert.deepEqual(options, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+  }
 });
 
 test("host OAuth fails closed on invalid or linked credentials", async t => {
@@ -651,9 +663,16 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     const calls = [];
     const resolutions = [];
     const child = new EventEmitter();
+    const forwarded = {
+      HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, SystemRoot: root,
+      PATH: root, TEMP: root, TMP: root,
+      HTTPS_PROXY: "http://proxy.example.invalid", HTTP_PROXY: "http://proxy.example.invalid", NO_PROXY: "localhost",
+      https_proxy: "http://proxy.example.invalid", http_proxy: "http://proxy.example.invalid", no_proxy: "",
+      NODE_EXTRA_CA_CERTS: path.join(root, "ca.pem"), SSL_CERT_FILE: path.join(root, "ca.pem"), SSL_CERT_DIR: root,
+    };
     const result = await runReview([...hostArgs, "--executable", executable], {
       ...options,
-      hostEnv: { ...options.hostEnv, HOME: root, ANTHROPIC_API_KEY: "synthetic-secret", PATH: repo },
+      hostEnv: { ...options.hostEnv, ...forwarded, ANTHROPIC_API_KEY: "synthetic-secret", OTHER_SECRET: "synthetic-secret" },
       resolveExecutable(name, lookup) {
         resolutions.push({ name, ...lookup });
         return executable;
@@ -668,17 +687,45 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     assert.deepEqual(result, approve(head));
     assert.deepEqual(resolutions, [{ name: path.basename(executable, path.extname(executable)), excluded, searchPath: root }]);
     assert.equal(calls.length, 1);
-    const [{ program, command, settings: { signal, ...settings } }] = calls;
+    const [{ program, command, settings }] = calls;
     assert.equal(program, executable);
     assert.deepEqual(command, [
       "-p", "Reply with OK.", "--tools", "", "--disallowedTools", "mcp__*",
       "--permission-mode", "plan", "--no-session-persistence",
     ]);
     assert.deepEqual(settings, {
-      cwd: root, env: { CLAUDE_CONFIG_DIR: config, HOME: root }, killSignal: "SIGKILL",
+      cwd: root, env: { CLAUDE_CONFIG_DIR: config, ...forwarded },
       stdio: ["ignore", "ignore", "ignore"], windowsHide: true,
     });
-    assert.equal(signal.aborted, false);
+  });
+
+  await t.test("checks the canonical profile against the checkout and external Git metadata before spawning", async () => {
+    const externalGit = path.join(root, "external-git");
+    const gitAlias = path.join(root, "git-alias");
+    const profileLink = path.join(root, "profile-link");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    await mkdir(externalGit);
+    await symlink(externalGit, gitAlias, linkType);
+    const { signal } = new AbortController();
+    const refresh = (directory, spawnRefresh) => refreshHostOAuth({ config: directory, signal }, {
+      excluded: [repo, gitDir, gitAlias], resolveExecutable: () => executable, hostEnv: {}, spawnRefresh,
+    });
+    for (const destination of [repo, gitDir, externalGit]) {
+      await symlink(destination, profileLink, linkType);
+      for (const directory of [profileLink, path.join(profileLink, "missing", "profile")]) {
+        let spawned = false;
+        await assert.rejects(refresh(directory, () => { spawned = true; }), /requires an external executable and profile/);
+        assert.equal(spawned, false);
+      }
+      await rm(profileLink);
+    }
+    await symlink(config, profileLink, linkType);
+    await refresh(path.join(profileLink, "missing", "profile"), (_executable, _args, launch) => {
+      assert.equal(launch.env.CLAUDE_CONFIG_DIR, path.join(config, "missing", "profile"));
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit("exit", 0));
+      return child;
+    });
   });
 
   await t.test("refuses a default refresh executable in the checkout", async () => {
@@ -698,29 +745,40 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     assert.equal(spawned, false);
   });
 
-  for (const cancel of ["deadline", "caller"]) await t.test(`aborts default refresh on ${cancel} cancellation`, async t => {
+  for (const cancel of ["deadline", "caller", "grace"]) await t.test(`settles default refresh on ${cancel} cancellation`, async t => {
     await writeFile(file, expired);
     const controller = new AbortController();
     const { promise: started, resolve } = Promise.withResolvers();
-    if (cancel === "deadline") t.mock.timers.enable({ apis: ["setTimeout"] });
+    const child = new EventEmitter();
+    const kills = [];
+    child.kill = signal => {
+      kills.push(signal);
+      child.emit("error", new Error("synthetic-secret"));
+      return true;
+    };
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const review = runReview(hostArgs, {
       ...options,
       signal: controller.signal,
       resolveExecutable: () => executable,
-      spawnRefresh(_program, _command, { signal }) {
-        const child = new EventEmitter();
-        signal.addEventListener("abort", () => child.emit("error", new Error("synthetic-secret")), { once: true });
-        resolve(signal);
+      spawnRefresh() {
+        resolve();
         return child;
       },
       launch: () => assert.fail("launched after a refresh was cancelled"),
     });
-    const rejected = assert.rejects(review, { message: guidance });
-    const signal = await started;
+    let reported = false;
+    const rejected = assert.rejects(review, { message: guidance }).then(() => { reported = true; });
+    await started;
     if (cancel === "deadline") t.mock.timers.tick(10_000);
     else controller.abort(new Error("synthetic-secret"));
+    assert.deepEqual(kills, ["SIGKILL"]);
+    if (cancel === "grace") t.mock.timers.tick(999);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reported, false);
+    if (cancel === "grace") t.mock.timers.tick(1);
+    else child.emit(cancel === "caller" ? "close" : "exit", null, "SIGKILL");
     await rejected;
-    assert.equal(signal.aborted, true);
   });
 
   await t.test("reports only guidance on default refresh process failure", async () => {

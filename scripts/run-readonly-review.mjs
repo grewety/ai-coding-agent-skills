@@ -501,7 +501,7 @@ function launchControls({ executable, client, timeoutMs }, superviseExtended, su
 }
 
 async function launchWindowsHostClaude({ workspace, gitDir, common, settings, session, prompt },
-  { resolveExecutable, resolvePython, supervise, oauthToken, timeoutMs, signal }) {
+  { resolveExecutable, resolvePython, supervise, oauthToken, timeoutMs, signal, removeScratch }) {
   const excluded = [workspace, gitDir, common];
   const executable = resolveExecutable("claude", { excluded });
   const python = resolvePython(excluded);
@@ -530,7 +530,7 @@ async function launchWindowsHostClaude({ workspace, gitDir, common, settings, se
       `Worktree review client failed (${result.outcome}, status ${result.code ?? "unknown"})`);
     return { stdout: result.stdout, format: adapter.format };
   } finally {
-    if (settled) await rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    if (settled) await removeScratch(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 }
 
@@ -554,30 +554,78 @@ const refreshArgs = [
   "--permission-mode", "plan", "--no-session-persistence",
 ];
 
-function refreshHostOAuth({ config, signal }, { excluded, resolveExecutable, hostEnv, spawnRefresh }) {
+async function untilAborted(signal, operation) {
+  signal.throwIfAborted();
+  const { promise: aborted, reject } = Promise.withResolvers();
+  const onAbort = () => reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([aborted, Promise.resolve().then(operation)]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function canonicalProfile(directory) {
+  try {
+    return await realpath(directory);
+  } catch (error) {
+    const parent = path.dirname(directory);
+    if (error.code !== "ENOENT" || parent === directory) throw error;
+    // An existing dangling link is not a missing path component.
+    const entry = await lstat(directory).catch(missing => {
+      if (missing.code !== "ENOENT") throw missing;
+    });
+    if (entry) throw error;
+    return path.join(await canonicalProfile(parent), path.basename(directory));
+  }
+}
+
+export async function refreshHostOAuth({ config, signal }, { excluded, resolveExecutable, hostEnv, spawnRefresh }) {
   const executable = resolveExecutable("claude", { excluded });
-  const configDir = path.resolve(config);
-  need(path.isAbsolute(executable) && excluded.every(root => separate(root, executable) && !within(root, configDir)),
+  const requested = path.resolve(config);
+  const [configDir, ...canonicalExcluded] = await untilAborted(signal, () =>
+    Promise.all([canonicalProfile(requested), ...excluded.map(root => realpath(root))]));
+  need(path.isAbsolute(executable) && [...excluded, ...canonicalExcluded].every(root =>
+    separate(root, executable) && !within(root, requested) && !within(root, configDir)),
     "Host refresh requires an external executable and profile");
   const env = { CLAUDE_CONFIG_DIR: configDir };
-  for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot"]) {
-    if (hostEnv[name]) env[name] = hostEnv[name];
+  for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
+    "PATH", "TEMP", "TMP", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
+    if (hostEnv[name] !== undefined) env[name] = hostEnv[name];
   }
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawnRefresh(executable, [...refreshArgs], {
-      cwd: path.dirname(executable), env, signal, killSignal: "SIGKILL",
+      cwd: path.dirname(executable), env,
       stdio: ["ignore", "ignore", "ignore"], windowsHide: true,
     });
-    child.once("error", reject);
-    child.once("exit", code => {
-      if (code === 0) resolve();
+    let grace;
+    const finish = code => {
+      clearTimeout(grace);
+      signal.removeEventListener("abort", onAbort);
+      if (signal.aborted) reject(new Error("Host OAuth refresh cancelled"));
+      else if (code === 0) resolve();
       else reject(new Error("Host OAuth refresh failed"));
+    };
+    const onAbort = () => {
+      grace = setTimeout(finish, 1_000);
+      grace.unref?.();
+      try { child.kill("SIGKILL"); }
+      catch { /* Wait for process settlement or the grace period even if kill fails. */ }
+    };
+    child.on("error", () => {
+      if (!signal.aborted) finish();
     });
+    child.once("exit", finish);
+    child.once("close", finish);
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
   });
 }
 
-async function hostOAuthToken(hostEnv, now, platform, refreshOAuth, parentSignal) {
+async function hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAuth, parentSignal) {
   const explicit = hostEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (explicit) return explicit;
   const home = hostEnv.HOME || hostEnv.USERPROFILE || homedir();
@@ -594,16 +642,18 @@ async function hostOAuthToken(hostEnv, now, platform, refreshOAuth, parentSignal
   const command = 'claude -p "Reply with OK." --tools "" --disallowedTools "mcp__*" --permission-mode plan --no-session-persistence';
   const guidance = `Expired host OAuth credentials. ${windows ? "In Command Prompt, run" : "Run"} ${command} ` +
     `${windows ? "< NUL" : "< /dev/null"}, or run claude auth login.`;
-  if (refreshOAuth) {
+  if (refreshOAuth !== null) {
     const controller = new AbortController();
     const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
-    const { promise: aborted, reject } = Promise.withResolvers();
-    const onAbort = () => reject(signal.reason);
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
       signal.throwIfAborted();
-      signal.addEventListener("abort", onAbort, { once: true });
-      await Promise.race([aborted, Promise.resolve().then(() => refreshOAuth({ config, signal }))]);
+      if (refreshOAuth === undefined) {
+        await defaultRefresh({ config, signal });
+      } else {
+        await untilAborted(signal, () => refreshOAuth({ config, signal }));
+      }
+      signal.throwIfAborted();
       const refreshed = await readHostOAuth(config);
       const refreshedToken = accessToken(refreshed);
       if (!signal.aborted && refreshedToken && Number.isFinite(refreshed.expiresAt) &&
@@ -612,7 +662,6 @@ async function hostOAuthToken(hostEnv, now, platform, refreshOAuth, parentSignal
       // Refresh failures can contain credential material. Report only fixed guidance.
     } finally {
       clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
     }
   }
   throw new Error(guidance);
@@ -620,7 +669,8 @@ async function hostOAuthToken(hostEnv, now, platform, refreshOAuth, parentSignal
 
 export async function runReview(argv, { launch = launchWorktreeReview, supervise = superviseReview,
   superviseExtended = supervise, signal, hostEnv = process.env, now = Date.now, platform = process.platform,
-  resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand, refreshOAuth, spawnRefresh = spawn } = {}) {
+  resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand, refreshOAuth, spawnRefresh = spawn,
+  removeScratch = rm } = {}) {
   const options = parseOptions(argv);
   if (options.help) return usage;
   const workspace = await realpath(path.resolve(options.repo ?? options.cwd ?? "."));
@@ -648,7 +698,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
       : resolveExecutable,
   });
   const oauthToken = useHostAuth
-    ? await hostOAuthToken(hostEnv, now, platform, refreshOAuth === undefined ? defaultRefresh : refreshOAuth, signal)
+    ? await hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAuth, signal)
     : undefined;
   const snapshotRefs = async () => {
     const headFile = await readClosed(path.join(gitDir, "HEAD"), maxInput);
@@ -742,7 +792,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
         ? await launchWindowsHostClaude(request, {
           resolveExecutable: controls.resolveExecutable ?? resolveExecutable, resolvePython,
           supervise: options.timeoutMs > packagedTimeoutMs ? superviseExtended : supervise,
-          oauthToken, timeoutMs: options.timeoutMs, signal,
+          oauthToken, timeoutMs: options.timeoutMs, signal, removeScratch,
         })
         : await launch(request, controls);
     } catch (error) {
