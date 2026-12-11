@@ -120,7 +120,7 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
 
 test("Goal Contract content identity survives equivalent parent commits and binds content and policy", (t) => {
   const f = fixture(t, true, false, undefined, true);
-  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
+  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true, maxRetries: 6, retryDelay: 50 });
   const contract = { schemaVersion: 1, outcome: "Deliver result", scope: ["src"], invariants: ["Preserve safety"],
     nonGoals: ["Publish"], adaptableAssumptions: [], acceptance: ["Works"], gates: [["npm", "test"]],
     localAuthority: { commits: true, stop: "Scope conflict" }, budgets: { minutes: 30, corrections: 1 } };
@@ -173,7 +173,7 @@ test("Goal Contract content identity survives equivalent parent commits and bind
 
 test("sealed brief continues only a reviewed exact freeze within its scope and budget", async (t) => {
   const f = fixture(t, true, false, undefined, true);
-  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
+  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true, maxRetries: 6, retryDelay: 50 });
   const records = path.join(f.root, "records");
   mkdirSync(records, { mode: 0o700 });
   const proposal = { verified: true, reference: "proposal-authority", goal: "Deliver result" };
@@ -257,7 +257,7 @@ test("finish-ready proposal mode is selected only by the integrated parent", (t)
 
 test("versioned brief rejects incompatible budgets before sealing", (t) => {
   const f = fixture(t, true, false, undefined, true);
-  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true });
+  for (const name of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, name), { recursive: true, maxRetries: 6, retryDelay: 50 });
   const ceiling = { schemaVersion: 2, mode: "tokens", maxInvocationTokens: 10, maxRunTokens: 20, maxChangeTokens: 30 };
   f.write("AGENTS.md", `<!-- openspec-delivery-mode: goal-first -->\n<!-- openspec-low-touch: ${JSON.stringify({ budget: ceiling })} -->\n`);
   f.git("add", "AGENTS.md");
@@ -359,7 +359,7 @@ test("draft and committed inventories share custom coverage and exclusions under
 test("native freeze requires the observed custom schema artifact closure and exact file modes", async (t) => {
   const proofLevel = "receipt-only";
   const f = fixture(t, true, true, proofLevel);
-  for (const excluded of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, excluded), { recursive: true });
+  for (const excluded of ["evidence", "vault"]) rmSync(path.join(f.repo, dir, excluded), { recursive: true, maxRetries: 6, retryDelay: 50 });
   const context = draftPolicyContext(f);
   const root = path.join(f.repo, dir);
   const outputs = { proposal: ["proposal.md"], tasks: ["tasks.md"], specs: ["specs/result/spec.md"],
@@ -488,7 +488,7 @@ test("unsafe, aliased and over-budget planning entries refuse complete inventory
   if (!existsSync(path.join(f.repo, alias))) {
     f.write(alias, "Alias\n");
     assert.throws(() => draftPolicyContext(f), /alias|duplicate/);
-    rmSync(path.join(f.repo, dir, "ADR"), { recursive: true });
+    rmSync(path.join(f.repo, dir, "ADR"), { recursive: true, maxRetries: 6, retryDelay: 50 });
   }
   // The committed tree can contain both spellings even on a case-insensitive disk.
   f.git("add", "--all");

@@ -82,7 +82,7 @@ test("Windows name simulation canonicalizes allowlist names and refuses ambiguou
 
 async function fixture(t) {
   const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), "git-environment-")));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const repo = path.join(scratch, "repo");
   const home = path.join(scratch, "home");
   await mkdir(home);

@@ -27,7 +27,7 @@ const ps = ["pwsh", ...(isWindows ? ["powershell.exe"] : [])].find((command) =>
 
 async function fixture(t) {
   const scratch = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-installer-fixture-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const dist = path.join(scratch, "dist");
   await buildDistribution({ root, output: dist });
   const mirror = path.join(scratch, "mirror");

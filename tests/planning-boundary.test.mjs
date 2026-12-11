@@ -99,7 +99,7 @@ function run(executable, args) {
 }
 async function planningFixture(t) {
   const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "planning-budget-")));
-  t.after(() => rm(repo, { recursive: true, force: true }));
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const git = (...args) => {
     const result = run("git", ["--no-optional-locks", "-C", repo, "-c", "user.name=Fixture", "-c",
       "user.email=fixture@example.invalid", ...args]);

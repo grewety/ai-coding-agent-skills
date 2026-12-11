@@ -13,7 +13,7 @@ const script = fileURLToPath(new URL("../scripts/install-local-skills.mjs", impo
 
 async function fixture(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "local-profile-skills-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const root = path.join(directory, "repository");
   const source = path.join(root, "skills", "software-development", "demo");
   const hermesHome = path.join(directory, "hermes");

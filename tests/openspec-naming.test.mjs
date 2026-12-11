@@ -15,7 +15,7 @@ function invoke(args, cwd) {
 }
 async function scratch(t) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "openspec-naming-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   return dir;
 }
 

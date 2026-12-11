@@ -184,7 +184,7 @@ test("policy-bound planning applies the frozen ADR inventory to the requested de
 test("intent-driven inventory and approach export require a nonempty capability spec", async (t) => {
   const f = fixture(t);
   f.write(adr, none);
-  rmSync(path.join(f.repo, root, "specs"), { recursive: true });
+  rmSync(path.join(f.repo, root, "specs"), { recursive: true, maxRetries: 6, retryDelay: 50 });
   f.write(root + "/specs/README.md", "Documentation alone is insufficient.\n");
   assert.throws(f.draft, /Missing nonempty intent-driven delta spec/);
   const readmeOnly = f.save();

@@ -7,7 +7,7 @@ import { buildWellKnownSkills } from "../scripts/build-well-known-skills.mjs";
 
 async function fixture(t, source = "---\nname: demo\ndescription: Demo workflow.\nversion: 1.0.0\n---\n# Demo\n") {
   const root = await mkdtemp(path.join(os.tmpdir(), "skills-fixture-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const directory = path.join(root, "skills", "coding", "demo");
   await mkdir(directory, { recursive: true });
   await writeFile(path.join(directory, "SKILL.md"), source);

@@ -132,7 +132,7 @@ test("the autonomous category contract owns the OpenSpec orchestration boundary"
 
 test("next routes UI and external gates without starting a check or consuming a grant", async (t) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "openspec-next-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const file = path.join(root, "retained observations.json");
   const route = async (command, input, args = []) => {
     const bytes = JSON.stringify(input);

@@ -290,7 +290,7 @@ test("native artifacts directly under archive are invalid layouts, not a change 
   const deep = invoke(repo);
   assert.equal(deep.status, 0, deep.stderr);
   // A dated archive entry that is a file rather than a directory is malformed too.
-  await rm(path.join(repo, "openspec/changes/archive"), { recursive: true, force: true });
+  await rm(path.join(repo, "openspec/changes/archive"), { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   await mkdir(path.join(repo, "openspec/changes/archive"));
   await writeFile(path.join(repo, "openspec/changes/archive/2026-10-30-stray"), "not a directory\n");
   const truncated = invoke(repo);
@@ -308,23 +308,23 @@ test("one change identity may exist in exactly one active or dated archive locat
   assert.equal(result.status, 1);
   assert.match(result.stderr, /duplicate change identity/);
   // Two dated archives of the same identity are refused as well.
-  await rm(path.join(repo, `openspec/changes/${change}`), { recursive: true });
+  await rm(path.join(repo, `openspec/changes/${change}`), { recursive: true, maxRetries: 6, retryDelay: 50 });
   await cp(path.join(repo, archive, `2026-10-30-${change}`), path.join(repo, archive, `2026-10-29-${change}`), { recursive: true });
   result = invoke(repo);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /duplicate change identity/);
-  await rm(path.join(repo, archive, `2026-10-29-${change}`), { recursive: true });
+  await rm(path.join(repo, archive, `2026-10-29-${change}`), { recursive: true, maxRetries: 6, retryDelay: 50 });
   // Empty duplicate directories still claim the identity, so they are refused too.
   await mkdir(path.join(repo, `openspec/changes/${change}`));
   result = invoke(repo);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /duplicate change identity/);
-  await rm(path.join(repo, `openspec/changes/${change}`), { recursive: true });
+  await rm(path.join(repo, `openspec/changes/${change}`), { recursive: true, maxRetries: 6, retryDelay: 50 });
   await mkdir(path.join(repo, archive, `2026-10-28-${change}`));
   result = invoke(repo);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /duplicate change identity/);
-  await rm(path.join(repo, archive, `2026-10-28-${change}`), { recursive: true });
+  await rm(path.join(repo, archive, `2026-10-28-${change}`), { recursive: true, maxRetries: 6, retryDelay: 50 });
   assert.equal(invoke(repo, "--require-issue").status, 0, "a single dated archive move remains valid");
 });
 
@@ -379,10 +379,10 @@ test("checker fails closed on empty sources, symlinks, invalid UTF-8 and malform
   await rm(path.join(repo, proposalPath));
   await rename(path.join(repo, `openspec/changes/${change}`), path.join(repo, "openspec/changes/Bad Name"));
   assert.equal(invoke(repo).status, 1);
-  await rm(path.join(repo, "openspec"), { recursive: true });
+  await rm(path.join(repo, "openspec"), { recursive: true, maxRetries: 6, retryDelay: 50 });
   await mkdir(path.join(repo, "openspec"));
   assert.equal(invoke(repo).status, 1, "Empty inventory is not successful validation");
-  await rm(path.join(repo, "openspec"), { recursive: true });
+  await rm(path.join(repo, "openspec"), { recursive: true, maxRetries: 6, retryDelay: 50 });
   assert.equal(invoke(repo).status, 1);
 });
 

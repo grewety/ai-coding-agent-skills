@@ -40,7 +40,7 @@ test("CLI resolution selects one host-specific executable and rejects the screen
 
 test("native Windows lookup uses case-insensitive environment keys and PATHEXT order", { skip: process.platform !== "win32" }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "orca IDE test "));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  t.after(() => rm(root, { force: true, recursive: true, maxRetries: 6, retryDelay: 50 }));
   const exe = path.join(root, "orca.exe");
   const cmd = path.join(root, "orca.cmd");
   const bat = path.join(root, "orca.bat");
