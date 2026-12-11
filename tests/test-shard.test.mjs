@@ -261,9 +261,28 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
       }
     }
   }
-  // Pin both modeled bounds to the achieved Wave 82-A layout (0bde4a12).
+  // Pin the Wave 82-A layout's static-weight sum and two-lane peak.
+  // Live Blacksmith job wall times include runner overhead and contention.
   assert.ok(loads[5].sum <= 171_800, `Shard 6/6 median-weight sum: ${loads[5].sum} ms`);
   assert.ok(loads[5].peak <= 85_900, `Shard 6/6 median-weight two-lane peak: ${loads[5].peak} ms`);
+});
+
+test("the Blacksmith Windows scheduling suite stays on shard 5 when light weights change", async () => {
+  const { weightsMs } = blacksmithWindows;
+  for (const [file, delta] of [["bounded-worker.test.mjs", 250], ["publishing.test.mjs", -250]]) {
+    const original = weightsMs[file];
+    weightsMs[file] += delta;
+    try {
+      // Reload the scheduler so it snapshots the perturbed weights.
+      const { partitionTestFiles: partitionWithPerturbedWeights } =
+        await import(`../scripts/test-shard.mjs?weight-perturbation=${file}`);
+      const shards = partitionWithPerturbedWeights(allTestFiles, 6, "win32");
+      assert.deepEqual(shards.flat().sort(), allTestFiles);
+      assert.ok(shards[4].includes("test-shard.test.mjs"), `Changing ${file} by ${delta} ms moved the scheduling suite`);
+    } finally {
+      weightsMs[file] = original;
+    }
+  }
 });
 
 // Fingerprints of the exact ordered assignments before the Wave 75 tail rebalance.
