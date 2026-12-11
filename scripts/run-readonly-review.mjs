@@ -319,10 +319,12 @@ function resolveCommit(read, ref) {
   return commit;
 }
 
-function requireAncestor(read, ancestor, descendant, message) {
+function requireAncestor(read, ancestor, descendant, message, observe) {
+  if (ancestor === descendant) return;
+  const args = ["rev-list", "--max-count=1", "--ancestry-path", ancestor + ".." + descendant, "--"];
+  observe?.([...args]);
   // Empty output means divergence.
-  need(ancestor === descendant ||
-    read("rev-list", "--max-count=1", "--ancestry-path", ancestor + ".." + descendant, "--").length > 0, message);
+  need(read(...args).length > 0, message);
 }
 
 export function describeDiff(read, base, head) {
@@ -603,7 +605,7 @@ async function hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAu
 export async function runReview(argv, { launch = launchWorktreeReview, supervise = superviseReview,
   superviseExtended = supervise, signal, hostEnv = process.env, now = Date.now, platform = process.platform,
   resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand, refreshOAuth, spawnRefresh = spawn,
-  removeScratch = rm, readAncestry } = {}) {
+  removeScratch = rm, onAncestryCheck } = {}) {
   const options = parseOptions(argv);
   if (options.help) return usage;
   if (refreshOAuth !== undefined && refreshOAuth !== null && refreshOAuth !== false &&
@@ -614,21 +616,21 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const gitArgs = worktreeGitArgs(workspace);
   const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;
   const read = (...args) => readGit(workspace, ...args);
-  const ancestry = readAncestry ?? read;
   await verifiedGitRoot(workspace, readGit);
   const head = resolveCommit(read, "HEAD");
   need(!options.head || options.head === head, "Requested candidate differs from the checkout HEAD");
   const baseSha = resolveCommit(read, options.base);
-  requireAncestor(ancestry, baseSha, head,
-    "--base is not an ancestor of --head. Pass the worktree's base SHA or rebase the candidate onto --base.");
+  requireAncestor(read, baseSha, head,
+    "--base is not an ancestor of --head. Pass the worktree's base SHA or rebase the candidate onto --base.", onAncestryCheck);
   const previous = options["prior-head"];
   if (previous) {
     need(previous !== baseSha && previous !== head && resolveCommit(read, previous) === previous,
       "Prior head must fall between the base and candidate HEAD");
-    requireAncestor(ancestry, previous, head,
-      "--prior-head is not an ancestor of --head. Pass the SHA of an ancestor with a matching --prior-review.");
-    requireAncestor(ancestry, baseSha, previous,
-      "--base is not an ancestor of --prior-head. Pass a prior review within the selected range or use the worktree's base SHA.");
+    requireAncestor(read, previous, head,
+      "--prior-head is not an ancestor of --head. Pass the SHA of an ancestor with a matching --prior-review.", onAncestryCheck);
+    requireAncestor(read, baseSha, previous,
+      "--base is not an ancestor of --prior-head. Pass a prior review within the selected range or use the worktree's base SHA.",
+      onAncestryCheck);
   }
   const before = await observeWorktree(workspace, readGit);
   const dirty = before.statusSha256 !== clean;
