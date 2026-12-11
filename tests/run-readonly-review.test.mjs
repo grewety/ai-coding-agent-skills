@@ -1101,6 +1101,7 @@ test("review transport uses the read-only adapters and validates mock subprocess
     for (const [platform, result, rejection, quiescent = true, forwarded = {}, blocked = {}] of [
       ["win32", envelope, undefined, true, { ...externalEnv, HOME: root }],
       ["win32", envelope, undefined, true, {}, internalEnv],
+      ["win32", envelope, undefined, true, {}, { HOME: gitAlias }],
       ["win32", envelope, undefined, true, {}, { HOME: undefined }],
       ["win32", envelope, undefined, true, {}, { HOME: missingHome }],
       ["win32", envelope, undefined, true, {}, { HOME: fileHome }],
