@@ -117,7 +117,7 @@ The repository runner SHALL verify the reviewed worktree HEAD, checked-out branc
 - **AND** an otherwise unchanged candidate remains eligible for a verdict
 
 ### Requirement: Explicit Claude host OAuth
-The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimmed environment token over host file credentials and validate any file expiry before launching. For expired file credentials it SHALL attempt one bounded, non-interactive refresh and require a fresh credential before review. It SHALL preserve the isolated review profile, plan mode and pre- and post-review checkout integrity checks.
+The runner SHALL accept `--host-auth` for Claude and AgY. Claude SHALL use an isolated profile and plan mode, prefer the trimmed environment token, and check file credential expiry before launch. Expired file credentials SHALL require one bounded, non-interactive refresh and a fresh credential. AgY SHALL use its native host profile, sandboxed plan mode and read-only session settings. Both SHALL enforce pre- and post-review checkout integrity checks.
 
 #### Scenario: Run Claude OAuth on Windows
 
@@ -156,6 +156,25 @@ The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimm
 
 - **WHEN** the Windows reviewer has settled and transient open handles prevent scratch removal
 - **THEN** the runner retries recursive removal with six retries and a 50 ms base delay.
+
+#### Scenario: Run a host-authenticated AgY review
+
+- **WHEN** the operator selects `--client agy --host-auth` on a clean checkout
+- **THEN** the runner uses the native host profile under process supervision with `--mode plan --sandbox --disable-slash-commands --output-format json` and an ephemeral `--settings` file
+- **AND** the settings disable non-workspace access, permit only read-only inspection tools and deny `command(*)`, `write_file(*)` and `edit_file(*)`
+- **AND** the runner includes the exact committed base-to-HEAD diff as data in the prompt file
+- **AND** the runner requires successful process settlement, a valid exact-HEAD verdict and passing pre- and post-review checkout integrity checks
+
+#### Scenario: Reject a dirty host AgY checkout
+
+- **WHEN** the operator selects `--client agy --host-auth` on a dirty checkout, even with `--allow-dirty`
+- **THEN** the runner fails before launching AgY
+
+#### Scenario: Retain scratch after an unsettled AgY launch
+
+- **WHEN** the runner cannot verify that the host-authenticated AgY process tree settled
+- **THEN** the runner withholds the verdict and retains the scratch directory and settings
+- **AND** scratch is removed after a settled launch, even if the review fails
 
 ### Requirement: Prior approval advisories
 
@@ -403,3 +422,12 @@ The runner SHALL validate ancestry between the resolved base, candidate and opti
 
 - **WHEN** the resolved `--prior-head` is not an ancestor of `--head` or does not descend from `--base`
 - **THEN** the runner identifies the failed ancestry relationship and explains how to select a valid range
+
+### Requirement: Candidate report base parity
+
+The runner SHALL require every non-empty `repository.base` string supplied in a `--check-candidate` report to be a full 40-character hexadecimal commit ID equal to the resolved `--base`, ignoring hexadecimal case.
+
+#### Scenario: Reject a malformed or mismatched report base
+
+- **WHEN** the report supplies an abbreviated, overlong, non-hexadecimal or otherwise mismatched repository base
+- **THEN** the runner fails before launching a reviewer and reports the supplied base and the resolved `--base`
