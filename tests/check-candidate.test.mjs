@@ -139,11 +139,14 @@ test("candidate checks calibrated fixture registrations without executing test b
   ], { cwd: repo, windowsHide: true });
   git("init", "--quiet");
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
-  await put("tests/fixture-shards.json", JSON.stringify({
+  const shards = {
     "delivery-runtime.test.mjs": [100],
     "first.test.mjs": [2, 3],
     "second.test.mjs": [5],
-  }));
+  };
+  const putShards = (overrides = {}) =>
+    put("tests/fixture-shards.json", JSON.stringify({ ...shards, ...overrides }));
+  await putShards();
   await put("tests/test-shards.mjs", `
     import test from "node:test";
     const names = [];
@@ -157,6 +160,7 @@ test("candidate checks calibrated fixture registrations without executing test b
     import { fixtureTest } from "./test-shards.mjs";
     fixtureTest("shared", () => { throw new Error("fixture body ran"); });
     fixtureTest("another shared fixture", () => { throw new Error("fixture body ran"); });
+    fixtureTest("third shared fixture", () => { throw new Error("fixture body ran"); });
   `);
   await put("tests/first.test.mjs", `
     import test from "node:test";
@@ -188,17 +192,43 @@ test("candidate checks calibrated fixture registrations without executing test b
     assert.match(errors[0], /Add the duration to tests\/fixture-durations\.json .* or nest under an existing fixtureTest via await t\.test\(\.\.\.\)/);
   });
 
-  await put("tests/fixture-durations.json", '{"shared":2,"another shared fixture":5}');
+  await put("tests/fixture-durations.json", '{"shared":2,"another shared fixture":4,"third shared fixture":1}');
   const mismatch = await run();
   assert.equal(mismatch.check?.status, "failed");
   assert.equal(mismatch.errors.length, 1);
   assert.match(mismatch.errors[0],
     /first\.test\.mjs: expected 7 ms from tests\/fixture-durations\.json, actual worker sum 5 ms in tests\/fixture-shards\.json\. Update the worker estimates\./);
 
-  await put("tests/fixture-durations.json", '{"shared":2,"another shared fixture":3}');
+  await put("tests/fixture-durations.json", '{"shared":2,"another shared fixture":2,"third shared fixture":1}');
   const passing = await run();
   assert.equal(passing.check?.status, "passed", passing.errors.join("\n"));
   assert.ok(Number.isInteger(passing.check.durationMs));
+
+  await t.test("enforced worker count rejects a same-sum array of the wrong length", async () => {
+    const suite = "review-incremental.test.mjs";
+    await put("tests/" + suite, 'import "./shared.mjs";\n');
+    await putShards({ [suite]: [2, 3] });
+    const { check, errors } = await run();
+    assert.equal(check?.status, "failed");
+    assert.deepEqual(errors, [
+      suite + ": expected 3 workers, found 2 in tests/fixture-shards.json. Update the worker estimates.",
+    ]);
+  });
+
+  for (const workers of [[2, 2, 1], [1, 1, 1, 2]]) {
+    await t.test(`rejects 3 registered fixtures with ${workers.length} workers`, async () => {
+      await putShards({ "first.test.mjs": workers });
+      const { check, errors } = await run();
+      assert.equal(check?.status, "failed");
+      assert.equal(errors.length, 1);
+      assert.ok(errors[0].endsWith(
+        "first.test.mjs: expected at least " + (workers.length + 1) + " registered fixtures for " +
+          workers.length + " workers, found 3. Check fixture registrations in tests/first.test.mjs " +
+          "and worker estimates in tests/fixture-shards.json.",
+      ), errors[0]);
+    });
+  }
+  await putShards();
 
   const legacySuite = "tests/delivery-runtime.test.mjs";
   const legacySource = await readFile(path.join(repo, legacySuite), "utf8");

@@ -6,6 +6,18 @@ import { pathToFileURL } from "node:url";
 const shardsFile = "tests/fixture-shards.json";
 const durationsFile = "tests/fixture-durations.json";
 const runnerFile = "tests/test-shards.mjs";
+// Match the worker counts enforced by tests/test-shard.test.mjs.
+const expectedWorkerCounts = new Map([
+  ["operator-workflow.test.mjs", 4],
+  ["review-incremental.test.mjs", 3],
+  ["delivery-operations-briefs.test.mjs", 4],
+  ["delivery-operations.test.mjs", 4],
+  ["protected-finish.test.mjs", 4],
+  ["item55-pr-fix-lineage-goal-first.test.mjs", 4],
+  ["item55-pr-fix-lineage-task-guided.test.mjs", 4],
+  ["run-readonly-review.test.mjs", 4],
+  ["low-touch-delivery.test.mjs", 4],
+]);
 const legacySuites = new Set([
   "delivery-runtime.test.mjs",
   "implementer-runtime.test.mjs",
@@ -30,9 +42,15 @@ export function checkFixtureDurationParity(repo, { read, run, timeoutMs, moduleA
   const durations = JSON.parse(read(repo, durationsFile));
   read(repo, runnerFile);
   for (const [suite, workers] of Object.entries(shards)) {
-    if (!/^[\w.-]+\.test\.mjs$/u.test(suite) || !Array.isArray(workers) || !workers.length) {
+    if (!/^[\w.-]+\.test\.mjs$/u.test(suite) || !Array.isArray(workers)) {
       throw new Error("Invalid calibrated suite: " + suite);
     }
+    const expectedCount = expectedWorkerCounts.get(suite);
+    if (expectedCount !== undefined && workers.length !== expectedCount) {
+      throw new Error(suite + ": expected " + expectedCount + " workers, found " + workers.length +
+        " in " + shardsFile + ". Update the worker estimates.");
+    }
+    if (!workers.length) throw new Error("Invalid calibrated suite: " + suite);
     read(repo, "tests/" + suite);
   }
 
@@ -89,9 +107,14 @@ export async function verifyFixtureRegistrations({ directory, shards, durations 
       expected += duration;
     }
 
-    // The integration suite retains registration checks. The native worker-sum
-    // contract covers the other calibrated suites and synthetic suites.
+    // The integration suite retains registration checks. Worker parity covers
+    // the other calibrated suites and synthetic suites.
     if (legacy || suite === "openspec-integration.test.mjs") continue;
+    if (seen.size <= workers.length) {
+      throw new Error(suite + ": expected at least " + (workers.length + 1) + " registered fixtures for " +
+        workers.length + " workers, found " + seen.size + ". Check fixture registrations in tests/" +
+        suite + " and worker estimates in " + shardsFile + ".");
+    }
     const actual = workers.reduce((sum, duration) => sum + duration, 0);
     if (actual !== expected) {
       throw new Error(suite + ": expected " + expected + " ms from tests/fixture-durations.json, " +
