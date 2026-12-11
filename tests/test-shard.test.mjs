@@ -216,7 +216,7 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   }
   assertShardBalance(shards, "win32", 1.03, 90_000, 0);
   const summedWork = shards.map(files => files.reduce((total, file) => total + blacksmithWindows.weightsMs[file], 0));
-  assert.ok(Math.max(...summedWork) <= 177_000, `Median-weight summed work in ms: ${summedWork.join(", ")}`);
+  assert.ok(Math.max(...summedWork) <= 176_800, `Median-weight summed work in ms: ${summedWork.join(", ")}`);
 });
 
 test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6", () => {
@@ -267,22 +267,28 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
   assert.ok(loads[5].peak <= 85_900, `Shard 6/6 median-weight two-lane peak: ${loads[5].peak} ms`);
 });
 
-test("the Blacksmith Windows scheduling suite stays on shard 5 when light weights change", async () => {
+test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights change the layout", () => {
   const { weightsMs } = blacksmithWindows;
-  for (const [file, delta] of [["bounded-worker.test.mjs", 250], ["publishing.test.mjs", -250]]) {
-    const original = weightsMs[file];
-    weightsMs[file] += delta;
-    try {
-      // Reload the scheduler so it snapshots the perturbed weights.
-      const { partitionTestFiles: partitionWithPerturbedWeights } =
-        await import(`../scripts/test-shard.mjs?weight-perturbation=${file}`);
-      const shards = partitionWithPerturbedWeights(allTestFiles, 6, "win32");
-      assert.deepEqual(shards.flat().sort(), allTestFiles);
-      assert.ok(shards[4].includes("test-shard.test.mjs"), `Changing ${file} by ${delta} ms moved the scheduling suite`);
-    } finally {
-      weightsMs[file] = original;
-    }
+  const originalWeights = new Map(Object.entries(weightsMs));
+  const baseline = partitionTestFiles(allTestFiles, 6, "win32");
+  for (const [file, delta] of [
+    ["record-io-containment.test.mjs", -250],
+    ["bounded-worker.test.mjs", 250],
+    ["local-profile-installation.test.mjs", -1_000],
+    ["evidence-retention.test.mjs", 1_000],
+    ["agent-setup.test.mjs", -2_500],
+    ["publishing.test.mjs", 2_500],
+  ]) {
+    const blacksmithWindowsWeights = new Map(originalWeights);
+    blacksmithWindowsWeights.set(file, originalWeights.get(file) + delta);
+    const shards = partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsWeights });
+    const context = `Changing ${file} by ${delta} ms`;
+    assert.notDeepEqual(shards, baseline, `${context} should change the layout`);
+    assert.deepEqual(shards.flat().sort(), allTestFiles, `${context} should preserve coverage`);
+    assert.ok(shards[4].includes("test-shard.test.mjs"), `${context} moved the scheduling suite`);
   }
+  assert.deepEqual(weightsMs, Object.fromEntries(originalWeights));
+  assert.deepEqual(partitionTestFiles(allTestFiles, 6, "win32"), baseline);
 });
 
 // Fingerprints of the exact ordered assignments before the Wave 75 tail rebalance.
