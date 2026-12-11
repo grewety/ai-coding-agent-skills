@@ -43,27 +43,39 @@ const wave55Hotspots = [
 const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
-// Seed the full inventory with companions that meet both replay tables after
-// refinement, with room for Candidate Check on shard 2 and Gate Capture on 3.
+// Seed Evidence Retention on shard 1, Candidate Check and Task-Guided
+// lineage on 2, and Test Shard with Delivery Runtime on 5. The remaining
+// seeds give replay refinement a starting layout. Refinement enforces
+// hotspot separation, and tests verify the final placements and balance.
 const blacksmithWindowsSeedGroups = [
+  ["evidence-retention.test.mjs"],
   [
-    "protected-finish.test.mjs", "review-candidate.test.mjs", "review-git-safety.test.mjs",
-    "wiki-bootstrap-installers.test.mjs", "documentation.test.mjs", "git-environment.test.mjs",
-    "claude-packaging.test.mjs", "herdr-selection.test.mjs", "implementer-claims.test.mjs",
-    "external-verification.test.mjs", "openspec-routing.test.mjs",
+    "check-candidate.test.mjs", lineageSuites[1], "openspec-delivery.test.mjs",
   ],
   [
-    lowTouchSuite, reviewSuites[0], "check-candidate.test.mjs", "delivery-preflight.test.mjs", "release-notes.test.mjs",
-  ],
-  ["operator-workflow.test.mjs", "gate-capture.test.mjs"],
-  ["delivery-operations-supervisor.test.mjs"],
-  [
-    "delivery-runtime.test.mjs", "openspec-integration.test.mjs", reviewSuites[1],
-    "openspec-workspace.test.mjs", "implementer-sandbox.test.mjs",
+    "herdr-selection.test.mjs", "delivery-operations.test.mjs", "operator-workflow.test.mjs",
+    "planning-boundary.test.mjs", "implementer-sandbox.test.mjs", "executable-specs-and-tdd.test.mjs",
+    "intent-driven-adr.test.mjs",
   ],
   [
-    "intent-driven-adr.test.mjs", "openspec-metadata.test.mjs", "low-touch-review.test.mjs",
-    "openspec-naming.test.mjs", "executable-specs-and-tdd.test.mjs", "worker-handoff.test.mjs", "pages-parity.test.mjs",
+    "documentation.test.mjs", "git-environment.test.mjs", "delivery-operations-briefs.test.mjs",
+    "external-verification.test.mjs", "openspec-worker-continuation.test.mjs",
+    "bounded-worker.test.mjs", "implementer-observations.test.mjs",
+    "orchestration-corrections.test.mjs", "agy-implementer.test.mjs",
+    "delivery-operations-supervisor.test.mjs", "herdr-lifecycle-watch.test.mjs",
+    "herdr-pane-state.test.mjs", "implementer-runtime.test.mjs", "native-test-scheduling.test.mjs",
+    "generator-safety.test.mjs", "openspec-workspace.test.mjs", "ci-supply-chain.test.mjs",
+    "worker-handoff.test.mjs",
+  ],
+  [
+    "publishing.test.mjs", "test-shard.test.mjs", "delivery-runtime.test.mjs",
+    "openspec-integration.test.mjs", reviewSuites[1], "review-incremental.test.mjs",
+  ],
+  [
+    "openspec-orchestration-core.test.mjs", "openspec-routing.test.mjs", "run-implementer.test.mjs",
+    reviewSuites[0], "terminal-adapters.test.mjs", "pages-parity.test.mjs",
+    "record-io-containment.test.mjs", lineageSuites[0], "run-readonly-review.test.mjs",
+    "worktree-lifecycle.test.mjs",
   ],
 ];
 // Place the four mutually exclusive macOS anchors before other placements
@@ -242,7 +254,7 @@ function placeJobs(jobs, bins, separate, together, layout) {
   }
 }
 
-export function partitionWindowsJobs(jobs, total, separate) {
+function partitionWindowsJobs(jobs, total, separate) {
   const layout = `win32/${total}`;
   if (total === 6) {
     assertBlacksmithWindowsReplayConfig(blacksmithWindows.runs, blacksmithWindowsReplayCeilings);
@@ -394,7 +406,9 @@ function placementDuration(name, platform, total) {
   return hostedWeight === undefined ? nativeWeight : Math.round(0.56 * hostedWeight + 0.9 * nativeWeight);
 }
 
-export function partitionTestFiles(filenames, total, platform = process.platform) {
+// Caller-provided Blacksmith Windows hotspot groups extend the built-in rules
+// for win32/6. The CLI uses only the built-in rules.
+export function partitionTestFiles(filenames, total, platform = process.platform, { blacksmithWindowsHotspots = [] } = {}) {
   if (!Number.isSafeInteger(total) || total < 1 || total > filenames.length) {
     throw new Error(`Shard count must be between 1 and ${filenames.length}`);
   }
@@ -414,7 +428,8 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     return Number(name === "delivery-operations-supervisor.test.mjs" || name === readonlySuite);
   };
   jobs.sort((a, b) => priority(b.name) - priority(a.name) || b.duration - a.duration);
-  const separate = hotspotGroups.get(layout) ?? [];
+  const builtInHotspots = hotspotGroups.get(layout) ?? [];
+  const separate = layout === "win32/6" ? [...builtInHotspots, ...blacksmithWindowsHotspots] : builtInHotspots;
   if (layout === "win32/6" || layout === "win32/8") return partitionWindowsJobs(jobs, total, separate);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];

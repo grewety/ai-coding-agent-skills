@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import {
   assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups, assertShippedBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
-  partitionWindowsJobs,
 } from "../scripts/test-shard.mjs";
 import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
@@ -222,6 +221,14 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
 
 test("the former Blacksmith Windows tail shards redistribute suites and stay within the other shards' load bounds", () => {
   const shards = partitionTestFiles(allTestFiles, 6, "win32");
+  for (const [shard, file] of [
+    [1, "evidence-retention.test.mjs"],
+    [2, lineageSuites[1]],
+    [2, "openspec-delivery.test.mjs"],
+    [5, "test-shard.test.mjs"],
+  ]) {
+    assert.ok(shards[shard - 1].includes(file), `${file} should move from shard 4/6 to ${shard}/6`);
+  }
   const receivingShards = shards.slice(0, 3).flat();
   for (const file of ["check-candidate.test.mjs", "gate-capture.test.mjs"]) {
     assert.ok(receivingShards.includes(file), `${file} should run on shards 1–3`);
@@ -233,13 +240,25 @@ test("the former Blacksmith Windows tail shards redistribute suites and stay wit
     const [left, right] = estimateLanes(files, file => estimateShardFileDuration(file, "win32", 6));
     return { sum: left + right, peak: Math.max(left, right) };
   });
-  const otherShards = [loads[0], loads[1], loads[2], loads[4]];
-  const sumLimit = 1.01 * Math.max(...otherShards.map(load => load.sum));
-  const peakLimit = 1.01 * Math.max(...otherShards.map(load => load.peak));
-  for (const index of [3, 5]) {
-    const { sum, peak } = loads[index];
-    assert.ok(sum <= sumLimit, `Shard ${index + 1}/6 median sum: ${sum} ms exceeds ${sumLimit} ms`);
-    assert.ok(peak <= peakLimit, `Shard ${index + 1}/6 median two-lane peak: ${peak} ms exceeds ${peakLimit} ms`);
+  for (const [metric, label, absoluteCap] of [
+    ["sum", "median-weight sum", 175_500],
+    ["peak", "median-weight two-lane peak", 88_500],
+  ]) {
+    const values = loads.map(load => load[metric]);
+    const ordered = values.toSorted((a, b) => a - b);
+    const mean = values.reduce((total, value) => total + value, 0) / values.length;
+    const median = (ordered[2] + ordered[3]) / 2;
+    const otherMax = Math.max(values[0], values[1], values[2], values[4]);
+    for (const index of [3, 5]) {
+      for (const [bound, cap] of [
+        ["absolute cap", absoluteCap],
+        ["101% of the mean", 1.01 * mean],
+        ["101% of the median", 1.01 * median],
+        ["101% of the other shards' maximum", 1.01 * otherMax],
+      ]) {
+        assert.ok(values[index] <= cap, `Shard ${index + 1}/6 ${label}: ${values[index]} ms exceeds ${bound} (${cap} ms)`);
+      }
+    }
   }
 });
 
@@ -454,10 +473,9 @@ test("the shipped Blacksmith Windows seed groups satisfy the six-shard hotspot r
 });
 
 test("the Windows partitioner rejects a shipped seed that conflicts with caller hotspot rules", () => {
-  const separate = [["operator-workflow.test.mjs", "gate-capture.test.mjs"]];
-  const jobs = allTestFiles.map(name => ({ name, duration: estimateShardFileDuration(name, "win32", 6) }));
-  assert.throws(() => partitionWindowsJobs(jobs, 6, separate),
-    /win32\/6 seed group conflicts with hotspot separation: .*operator-workflow\.test\.mjs.*gate-capture\.test\.mjs/);
+  const blacksmithWindowsHotspots = [["check-candidate.test.mjs", "openspec-delivery.test.mjs"]];
+  assert.throws(() => partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsHotspots }),
+    /win32\/6 seed group conflicts with hotspot separation: .*check-candidate\.test\.mjs.*openspec-delivery\.test\.mjs/);
 });
 
 test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {
