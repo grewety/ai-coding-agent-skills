@@ -78,6 +78,101 @@ test('PR watch expires under a finite deadline and fails closed on read errors',
   await assert.rejects(watchPullRequest({ ...input, repository: 'owner/repo;command' }), /identity/);
 });
 
+async function watchPolls(polls, timeoutMs = 10000) {
+  let time = 0;
+  const sleeps = [];
+  const budgets = [];
+  const result = await watchPullRequest({ ...input, timeoutMs }, {
+    now: () => time,
+    sleep: async ms => { sleeps.push(ms); time += ms; },
+    observe: async ({ timeoutMs }) => {
+      const poll = polls[budgets.length];
+      budgets.push(timeoutMs);
+      if (poll instanceof Error) throw poll;
+      assert.ok(poll, 'Unexpected poll');
+      return observation([poll]);
+    },
+  });
+  assert.equal(result.observations, budgets.length);
+  return { result, sleeps, budgets };
+}
+
+const http499 = new Error('gh: Request cancelled (HTTP 499)');
+const http502 = new Error('gh: Bad Gateway (HTTP 502)');
+
+test('PR watch recovers after one or two transient errors and resets after a successful poll', async () => {
+  for (const [polls, delays] of [
+    [[http499, 'success'], 1],
+    [[http499, http502, 'success'], 2],
+    [[http499, http502, 'pending', http499, http502, 'success'], 5],
+  ]) {
+    const { result, sleeps } = await watchPolls(polls);
+    assert.equal(result.state, 'complete');
+    assert.equal(result.observations, polls.length);
+    assert.deepEqual(sleeps, Array(delays).fill(1000));
+  }
+});
+
+test('PR watch fails closed on a third transient error or the watch deadline', async () => {
+  const { result, sleeps } = await watchPolls([http499, http502, http499]);
+  assert.equal(result.state, 'unverified');
+  assert.equal(result.observations, 3);
+  assert.equal(result.detail, http499.message);
+  assert.deepEqual(sleeps, [1000, 1000]);
+
+  const expired = await watchPolls([http499, http502], 1500);
+  assert.equal(expired.result.state, 'unverified');
+  assert.equal(expired.result.observations, 2);
+  assert.equal(expired.result.detail, http502.message);
+  assert.deepEqual(expired.budgets, [1500, 500]);
+  assert.deepEqual(expired.sleeps, [1000, 500]);
+});
+
+test('PR watch retries allowlisted status codes and transport diagnostics from gh', async () => {
+  for (const error of [
+    new Error('gh: Unavailable (HTTP 503)'),
+    new Error('gh: Gateway Timeout (HTTP 504)'),
+    Object.assign(new Error('request failed'), { code: 'ETIMEDOUT' }),
+    new Error('read ECONNRESET'),
+    new Error('getaddrinfo EAI_AGAIN'),
+    new Error('net/http: TLS handshake timeout'),
+    Object.assign(new Error('Command failed: gh api graphql'), { stderr: 'Post "https://api.github.com/graphql": EOF\n' }),
+  ]) {
+    const { result, sleeps } = await watchPolls([error, 'success']);
+    assert.equal(result.state, 'complete');
+    assert.equal(result.observations, 2);
+    assert.deepEqual(sleeps, [1000]);
+  }
+});
+
+test('PR watch fails closed immediately on permanent poll errors', async () => {
+  for (const error of [
+    ...[401, 403, 404, 422].map(status => new Error(`gh: request failed (HTTP ${status})`)),
+    new SyntaxError('Invalid JSON containing "HTTP 502"'),
+    Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }),
+  ]) {
+    const { result, sleeps } = await watchPolls([error]);
+    assert.equal(result.state, 'unverified');
+    assert.equal(result.observations, 1);
+    assert.equal(result.detail, error.message);
+    assert.deepEqual(sleeps, []);
+  }
+});
+
+test('PR watch reports a changed head before fetching its checks or threads', async () => {
+  const observedHead = 'b'.repeat(40);
+  const result = await watchPullRequest(input, {
+    sleep: async () => assert.fail('Changed head must not retry'),
+    observe: identity => observePullRequest(identity, async (_command, args) => {
+      assert.equal(args[0], 'pr');
+      return { stdout: JSON.stringify({ headRefOid: observedHead, state: 'OPEN', statusCheckRollup: [] }) };
+    }),
+  });
+  assert.equal(result.state, 'changed-head');
+  assert.equal(result.observedHead, observedHead);
+  assert.equal(result.observations, 1);
+});
+
 test('finish preflight preserves finish-readiness admission', async () => {
   const { deliveryCommand } = await import('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
   const input = { change: 'synthetic' };

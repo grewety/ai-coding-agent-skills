@@ -456,6 +456,29 @@ export function publication(identity, grant, remote, chapter, head, retained, no
 
 export const watchStates = new Set(["pending", "success", "failure", "skipped"]);
 
+export function isTransientPollError(error) {
+  if (error instanceof SyntaxError || error.code === 'ENOENT') return false;
+  const diagnostic = error.stderr?.trim() || error.message;
+  const status = /\bHTTP\s+(\d{3})\b/i.exec(diagnostic)?.[1];
+  if (status) return ['499', '502', '503', '504'].includes(status);
+  const transportCode = /\b(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN)\b/;
+  return transportCode.test(error.code) || transportCode.test(diagnostic) ||
+    /TLS handshake timeout|(?:^|:\s*)EOF\s*$/i.test(diagnostic);
+}
+
+export function rollupSnapshot(items) {
+  need(Array.isArray(items) && items.every((item) => item?.__typename === 'CheckRun' ||
+    item?.__typename === 'StatusContext'), 'Missing or invalid check rollup');
+  return items.map((item) => JSON.stringify(item.__typename === 'CheckRun'
+    ? ['CheckRun', item.name, item.detailsUrl || null, item.status, item.conclusion || null]
+    : ['StatusContext', item.context, item.targetUrl || null, item.state])).sort();
+}
+
+export function runSnapshot(runs) {
+  return runs.map((run) => JSON.stringify([run.id, run.head_sha, run.name, run.details_url || null,
+    run.status, run.conclusion, run.started_at, run.completed_at])).sort();
+}
+
 export function selectChecks(named, head, requiredChecks, all) {
   if (!Array.isArray(named) || !named.length || named.some((check) => !check || !text(check.name))) return null;
   const grouped = Map.groupBy(named, (check) => check.name);
