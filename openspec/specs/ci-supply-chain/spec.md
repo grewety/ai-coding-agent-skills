@@ -209,7 +209,7 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 #### Scenario: A main push cannot qualify for fast verification
 
 - **WHEN** a push fails any eligibility check, checkout or Git fails, or diff output is malformed or incomplete
-- **THEN** the classifier outputs `false` and the full eleven-job native matrix runs
+- **THEN** the classifier outputs `false` and the full ten-job native matrix runs
 
 #### Scenario: Fast verification executes the local checks
 
