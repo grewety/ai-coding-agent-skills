@@ -14,7 +14,7 @@ import { gitEnvironment } from "./git-environment.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
-import { selectChecks, watchStates } from "./external-verification.mjs";
+import { isTransientPollError, rollupSnapshot, runSnapshot, selectChecks, watchStates } from "./external-verification.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
@@ -56,11 +56,13 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
     Number.isSafeInteger(intervalMs) && intervalMs >= 1000 && intervalMs <= 60000, "Invalid finite watch bounds");
   const deadline = now() + timeoutMs;
   let observations = 0;
+  let transientFailures = 0;
+  let transientDetail;
   let last;
   let incompleteRollup;
   const report = (state, details) => ({ schemaVersion: 1, state, repository, number, head, observations, ...details });
-  const expired = () => incompleteRollup
-    ? report("unverified", { detail: incompleteCheckRollup }) : report("timeout", last);
+  const expired = () => transientFailures || incompleteRollup
+    ? report("unverified", { detail: transientDetail ?? incompleteCheckRollup }) : report("timeout", last);
   const wait = async () => {
     const delay = Math.min(intervalMs, deadline - now());
     if (delay > 0) await sleep(delay);
@@ -69,12 +71,18 @@ export async function watchPullRequest(input, { observe = observePullRequest, no
     const remaining = deadline - now();
     if (remaining <= 0) return expired();
     let result;
-    try {
-      result = await observe({ repository, number, timeoutMs: Math.min(remaining, 30000), ...(settleAll && { settleAll }) });
-    } catch (error) {
-      return now() >= deadline ? expired() : report("unverified", { detail: String(error.message) });
-    }
     observations++;
+    try {
+      result = await observe({ repository, number, head, timeoutMs: Math.min(remaining, 30000), ...(settleAll && { settleAll }) });
+    } catch (error) {
+      const detail = String(error.message);
+      if (!isTransientPollError(error) || ++transientFailures > 2) return report("unverified", { detail });
+      transientDetail = detail;
+      await wait();
+      continue;
+    }
+    transientFailures = 0;
+    transientDetail = undefined;
     if (now() >= deadline) return expired();
     if (!result || !watchSha(result.head) || !Array.isArray(result.checks)) return report("unverified");
     if (result.head !== head) return report("changed-head", { observedHead: result.head });
@@ -134,20 +142,7 @@ async function readCheckRuns(repository, head, run, verifyIdentity) {
   return runs;
 }
 
-function rollupSnapshot(items) {
-  need(Array.isArray(items) && items.every((item) => item?.__typename === 'CheckRun' ||
-    item?.__typename === 'StatusContext'), 'Missing or invalid check rollup');
-  return items.map((item) => JSON.stringify(item.__typename === 'CheckRun'
-    ? ['CheckRun', item.name, item.detailsUrl || null, item.status, item.conclusion || null]
-    : ['StatusContext', item.context, item.targetUrl || null, item.state])).sort();
-}
-
-function runSnapshot(runs) {
-  return runs.map((run) => JSON.stringify([run.id, run.head_sha, run.name, run.details_url || null,
-    run.status, run.conclusion, run.started_at, run.completed_at])).sort();
-}
-
-export async function observePullRequest({ repository, number, timeoutMs, settleAll = false }, run = runFile) {
+export async function observePullRequest({ repository, number, head, timeoutMs, settleAll = false }, run = runFile) {
   const deadline = Date.now() + timeoutMs;
   const boundedRun = (command, args, options) => {
     const timeout = deadline - Date.now();
@@ -167,6 +162,7 @@ export async function observePullRequest({ repository, number, timeoutMs, settle
     return ({ SUCCESS: 'success', SKIPPED: 'skipped', NEUTRAL: 'skipped', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
   };
   const checks = value.statusCheckRollup.map(checkState);
+  if (head !== undefined && value.headRefOid !== head) return { head: value.headRefOid, checks };
   const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index],
     ...(item.detailsUrl ? { detailsUrl: item.detailsUrl } : {}) }));
   const duplicates = namedChecks.filter((item) => namedChecks.filter((other) => other.name === item.name).length > 1);
