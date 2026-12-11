@@ -1386,6 +1386,63 @@ test("Delivery preflight limits include unpublished regular files and all script
   ]);
 });
 
+test("candidate preflight warns only for added packaged script path wrappers", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, windowsHide: true });
+  const skill = "skills/workflows/example";
+  const script = skill + "/scripts/fixture.mjs";
+  const baseline = [
+    'import fs from "node:fs";',
+    'import { readFileSync } from "node:fs";',
+    'import { writeFile as write } from "node:fs/promises";',
+    'function legacy(file) { return readFileSync(file); }',
+    '',
+  ].join("\n");
+  await put(skill + "/SKILL.md", "---\nname: example\ndescription: Fixture skill.\nversion: 1.0.0\n---\n");
+  await put(script, baseline);
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Base");
+  const base = git("rev-parse", "HEAD").toString().trim();
+  const run = () => checkCandidate({ repo, base, skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const sinkWarnings = result => result.warnings.filter(({ check }) => check === "script_sast_sinks");
+  assert.deepEqual(sinkWarnings(await run()), []);
+
+  const safeChange = '// Added comment shifts the existing helper.\n' + baseline + [
+    'function derived(file) { return readFileSync(file + ".txt"); }',
+    'const fixed = file => fs.createReadStream("fixed.txt");',
+    '',
+  ].join("\n");
+  await put(script, safeChange);
+  assert.deepEqual(sinkWarnings(await run()), []);
+
+  await put(script, safeChange + [
+    'export function read(file) { return readFileSync(file); }',
+    'const persist = async (file, value) => write(file, value);',
+    'function save(file, value) { fs.writeFileSync(file, value); }',
+    'function opened(file) { return fs.promises.open(file); }',
+    'const openSync = file => fs.openSync(file);',
+    'const stream = file => fs.createReadStream(file);',
+    '',
+  ].join("\n"));
+  git("add", script);
+  git("commit", "--quiet", "-m", "Add wrappers");
+  await put(skill + "/scripts/untracked.mjs", 'import { readFile } from "node:fs/promises";\nexport const read = file => readFile(file);\n');
+
+  const result = await run();
+  const sinkCheck = result.checks.find(({ name }) => name === "script_sast_sinks");
+  assert.equal(sinkCheck?.status, "passed");
+  t.diagnostic(`Packaged wrapper sink check took ${sinkCheck.durationMs} ms`);
+  assert.deepEqual(sinkWarnings(result).map(({ message }) => message.split(" uses a dynamic path")[0]), [
+    `${script}:8: readFileSync`, `${script}:9: writeFile`, `${script}:10: writeFileSync`,
+    `${script}:11: open`, `${script}:12: openSync`, `${script}:13: createReadStream`,
+    `${skill}/scripts/untracked.mjs:2: readFile`,
+  ]);
+});
+
 test("spec byte headroom includes its threshold and admits the exact cap", async t => {
   const { repo, put } = await fixture(t);
   await put("scripts/root.mjs", "é".repeat(24750));
@@ -1408,6 +1465,7 @@ test("packaged skill script caps admit exact byte limits without warnings", asyn
     ["skills/software-development/openspec-delivery/scripts/delivery-cli.mjs", 42_000],
     ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs", 41_500],
     ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", 41_500],
+    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.py", 41_500],
     ["skills/delivery-operations/wiki-delivery-sync/scripts/wiki.mjs", 37_500],
     ["skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs", 38_500],
   ];

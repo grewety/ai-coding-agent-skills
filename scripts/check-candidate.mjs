@@ -240,14 +240,16 @@ const sinkExemptions = new Set([
 const fsModule = /^(?:"(?:node:)?fs(?:\/promises)?"|'(?:node:)?fs(?:\/promises)?')$/;
 const identifier = /^[A-Za-z_$][\w$]*$/;
 const rootScript = /^scripts\/[^/]+\.mjs$/;
+const skillScript = /^skills\/(?:[^/]+\/)+scripts\/(?:[^/]+\/)*[^/]+\.mjs$/;
+const skillSinkMethods = new Set(["readFile", "readFileSync", "writeFile", "writeFileSync", "open", "openSync", "createReadStream"]);
 const releaseManifestRead = scriptTokens('const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));')
   .map(({ value }) => value);
 const releaseReadOffset = releaseManifestRead.indexOf("readFile");
 
-export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
+export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAddedLine) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
-  const callbacks = scriptCallbackRanges(tokens);
+  const callbacks = scriptCallbackRanges(tokens, isAddedLine !== undefined);
   // Exempt only the exact manifest read, while its callers use literal paths.
   const releaseDeclaration = name === "scripts/build-release-notes.mjs" &&
     tokens.every(({ value }, index) => value !== "readJson" || at(index - 1) === "const" ||
@@ -303,21 +305,42 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
     const end = argument + 1 + (argument - call - 1);
     const directArgument = tokens.slice(argument + 1, end).every(token => token.value === ")") && [",", ")"].includes(at(end));
     const raw = at(argument) === "." && at(argument + 1) === "." && at(argument + 2) === "." ? at(argument + 3) : first;
-    const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) &&
-      callbacks.some(({ body, end, parameters }) => index >= body && index < end && parameters.has(raw));
-    if (!rawCallbackRead && (callbacksOnly || ((literal || descriptor) && directArgument))) continue;
+    const usesParameter = parameter =>
+      callbacks.some(({ body, end, parameters }) => index >= body && index < end && parameters.has(parameter));
+    if (isAddedLine) {
+      if (!skillSinkMethods.has(sink) || !directArgument || !usesParameter(first) ||
+          !tokens.slice(index, argument + 1).some(({ line }) => isAddedLine(line))) continue;
+    } else {
+      const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) && usesParameter(raw);
+      if (!rawCallbackRead && (callbacksOnly || ((literal || descriptor) && directArgument))) continue;
+    }
     fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. Use readClosed/writeClosed for file I/O or lstatSync for metadata.`);
   }
 }
 
-async function checkScriptSinks(repo, base, timeout, fail, readScript) {
-  const start = performance.now();
-  const maxBytes = 55_000;
+function addedScriptLines(repo, base, timeout, name) {
+  const patch = git(repo, ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+    "--no-color", "--text", "--unified=0", "--inter-hunk-context=0", base, "--", name], timeout).toString("utf8");
+  const ranges = Array.from(patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm),
+    ([, start, count = "1"]) => [Number(start), Number(start) + Number(count)]);
+  return line => ranges.some(([start, end]) => line >= start && line < end);
+}
+
+function changedRootScripts(repo, base, timeout) {
+  // Keep committed and local root changes visible even if the working-tree
+  // postimage matches the base or an intervening commit's path was removed.
   const committed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--", "scripts"], timeout));
   const local = list(git(repo, ["status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z", "--", "scripts"], timeout))
     .map(entry => entry.slice(3));
-  for (const name of [...new Set([...committed, ...local])].sort()) {
-    if (!rootScript.test(name)) continue;
+  return [...new Set([...committed, ...local])].filter(name => rootScript.test(name));
+}
+
+async function checkScriptSinks(repo, base, timeout, { fail, warn }, readScript, roots, { paths, untracked }) {
+  const start = performance.now();
+  const maxBytes = 55_000;
+  const skills = [...paths].filter(name => skillScript.test(name));
+  for (const name of roots.concat(skills).sort()) {
+    const packaged = skillScript.test(name);
     const file = safePath(repo, name);
     let source;
     let stat;
@@ -336,7 +359,12 @@ async function checkScriptSinks(repo, base, timeout, fail, readScript) {
       fail(`${name}: ${detail}`);
       continue;
     }
-    lintScriptSinks(source.toString("utf8"), name, fail, sinkExemptions.has(path.posix.basename(name)));
+    if (packaged) {
+      const isAddedLine = untracked.has(name) ? () => true : addedScriptLines(repo, base, timeout, name);
+      lintScriptSinks(source.toString("utf8"), name, warn, true, isAddedLine);
+    } else {
+      lintScriptSinks(source.toString("utf8"), name, fail, sinkExemptions.has(path.posix.basename(name)));
+    }
   }
   return { durationMs: Math.round(performance.now() - start) };
 }
@@ -363,14 +391,16 @@ async function checkScriptStaticScope(packages, fail, readScript) {
 }
 
 function candidatePaths(repo, base, timeout) {
-  return new Set([
+  const untracked = new Set(list(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], timeout)));
+  const paths = new Set([
     ...list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"], timeout)),
-    ...list(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], timeout)),
+    ...untracked,
   ]);
+  return { paths, untracked };
 }
 
 export function collectExportFiles(repo, base, timeout, readBytes = name => read(repo, name, null),
-  changed = candidatePaths(repo, base, timeout)) {
+  changed = candidatePaths(repo, base, timeout).paths) {
   const tracked = new Set(list(git(repo, ["ls-files", "-z", "--", "tests"], timeout)));
   const files = new Map();
   for (const name of [...new Set([...changed, ...tracked])].sort()) {
@@ -543,15 +573,16 @@ export async function checkCandidate({
     }
     await check("static_contracts", ({ fail }) => checkStaticContracts(repo, fail));
     await check("doc_test_paths", report => checkDocTestPaths(repo, report));
-    await check("script_sast_sinks", ({ fail }) => checkScriptSinks(repo, revision, timeoutMs, fail, readScript));
+    await check("script_sast_sinks", report =>
+      checkScriptSinks(repo, revision, timeoutMs, report, readScript, changedRootScripts(repo, revision, timeoutMs), changed()));
     await check("byte_caps", report => checkByteCaps(repo, report));
-    await check("main_spec_edits", ({ fail }) => checkMainSpecEdits(repo, changed(), fail));
+    await check("main_spec_edits", ({ fail }) => checkMainSpecEdits(repo, changed().paths, fail));
     await check("archive_projection", report => checkArchiveProjection(repo, report));
     await check("matrix_parity", report => checkMatrixParity(repo, report));
     await check("fixture_duration_parity", () => checkFixtureDurationParity(repo, { read, run, timeoutMs }));
     await check("export_host_paths", async ({ fail }) => {
       const readExport = async name => name.endsWith(".mjs") ? readScript(name) : read(repo, name, null);
-      const pending = collectExportFiles(repo, revision, timeoutMs, readExport, changed());
+      const pending = collectExportFiles(repo, revision, timeoutMs, readExport, changed().paths);
       const files = new Map(await Promise.all([...pending].map(async ([name, bytes]) => [name, await bytes])));
       checkHostPaths(files, repo, timeoutMs).forEach(fail);
       return { files: files.size, hosts: ["native", "linux-tmp"] };

@@ -24,8 +24,8 @@ export function cleanupExpressionEnd(tokens, start, stop = /^[,)}\]]$/) {
   return tokens.length;
 }
 
-// Find arrow parameters and inline function parameters for the sink check.
-export function scriptCallbackRanges(tokens) {
+// Find arrow and inline function parameters, optionally including declarations.
+export function scriptCallbackRanges(tokens, includeFunctions = false) {
   const at = index => tokens[index]?.value;
   const identifier = /^[A-Za-z_$][\w$]*$/;
   const ranges = [];
@@ -60,7 +60,7 @@ export function scriptCallbackRanges(tokens) {
       start--;
     }
     if (at(start - 1) === "async") start--;
-    if (!arrow && !["(", ","].includes(at(start - 1))) continue;
+    if (!includeFunctions && !arrow && !["(", ","].includes(at(start - 1))) continue;
     const body = index + (at(index + 1) === "=>" ? 2 : 1);
     const end = at(body) === "{"
       ? cleanupExpressionEnd(tokens, body + 1, /^}$/)
