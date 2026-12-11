@@ -194,24 +194,29 @@ eligibility to run on each platform.
 
 ### Requirement: Measured shard file durations
 
-Explicit shard runs and the full macOS native verification run SHALL emit one final JSON timing summary in filename order. The summary SHALL use original test filenames and measured wall milliseconds. A split file spans its first process start through its last process exit. The runner SHALL report null for an affected file when its timing record is missing, unreadable, malformed, or incomplete and SHALL preserve the test exit status.
+Shard, targeted and full macOS native runs SHALL finish with one JSON timing summary sorted by original filename. Report wall milliseconds from first start to last exit. Use null for missing, unreadable or invalid timings. Preserve the test exit status.
+
+#### Scenario: Select targeted files
+
+- **WHEN** given comma-separated `--files` or repeated `--file`
+- **THEN** select discovered basenames or `tests/` paths in caller order, accepting Windows separators
+- **AND** reject unknown, duplicate or empty names and mixing with `--shard`
+- **AND** `--list` and `--json` inspect without execution
 
 #### Scenario: Report the completed shard
 
-- **WHEN** a shard executes test files or the fixture runner is invoked with `TEST_SHARD_TIMINGS=1`
-- **THEN** the final `TEST_SHARD_TIMINGS_MS` line reports one entry per selected file
+- **WHEN** tests run by shard, targeted selection or with `TEST_SHARD_TIMINGS=1`
+- **THEN** `TEST_SHARD_TIMINGS_MS` reports one entry per selected file
 
 #### Scenario: Report interrupted telemetry
 
-- **WHEN** a fixture leaves a truncated or invalid timing record
-- **THEN** the final timing summary reports null for that test file and retains complete measurements for other files
-- **AND** the runner returns the test exit status
+- **WHEN** a timing record is incomplete or invalid
+- **THEN** report null for that file and retain other timings
 
 #### Scenario: Report full macOS CI timings
 
-- **WHEN** the unsharded native matrix job runs on macOS
-- **THEN** it sets `TEST_SHARD_TIMINGS=1` for `npm test` and emits the final `TEST_SHARD_TIMINGS_MS` summary
-- **AND** the native workflow enables this opt-in only for macOS
+- **WHEN** native CI runs unsharded
+- **THEN** only macOS sets `TEST_SHARD_TIMINGS=1` for `npm test`
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
@@ -645,3 +650,12 @@ to pass when the native route is selected.
 - **WHEN** replaying the four macOS shards with hosted spans from runs `48479797995`, `48490642657`, and `48494840076`
 - **THEN** the respective two-lane peaks stay at or below 145, 160, and 150 seconds
 - **AND** the respective summed work per shard stays at or below 280, 315, and 290 seconds
+
+### Requirement: Blacksmith Windows replay seed validation
+
+The six-shard Windows scheduler SHALL validate every seed before placement.
+
+#### Scenario: Reject conflicting seeds
+
+- **WHEN** a hotspot rule separates two files in a seed group
+- **THEN** fail with a descriptive error

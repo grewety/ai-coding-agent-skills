@@ -117,7 +117,7 @@ The repository runner SHALL verify the reviewed worktree HEAD, checked-out branc
 - **AND** an otherwise unchanged candidate remains eligible for a verdict
 
 ### Requirement: Explicit Claude host OAuth
-The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimmed environment token over host file credentials and validate any file expiry before launching. It SHALL preserve the isolated profile, plan mode and pre- and post-review checkout integrity checks.
+The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimmed environment token over host file credentials and validate any file expiry before launching. For expired file credentials it SHALL attempt one bounded, non-interactive refresh and require a fresh credential before review. It SHALL preserve the isolated review profile, plan mode and pre- and post-review checkout integrity checks.
 
 #### Scenario: Run Claude OAuth on Windows
 
@@ -139,11 +139,23 @@ The runner SHALL accept `--host-auth` only for Claude. It SHALL prefer the trimm
 - **AND** it uses the trimmed `claudeAiOauth.accessToken` if `claudeAiOauth.expiresAt` is absent or is a finite epoch-millisecond number strictly later than the current time
 - **AND** missing, malformed, or linked credentials fail before the review launches
 
+#### Scenario: Refresh expired file credentials
+
+- **WHEN** the operator opts in without an explicit token and the file token has a valid expiry at or before the current time
+- **THEN** the runner attempts one non-interactive Claude refresh with tools and MCP disabled and a ten-second deadline
+- **AND** the runner resolves Claude outside the review checkout and its Git metadata and discards all refresh process output
+- **AND** the runner proceeds only if the reread credential contains a usable token with a finite future expiry
+
 #### Scenario: Refuse unusable host credentials
 
-- **WHEN** the file token is whitespace-only or the expiry is invalid or at or before the current time
-- **THEN** the runner rejects the credentials before launching and reports the cause without exposing credential contents
-- **AND** an expired credential reports `claude -p "ok" --max-turns 2` or `claude auth login` as a refresh step
+- **WHEN** the file token is whitespace-only, its expiry is invalid, or the refresh attempt fails or leaves no usable unexpired credential
+- **THEN** the runner stops before launching the review without exposing credential contents
+- **AND** a failed refresh reports the platform-specific restricted Claude command or `claude auth login`
+
+#### Scenario: Retry Windows review scratch cleanup
+
+- **WHEN** the Windows reviewer has settled and transient open handles prevent scratch removal
+- **THEN** the runner retries recursive removal with six retries and a 50 ms base delay.
 
 ### Requirement: Prior approval advisories
 
