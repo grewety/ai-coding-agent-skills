@@ -316,10 +316,10 @@ function resolveCommit(read, ref) {
   return commit;
 }
 
-function requireAncestor(read, ancestor, descendant, message) {
+export function requireAncestor(read, ancestor, descendant, message) {
   // An empty ancestry path means divergence. Git read failures still throw.
   need(ancestor === descendant ||
-    read("rev-list", "--max-count=1", "--ancestry-path", ancestor + ".." + descendant).length > 0, message);
+    read("rev-list", "--max-count=1", "--ancestry-path", ancestor + ".." + descendant, "--").length > 0, message);
 }
 
 export function describeDiff(read, base, head) {
@@ -335,7 +335,7 @@ export function describeDiff(read, base, head) {
 export function buildPreDigest(read, { base, head, candidateCheck = null }) {
   const diff = describeDiff(read, base, head);
   const blobs = new Map();
-  for (const record of gitRecords(read("ls-tree", "-r", "-l", "-z", head))) {
+  for (const record of gitRecords(read("ls-tree", "-r", "-l", "-z", head, "--"))) {
     const match = /^(100(?:644|755)) blob ([a-f0-9]{40}) +([0-9]+)\t([\s\S]+)$/.exec(record);
     if (match) blobs.set(match[4], { oid: match[2], bytes: Number(match[3]) });
   }
@@ -587,6 +587,25 @@ async function canonicalAncestorPath(directory) {
   }
 }
 
+function windowsPathEntries(value) {
+  const entries = [];
+  let entry = "";
+  let quoted = false;
+  for (const char of value) {
+    if (char === '"') {
+      quoted = !quoted;
+    } else if (char === ";" && !quoted) {
+      entries.push(entry);
+      entry = "";
+    } else {
+      entry += char;
+    }
+  }
+  // An unmatched quote makes the remaining entry boundaries ambiguous.
+  if (!quoted) entries.push(entry);
+  return entries;
+}
+
 export async function refreshHostOAuth({ config, signal }, { excluded, resolveExecutable, hostEnv, spawnRefresh }) {
   const executable = resolveExecutable("claude", { excluded });
   const requested = path.resolve(config);
@@ -612,14 +631,12 @@ export async function refreshHostOAuth({ config, signal }, { excluded, resolveEx
     }
   };
   await untilAborted(signal, async () => {
-    const entries = await Promise.all((hostEnv.PATH ?? "").split(path.delimiter).map(entry => {
-      if (process.platform === "win32") {
-        entry = entry.replace(/^"([^"]*)"$/, "$1");
-        if (entry.includes('"')) return;
-      }
-      return externalPath(entry);
-    }));
-    const searchPath = entries.filter(Boolean).join(path.delimiter);
+    const windows = process.platform === "win32";
+    const hostPath = hostEnv.PATH ?? "";
+    const entries = windows ? windowsPathEntries(hostPath) : hostPath.split(path.delimiter);
+    const externalEntries = (await Promise.all(entries.map(externalPath))).filter(Boolean);
+    const searchPath = externalEntries.map(entry =>
+      windows && entry.includes(";") ? `"${entry}"` : entry).join(path.delimiter);
     if (searchPath) env.PATH = searchPath;
     for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
       "TEMP", "TMP", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
