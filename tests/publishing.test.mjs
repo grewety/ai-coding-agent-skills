@@ -40,7 +40,7 @@ test("Pages artifact includes the hidden endpoint and Claude downloads", async (
   const archive = workflow.jobs.build.steps.find((step) => step.name === "Archive complete site");
   assert.ok(archive, "explicit archive step must preserve dot-directories");
   const scratch = await mkdtemp(path.join(os.tmpdir(), "skills-pages-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await buildDistribution({ root, output: path.join(scratch, "dist") });
   // Keep the archive path relative to the fixture root. GNU tar interprets
   // drive letters in archive arguments as remote host names.
@@ -165,7 +165,7 @@ test("the publishing tag guards reject wrong ref types, malformed tags and moved
 test("the explicit token publishing step reports a missing secret without invoking npm", {skip: process.platform !== "linux"}, async (t) => {
   const { jobs } = parse(await readFile(path.join(root, ".github/workflows/release.yml"), "utf8"));
   const scratch = await mkdtemp(path.join(os.tmpdir(), "wiki-token-fixture-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const { stdout } = await execFileAsync("sh", ["-c", "command -v bash"]);
   const marker = path.join(scratch, "npm-called");
   await writeFile(path.join(scratch, "npm"), '#!/bin/sh\nprintf "called\\n" >> "$NPM_CALLS"\n', { mode: 0o700 });

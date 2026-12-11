@@ -29,7 +29,7 @@ test("candidate runtime identity is read-only and the implementer CLI has no arg
 
 test("invalid evidence path, unsealed input and changed SHA fail before any original-attempt operation", async (t) => {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "run-imp-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const bytes = jsonBytes({ schemaVersion: 1, assignments: [] });
   const unsealed = path.join(root, "unsealed.json");
   const sealed = path.join(root, "sealed.json");
@@ -50,7 +50,7 @@ test("invalid evidence path, unsealed input and changed SHA fail before any orig
 
 test("retained state and pin readers require canonical paths and a direct state filename", async (t) => {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "runtime-paths-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const directory = path.join(root, "private");
   const alias = path.join(root, "alias");
   await mkdir(directory, { mode: 0o700 });

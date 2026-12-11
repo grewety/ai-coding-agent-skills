@@ -47,7 +47,7 @@ const checkPaid = (observed, extra = {}) => standingTriggerDecision({ ...observe
 
 function journalFixture(t) {
   const records = realpathSync(mkdtempSync(path.join(os.tmpdir(), "finish-credits-")));
-  t.after(() => rmSync(records, { recursive: true, force: true }));
+  t.after(() => rmSync(records, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   return { records, read: (override = grant) => ({ grant: override, journal: finishCreditJournal(records, finish, grantSha) }) };
 }
 const decision = (observation, match, action = "publish-ready") =>

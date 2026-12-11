@@ -112,7 +112,7 @@ test("candidate qualification records cover all eight design candidates plus cha
     );
     assert.equal(await readFile(resolvedArchivedUrl, "utf8"), evidenceRaw);
   } finally {
-    await rm(scratchChanges, { recursive: true, force: true });
+    await rm(scratchChanges, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 });
 
@@ -841,7 +841,7 @@ with patch.object(bounded.subprocess, "Popen", return_value=worker), \\
 test("executeTerminalAdapterAttempt proves non-argv delivery, protected request/evidence files, persistent turn-end, and resolved native waits",
   { skip: process.platform !== "linux" && "bounded-worker requires Linux" }, async (t) => {
   const root = await mkdtemp(path.join(await realpath(os.tmpdir()), "terminal-adapter-exec-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const workspace = path.join(root, "worktree");
   const profile = path.join(root, "profile");
   const scratchRoot = path.join(root, "scratch");

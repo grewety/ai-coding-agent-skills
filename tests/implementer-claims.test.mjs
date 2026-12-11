@@ -12,7 +12,7 @@ const change = "fixture-01m84dt53xh6x16nwwqebacz8m";
 
 async function root(t) {
   const directory = await mkdtemp(path.join(await realpath(tmpdir()), "claims-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   return directory;
 }
 

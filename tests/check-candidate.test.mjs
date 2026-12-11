@@ -30,7 +30,7 @@ test("candidate help exits zero without inspecting a repository", () => {
 
 async function fixture(t) {
   const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "candidate-test-")));
-  t.after(() => rm(repo, { recursive: true, force: true }));
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const put = async (name, value) => {
     const file = path.join(repo, name);
     await mkdir(path.dirname(file), { recursive: true });

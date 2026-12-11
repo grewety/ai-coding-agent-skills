@@ -682,7 +682,7 @@ test("automatic recoveries use a separate bounded count and retain spend limits"
   const marker = path.join(root, ".direct-review-" + hash(jsonBytes(first.scope.change)));
   await mkdir(marker);
   await assert.rejects(claimReviewRun(next), /process settlement/);
-  await rm(marker, { recursive: true });
+  await rm(marker, { recursive: true, maxRetries: 6, retryDelay: 50 });
   await claimReviewRun(next);
   await assert.rejects(claimReviewRun({ ...next, scope: scope("another", "execution", 1_000_000) }), /count or cost/);
 });

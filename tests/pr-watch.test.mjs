@@ -20,7 +20,7 @@ test('PR watch CLI documents --repo and merges the exact repository before polli
   assert.match(help, /--repo <owner\/repo>/);
   assert.match(help, /read-only at the exact head/);
   const root = mkdtempSync(path.join(tmpdir(), 'pr-watch-repo-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const file = path.join(root, 'input.json');
   const { repository, ...withoutRepo } = input;
   writeFileSync(file, JSON.stringify(withoutRepo));

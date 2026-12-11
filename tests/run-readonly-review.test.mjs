@@ -26,7 +26,7 @@ const skill = "---\nname: example\nversion: 1.2.3\n---\n\nExample \u{1f331}\n";
 
 async function fixture(t) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "review-runner-test-")));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  t.after(() => rm(root, { force: true, recursive: true, maxRetries: 6, retryDelay: 50 }));
   const repo = path.join(root, "repo");
   await mkdir(repo);
   const git = (...args) => execFileSync("git", [

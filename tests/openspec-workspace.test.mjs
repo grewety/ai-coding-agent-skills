@@ -42,7 +42,7 @@ function invoke(f, command, extra = [], env = {}) {
 async function fixture(t) {
   // macOS /var and /tmp are symlink aliases. The helper rejects a non-canonical parent.
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "openspec-workspace-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const repo = path.join(root, "repo");
   await mkdir(repo);
   run("git", ["init", "-b", "main", repo]);
@@ -118,7 +118,7 @@ test("prepare refuses dirty sources, branch and destination collisions, nested p
   await rm(path.join(f.repo, "unowned.txt"));
   await mkdir(f.workspace);
   assert.match(invoke(f, "prepare").error, /exists|collision/i);
-  await rm(f.workspace, { recursive: true });
+  await rm(f.workspace, { recursive: true, maxRetries: 6, retryDelay: 50 });
   assert.match(invoke(f, "prepare", ["--workspace", path.join(f.repo, "nested")]).error, /inside|overlap/i);
   git(f.repo, "branch", "change/example");
   assert.match(invoke(f, "prepare").error, /branch.*exists|unregistered/i);

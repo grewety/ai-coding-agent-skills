@@ -70,7 +70,7 @@ test("waived receipts bind inline deferred items and exact sealed findings", () 
 
 test("planning checkout rejects ignored files only in the selected planning paths", async (t) => {
   const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "guard-planning-scope-")));
-  t.after(() => rm(repo, { recursive: true, force: true }));
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const change = "scope-fixture";
   const directory = `openspec/changes/${change}`;
   execFileSync("git", ["-C", repo, "init", "-q"], { stdio: ["ignore", "pipe", "pipe"] });
