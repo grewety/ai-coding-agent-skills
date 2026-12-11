@@ -252,7 +252,9 @@ test("candidate checks calibrated fixture registrations without executing test b
     ["tests/fixture-shards.json", putShards],
     ["tests/fixture-durations.json", putDurations],
   ]) {
-    for (const [label, manifest] of [["null", null], ["an array", []]]) {
+    for (const [label, manifest] of [
+      ["null", null], ["an array", []], ["42", 42], ['"text"', "text"], ["true", true],
+    ]) {
       await t.test(`rejects ${file} containing ${label}`, async subtest => {
         subtest.after(() => putManifest());
         await putManifest(manifest);
