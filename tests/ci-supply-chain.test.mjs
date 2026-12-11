@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -136,9 +136,54 @@ function checkVerifyPermissions(workflow) {
 }
 
 async function readCi() {
-  const source = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  return readWorkflow("ci.yml");
+}
+
+async function readWorkflow(file) {
+  const source = await readFile(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
   return parseDocument(source).toJS();
 }
+
+function bashStatus(run, cwd, env) {
+  const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", run], {
+    cwd, env: { ...process.env, ...env }, encoding: "utf8",
+  });
+  if (result.error) throw result.error;
+  assert.notEqual(result.status, null, result.stderr);
+  return result.status;
+}
+
+test("workflow scripts only interpolate the fixed numeric native CI shard pair", async () => {
+  const nativeShard = "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}";
+  const scripts = [];
+  for (const file of ["ci.yml", "ci-runner-benchmark.yml", "publish-skills.yml", "release.yml"]) {
+    for (const [job, { steps }] of Object.entries((await readWorkflow(file)).jobs)) {
+      for (const step of steps) {
+        if (step.run?.includes("${{")) scripts.push([file, job, step.run]);
+      }
+    }
+  }
+  assert.deepEqual(scripts, [["ci.yml", "verify-native", nativeShard]]);
+});
+
+test("managed benchmarks require an exact upstream main ref before planning runners", async () => {
+  const { plan, benchmark } = (await readWorkflow("ci-runner-benchmark.yml")).jobs;
+  const [guard] = plan.steps;
+  assert.equal(guard.if, "inputs.provider != 'github'");
+  assert.equal(benchmark.needs, "plan");
+  assert.deepEqual(benchmark.steps.find(({ uses }) => uses?.startsWith("actions/checkout@")).with,
+    { "persist-credentials": false }, "checkout uses the dispatch event commit by default");
+  const repository = "grewety/ai-coding-agent-skills";
+  for (const [repo, ref, expected] of [
+    [repository, "refs/heads/main", 0],
+    [repository, "refs/heads/Main", 1],
+    [repository, "refs/heads/topic", 1],
+    [repository, "refs/tags/main", 1],
+    ["another/ai-coding-agent-skills", "refs/heads/main", 1],
+  ]) {
+    assert.equal(bashStatus(guard.run, undefined, { GITHUB_REPOSITORY: repo, GITHUB_REF: ref }), expected, ref);
+  }
+});
 
 test("verification preserves triggers, permissions and the mutually exclusive job graph", async () => {
   const workflow = await readCi();
@@ -264,7 +309,7 @@ test("verification permissions reject a mixed-case job override", () => {
   }
 });
 
-test("Pages deploys after a read-only build on main pushes or manual dispatch", async () => {
+test("Pages deploys only the read-only main build's artifact on push or dispatch", async () => {
   const source = await readFile(new URL("../.github/workflows/publish-skills.yml", import.meta.url), "utf8");
   const workflow = parseDocument(source).toJS();
   assert.deepEqual(readKeyword(workflow, "on", "publish-skills.yml"), { push: { branches: ["main"] }, workflow_dispatch: null });
@@ -276,6 +321,106 @@ test("Pages deploys after a read-only build on main pushes or manual dispatch", 
     else assert.deepEqual(permissions, { pages: "write", "id-token": "write" });
   }
   assert.equal(readKeyword(jobs.deploy, "needs", "publish-skills.yml: jobs.deploy"), "build");
+  assert.equal(jobs.build.if, "github.ref == 'refs/heads/main'");
+  assert.equal(jobs.deploy.if, jobs.build.if);
+  const [guard, checkout] = jobs.build.steps;
+  assert.equal(checkout.with.ref, "${{ github.sha }}");
+  for (const ref of ["refs/heads/main", "refs/heads/Main", "refs/heads/topic", "refs/tags/main"]) {
+    assert.equal(bashStatus(guard.run, undefined, { GITHUB_REF: ref }), ref === "refs/heads/main" ? 0 : 1, ref);
+  }
+  const upload = jobs.build.steps.find(({ uses }) => uses?.startsWith("actions/upload-artifact@"));
+  const artifactName = "${{ steps.artifact-name.outputs.name }}";
+  assert.equal(upload.with.name, artifactName);
+  assert.equal(upload.with.overwrite, undefined);
+  assert.equal(jobs.build.outputs.pages_artifact, artifactName);
+  assert.deepEqual(jobs.deploy.steps.map(step => step.with), [
+    { artifact_name: "${{ needs.build.outputs.pages_artifact }}" },
+  ]);
+});
+
+test("the Pages archive rejects a hard link before producing an upload", async (t) => {
+  const { build } = (await readWorkflow("publish-skills.yml")).jobs;
+  const archive = build.steps.find(({ name }) => name === "Archive complete site");
+  const cwd = await mkdtemp(path.join(tmpdir(), "pages-links-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await mkdir(path.join(cwd, "dist"));
+  await writeFile(path.join(cwd, "source.txt"), "fixture");
+  await link(path.join(cwd, "source.txt"), path.join(cwd, "dist", "linked.txt"));
+  assert.equal(bashStatus(archive.run, cwd, { RUNNER_TEMP: "." }), 1);
+  await assert.rejects(() => readFile(path.join(cwd, "artifact.tar")), { code: "ENOENT" });
+});
+
+test("versioned release checks protection, event identity and actual Git ancestry before install", async (t) => {
+  const { verify } = (await readWorkflow("release.yml")).jobs;
+  const [tagGuard, checkout, commitGuard] = verify.steps;
+  assert.match(tagGuard.run, /GITHUB_REF_TYPE/);
+  assert.deepEqual(checkout.with, {
+    ref: "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": false,
+  });
+  assert.equal(commitGuard.id, "verified");
+  assert.deepEqual(commitGuard.env, { REF_PROTECTED: "${{ github.ref_protected }}" });
+  assert.equal(verify.steps.findIndex(({ run }) => run === "npm ci"), 4);
+
+  const cwd = await mkdtemp(path.join(tmpdir(), "release-ancestry-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false",
+    "-c", "tag.gpgsign=false", ...args,
+  ], { cwd, encoding: "utf8" }).trim();
+  git("init", "--quiet", "--initial-branch=main", "--object-format=sha1");
+  git("commit", "--quiet", "--allow-empty", "-m", "integrated");
+  const integrated = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", integrated);
+  git("tag", "-a", "v1.2.3", "-m", "fixture");
+  const tag = git("rev-parse", "refs/tags/v1.2.3");
+  const env = { REF_PROTECTED: "true", GITHUB_OUTPUT: "github-output" };
+  assert.equal(bashStatus(commitGuard.run, cwd, { ...env, GITHUB_SHA: tag, REF_PROTECTED: "false" }), 1);
+  assert.equal(bashStatus(commitGuard.run, cwd, { ...env, GITHUB_SHA: tag }), 0);
+  assert.equal(await readFile(path.join(cwd, env.GITHUB_OUTPUT), "utf8"), `commit=${integrated}\n`);
+
+  git("switch", "--quiet", "-c", "topic");
+  git("commit", "--quiet", "--allow-empty", "-m", "unintegrated");
+  const topic = git("rev-parse", "HEAD");
+  assert.equal(bashStatus(commitGuard.run, cwd, { ...env, GITHUB_SHA: topic }), 1);
+  assert.equal(bashStatus(commitGuard.run, cwd, { ...env, GITHUB_SHA: tag }), 1);
+  assert.equal(await readFile(path.join(cwd, env.GITHUB_OUTPUT), "utf8"), `commit=${integrated}\n`);
+});
+
+test("release publishers consume the verified immutable artifact with strict digest checks", async () => {
+  const { verify, ...publishers } = (await readWorkflow("release.yml")).jobs;
+  const assemble = verify.steps.find(({ name }) => name === "Prepare release notes, assets and npm tarball");
+  assert.ok(assemble.run.split("\n").includes(
+    "npm pack ./packages/delivery-wiki-cli --offline --pack-destination npm-assets"), "read-only packing runs the canonical prepack hook");
+  const guard = verify.steps.at(-1);
+  assert.deepEqual(guard.env, {
+    RELEASE_ARTIFACT_ID: verify.outputs.release_artifact_id,
+    NPM_ARTIFACT_ID: verify.outputs.npm_artifact_id,
+  });
+  for (const [releaseId, npmId, expected] of [["123", "456", 0], ["", "456", 1], ["123", "", 1], ["123", "456,789", 1]]) {
+    assert.equal(bashStatus(guard.run, undefined, { RELEASE_ARTIFACT_ID: releaseId, NPM_ARTIFACT_ID: npmId }), expected);
+  }
+  for (const [job, publisher] of Object.entries(publishers)) {
+    const github = job === "github-release";
+    const asset = github ? "release" : "npm";
+    const upload = verify.steps.find(step => step.id === `${asset}-artifact`);
+    const output = `${asset}_artifact_id`;
+    assert.match(upload.uses, /^actions\/upload-artifact@/);
+    assert.equal(upload.with.name, `${asset}-assets-\${{ github.run_attempt }}`);
+    assert.equal(upload.with.overwrite, undefined);
+    assert.equal(verify.outputs[output], `\${{ steps.${asset}-artifact.outputs.artifact-id }}`);
+    assert.equal(publisher.needs, "verify");
+    const [download] = publisher.steps;
+    assert.match(download.uses, /^actions\/download-artifact@/);
+    assert.deepEqual(download.with, {
+      "artifact-ids": `\${{ needs.verify.outputs.${output} }}`,
+      "digest-mismatch": "error",
+      ...(github ? {} : { path: "npm-assets" }),
+    });
+    assert.ok(publisher.steps.every(({ uses }) => !uses?.startsWith("actions/checkout@")));
+    const publish = publisher.steps.at(-1).run;
+    assert.match(publish, /sha256sum --strict --check SHA256SUMS\.txt/);
+    if (!github) assert.match(publish, /npm publish "\.\/npm-assets\/.*\.tgz" --access public --ignore-scripts/);
+  }
 });
 
 const fixtureSha = "0123456789abcdef0123456789abcdef01234567";

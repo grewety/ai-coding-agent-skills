@@ -14,11 +14,18 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      pages_artifact: ${{ steps.artifact-name.outputs.name }}
     steps:
+      - name: Require the main branch
+        shell: bash
+        run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -30,15 +37,27 @@ jobs:
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       # upload-pages-artifact filters dot-directories, including .well-known.
       - name: Archive complete site
-        run: tar --directory dist -cf "$RUNNER_TEMP/artifact.tar" .
+        shell: bash
+        run: |
+          invalid=$(find dist \( ! -type d ! -type f -o -type f -links +1 \) -print) || exit 1
+          if [ -n "$invalid" ]; then
+            echo 'The Pages archive must contain only directories and unlinked regular files.'
+            exit 1
+          fi
+          tar --directory dist -cf "$RUNNER_TEMP/artifact.tar" .
+      - name: Identify the Pages build artifact
+        id: artifact-name
+        shell: bash
+        run: printf 'name=github-pages-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: github-pages
+          name: ${{ steps.artifact-name.outputs.name }}
           path: ${{ runner.temp }}/artifact.tar
           retention-days: 1
           if-no-files-found: error
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     permissions:
       pages: write
@@ -51,3 +70,5 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: ${{ needs.build.outputs.pages_artifact }}
