@@ -63,7 +63,7 @@ async function fixture(t) {
 }
 
 test("dry run pins exact revisions and prepares deterministic committed inventory", async (t) => {
-  const { root, repo, put, args, base, head } = await fixture(t);
+  const { root, repo, put, git, args, base, head } = await fixture(t);
   const checkFile = path.join(root, "check.json");
   const promptFile = path.join(root, "prompt.txt");
   const resultFile = path.join(root, "dry-run.json");
@@ -79,6 +79,13 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   assert.deepEqual(JSON.parse(await readFile(resultFile, "utf8")), result);
   const { preDigest } = result;
   assert.equal(preDigest.base, base);
+  const siblingBase = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", base, "-m", "Sibling merge");
+  git("update-ref", "refs/remotes/origin/main", siblingBase);
+  const diverged = spawnSync(process.execPath, [cli, "--repo", repo, "--base", "origin/main",
+    "--head", head, "--dry-run"], { encoding: "utf8" });
+  assert.equal(diverged.status, 1);
+  assert.equal(diverged.stdout, "");
+  assert.match(diverged.stderr, /--base is not an ancestor of --head.*pass the worktree's base SHA or rebase/i);
   assert.equal(preDigest.head, head);
   assert.match(preDigest.stat, /scripts\/check\.mjs/);
   assert.equal(preDigest.changedFiles.length, 6);
@@ -213,7 +220,7 @@ test("candidate report rejects invalid or duplicate JSON fields", async (t) => {
 });
 
 test("delta prompts accept both verdict formats and isolate follow-up changes", async (t) => {
-  const { root, args, git, first, base, head } = await fixture(t);
+  const { root, repo, args, git, first, base, head } = await fixture(t);
   const priorFile = path.join(root, "prior.json");
   const verdict = { ...approve(first), verdict: "changes-requested", findings: [finding] };
   const options = [...args, "--dry-run", "--prior-head", first, "--prior-review", priorFile];
@@ -234,11 +241,15 @@ test("delta prompts accept both verdict formats and isolate follow-up changes", 
   await assert.rejects(runReview(options), /target differs/);
   await assert.rejects(runReview([...args, "--dry-run", "--prior-head", first]), /together/);
   const unrelated = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", base, "-m", "Divergent candidate");
-  for (const outside of [unrelated, base, head]) {
+  for (const outside of [base, head]) {
     await writeFile(priorFile, JSON.stringify(approve(outside)));
     await assert.rejects(runReview([...args, "--dry-run", "--prior-head", outside, "--prior-review", priorFile]),
       /fall between the base and candidate HEAD/);
   }
+  await assert.rejects(runReview([...args, "--dry-run", "--prior-head", unrelated, "--prior-review", priorFile]),
+    /--prior-head is not an ancestor of --head.*pass the SHA of an ancestor/i);
+  await assert.rejects(runReview(["--repo", repo, "--base", first, "--dry-run",
+    "--prior-head", base, "--prior-review", priorFile]), /--base is not an ancestor of --prior-head/);
 });
 
 test("verdict parser enforces exact JSON and the narrow verdict schema", () => {
@@ -667,6 +678,17 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
   const excluded = [repo, gitDir, gitDir];
   const hostArgs = [...args, "--host-auth"];
 
+  await t.test("rejects invalid injected refresh values before using credentials", async () => {
+    await writeFile(file, expired);
+    for (const refreshOAuth of [true, "secret-like-value", 0, 1, {}]) {
+      await assert.rejects(runReview(hostArgs, {
+        ...options, refreshOAuth,
+        spawnRefresh: () => assert.fail("spawned with invalid refresh value"),
+        launch: () => assert.fail("launched with invalid refresh value"),
+      }), { name: "TypeError", message: "refreshOAuth must be a function, undefined, null, or false" });
+    }
+  });
+
   await t.test("runs the default refresh with an external native override and isolated inputs", async () => {
     await writeFile(file, expired);
     const calls = [];
@@ -737,7 +759,7 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     });
   });
 
-  await t.test("forwards only external absolute PATH, temp, and TLS CA paths", async () => {
+  await t.test("forwards only external absolute environment paths", async () => {
     const externalGit = path.join(root, "external-git-env");
     const gitAlias = path.join(root, "git-env-alias");
     const repoAlias = path.join(root, "repo-env-alias");
@@ -745,7 +767,8 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     await mkdir(externalGit);
     await symlink(externalGit, gitAlias, linkType);
     await symlink(repo, repoAlias, linkType);
-    const pathVars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "TEMP", "TMP"];
+    const pathVars = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
+      "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "TEMP", "TMP"];
     const blocked = ["relative", "", path.join(repo, "bin"), gitDir, externalGit,
       path.join(repoAlias, "missing"), path.join(gitAlias, "missing")];
     const externalPaths = [root, config];
@@ -766,6 +789,13 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
       name.endsWith("CERTS") || name.endsWith("FILE") ? path.join(config, "ca.pem") : config]));
     await refresh({ PATH: [root, ...blocked, config].join(path.delimiter), ...safeVars },
       { PATH: externalPaths.join(path.delimiter), ...safeVars });
+    const spaced = path.join(root, "Program Files", "fixture");
+    const quoted = [spaced, path.join(repoAlias, "missing"), path.join(gitAlias, "missing")]
+      .map(value => `"${value}"`);
+    const trailingQuote = `${config}"`;
+    const expected = process.platform === "win32" ? [root, spaced] : [root, trailingQuote];
+    await refresh({ PATH: [root, ...quoted, `"${config}`, trailingQuote].join(path.delimiter) },
+      { PATH: expected.join(path.delimiter) });
   });
 
   await t.test("refuses a default refresh executable in the checkout", async () => {

@@ -316,6 +316,12 @@ function resolveCommit(read, ref) {
   return commit;
 }
 
+function requireAncestor(read, ancestor, descendant, message) {
+  // An empty ancestry path means divergence. Git read failures still throw.
+  need(ancestor === descendant ||
+    read("rev-list", "--max-count=1", "--ancestry-path", ancestor + ".." + descendant).length > 0, message);
+}
+
 export function describeDiff(read, base, head) {
   need(sha(base) && sha(head), "Diff requires full commit IDs");
   const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"];
@@ -592,8 +598,7 @@ export async function refreshHostOAuth({ config, signal }, { excluded, resolveEx
     "Host refresh requires an external executable and profile");
   const cwd = path.dirname(executable);
   const env = { CLAUDE_CONFIG_DIR: configDir };
-  for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
-    "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"]) {
+  for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"]) {
     if (hostEnv[name] !== undefined) env[name] = hostEnv[name];
   }
   const externalPath = async value => {
@@ -607,10 +612,17 @@ export async function refreshHostOAuth({ config, signal }, { excluded, resolveEx
     }
   };
   await untilAborted(signal, async () => {
-    const entries = await Promise.all((hostEnv.PATH ?? "").split(path.delimiter).map(externalPath));
+    const entries = await Promise.all((hostEnv.PATH ?? "").split(path.delimiter).map(entry => {
+      if (process.platform === "win32") {
+        entry = entry.replace(/^"([^"]*)"$/, "$1");
+        if (entry.includes('"')) return;
+      }
+      return externalPath(entry);
+    }));
     const searchPath = entries.filter(Boolean).join(path.delimiter);
     if (searchPath) env.PATH = searchPath;
-    for (const name of ["TEMP", "TMP", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
+    for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
+      "TEMP", "TMP", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
       const value = await externalPath(hostEnv[name]);
       if (value) env[name] = value;
     }
@@ -693,6 +705,10 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   removeScratch = rm } = {}) {
   const options = parseOptions(argv);
   if (options.help) return usage;
+  if (refreshOAuth !== undefined && refreshOAuth !== null && refreshOAuth !== false &&
+      typeof refreshOAuth !== "function") {
+    throw new TypeError("refreshOAuth must be a function, undefined, null, or false");
+  }
   const workspace = await realpath(path.resolve(options.repo ?? options.cwd ?? "."));
   const gitArgs = worktreeGitArgs(workspace);
   const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;
@@ -701,7 +717,17 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const head = resolveCommit(read, "HEAD");
   need(!options.head || options.head === head, "Requested candidate differs from the checkout HEAD");
   const baseSha = resolveCommit(read, options.base);
-  read("merge-base", "--is-ancestor", baseSha, head);
+  requireAncestor(read, baseSha, head,
+    "--base is not an ancestor of --head. Pass the worktree's base SHA or rebase the candidate onto --base.");
+  const previous = options["prior-head"];
+  if (previous) {
+    need(previous !== baseSha && previous !== head && resolveCommit(read, previous) === previous,
+      "Prior head must fall between the base and candidate HEAD");
+    requireAncestor(read, previous, head,
+      "--prior-head is not an ancestor of --head. Pass the SHA of an ancestor with a matching --prior-review.");
+    requireAncestor(read, baseSha, previous,
+      "--base is not an ancestor of --prior-head. Pass a prior review within the selected range or use the worktree's base SHA.");
+  }
   const before = await observeWorktree(workspace, readGit);
   const dirty = before.statusSha256 !== clean;
   const useHostAuth = options["host-auth"] && !options["dry-run"];
@@ -752,16 +778,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   const brief = options.brief ? utf8(await readInput("brief")) : undefined;
   const preDigest = buildPreDigest(read, { base: baseSha, head, candidateCheck });
   let prior;
-  if (options["prior-head"]) {
-    const previous = options["prior-head"];
-    need(previous !== baseSha && previous !== head && resolveCommit(read, previous) === previous,
-      "Prior head must fall between the base and candidate HEAD");
-    try {
-      read("merge-base", "--is-ancestor", baseSha, previous);
-      read("merge-base", "--is-ancestor", previous, head);
-    } catch (error) {
-      throw new Error("Prior head must fall between the base and candidate HEAD", { cause: error });
-    }
+  if (previous) {
     const { findings, coverage_limitations } = parseVerdict(await readInput("prior-review"), previous,
       { format: "prior-review" });
     prior = { head: previous, findings, coverageLimitations: coverage_limitations,
