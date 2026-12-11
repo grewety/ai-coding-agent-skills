@@ -26,6 +26,14 @@ const legacySuites = new Set([
   "delivery-operations-supervisor.test.mjs",
 ]);
 
+function readManifest(repo, file, read) {
+  const value = JSON.parse(read(repo, file));
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(file + ": expected a JSON object");
+  }
+  return value;
+}
+
 export function checkFixtureDurationParity(repo, { read, run, timeoutMs, moduleApi = nodeModule }) {
   const start = performance.now();
   const missing = [shardsFile, durationsFile, runnerFile]
@@ -38,13 +46,13 @@ export function checkFixtureDurationParity(repo, { read, run, timeoutMs, moduleA
     };
   }
 
-  const shards = JSON.parse(read(repo, shardsFile));
+  const shards = readManifest(repo, shardsFile, read);
+  const durations = readManifest(repo, durationsFile, read);
   for (const [suite, count] of expectedWorkerCounts) {
     if (!Object.hasOwn(shards, suite)) {
       throw new Error(suite + ": missing from " + shardsFile + ". Add worker estimates for all " + count + " workers.");
     }
   }
-  const durations = JSON.parse(read(repo, durationsFile));
   read(repo, runnerFile);
   for (const [suite, workers] of Object.entries(shards)) {
     if (!/^[\w.-]+\.test\.mjs$/u.test(suite) || !Array.isArray(workers)) {
