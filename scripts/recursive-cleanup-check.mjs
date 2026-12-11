@@ -1,10 +1,10 @@
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
 // Skip nested expressions while looking for an argument or property separator.
 const expressionClosers = new Map([["(", ")"], ["[", "]"], ["{", "}"]]);
-function cleanupExpressionEnd(tokens, start) {
+export function cleanupExpressionEnd(tokens, start) {
   const closers = [];
   for (let index = start; index < tokens.length; index++) {
     const { value } = tokens[index];
@@ -27,18 +27,19 @@ const digits = String.raw`\d(?:_?\d)*`;
 const retryNumber = new RegExp(
   `^[+-]?(?:0x[\\da-f](?:_?[\\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|(?:${digits}\\.(?:${digits})?|\\.${digits}|${digits})(?:e[+-]?${digits})?)(n)?$`, "i",
 );
-const invalidRetryConstant = /^(?:true|false|null|[+-]?(?:undefined|NaN|Infinity))$/;
+const invalidRetryConstant = /^(?:true|false|null|[+-]?(?:undefined|NaN|Infinity)|\[\]|\{\})$/;
 
 function hasValidRetries(tokens, start, end) {
-  while (tokens[start]?.value === "(" && tokens[end - 1]?.value === ")") {
+  while (tokens[start]?.value === "(" && cleanupExpressionEnd(tokens, start + 1) === end - 1) {
     start++;
     end--;
   }
+  if (["void", "-"].includes(tokens[start]?.value)) return false;
   const value = tokens.slice(start, end).map(token => token.value).join("");
   const number = retryNumber.exec(value);
   if (number) {
     const magnitude = Number(value.replace(/^[+-]|_/g, ""));
-    return !number[1] && !value.startsWith("-") && Number.isInteger(magnitude) && magnitude >= 1;
+    return !number[1] && Number.isInteger(magnitude) && magnitude >= 1;
   }
   return end > start && !invalidRetryConstant.test(value) && (end > start + 1 || !/^["'`/]/.test(value));
 }
@@ -120,7 +121,7 @@ function needsCleanupTokens(source) {
   for (const match of source.matchAll(methods)) {
     simpleCleanup.lastIndex = match.index + match[0].length;
     const simple = simpleCleanup.exec(source);
-    if (!simple) return true;
+    if (!simple) return true; // Includes signed, void, array and object retry expressions.
     const options = simple[1] ?? "";
     if (!/(?:^|,)\s*["']?recursive["']?\s*:\s*true\s*(?:,|$)/.test(options)) continue;
     const retryProperties = [...options.matchAll(/(?:^|,)\s*["']?maxRetries["']?\s*:\s*(\w+)/g)];
@@ -131,8 +132,16 @@ function needsCleanupTokens(source) {
   return false;
 }
 
+function filesystemReason(error, fallback) {
+  return /^E[A-Z][A-Z0-9]+$/.test(error.code ?? "") ? error.code : fallback;
+}
+
 function collectSources(directory, prefix, files, fail) {
   try {
+    if (path.relative(directory, realpathSync(directory))) {
+      fail(`Expected a repository directory: ${prefix}`);
+      return;
+    }
     const entries = readdirSync(directory, { withFileTypes: true })
       .sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
     for (const entry of entries) {
@@ -141,12 +150,12 @@ function collectSources(directory, prefix, files, fail) {
       else if (entry.isFile() && name.endsWith(".mjs")) files.push(name);
     }
   } catch (error) {
-    fail(`${prefix}: ${error.message}`);
+    fail(`${prefix}: ${filesystemReason(error, "Unable to list directory")}`);
   }
 }
 
-export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {} }, read) {
-  const start = performance.now();
+export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {} }, read, now = () => performance.now()) {
+  const start = now();
   const files = [];
   for (const directory of ["scripts", "tests"]) {
     const root = path.join(repo, directory);
@@ -155,7 +164,7 @@ export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {}
       if (entry?.isDirectory()) collectSources(root, directory, files, fail);
       else if (entry) fail(`Expected a repository directory: ${directory}`);
     } catch (error) {
-      fail(`${directory}: ${error.message}`);
+      fail(`${directory}: ${filesystemReason(error, "Unable to inspect directory")}`);
     }
   }
   // Analyze each source as its read finishes, then report in inventory order.
@@ -164,7 +173,7 @@ export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {}
     try {
       source = await read(file);
     } catch (error) {
-      return [`${file}: ${error.message}`];
+      return [`${file}: ${filesystemReason(error, "Unable to read regular repository file")}`];
     }
     if (!needsCleanupTokens(source)) return [];
     const messages = [];
@@ -172,7 +181,7 @@ export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {}
     return messages;
   }));
   for (const message of diagnostics.flat()) fail(message);
-  const elapsed = performance.now() - start;
+  const elapsed = now() - start;
   const durationMs = Math.round(elapsed);
   if (elapsed > 100) warn(`Recursive cleanup scan took ${durationMs} ms (100 ms headroom threshold)`);
   return { files: files.length, durationMs };
