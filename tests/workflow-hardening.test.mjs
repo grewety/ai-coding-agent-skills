@@ -10,7 +10,7 @@ const read = relative => readFile(new URL(`../skills/${relative}`, import.meta.u
 
 // Match quoted strings as whole tokens so their contents cannot satisfy the guard.
 const conditionTokens = new RegExp([
-  /(?<![\w.-])(?<status>(?:always|success|failure)\s*\(\s*\)|!\s*cancelled\s*\(\s*\))/.source,
+  /(?<![\w.-])(?<negation>![\s!(]*)?(?<status>always|success|failure|cancelled)\s*\(\s*\)/.source,
   /(?<![\w.-])needs\s*(?:\.\s*(?<property>[\w-]+)|\[\s*'(?<index>[\w-]+)'\s*\])/.source +
     /\s*(?:\.\s*result(?![\w-])|\[\s*'result'\s*\])/.source,
   /'(?:[^']|'')*'/.source,
@@ -19,14 +19,21 @@ const conditionTokens = new RegExp([
 function jobCondition(value) {
   const expression = String(value ?? "").trim().replace(/^\$\{\{([\s\S]*)\}\}$/, "$1").trim();
   const matches = [...expression.matchAll(conditionTokens)].map(match => match.groups);
+  const statuses = matches.filter(match => match.status);
+  const hasBypassStatus = !statuses.some(({ status }) => /^success$/i.test(status)) &&
+    statuses.some(({ status, negation }) => negation
+      ? /^![\s(]*$/.test(negation) && /^(?:cancelled|failure)$/i.test(status)
+      : /^(?:always|failure)$/i.test(status));
   return {
-    hasStatus: matches.some(match => match.status),
+    hasBypassStatus,
     results: new Set(matches.map(match => match.property ?? match.index).filter(Boolean)),
     acceptsAllResults: /^always\s*\(\s*\)$/i.test(expression),
   };
 }
 
-function skippedAncestorViolations({ jobs }, workflowName) {
+function skippedAncestorViolations(workflow, workflowName) {
+  const jobs = workflow?.jobs;
+  assert.ok(jobs && typeof jobs === "object" && !Array.isArray(jobs), `${workflowName}: expected a jobs mapping`);
   const visited = new Map();
   const visiting = new Set();
   const violations = [];
@@ -43,8 +50,8 @@ function skippedAncestorViolations({ jobs }, workflowName) {
     const upstream = needs.map(visit);
     const affected = needs.filter((_, index) => upstream[index].hasSkippedAncestorBypass);
     for (const need of affected) {
-      if (!condition.acceptsAllResults && (!condition.hasStatus || !condition.results.has(need))) {
-        violations.push(`${workflowName}: ${id} needs an explicit status function and needs.${need}.result check, or standalone always()`);
+      if (!condition.acceptsAllResults && (!condition.hasBypassStatus || !condition.results.has(need))) {
+        violations.push(`${workflowName}: ${id} needs a status function other than success() that can bypass skips and a needs.${need}.result check, or standalone always()`);
       }
     }
 
@@ -53,7 +60,7 @@ function skippedAncestorViolations({ jobs }, workflowName) {
       isConditional: Object.hasOwn(job, "if"),
       hasConditionalAncestor,
       // The skipped ancestor can affect later jobs even if this job ran successfully.
-      hasSkippedAncestorBypass: affected.length > 0 || (hasConditionalAncestor && condition.hasStatus),
+      hasSkippedAncestorBypass: affected.length > 0 || (hasConditionalAncestor && condition.hasBypassStatus),
     };
     visiting.delete(id);
     visited.set(id, summary);
@@ -66,8 +73,8 @@ function skippedAncestorViolations({ jobs }, workflowName) {
 
 test("workflow jobs explicitly handle results downstream of a skipped ancestor bypass", async () => {
   const workflows = new URL("../.github/workflows/", import.meta.url);
-  const filenames = (await readdir(workflows)).filter(name => name.endsWith(".yml")).sort();
-  assert.ok(filenames.includes("publish-skills.yml"));
+  const filenames = (await readdir(workflows)).filter(name => /\.ya?ml$/i.test(name)).sort();
+  assert.ok(filenames.some(name => /^publish-skills\.ya?ml$/i.test(name)));
   const violations = await Promise.all(filenames.map(async name => {
     const workflow = parse(await readFile(new URL(name, workflows), "utf8"));
     return skippedAncestorViolations(workflow, name);
@@ -88,7 +95,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.build.result == 'success'
 `);
   assert.deepEqual(skippedAncestorViolations(workflow, "pages-fixture.yml"), [
-    "pages-fixture.yml: deploy needs an explicit status function and needs.build.result check, or standalone always()",
+    "pages-fixture.yml: deploy needs a status function other than success() that can bypass skips and a needs.build.result check, or standalone always()",
   ]);
 });
 
@@ -109,26 +116,31 @@ jobs:
 `);
   const { jobs } = workflow;
   const violations = () => skippedAncestorViolations(workflow, "fixture.yml");
+  const deployViolation = "fixture.yml: deploy needs a status function other than success() that can bypass skips and a needs.package-site.result check, or standalone always()";
   assert.deepEqual(violations(), [
-    "fixture.yml: package-site needs an explicit status function and needs.build.result check, or standalone always()",
-    "fixture.yml: deploy needs an explicit status function and needs.package-site.result check, or standalone always()",
+    "fixture.yml: package-site needs a status function other than success() that can bypass skips and a needs.build.result check, or standalone always()",
+    deployViolation,
   ]);
 
   jobs["package-site"].if = "${{ !cancelled() && needs.build.result == 'success' }}";
   for (const condition of [
     "needs.package-site.result == 'success'",
+    "success() && needs['package-site']['result'] != 'skipped'",
+    "success() && !cancelled() && needs.package-site.result == 'success'",
+    "!always() && needs.package-site.result == 'success'",
+    "! ( ALWAYS() ) && needs.package-site.result == 'success'",
+    "!success() && needs.package-site.result == 'success'",
+    "!!cancelled() && needs.package-site.result == 'success'",
     "always() && needs.build.result == 'success'",
     "!cancelled() && needs.package-site.outputs.result == 'success'",
     "!cancelled() && contains('needs.package-site.result', 'result')",
     "contains('it''s always()', 'always') && needs.package-site.result == 'success'",
   ]) {
     jobs.deploy.if = condition;
-    assert.deepEqual(violations(), [
-      "fixture.yml: deploy needs an explicit status function and needs.package-site.result check, or standalone always()",
-    ], condition);
+    assert.deepEqual(violations(), [deployViolation], condition);
   }
 
-  for (const status of ["!cancelled()", "ALWAYS ()", "success()", "failure()"]) {
+  for (const status of ["!cancelled()", "ALWAYS ()", "failure()", "!failure() && !cancelled()", "!(failure())"]) {
     jobs.deploy.if = `${status} && needs['package-site']['result'] != 'skipped'`;
     assert.deepEqual(violations(), [], status);
   }
@@ -136,10 +148,19 @@ jobs:
   jobs.deploy.if = "${{ always() }}";
   assert.deepEqual(violations(), []);
 
-  delete jobs.build.if;
   delete jobs["package-site"].if;
   delete jobs.deploy.if;
+  jobs.build.if = "success()";
   assert.deepEqual(violations(), []);
+});
+
+test("the skipped ancestor guard requires a jobs mapping", () => {
+  for (const workflow of [null, {}, { jobs: null }, { jobs: true }, { jobs: "build" }, { jobs: [] }]) {
+    assert.throws(() => skippedAncestorViolations(workflow, "fixture.yaml"), {
+      name: "AssertionError",
+      message: "fixture.yaml: expected a jobs mapping",
+    });
+  }
 });
 
 test("the native workflow schedules the full test inventory on each OS", async () => {

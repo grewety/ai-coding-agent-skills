@@ -6,17 +6,20 @@ change: workflow-skipped-ancestor-deploy-guard-01m9hrawbx3ztnsm4n6ncyv096
 
 ## Workflow graph
 
-Parse each workflow with `yaml` and normalize job `needs` to an array. Visit
-dependencies first and memoize each job's summary. Track whether a path contains
-a conditional ancestor and a later job with a status function. Carry the bypass
+Parse `.yml` and `.yaml` workflows with `yaml`, require a `jobs` mapping, and
+normalize job `needs` to an array. Visit dependencies first and memoize each job's
+summary. Track whether a path contains a conditional ancestor and a later job
+with a status condition that can proceed despite a skip. Carry the bypass
 through subsequent hops, since a successful intermediate job does not resolve
 GitHub Actions' transitive skip behavior for downstream jobs.
 
-Require an explicit status call and a result reference for each affected direct
-dependency. A standalone `always()` explicitly accepts every dependency result.
+Accept positive `always()` or `failure()`, or negated `cancelled()` or `failure()`,
+with a result reference for each affected direct dependency. Standalone
+`always()` explicitly accepts every dependency result. The guard rejects
+conditions containing `success()` because it propagates skipped ancestors and
+the guard does not evaluate how the expression combines its status calls.
 Recognize dot and quoted index notation, and ignore apparent checks inside string
-literals. The guard checks expression structure without evaluating event data or
-proving which branches of an expression can run.
+literals.
 
 ## Verification
 
