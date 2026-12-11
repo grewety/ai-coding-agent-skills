@@ -25,7 +25,7 @@ One authorized change, one task group per worker; no GitHub writes.
 
 ## Portable core
 
-[Portable core](references/worker-handoff.md) needs neither Hermes nor Herdr.
+Use the [portable core](references/worker-handoff.md) without Hermes or Herdr.
 Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
 ## Optional runtime and review
@@ -52,24 +52,24 @@ without fallback or `.claude/agents` edits. `HERDR_ENV` selects no role transpor
 [Herdr](references/terminal-adapters.md#herdr) and `references/terminal-adapters.md#lifecycle-watch`
 govern only the Herdr interaction fallback.
 
-Legacy prerequisite failures go to a fresh implementer.
-The orchestrator alone decides continuation and never edits worker code.
+Dispatch failed prerequisites to a fresh implementer session.
+The orchestrator alone decides continuation. The orchestrator does not edit worker code.
 
 ## Preconditions and roles
 
-- Read contract, change, checkout, gates and authority. Planning-only stops after proposal/spec/design/tasks.
+- Read contract, change, checkout, gates and authority. A planning-only request stops after proposal/spec/design/tasks.
 - The isolated Driver owns source, tests, docs, Git and `tasks.md`. The Reviewer is fresh, read-only and separate. Preserve earlier frozen role bindings.
 - Exclusive runtime needs a pinned, qualified [`codex` or `agy` binding](references/terminal-adapters.md#packaged-implementer-command).
-- Terminal execution needs a qualified adapter (`hermes`, `claude-code`, `codex`, `grok-build`). See `references/terminal-adapters.md#openspec`.
+- Use a qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`). See `references/terminal-adapters.md#openspec`.
 - Enforce session, provider and model independence. Sub-workers must not edit `tasks.md`. No implicit consent, `delegate_task`, subagent, or multiplexer fallback.
 - Select sessions by model key under [session preconditions](references/worker-handoff.md#session-preconditions).
 
 ## Goal and repository truth
 
 Under short-invocation policy, `/openspec-next` or `/openspec-delivery <name>`
-selects one approved group for local setup and commits, subject to restrictions. Push/PR/merge need separate authority.
+selects one approved group for bounded local setup and commits.
 
-Optional persisted-goal launch (display grants no authority):
+Optional launch example (display grants no authority):
 
 ```text
 /goal draft /openspec-delivery <name>
@@ -82,12 +82,12 @@ For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume
 
 ## Procedure
 
-1. Reconcile the isolated checkout via `openspec-delivery`. Keep one writer. Reuse verified evidence. Stop discovery once bound.
-2. Before edits, check installed version against source and verify integrated-parent authority. The Driver edits unless a sub-worker is assigned. Follow [launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
-3. Before gates, verify sealed settlement and exact-path output. On waits use `readHandoff` and `exposeOperatorInteraction` (Herdr fallback, one `--resume-from` on `inconclusive`).
-4. Freeze the committed candidate via `openspec-delivery`. Send its packet and gate evidence to the Reviewer.
-5. Follow `references/worker-handoff.md`. Require actionable findings or literal `Verdict: No findings` with empty findings and coverage limitations.
-6. Reproduce and fix confirmed findings under the original contract. Rerun gates and review (cap 8 cycles, 2 for frozen legacy work).
+1. Reconcile the isolated checkout via `openspec-delivery`. Reuse verified evidence. Stop discovery once bound.
+2. Before edits, check installed version against source and verify integrated-parent authority. The Driver edits by default. Follow [launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
+3. Before gates, verify sealed settlement and exact-path output. Use `readHandoff` and `exposeOperatorInteraction` on waits (Herdr fallback, one `--resume-from` on `inconclusive`). See [Executor turn-cap recovery](#executor-turn-cap-recovery).
+4. Freeze the committed candidate via `openspec-delivery`. Send its packet and gates to the Reviewer.
+5. Follow `references/worker-handoff.md`. Require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
+6. Reproduce and fix confirmed findings within contract. Rerun gates and review (cap 8 cycles, 2 for frozen legacy work).
 7. Delivery publishes. Use `git-commit-message`. Verify separate push/PR/merge authority and remote refs.
 8. Stop at group boundary or blocker.
 
