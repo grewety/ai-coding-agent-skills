@@ -177,7 +177,7 @@ async function main(args) {
     { stdio: "inherit", env: { ...process.env, DELIVERY_WIKI_DIR: root } });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
-  } finally { await rm(scratch, { recursive: true, force: true }); }
+  } finally { await rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }); }
 }
 
 try { await main(process.argv.slice(1)); }

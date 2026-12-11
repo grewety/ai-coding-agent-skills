@@ -18,7 +18,7 @@ export function makePrivateTempDir(prefix, t) {
   const root = privateTemporaryDirectory(prefix);
   t?.after(async () => {
     await restoreWritable(root);
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   });
   return root;
 }
@@ -42,7 +42,7 @@ export function withPrivateFixtureParent(t, run) {
     // The Git fixture cache removes its read-only entries in an earlier exit handler.
     process.once("exit", () => {
       try {
-        rmSync(privateFixtureParent, { recursive: true, force: true });
+        rmSync(privateFixtureParent, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
       } catch {
         // Cleanup is best effort once the process is exiting.
       }
