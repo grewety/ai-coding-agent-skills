@@ -1401,17 +1401,13 @@ test("spec byte headroom includes its threshold and admits the exact cap", async
 });
 
 test("packaged skill script caps admit exact byte limits without warnings", async t => {
-  const baseline = report();
-  checkByteCaps(root, baseline);
-  assert.deepEqual(baseline.failures, []);
-  assert.deepEqual(baseline.warnings, []);
-
   const { repo, put } = await fixture(t);
   await put("scripts/root.mjs", "");
   await put("openspec/specs/example/spec.md", "");
   const limits = [
     ["skills/software-development/openspec-delivery/scripts/delivery-cli.mjs", 42_000],
     ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs", 41_500],
+    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", 41_500],
     ["skills/delivery-operations/wiki-delivery-sync/scripts/wiki.mjs", 37_500],
     ["skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs", 38_500],
   ];

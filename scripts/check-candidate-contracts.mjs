@@ -88,7 +88,7 @@ export function checkByteCaps(repo, { fail, warn }) {
     ["scripts", directScript, Infinity, 49500],
     ["openspec/specs", /\/spec\.md$/, 45000, 38250],
     ["skills/software-development/openspec-delivery/scripts", directScript, 42_000, Infinity],
-    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts", directScript, 41_500, Infinity],
+    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts", /^[^/]+\.(?:mjs|py)$/, 41_500, Infinity],
     ["skills/delivery-operations/wiki-delivery-sync/scripts", /^wiki\.mjs$/, 37_500, Infinity],
     ["skills/delivery-operations/wiki-delivery-sync/scripts", /^(?!wiki\.mjs$)[^/]+\.mjs$/, 38_500, Infinity],
   ]) {
