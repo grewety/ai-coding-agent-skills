@@ -38,15 +38,14 @@ const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
-// Place the two opposite cohorts before assigning the other files by load.
-const blacksmithMacosCohorts = [
-  ["review-incremental.test.mjs", reviewSuites[1], lineageSuites[1]],
-  ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs",
-    "delivery-runtime.test.mjs", reviewSuites[0], lineageSuites[0]],
+// Place the separated pairs before assigning the remaining files by load.
+const blacksmithMacosHotspots = [
+  lineageSuites, reviewSuites,
+  ["protected-finish.test.mjs", lowTouchSuite],
+  ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs"],
 ];
-const blacksmithMacosAnchors = new Set(blacksmithMacosCohorts.flat());
+const blacksmithMacosAnchors = new Set(blacksmithMacosHotspots.flat());
 const colocatedGroups = new Map([
-  ["darwin/2", blacksmithMacosCohorts],
   // Low-Touch Delivery must run apart from these two suites and both direct
   // review suites. Pair Protected Finish with Goal-First to leave an eligible shard.
   ["darwin/4", [["protected-finish.test.mjs", lineageSuites[0]]]],
@@ -118,7 +117,7 @@ const hotspotGroups = new Map([
     ["delivery-runtime.test.mjs", "delivery-operations.test.mjs"],
     [lineageSuites[1], "documentation.test.mjs"],
   ]],
-  ["darwin/2", blacksmithMacosCohorts[0].flatMap(left => blacksmithMacosCohorts[1].map(right => [left, right]))],
+  ["darwin/2", blacksmithMacosHotspots],
   ["darwin/4", [
     // Keep Candidate Review apart from the other hotspots while leaving
     // those three suites free to share a shard if future weights require it.
