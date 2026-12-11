@@ -95,7 +95,8 @@ Proposal/design/tasks/current specs MUST use versioned YAML frontmatter. Validat
 - THEN refuse read-only. No repair/bypass
 #### Scenario: Scenario list bullets
 - WHEN current-spec/active-delta scenario unfenced
-- THEN bar WHEN/THEN/AND: bad/no bullet, no bullet space, suffix colon. Skip archived deltas
+- THEN bar malformed WHEN/THEN/AND: bad/no bullet, no bullet space, suffix colon
+- **AND** skip archived deltas
 
 ### Requirement: Short bounded delivery invocations
 Adopters MUST allow orchestrator setup/bootstrap/gates/task writes/previewed autonomous commits under approved local scope/Operator limits.
@@ -257,7 +258,7 @@ Eligible reviews MUST verify integrated mode/phase/ceilings/external host pin vi
 - THEN check identity/phase/host hash/scope, serialize pre-contact accounting, bar replay/over-allocation
 #### Scenario: Missing or exceeded automatic bounds
 - WHEN unproved/exceeded phase/pin/bound/accounting
-- THEN refuse except eligible increases via matching signed extensions within integrated ceiling
+- THEN refuse except eligible cap increases via matching signed extensions within integrated ceiling
 #### Scenario: Single-run authority
 - WHEN admission/retry/inherited single-run policy
 - THEN exact separate budget/exposure grant. No execution/approval/finish/profile writes
@@ -266,7 +267,7 @@ Eligible reviews MUST verify integrated mode/phase/ceilings/external host pin vi
 Optional external CLI/MCP harness MUST check exact candidate in standalone detached clone pre-final-review/PR push. Seal `schemaVersion`, `harnessId`, `candidate`, `verdict`, `findings`, `observedAt`.
 #### Scenario: Configured harness for the committed SHA
 - WHEN required pre-review/push
-- THEN bind cwd/target to clean standalone detached clone. Run harness. Host checks seal/schema/ID/SHA/verdict. Both must pass. New SHA: rerun
+- THEN bind cwd/target to clean standalone detached candidate clone. Run harness. Host checks seal/schema/ID/SHA/verdict. Both must pass. New SHA: rerun
 #### Scenario: Reject a linked or mismatched checkout
 - WHEN linked/attached/dirty/source-alias/wrong-SHA clone
 - THEN no launch. Reject dirty/mismatched results
@@ -356,7 +357,7 @@ Workflow MUST default to one Direct-CLI route, sync setup/docs for both complete
 - THEN check exports/shared bytes/versions/links/runnable examples. Sync README/root+skill contracts/Claude+OpenSpec install/workflow/review config/backends/worker runtime/reviewer/runbook/tutorial. Spec ≤63,488 UTF-8 B. Keep archives/essential documented retired receipt refs
 #### Scenario: Review governed by an existing plan parent
 - WHEN original parent pins plan/run/finish reviewer
-- THEN keep exact policy/pins/captures/zero-waiver checks/authority. Defaults need adoption. Migration blocks admission/finish: verify/keep minimal exact field, document use. Bar mixed/unknown replay schemas
+- THEN keep exact policy/pins/captures/zero-waiver checks/authority. Defaults need adoption. Migration blocks admission/finish: verify/keep minimal exact field, document where used. Bar mixed/unknown replay schemas
 
 ### Requirement: Intent-first operator prompting guidance
 Tutorial MUST teach intent-first prompts/bounded goals/briefs/exceptions/verified resumption.
@@ -391,7 +392,7 @@ Task-child gate reuse MUST prove full direct-parent passes+authorized checkbox-o
 - WHEN full exact-parent passes, only eligible tasks.md ticks proved
 - THEN child SHA: strict OpenSpec/issue-required metadata/task proof. Keep parent bundle/both SHAs. Claim only child gates run
 #### Scenario: Any unproved edge
-- WHEN child code/mode/other path/ineligible task edits, absent/stale parent proof
+- WHEN child code/mode/other path/ineligible task edits, or missing/stale parent proof
 - THEN no reuse; need full exact-child bundle
 
 ### Requirement: Measured test-suite performance
@@ -472,7 +473,7 @@ Both CLIs MUST support `--help`. Any `--repo` MUST name a Git worktree root. Arc
 - WHEN no --repo
 - THEN audit script checkout from any CWD
 #### Scenario: Invalid repository
-- WHEN --repo fails root check
+- WHEN --repo fails worktree root check
 - THEN fail closed, no writes/fallback
 
 ### Requirement: Candidate headroom reporting
