@@ -221,7 +221,7 @@ Shard, targeted and full macOS CI runs SHALL emit one final JSON summary sorted 
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
-The command SHALL initially place whole files on the least-loaded eligible shard, estimating missing weights from fixtures. Windows and macOS SHALL enforce named separations. Shards SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before execution and list files or JSON without running tests.
+The command SHALL initially place whole files on the least-loaded eligible shard, estimating missing weights from fixtures. Windows and macOS SHALL enforce named separations. Shards SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before execution and list files or JSON without running tests. Regression tests SHALL assert the named hotspot placements independently of the scheduler.
 
 #### Scenario: Inspect weighted shards
 
@@ -256,7 +256,9 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 - **AND** Candidate Check and Gate Capture use shards 1–3, apart from Supervisor and Goal-First lineage respectively
 - **AND** Supervisor runs apart from Finish Credits
 - **AND** `evidence-retention.test.mjs` runs on shard 1/6, Task-Guided PR-fix Lineage and `openspec-delivery.test.mjs` on 2/6, and `test-shard.test.mjs` on 5/6
+- **AND** Direct-CLI review receipts run on shard 1/6
 - **AND** shards 4 and 6 cap sum/peak at 175.5 s/88.5 s and 101% of each metric's six-shard mean, six-shard median and maximum of the other four shards
+- **AND** shard 6 also caps sum/peak at 171.9 s/85.9 s
 
 #### Scenario: Separate macOS hotspots
 
@@ -299,13 +301,11 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 - **WHEN** partitioning eight Windows shards or replaying four macOS shards
 - **THEN** Windows puts delivery-operations briefs apart from Task-Guided PR-fix lineage and gate capture
 - **AND** macOS places incremental review apart from low-touch delivery and delivery-operations briefs
-- **AND** tests assert placements independently
 
 #### Scenario: Separate the Wave 26 Windows tail
 
 - **WHEN** partitioning eight Windows shards
 - **THEN** protected finish, low-touch delivery and Direct-CLI review receipts occupy three distinct shards
-- **AND** tests assert placements independently
 
 #### Scenario: Separate the Wave 34 review cohorts
 
@@ -329,7 +329,6 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 
 - **WHEN** partitioning eight Windows shards
 - **THEN** Low-Touch Delivery and Operator Workflow run apart
-- **AND** tests assert placements independently
 
 #### Scenario: Separate the Wave 39 native tails
 
@@ -348,7 +347,6 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 - **THEN** Windows puts Briefs, incremental review, candidate review, and documentation on four distinct shards
 - **AND** Windows puts read-only review, Supervisor, and Direct-CLI review receipts on three distinct shards
 - **AND** macOS places Low-Touch Delivery, Direct-CLI review receipts, and Goal-First PR-fix lineage on three distinct shards
-- **AND** tests assert placements independently
 
 #### Scenario: Separate the Wave 42 native tails
 
@@ -356,7 +354,6 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 - **THEN** Windows puts protected finish, Supervisor, and incremental review on three distinct shards
 - **AND** Windows puts low-touch delivery apart from delivery runtime
 - **AND** macOS places operator workflow apart from Direct-CLI review receipts
-- **AND** tests assert placements independently
 
 #### Scenario: Separate the Wave 43 native tails
 
@@ -364,7 +361,6 @@ The command SHALL initially place whole files on the least-loaded eligible shard
 - **THEN** Windows separates read-only review from Goal-First PR-fix lineage and gives integration, Supervisor and the remaining delivery-operations suite distinct shards
 - **AND** Windows puts delivery runtime apart from the remaining delivery-operations suite and Task-Guided lineage apart from documentation
 - **AND** macOS places read-only review apart from Operator Workflow and protected finish apart from low-touch delivery and Task-Guided lineage
-- **AND** tests assert placements independently
 
 ### Requirement: Windows agent setup fixture resilience
 
@@ -663,7 +659,7 @@ to pass when the native route is selected.
 
 #### Scenario: Reject conflicting seeds
 
-- **WHEN** a caller hotspot rule conflicts with a seed group
+- **WHEN** a caller rule separates two files in a seed group
 - **THEN** fail with a descriptive error
 
 #### Scenario: Reject malformed caller hotspot groups
