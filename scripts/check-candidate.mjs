@@ -313,18 +313,23 @@ const sinkExemptions = new Set([
 const fsModule = /^(?:"(?:node:)?fs(?:\/promises)?"|'(?:node:)?fs(?:\/promises)?')$/;
 const identifier = /^[A-Za-z_$][\w$]*$/;
 const rootScript = /^scripts\/[^/]+\.mjs$/;
-const releaseManifestRead = '  const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));';
+const releaseManifestRead = scriptTokens('const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));')
+  .map(({ value }) => value);
+const releaseReadOffset = releaseManifestRead.indexOf("readFile");
 
 export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
   const callbacks = scriptCallbackRanges(tokens);
   // Exempt only the exact manifest read, while its callers use literal paths.
-  const releaseReadLine = name === "scripts/build-release-notes.mjs" &&
+  const releaseDeclaration = name === "scripts/build-release-notes.mjs" &&
     tokens.every(({ value }, index) => value !== "readJson" || at(index - 1) === "const" ||
       /^\(path\.join\((?:root|output),"(?:\.?[\w-]+\/)*\.?[\w-]+\.json"\)\)$/
-        .test(tokens.slice(index + 1, index + 11).map(token => token.value).join(""))) &&
-    source.split(/\r\n|[\n\r\u2028\u2029]/u).indexOf(releaseManifestRead) + 1;
+        .test(tokens.slice(index + 1, index + 11).map(token => token.value).join("")))
+    ? tokens.findIndex(({ value }, index) => value === "const" && at(index + 1) === "readJson" &&
+      releaseManifestRead.every((expected, offset) => at(index + offset) === expected))
+    : -1;
+  const releaseReadToken = releaseDeclaration < 0 ? -1 : releaseDeclaration + releaseReadOffset;
   const namespaces = new Set();
   const direct = new Map();
   // Resolve direct ESM imports. This check is lexical and does not infer
@@ -362,7 +367,7 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
     }
     if (at(call) === "?.") call++;
     if (!sinkMethods.has(sink) || at(call) !== "(" || [")", undefined].includes(at(call + 1))) continue;
-    if (sink === "readFile" && tokens[index].line === releaseReadLine) continue;
+    if (sink === "readFile" && index === releaseReadToken) continue;
     let argument = call + 1;
     while (at(argument) === "(") argument++;
     const first = at(argument) ?? "";
