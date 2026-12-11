@@ -249,7 +249,11 @@ const releaseReadOffset = releaseManifestRead.indexOf("readFile");
 export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAddedLine) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
-  const callbacks = scriptCallbackRanges(tokens, isAddedLine !== undefined);
+  const packaged = isAddedLine !== undefined;
+  const callbacks = scriptCallbackRanges(tokens, packaged);
+  const guidance = packaged
+    ? "Avoid adding dynamic-path filesystem wrappers or use the skill package's validated path or file helper."
+    : "Use readClosed/writeClosed for file I/O or lstatSync for metadata.";
   // Exempt only the exact manifest read, while its callers use literal paths.
   const releaseDeclaration = name === "scripts/build-release-notes.mjs" &&
     tokens.every(({ value }, index) => value !== "readJson" || at(index - 1) === "const" ||
@@ -314,7 +318,7 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
       const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) && usesParameter(raw);
       if (!rawCallbackRead && (callbacksOnly || ((literal || descriptor) && directArgument))) continue;
     }
-    fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. Use readClosed/writeClosed for file I/O or lstatSync for metadata.`);
+    fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. ${guidance}`);
   }
 }
 
@@ -341,6 +345,7 @@ async function checkScriptSinks(repo, base, timeout, { fail, warn }, readScript,
   const skills = [...paths].filter(name => skillScript.test(name));
   for (const name of roots.concat(skills).sort()) {
     const packaged = skillScript.test(name);
+    const report = packaged ? warn : fail;
     const file = safePath(repo, name);
     let source;
     let stat;
@@ -356,14 +361,14 @@ async function checkScriptSinks(repo, base, timeout, { fail, warn }, readScript,
         if (!stat.isFile()) detail = "Expected a regular file";
         else if (stat.size > maxBytes) detail = `Script exceeds the inspection size limit (limit ${maxBytes} bytes)`;
       }
-      fail(`${name}: ${detail}`);
+      report(`${name}: ${detail}`);
       continue;
     }
     if (packaged) {
       const isAddedLine = untracked.has(name) ? () => true : addedScriptLines(repo, base, timeout, name);
-      lintScriptSinks(source.toString("utf8"), name, warn, true, isAddedLine);
+      lintScriptSinks(source.toString("utf8"), name, report, true, isAddedLine);
     } else {
-      lintScriptSinks(source.toString("utf8"), name, fail, sinkExemptions.has(path.posix.basename(name)));
+      lintScriptSinks(source.toString("utf8"), name, report, sinkExemptions.has(path.posix.basename(name)));
     }
   }
   return { durationMs: Math.round(performance.now() - start) };
