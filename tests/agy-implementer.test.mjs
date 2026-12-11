@@ -35,8 +35,8 @@ function events(workspace) {
   ];
 }
 
-async function fixture(t) {
-  const root = await mkdtemp(path.join(await realpath(tmpdir()), "agy-implementer-"));
+async function fixture(t, scratch = tmpdir()) {
+  const root = await mkdtemp(path.join(await realpath(scratch), "agy-implementer-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const p = (...names) => path.join(root, ...names);
   const repository = p("git");
@@ -118,6 +118,22 @@ test("agy refuses ambiguous root, path aliases, ambient settings and protected s
   await unlink(path.join(f.workspace, "src", "copy"));
   await mkdir(path.join(f.workspace, ".agents"));
   await assert.rejects(launch(), /ambient agent configuration/);
+});
+
+test("agy supports private runner scratch beneath the isolated shared-memory directory", linux, async (t) => {
+  const f = await fixture(t, "/dev/shm");
+  const launch = (protectedFiles) => buildAgyLaunch(f.request, f.role, f.registry, f.pilot, protectedFiles);
+  const result = await launch([f.protectedFile]);
+  const mount = result.args.indexOf("/dev/shm");
+  assert.deepEqual(result.args.slice(mount - 3, mount + 1), ["--dev", "/dev", "--dir", "/dev/shm"]);
+  const checkout = result.args.indexOf(f.workspace);
+  assert.deepEqual(result.args.slice(checkout - 1, checkout + 2), ["--ro-bind", f.workspace, f.workspace]);
+  for (const name of [f.registry, f.attemptDirectory, f.protectedFile]) assert.ok(!result.args.includes(name));
+  for (const name of ["/", "/dev", "/dev/shm", "/dev/shm/", "/dev/null", "/proc/self", "/usr/bin/protected-fixture"]) {
+    await assert.rejects(launch([name]), /overlaps a sandbox mount/, name);
+  }
+  await assert.rejects(launch([path.join(f.workspace, "src", "outside.txt")]), /protected state overlaps its workspace/);
+  await assert.rejects(launch([path.join(f.role.home, "protected.txt")]), /profile overlaps protected runtime state/);
 });
 
 test("agy preflight needs version, native flags and both settled containment controls", linux, async (t) => {

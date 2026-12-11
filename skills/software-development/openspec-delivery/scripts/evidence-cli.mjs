@@ -465,21 +465,28 @@ function commandSpec(spec) {
     text(spec.argv[0]) && spec.argv.every((arg) => noNul(arg) && Buffer.byteLength(arg) <= 4096), "Expected a bounded argument vector");
   requireThat(Number.isSafeInteger(spec.timeoutMs) && spec.timeoutMs > 0 && spec.timeoutMs <= 3_600_000, "Expected a finite command timeout");
 }
+function windowsGateVariable(env, name) {
+  const keys = Object.keys(env).filter(key => key.toUpperCase() === name);
+  requireThat(keys.length <= 1, `Ambiguous Windows gate environment variable: ${name}`);
+  return keys.length ? env[keys[0]] : undefined;
+}
+
 function gateInvocation(argv, env) {
   const [command, ...args] = argv;
   if (process.platform !== "win32" || !["npm", "openspec"].includes(command)) {
     return { executable: command, args };
   }
   const names = [command + ".exe", command + ".cmd"];
-  for (const directory of (env.PATH ?? env.Path ?? "").split(path.delimiter)) {
+  for (const directory of (windowsGateVariable(env, "PATH") ?? "").split(path.delimiter)) {
     if (!path.isAbsolute(directory)) continue;
     for (const name of names) {
       const file = path.join(directory, name);
       if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
       if (name.endsWith(".exe")) return { executable: file, args };
-      requireThat(path.isAbsolute(env.SystemRoot ?? "") && !/["%&|<>^!\x00-\x1f]/.test(file) &&
+      const systemRoot = windowsGateVariable(env, "SYSTEMROOT");
+      requireThat(path.isAbsolute(systemRoot ?? "") && !/["%&|<>^!\x00-\x1f]/.test(file) &&
         args.every(arg => /^[A-Za-z0-9._:/@=+-]+$/.test(arg)), "Unsafe Windows gate command arguments");
-      return { executable: path.join(env.SystemRoot, "System32", "cmd.exe"),
+      return { executable: path.join(systemRoot, "System32", "cmd.exe"),
         args: ["/d", "/s", "/v:off", "/c", `""${file}" ${args.join(" ")}"`], windowsVerbatimArguments: true };
     }
   }

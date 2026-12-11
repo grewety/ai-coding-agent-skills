@@ -273,7 +273,8 @@ const xdg = runtime + "/xdg";
 const executable = runtime + "/agy";
 const systemRoots = ["/usr", "/bin", "/lib", "/lib64", "/etc/ssl/certs",
   "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf"];
-const isolatedRoots = [runtime, "/proc", "/dev"];
+const sharedMemory = "/dev/shm";
+const reservedRoots = [...systemRoots, runtime, "/proc"];
 export const agyVersionFlags = ["--input-format", "--output-format", "--settings", "--disable-slash-commands", "--model", "--effort"];
 
 export async function bindAgyContainment(state, excluded) {
@@ -315,8 +316,11 @@ export async function agySandbox(request, role, registry, bubblewrap, writable, 
   const { workspace } = request.identity;
   const gitPaths = await checkoutProtectedPaths(workspace);
   const hidden = [registry, ...request.evidenceRoots, ...protectedFiles, ...gitPaths.slice(1)];
-  need(absolute(workspace) && [workspace, ...hidden, role.home, role.xdg].every((target) =>
-    [...systemRoots, ...isolatedRoots].every((root) => separate(root, target))) &&
+  // --dev creates an isolated device tree. A private scratch path under shm
+  // can keep its spelling there without binding the host's shared-memory root.
+  need([workspace, ...hidden, role.home, role.xdg].every((target) => absolute(target) &&
+    reservedRoots.every((root) => separate(root, target)) &&
+    (separate("/dev", target) || (within(sharedMemory, target) && path.relative(sharedMemory, target) !== ""))) &&
     [workspace, role.home, role.xdg].every((target) => target !== "/tmp" && !within(target, "/tmp")),
   "agy workspace, profile or protected state overlaps a sandbox mount");
   need(hidden.every((target) => [role.home, role.xdg].every((profile) => separate(target, profile))),
@@ -339,7 +343,7 @@ export async function agySandbox(request, role, registry, bubblewrap, writable, 
   // and the kernel mount namespace also constrains native writes.
   const args = ["--unshare-user", "--disable-userns", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
     "--die-with-parent", "--cap-drop", "ALL",
-    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", runtime,
+    "--proc", "/proc", "--dev", "/dev", "--dir", sharedMemory, "--tmpfs", "/tmp", "--dir", runtime,
     ...systemRoots.flatMap((name) => ["--ro-bind-try", name, name]),
     "--ro-bind", role.executable.path, executable,
     "--bind", role.home, home, "--bind", role.xdg, xdg, "--dir", runtime + "/session",
