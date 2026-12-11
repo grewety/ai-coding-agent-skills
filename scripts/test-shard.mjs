@@ -145,7 +145,7 @@ function canShareShard(name, files, separate) {
 
 function twoLanePeak(weights) {
   const lanes = [0, 0];
-  for (const weight of weights.sort((a, b) => b - a)) {
+  for (const weight of [...weights].sort((a, b) => b - a)) {
     lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
   }
   return Math.max(...lanes);
@@ -190,11 +190,12 @@ function partitionWindowsJobs(jobs, total, separate) {
     const totals = bins.map(bin => bin.duration);
     const spread = Math.max(...totals) / Math.min(...totals);
     const excessSpread = Math.max(0, spread - 1.002);
-    const replayWeights = bins.flatMap(({ files }) => [0, 1, 2].map(wave =>
-      files.map(name => replaySpans.get(name)[wave])));
-    const replayLoads = replayWeights.map(weights => weights.reduce((sum, weight) => sum + weight, 0));
+    const replayLoads = bins.flatMap(({ files }) => [0, 1, 2].map(wave =>
+      files.reduce((sum, name) => sum + replaySpans.get(name)[wave], 0)));
     if (total === 6) {
       // Score the Blacksmith layout on both two-lane peaks and the worst historical total.
+      const replayWeights = bins.flatMap(({ files }) => [0, 1, 2].map(wave =>
+        files.map(name => replaySpans.get(name)[wave])));
       const calibratedPeak = Math.max(...bins.map(({ files }) => twoLanePeak(files.map(name => durations.get(name)))));
       const replayPeak = Math.max(...replayWeights.map(twoLanePeak));
       return { bins, excessSpread, replayScore: calibratedPeak + replayPeak + Math.max(...replayLoads) };
