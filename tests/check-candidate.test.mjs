@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import * as nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
 import { checkFixtureDurationParity } from "../scripts/fixture-duration-parity.mjs";
+import { checkRecursiveCleanupRetries as scanRecursiveCleanup } from "../scripts/recursive-cleanup-check.mjs";
 import { firstUndeclaredIdentifier } from "../scripts/script-static-scope.mjs";
 import { checkModifiedSpecSemantics as directLint } from "../scripts/spec-semantic-lint.mjs";
 
@@ -92,12 +93,70 @@ test("recursive cleanup guard reports precise locations and only exempts one cal
   const messages = [];
   assert.equal((await checkRecursiveCleanupRetries(repo, { fail: message => messages.push(message) })).files, 4);
   assert.deepEqual(messages, [
-    "scripts/installers/cleanup.mjs:3: rm with recursive: true requires maxRetries",
-    "scripts/installers/cleanup.mjs:7: rmSync with recursive: true requires maxRetries",
-    "tests/agent-setup.test.mjs:6: rm with recursive: true requires maxRetries",
-    "tests/helpers/nested/cleanup.mjs:1: rmSync with recursive: true requires maxRetries",
-    "tests/helpers/simple-cleanup.mjs:1: rm with recursive: true requires maxRetries",
+    "scripts/installers/cleanup.mjs:3: rm",
+    "scripts/installers/cleanup.mjs:7: rmSync",
+    "tests/agent-setup.test.mjs:6: rm",
+    "tests/helpers/nested/cleanup.mjs:1: rmSync",
+    "tests/helpers/simple-cleanup.mjs:1: rm",
+  ].map(location => `${location} with recursive: true requires maxRetries as a positive integer or non-literal expression`));
+});
+
+test("recursive cleanup guard requires positive integer retry literals", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/cleanup.mjs", [
+    "await rm(root, { recursive: true, maxRetries: 0 });",
+    "fs.rmSync(root, { recursive: true, maxRetries: -1 });",
+    'fs["rmSync"](root, { ["recursive"]: true, ["maxRetries"]: (-0x2) });',
+    "await rm(root, { recursive: true, maxRetries: 1e-1 });",
+    "await rm(root, { recursive: true, maxRetries: 2, maxRetries: 0 });",
+    'await rm(root, { recursive: true, maxRetries: "1" });',
+    "await rm(root, { recursive: true, maxRetries: (-Infinity) });",
+    "await rm(root, { recursive: true, maxRetries: 1 });",
+    "await rm(root, { recursive: true, maxRetries: 0x2 });",
+    "await rm(root, { recursive: true, maxRetries: retryCount });",
+    "await rm(root, { recursive: true, maxRetries });",
+    "await rm(root, { recursive: true, maxRetries: retryCount + 1 });",
+    "await rm(root, { recursive: false, maxRetries: 0 });",
+  ].join("\n"));
+  for (const value of ["Infinity", "NaN", "undefined"]) {
+    await put(`tests/${value}.mjs`, `await rm(root, { recursive: true, maxRetries: ${value} });`);
+  }
+  const messages = [];
+  await checkRecursiveCleanupRetries(repo, { fail: message => messages.push(message) });
+  assert.deepEqual(messages.map(message => message.split(":").slice(0, 2).join(":")),
+    [...[1, 2, 3, 4, 5, 6, 7].map(line => `scripts/cleanup.mjs:${line}`),
+      "tests/Infinity.mjs:1", "tests/NaN.mjs:1", "tests/undefined.mjs:1"]);
+});
+
+test("extracted recursive cleanup scanner reads regular sources and reports timing headroom", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/nested/cleanup.mjs", "await rm(root, { recursive: true, maxRetries: 1 });");
+  await put("outside/ignored.mjs", "await rm(root, { recursive: true });");
+  const outside = path.join(repo, "outside");
+  await symlink(outside, path.join(repo, "scripts", "linked"), "junction");
+  await symlink(outside, path.join(repo, "tests"), "junction");
+  if (process.platform !== "win32") {
+    await symlink(path.join(outside, "ignored.mjs"), path.join(repo, "scripts", "linked.mjs"));
+    execFileSync("mkfifo", [path.join(repo, "scripts", "pipe.mjs")]);
+  }
+  const read = t.mock.fn(name => readFile(path.join(repo, name), "utf8"));
+  const fail = t.mock.fn();
+  const warn = t.mock.fn();
+  const times = [0, 100, 100, 201];
+  t.mock.method(performance, "now", () => times.shift());
+  const report = { fail, warn };
+  assert.deepEqual(await scanRecursiveCleanup(repo, report, read), { files: 1, durationMs: 100 });
+  assert.equal(warn.mock.callCount(), 0);
+  assert.deepEqual(await scanRecursiveCleanup(repo, report, read), { files: 1, durationMs: 101 });
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ["Recursive cleanup scan took 101 ms (100 ms headroom threshold)"],
   ]);
+  assert.deepEqual(fail.mock.calls.map(call => call.arguments), [
+    ["Expected a repository directory: tests"],
+    ["Expected a repository directory: tests"],
+  ]);
+  const regular = "scripts/nested/cleanup.mjs";
+  assert.deepEqual(read.mock.calls.map(call => call.arguments), [[regular], [regular]]);
 });
 
 test("candidate CLI audits its checkout when run from outside it", async t => {
@@ -139,7 +198,15 @@ test("candidate static scope reports the first undeclared identifier in packaged
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const now = performance.now.bind(performance);
+  const times = [0, 0, 101];
+  const clock = t.mock.method(performance, "now", () => times.shift() ?? now());
   const baseline = await run();
+  clock.mock.restore();
+  assert.deepEqual(baseline.headroomAlerts, [{
+    check: "recursive_cleanup_retries",
+    message: "Recursive cleanup scan took 101 ms (100 ms headroom threshold)",
+  }]);
   const passing = baseline.checks.find(({ name }) => name === "script_static_scope");
   assert.equal(passing?.status, "passed", JSON.stringify(baseline.failures));
   assert.equal(passing.files, 1);

@@ -6,8 +6,9 @@ Generate and verify the static well-known skill endpoint and Claude upload packa
 
 ## Ownership
 
-- `check-candidate.mjs` owns the read-only candidate gate, individual and combined active delta byte checks, documentation test paths, recursive cleanup retry checks, and scratch build and scanner orchestration. `project-openspec-spec.mjs` applies deltas in memory.
-- `matrix-parity.mjs` checks native CI matrices against static test assertions and provides the tokenizer shared with the candidate gate's script sink and recursive cleanup checks. The candidate gate supplies repository reads and YAML parsing.
+- `check-candidate.mjs` owns the read-only candidate gate, individual and combined active delta byte checks, documentation test paths, and scratch build and scanner orchestration. `project-openspec-spec.mjs` applies deltas in memory.
+- `recursive-cleanup-check.mjs` inventories regular `.mjs` sources in `scripts/` and `tests/`, checks recursive removal retry options, and reports scan time against the 100 ms headroom threshold. The candidate gate supplies source reads and includes timing warnings in `headroomAlerts`.
+- `matrix-parity.mjs` checks native CI matrices against static test assertions and provides the tokenizer shared with the script sink and recursive cleanup analyzers. The candidate gate supplies repository reads and YAML parsing.
 - `fixture-duration-parity.mjs` checks fixture registrations and calibrated worker totals in a bounded subprocess without running test bodies. `candidate-subprocess.mjs` owns candidate subprocess execution and export host-path probes.
 - `script-static-scope.mjs` analyzes source text for undeclared identifiers. The candidate gate owns script discovery, reads, and path diagnostics. The analyzer performs no filesystem access.
 - `build-well-known-skills.mjs` owns discovery, metadata validation, package inventory, and site generation.
