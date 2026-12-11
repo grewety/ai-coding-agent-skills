@@ -25,7 +25,7 @@ async function releaseSource(directory, source = root) {
   if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
   const entries = unreleased?.split("\n\n") ?? [];
-  const slugEntry = entries[1];
+  const slugEntry = entries.find((paragraph) => /Share string-only detection/.test(paragraph));
   assert.match(slugEntry ?? "", /^- Share string-only detection[\s\S]*1\.16\.4[\s\S]*1\.23\.5/u);
   const runnerEntry = entries.find((paragraph) => /Recognize confirmed runner-acquisition cancellations/.test(paragraph));
   assert.match(runnerEntry ?? "", /^- Recognize confirmed runner-acquisition cancellations[\s\S]*1\.14\.3[\s\S]*1\.23\.4/u);

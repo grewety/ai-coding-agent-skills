@@ -709,6 +709,39 @@ export function checkMatrixParity(repo, { fail }) {
   }
 }
 
+function checkFixtureDurationParity(repo, timeoutMs) {
+  const start = performance.now();
+  const files = ["tests/fixture-shards.json", "tests/fixture-durations.json", "tests/test-shards.mjs"];
+  const missing = files.find(file => !lstatSync(path.join(repo, file), { throwIfNoEntry: false }));
+  if (missing) return { status: "skipped", reason: `${missing} is absent` };
+  files.forEach(file => read(repo, file));
+  const dir = pathToFileURL(path.join(repo, "tests") + path.sep).href;
+  const code = [
+    'import { registerHooks } from "node:module";',
+    'import { readFileSync } from "node:fs";',
+    'const d = process.argv[1], j = f => JSON.parse(readFileSync(new URL(f, d), "utf8"));',
+    'const dur = j("fixture-durations.json"), run = d + "test-shards.mjs";',
+    'const legacy = new Set(["delivery-runtime.test.mjs","implementer-runtime.test.mjs","review-direct-receipts.test.mjs","review-direct-runtime.test.mjs","delivery-operations-supervisor.test.mjs"]);',
+    'const { fixtureNames } = await import(run); process.setMaxListeners(0); let s;',
+    'registerHooks({ resolve(sp, cx, next) { const r = next(sp, cx); return !r.url.startsWith(d) || r.url === run ? r : { ...r, url: r.url + "#" + s }; } });',
+    'all: for (const [f, w] of Object.entries(j("fixture-shards.json"))) {',
+    '  if (!/^[\\w.-]+\\.test\\.mjs$/u.test(f) || !Array.isArray(w) || !w.length) throw new Error("Invalid calibrated suite: " + f);',
+    '  s = f; globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: w.length };',
+    '  const n0 = fixtureNames().length; await import(d + f); const seen = new Set();',
+    '  for (const n of fixtureNames().slice(n0)) {',
+    '    const v = Object.hasOwn(dur, n) ? dur[n] : undefined;',
+    '    const err = seen.has(n) ? "duplicate registered fixture" : !legacy.has(f) && (!Number.isSafeInteger(v) || v <= 0) ? "missing or invalid duration for fixture" : "";',
+    '    if (err) { console.error(`${f}: ${err} ${JSON.stringify(n)}. Add the duration to tests/fixture-durations.json (and update tests/fixture-shards.json) or nest under an existing fixtureTest via await t.test(...).`); process.exitCode = 1; break all; }',
+    '    seen.add(n);',
+    '  }',
+    '}',
+  ].join("\n");
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  run(process.execPath, ["--test-name-pattern=(?!)", "--input-type=module", "--eval", code, dir], { cwd: repo, env, timeout: timeoutMs });
+  return { durationMs: Math.round(performance.now() - start) };
+}
+
 export async function checkCandidate({
   repo = fileURLToPath(new URL("..", import.meta.url)),
   base, skipBuild = false, skipOpenspec = false, skipHermes = false, timeoutMs,
@@ -768,6 +801,7 @@ export async function checkCandidate({
     await check("byte_caps", report => checkByteCaps(repo, report));
     await check("archive_projection", report => checkArchiveProjection(repo, report));
     await check("matrix_parity", report => checkMatrixParity(repo, report));
+    await check("fixture_duration_parity", () => checkFixtureDurationParity(repo, timeoutMs));
     await check("export_host_paths", ({ fail }) => {
       const files = collectExportFiles(repo, revision, timeoutMs);
       checkHostPaths(files, repo, timeoutMs).forEach(fail);

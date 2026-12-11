@@ -71,7 +71,7 @@ test("candidate static scope reports the first undeclared identifier in packaged
   const pkg = "skills/workflows/example";
   await put(`${pkg}/SKILL.md`, "---\nname: example\ndescription: Scope fixture.\nversion: 1.0.0\n---\n\n# Example\n");
   const script = `${pkg}/scripts/nested/wiki.mjs`;
-  await put(script, "export function main() {\n  return typeof SomeRuntimeGlobal;\n}\n");
+  await put(script, 'export function main(options) {\n  return typeof SomeRuntimeGlobal !== "undefined" && options.evidenceOption;\n}\n');
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
@@ -79,6 +79,9 @@ test("candidate static scope reports the first undeclared identifier in packaged
   const passing = baseline.checks.find(({ name }) => name === "script_static_scope");
   assert.equal(passing?.status, "passed", JSON.stringify(baseline.failures));
   assert.equal(passing.files, 1);
+  assert.deepEqual(baseline.checks.find(({ name }) => name === "fixture_duration_parity"), {
+    name: "fixture_duration_parity", status: "skipped", reason: "tests/fixture-shards.json is absent",
+  });
 
   await put(script, [
     "export function main(options) {",
@@ -109,6 +112,69 @@ test("candidate static scope reports the first undeclared identifier in packaged
       message: `${script}:2: Undeclared identifier '${name}'`,
     }]);
   }
+});
+
+test("candidate checks calibrated fixture registrations without executing test bodies", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, windowsHide: true });
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "Base");
+  await put("tests/fixture-shards.json", '{"first.test.mjs":[1],"second.test.mjs":[1]}');
+  await put("tests/test-shards.mjs", `
+    import test from "node:test";
+    const names = [];
+    export const fixtureNames = () => [...names];
+    export function fixtureTest(name, body) {
+      if (globalThis[Symbol.for("ai-coding-agent-skills fixture shard")]) names.push(name);
+      else test(name, body);
+    }
+  `);
+  await put("tests/shared.mjs", `
+    import { fixtureTest } from "./test-shards.mjs";
+    fixtureTest("shared", () => { throw new Error("fixture body ran"); });
+  `);
+  await put("tests/first.test.mjs", `
+    import test from "node:test";
+    import "./shared.mjs";
+    test("ordinary test", () => { throw new Error("ordinary test body ran"); });
+  `);
+  await put("tests/second.test.mjs", 'import "./shared.mjs";\n');
+
+  const run = async () => {
+    const { checks, failures } = await checkCandidate({
+      repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true,
+    });
+    const check = checks.find(({ name }) => name === "fixture_duration_parity");
+    const errors = failures.filter(({ check }) => check === "fixture_duration_parity").map(({ message }) => message);
+    return { check, errors };
+  };
+  for (const [label, durations] of [
+    ["missing", {}], ["zero", { shared: 0 }], ["fractional", { shared: 1.5 }], ["string", { shared: "1" }],
+  ]) await t.test(label, async () => {
+    await put("tests/fixture-durations.json", JSON.stringify(durations));
+    const { check, errors } = await run();
+    assert.equal(check?.status, "failed");
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /first\.test\.mjs: missing or invalid duration for fixture "shared"/);
+    assert.match(errors[0], /Add the duration to tests\/fixture-durations\.json .* or nest under an existing fixtureTest via await t\.test\(\.\.\.\)/);
+  });
+
+  await put("tests/fixture-durations.json", '{"shared":1}');
+  const passing = await run();
+  assert.equal(passing.check?.status, "passed", passing.errors.join("\n"));
+  assert.ok(Number.isInteger(passing.check.durationMs));
+
+  await put("tests/second.test.mjs", `
+    import "./shared.mjs";
+    import { fixtureTest } from "./test-shards.mjs";
+    fixtureTest("shared", () => { throw new Error("fixture body ran"); });
+  `);
+  const duplicate = await run();
+  assert.equal(duplicate.check?.status, "failed");
+  assert.match(duplicate.errors.join("\n"), /second\.test\.mjs: duplicate registered fixture "shared"/);
 });
 
 test("static scope resolves bindings, forward references, and property syntax", () => {
