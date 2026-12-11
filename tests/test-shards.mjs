@@ -190,7 +190,7 @@ export function spawnFixtureSync(executable, args, { input, encoding, ...options
     return { ...result, stdout: readFileSync(file("stdout"), encoding), stderr: readFileSync(file("stderr"), encoding) };
   } finally {
     for (const descriptor of descriptors) closeSync(descriptor);
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 }
 
@@ -444,7 +444,7 @@ export async function runTestFiles(filenames, args = [], {
     // Node sorts file paths, so ordinal wrapper paths preserve the job order.
     shardFiles = testFiles(filenames, root, timings);
   } catch (error) {
-    if (root) rmSync(root, { recursive: true, force: true });
+    if (root) rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
     process.stderr.write(`Using unsharded fixtures. ${error.message}\n`);
     for (const files of timings?.values() ?? []) files.length = 0;
     return native();
@@ -459,7 +459,7 @@ export async function runTestFiles(filenames, args = [], {
     return status;
   } finally {
     unlockDirectory(path.join(root, "git-templates"));
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 }
 

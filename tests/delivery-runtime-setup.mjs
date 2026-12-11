@@ -44,7 +44,7 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
       }
     }
     await restore(root);
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   });
   const profiles = { HOME: path.join(root, "home"), USERPROFILE: path.join(root, "profile"),
     XDG_CONFIG_HOME: path.join(root, "config") };

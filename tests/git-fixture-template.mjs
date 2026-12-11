@@ -52,7 +52,7 @@ export async function copyGitTemplate(key, destination, initialize) {
         await writeFile(path.join(staging, "meta.json"), JSON.stringify({ value }), { mode: 0o400 });
         await rename(staging, ready);
         return { directory: path.join(ready, "repo"), value };
-      } finally { await import("node:fs/promises").then(fs => fs.rm(lock, { recursive: true, force: true })); }
+      } finally { await import("node:fs/promises").then(fs => fs.rm(lock, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 })); }
     }
     const directory = await mkdtemp(path.join(await realpath(tmpdir()), "git-fixture-template-"));
     templateDirectories.add(directory);
@@ -79,6 +79,6 @@ process.once("exit", () => {
   };
   for (const directory of templateDirectories) {
     unlock(directory);
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 });
