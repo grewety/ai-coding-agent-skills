@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPaths, checkHostPaths, checkMatrixParity,
-  checkModifiedSpecSemantics, checkStaticContracts,
+  checkModifiedSpecSemantics, checkRecursiveCleanupRetries, checkStaticContracts,
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
@@ -39,6 +39,63 @@ async function fixture(t) {
   return { repo, put };
 }
 
+test("recursive cleanup guard accepts retries and ignores fixture text", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/installers/cleanup.mjs", [
+    'await rm(path.join(root, "a,b"), { recursive: true, force: true, maxRetries: 6 });',
+    'fs.rmSync(root, { "maxRetries": 6, "recursive": true });',
+    'await rm(root, { recursive: false });',
+    'await rm(root, removeOptions);',
+    '/* rm(root, { recursive: true }); */',
+    '// rmSync(root, { recursive: true });',
+    'const fixture = "rm(root, { recursive: true });";',
+    'const template = `rmSync(root, { recursive: true });`;',
+    'const pattern = /rm(root, { recursive: true });/;',
+  ].join("\r\n"));
+  await put("tests/agent-setup.test.mjs", [
+    "for (let attempt = 0; ; attempt++) {",
+    "  try {",
+    "    await rm(root, { recursive: true, force: true });",
+    "  } finally {}",
+    "}",
+  ].join("\n"));
+  await put("tests/helpers/example.txt", "rm(root, { recursive: true });\n");
+  const fail = t.mock.fn();
+  assert.equal(checkRecursiveCleanupRetries(repo, { fail }).files, 2);
+  assert.equal(fail.mock.callCount(), 0);
+});
+
+test("recursive cleanup guard reports precise locations and only exempts one call", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/installers/cleanup.mjs", [
+    "/* multiline",
+    "   comment */",
+    "await rm(",
+    '  path.join(root, "a,b"),',
+    "  { nested: { maxRetries: 6 }, recursive /* cleanup */ : true },",
+    ");",
+    'fs["rmSync"](root, { ["recursive"]: true, ...options });',
+  ].join("\r\n"));
+  await put("tests/agent-setup.test.mjs", [
+    "for (let attempt = 0; ; attempt++) {",
+    "  try {",
+    "    await rm(root, { recursive: true, force: true });",
+    "  } finally {}",
+    "}",
+    "      await rm(root, { recursive: true, force: true });",
+  ].join("\n"));
+  await put("tests/helpers/nested/cleanup.mjs",
+    'const result = `prefix ${rmSync(root, {recursive: true})}`;\n');
+  const messages = [];
+  assert.equal(checkRecursiveCleanupRetries(repo, { fail: message => messages.push(message) }).files, 3);
+  assert.deepEqual(messages, [
+    "scripts/installers/cleanup.mjs:3: rm with recursive: true requires maxRetries",
+    "scripts/installers/cleanup.mjs:7: rmSync with recursive: true requires maxRetries",
+    "tests/agent-setup.test.mjs:6: rm with recursive: true requires maxRetries",
+    "tests/helpers/nested/cleanup.mjs:1: rmSync with recursive: true requires maxRetries",
+  ]);
+});
+
 test("candidate CLI audits its checkout when run from outside it", async t => {
   const { repo: cwd, put } = await fixture(t);
   const report = "candidate report.json";
@@ -51,6 +108,7 @@ test("candidate CLI audits its checkout when run from outside it", async t => {
   assert.deepEqual(checks[0], { name: "repository", status: "passed", base });
   const scope = checks.find(({ name }) => name === "script_static_scope");
   assert.equal(scope?.status, "passed", JSON.stringify(failures));
+  assert.equal(checks.find(({ name }) => name === "recursive_cleanup_retries")?.status, "passed", JSON.stringify(failures));
   const packages = await discoverSkillPackages({ root });
   const expectedFiles = packages.flatMap(pkg => pkg.files.filter(file => /^scripts\/.*\.mjs$/.test(file)));
   assert.ok(expectedFiles.length > 0);

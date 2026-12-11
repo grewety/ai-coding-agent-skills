@@ -390,6 +390,105 @@ function checkScriptStaticScope(repo, packages, fail) {
   return { files, durationMs: Math.round(performance.now() - start) };
 }
 
+// Skip nested expressions while looking for an argument or property separator.
+const expressionClosers = new Map([["(", ")"], ["[", "]"], ["{", "}"]]);
+function cleanupExpressionEnd(tokens, start) {
+  const closers = [];
+  for (let index = start; index < tokens.length; index++) {
+    const { value } = tokens[index];
+    if (value.startsWith("`") && value.endsWith("${")) {
+      closers.push("`");
+    } else if (value.startsWith("}") && value.length > 1 && closers.at(-1) === "`") {
+      if (value.endsWith("`")) closers.pop();
+    } else if (expressionClosers.has(value)) {
+      closers.push(expressionClosers.get(value));
+    } else if (value === closers.at(-1)) {
+      closers.pop();
+    } else if (!closers.length && /^[,)}\]]$/.test(value)) {
+      return index;
+    }
+  }
+  return tokens.length;
+}
+
+function lintRecursiveCleanup(source, name, fail) {
+  const tokens = scriptTokens(source);
+  const at = index => tokens[index]?.value;
+  const removalMethods = new Set(["rm", "rmSync", '"rm"', '"rmSync"', "'rm'", "'rmSync'"]);
+  const outerRetryLine = name === "tests/agent-setup.test.mjs"
+    ? source.split(/\r\n|[\n\r\u2028\u2029]/u).findIndex((line, index, lines) =>
+      line.trim() === "await rm(root, { recursive: true, force: true });" &&
+      lines[index - 1]?.trim() === "try {" &&
+      lines[index - 2]?.trim() === "for (let attempt = 0; ; attempt++) {") + 1
+    : 0;
+  for (let index = 0; index < tokens.length; index++) {
+    const spelling = at(index);
+    if (!removalMethods.has(spelling)) continue;
+    const method = unquote(spelling);
+    let call = index + 1;
+    if (method !== spelling) {
+      if (at(index - 1) !== "[" || at(call) !== "]") continue;
+      call++;
+    }
+    if (at(call) === "?.") call++;
+    if (at(call) !== "(") continue;
+    const separator = cleanupExpressionEnd(tokens, call + 1);
+    if (at(separator) !== ",") continue;
+    let options = separator + 1;
+    while (at(options) === "(") options++;
+    if (at(options) !== "{") continue;
+    let recursive = false;
+    let retries = false;
+    let property = options + 1;
+    while (at(property) && at(property) !== "}") {
+      const end = cleanupExpressionEnd(tokens, property);
+      const computed = at(property) === "[" && at(property + 2) === "]" && /^["']/.test(at(property + 1));
+      const key = unquote(at(property + (computed ? 1 : 0)));
+      const afterKey = property + (computed ? 3 : 1);
+      if (at(afterKey) === ":") {
+        if (key === "recursive") recursive = at(afterKey + 1) === "true" && end === afterKey + 2;
+        if (key === "maxRetries") retries = true;
+      } else if (afterKey === end && key === "maxRetries") {
+        retries = true;
+      }
+      property = at(end) === "," ? end + 1 : end;
+      if (at(end) !== ",") break;
+    }
+    if (!recursive || retries || at(property) !== "}") continue;
+    const end = property + 1 + (options - separator - 1);
+    if (!tokens.slice(property + 1, end).every(token => token.value === ")")) continue;
+    if (at(end) !== ")" && at(end) !== ",") continue;
+    const { line } = tokens[index];
+    if (line === outerRetryLine) continue;
+    fail(`${name}:${line}: ${method} with recursive: true requires maxRetries`);
+  }
+}
+
+export function checkRecursiveCleanupRetries(repo, { fail }) {
+  const start = performance.now();
+  // An uninterrupted property list already proves maxRetries is present.
+  // Tokenize files with any other spelling, including comments between keys.
+  const needsTokens = /\brecursive\b(?=["']?\s*(?:\]\s*)?[:/])(?!\s*:\s*true\s*,\s*(?:force\s*:\s*(?:true|false)\s*,\s*)?maxRetries\s*:)/;
+  // Skip common calls whose simple path is followed immediately by either
+  // the closing parenthesis or an option list that already includes retries.
+  const needsCallInspection = /\brm(?:Sync)?\b(?=["']|\s*[(?/])(?!\s*\(\s*[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*(?:\)|,\s*\{\s*(?:(?:recursive|force)\s*:\s*(?:true|false)\s*,\s*)*maxRetries\s*:))/;
+  let files = 0;
+  for (const directory of ["scripts", "tests"]) {
+    const root = path.join(repo, directory);
+    const entry = lstatSync(root, { throwIfNoEntry: false });
+    if (!entry) continue;
+    if (!entry.isDirectory()) throw new Error(`Expected a repository directory: ${directory}`);
+    for (const file of filesBelow(root)) {
+      if (!file.endsWith(".mjs")) continue;
+      const name = `${directory}/${file}`;
+      const source = readFileSync(path.join(root, file), "utf8");
+      files++;
+      if (needsTokens.test(source) && needsCallInspection.test(source)) lintRecursiveCleanup(source, name, fail);
+    }
+  }
+  return { files, durationMs: Math.round(performance.now() - start) };
+}
+
 export function collectExportFiles(repo, base, timeout) {
   const changed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"], timeout));
   const tracked = new Set(list(git(repo, ["ls-files", "-z", "--", "tests"], timeout)));
@@ -619,6 +718,7 @@ export async function checkCandidate({
     return { base: revision };
   });
   if (revision) {
+    await check("recursive_cleanup_retries", report => checkRecursiveCleanupRetries(repo, report));
     let packages;
     await check("packages", async (report) => {
       packages = await discoverSkillPackages({ root: repo });

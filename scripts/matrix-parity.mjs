@@ -8,13 +8,15 @@ export function scriptTokens(source) {
   const interpolationDepths = [];
   const regexLiteral = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/[\r\n\\])+\/[a-z]*/y;
   const beforeRegex = new Set([undefined, "(", "[", "{", "=", ":", ",", ";", "!", "?", "&&", "||", "return", "throw", "=>"]);
+  const lineBreak = /\r\n|[\n\r\u2028\u2029]/gu;
+  let nextLineBreak = lineBreak.exec(source);
   let line = 1;
   for (let match; (match = next.exec(source));) {
     let value = match[0];
     if (!match[1]) {
       const depth = interpolationDepths.length - 1;
       const template = depth >= 0 || value === "`";
-      if (value === "`" || (value === "}" && interpolationDepths[depth] === 0)) {
+      if (value === "`" || (depth >= 0 && value === "}" && interpolationDepths[depth] === 0)) {
         if (value === "}") interpolationDepths.pop();
         templateChunk.lastIndex = next.lastIndex;
         const chunk = templateChunk.exec(source);
@@ -28,19 +30,24 @@ export function scriptTokens(source) {
       } else if (depth >= 0 && value === "}") {
         interpolationDepths[depth]--;
       }
-      const previous = tokens.at(-1)?.value;
-      const afterCase = previous === "case" && ![".", "?."].includes(tokens.at(-2)?.value);
-      if (value === "/" && (beforeRegex.has(previous) || previous?.endsWith("${") || afterCase)) {
-        regexLiteral.lastIndex = match.index;
-        const regex = regexLiteral.exec(source);
-        if (regex) {
-          value = regex[0];
-          next.lastIndex = regexLiteral.lastIndex;
+      if (value === "/") {
+        const previous = tokens.at(-1)?.value;
+        const afterCase = previous === "case" && ![".", "?."].includes(tokens.at(-2)?.value);
+        if (beforeRegex.has(previous) || previous?.endsWith("${") || afterCase) {
+          regexLiteral.lastIndex = match.index;
+          const regex = regexLiteral.exec(source);
+          if (regex) {
+            value = regex[0];
+            next.lastIndex = regexLiteral.lastIndex;
+          }
         }
       }
       tokens.push({ value, line, template });
     }
-    line += value.split(/\r\n|[\n\r\u2028\u2029]/u).length - 1;
+    while (nextLineBreak && nextLineBreak.index < next.lastIndex) {
+      line++;
+      nextLineBreak = lineBreak.exec(source);
+    }
   }
   return tokens;
 }
