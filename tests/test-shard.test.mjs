@@ -261,8 +261,8 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
       }
     }
   }
-  // Shard 6 on cf45ed26 modeled 172,000 ms of work and an 86,000 ms peak.
-  assert.ok(loads[5].sum <= 171_900, `Shard 6/6 median-weight sum: ${loads[5].sum} ms`);
+  // Pin both modeled bounds to the achieved Wave 82-A layout (0bde4a12).
+  assert.ok(loads[5].sum <= 171_800, `Shard 6/6 median-weight sum: ${loads[5].sum} ms`);
   assert.ok(loads[5].peak <= 85_900, `Shard 6/6 median-weight two-lane peak: ${loads[5].peak} ms`);
 });
 
