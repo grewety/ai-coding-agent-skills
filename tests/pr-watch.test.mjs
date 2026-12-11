@@ -139,7 +139,6 @@ test('PR watch retries allowlisted status codes and transport diagnostics from g
   for (const error of [
     ...[499, 502, 503, 504].map(ghHttpError),
     Object.assign(new Error('request failed'), { code: 'ETIMEDOUT' }),
-    Object.assign(new Error('request failed'), { code: 'EOF' }),
     ...['read ECONNRESET', 'getaddrinfo EAI_AGAIN', 'net/http: TLS handshake timeout',
       'Post "https://api.github.com/graphql": EOF\n'].map(stderr =>
       Object.assign(new Error('Command failed: gh api graphql'), { code: 1, stderr })),
@@ -156,6 +155,7 @@ test('PR watch fails closed immediately on permanent poll errors', async () => {
     ...[401, 403, 404, 422].map(ghHttpError),
     new SyntaxError('Invalid JSON containing "HTTP 502"'),
     Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }),
+    Object.assign(new Error('Command failed: gh api graphql'), { code: 'EOF', stderr: 'gh: permission denied\n' }),
   ]) {
     const { result, sleeps } = await watchPolls([error]);
     assert.equal(result.state, 'unverified');
@@ -176,6 +176,17 @@ test('PR watch rejects HTTP statuses found only in the command error message', a
       assert.deepEqual(sleeps, []);
     }
   }
+});
+
+test('PR watch retries stderr transport failures when the command message echoes a permanent HTTP status', async () => {
+  const error = Object.assign(new Error('Command failed: gh pr view "HTTP 403"'), {
+    code: 1,
+    stderr: 'Post "https://api.github.com/graphql": EOF\n',
+  });
+  const { result, sleeps } = await watchPolls([error, 'success']);
+  assert.equal(result.state, 'complete');
+  assert.equal(result.observations, 2);
+  assert.deepEqual(sleeps, [1000]);
 });
 
 test('PR watch rejects command failures that echo transport tokens in the repository name', async () => {
