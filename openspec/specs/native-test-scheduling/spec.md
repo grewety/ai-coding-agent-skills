@@ -242,20 +242,21 @@ The command SHALL initially assign whole files to the least-loaded eligible shar
 
 #### Scenario: Balance six Blacksmith Windows shards
 
-- **WHEN** partitioning 75 files into six Blacksmith Windows shards
+- **WHEN** assigning 75 files to six Blacksmith Windows shards
 - **THEN** existing separations hold
-- **AND** Protected Finish runs apart from Delivery Runtime, Task-Guided PR-fix lineage, Implementer Runtime, and Gate Capture
-- **AND** Low-Touch Delivery runs apart from Delivery Operations and OpenSpec Orchestration Core
-- **AND** per-shard median sums and two-lane peaks cap at 177 s and 90 s
-- **AND** the highest sum is at most 1.03 times the lowest
-- **AND** hosted Wave 57–59 peak/sum caps (ms) are 197,234/394,402, 197,604/394,843, and 186,163/371,190 in order
-- **AND** Blacksmith Wave 71 peak/sum caps (ms) are 92,000/182,000, 90,000/178,000, and 102,000/195,000 in order
-- **AND** a Wave 71 run/ceiling count mismatch is a descriptive error
-- **AND** Windows 8-shard and both macOS layouts match the baseline
-- **AND** Task-Guided lineage runs apart from Local Profile Installation, and Supervisor runs apart from Finish Credits
+- **AND** Protected Finish runs apart from Delivery Runtime, Task-Guided lineage, Implementer Runtime and Gate Capture
+- **AND** Low-Touch Delivery runs apart from Delivery Operations and Orchestration Core
+- **AND** median-weight sum/peak caps are 177 s/90 s, with max/min sum ≤ 1.03
+- **AND** hosted Wave 57–59 peak/sum caps (ms) are 197234/394402, 197604/394843 and 186163/371190
+- **AND** Blacksmith Wave 71 peak/sum caps (ms) are 92000/182000, 90000/178000 and 102000/195000
+- **AND** a Wave 71 run/ceiling count mismatch gives a descriptive error
+- **AND** Windows 8-shard and both macOS layouts match baseline
+- **AND** Task-Guided lineage and Local Profile Installation run apart
 - **AND** Finish Credits, Implementer Claims and Local Profile Installation run outside shard 4
-- **AND** Candidate Check and Gate Capture run on shards 1–3, apart from Supervisor and Goal-First lineage, respectively
-- **AND** median sums and two-lane peaks on shards 4 and 6 are at most 101% of the respective maxima of the other shards
+- **AND** Candidate Check and Gate Capture run on shards 1–3, apart from Supervisor and Goal-First lineage respectively
+- **AND** Supervisor runs apart from Finish Credits
+- **AND** shards 1, 2 and 5 receive subprocess suites from shard 4
+- **AND** shard 4 and 6 sum/peak caps are 175.5 s/88.5 s and 101% of each metric's six-shard mean, six-shard median and other four shards' maximum
 
 #### Scenario: Separate macOS hotspots
 
@@ -658,7 +659,7 @@ to pass when the native route is selected.
 
 ### Requirement: Blacksmith Windows replay seed validation
 
-The six-shard Windows scheduler SHALL validate every seed against caller hotspot rules before placement.
+The six-shard Windows scheduler SHALL check seeds before placement and preserve built-in and caller hotspot rules through refinement.
 
 #### Scenario: Reject conflicting seeds
 
