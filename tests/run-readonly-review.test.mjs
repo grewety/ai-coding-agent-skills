@@ -648,6 +648,15 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     });
   }
 
+  await t.test("skips the default refresh when explicitly disabled with false", async () => {
+    await writeFile(file, JSON.stringify({ claudeAiOauth: { accessToken: "expired-token", expiresAt: now } }));
+    await assert.rejects(runReview([...args, "--host-auth"], {
+      hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now, platform: "linux", refreshOAuth: false,
+      resolveExecutable: () => assert.fail("resolved an executable with refresh disabled"),
+      launch: () => assert.fail("launched with an expired credential"),
+    }), guidance);
+  });
+
   const credentials = (accessToken, expiresAt) => JSON.stringify({ claudeAiOauth: { accessToken, expiresAt } });
   const expired = credentials("expired-token", now);
   const valid = credentials("fresh-token", now + 60_000);
@@ -726,6 +735,37 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
       queueMicrotask(() => child.emit("exit", 0));
       return child;
     });
+  });
+
+  await t.test("forwards only external absolute PATH, temp, and TLS CA paths", async () => {
+    const externalGit = path.join(root, "external-git-env");
+    const gitAlias = path.join(root, "git-env-alias");
+    const repoAlias = path.join(root, "repo-env-alias");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    await mkdir(externalGit);
+    await symlink(externalGit, gitAlias, linkType);
+    await symlink(repo, repoAlias, linkType);
+    const pathVars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "TEMP", "TMP"];
+    const blocked = ["relative", "", path.join(repo, "bin"), gitDir, externalGit,
+      path.join(repoAlias, "missing"), path.join(gitAlias, "missing")];
+    const externalPaths = [root, config];
+    const refresh = (hostEnv, expected) => refreshHostOAuth({ config, signal: new AbortController().signal }, {
+      excluded: [repo, gitDir, gitAlias], resolveExecutable: () => executable, hostEnv,
+      spawnRefresh(_executable, _args, launch) {
+        assert.deepEqual(launch.env, { CLAUDE_CONFIG_DIR: config, ...expected });
+        const child = new EventEmitter();
+        queueMicrotask(() => child.emit("exit", 0));
+        return child;
+      },
+    });
+    for (const value of blocked) {
+      await refresh({ PATH: value,
+        ...Object.fromEntries(pathVars.map(name => [name, value])) }, {});
+    }
+    const safeVars = Object.fromEntries(pathVars.map(name => [name,
+      name.endsWith("CERTS") || name.endsWith("FILE") ? path.join(config, "ca.pem") : config]));
+    await refresh({ PATH: [root, ...blocked, config].join(path.delimiter), ...safeVars },
+      { PATH: externalPaths.join(path.delimiter), ...safeVars });
   });
 
   await t.test("refuses a default refresh executable in the checkout", async () => {

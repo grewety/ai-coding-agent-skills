@@ -566,7 +566,7 @@ async function untilAborted(signal, operation) {
   }
 }
 
-async function canonicalProfile(directory) {
+async function canonicalAncestorPath(directory) {
   try {
     return await realpath(directory);
   } catch (error) {
@@ -577,7 +577,7 @@ async function canonicalProfile(directory) {
       if (missing.code !== "ENOENT") throw missing;
     });
     if (entry) throw error;
-    return path.join(await canonicalProfile(parent), path.basename(directory));
+    return path.join(await canonicalAncestorPath(parent), path.basename(directory));
   }
 }
 
@@ -585,20 +585,40 @@ export async function refreshHostOAuth({ config, signal }, { excluded, resolveEx
   const executable = resolveExecutable("claude", { excluded });
   const requested = path.resolve(config);
   const [configDir, ...canonicalExcluded] = await untilAborted(signal, () =>
-    Promise.all([canonicalProfile(requested), ...excluded.map(root => realpath(root))]));
-  need(path.isAbsolute(executable) && [...excluded, ...canonicalExcluded].every(root =>
+    Promise.all([canonicalAncestorPath(requested), ...excluded.map(root => realpath(root))]));
+  const excludedRoots = [...excluded, ...canonicalExcluded];
+  need(path.isAbsolute(executable) && excludedRoots.every(root =>
     separate(root, executable) && !within(root, requested) && !within(root, configDir)),
     "Host refresh requires an external executable and profile");
+  const cwd = path.dirname(executable);
   const env = { CLAUDE_CONFIG_DIR: configDir };
   for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
-    "PATH", "TEMP", "TMP", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
-    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
+    "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"]) {
     if (hostEnv[name] !== undefined) env[name] = hostEnv[name];
   }
+  const externalPath = async value => {
+    if (!value || !path.isAbsolute(value)) return;
+    // A drive-less rooted Windows path uses the refresh child's drive.
+    const absolute = process.platform === "win32" && path.parse(value).root.length === 1
+      ? path.resolve(cwd, value) : value;
+    const canonical = await canonicalAncestorPath(absolute).catch(() => undefined);
+    if (canonical && excludedRoots.every(root => !within(root, absolute) && !within(root, canonical))) {
+      return absolute;
+    }
+  };
+  await untilAborted(signal, async () => {
+    const entries = await Promise.all((hostEnv.PATH ?? "").split(path.delimiter).map(externalPath));
+    const searchPath = entries.filter(Boolean).join(path.delimiter);
+    if (searchPath) env.PATH = searchPath;
+    for (const name of ["TEMP", "TMP", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
+      const value = await externalPath(hostEnv[name]);
+      if (value) env[name] = value;
+    }
+  });
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawnRefresh(executable, [...refreshArgs], {
-      cwd: path.dirname(executable), env,
+      cwd, env,
       stdio: ["ignore", "ignore", "ignore"], windowsHide: true,
     });
     let grace;
@@ -642,7 +662,7 @@ async function hostOAuthToken(hostEnv, now, platform, defaultRefresh, refreshOAu
   const command = 'claude -p "Reply with OK." --tools "" --disallowedTools "mcp__*" --permission-mode plan --no-session-persistence';
   const guidance = `Expired host OAuth credentials. ${windows ? "In Command Prompt, run" : "Run"} ${command} ` +
     `${windows ? "< NUL" : "< /dev/null"}, or run claude auth login.`;
-  if (refreshOAuth !== null) {
+  if (refreshOAuth === undefined || refreshOAuth) {
     const controller = new AbortController();
     const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
     const timer = setTimeout(() => controller.abort(), 10_000);

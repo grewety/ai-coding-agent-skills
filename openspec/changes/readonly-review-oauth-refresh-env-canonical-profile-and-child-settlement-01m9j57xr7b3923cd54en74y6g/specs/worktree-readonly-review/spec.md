@@ -15,6 +15,7 @@ The runner SHALL verify the canonical host profile, pass only allowed environmen
 
 - **WHEN** starting the default refresh child
 - **THEN** the runner forwards only the canonical profile and defined host home, application data, system root, `PATH`, `TEMP`, `TMP`, HTTP and HTTPS proxy and bypass variables in uppercase and lowercase, and `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`
+- **AND** forwarded `PATH` entries, temp paths, and TLS CA paths are absolute and remain outside the review checkout and both Git metadata directories after canonical resolution
 - **AND** unrelated variables, API keys, and OAuth token overrides are excluded from the child environment
 
 #### Scenario: Settle a cancelled refresh
