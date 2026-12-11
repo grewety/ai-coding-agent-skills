@@ -9,9 +9,11 @@ import { buildCodexLaunch, smokeCheck } from "../skills/autonomous-ai-agents/aut
 import { checkoutStatus } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 
+const removeTempDirOptions = { recursive: true, maxRetries: 6, retryDelay: 50 };
+
 async function fixture(t, { linked = false } = {}) {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "sandbox-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { ...removeTempDirOptions, force: true }));
   const p = (...names) => path.join(root, ...names);
   const checkout = p("operator-home", "src", "checkout");
   const workspace = linked ? p("operator-home", "src", "linked") : checkout;
@@ -136,7 +138,7 @@ test("project discovery stops at the checkout marker and rejects project-local s
     if (entry.endsWith(".toml") || entry.endsWith(".json")) await writeFile(file, "synthetic project setting");
     else await mkdir(file, { mode: 0o700 });
     await assert.rejects(launch(), /project-local Codex settings/);
-    await rm(file, { recursive: true });
+    await rm(file, removeTempDirOptions);
   }
 });
 
@@ -155,7 +157,7 @@ test("the isolated profile allows only built-in skills and still rejects dedicat
     if (name === "rules") await mkdir(entry);
     else await writeFile(entry, "synthetic dedicated profile setting");
     await assert.rejects(launch(), /Dedicated Codex home has ambient configuration/, name);
-    await rm(entry, { recursive: true });
+    await rm(entry, removeTempDirOptions);
   }
 });
 
@@ -188,7 +190,7 @@ test("the isolated profile rejects other skills directory layouts", async (t) =>
     }],
   ]) {
     await t.test(name, async (t) => {
-      t.after(() => rm(skills, { recursive: true }));
+      t.after(() => rm(skills, removeTempDirOptions));
       await setup();
       await assert.rejects(launch(), /Dedicated Codex home has ambient configuration or discoverable skills/);
     });
