@@ -30,18 +30,49 @@ function runShardCli(args) {
   return runCli(["--shard", ...args]);
 }
 
+function assertSuccessfulOutput({ status, stderr, stdout }) {
+  assert.equal(status, 0, stderr);
+  return stdout;
+}
+
+function partitionInventory(total, platform, options) {
+  return partitionTestFiles(allTestFiles, total, platform, options);
+}
+
+function assertCompleteLayout(shards, total, platform) {
+  assert.equal(shards.length, total);
+  assert.equal(shards.flat().length, 75);
+  assert.deepEqual(shards.flat().sort(), allTestFiles);
+  assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), total, platform), shards);
+}
+
+function shardIndex(shards, file) {
+  return shards.findIndex(files => files.includes(file));
+}
+
+function assertSeparated(shards, cohort) {
+  const placements = cohort.map(file => shardIndex(shards, file));
+  assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${cohort.join(", ")}`);
+  assert.equal(new Set(placements).size, cohort.length, `Co-located hotspots: ${cohort.join(", ")}`);
+}
+
+function runFixtureCode(code, env = { ...process.env }) {
+  delete env.NODE_TEST_CONTEXT;
+  return spawnSync(process.execPath, ["--input-type=module", "--eval", code], { encoding: "utf8", env });
+}
+
 test("the npm test:shard script points to the shard CLI", () => {
   assert.equal(packageManifest.scripts["test:shard"], "node scripts/test-shard.mjs");
 });
 
 for (const total of [1, 2, 3, 4, 6, 8]) {
   test(`partitioning into ${total} shard(s) covers the complete inventory exactly once`, () => {
-    const shards = partitionTestFiles(allTestFiles, total);
+    const shards = partitionInventory(total);
     assert.equal(shards.length, total);
     assert.deepEqual(shards, partitionTestFiles([...allTestFiles].reverse(), total));
     assert.deepEqual(shards.flat().sort(), allTestFiles);
     for (const platform of ["linux", "darwin", "win32"]) {
-      const assigned = partitionTestFiles(allTestFiles, total, platform);
+      const assigned = partitionInventory(total, platform);
       assert.deepEqual(assigned, partitionTestFiles([...allTestFiles].reverse(), total, platform));
       assert.deepEqual(assigned.flat().sort(), allTestFiles, platform);
       assert.ok(assigned.every(files => files.length > 0), platform);
@@ -50,9 +81,7 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
     for (const [index, filenames] of shards.entries()) {
       assert.ok(filenames.length > 0);
       const args = [`${index + 1}/${total}`, "--list", "--json"];
-      const { status, stderr, stdout } = runShardCli(args);
-      assert.equal(status, 0, stderr);
-      assert.deepEqual(JSON.parse(stdout), filenames);
+      assert.deepEqual(JSON.parse(assertSuccessfulOutput(runShardCli(args))), filenames);
     }
   });
 
@@ -61,7 +90,7 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
       const weights = new Map(allTestFiles.map(name => [name, estimateShardFileDuration(name, platform, total)]));
       const average = [...weights.values()].reduce((sum, duration) => sum + duration, 0) / total;
       const lowerBound = Math.max(average, ...weights.values());
-      const loads = partitionTestFiles(allTestFiles, total, platform)
+      const loads = partitionInventory(total, platform)
         .map(files => files.reduce((sum, name) => sum + weights.get(name), 0));
       assert.ok(Math.max(...loads) <= 1.15 * lowerBound, `${platform} estimated loads: ${loads.join(", ")}`);
     }
@@ -76,79 +105,108 @@ const directReviewSuites = ["review-direct-receipts.test.mjs", "review-direct-ru
 const briefsSuite = "delivery-operations-briefs.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
 const readonlySuite = "run-readonly-review.test.mjs";
-const calibratedSuites = ["delivery-operations.test.mjs", "protected-finish.test.mjs"];
+const protectedFinish = "protected-finish.test.mjs";
+const supervisorSuite = "delivery-operations-supervisor.test.mjs";
+const incrementalReview = "review-incremental.test.mjs";
+const deliveryRuntime = "delivery-runtime.test.mjs";
+const deliveryOperations = "delivery-operations.test.mjs";
+const operatorWorkflow = "operator-workflow.test.mjs";
+const openspecIntegration = "openspec-integration.test.mjs";
+const gateCapture = "gate-capture.test.mjs";
+const candidateReview = "review-candidate.test.mjs";
+const recordContainment = "record-io-containment.test.mjs";
+const localInstallation = "local-profile-installation.test.mjs";
+const calibratedSuites = [deliveryOperations, protectedFinish];
 const wave55Hotspots = [
-  "delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs",
-  "review-candidate.test.mjs", readonlySuite,
+  deliveryOperations, supervisorSuite,
+  candidateReview, readonlySuite,
 ];
 const wave41TailCohorts = {
   win32: [
     // PR #428, Windows jobs 8/8 and 6/8.
-    [briefsSuite, "review-incremental.test.mjs", "review-candidate.test.mjs", "documentation.test.mjs"],
-    [readonlySuite, "delivery-operations-supervisor.test.mjs", directReviewSuites[0]],
+    [briefsSuite, incrementalReview, candidateReview, "documentation.test.mjs"],
+    [readonlySuite, supervisorSuite, directReviewSuites[0]],
   ],
   // PR #428, macOS job 1/4.
   darwin: [[lowTouchSuite, directReviewSuites[0], lineageSuites[0]]],
 };
 const wave42TailCohorts = {
   win32: [
-    ["protected-finish.test.mjs", "delivery-operations-supervisor.test.mjs", "review-incremental.test.mjs"],
-    [lowTouchSuite, "delivery-runtime.test.mjs"],
+    [protectedFinish, supervisorSuite, incrementalReview],
+    [lowTouchSuite, deliveryRuntime],
   ],
-  darwin: [["operator-workflow.test.mjs", directReviewSuites[0]]],
+  darwin: [[operatorWorkflow, directReviewSuites[0]]],
 };
 const wave43TailCohorts = {
   win32: [
     [readonlySuite, lineageSuites[0]],
-    ["openspec-integration.test.mjs", "delivery-operations-supervisor.test.mjs", "delivery-operations.test.mjs"],
-    ["delivery-runtime.test.mjs", "delivery-operations.test.mjs"],
+    [openspecIntegration, supervisorSuite, deliveryOperations],
+    [deliveryRuntime, deliveryOperations],
     [lineageSuites[1], "documentation.test.mjs"],
   ],
   darwin: [
-    ["protected-finish.test.mjs", lowTouchSuite],
-    ["protected-finish.test.mjs", lineageSuites[1]],
-    [readonlySuite, "operator-workflow.test.mjs"],
+    [protectedFinish, lowTouchSuite],
+    [protectedFinish, lineageSuites[1]],
+    [readonlySuite, operatorWorkflow],
   ],
 };
 const wave48WindowsHotspots = [
-  "operator-workflow.test.mjs",
-  "review-incremental.test.mjs",
+  operatorWorkflow,
+  incrementalReview,
   readonlySuite,
   lineageSuites[1],
 ];
 const hotspotPairs = {
-  win32: [["delivery-operations-briefs.test.mjs", "openspec-integration.test.mjs"]],
+  win32: [[briefsSuite, openspecIntegration]],
   darwin: [
-    ["review-direct-runtime.test.mjs", "delivery-runtime.test.mjs"],
-    ["low-touch-delivery.test.mjs", lineageSuites[1]],
+    [directReviewSuites[1], deliveryRuntime],
+    [lowTouchSuite, lineageSuites[1]],
+  ],
+};
+const hotspotNeighbors = {
+  win32: [
+    [deliveryRuntime, [briefsSuite, protectedFinish, ...lineageSuites]],
+    [incrementalReview, [openspecIntegration, directReviewSuites[0]]],
+    [openspecIntegration, [directReviewSuites[0]]],
+    [lowTouchSuite, [operatorWorkflow, lineageSuites[1], readonlySuite,
+      protectedFinish, briefsSuite, lineageSuites[0], openspecIntegration]],
+  ],
+  darwin: [
+    [briefsSuite, [supervisorSuite]],
+    [directReviewSuites[1], lineageSuites],
+    [deliveryRuntime, [incrementalReview, lineageSuites[1]]],
+    [lowTouchSuite, [operatorWorkflow]],
+    [protectedFinish, directReviewSuites],
+    [candidateReview, [deliveryOperations, supervisorSuite, readonlySuite]],
+    [readonlySuite, [incrementalReview, lowTouchSuite, directReviewSuites[0], lineageSuites[1]]],
   ],
 };
 // Retained separations from the Wave 22 native tails.
 const formerTailCohorts = {
   win32: [
-    ["delivery-operations-briefs.test.mjs", "review-direct-runtime.test.mjs"],
-    ["low-touch-delivery.test.mjs", "delivery-operations-supervisor.test.mjs"],
+    [briefsSuite, directReviewSuites[1]],
+    [lowTouchSuite, supervisorSuite],
   ],
   darwin: [],
 };
 const wave23TailCohorts = {
   win32: [
-    ["delivery-operations-briefs.test.mjs", "review-direct-receipts.test.mjs", "delivery-operations.test.mjs"],
-    ["delivery-runtime.test.mjs", "delivery-operations-supervisor.test.mjs"],
+    [briefsSuite, directReviewSuites[0], deliveryOperations],
+    [deliveryRuntime, supervisorSuite],
   ],
   darwin: [
-    ["review-direct-runtime.test.mjs", "low-touch-delivery.test.mjs"],
-    ["review-incremental.test.mjs", "protected-finish.test.mjs"],
+    [directReviewSuites[1], lowTouchSuite],
+    [incrementalReview, protectedFinish],
   ],
 };
 const wave25TailCohorts = {
   win32: [
-    ["delivery-operations-briefs.test.mjs", "item55-pr-fix-lineage-task-guided.test.mjs"],
-    ["delivery-operations-briefs.test.mjs", "gate-capture.test.mjs"],
+    [briefsSuite, "item55-pr-fix-lineage-task-guided.test.mjs"],
+    [briefsSuite, gateCapture],
   ],
   darwin: [
-    ["review-incremental.test.mjs", "low-touch-delivery.test.mjs"],
-    ["review-incremental.test.mjs", "delivery-operations-briefs.test.mjs"],
+    [incrementalReview, lowTouchSuite],
+    [incrementalReview, briefsSuite],
   ],
 };
 
@@ -171,48 +229,38 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
 }
 
 test("the two-shard Blacksmith macOS layout covers the full inventory and keeps hotspot pairs apart", () => {
-  const shards = partitionTestFiles(allTestFiles, 2, "darwin");
-  assert.equal(shards.length, 2);
-  assert.equal(shards.flat().length, 75);
-  assert.deepEqual(shards.flat().sort(), allTestFiles);
-  assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 2, "darwin"), shards);
-  const shardOf = name => shards.findIndex(files => files.includes(name));
-  for (const [left, right] of [
-    ["item55-pr-fix-lineage-goal-first.test.mjs", "item55-pr-fix-lineage-task-guided.test.mjs"],
-    ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"],
-    ["protected-finish.test.mjs", "low-touch-delivery.test.mjs"],
-    ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs"],
+  const shards = partitionInventory(2, "darwin");
+  assertCompleteLayout(shards, 2, "darwin");
+  for (const cohort of [
+    lineageSuites,
+    directReviewSuites,
+    [protectedFinish, lowTouchSuite],
+    [deliveryOperations, supervisorSuite],
   ]) {
-    assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
-    assert.notEqual(shardOf(left), shardOf(right), `${left} and ${right} share a shard`);
+    assertSeparated(shards, cohort);
   }
   assertShardBalance(shards, "darwin", 1.005, 125_000, 0);
 });
 
 test("six Blacksmith Windows shards cover the full inventory and keep hotspot cohorts apart", () => {
-  const shards = partitionTestFiles(allTestFiles, 6, "win32");
-  assert.equal(shards.length, 6);
-  assert.equal(shards.flat().length, 75);
-  assert.deepEqual(shards.flat().sort(), allTestFiles);
-  assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 6, "win32"), shards);
-  const wave69Hotspots = ["protected-finish.test.mjs", lowTouchSuite, readonlySuite];
-  const wave71Hotspots = [lineageSuites[1], "delivery-operations-briefs.test.mjs",
+  const shards = partitionInventory(6, "win32");
+  assertCompleteLayout(shards, 6, "win32");
+  const wave69Hotspots = [protectedFinish, lowTouchSuite, readonlySuite];
+  const wave71Hotspots = [lineageSuites[1], briefsSuite,
     "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"];
   for (const cohort of [wave69Hotspots, wave71Hotspots, wave55Hotspots, wave48WindowsHotspots,
-    directReviewSuites, lineageSuites, [lowTouchSuite, "review-candidate.test.mjs"],
-    ["protected-finish.test.mjs", "delivery-runtime.test.mjs"],
-    ["protected-finish.test.mjs", lineageSuites[1]],
-    ["protected-finish.test.mjs", "implementer-runtime.test.mjs"],
-    ["protected-finish.test.mjs", "gate-capture.test.mjs"],
-    [lowTouchSuite, "delivery-operations.test.mjs"],
-    [lineageSuites[1], "local-profile-installation.test.mjs"],
-    ["delivery-operations-supervisor.test.mjs", "item55-finish-credits.test.mjs"],
-    ["delivery-operations-supervisor.test.mjs", "check-candidate.test.mjs"],
-    [lineageSuites[0], "gate-capture.test.mjs"],
+    directReviewSuites, lineageSuites, [lowTouchSuite, candidateReview],
+    [protectedFinish, deliveryRuntime],
+    [protectedFinish, lineageSuites[1]],
+    [protectedFinish, "implementer-runtime.test.mjs"],
+    [protectedFinish, gateCapture],
+    [lowTouchSuite, deliveryOperations],
+    [lineageSuites[1], localInstallation],
+    [supervisorSuite, "item55-finish-credits.test.mjs"],
+    [supervisorSuite, "check-candidate.test.mjs"],
+    [lineageSuites[0], gateCapture],
     [lowTouchSuite, "openspec-orchestration-core.test.mjs"]]) {
-    const placements = cohort.map(name => shards.findIndex(files => files.includes(name)));
-    assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
-    assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
+    assertSeparated(shards, cohort);
   }
   assertShardBalance(shards, "win32", 1.03, 90_000, 0);
   const summedWork = shards.map(files => files.reduce((total, file) => total + blacksmithWindows.weightsMs[file], 0));
@@ -220,7 +268,7 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
 });
 
 test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6", () => {
-  const shards = partitionTestFiles(allTestFiles, 6, "win32");
+  const shards = partitionInventory(6, "win32");
   for (const [shard, file] of [
     [1, "evidence-retention.test.mjs"],
     [1, directReviewSuites[0]],
@@ -231,10 +279,10 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
     assert.ok(shards[shard - 1].includes(file), `${file} should run on shard ${shard}/6`);
   }
   const firstThreeShards = shards.slice(0, 3).flat();
-  for (const file of ["check-candidate.test.mjs", "gate-capture.test.mjs"]) {
+  for (const file of ["check-candidate.test.mjs", gateCapture]) {
     assert.ok(firstThreeShards.includes(file), `${file} should run on shards 1–3`);
   }
-  for (const file of ["item55-finish-credits.test.mjs", "implementer-claims.test.mjs", "local-profile-installation.test.mjs"]) {
+  for (const file of ["item55-finish-credits.test.mjs", "implementer-claims.test.mjs", localInstallation]) {
     assert.ok(!shards[3].includes(file), `${file} should run outside shard 4/6`);
   }
   const loads = shards.map(files => {
@@ -270,25 +318,25 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
 test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights change the layout", () => {
   const { weightsMs } = blacksmithWindows;
   const originalWeights = new Map(Object.entries(weightsMs));
-  const baseline = partitionTestFiles(allTestFiles, 6, "win32");
+  const baseline = partitionInventory(6, "win32");
   for (const [file, delta] of [
-    ["record-io-containment.test.mjs", -250],
+    [recordContainment, -250],
     ["bounded-worker.test.mjs", 250],
-    ["local-profile-installation.test.mjs", -1_000],
+    [localInstallation, -1_000],
     ["evidence-retention.test.mjs", 1_000],
     ["agent-setup.test.mjs", -2_500],
     ["publishing.test.mjs", 2_500],
   ]) {
     const blacksmithWindowsWeights = new Map(originalWeights);
     blacksmithWindowsWeights.set(file, originalWeights.get(file) + delta);
-    const shards = partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsWeights });
+    const shards = partitionInventory(6, "win32", { blacksmithWindowsWeights });
     const context = `Changing ${file} by ${delta} ms`;
     assert.notDeepEqual(shards, baseline, `${context} should change the layout`);
     assert.deepEqual(shards.flat().sort(), allTestFiles, `${context} should preserve coverage`);
     assert.ok(shards[4].includes("test-shard.test.mjs"), `${context} moved the scheduling suite`);
   }
   assert.deepEqual(weightsMs, Object.fromEntries(originalWeights));
-  assert.deepEqual(partitionTestFiles(allTestFiles, 6, "win32"), baseline);
+  assert.deepEqual(partitionInventory(6, "win32"), baseline);
 });
 
 // Fingerprints of the exact ordered assignments retained by the Wave 85 audit.
@@ -299,7 +347,7 @@ for (const [platform, total, expected] of [
   ["darwin", 4, "b163ee82b4ea35a0d99acbfa0384cdb7a4feb85dae54e3a73eabdb9c1d04bc45"],
 ]) {
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
-    const shards = partitionTestFiles(allTestFiles, total, platform);
+    const shards = partitionInventory(total, platform);
     assert.deepEqual(shards.flat().sort(), allTestFiles);
     assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), total, platform), shards);
     assert.equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"), expected);
@@ -312,88 +360,54 @@ for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
 ]) {
   const layout = platform === "darwin" ? "four-shard macOS replay" : "eight-shard Windows CI layout";
   test(`the ${layout} meets the estimated time and spread targets`, () => {
-    assertShardBalance(partitionTestFiles(allTestFiles, total, platform), platform, maxLoadRatio, wallLimit, minHeadroom);
+    assertShardBalance(partitionInventory(total, platform), platform, maxLoadRatio, wallLimit, minHeadroom);
   });
 
   test(`the ${layout} separates the hottest suites`, () => {
-    const shards = partitionTestFiles(allTestFiles, total, platform);
-    const shardOf = name => shards.findIndex(files => files.includes(name));
+    const shards = partitionInventory(total, platform);
+    const shardOf = name => shardIndex(shards, name);
     const anchors = platform === "win32"
       ? allTestFiles.toSorted((a, b) => estimateShardFileDuration(b, platform) - estimateShardFileDuration(a, platform))
         .slice(0, total)
-      : ["protected-finish.test.mjs", lowTouchSuite, ...directReviewSuites];
-    const anchorPlacements = anchors.map(shardOf);
-    assert.ok(anchorPlacements.every(index => index >= 0), `Missing anchor suite: ${anchors.join(", ")}`);
-    assert.equal(new Set(anchorPlacements).size, anchors.length, `Co-located suites: ${anchors.join(", ")}`);
+      : [protectedFinish, lowTouchSuite, ...directReviewSuites];
+    assertSeparated(shards, anchors);
     if (platform === "win32") {
       assert.equal(new Set(wave48WindowsHotspots.map(shardOf)).size, wave48WindowsHotspots.length,
         `Co-located Wave 48 suites: ${wave48WindowsHotspots.join(", ")}`);
-      assert.notEqual(shardOf(briefsSuite), shardOf("delivery-runtime.test.mjs"));
-      assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf("delivery-runtime.test.mjs"));
-      assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[0]));
-      assert.notEqual(shardOf("delivery-runtime.test.mjs"), shardOf(lineageSuites[1]));
-      assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("openspec-integration.test.mjs"));
-      assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf(directReviewSuites[0]));
-      assert.notEqual(shardOf("openspec-integration.test.mjs"), shardOf(directReviewSuites[0]));
-      for (const name of ["operator-workflow.test.mjs", lineageSuites[1], readonlySuite,
-        "protected-finish.test.mjs", briefsSuite, lineageSuites[0], "openspec-integration.test.mjs"]) {
-        assert.notEqual(shardOf(lowTouchSuite), shardOf(name), name);
-      }
-      const wave26Tail = ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "review-direct-receipts.test.mjs"];
-      const placements = wave26Tail.map(shardOf);
-      assert.ok(placements.every(index => index >= 0), `Missing hotspot: ${wave26Tail.join(", ")}`);
-      assert.equal(new Set(placements).size, wave26Tail.length, `Co-located hotspots: ${wave26Tail.join(", ")}`);
+      assertSeparated(shards, [protectedFinish, lowTouchSuite, directReviewSuites[0]]);
     }
     if (platform === "darwin") {
-      assert.equal(shardOf("protected-finish.test.mjs"), shardOf(lineageSuites[0]));
-      assert.notEqual(shardOf("delivery-operations-briefs.test.mjs"), shardOf("delivery-operations-supervisor.test.mjs"));
-      assert.notEqual(shardOf(lineageSuites[0]), shardOf(directReviewSuites[1]));
-      assert.notEqual(shardOf("review-incremental.test.mjs"), shardOf("delivery-runtime.test.mjs"));
-      assert.notEqual(shardOf(lineageSuites[1]), shardOf("delivery-runtime.test.mjs"));
-      assert.notEqual(shardOf(lowTouchSuite), shardOf("operator-workflow.test.mjs"));
-      assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf(directReviewSuites[0]));
-      assert.notEqual(shardOf("protected-finish.test.mjs"), shardOf(directReviewSuites[1]));
-      assert.notEqual(shardOf(lineageSuites[1]), shardOf(directReviewSuites[1]));
-      for (const name of ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs", readonlySuite]) {
-        assert.notEqual(shardOf("review-candidate.test.mjs"), shardOf(name), name);
-      }
-      for (const name of ["review-incremental.test.mjs", lowTouchSuite, directReviewSuites[0], lineageSuites[1]]) {
-        assert.notEqual(shardOf(readonlySuite), shardOf(name), name);
+      assert.equal(shardOf(protectedFinish), shardOf(lineageSuites[0]));
+    }
+    for (const [anchor, files] of hotspotNeighbors[platform]) {
+      for (const file of files) {
+        assert.notEqual(shardOf(anchor), shardOf(file), `${anchor} shares a shard with ${file}`);
       }
     }
-    for (const [left, right] of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
-      assert.ok(shardOf(left) >= 0 && shardOf(right) >= 0, `Missing hotspot: ${left} or ${right}`);
-      assert.notEqual(shardOf(left), shardOf(right), `Co-located hotspots: ${left} and ${right}`);
+    for (const cohort of [lineageSuites, directReviewSuites, ...hotspotPairs[platform]]) {
+      assertSeparated(shards, cohort);
     }
     for (const cohort of [...(platform === "win32" ? [wave55Hotspots] : []), ...formerTailCohorts[platform],
       ...wave23TailCohorts[platform], ...wave25TailCohorts[platform], ...wave41TailCohorts[platform],
       ...wave42TailCohorts[platform], ...wave43TailCohorts[platform]]) {
-      const placements = cohort.map(shardOf);
-      assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
-      assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
+      assertSeparated(shards, cohort);
     }
   });
 }
 
 test("win32/8 keeps Delivery Operations and Operator Workflow on different shards", () => {
-  const shards = partitionTestFiles(allTestFiles, 8, "win32");
-  const delivery = shards.findIndex(files => files.includes("delivery-operations.test.mjs"));
-  const operator = shards.findIndex(files => files.includes("operator-workflow.test.mjs"));
-  assert.ok(delivery >= 0 && operator >= 0);
-  assert.notEqual(delivery, operator);
+  const shards = partitionInventory(8, "win32");
+  assertSeparated(shards, [deliveryOperations, operatorWorkflow]);
 });
 
 test("win32/8 keeps Protected Finish and Delivery Operations Briefs on different shards", () => {
-  const shards = partitionTestFiles(allTestFiles, 8, "win32");
-  const protectedFinish = shards.findIndex(files => files.includes("protected-finish.test.mjs"));
-  const briefs = shards.findIndex(files => files.includes(briefsSuite));
-  assert.ok(protectedFinish >= 0 && briefs >= 0);
-  assert.notEqual(protectedFinish, briefs);
+  const shards = partitionInventory(8, "win32");
+  assertSeparated(shards, [protectedFinish, briefsSuite]);
 });
 
-for (const [anchor, ceilingSeconds] of [["delivery-operations.test.mjs", 140], ["protected-finish.test.mjs", 145]]) {
+for (const [anchor, ceilingSeconds] of [[deliveryOperations, 140], [protectedFinish, 145]]) {
   test(`the Windows ${anchor} companion lane stays at or below ${ceilingSeconds} seconds`, () => {
-    const files = partitionTestFiles(allTestFiles, 8, "win32").find(shard => shard.includes(anchor));
+    const files = partitionInventory(8, "win32").find(shard => shard.includes(anchor));
     const weightOf = file => estimateShardFileDuration(file, "win32");
     assert.ok(files.every(file => weightOf(file) <= weightOf(anchor)), `${anchor} must fit on the first lane`);
     const [, companion] = estimateLanes(files, weightOf);
@@ -504,14 +518,14 @@ test("the shipped Blacksmith Windows seed groups satisfy the six-shard hotspot r
 
 test("the Windows partitioner rejects a shipped seed that conflicts with caller hotspot rules", () => {
   const blacksmithWindowsHotspots = [["check-candidate.test.mjs", "openspec-delivery.test.mjs"]];
-  assert.throws(() => partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsHotspots }),
+  assert.throws(() => partitionInventory(6, "win32", { blacksmithWindowsHotspots }),
     /win32\/6 seed group conflicts with hotspot separation: .*check-candidate\.test\.mjs.*openspec-delivery\.test\.mjs/);
 });
 
 test("the partitioner rejects malformed Blacksmith Windows hotspot groups", () => {
   for (const [platform, total] of [["win32", 6], ["darwin", 2]]) {
     for (const blacksmithWindowsHotspots of [null, ["a.test.mjs"], [[42]], Array(1), [Array(1)]]) {
-      assert.throws(() => partitionTestFiles(allTestFiles, total, platform, { blacksmithWindowsHotspots }), {
+      assert.throws(() => partitionInventory(total, platform, { blacksmithWindowsHotspots }), {
         name: "TypeError",
         message: "blacksmithWindowsHotspots must be an array of arrays of strings",
       });
@@ -520,21 +534,21 @@ test("the partitioner rejects malformed Blacksmith Windows hotspot groups", () =
 });
 
 test("the partitioner rejects malformed Blacksmith Windows weight entries", () => {
-  const file = "record-io-containment.test.mjs";
+  const file = recordContainment;
   const badShape = [
     { [file]: 100 }, null, false, "", [file], [[file]], [[file, 100, 200]], Array(1),
     new Map([[42, 100]]), [["", 100]], [[file, "100"]],
   ];
   for (const [platform, total] of [["win32", 6], ["darwin", 2]]) {
     for (const blacksmithWindowsWeights of badShape) {
-      assert.throws(() => partitionTestFiles(allTestFiles, total, platform, { blacksmithWindowsWeights }), {
+      assert.throws(() => partitionInventory(total, platform, { blacksmithWindowsWeights }), {
         name: "TypeError",
         message: "blacksmithWindowsWeights must be a Map or iterable of [non-empty string, number] entries",
       });
     }
     for (const weight of [-1, NaN, Infinity, -Infinity]) {
       const blacksmithWindowsWeights = [[file, weight]];
-      assert.throws(() => partitionTestFiles(allTestFiles, total, platform, { blacksmithWindowsWeights }), {
+      assert.throws(() => partitionInventory(total, platform, { blacksmithWindowsWeights }), {
         name: "RangeError",
         message: "blacksmithWindowsWeights weights must be finite and non-negative",
       });
@@ -543,23 +557,39 @@ test("the partitioner rejects malformed Blacksmith Windows weight entries", () =
 });
 
 test("the partitioner accepts Blacksmith Windows weight maps and entry iterables", () => {
-  const file = "record-io-containment.test.mjs";
+  const file = recordContainment;
   const entries = [[file, blacksmithWindows.weightsMs[file] - 250], ["unselected.test.mjs", 0]];
-  const baseline = partitionTestFiles(allTestFiles, 6, "win32");
-  const fromMap = partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsWeights: new Map(entries) });
+  const baseline = partitionInventory(6, "win32");
+  const fromMap = partitionInventory(6, "win32", { blacksmithWindowsWeights: new Map(entries) });
   assert.notDeepEqual(fromMap, baseline);
   assert.deepEqual(fromMap.flat().sort(), allTestFiles);
   for (const blacksmithWindowsWeights of [entries, entries.values()]) {
-    assert.deepEqual(partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsWeights }), fromMap);
+    assert.deepEqual(partitionInventory(6, "win32", { blacksmithWindowsWeights }), fromMap);
   }
   assert.deepEqual(
-    partitionTestFiles(allTestFiles, 2, "darwin", { blacksmithWindowsWeights: entries }),
-    partitionTestFiles(allTestFiles, 2, "darwin"),
+    partitionInventory(2, "darwin", { blacksmithWindowsWeights: entries }),
+    partitionInventory(2, "darwin"),
   );
 });
 
+test("the partitioner reads each getter-backed Blacksmith Windows weight index once", () => {
+  const file = recordContainment;
+  const weight = blacksmithWindows.weightsMs[file] - 250;
+  const reads = [0, 0];
+  const entry = Object.defineProperties([file, weight], {
+    0: { get: () => reads[0]++ === 0 ? file : 42 },
+    1: { get: () => reads[1]++ === 0 ? weight : "invalid" },
+  });
+
+  const expected = partitionInventory(6, "win32", { blacksmithWindowsWeights: [[file, weight]] });
+  assert.notDeepEqual(expected, partitionInventory(6, "win32"));
+  const actual = partitionInventory(6, "win32", { blacksmithWindowsWeights: [entry] });
+  assert.deepEqual(reads, [1, 1]);
+  assert.deepEqual(actual, expected);
+});
+
 test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {
-  const shards = partitionTestFiles(allTestFiles, 2, "darwin");
+  const shards = partitionInventory(2, "darwin");
   // Each pair records summed work and two-lane peak in milliseconds.
   const expected = [
     [[246_400, 123_200], [246_300, 123_200]],
@@ -594,7 +624,7 @@ for (const [platform, total, fileSpans, runs, wave, ceilings] of [
   ["win32", 6, blacksmithWindows.spansMs, blacksmithWindowsRuns, "71", blacksmithWindowsReplayCeilings],
 ]) {
   test(`${platform}/${total} stays within the Wave ${wave} replay ceilings`, () => {
-    const shards = partitionTestFiles(allTestFiles, total, platform);
+    const shards = partitionInventory(total, platform);
     for (const [index, run] of runs.entries()) {
       const [laneCeiling, summedCeiling] = ceilings[index];
       const lanes = shards.map(files => estimateLanes(files, file => fileSpans[file][index]));
@@ -627,7 +657,7 @@ test("lineage fixtures preserve the Wave 46 worker peak reductions", () => {
   }
 });
 
-for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", ...calibratedSuites,
+for (const file of [briefsSuite, supervisorSuite, ...calibratedSuites,
   ...lineageSuites, readonlySuite]) {
   test(`${file} uses two workers on low-CPU Linux and four at native capacity`, () => {
     assert.equal(fixtureWorkerCount(file, "linux", 1), 1);
@@ -641,7 +671,7 @@ for (const file of [briefsSuite, "delivery-operations-supervisor.test.mjs", ...c
   });
 }
 
-for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-incremental.test.mjs", 3],
+for (const [file, count] of [[operatorWorkflow, 4], [incrementalReview, 3],
   [briefsSuite, 4], ...calibratedSuites.map(file => [file, 4]), ...lineageSuites.map(file => [file, 4]),
   [readonlySuite, 4], [lowTouchSuite, 4]]) {
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
@@ -652,13 +682,7 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
       globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: ${count} };
       await import(${JSON.stringify(suite)});
       console.log(${JSON.stringify(marker)} + JSON.stringify(fixtureNames()));`;
-    const env = { ...process.env };
-    delete env.NODE_TEST_CONTEXT;
-    const { status, stderr, stdout } = spawnSync(process.execPath, ["--input-type=module", "--eval", code], {
-      encoding: "utf8",
-      env,
-    });
-    assert.equal(status, 0, stderr);
+    const stdout = assertSuccessfulOutput(runFixtureCode(code));
     const frames = stdout.split(/\r?\n/).filter(line => line.startsWith(marker));
     assert.equal(frames.length, 1, stdout);
     const names = JSON.parse(frames[0].slice(marker.length));
@@ -678,7 +702,7 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
     assert.ok(durations.length > count);
     const workers = fixtureShards[file];
     assert.equal(workers.length, count);
-    if (file === "protected-finish.test.mjs") {
+    if (file === protectedFinish) {
       assert.ok(names.length >= 25, `Discovered ${names.length} Protected Finish fixtures`);
       const peakFixture = Math.max(...durations);
       assert.ok(peakFixture <= 65_000, `Largest Protected Finish fixture: ${peakFixture} ms`);
@@ -697,7 +721,7 @@ for (const [file, count] of [["operator-workflow.test.mjs", 4], ["review-increme
       }
       assert.deepEqual(workers, expectedLoads);
     }
-    if (file === "review-incremental.test.mjs") {
+    if (file === incrementalReview) {
       assert.ok(Math.max(...durations) <= Math.min(...workers), workers.join(", "));
       assert.ok(Math.max(...workers) <= 1.05 * Math.min(...workers), workers.join(", "));
     }
@@ -801,11 +825,7 @@ test("a timed fixture run ends with one deterministic per-file wall-time summary
   const filenames = ["openspec-naming.test.mjs", "native-test-scheduling.test.mjs"];
   const code = `const { runTestFiles } = await import(${JSON.stringify(runner)});
     process.exitCode = await runTestFiles(${JSON.stringify(filenames)});`;
-  const env = { ...process.env, TEST_SHARD_TIMINGS: "1" };
-  delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", code], {
-    encoding: "utf8", env,
-  });
+  const result = runFixtureCode(code, { ...process.env, TEST_SHARD_TIMINGS: "1" });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr + result.stdout);
   const lines = result.stdout.trimEnd().split(/\r?\n/);
@@ -856,13 +876,12 @@ test("incomplete timing files leave other measurements intact", (t) => {
 });
 
 test("the Ubuntu CI job retains the full inventory", () => {
-  assert.deepEqual(partitionTestFiles(allTestFiles, 1, "linux"), [allTestFiles]);
+  assert.deepEqual(partitionInventory(1, "linux"), [allTestFiles]);
   assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 1, "linux"), [allTestFiles]);
 });
 
 test("the shard CLI lists filenames without running tests", () => {
-  const { status, stderr, stdout } = runShardCli(["1/1", "--list"]);
-  assert.equal(status, 0, stderr);
+  const stdout = assertSuccessfulOutput(runShardCli(["1/1", "--list"]));
   assert.deepEqual(stdout.trimEnd().split(/\r?\n/), allTestFiles);
 });
 
@@ -876,22 +895,20 @@ test("the shard CLI rejects invalid indices, totals and flags before running tes
 });
 
 test("the shard CLI lists comma-separated targeted files in caller order", () => {
-  const { status, stderr, stdout } = runCli([
+  const stdout = assertSuccessfulOutput(runCli([
     "--files", "test-shard.test.mjs, ./tests/openspec-references.test.mjs,.\\tests\\openspec-metadata.test.mjs", "--list",
-  ]);
-  assert.equal(status, 0, stderr);
+  ]));
   assert.deepEqual(stdout.trimEnd().split(/\r?\n/), [
     "test-shard.test.mjs", "openspec-references.test.mjs", "openspec-metadata.test.mjs",
   ]);
 });
 
 test("the shard CLI combines repeated --file and --files options and emits JSON without execution", () => {
-  const { status, stderr, stdout } = runCli([
+  const stdout = assertSuccessfulOutput(runCli([
     "--file", ".\\tests\\test-shard.test.mjs",
     "--files", "openspec-references.test.mjs",
     "--file", "./tests/openspec-metadata.test.mjs", "--json",
-  ]);
-  assert.equal(status, 0, stderr);
+  ]));
   assert.deepEqual(JSON.parse(stdout), [
     "test-shard.test.mjs", "openspec-references.test.mjs", "openspec-metadata.test.mjs",
   ]);
@@ -924,8 +941,7 @@ test("the shard CLI rejects invalid targeted selections before execution", () =>
 });
 
 test("the shard CLI help documents both modes and inspection options", () => {
-  const { status, stderr, stdout } = runCli(["--help"]);
-  assert.equal(status, 0, stderr);
+  const stdout = assertSuccessfulOutput(runCli(["--help"]));
   for (const option of ["--shard", "--files", "--file", "--list", "--json"]) {
     assert.ok(stdout.includes(option), option);
   }

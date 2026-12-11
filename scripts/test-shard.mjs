@@ -420,11 +420,13 @@ function mergeBlacksmithWindowsWeights(overrides) {
   }
   const weights = new Map(blacksmithWindowsFileDurations);
   for (const entry of overrides) {
-    if (!Array.isArray(entry) || entry.length !== 2 ||
-      typeof entry[0] !== "string" || entry[0].length === 0 || typeof entry[1] !== "number") {
+    if (!Array.isArray(entry) || entry.length !== 2) {
       throw new TypeError(entryError);
     }
     const [file, weight] = entry;
+    if (typeof file !== "string" || file.length === 0 || typeof weight !== "number") {
+      throw new TypeError(entryError);
+    }
     if (!Number.isFinite(weight) || weight < 0) {
       throw new RangeError("blacksmithWindowsWeights weights must be finite and non-negative");
     }
