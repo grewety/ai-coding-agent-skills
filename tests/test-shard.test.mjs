@@ -17,11 +17,13 @@ import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
 import fixtureDurations from "./fixture-durations.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 
-const cli = fileURLToPath(new URL("../scripts/test-shard.mjs", import.meta.url));
+const testUrl = file => new URL(file, import.meta.url);
+const cli = fileURLToPath(testUrl("../scripts/test-shard.mjs"));
 const runnerFile = "test-shards.mjs";
-const fixtureRunner = JSON.stringify(new URL(runnerFile, import.meta.url).href);
 const testSuffix = ".test.mjs";
-const inventory = readdirSync(new URL(".", import.meta.url)).filter(name => name.endsWith(testSuffix)).sort();
+const testFile = name => name + testSuffix;
+const testFiles = (...names) => names.map(testFile);
+const inventory = readdirSync(testUrl(".")).filter(name => name.endsWith(testSuffix)).sort();
 const timingPrefix = "TEST_SHARD_TIMINGS_MS ";
 
 function runCli(args) {
@@ -30,6 +32,10 @@ function runCli(args) {
 
 function cliOutput(...args) {
   return successfulOutput(runCli(args));
+}
+
+function cliJson(...args) {
+  return JSON.parse(cliOutput(...args, "--json"));
 }
 
 function listedFiles(...args) {
@@ -61,10 +67,14 @@ function windowsLayout(weights) {
   return shardsFor(6, "win32", { blacksmithWindowsWeights: weights });
 }
 
-function assertCompleteLayout(shards, total, platform) {
+function assertBlacksmithLayout(total, platform, cohorts, maxLoadRatio, wallLimit) {
+  const shards = shardsFor(total, platform);
   equal(shards.length, total);
   equal(shards.flat().length, 75);
   assertInventory(shards, total, platform);
+  assertCohortsSeparated(shards, cohorts);
+  assertShardBalance(shards, platform, maxLoadRatio, wallLimit, 0);
+  return shards;
 }
 
 function assertInventory(shards, total, platform) {
@@ -91,9 +101,10 @@ function assertCohortsSeparated(shards, cohorts) {
 }
 
 function assertInvalidWindowsOptions(option, values, name, message) {
+  const expected = { name, message: `${option} ${message}` };
   for (const [platform, total] of blacksmithLayouts) {
     for (const value of values) {
-      throws(() => shardsFor(total, platform, { [option]: value }), { name, message: `${option} ${message}` });
+      throws(() => shardsFor(total, platform, { [option]: value }), expected);
     }
   }
 }
@@ -102,13 +113,20 @@ function sum(values) {
   return values.reduce((total, value) => total + value, 0);
 }
 
+function max(values) {
+  return Math.max(...values);
+}
+
 function positiveDuration(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function runFixtureCode(code, env = { ...process.env }) {
+function runFixtureCode(code, overrides) {
+  const env = { ...process.env, ...overrides };
   delete env.NODE_TEST_CONTEXT;
-  return successfulOutput(runNode(["--input-type=module", "--eval", code], env));
+  const runner = JSON.stringify(testUrl(runnerFile).href);
+  return successfulOutput(runNode(["--input-type=module", "--eval",
+    `const runner = await import(${runner}); ${code}`], env));
 }
 
 function runNode(args, env) {
@@ -119,11 +137,11 @@ function runNode(args, env) {
 
 function setFixtureEnv(t, name, value) {
   const previous = process.env[name];
-  process.env[name] = value;
   t.after(() => {
     if (previous === undefined) delete process.env[name];
     else process.env[name] = previous;
   });
+  process.env[name] = value;
 }
 
 test("the npm test:shard script points to the shard CLI", () => {
@@ -143,8 +161,7 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
 
     for (const [index, filenames] of shards.entries()) {
       ok(filenames.length > 0);
-      const stdout = cliOutput("--shard", `${index + 1}/${total}`, "--list", "--json");
-      deepEqual(JSON.parse(stdout), filenames);
+      deepEqual(cliJson("--shard", `${index + 1}/${total}`, "--list"), filenames);
     }
   });
 
@@ -152,118 +169,107 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
     for (const platform of ["win32", "darwin"]) {
       const duration = estimatedDuration(platform, total);
       const weights = inventory.map(duration);
-      const lowerBound = Math.max(sum(weights) / total, ...weights);
+      const lowerBound = Math.max(sum(weights) / total, max(weights));
       const loads = shardsFor(total, platform).map(files => sum(files.map(duration)));
-      ok(Math.max(...loads) <= 1.15 * lowerBound, `${platform} estimated loads: ${loads.join(", ")}`);
+      ok(max(loads) <= 1.15 * lowerBound, `${platform} estimated loads: ${loads.join(", ")}`);
     }
   });
 }
 
-const goalFirst = "item55-pr-fix-lineage-goal-first.test.mjs";
-const taskGuided = "item55-pr-fix-lineage-task-guided.test.mjs";
-const lineage = [goalFirst, taskGuided];
-const directReceipts = "review-direct-receipts.test.mjs";
-const directRuntime = "review-direct-runtime.test.mjs";
-const directReview = [directReceipts, directRuntime];
-const deliveryBriefs = "delivery-operations-briefs.test.mjs";
-const lowTouch = "low-touch-delivery.test.mjs";
-const readonlyReview = "run-readonly-review.test.mjs";
-const protectedFinish = "protected-finish.test.mjs";
-const supervisor = "delivery-operations-supervisor.test.mjs";
-const incrementalReview = "review-incremental.test.mjs";
-const deliveryRuntime = "delivery-runtime.test.mjs";
-const deliveryOperations = "delivery-operations.test.mjs";
-const operatorWorkflow = "operator-workflow.test.mjs";
-const openspecIntegration = "openspec-integration.test.mjs";
-const gateCapture = "gate-capture.test.mjs";
-const candidateReview = "review-candidate.test.mjs";
-const recordContainment = "record-io-containment.test.mjs";
-const localInstallation = "local-profile-installation.test.mjs";
-const shardSuite = "test-shard.test.mjs";
-const metadata = "openspec-metadata.test.mjs";
-const references = "openspec-references.test.mjs";
-const documentation = "documentation.test.mjs";
-const candidateCheck = "check-candidate.test.mjs";
-const finishCredits = "item55-finish-credits.test.mjs";
-const evidenceRetention = "evidence-retention.test.mjs";
-const openspecDelivery = "openspec-delivery.test.mjs";
-const calibratedSuites = [deliveryOperations, protectedFinish, ...lineage, readonlyReview];
-const wave55Hotspots = [deliveryOperations, supervisor, candidateReview, readonlyReview];
-const wave48WindowsHotspots = [operatorWorkflow, incrementalReview, readonlyReview, taskGuided];
-const hotspotPairs = {
-  win32: [[deliveryBriefs, openspecIntegration]],
-  darwin: [
-    [directRuntime, deliveryRuntime],
-    [lowTouch, taskGuided],
-  ],
-};
+const lineage = ["goal-first", "task-guided"].map(name => testFile("item55-pr-fix-lineage-" + name));
+const [goalFirst, taskGuided] = lineage;
+const directReview = testFiles("review-direct-receipts", "review-direct-runtime");
+const [directReceipts, directRuntime] = directReview;
+const [operations, briefs, supervisor] = testFiles(
+  "delivery-operations", "delivery-operations-briefs", "delivery-operations-supervisor",
+);
+const [lowTouch, protectedFinish, deliveryRuntime] = testFiles("low-touch-delivery", "protected-finish", "delivery-runtime");
+const [readOnly, incremental] = testFiles("run-readonly-review", "review-incremental");
+const [workflow, integration] = testFiles("operator-workflow", "openspec-integration");
+const [gates, candidateReview, records] = testFiles(
+  "gate-capture", "review-candidate", "record-io-containment",
+);
+const installation = testFile("local-profile-installation");
+const [shardSuite, metadata, references] = testFiles("test-shard", "openspec-metadata", "openspec-references");
+const documentation = testFile("documentation");
+const candidateCheck = testFile("check-candidate");
+const [finishCredits, retention, openspecDelivery] = testFiles(
+  "item55-finish-credits", "evidence-retention", "openspec-delivery",
+);
+const calibratedSuites = [operations, protectedFinish, ...lineage, readOnly];
+const wave55Hotspots = [operations, supervisor, candidateReview, readOnly];
+const wave48WindowsHotspots = [workflow, incremental, readOnly, taskGuided];
 const hotspotNeighbors = {
   win32: [
-    [deliveryRuntime, [deliveryBriefs, protectedFinish, ...lineage]],
-    [incrementalReview, [openspecIntegration, directReceipts]],
-    [openspecIntegration, [directReceipts]],
-    [lowTouch, [operatorWorkflow, taskGuided, readonlyReview,
-      protectedFinish, deliveryBriefs, goalFirst, openspecIntegration]],
+    [deliveryRuntime, [briefs, protectedFinish, ...lineage]],
+    [incremental, [integration, directReceipts]],
+    [integration, [directReceipts]],
+    [lowTouch, [workflow, taskGuided, readOnly, protectedFinish, briefs, goalFirst, integration]],
   ],
   darwin: [
-    [deliveryBriefs, [supervisor]],
+    [briefs, [supervisor]],
     [directRuntime, lineage],
-    [deliveryRuntime, [incrementalReview, taskGuided]],
-    [lowTouch, [operatorWorkflow]],
+    [deliveryRuntime, [incremental, taskGuided]],
+    [lowTouch, [workflow]],
     [protectedFinish, directReview],
-    [candidateReview, [deliveryOperations, supervisor, readonlyReview]],
-    [readonlyReview, [incrementalReview, lowTouch, directReceipts, taskGuided]],
+    [candidateReview, [operations, supervisor, readOnly]],
+    [readOnly, [incremental, lowTouch, directReceipts, taskGuided]],
   ],
 };
 const tailCohorts = {
   win32: [
+    [briefs, integration],
+    [protectedFinish, lowTouch, directReceipts],
     // Waves 22, 23 and 25.
-    [deliveryBriefs, directRuntime],
+    [briefs, directRuntime],
     [lowTouch, supervisor],
-    [deliveryBriefs, directReceipts, deliveryOperations],
+    [briefs, directReceipts, operations],
     [deliveryRuntime, supervisor],
-    [deliveryBriefs, taskGuided],
-    [deliveryBriefs, gateCapture],
+    [briefs, taskGuided],
+    [briefs, gates],
     // Wave 41, PR #428 jobs 8/8 and 6/8.
-    [deliveryBriefs, incrementalReview, candidateReview, documentation],
-    [readonlyReview, supervisor, directReceipts],
+    [briefs, incremental, candidateReview, documentation],
+    [readOnly, supervisor, directReceipts],
     // Wave 42.
-    [protectedFinish, supervisor, incrementalReview],
+    [protectedFinish, supervisor, incremental],
     [lowTouch, deliveryRuntime],
     // Wave 43.
-    [readonlyReview, goalFirst],
-    [openspecIntegration, supervisor, deliveryOperations],
-    [deliveryRuntime, deliveryOperations],
+    [readOnly, goalFirst],
+    [integration, supervisor, operations],
+    [deliveryRuntime, operations],
     [taskGuided, documentation],
   ],
   darwin: [
+    [directRuntime, deliveryRuntime],
+    [lowTouch, taskGuided],
     // Waves 23 and 25.
     [directRuntime, lowTouch],
-    [incrementalReview, protectedFinish],
-    [incrementalReview, lowTouch],
-    [incrementalReview, deliveryBriefs],
+    [incremental, protectedFinish],
+    [incremental, lowTouch],
+    [incremental, briefs],
     // Wave 41, PR #428 job 1/4.
     [lowTouch, directReceipts, goalFirst],
     // Wave 42.
-    [operatorWorkflow, directReceipts],
+    [workflow, directReceipts],
     // Wave 43.
     [protectedFinish, lowTouch],
     [protectedFinish, taskGuided],
-    [readonlyReview, operatorWorkflow],
+    [readOnly, workflow],
   ],
 };
 
-// Model two lanes of whole files. Hosted wall time is measured separately.
-function estimateLanes(files, weightOf) {
-  const weights = files.map(weightOf).sort((a, b) => b - a);
-  const lanes = [0, 0];
-  for (const weight of weights) lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
+// Assign the heaviest remaining work to the lightest lane, breaking ties by lane order.
+function scheduleLanes(weights, count) {
+  const lanes = Array(count).fill(0);
+  for (const weight of weights.toSorted((a, b) => b - a)) {
+    lanes[lanes.indexOf(Math.min(...lanes))] += weight;
+  }
   return lanes;
 }
 
 function shardLoads(shards, weightOf) {
   return shards.map(files => {
-    const [left, right] = estimateLanes(files, weightOf);
+    const [left, right] = scheduleLanes(files.map(weightOf), 2);
     return { sum: left + right, peak: Math.max(left, right) };
   });
 }
@@ -272,62 +278,48 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
   ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
   const loads = shardLoads(shards, estimatedDuration(platform, shards.length));
   const totals = loads.map(load => load.sum);
-  ok(Math.max(...totals) <= maxLoadRatio * Math.min(...totals), `Estimated loads in ms: ${totals.join(", ")}`);
-  const peak = Math.max(...loads.map(load => load.peak));
+  ok(max(totals) <= maxLoadRatio * Math.min(...totals), `Estimated loads in ms: ${totals.join(", ")}`);
+  const peak = max(loads.map(load => load.peak));
   ok(peak <= wallLimit * (1 - minHeadroom),
     `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
 
-function replayLoads(shards, spans, index) {
-  return shardLoads(shards, file => spans[file][index]);
+function replayLoads(shards, runs, spansMs) {
+  return runs.map((run, index) => [run, shardLoads(shards, file => spansMs[file][index])]);
 }
 
 test("the two-shard Blacksmith macOS layout covers the full inventory and keeps hotspot pairs apart", () => {
-  const shards = shardsFor(2, "darwin");
-  assertCompleteLayout(shards, 2, "darwin");
-  assertCohortsSeparated(shards, [
-    lineage,
-    directReview,
-    [protectedFinish, lowTouch],
-    [deliveryOperations, supervisor],
-  ]);
-  assertShardBalance(shards, "darwin", 1.005, 125_000, 0);
+  assertBlacksmithLayout(2, "darwin", [
+    lineage, directReview, [protectedFinish, lowTouch], [operations, supervisor],
+  ], 1.005, 125_000);
 });
 
 test("six Blacksmith Windows shards cover the full inventory and keep hotspot cohorts apart", () => {
-  const shards = windowsLayout();
-  assertCompleteLayout(shards, 6, "win32");
-  assertCohortsSeparated(shards, [
-    [protectedFinish, lowTouch, readonlyReview], // Wave 69
-    [taskGuided, deliveryBriefs, "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"], // Wave 71
-    wave55Hotspots, wave48WindowsHotspots,
-    directReview, lineage, [lowTouch, candidateReview],
-    [protectedFinish, deliveryRuntime],
-    [protectedFinish, taskGuided],
-    [protectedFinish, "implementer-runtime.test.mjs"],
-    [protectedFinish, gateCapture],
-    [lowTouch, deliveryOperations],
-    [taskGuided, localInstallation],
-    [supervisor, finishCredits],
-    [supervisor, candidateCheck],
-    [goalFirst, gateCapture],
-    [lowTouch, "openspec-orchestration-core.test.mjs"],
-  ]);
-  assertShardBalance(shards, "win32", 1.03, 90_000, 0);
-  const summedWork = shards.map(files => sum(files.map(file => blacksmithWindows.weightsMs[file])));
-  ok(Math.max(...summedWork) <= 176_800, `Median-weight summed work in ms: ${summedWork.join(", ")}`);
+  const finishNeighbors = [deliveryRuntime, taskGuided, "implementer-runtime.test.mjs", gates];
+  const lowTouchNeighbors = [candidateReview, operations, "openspec-orchestration-core.test.mjs"];
+  const shards = assertBlacksmithLayout(6, "win32", [
+    [protectedFinish, lowTouch, readOnly], // Wave 69
+    [taskGuided, briefs, "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"], // Wave 71
+    wave55Hotspots, wave48WindowsHotspots, directReview, lineage,
+    ...finishNeighbors.map(file => [protectedFinish, file]),
+    ...lowTouchNeighbors.map(file => [lowTouch, file]),
+    [taskGuided, installation],
+    [supervisor, finishCredits], [supervisor, candidateCheck], [goalFirst, gates],
+  ], 1.03, 90_000);
+  const work = shards.map(files => sum(files.map(file => blacksmithWindows.weightsMs[file])));
+  ok(max(work) <= 176_800, `Median-weight summed work in ms: ${work.join(", ")}`);
 });
 
 test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6", () => {
   const shards = windowsLayout();
   for (const [placement, assigned, expected, ...files] of [
-    ["shard 1/6", shards[0], true, evidenceRetention, directReceipts],
+    ["shard 1/6", shards[0], true, retention, directReceipts],
     ["shard 2/6", shards[1], true, taskGuided, openspecDelivery],
     ["shard 5/6", shards[4], true, shardSuite],
-    ["shards 1–3", shards.slice(0, 3).flat(), true, candidateCheck, gateCapture],
-    ["outside shard 4/6", shards[3], false, finishCredits, "implementer-claims.test.mjs", localInstallation],
+    ["shards 1–3", shards.slice(0, 3).flat(), true, candidateCheck, gates],
+    ["any shard except shard 4/6", shards[3], false, finishCredits, "implementer-claims.test.mjs", installation],
   ]) {
-    for (const file of files) equal(assigned.includes(file), expected, `${file} should run ${placement}`);
+    for (const file of files) equal(assigned.includes(file), expected, `${file} should run on ${placement}`);
   }
   const loads = shardLoads(shards, estimatedDuration("win32", 6));
   for (const [metric, label, absoluteCap] of [
@@ -336,16 +328,14 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
   ]) {
     const values = loads.map(load => load[metric]);
     const ordered = values.toSorted((a, b) => a - b);
-    const mean = sum(values) / values.length;
-    const median = (ordered[2] + ordered[3]) / 2;
-    const otherMax = Math.max(values[0], values[1], values[2], values[4]);
+    const bounds = [
+      ["absolute cap", absoluteCap],
+      ["101% of the mean", 1.01 * (sum(values) / values.length)],
+      ["101% of the median", 1.01 * ((ordered[2] + ordered[3]) / 2)],
+      ["101% of the other shards' maximum", 1.01 * max([...values.slice(0, 3), values[4]])],
+    ];
     for (const index of [3, 5]) {
-      for (const [bound, cap] of [
-        ["absolute cap", absoluteCap],
-        ["101% of the mean", 1.01 * mean],
-        ["101% of the median", 1.01 * median],
-        ["101% of the other shards' maximum", 1.01 * otherMax],
-      ]) {
+      for (const [bound, cap] of bounds) {
         ok(values[index] <= cap, `Shard ${index + 1}/6 ${label}: ${values[index]} ms exceeds ${bound} (${cap} ms)`);
       }
     }
@@ -360,10 +350,10 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
   const originalWeights = new Map(Object.entries(weightsMs));
   const baseline = windowsLayout();
   for (const [file, delta] of [
-    [recordContainment, -250],
+    [records, -250],
     ["bounded-worker.test.mjs", 250],
-    [localInstallation, -1_000],
-    [evidenceRetention, 1_000],
+    [installation, -1_000],
+    [retention, 1_000],
     ["agent-setup.test.mjs", -2_500],
     ["publishing.test.mjs", 2_500],
   ]) {
@@ -393,54 +383,46 @@ for (const [platform, total, expected] of [
   });
 }
 
-for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
-  ["win32", 8, 1.002, 225_000, 0.20],
-  ["darwin", 4, 1.001, 160_000, 0.08],
+for (const [platform, total, layout, maxLoadRatio, wallLimit, minHeadroom] of [
+  ["win32", 8, "eight-shard Windows CI layout", 1.002, 225_000, 0.20],
+  ["darwin", 4, "four-shard macOS replay", 1.001, 160_000, 0.08],
 ]) {
-  const layout = platform === "darwin" ? "four-shard macOS replay" : "eight-shard Windows CI layout";
   test(`the ${layout} meets the estimated time and spread targets`, () => {
     assertShardBalance(shardsFor(total, platform), platform, maxLoadRatio, wallLimit, minHeadroom);
   });
 
   test(`the ${layout} separates the hottest suites`, () => {
     const shards = shardsFor(total, platform);
-    const duration = estimatedDuration(platform);
-    const anchors = platform === "win32"
-      ? inventory.toSorted((a, b) => duration(b) - duration(a)).slice(0, total)
-      : [protectedFinish, lowTouch, ...directReview];
-    assertSeparated(shards, anchors);
     if (platform === "win32") {
-      assertSeparated(shards, wave48WindowsHotspots);
-    }
-    if (platform === "darwin") {
+      const duration = estimatedDuration(platform);
+      const heaviest = inventory.toSorted((a, b) => duration(b) - duration(a)).slice(0, total);
+      assertCohortsSeparated(shards, [heaviest, wave48WindowsHotspots, wave55Hotspots]);
+    } else {
+      assertSeparated(shards, [protectedFinish, lowTouch, ...directReview]);
       equal(shardIndex(shards, protectedFinish), shardIndex(shards, goalFirst));
     }
     for (const [anchor, files] of hotspotNeighbors[platform]) {
-      assertCohortsSeparated(shards, files.map(file => [anchor, file]));
+      for (const file of files) assertSeparated(shards, [anchor, file]);
     }
-    const windowsCohorts = platform === "win32"
-      ? [wave55Hotspots, [protectedFinish, lowTouch, directReceipts]]
-      : [];
-    assertCohortsSeparated(shards, [lineage, directReview, ...hotspotPairs[platform],
-      ...windowsCohorts, ...tailCohorts[platform]]);
+    assertCohortsSeparated(shards, [lineage, directReview, ...tailCohorts[platform]]);
   });
 }
 
 for (const [label, pair] of [
-  ["Delivery Operations and Operator Workflow", [deliveryOperations, operatorWorkflow]],
-  ["Protected Finish and Delivery Operations Briefs", [protectedFinish, deliveryBriefs]],
+  ["Delivery Operations and Operator Workflow", [operations, workflow]],
+  ["Protected Finish and Delivery Operations Briefs", [protectedFinish, briefs]],
 ]) {
   test(`win32/8 keeps ${label} on different shards`, () => {
     assertSeparated(shardsFor(8, "win32"), pair);
   });
 }
 
-for (const [anchor, ceilingSeconds] of [[deliveryOperations, 140], [protectedFinish, 145]]) {
+for (const [anchor, ceilingSeconds] of [[operations, 140], [protectedFinish, 145]]) {
   test(`the Windows ${anchor} companion lane stays at or below ${ceilingSeconds} seconds`, () => {
     const files = shardsFor(8, "win32").find(shard => shard.includes(anchor));
     const weightOf = estimatedDuration("win32");
     ok(files.every(file => weightOf(file) <= weightOf(anchor)), `${anchor} must fit on the first lane`);
-    const [, companion] = estimateLanes(files, weightOf);
+    const [, companion] = scheduleLanes(files.map(weightOf), 2);
     ok(companion <= ceilingSeconds * 1_000, `${anchor} companion lane: ${companion} ms`);
   });
 }
@@ -468,15 +450,20 @@ test("fixture split estimates and platform job weights have separate inventories
 });
 
 const { calibration } = shardWeights;
-const { windowsSpansMs, macosSpansMs, blacksmithMacos, blacksmithWindows } = calibration;
+const { blacksmithMacos, blacksmithWindows } = calibration;
 const blacksmithLayouts = [["win32", 6], ["darwin", 2]];
 const hostedRuns = ["48479797995", "48490642657", "48494840076"];
 const blacksmithWindowsRuns = ["48717129518", "48716512369", "48717735568"];
 const blacksmithMacosRuns = [...blacksmithWindowsRuns, "48720658192", "48723594760"];
+const hosted = { win32: calibration.windowsSpansMs, darwin: calibration.macosSpansMs };
 
-function assertSpans(spans, count, file) {
-  equal(spans.length, count, file);
-  ok(spans.every(positiveDuration), file);
+function* checkedSpans(spansMs, count) {
+  deepEqual(Object.keys(spansMs).sort(), inventory);
+  for (const [file, spans] of Object.entries(spansMs)) {
+    equal(spans.length, count, file);
+    ok(spans.every(positiveDuration), file);
+    yield [file, spans];
+  }
 }
 
 function assertUnmeasuredWeight(platform, total) {
@@ -487,11 +474,8 @@ test("both native job weight tables smooth the hosted spans for every file", () 
   deepEqual(calibration.runs, hostedRuns);
   equal(calibration.formula, "Math.ceil((w57 + 2 * w58 + 3 * w59) / 600) * 100");
   ok(!Object.hasOwn(calibration, "exception"));
-  for (const [platform, fileSpans] of [["win32", windowsSpansMs], ["darwin", macosSpansMs]]) {
-    deepEqual(Object.keys(fileSpans).sort(), inventory);
-    for (const [file, spans] of Object.entries(fileSpans)) {
-      assertSpans(spans, 3, file);
-      const [w57, w58, w59] = spans;
+  for (const [platform, spansMs] of Object.entries(hosted)) {
+    for (const [file, [w57, w58, w59]] of checkedSpans(spansMs, 3)) {
       const weight = Math.ceil((w57 + 2 * w58 + 3 * w59) / 600) * 100;
       equal(shardWeights[platform][file], weight, `${platform}/${file}`);
     }
@@ -507,10 +491,8 @@ for (const [platform, liveTotal, hostedTotal, runner, calibration, expectedRuns]
     equal(calibratedRunner, runner);
     deepEqual(runs, expectedRuns);
     equal(formula, "Math.ceil(median(spansMs) / 100) * 100");
-    deepEqual(Object.keys(spansMs).sort(), inventory);
     deepEqual(Object.keys(weightsMs).sort(), inventory);
-    for (const [file, spans] of Object.entries(spansMs)) {
-      assertSpans(spans, expectedRuns.length, file);
+    for (const [file, spans] of checkedSpans(spansMs, expectedRuns.length)) {
       const median = spans.toSorted((a, b) => a - b)[Math.floor(spans.length / 2)];
       const weight = Math.ceil(median / 100) * 100;
       equal(weightsMs[file], weight, file);
@@ -522,9 +504,11 @@ for (const [platform, liveTotal, hostedTotal, runner, calibration, expectedRuns]
 }
 
 test("the six-shard Windows replay ceilings stay pinned to their baselines", () => {
-  deepEqual(hostedWindowsSixShardCeilings, [[197_234, 394_402], [197_604, 394_843], [186_163, 371_190]]);
-  deepEqual(blacksmithWindowsReplayCeilings, [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]]);
-  for (const ceilings of [hostedWindowsSixShardCeilings, blacksmithWindowsReplayCeilings]) {
+  for (const [ceilings, expected] of [
+    [hostedWindowsSixShardCeilings, [[197_234, 394_402], [197_604, 394_843], [186_163, 371_190]]],
+    [blacksmithWindowsReplayCeilings, [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]]],
+  ]) {
+    deepEqual(ceilings, expected);
     ok(Object.isFrozen(ceilings));
     ok(ceilings.every(Object.isFrozen));
   }
@@ -541,7 +525,7 @@ test("Blacksmith Windows rejects a replay run count without matching ceilings", 
 });
 
 test("Blacksmith Windows rejects conflicting pairs within any replay seed group", () => {
-  const [a, b, c, d, e] = [..."abcde"].map(name => name + testSuffix);
+  const [a, b, c, d, e] = [..."abcde"].map(testFile);
   const seeds = [[a], [b, c, d]];
   doesNotThrow(() => assertBlacksmithWindowsSeedGroups(seeds, [[a, d]]));
   throws(() => assertBlacksmithWindowsSeedGroups(seeds, [[c, d, e]]), {
@@ -559,25 +543,26 @@ test("the Windows partitioner rejects a shipped seed that conflicts with caller 
     /win32\/6 seed group conflicts with hotspot separation: .*check-candidate\.test\.mjs.*openspec-delivery\.test\.mjs/);
 });
 
-test("the partitioner rejects malformed Blacksmith Windows hotspot groups", () => {
-  assertInvalidWindowsOptions("blacksmithWindowsHotspots", [null, ["a.test.mjs"], [[42]], Array(1), [Array(1)]],
-    "TypeError", "must be an array of arrays of strings");
-});
-
-test("the partitioner rejects malformed Blacksmith Windows weight entries", () => {
-  const file = recordContainment;
-  const badShape = [
-    { [file]: 100 }, null, false, "", [file], [[file]], [[file, 100, 200]], Array(1),
-    new Map([[42, 100]]), [["", 100]], [[file, "100"]],
-  ];
-  const badRange = [-1, NaN, Infinity, -Infinity].map(weight => [[file, weight]]);
-  const option = "blacksmithWindowsWeights";
-  assertInvalidWindowsOptions(option, badShape, "TypeError", "must be a Map or iterable of [non-empty string, number] entries");
-  assertInvalidWindowsOptions(option, badRange, "RangeError", "weights must be finite and non-negative");
-});
+{
+  const file = records;
+  for (const [label, option, badShape, message, badRange] of [
+    ["hotspot groups", "blacksmithWindowsHotspots", [null, ["a.test.mjs"], [[42]], Array(1), [Array(1)]],
+      "must be an array of arrays of strings"],
+    ["weight entries", "blacksmithWindowsWeights", [
+      { [file]: 100 }, null, false, "", [file], [[file]], [[file, 100, 200]], Array(1),
+      new Map([[42, 100]]), [["", 100]], [[file, "100"]],
+    ], "must be a Map or iterable of [non-empty string, number] entries",
+    [-1, NaN, Infinity, -Infinity].map(weight => [[file, weight]])],
+  ]) {
+    test(`the partitioner rejects malformed Blacksmith Windows ${label}`, () => {
+      assertInvalidWindowsOptions(option, badShape, "TypeError", message);
+      if (badRange) assertInvalidWindowsOptions(option, badRange, "RangeError", "weights must be finite and non-negative");
+    });
+  }
+}
 
 test("the partitioner accepts Blacksmith Windows weight maps and entry iterables", () => {
-  const file = recordContainment;
+  const file = records;
   const entries = [[file, blacksmithWindows.weightsMs[file] - 250], ["unselected.test.mjs", 0]];
   const baseline = windowsLayout();
   const fromMap = windowsLayout(new Map(entries));
@@ -593,7 +578,7 @@ test("the partitioner accepts Blacksmith Windows weight maps and entry iterables
 });
 
 test("the partitioner reads each getter-backed Blacksmith Windows weight index once", () => {
-  const file = recordContainment;
+  const file = records;
   const weight = blacksmithWindows.weightsMs[file] - 250;
   const reads = [0, 0];
   const entry = Object.defineProperties([file, weight], {
@@ -621,10 +606,11 @@ test("both Blacksmith macOS shards stay within the median and five historical re
   ];
   // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
   const ceilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
-  for (const [index, run] of ["Medians", ...blacksmithMacosRuns].entries()) {
-    const loads = index === 0
-      ? shardLoads(shards, estimatedDuration("darwin", 2))
-      : replayLoads(shards, blacksmithMacos.spansMs, index - 1);
+  const runs = [
+    ["Medians", shardLoads(shards, estimatedDuration("darwin", 2))],
+    ...replayLoads(shards, blacksmithMacosRuns, blacksmithMacos.spansMs),
+  ];
+  for (const [index, [run, loads]] of runs.entries()) {
     const results = loads.map(({ sum, peak }) => [sum, peak]);
     const [sumCeiling, peakCeiling] = ceilings[index];
     for (const [shard, [sum, peak]] of results.entries()) {
@@ -634,27 +620,26 @@ test("both Blacksmith macOS shards stay within the median and five historical re
   }
 });
 
-for (const [platform, total, fileSpans, runs, wave, ceilings] of [
-  ["win32", 6, windowsSpansMs, hostedRuns, "57–59", hostedWindowsSixShardCeilings],
-  ["win32", 8, windowsSpansMs, hostedRuns, "57–59", [[195_000, 350_000], [200_000, 330_000], [180_000, 330_000]]],
-  ["darwin", 4, macosSpansMs, hostedRuns, "57–59", [[145_000, 280_000], [160_000, 315_000], [150_000, 290_000]]],
-  ["win32", 6, blacksmithWindows.spansMs, blacksmithWindowsRuns, "71", blacksmithWindowsReplayCeilings],
+for (const [platform, total, ceilings, wave = "57–59", runs = hostedRuns, spans = hosted[platform]] of [
+  ["win32", 6, hostedWindowsSixShardCeilings],
+  ["win32", 8, [[195_000, 350_000], [200_000, 330_000], [180_000, 330_000]]],
+  ["darwin", 4, [[145_000, 280_000], [160_000, 315_000], [150_000, 290_000]]],
+  ["win32", 6, blacksmithWindowsReplayCeilings, "71", blacksmithWindowsRuns, blacksmithWindows.spansMs],
 ]) {
   test(`${platform}/${total} stays within the Wave ${wave} replay ceilings`, () => {
-    const shards = shardsFor(total, platform);
-    for (const [index, run] of runs.entries()) {
+    const replays = replayLoads(shardsFor(total, platform), runs, spans);
+    for (const [index, [run, loads]] of replays.entries()) {
       const [laneCeiling, summedCeiling] = ceilings[index];
-      const loads = replayLoads(shards, fileSpans, index);
-      const peak = Math.max(...loads.map(load => load.peak));
+      const peak = max(loads.map(load => load.peak));
+      const summedPeak = max(loads.map(load => load.sum));
       ok(peak <= laneCeiling, `Run ${run} replay peak: ${peak} ms`);
-      const summedPeak = Math.max(...loads.map(load => load.sum));
       ok(summedPeak <= summedCeiling, `Run ${run} replay summed peak: ${summedPeak} ms`);
     }
   });
 }
 
 test("read-only review fixtures preserve the Wave 44 worker peak reduction", () => {
-  const currentMax = Math.max(...fixtureShards[readonlyReview]);
+  const currentMax = max(fixtureShards[readOnly]);
   // Wave 44 split the fixture for empty, non-object, and invalid candidate reports.
   ok(currentMax <= 50_000, `Estimated peak in ms: ${currentMax}`);
   ok(currentMax <= 0.70 * 71_788);
@@ -662,23 +647,22 @@ test("read-only review fixtures preserve the Wave 44 worker peak reduction", () 
 
 test("low-touch fixture workers preserve the Wave 47 peak and spread targets", () => {
   const loads = fixtureShards[lowTouch];
-  const peak = Math.max(...loads);
+  const peak = max(loads);
   ok(peak <= 5_000, `Estimated peak in ms: ${peak}`);
   ok(peak <= 1.05 * Math.min(...loads), `Estimated worker loads in ms: ${loads.join(", ")}`);
 });
 
 test("lineage fixtures preserve the Wave 46 worker peak reductions", () => {
   for (const file of lineage) {
-    ok(Math.max(...fixtureShards[file]) < 135_000, file);
+    ok(max(fixtureShards[file]) < 135_000, file);
   }
 });
 
 const linuxWorkers = [[1, 1], [2, 2], [3, 2], [4, 2], [5, 4]];
 const nativeWorkers = [[8, 4], [4, 4], [3, 3]];
-for (const file of [deliveryBriefs, supervisor, ...calibratedSuites]) {
+for (const file of [briefs, supervisor, ...calibratedSuites]) {
   test(`${file} uses two workers on low-CPU Linux and four at native capacity`, () => {
-    for (const platform of ["linux", "darwin", "win32"]) {
-      const cases = platform === "linux" ? linuxWorkers : nativeWorkers;
+    for (const [platform, cases] of [["linux", linuxWorkers], ["darwin", nativeWorkers], ["win32", nativeWorkers]]) {
       for (const [capacity, workers] of cases) {
         equal(fixtureWorkerCount(file, platform, capacity), workers, `${platform} at capacity ${capacity}`);
       }
@@ -686,22 +670,21 @@ for (const file of [deliveryBriefs, supervisor, ...calibratedSuites]) {
   });
 }
 
-const balancedFixtureSuites = [deliveryBriefs, ...calibratedSuites, lowTouch];
-for (const file of [operatorWorkflow, incrementalReview, ...balancedFixtureSuites]) {
-  const count = file === incrementalReview ? 3 : 4;
+const balancedFixtureSuites = [briefs, ...calibratedSuites, lowTouch];
+for (const file of [workflow, incremental, ...balancedFixtureSuites]) {
+  const count = file === incremental ? 3 : 4;
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
     const marker = "FIXTURE_NAMES_JSON ";
-    const code = `const { fixtureNames } = await import(${fixtureRunner});
+    const stdout = runFixtureCode(`
       globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: ${count} };
-      await import(${JSON.stringify(new URL(file, import.meta.url).href)});
-      console.log(${JSON.stringify(marker)} + JSON.stringify(fixtureNames()));`;
-    const stdout = runFixtureCode(code);
+      await import(${JSON.stringify(testUrl(file).href)});
+      console.log(${JSON.stringify(marker)} + JSON.stringify(runner.fixtureNames()));`);
     const frames = stdout.split(/\r?\n/).filter(line => line.startsWith(marker));
     equal(frames.length, 1, stdout);
     const names = JSON.parse(frames[0].slice(marker.length));
     equal(new Set(names).size, names.length, `${file} has duplicate fixture registrations`);
     if (lineage.includes(file)) equal(names.length, 7);
-    if (file === readonlyReview) equal(names.length, 23);
+    if (file === readOnly) equal(names.length, 23);
     if (file === lowTouch) {
       ok(names.includes("candidate export includes custom artifacts and omits reserved vault preimages and postimages"));
       ok(names.includes("configured reviewer requires an independent seal before offline or live admission"));
@@ -715,28 +698,21 @@ for (const file of [operatorWorkflow, incrementalReview, ...balancedFixtureSuite
     ok(durations.length > count);
     const workers = fixtureShards[file];
     equal(workers.length, count);
-    const largest = Math.max(...durations);
-    const peak = Math.max(...workers);
-    const lightest = Math.min(...workers);
     if (file === protectedFinish) {
       ok(names.length >= 25, `Discovered ${names.length} Protected Finish fixtures`);
-      ok(largest <= 65_000, `Largest Protected Finish fixture: ${largest} ms`);
-      ok(peak <= 130_000, `Estimated Protected Finish peak: ${peak} ms`);
-      ok(peak <= 1.05 * lightest, `Protected Finish worker loads: ${workers.join(", ")}`);
+      for (const [estimate, cap, label] of [
+        [max(durations), 65_000, "Largest Protected Finish fixture"],
+        [max(workers), 130_000, "Estimated Protected Finish peak"],
+      ]) ok(estimate <= cap, `${label}: ${estimate} ms`);
+    }
+    if (file === protectedFinish || file === incremental) {
+      const lightest = Math.min(...workers);
+      const spread = workers.join(", ");
+      if (file === incremental) ok(max(durations) <= lightest, spread);
+      ok(max(workers) <= 1.05 * lightest, `${file}: ${spread}`);
     }
     equal(sum(workers), sum(durations));
-    if (balancedFixtureSuites.includes(file)) {
-      const expectedLoads = Array(count).fill(0);
-      for (const duration of durations.toSorted((a, b) => b - a)) {
-        const index = expectedLoads.indexOf(Math.min(...expectedLoads));
-        expectedLoads[index] += duration;
-      }
-      deepEqual(workers, expectedLoads);
-    }
-    if (file === incrementalReview) {
-      ok(largest <= lightest, workers.join(", "));
-      ok(peak <= 1.05 * lightest, workers.join(", "));
-    }
+    if (balancedFixtureSuites.includes(file)) deepEqual(workers, scheduleLanes(durations, count));
   });
 }
 
@@ -749,14 +725,14 @@ test("the lightest rounded weights can still occupy their own CI shards", () => 
 
 test("Windows fixture publication accepts EBUSY only when a completed cache file exists", async (t) => {
   const root = makePrivateTempDir("shard-rename-", t);
-  const cached = path.join(root, "cached.exe");
-  const staging = path.join(root, "staging.exe");
+  const [cached, staging] = ["cached.exe", "staging.exe"].map(file => path.join(root, file));
   const busy = Object.assign(new Error("sharing violation"), { code: "EBUSY" });
   const renameFixture = t.mock.fn(async () => { throw busy; });
 
-  await rejects(publishWindowsReviewFixture(staging, cached, renameFixture), busy);
+  const publish = () => publishWindowsReviewFixture(staging, cached, renameFixture);
+  await rejects(publish(), busy);
   mkdirSync(cached);
-  await rejects(publishWindowsReviewFixture(staging, cached, renameFixture), busy);
+  await rejects(publish(), busy);
   const completed = path.join(cached, "completed.exe");
   writeFileSync(completed, "completed fixture");
   await publishWindowsReviewFixture(staging, completed, renameFixture);
@@ -793,8 +769,7 @@ test("Windows fixture pre-warm retries once and warns only when workers must com
 test("Windows fixture pre-warm publishes only a completed binary and workers reuse it",
   { skip: process.platform !== "win32" }, async (t) => {
     const root = makePrivateTempDir("shard-csc-", t);
-    const templates = path.join(root, "templates");
-    const bin = path.join(root, "bin");
+    const [templates, bin] = ["templates", "bin"].map(dir => path.join(root, dir));
     mkdirSync(templates);
     mkdirSync(bin);
     const missingCompiler = { ...process.env, SystemRoot: root };
@@ -807,21 +782,22 @@ test("Windows fixture pre-warm publishes only a completed binary and workers reu
     equal(contents.subarray(0, 2).toString("ascii"), "MZ");
 
     setFixtureEnv(t, "AI_SKILLS_GIT_TEMPLATES", templates);
-    const executable = await buildWindowsReviewFixture(bin, "claude", missingCompiler);
-    deepEqual(readFileSync(executable), contents);
+    const build = (client, env) => buildWindowsReviewFixture(bin, client, env);
+    deepEqual(readFileSync(await build("claude", missingCompiler)), contents);
     equal(readFileSync(path.join(bin, "node-path.txt"), "utf8"), process.execPath);
 
     setFixtureEnv(t, "AI_SKILLS_WINDOWS_FIXTURE_LOCAL", "1");
-    await rejects(buildWindowsReviewFixture(bin, "local", missingCompiler), { code: "ENOENT" });
-    const local = await buildWindowsReviewFixture(bin, "local");
+    await rejects(build("local", missingCompiler), { code: "ENOENT" });
+    const local = await build("local");
     equal(readFileSync(local).subarray(0, 2).toString("ascii"), "MZ");
   });
 
 test("a timed fixture run ends with one deterministic per-file wall-time summary", () => {
-  const filenames = ["openspec-naming.test.mjs", "native-test-scheduling.test.mjs"];
-  const code = `const { runTestFiles } = await import(${fixtureRunner});
-    process.exitCode = await runTestFiles(${JSON.stringify(filenames)});`;
-  const stdout = runFixtureCode(code, { ...process.env, TEST_SHARD_TIMINGS: "1" });
+  const filenames = testFiles("openspec-naming", "native-test-scheduling");
+  const stdout = runFixtureCode(
+    `process.exitCode = await runner.runTestFiles(${JSON.stringify(filenames)});`,
+    { TEST_SHARD_TIMINGS: "1" },
+  );
   const lines = stdout.trimEnd().split(/\r?\n/);
   const summaries = lines.filter(line => line.startsWith(timingPrefix));
   deepEqual(summaries, lines.slice(-1));
@@ -835,38 +811,36 @@ test("a timed fixture run ends with one deterministic per-file wall-time summary
 test("incomplete timing files leave other measurements intact", (t) => {
   const scratch = makePrivateTempDir("shard-timings-", t);
   const root = path.join(scratch, "timings");
+  const inRoot = name => path.join(root, name);
   const outside = path.join(scratch, "outside");
-  mkdirSync(path.join(root, "00001"), { recursive: true });
-  mkdirSync(outside);
-  writeFileSync(path.join(outside, "outside.timing.json"), "[100,200]");
-  symlinkSync(outside, path.join(root, "linked"), process.platform === "win32" ? "junction" : "dir");
-  const timing = (name, contents) => {
-    const file = path.join(root, name);
-    writeFileSync(file, contents);
-    return file;
-  };
-  const first = timing("first.json", "[100,200]");
-  const last = timing("last.json", "[150,325]");
-  const directory = path.join(root, "directory.json");
-  mkdirSync(directory);
-  const log = t.mock.method(console, "log", () => {});
   const outsideTiming = "outside.timing.json";
-  const files = {
-    complete: [first, last],
-    escaped: [[root, "..", "outside", outsideTiming].join(path.sep)],
-    linked: [path.join(root, "linked", outsideTiming)],
-    missing: [path.join(root, "missing.json")],
-    nested: [timing("00001/nested.timing.json", "[110,245]")],
-    "not-a-file": [directory],
-    reversed: [timing("reversed.json", "[200,100]")],
-    truncated: [first, timing("truncated.json", "[150,")],
-    "wrong-shape": [timing("wrong-shape.json", '["100",200]')],
-  };
-  const entries = Object.entries(files);
-  const durations = { complete: 225, nested: 135 };
-  printTimings(new Map(entries.map(([name, paths]) => [name + testSuffix, paths])), root);
-  const expected = Object.fromEntries(entries.map(([name]) => [name + testSuffix, durations[name] ?? null]));
-  deepEqual(log.mock.calls.map(call => call.arguments), [[timingPrefix + JSON.stringify(expected)]]);
+  mkdirSync(inRoot("00001"), { recursive: true });
+  mkdirSync(outside);
+  writeFileSync(path.join(outside, outsideTiming), "[100,200]");
+  symlinkSync(outside, inRoot("linked"), process.platform === "win32" ? "junction" : "dir");
+  mkdirSync(inRoot("directory.json"));
+  for (const [file, contents] of [
+    ["first.json", "[100,200]"], ["last.json", "[150,325]"],
+    ["00001/nested.timing.json", "[110,245]"], ["reversed.json", "[200,100]"],
+    ["truncated.json", "[150,"], ["wrong-shape.json", '["100",200]'],
+  ]) writeFileSync(inRoot(file), contents);
+  const log = t.mock.method(console, "log", () => {});
+  const files = [
+    ["complete", "first.json", "last.json"],
+    ["escaped", ["..", "outside", outsideTiming].join(path.sep)],
+    ["linked", `linked${path.sep}${outsideTiming}`],
+    ["missing", "missing.json"],
+    ["nested", `00001${path.sep}nested.timing.json`],
+    ["not-a-file", "directory.json"],
+    ["reversed", "reversed.json"],
+    ["truncated", "first.json", "truncated.json"],
+    ["wrong-shape", "wrong-shape.json"],
+  ].map(([name, ...paths]) => [testFile(name), paths.map(file => root + path.sep + file)]);
+  printTimings(new Map(files), root);
+  const expected = 'TEST_SHARD_TIMINGS_MS {"complete.test.mjs":225,"escaped.test.mjs":null,"linked.test.mjs":null,'
+    + '"missing.test.mjs":null,"nested.test.mjs":135,"not-a-file.test.mjs":null,"reversed.test.mjs":null,'
+    + '"truncated.test.mjs":null,"wrong-shape.test.mjs":null}';
+  deepEqual(log.mock.calls.map(call => call.arguments), [[expected]]);
 });
 
 test("the Ubuntu CI job retains the full inventory", () => {
@@ -889,18 +863,18 @@ test("the shard CLI rejects invalid input before running tests", () => {
   equal(runCli(["--shard", "1/3", "--unknown"]).status, 1);
 });
 
+const targetedFiles = [shardSuite, references, metadata];
 test("the shard CLI lists comma-separated targeted files in caller order", () => {
   const files = `${shardSuite}, ./tests/${references},.\\tests\\${metadata}`;
-  deepEqual(listedFiles("--files", files), [shardSuite, references, metadata]);
+  deepEqual(listedFiles("--files", files), targetedFiles);
 });
 
 test("the shard CLI combines repeated --file and --files options and emits JSON without execution", () => {
-  const stdout = cliOutput(
+  deepEqual(cliJson(
     "--file", `.\\tests\\${shardSuite}`,
     "--files", references,
-    "--file", `./tests/${metadata}`, "--json",
-  );
-  deepEqual(JSON.parse(stdout), [shardSuite, references, metadata]);
+    "--file", `./tests/${metadata}`,
+  ), targetedFiles);
 });
 
 test("the shard CLI rejects invalid targeted selections before execution", () => {
