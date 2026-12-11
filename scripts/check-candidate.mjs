@@ -2,7 +2,7 @@ import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -77,7 +77,14 @@ export const checkMatrixParity = createMatrixParity({
 
 export function checkRecursiveCleanupRetries(repo, report) {
   const flag = constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0);
-  return scanRecursiveCleanup(repo, report, file => readFile(file, { encoding: "utf8", flag }));
+  return scanRecursiveCleanup(repo, report, async name => {
+    const target = safePath(repo, name);
+    const [resolved, entry] = await Promise.all([realpath(target), lstat(target)]);
+    if (!inside(repo, resolved) || !entry.isFile()) {
+      throw new Error(`Expected a regular repository file: ${name}`);
+    }
+    return readFile(target, { encoding: "utf8", flag });
+  });
 }
 
 function filesBelow(directory, prefix = "") {

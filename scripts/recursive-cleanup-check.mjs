@@ -27,6 +27,7 @@ const digits = String.raw`\d(?:_?\d)*`;
 const retryNumber = new RegExp(
   `^[+-]?(?:0x[\\da-f](?:_?[\\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|(?:${digits}\\.(?:${digits})?|\\.${digits}|${digits})(?:e[+-]?${digits})?)(n)?$`, "i",
 );
+const invalidRetryConstant = /^(?:true|false|null|[+-]?(?:undefined|NaN|Infinity))$/;
 
 function hasValidRetries(tokens, start, end) {
   while (tokens[start]?.value === "(" && tokens[end - 1]?.value === ")") {
@@ -39,7 +40,7 @@ function hasValidRetries(tokens, start, end) {
     const magnitude = Number(value.replace(/^[+-]|_/g, ""));
     return !number[1] && !value.startsWith("-") && Number.isInteger(magnitude) && magnitude >= 1;
   }
-  return end > start && (end > start + 1 || !/^(?:true$|false$|null$|["'`/])/.test(value));
+  return end > start && !invalidRetryConstant.test(value) && (end > start + 1 || !/^["'`/]/.test(value));
 }
 
 function lintRecursiveCleanup(source, name, fail) {
@@ -124,7 +125,8 @@ function needsCleanupTokens(source) {
     if (!/(?:^|,)\s*["']?recursive["']?\s*:\s*true\s*(?:,|$)/.test(options)) continue;
     const retryProperties = [...options.matchAll(/(?:^|,)\s*["']?maxRetries["']?\s*:\s*(\w+)/g)];
     const value = retryProperties.at(-1)?.[1] ?? "";
-    if (!/^[1-9]\d*$/.test(value) && !/^(?!(?:true|false|null)$)[A-Za-z_$][\w$]*$/.test(value)) return true;
+    if (/^[1-9]\d*$/.test(value) && Number.isInteger(Number(value))) continue;
+    if (!/^[A-Za-z_$][\w$]*$/.test(value) || invalidRetryConstant.test(value)) return true;
   }
   return false;
 }
@@ -151,25 +153,25 @@ export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {}
     try {
       const entry = lstatSync(root, { throwIfNoEntry: false });
       if (entry?.isDirectory()) collectSources(root, directory, files, fail);
+      else if (entry) fail(`Expected a repository directory: ${directory}`);
     } catch (error) {
       fail(`${directory}: ${error.message}`);
     }
   }
-  const sources = await Promise.all(files.map(async file => {
+  // Analyze each source as its read finishes, then report in inventory order.
+  const diagnostics = await Promise.all(files.map(async file => {
+    let source;
     try {
-      return await read(path.join(repo, file));
+      source = await read(file);
     } catch (error) {
-      return error;
+      return [`${file}: ${error.message}`];
     }
+    if (!needsCleanupTokens(source)) return [];
+    const messages = [];
+    lintRecursiveCleanup(source, file, message => messages.push(message));
+    return messages;
   }));
-  for (const [index, source] of sources.entries()) {
-    const file = files[index];
-    if (source instanceof Error) {
-      fail(`${file}: ${source.message}`);
-      continue;
-    }
-    if (needsCleanupTokens(source)) lintRecursiveCleanup(source, file, fail);
-  }
+  for (const message of diagnostics.flat()) fail(message);
   const elapsed = performance.now() - start;
   const durationMs = Math.round(elapsed);
   if (elapsed > 100) warn(`Recursive cleanup scan took ${durationMs} ms (100 ms headroom threshold)`);

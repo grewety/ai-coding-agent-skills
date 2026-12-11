@@ -110,6 +110,7 @@ test("recursive cleanup guard requires positive integer retry literals", async t
     "await rm(root, { recursive: true, maxRetries: 1e-1 });",
     "await rm(root, { recursive: true, maxRetries: 2, maxRetries: 0 });",
     'await rm(root, { recursive: true, maxRetries: "1" });',
+    "await rm(root, { recursive: true, maxRetries: (-Infinity) });",
     "await rm(root, { recursive: true, maxRetries: 1 });",
     "await rm(root, { recursive: true, maxRetries: 0x2 });",
     "await rm(root, { recursive: true, maxRetries: retryCount });",
@@ -117,10 +118,14 @@ test("recursive cleanup guard requires positive integer retry literals", async t
     "await rm(root, { recursive: true, maxRetries: retryCount + 1 });",
     "await rm(root, { recursive: false, maxRetries: 0 });",
   ].join("\n"));
+  for (const value of ["Infinity", "NaN", "undefined"]) {
+    await put(`tests/${value}.mjs`, `await rm(root, { recursive: true, maxRetries: ${value} });`);
+  }
   const messages = [];
   await checkRecursiveCleanupRetries(repo, { fail: message => messages.push(message) });
   assert.deepEqual(messages.map(message => message.split(":").slice(0, 2).join(":")),
-    [1, 2, 3, 4, 5, 6].map(line => `scripts/cleanup.mjs:${line}`));
+    [...[1, 2, 3, 4, 5, 6, 7].map(line => `scripts/cleanup.mjs:${line}`),
+      "tests/Infinity.mjs:1", "tests/NaN.mjs:1", "tests/undefined.mjs:1"]);
 });
 
 test("extracted recursive cleanup scanner reads regular sources and reports timing headroom", async t => {
@@ -134,18 +139,23 @@ test("extracted recursive cleanup scanner reads regular sources and reports timi
     await symlink(path.join(outside, "ignored.mjs"), path.join(repo, "scripts", "linked.mjs"));
     execFileSync("mkfifo", [path.join(repo, "scripts", "pipe.mjs")]);
   }
-  const read = t.mock.fn(file => readFile(file, "utf8"));
+  const read = t.mock.fn(name => readFile(path.join(repo, name), "utf8"));
+  const fail = t.mock.fn();
   const warn = t.mock.fn();
   const times = [0, 100, 100, 201];
   t.mock.method(performance, "now", () => times.shift());
-  const report = { fail: assert.fail, warn };
+  const report = { fail, warn };
   assert.deepEqual(await scanRecursiveCleanup(repo, report, read), { files: 1, durationMs: 100 });
   assert.equal(warn.mock.callCount(), 0);
   assert.deepEqual(await scanRecursiveCleanup(repo, report, read), { files: 1, durationMs: 101 });
   assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
     ["Recursive cleanup scan took 101 ms (100 ms headroom threshold)"],
   ]);
-  const regular = path.join(repo, "scripts", "nested", "cleanup.mjs");
+  assert.deepEqual(fail.mock.calls.map(call => call.arguments), [
+    ["Expected a repository directory: tests"],
+    ["Expected a repository directory: tests"],
+  ]);
+  const regular = "scripts/nested/cleanup.mjs";
   assert.deepEqual(read.mock.calls.map(call => call.arguments), [[regular], [regular]]);
 });
 
@@ -188,7 +198,15 @@ test("candidate static scope reports the first undeclared identifier in packaged
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const now = performance.now.bind(performance);
+  const times = [0, 0, 101];
+  const clock = t.mock.method(performance, "now", () => times.shift() ?? now());
   const baseline = await run();
+  clock.mock.restore();
+  assert.deepEqual(baseline.headroomAlerts, [{
+    check: "recursive_cleanup_retries",
+    message: "Recursive cleanup scan took 101 ms (100 ms headroom threshold)",
+  }]);
   const passing = baseline.checks.find(({ name }) => name === "script_static_scope");
   assert.equal(passing?.status, "passed", JSON.stringify(baseline.failures));
   assert.equal(passing.files, 1);
