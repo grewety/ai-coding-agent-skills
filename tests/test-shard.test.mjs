@@ -291,8 +291,9 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
   assert.deepEqual(partitionTestFiles(allTestFiles, 6, "win32"), baseline);
 });
 
-// Fingerprints of the exact ordered assignments before the Wave 75 tail rebalance.
+// Fingerprints of the exact ordered assignments retained by the Wave 85 audit.
 for (const [platform, total, expected] of [
+  ["win32", 6, "f9a7d2630a9415949dd37de4422ce82cff73f7664dc74ddde89f5620c9f4d75e"],
   ["win32", 8, "d1b064a3dc0f191bf03759a2912550b305b21a6aa7e050c09ed489d46b5da443"],
   ["darwin", 2, "22ec52c097df536d9dd3363152b8883a5b2953cb19804a596edeca06ced6eb38"],
   ["darwin", 4, "b163ee82b4ea35a0d99acbfa0384cdb7a4feb85dae54e3a73eabdb9c1d04bc45"],
@@ -516,6 +517,45 @@ test("the partitioner rejects malformed Blacksmith Windows hotspot groups", () =
       });
     }
   }
+});
+
+test("the partitioner rejects malformed Blacksmith Windows weight entries", () => {
+  const file = "record-io-containment.test.mjs";
+  const badShape = [
+    { [file]: 100 }, null, false, "", [file], [[file]], [[file, 100, 200]], Array(1),
+    new Map([[42, 100]]), [["", 100]], [[file, "100"]],
+  ];
+  for (const [platform, total] of [["win32", 6], ["darwin", 2]]) {
+    for (const blacksmithWindowsWeights of badShape) {
+      assert.throws(() => partitionTestFiles(allTestFiles, total, platform, { blacksmithWindowsWeights }), {
+        name: "TypeError",
+        message: "blacksmithWindowsWeights must be a Map or iterable of [non-empty string, number] entries",
+      });
+    }
+    for (const weight of [-1, NaN, Infinity, -Infinity]) {
+      const blacksmithWindowsWeights = [[file, weight]];
+      assert.throws(() => partitionTestFiles(allTestFiles, total, platform, { blacksmithWindowsWeights }), {
+        name: "RangeError",
+        message: "blacksmithWindowsWeights weights must be finite and non-negative",
+      });
+    }
+  }
+});
+
+test("the partitioner accepts Blacksmith Windows weight maps and entry iterables", () => {
+  const file = "record-io-containment.test.mjs";
+  const entries = [[file, blacksmithWindows.weightsMs[file] - 250], ["unselected.test.mjs", 0]];
+  const baseline = partitionTestFiles(allTestFiles, 6, "win32");
+  const fromMap = partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsWeights: new Map(entries) });
+  assert.notDeepEqual(fromMap, baseline);
+  assert.deepEqual(fromMap.flat().sort(), allTestFiles);
+  for (const blacksmithWindowsWeights of [entries, entries.values()]) {
+    assert.deepEqual(partitionTestFiles(allTestFiles, 6, "win32", { blacksmithWindowsWeights }), fromMap);
+  }
+  assert.deepEqual(
+    partitionTestFiles(allTestFiles, 2, "darwin", { blacksmithWindowsWeights: entries }),
+    partitionTestFiles(allTestFiles, 2, "darwin"),
+  );
 });
 
 test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {

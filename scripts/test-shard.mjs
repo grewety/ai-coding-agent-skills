@@ -413,6 +413,26 @@ function placementDuration(name, platform, total, nativeWeight) {
   return hostedWeight === undefined ? nativeWeight : Math.round(0.56 * hostedWeight + 0.9 * nativeWeight);
 }
 
+function mergeBlacksmithWindowsWeights(overrides) {
+  const entryError = "blacksmithWindowsWeights must be a Map or iterable of [non-empty string, number] entries";
+  if (typeof overrides === "string" || typeof overrides?.[Symbol.iterator] !== "function") {
+    throw new TypeError(entryError);
+  }
+  const weights = new Map(blacksmithWindowsFileDurations);
+  for (const entry of overrides) {
+    if (!Array.isArray(entry) || entry.length !== 2 ||
+      typeof entry[0] !== "string" || entry[0].length === 0 || typeof entry[1] !== "number") {
+      throw new TypeError(entryError);
+    }
+    const [file, weight] = entry;
+    if (!Number.isFinite(weight) || weight < 0) {
+      throw new RangeError("blacksmithWindowsWeights weights must be finite and non-negative");
+    }
+    weights.set(file, weight);
+  }
+  return weights;
+}
+
 // Caller-provided hotspot groups and duration overrides apply only to win32/6.
 // The CLI uses the built-in rules and calibration.
 export function partitionTestFiles(filenames, total, platform = process.platform, {
@@ -426,9 +446,9 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     throw new TypeError("blacksmithWindowsHotspots must be an array of arrays of strings");
   }
   const layout = `${platform}/${total}`;
-  const blacksmithWeights = layout === "win32/6" && blacksmithWindowsWeights
-    ? new Map([...blacksmithWindowsFileDurations, ...blacksmithWindowsWeights])
-    : blacksmithWindowsFileDurations;
+  const blacksmithWeights = blacksmithWindowsWeights === undefined
+    ? blacksmithWindowsFileDurations
+    : mergeBlacksmithWindowsWeights(blacksmithWindowsWeights);
   const jobs = [...filenames].sort().map(name => ({
     name,
     duration: placementDuration(name, platform, total,
