@@ -4,15 +4,22 @@ import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../te
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
-// The six-shard Windows layout can use Blacksmith weights. Other native layouts
-// use hosted weights, and unmeasured files use the fixture estimator.
+// The Blacksmith layouts use runner-specific weights. Other native layouts use
+// hosted weights, and unmeasured files use the fixture estimator.
 const jobFileDurations = new Map(["win32", "darwin"]
   .map(platform => [platform, new Map(Object.entries(shardWeights[platform]))]));
-const { blacksmithWindows, windowsSpansMs } = shardWeights.calibration;
-// These limits match the base layout's peak and summed span for each hosted
-// replay. Keep them synchronized with the win32/6 bounds in tests/test-shard.test.mjs.
-const hostedWindowsSixShardCeilings = [[197_234, 394_402], [197_604, 394_843], [186_163, 371_190]];
+const { blacksmithMacos, blacksmithWindows, windowsSpansMs } = shardWeights.calibration;
+// Peak and summed span in milliseconds from the base layout for each hosted replay.
+export const hostedWindowsSixShardCeilings = Object.freeze([
+  Object.freeze([197_234, 394_402]),
+  Object.freeze([197_604, 394_843]),
+  Object.freeze([186_163, 371_190]),
+]);
 const blacksmithWindowsFileDurations = new Map(Object.entries(blacksmithWindows.weightsMs));
+const blacksmithFileDurations = new Map([
+  ["win32/6", blacksmithWindowsFileDurations],
+  ["darwin/2", new Map(Object.entries(blacksmithMacos.weightsMs))],
+]);
 
 const lineageSuites = [
   "item55-pr-fix-lineage-goal-first.test.mjs",
@@ -31,15 +38,15 @@ const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
-// The historical two-shard replay's pair constraints imply two opposite
-// cohorts. Keep either cohort together before greedy placement can split it.
-const macosReplayCohorts = [
+// Place the two opposite cohorts before assigning the other files by load.
+const blacksmithMacosCohorts = [
   ["review-incremental.test.mjs", reviewSuites[1], lineageSuites[1]],
   ["protected-finish.test.mjs", "low-touch-delivery.test.mjs", "delivery-operations-briefs.test.mjs",
     "delivery-runtime.test.mjs", reviewSuites[0], lineageSuites[0]],
 ];
+const blacksmithMacosAnchors = new Set(blacksmithMacosCohorts.flat());
 const colocatedGroups = new Map([
-  ["darwin/2", macosReplayCohorts],
+  ["darwin/2", blacksmithMacosCohorts],
   // Low-Touch Delivery must run apart from these two suites and both direct
   // review suites. Pair Protected Finish with Goal-First to leave an eligible shard.
   ["darwin/4", [["protected-finish.test.mjs", lineageSuites[0]]]],
@@ -111,7 +118,7 @@ const hotspotGroups = new Map([
     ["delivery-runtime.test.mjs", "delivery-operations.test.mjs"],
     [lineageSuites[1], "documentation.test.mjs"],
   ]],
-  ["darwin/2", macosReplayCohorts[0].flatMap(left => macosReplayCohorts[1].map(right => [left, right]))],
+  ["darwin/2", blacksmithMacosCohorts[0].flatMap(left => blacksmithMacosCohorts[1].map(right => [left, right]))],
   ["darwin/4", [
     // Keep Candidate Review apart from the other hotspots while leaving
     // those three suites free to share a shard if future weights require it.
@@ -142,8 +149,7 @@ const hotspotGroups = new Map([
 ]);
 
 export function estimateShardFileDuration(name, platform, total) {
-  const blacksmithWeight = platform === "win32" && total === 6 ? blacksmithWindowsFileDurations.get(name) : undefined;
-  return blacksmithWeight
+  return blacksmithFileDurations.get(`${platform}/${total}`)?.get(name)
     ?? jobFileDurations.get(platform)?.get(name)
     ?? estimateTestFileDuration(name, platform);
 }
@@ -309,6 +315,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
   // search prefers an empty shard on equal loads, then breaks ties by index.
   const priority = name => {
+    if (layout === "darwin/2") return Number(blacksmithMacosAnchors.has(name));
     if (layout !== "darwin/4") return 0;
     if (macosFourShardAnchors.has(name)) return 2;
     // Reserve room for Read-Only Review before its other exclusions fill the eligible shards.

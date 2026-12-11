@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { estimateShardFileDuration, partitionTestFiles } from "../scripts/test-shard.mjs";
+import { estimateShardFileDuration, hostedWindowsSixShardCeilings, partitionTestFiles } from "../scripts/test-shard.mjs";
 import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
@@ -165,7 +165,9 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
 test("the two-shard Blacksmith macOS layout covers the full inventory and keeps hotspot cohorts apart", () => {
   const shards = partitionTestFiles(allTestFiles, 2, "darwin");
   assert.equal(shards.length, 2);
+  assert.equal(shards.flat().length, 75);
   assert.deepEqual(shards.flat().sort(), allTestFiles);
+  assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 2, "darwin"), shards);
   const incrementalCohort = shards.find(files => files.includes("review-incremental.test.mjs"));
   const lineageCohort = shards.find(files => files.includes(lineageSuites[0]));
   assert.notEqual(incrementalCohort, lineageCohort);
@@ -176,7 +178,7 @@ test("the two-shard Blacksmith macOS layout covers the full inventory and keeps 
     "delivery-operations-briefs.test.mjs", "delivery-runtime.test.mjs"]) {
     assert.ok(lineageCohort.includes(name), name);
   }
-  assertShardBalance(shards, "darwin", 1.005, 315_000, 0.08);
+  assertShardBalance(shards, "darwin", 1.005, 125_000, 0);
 });
 
 test("six Blacksmith Windows shards cover the full inventory and keep hotspot cohorts apart", () => {
@@ -315,9 +317,10 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-const { windowsSpansMs, macosSpansMs, blacksmithWindows } = shardWeights.calibration;
+const { windowsSpansMs, macosSpansMs, blacksmithMacos, blacksmithWindows } = shardWeights.calibration;
 const hostedRuns = ["48479797995", "48490642657", "48494840076"];
-const blacksmithRuns = ["48717129518", "48716512369", "48717735568"];
+const blacksmithWindowsRuns = ["48717129518", "48716512369", "48717735568"];
+const blacksmithMacosRuns = [...blacksmithWindowsRuns, "48720658192", "48723594760"];
 
 test("both native job weight tables smooth the hosted spans for every file", () => {
   assert.deepEqual(shardWeights.calibration.runs, hostedRuns);
@@ -335,41 +338,47 @@ test("both native job weight tables smooth the hosted spans for every file", () 
   }
 });
 
-test("only win32/6 uses the rounded Wave 71 median file weights", () => {
-  const { runs, formula, spansMs, weightsMs } = blacksmithWindows;
-  assert.deepEqual(runs, blacksmithRuns);
-  assert.equal(formula, "Math.ceil(median(spansMs) / 100) * 100");
-  assert.deepEqual(Object.keys(spansMs).sort(), allTestFiles);
-  assert.deepEqual(Object.keys(weightsMs).sort(), allTestFiles);
-  for (const [file, spans] of Object.entries(spansMs)) {
-    assert.equal(spans.length, blacksmithRuns.length, file);
-    assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
-    const median = spans.toSorted((a, b) => a - b)[1];
-    const weight = Math.ceil(median / 100) * 100;
-    assert.equal(weightsMs[file], weight, file);
-    assert.equal(estimateShardFileDuration(file, "win32", 6), weight, file);
-    assert.equal(estimateShardFileDuration(file, "win32", 8), shardWeights.win32[file], file);
-    for (const total of [2, 4]) {
-      assert.equal(estimateShardFileDuration(file, "darwin", total), shardWeights.darwin[file], file);
+for (const [platform, liveTotal, hostedTotal, runner, calibration, expectedRuns] of [
+  ["win32", 6, 8, "blacksmith-4vcpu-windows-2025", blacksmithWindows, blacksmithWindowsRuns],
+  ["darwin", 2, 4, "blacksmith-6vcpu-macos-latest", blacksmithMacos, blacksmithMacosRuns],
+]) {
+  test(`${platform}/${liveTotal} uses runner-specific median weights and ${platform}/${hostedTotal} keeps hosted weights`, () => {
+    const { runs, formula, spansMs, weightsMs } = calibration;
+    assert.equal(calibration.runner, runner);
+    assert.deepEqual(runs, expectedRuns);
+    assert.equal(formula, "Math.ceil(median(spansMs) / 100) * 100");
+    assert.deepEqual(Object.keys(spansMs).sort(), allTestFiles);
+    assert.deepEqual(Object.keys(weightsMs).sort(), allTestFiles);
+    for (const [file, spans] of Object.entries(spansMs)) {
+      assert.equal(spans.length, expectedRuns.length, file);
+      assert.ok(spans.every(span => Number.isSafeInteger(span) && span > 0), file);
+      const median = spans.toSorted((a, b) => a - b)[Math.floor(spans.length / 2)];
+      const weight = Math.ceil(median / 100) * 100;
+      assert.equal(weightsMs[file], weight, file);
+      assert.equal(estimateShardFileDuration(file, platform, liveTotal), weight, file);
+      assert.equal(estimateShardFileDuration(file, platform, hostedTotal), shardWeights[platform][file], file);
     }
-  }
-});
+    const unmeasured = "test-shards.mjs";
+    assert.equal(estimateShardFileDuration(unmeasured, platform, liveTotal), estimateTestFileDuration(unmeasured, platform));
+  });
+}
 
 for (const [platform, total, fileSpans, runs, wave, ceilings] of [
-  ["win32", 6, windowsSpansMs, hostedRuns, "57–59", [[197.234, 394.402], [197.604, 394.843], [186.163, 371.190]]],
-  ["win32", 8, windowsSpansMs, hostedRuns, "57–59", [[195, 350], [200, 330], [180, 330]]],
-  ["darwin", 4, macosSpansMs, hostedRuns, "57–59", [[145, 280], [160, 315], [150, 290]]],
-  ["win32", 6, blacksmithWindows.spansMs, blacksmithRuns, "71", [[92, 182], [90, 178], [102, 195]]],
+  ["win32", 6, windowsSpansMs, hostedRuns, "57–59", hostedWindowsSixShardCeilings],
+  ["win32", 8, windowsSpansMs, hostedRuns, "57–59", [[195_000, 350_000], [200_000, 330_000], [180_000, 330_000]]],
+  ["darwin", 4, macosSpansMs, hostedRuns, "57–59", [[145_000, 280_000], [160_000, 315_000], [150_000, 290_000]]],
+  ["win32", 6, blacksmithWindows.spansMs, blacksmithWindowsRuns, "71", [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]]],
+  ["darwin", 2, blacksmithMacos.spansMs, blacksmithMacosRuns, "71–72", blacksmithMacosRuns.map(() => [140_000, 280_000])],
 ]) {
   test(`${platform}/${total} stays within the Wave ${wave} replay ceilings`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
     for (const [index, run] of runs.entries()) {
-      const [laneCeilingSeconds, summedCeilingSeconds] = ceilings[index];
+      const [laneCeiling, summedCeiling] = ceilings[index];
       const lanes = shards.map(files => estimateLanes(files, file => fileSpans[file][index]));
       const peak = Math.max(...lanes.flat());
-      assert.ok(peak <= laneCeilingSeconds * 1_000, `Run ${run} replay peak: ${peak} ms`);
+      assert.ok(peak <= laneCeiling, `Run ${run} replay peak: ${peak} ms`);
       const summedPeak = Math.max(...lanes.map(([left, right]) => left + right));
-      assert.ok(summedPeak <= summedCeilingSeconds * 1_000, `Run ${run} replay summed peak: ${summedPeak} ms`);
+      assert.ok(summedPeak <= summedCeiling, `Run ${run} replay summed peak: ${summedPeak} ms`);
     }
   });
 }
