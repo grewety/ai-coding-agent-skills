@@ -403,6 +403,61 @@ test("copy mode rebases contained links and retirement removes only the local co
   assert.equal(fs.readFileSync(path.join(primaryAlias, "package.json"), "utf8"), yamlPackage);
 });
 
+test("retiring an emptied dependency copy preserves the primary dependencies", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const before = fs.statSync(manifest, { bigint: true });
+
+  const created = lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules");
+  assert.equal(created.copiedNodeModules, true);
+  assert.equal(created.linkedNodeModules, false);
+  const copiedManifest = path.join(link, "yaml", "package.json");
+  assert.equal(fs.readFileSync(copiedManifest, "utf8"), yamlPackage);
+  fs.unlinkSync(copiedManifest);
+  fs.rmdirSync(path.dirname(copiedManifest));
+  assert.deepEqual(fs.readdirSync(link), []);
+
+  assert.equal(lifecycle(repo, worktree, "retire", "--remove-copied-node-modules").deletedBranch, true);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+  const after = fs.statSync(manifest, { bigint: true });
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.mtimeNs, before.mtimeNs);
+  assert.equal(fs.readFileSync(manifest, "utf8"), yamlPackage);
+});
+
+test("retire gives recovery guidance when local dependencies replace a link and primary dependencies are unavailable", t => {
+  const { repo, worktree, link, manifest } = fixture(t);
+  const primaryModules = path.dirname(path.dirname(manifest));
+  const created = lifecycle(repo, worktree, "create", "--branch", "topic", "--link-node-modules");
+  assert.equal(created.linkedNodeModules, true);
+  fs.unlinkSync(link);
+  fs.mkdirSync(link);
+  const localFile = path.join(link, "local-package");
+  fs.writeFileSync(localFile, "preserve local dependencies");
+
+  assert.throws(() => lifecycle(repo, worktree, "retire"), error => {
+    const { error: message } = JSON.parse(error.stderr);
+    assert.match(message, /Use --remove-copied-node-modules/);
+    assert.doesNotMatch(message, /npm ci --offline/);
+    return true;
+  });
+  fs.unlinkSync(manifest);
+  fs.rmdirSync(path.dirname(manifest));
+  for (const state of ["empty", "missing"]) {
+    if (state === "missing") fs.rmdirSync(primaryModules);
+    assert.throws(() => lifecycle(repo, worktree, "retire"), error => {
+      assert.equal(error.status, 1);
+      const { error: message } = JSON.parse(error.stderr);
+      assert.match(message, /Use --remove-copied-node-modules/);
+      assert.match(message, /Run npm ci --offline in the primary checkout/);
+      assert.match(message, /--copy-node-modules for sandboxed Windows Drivers/);
+      return true;
+    }, state);
+    assert.equal(fs.readFileSync(localFile, "utf8"), "preserve local dependencies");
+    assert.equal(git(worktree, "branch", "--show-current"), "topic");
+  }
+});
+
 test("copy mode preflights conflicting options, a missing source and escaping links", t => {
   const { repo, worktree, manifest } = fixture(t);
   const create = (...flags) => lifecycle(repo, worktree, "create", "--branch", "topic", "--copy-node-modules", ...flags);

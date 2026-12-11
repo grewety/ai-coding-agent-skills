@@ -422,7 +422,17 @@ export function retireWorktree({
   const info = exists(link);
   const copied = Boolean(info && removeCopiedNodeModules && info.isDirectory() && checkedPath(link).isDirectory());
   if (info?.isDirectory() && !copied) {
-    throw new Error("Worktree node_modules is a real directory, not a symlink or junction. Use --remove-copied-node-modules to safely remove a verified untracked worktree directory.");
+    const refusal = "Worktree node_modules is a real directory, not a symlink or junction. Use --remove-copied-node-modules to safely remove a verified untracked worktree directory.";
+    let recovery = "";
+    try {
+      const primary = dependencyDirectory(repo);
+      if (!primary || readdirSync(primary).length === 0) {
+        recovery = " Primary node_modules is missing or empty. Run npm ci --offline in the primary checkout and use --copy-node-modules for sandboxed Windows Drivers.";
+      }
+    } catch {
+      // An unavailable inspection must preserve the original retirement refusal.
+    }
+    throw new Error(refusal + recovery);
   }
   if (info && !info.isSymbolicLink() && !copied) {
     throw new Error("Worktree node_modules is not a symlink or junction. Use --remove-copied-node-modules for a real directory.");
