@@ -14,11 +14,15 @@ Pages SHALL build and deploy only for the exact `refs/heads/main` ref. Manual di
 - **WHEN** a Pages push or manual dispatch targets the exact `refs/heads/main` ref
 - **THEN** the build uses `blacksmith-4vcpu-ubuntu-2404` in `grewety/ai-coding-agent-skills` and `ubuntu-latest` in other repositories
 
+#### Scenario: Pages rejects unsafe archive entries
+
+- **WHEN** a main build encounters symbolic links, hard links or special files in the site archive
+- **THEN** the build fails and deployment is skipped
+
 #### Scenario: Pages deploys the successful build
 
-- **WHEN** a main build packages the checked site
-- **THEN** it rejects symbolic links, hard links and special files
-- **AND** deployment runs on `ubuntu-latest` and selects the immutable artifact by the build's attempt-specific name
+- **WHEN** the build succeeds in an uncancelled Pages run triggered by a main push or eligible dispatch
+- **THEN** deployment runs on `ubuntu-latest` and selects the immutable artifact by the build's attempt-specific name
 
 ### Requirement: Isolate manual CI runner benchmarks
 

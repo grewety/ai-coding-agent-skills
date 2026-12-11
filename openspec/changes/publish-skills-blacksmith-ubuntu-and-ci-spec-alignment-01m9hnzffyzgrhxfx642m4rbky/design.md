@@ -23,3 +23,5 @@ The deployment still uses `ubuntu-latest` and consumes the successful build's at
 ## Risks / Trade-offs
 
 Manual dispatches incur one additional GitHub-hosted job startup. Main pushes skip that job. Offline assertions cover dispatch admission, fallback and privilege boundaries. Hosted timing remains to be measured after integration.
+
+On a main push, `check_dispatch` is a skipped indirect dependency of `deploy`. GitHub Actions' implicit `success()` can skip deployment even when `build` succeeds. The `deploy` condition uses `!cancelled() && needs.build.result == 'success'` alongside the main-ref check to admit successful builds in active runs.

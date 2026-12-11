@@ -321,7 +321,8 @@ test("Pages deploys only the read-only main build's artifact on push or dispatch
     else assert.deepEqual(permissions, { pages: "write", "id-token": "write" });
   }
   assert.equal(readKeyword(jobs.deploy, "needs", "publish-skills.yml: jobs.deploy"), "build");
-  assert.equal(jobs.deploy.if, "github.ref == 'refs/heads/main'");
+  assert.equal(jobs.deploy.if,
+    "${{ !cancelled() && github.ref == 'refs/heads/main' && needs.build.result == 'success' }}");
   const { build, check_dispatch: checkDispatch } = jobs;
   assert.equal(checkDispatch.if, "github.event_name == 'workflow_dispatch'");
   assert.equal(checkDispatch["runs-on"], "ubuntu-latest");
@@ -339,14 +340,33 @@ test("Pages deploys only the read-only main build's artifact on push or dispatch
     needs: { check_dispatch: { result } },
     cancelled: () => cancelled,
   });
-  assert.equal(buildStarts("push", "refs/heads/main", "skipped"), true);
+  const deployCondition = jobs.deploy.if.slice(4, -3);
+  const deployStarts = (ref, result, cancelled = false) => runInNewContext(deployCondition, {
+    github: { ref: ref.toLowerCase() },
+    needs: { build: { result } },
+    cancelled: () => cancelled,
+  });
+  const mainRef = "refs/heads/main";
+  const pushRunsDispatchCheck = runInNewContext(checkDispatch.if, { github: { event_name: "push" } });
+  assert.equal(pushRunsDispatchCheck, false);
+  assert.equal(buildStarts("push", mainRef, "skipped"), true);
+  assert.equal(deployStarts(mainRef, "success"), true, "a successful push build can deploy after the dispatch check is skipped");
+  for (const result of ["failure", "skipped", "cancelled"]) {
+    assert.equal(deployStarts(mainRef, result), false, result);
+  }
+  assert.equal(deployStarts(mainRef, "success", true), false);
+  for (const ref of ["refs/heads/topic", "refs/tags/main"]) {
+    assert.equal(deployStarts(ref, "success"), false, ref);
+  }
   assert.equal(buildStarts("push", "refs/heads/main", "skipped", true), false);
   assert.equal(buildStarts("workflow_dispatch", "refs/heads/main", "skipped"), false);
   for (const ref of ["refs/heads/main", "refs/heads/Main", "refs/heads/topic", "refs/tags/main"]) {
     const status = bashStatus(dispatchGuard.run, undefined, { GITHUB_REF: ref });
     const main = ref === "refs/heads/main";
     assert.equal(status, main ? 0 : 1, ref);
-    assert.equal(buildStarts("workflow_dispatch", ref, status === 0 ? "success" : "failure"), main, ref);
+    const buildRuns = buildStarts("workflow_dispatch", ref, status === 0 ? "success" : "failure");
+    assert.equal(buildRuns, main, ref);
+    assert.equal(deployStarts(ref, buildRuns ? "success" : "skipped"), main, ref);
   }
   assert.equal(build["runs-on"],
     "${{ github.repository == 'grewety/ai-coding-agent-skills' && github.ref == 'refs/heads/main' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}");
