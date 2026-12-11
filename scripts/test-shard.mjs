@@ -43,15 +43,28 @@ const wave55Hotspots = [
 const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
-// Start the full Blacksmith inventory with companions selected against both
-// Windows replay tables. Refinement can move these suites as weights change.
+// Seed the full inventory with companions that meet both replay tables after
+// refinement, with room for Candidate Check on shard 2 and Gate Capture on 3.
 const blacksmithWindowsSeedGroups = [
-  ["protected-finish.test.mjs"],
-  [lowTouchSuite],
-  ["delivery-operations.test.mjs", "intent-driven-adr.test.mjs", "operator-workflow.test.mjs"],
-  [lineageSuites[1]],
-  ["delivery-runtime.test.mjs", "openspec-integration.test.mjs", reviewSuites[1], "review-incremental.test.mjs"],
-  ["worktree-lifecycle.test.mjs"],
+  [
+    "protected-finish.test.mjs", "review-candidate.test.mjs", "review-git-safety.test.mjs",
+    "wiki-bootstrap-installers.test.mjs", "documentation.test.mjs", "git-environment.test.mjs",
+    "claude-packaging.test.mjs", "herdr-selection.test.mjs", "implementer-claims.test.mjs",
+    "external-verification.test.mjs", "openspec-routing.test.mjs",
+  ],
+  [
+    lowTouchSuite, reviewSuites[0], "check-candidate.test.mjs", "delivery-preflight.test.mjs", "release-notes.test.mjs",
+  ],
+  ["operator-workflow.test.mjs", "gate-capture.test.mjs"],
+  ["delivery-operations-supervisor.test.mjs"],
+  [
+    "delivery-runtime.test.mjs", "openspec-integration.test.mjs", reviewSuites[1],
+    "openspec-workspace.test.mjs", "implementer-sandbox.test.mjs",
+  ],
+  [
+    "intent-driven-adr.test.mjs", "openspec-metadata.test.mjs", "low-touch-review.test.mjs",
+    "openspec-naming.test.mjs", "executable-specs-and-tdd.test.mjs", "worker-handoff.test.mjs", "pages-parity.test.mjs",
+  ],
 ];
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
@@ -97,6 +110,9 @@ const hotspotGroups = new Map([
     // Break up the recurring Wave 77 tail on Blacksmith shard 4/6.
     [lineageSuites[1], "local-profile-installation.test.mjs"],
     ["delivery-operations-supervisor.test.mjs", "item55-finish-credits.test.mjs"],
+    // Break up the Wave 78 Blacksmith tails on shards 4/6 and 6/6.
+    ["delivery-operations-supervisor.test.mjs", "check-candidate.test.mjs"],
+    [lineageSuites[0], "gate-capture.test.mjs"],
     wave48WindowsHotspots,
     lineageSuites,
     reviewSuites,
@@ -226,11 +242,11 @@ function placeJobs(jobs, bins, separate, together, layout) {
   }
 }
 
-function partitionWindowsJobs(jobs, total, separate) {
+export function partitionWindowsJobs(jobs, total, separate) {
   const layout = `win32/${total}`;
   if (total === 6) {
     assertBlacksmithWindowsReplayConfig(blacksmithWindows.runs, blacksmithWindowsReplayCeilings);
-    assertShippedBlacksmithWindowsSeedGroups();
+    assertBlacksmithWindowsSeedGroups(blacksmithWindowsSeedGroups, separate);
   }
   const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
   const seedNames = new Set(blacksmithWindowsSeedGroups.flat());
