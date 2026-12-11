@@ -14,7 +14,7 @@ import { gitEnvironment } from "./git-environment.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
-import { isTransientPollError, rollupSnapshot, runSnapshot, selectChecks, watchStates } from "./external-verification.mjs";
+import { incompleteCheckRollup, pollPullRequest, rollupSnapshot, runSnapshot, watchSha } from "./external-verification.mjs";
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
@@ -40,87 +40,10 @@ function portableGeneratedPaths(repo, generated) {
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const runFile = promisify(execFile);
-const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
-const incompleteCheckRollup = 'Incomplete check-run rollup';
 
 // This observes an already existing PR. It never starts checks or changes remote state.
-export async function watchPullRequest(input, { observe = observePullRequest, now = Date.now,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
-  const { repository, number, head, timeoutMs, intervalMs, settleAll = false, requiredChecks } = input;
-  need(typeof settleAll === "boolean" && (requiredChecks === undefined ? !settleAll :
-    Array.isArray(requiredChecks) && requiredChecks.length > 0 && requiredChecks.every(text) &&
-    new Set(requiredChecks).size === requiredChecks.length), "Invalid required checks");
-  need(typeof repository === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
-    Number.isSafeInteger(number) && number > 0 && watchSha(head), "Invalid PR identity");
-  need(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600000 &&
-    Number.isSafeInteger(intervalMs) && intervalMs >= 1000 && intervalMs <= 60000, "Invalid finite watch bounds");
-  const deadline = now() + timeoutMs;
-  let observations = 0;
-  let transientFailures = 0;
-  let transientDetail;
-  let last;
-  let incompleteRollup;
-  const report = (state, details) => ({ schemaVersion: 1, state, repository, number, head, observations, ...details });
-  const expired = () => transientFailures || incompleteRollup
-    ? report("unverified", { detail: transientDetail ?? incompleteCheckRollup }) : report("timeout", last);
-  const wait = async () => {
-    const delay = Math.min(intervalMs, deadline - now());
-    if (delay > 0) await sleep(delay);
-  };
-  for (;;) {
-    const remaining = deadline - now();
-    if (remaining <= 0) return expired();
-    let result;
-    observations++;
-    try {
-      result = await observe({ repository, number, head, timeoutMs: Math.min(remaining, 30000), ...(settleAll && { settleAll }) });
-    } catch (error) {
-      const detail = String(error.message);
-      if (!isTransientPollError(error) || ++transientFailures > 2) return report("unverified", { detail });
-      transientDetail = detail;
-      await wait();
-      continue;
-    }
-    transientFailures = 0;
-    transientDetail = undefined;
-    if (now() >= deadline) return expired();
-    if (!result || !watchSha(result.head) || !Array.isArray(result.checks)) return report("unverified");
-    if (result.head !== head) return report("changed-head", { observedHead: result.head });
-    if (!["OPEN", "CLOSED", "MERGED"].includes(result.prState)) return report("unverified");
-    if (result.prState !== "OPEN") return report("closed", { prState: result.prState });
-    incompleteRollup = settleAll && result.incompleteRollup === true;
-    if (settleAll && result.checksChanged === true) {
-      last = undefined;
-      await wait();
-      continue;
-    }
-
-    const threads = result.reviewThreads;
-    if (settleAll && (!threads || !Number.isSafeInteger(threads.totalUnresolved) ||
-        !Array.isArray(threads.unresolvedThreads) || threads.totalUnresolved !== threads.unresolvedThreads.length))
-      return report("unverified", { detail: "Review threads unavailable" });
-    if (!settleAll && threads?.totalUnresolved > 0) return report("unresolved-threads", { reviewThreads: threads });
-    const required = requiredChecks ? selectChecks(result.namedChecks, head, requiredChecks, settleAll) : null;
-    if (requiredChecks && !required) return report("unverified", {
-      detail: settleAll ? "Required check inventory missing or ambiguous" : "Check missing or ambiguous",
-    });
-    const states = required ? required.map((check) => check.state) : result.checks;
-    if (settleAll) {
-      if (result.namedChecks.length !== result.checks.length) return report("unverified");
-      last = { mergeStateStatus: result.mergeStateStatus ?? null, checks: result.namedChecks,
-        unresolvedThreads: threads.unresolvedThreads, reviewThreads: threads };
-      if (last.checks.every((check) => check.state !== "pending")) {
-        if (threads.totalUnresolved) return report("unresolved-threads", last);
-        return report(states.some((state) => state === "failure" || state === "skipped") ||
-          last.checks.some((check) => check.state === "failure") ? "failure" : "complete", last);
-      }
-    } else {
-      if (!states.length || states.some((state) => !watchStates.has(state))) return report("unverified");
-      if (states.includes("failure") || required && states.includes("skipped")) return report("failure");
-      if (states.every((state) => state === "success")) return report("complete", threads && { reviewThreads: threads });
-    }
-    await wait();
-  }
+export async function watchPullRequest(input, { observe = observePullRequest, now, sleep } = {}) {
+  return pollPullRequest(input, { observe, now, sleep });
 }
 
 const validRunIdentity = (run, head) => run?.head_sha === head && Number.isSafeInteger(run.id) && run.id > 0;
