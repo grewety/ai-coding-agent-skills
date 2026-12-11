@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 15
     outputs:
       verified_commit: ${{ steps.verified.outputs.commit }}
+      release_artifact_id: ${{ steps.release-artifact.outputs.artifact-id }}
+      npm_artifact_id: ${{ steps.npm-artifact.outputs.artifact-id }}
     steps:
       - name: Require an exact release tag
         shell: bash
@@ -28,7 +30,27 @@ jobs:
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Verify the release commit is on main
+        id: verified
+        shell: bash
+        env:
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          if [[ "$REF_PROTECTED" != true ]]; then
+            echo 'Version tags must be covered by repository protection.'
+            exit 1
+          fi
+          commit=$(git rev-parse --verify 'HEAD^{commit}')
+          event_commit=$(git rev-parse --verify --end-of-options "$GITHUB_SHA^{commit}")
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ || "$commit" != "$event_commit" ]] ||
+             ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo 'Release checkout must match the event commit and be reachable from origin/main.'
+            exit 1
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
@@ -42,26 +64,31 @@ jobs:
           mkdir release-assets npm-assets
           node scripts/build-release-notes.mjs --tag "$GITHUB_REF_NAME" --out release-assets/notes.md
           cp dist/downloads/*.zip dist/install.sh dist/install.ps1 dist/SHA256SUMS.txt release-assets/
-          (cd release-assets && sha256sum --check SHA256SUMS.txt)
+          (cd release-assets && sha256sum --strict --check SHA256SUMS.txt)
           npm pack ./packages/delivery-wiki-cli --offline --pack-destination npm-assets
           (cd npm-assets && sha256sum ./*.tgz > SHA256SUMS.txt)
-      - name: Record verified checkout commit
-        id: verified
-        shell: bash
-        run: |
-          commit=$(git rev-parse --verify 'HEAD^{commit}')
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
-          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: release-artifact
         with:
-          name: release-assets
+          name: release-assets-${{ github.run_attempt }}
           path: release-assets/
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: npm-artifact
         with:
-          name: npm-assets
+          name: npm-assets-${{ github.run_attempt }}
           path: npm-assets/
           if-no-files-found: error
+      - name: Require both immutable artifact IDs
+        shell: bash
+        env:
+          RELEASE_ARTIFACT_ID: ${{ steps.release-artifact.outputs.artifact-id }}
+          NPM_ARTIFACT_ID: ${{ steps.npm-artifact.outputs.artifact-id }}
+        run: |
+          if [[ ! "$RELEASE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ || ! "$NPM_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'Release verification requires both uploaded artifact IDs.'
+            exit 1
+          fi
 
   github-release:
     needs: verify
@@ -72,7 +99,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: release-assets
+          artifact-ids: ${{ needs.verify.outputs.release_artifact_id }}
+          digest-mismatch: error
       - &verify_remote_tag
         name: Require the verified tag target
         shell: bash
@@ -87,12 +115,12 @@ jobs:
             exit 1
           fi
       - name: Publish the verified release
-        # Before publishing, require a repository ruleset that blocks updates and deletions of v*.*.* tags.
+        # Restrict version-tag creation to release owners and block updates and deletions.
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          sha256sum --check SHA256SUMS.txt
+          sha256sum --strict --check SHA256SUMS.txt
           gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md "$GITHUB_REF_NAME" ./*.zip install.sh install.ps1 SHA256SUMS.txt
 
   npm-oidc:
@@ -106,7 +134,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: npm-assets
+          artifact-ids: ${{ needs.verify.outputs.npm_artifact_id }}
+          digest-mismatch: error
+          path: npm-assets
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
@@ -115,8 +145,8 @@ jobs:
       - *verify_remote_tag
       - shell: bash
         run: |
-          sha256sum --check SHA256SUMS.txt
-          npm publish "./grewety-delivery-wiki-${GITHUB_REF_NAME#v}.tgz" --access public
+          (cd npm-assets && sha256sum --strict --check SHA256SUMS.txt)
+          npm publish "./npm-assets/grewety-delivery-wiki-${GITHUB_REF_NAME#v}.tgz" --access public --ignore-scripts
 
   npm-token:
     needs: verify
@@ -128,7 +158,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: npm-assets
+          artifact-ids: ${{ needs.verify.outputs.npm_artifact_id }}
+          digest-mismatch: error
+          path: npm-assets
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
@@ -143,5 +175,5 @@ jobs:
             echo 'Token publishing is selected, but NPM_TOKEN is missing. Configure the package-scoped secret or change DELIVERY_WIKI_NPM_MODE.'
             exit 1
           fi
-          sha256sum --check SHA256SUMS.txt
-          npm publish "./grewety-delivery-wiki-${GITHUB_REF_NAME#v}.tgz" --access public
+          (cd npm-assets && sha256sum --strict --check SHA256SUMS.txt)
+          npm publish "./npm-assets/grewety-delivery-wiki-${GITHUB_REF_NAME#v}.tgz" --access public --ignore-scripts
