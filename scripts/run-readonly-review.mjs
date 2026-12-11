@@ -531,35 +531,70 @@ async function launchWindowsHostClaude({ workspace, gitDir, common, settings, se
   }
 }
 
-async function hostOAuthToken(hostEnv, now) {
+async function readHostOAuth(config) {
+  try {
+    const file = path.resolve(config, ".credentials.json");
+    // readClosed checks the full path with safePath before its bounded read.
+    return parseStrictJson(await readClosed(file, maxInput))?.claudeAiOauth;
+  } catch {
+    // Do not expose filesystem details or credential contents from this read.
+  }
+}
+
+function accessToken(oauth) {
+  const token = typeof oauth?.accessToken === "string" ? oauth.accessToken.trim() : "";
+  return token.includes("\0") ? "" : token;
+}
+
+async function hostOAuthToken(hostEnv, now, platform, refreshOAuth) {
   const explicit = hostEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (explicit) return explicit;
   const home = hostEnv.HOME || hostEnv.USERPROFILE || homedir();
   const config = hostEnv.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
-  let oauth;
-  try {
-    const file = path.resolve(config, ".credentials.json");
-    // readClosed checks the full path with safePath before its bounded read.
-    oauth = parseStrictJson(await readClosed(file, maxInput))?.claudeAiOauth;
-  } catch {
-    // Do not expose filesystem details or credential contents from this read.
-  }
-  const token = typeof oauth?.accessToken === "string" ? oauth.accessToken.trim() : "";
-  need(token && !token.includes("\0"),
+  const oauth = await readHostOAuth(config);
+  const token = accessToken(oauth);
+  need(token,
     "--host-auth needs CLAUDE_CODE_OAUTH_TOKEN or a valid host ~/.claude/.credentials.json (or CLAUDE_CONFIG_DIR/.credentials.json)");
-  if (Object.hasOwn(oauth, "expiresAt")) {
-    need(Number.isFinite(oauth.expiresAt), "Invalid host OAuth credential expiry: expected epoch milliseconds");
-    need(oauth.expiresAt > now(), 'Expired host OAuth credentials. Run claude -p "ok" --max-turns 2 or claude auth login.');
+  if (!Object.hasOwn(oauth, "expiresAt")) return token;
+  need(Number.isFinite(oauth.expiresAt), "Invalid host OAuth credential expiry: expected epoch milliseconds");
+  if (oauth.expiresAt > now()) return token;
+
+  const windows = platform === "win32";
+  const command = 'claude -p "Reply with OK." --tools "" --disallowedTools "mcp__*" --permission-mode plan --no-session-persistence';
+  const guidance = `Expired host OAuth credentials. ${windows ? "In Command Prompt, run" : "Run"} ${command} ` +
+    `${windows ? "< NUL" : "< /dev/null"}, or run claude auth login.`;
+  if (refreshOAuth) {
+    const controller = new AbortController();
+    let timer;
+    try {
+      await Promise.race([
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(controller.signal.reason);
+          }, 10_000);
+        }),
+        refreshOAuth({ config, signal: controller.signal }),
+      ]);
+    } catch {
+      throw new Error(guidance);
+    } finally {
+      clearTimeout(timer);
+    }
+    const refreshed = await readHostOAuth(config);
+    const refreshedToken = accessToken(refreshed);
+    if (refreshedToken && Number.isFinite(refreshed.expiresAt) && refreshed.expiresAt > now()) return refreshedToken;
   }
-  return token;
+  throw new Error(guidance);
 }
 
 export async function runReview(argv, { launch = launchWorktreeReview, supervise = superviseReview,
   superviseExtended = supervise, signal, hostEnv = process.env, now = Date.now, platform = process.platform,
-  resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand } = {}) {
+  resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand, refreshOAuth } = {}) {
   const options = parseOptions(argv);
   if (options.help) return usage;
-  const oauthToken = options["host-auth"] && !options["dry-run"] ? await hostOAuthToken(hostEnv, now) : undefined;
+  const oauthToken = options["host-auth"] && !options["dry-run"]
+    ? await hostOAuthToken(hostEnv, now, platform, refreshOAuth) : undefined;
   const directClaude = platform === "win32" && Boolean(oauthToken);
   const workspace = await realpath(path.resolve(options.repo ?? options.cwd ?? "."));
   const gitArgs = worktreeGitArgs(workspace);

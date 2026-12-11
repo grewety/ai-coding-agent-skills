@@ -501,6 +501,7 @@ test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode",
     let calls = 0;
     assert.deepEqual(await runReview([...args, "--host-auth", "--timeout-ms", "10000"], {
       hostEnv, now: () => now, platform: "linux",
+      refreshOAuth: () => assert.fail("refreshed an explicit or valid credential"),
       async launch({ settings, session, prompt }, controls) {
         assert.ok(!prompt.includes(token));
         const { args: claudeArgs } = worktreeReviewAdapter(settings, session, prompt, root);
@@ -606,14 +607,15 @@ test("host OAuth fails closed on invalid or linked credentials", async t => {
 });
 
 test("host OAuth refuses expired and invalid file credentials before launch", async t => {
-  const { root, args } = await fixture(t);
+  const { root, head, args } = await fixture(t);
   const config = path.join(root, "config");
   const file = path.join(config, ".credentials.json");
   const now = 1_796_700_000_000;
   await mkdir(config);
-  for (const [expiresAt, diagnostic] of [
-    [String(now - 1), /expired host OAuth credentials.*claude -p "ok" --max-turns 2 or claude auth login/i],
-    [String(now), /expired host OAuth credentials.*claude -p "ok" --max-turns 2 or claude auth login/i],
+  const guidance = /Expired host OAuth credentials.*claude -p "Reply with OK\." --tools "" --disallowedTools "mcp__\*" --permission-mode plan --no-session-persistence/;
+  for (const [expiresAt, diagnostic, platform, stdin] of [
+    [String(now - 1), guidance, "win32", " < NUL"],
+    [String(now), guidance, "linux", " < /dev/null"],
     ['"1796700060000"', /invalid host OAuth credential expiry/i],
     ["null", /invalid host OAuth credential expiry/i],
     ["1e999", /invalid host OAuth credential expiry/i],
@@ -621,15 +623,87 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     const credentials = `{"claudeAiOauth":{"accessToken":"synthetic-access-token","refreshToken":"synthetic-refresh-token","expiresAt":${expiresAt}}}`;
     await writeFile(file, credentials);
     await assert.rejects(runReview([...args, "--host-auth"], {
-      hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now,
+      hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now, platform,
       launch: () => assert.fail("launched with expired or invalid credentials"),
     }), error => {
       const message = String(error);
       assert.match(message, diagnostic);
+      if (stdin) assert.ok(message.endsWith(stdin + ", or run claude auth login."));
+      if (platform === "win32") assert.match(message, /In Command Prompt, run claude/);
       assert.doesNotMatch(message, /synthetic-(?:access|refresh)-token|claudeAiOauth|\.credentials\.json/);
       return true;
     });
   }
+
+  const credentials = (accessToken, expiresAt) => JSON.stringify({ claudeAiOauth: { accessToken, expiresAt } });
+  const expired = credentials("expired-token", now);
+  const valid = credentials("fresh-token", now + 60_000);
+  const options = { hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now, platform: "linux" };
+  await t.test("uses only the reread credential after an injected refresh", async () => {
+    await writeFile(file, expired);
+    let attempts = 0;
+    const result = await runReview([...args, "--host-auth"], {
+      ...options,
+      async refreshOAuth({ config: selected, signal }) {
+        assert.equal(selected, config);
+        assert.equal(signal.aborted, false);
+        attempts++;
+        await writeFile(file, valid);
+      },
+      async launch(_request, controls) {
+        const request = path.join(root, "refresh-request.json");
+        await writeFile(request, JSON.stringify({ args: ["--permission-mode", "dontAsk"] }));
+        await controls.supervise("python", { args: [request], env: controls.hostEnv }, {});
+        return { format: "text", stdout: JSON.stringify(approve(head)) };
+      },
+      supervise(_python, command) {
+        assert.deepEqual(command.env, { CLAUDE_CODE_OAUTH_TOKEN: "fresh-token" });
+      },
+    });
+    assert.deepEqual(result, approve(head));
+    assert.equal(attempts, 1);
+  });
+
+  for (const [label, source] of [
+    ["refresh throws", null], ["credential stays expired", expired],
+    ["refreshed expiry is absent", credentials("fresh-token")], ["refreshed file is malformed", "synthetic-secret{"],
+  ]) await t.test(label, async () => {
+    await writeFile(file, expired);
+    let attempts = 0;
+    await assert.rejects(runReview([...args, "--host-auth"], {
+      ...options,
+      async refreshOAuth() {
+        attempts++;
+        if (source === null) throw new Error("synthetic-secret");
+        await writeFile(file, source);
+      },
+      launch: () => assert.fail("launched after unsuccessful refresh"),
+    }), error => {
+      assert.match(error.message, guidance);
+      assert.doesNotMatch(error.message, /synthetic-secret|expired-token|fresh-token/);
+      return true;
+    });
+    assert.equal(attempts, 1);
+  });
+
+  await t.test("bounds an injected refresh that does not settle", async t => {
+    await writeFile(file, expired);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { promise: started, resolve } = Promise.withResolvers();
+    const review = runReview([...args, "--host-auth"], {
+      ...options,
+      refreshOAuth({ signal }) {
+        resolve(signal);
+        return new Promise(() => {});
+      },
+      launch: () => assert.fail("launched after a refresh timeout"),
+    });
+    const rejected = assert.rejects(review, guidance);
+    const signal = await started;
+    t.mock.timers.tick(10_000);
+    await rejected;
+    assert.equal(signal.aborted, true);
+  });
 });
 
 function assertAdapter(client, adapter) {
