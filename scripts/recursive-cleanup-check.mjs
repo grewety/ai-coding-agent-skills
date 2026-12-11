@@ -4,7 +4,7 @@ import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
 // Skip nested expressions while looking for an argument or property separator.
 const expressionClosers = new Map([["(", ")"], ["[", "]"], ["{", "}"]]);
-export function cleanupExpressionEnd(tokens, start) {
+export function cleanupExpressionEnd(tokens, start, stop = /^[,)}\]]$/) {
   const closers = [];
   for (let index = start; index < tokens.length; index++) {
     const { value } = tokens[index];
@@ -16,29 +16,78 @@ export function cleanupExpressionEnd(tokens, start) {
       closers.push(expressionClosers.get(value));
     } else if (value === closers.at(-1)) {
       closers.pop();
-    } else if (!closers.length && /^[,)}\]]$/.test(value)) {
+    } else if (!closers.length && stop.test(value)) {
       return index;
     }
   }
   return tokens.length;
 }
 
+// Find arrow parameters and inline function parameters for the sink check.
+export function scriptCallbackRanges(tokens) {
+  const at = index => tokens[index]?.value;
+  const identifier = /^[A-Za-z_$][\w$]*$/;
+  const ranges = [];
+  const parentheses = [];
+  function bindings(start, end, parameters, object = false) {
+    for (let slot = start; slot < end;) {
+      const last = cleanupExpressionEnd(tokens, slot);
+      if (at(slot) === ".") slot += 3;
+      if (object) {
+        const keyEnd = at(slot) === "[" ? cleanupExpressionEnd(tokens, slot + 1, /^\]$/) + 1 : slot + 1;
+        if (at(keyEnd) === ":") slot = keyEnd + 1;
+      }
+      if (identifier.test(at(slot) ?? "")) parameters.add(at(slot));
+      if (at(slot) === "{" || at(slot) === "[") {
+        const close = at(slot) === "{" ? /^}$/ : /^\]$/;
+        bindings(slot + 1, cleanupExpressionEnd(tokens, slot + 1, close), parameters, at(slot) === "{");
+      }
+      slot = last + 1;
+    }
+  }
+  for (let index = 0; index < tokens.length; index++) {
+    if (at(index) === "(") parentheses.push(index);
+    if (at(index) !== ")" && at(index) !== "=>") continue;
+    const open = at(index) === ")" ? parentheses.pop() : undefined;
+    const arrow = at(index) === "=>" || at(index + 1) === "=>";
+    if (at(index) === "=>" && at(index - 1) === ")") continue;
+    let start = open ?? index - 1;
+    if (open === undefined && !identifier.test(at(start))) continue;
+    if (!arrow) {
+      if (identifier.test(at(start - 1)) && at(start - 1) !== "function") start--;
+      if (at(start - 1) !== "function" || at(index + 1) !== "{") continue;
+      start--;
+    }
+    if (at(start - 1) === "async") start--;
+    if (!arrow && !["(", ","].includes(at(start - 1))) continue;
+    const body = index + (at(index + 1) === "=>" ? 2 : 1);
+    const end = at(body) === "{"
+      ? cleanupExpressionEnd(tokens, body + 1, /^}$/)
+      : cleanupExpressionEnd(tokens, body, /^[;,)}\]]$/);
+    const parameters = new Set();
+    bindings(open === undefined ? index - 1 : open + 1, index, parameters);
+    ranges.push({ start, body, end, parameters });
+  }
+  return ranges;
+}
+
 const digits = String.raw`\d(?:_?\d)*`;
 const retryNumber = new RegExp(
-  `^[+-]?(?:0x[\\da-f](?:_?[\\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|(?:${digits}\\.(?:${digits})?|\\.${digits}|${digits})(?:e[+-]?${digits})?)(n)?$`, "i",
+  `^(?:0x[\\da-f](?:_?[\\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|(?:${digits}\\.(?:${digits})?|\\.${digits}|${digits})(?:e[+-]?${digits})?)(n)?$`, "i",
 );
 const invalidRetryConstant = /^(?:true|false|null|[+-]?(?:undefined|NaN|Infinity)|\[\]|\{\})$/;
 
 function hasValidRetries(tokens, start, end) {
-  while (tokens[start]?.value === "(" && cleanupExpressionEnd(tokens, start + 1) === end - 1) {
+  while (tokens[start]?.value === "(" && cleanupExpressionEnd(tokens, start + 1, /^\)$/) === end - 1) {
     start++;
     end--;
   }
-  if (["void", "-"].includes(tokens[start]?.value)) return false;
+  if (["void", "-", "+", "~", "!"].includes(tokens[start]?.value) ||
+      cleanupExpressionEnd(tokens, start) < end) return false;
   const value = tokens.slice(start, end).map(token => token.value).join("");
   const number = retryNumber.exec(value);
   if (number) {
-    const magnitude = Number(value.replace(/^[+-]|_/g, ""));
+    const magnitude = Number(value.replace(/_/g, ""));
     return !number[1] && Number.isInteger(magnitude) && magnitude >= 1;
   }
   return end > start && !invalidRetryConstant.test(value) && (end > start + 1 || !/^["'`/]/.test(value));
@@ -121,7 +170,7 @@ function needsCleanupTokens(source) {
   for (const match of source.matchAll(methods)) {
     simpleCleanup.lastIndex = match.index + match[0].length;
     const simple = simpleCleanup.exec(source);
-    if (!simple) return true; // Includes signed, void, array and object retry expressions.
+    if (!simple) return true; // Operators, grouping, and compound values need token analysis.
     const options = simple[1] ?? "";
     if (!/(?:^|,)\s*["']?recursive["']?\s*:\s*true\s*(?:,|$)/.test(options)) continue;
     const retryProperties = [...options.matchAll(/(?:^|,)\s*["']?maxRetries["']?\s*:\s*(\w+)/g)];
@@ -133,7 +182,10 @@ function needsCleanupTokens(source) {
 }
 
 function filesystemReason(error, fallback) {
-  return /^E[A-Z][A-Z0-9]+$/.test(error.code ?? "") ? error.code : fallback;
+  if (/^E[A-Z][A-Z0-9]+(?![\s\S])/.test(error?.code ?? "")) return error.code;
+  // Keep short diagnostic text without path separators, drive markers, or control characters.
+  if (/^\w[\w .,'()-]{0,159}(?![\s\S])/.test(error?.message ?? "")) return error.message;
+  return fallback;
 }
 
 function collectSources(directory, prefix, files, fail) {
@@ -155,7 +207,6 @@ function collectSources(directory, prefix, files, fail) {
 }
 
 export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {} }, read, now = () => performance.now()) {
-  const start = now();
   const files = [];
   for (const directory of ["scripts", "tests"]) {
     const root = path.join(repo, directory);
@@ -167,20 +218,22 @@ export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {}
       fail(`${directory}: ${filesystemReason(error, "Unable to inspect directory")}`);
     }
   }
-  // Analyze each source as its read finishes, then report in inventory order.
-  const diagnostics = await Promise.all(files.map(async file => {
-    let source;
+  const sources = await Promise.all(files.map(async file => {
     try {
-      source = await read(file);
+      return await read(file);
     } catch (error) {
-      return [`${file}: ${filesystemReason(error, "Unable to read regular repository file")}`];
+      return error;
     }
-    if (!needsCleanupTokens(source)) return [];
-    const messages = [];
-    lintRecursiveCleanup(source, file, message => messages.push(message));
-    return messages;
   }));
-  for (const message of diagnostics.flat()) fail(message);
+  const start = now();
+  for (const [index, source] of sources.entries()) {
+    const file = files[index];
+    if (typeof source !== "string") {
+      fail(`${file}: ${filesystemReason(source, "Unable to read regular repository file")}`);
+    } else if (needsCleanupTokens(source)) {
+      lintRecursiveCleanup(source, file, fail);
+    }
+  }
   const elapsed = now() - start;
   const durationMs = Math.round(elapsed);
   if (elapsed > 100) warn(`Recursive cleanup scan took ${durationMs} ms (100 ms headroom threshold)`);

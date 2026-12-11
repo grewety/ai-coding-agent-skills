@@ -17,7 +17,7 @@ import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
 import { checkHostPaths, run } from "./candidate-subprocess.mjs";
 import { checkFixtureDurationParity } from "./fixture-duration-parity.mjs";
 import { createMatrixParity, scriptTokens, unquote } from "./matrix-parity.mjs";
-import { checkRecursiveCleanupRetries as scanRecursiveCleanup, cleanupExpressionEnd } from "./recursive-cleanup-check.mjs";
+import { checkRecursiveCleanupRetries as scanRecursiveCleanup, scriptCallbackRanges } from "./recursive-cleanup-check.mjs";
 import { readClosed, safePath as safeArtifactPath, writeClosed }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
@@ -61,12 +61,16 @@ function safePath(root, name) {
   return path.join(root, name);
 }
 
-function read(repo, name) {
+function read(repo, name, encoding = "utf8") {
+  return readFileSync(regularRepositoryFile(repo, name), encoding);
+}
+
+function regularRepositoryFile(repo, name) {
   const file = safePath(repo, name);
   if (!inside(repo, realpathSync(file)) || !lstatSync(file).isFile()) {
-    throw new Error(`Expected a regular repository file: ${name}`);
+    throw new Error("Expected a regular repository file");
   }
-  return readFileSync(file, "utf8");
+  return file;
 }
 
 export const checkMatrixParity = createMatrixParity({
@@ -75,15 +79,19 @@ export const checkMatrixParity = createMatrixParity({
   parseYaml,
 });
 
-export function checkRecursiveCleanupRetries(repo, report, now) {
+function scriptReader(repo) {
+  const cache = new Map();
   const flag = constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0);
-  return scanRecursiveCleanup(repo, report, name => {
-    const target = safePath(repo, name);
-    if (!inside(repo, target)) {
-      throw new Error(`Expected a regular repository file: ${name}`);
-    }
-    return readFile(target, { encoding: "utf8", flag });
-  }, now);
+  return async name => {
+    if (cache.has(name)) return cache.get(name);
+    const target = regularRepositoryFile(repo, name);
+    cache.set(name, rootScript.test(name) ? readClosed(target) : readFile(target, { flag }));
+    return cache.get(name);
+  };
+}
+
+export function checkRecursiveCleanupRetries(repo, report, now, readScript = scriptReader(repo)) {
+  return scanRecursiveCleanup(repo, report, async name => (await readScript(name)).toString("utf8"), now);
 }
 
 function filesBelow(directory, prefix = "") {
@@ -97,7 +105,7 @@ function filesBelow(directory, prefix = "") {
     });
 }
 
-export async function inspectPackages(repo, packages, { record, fail, warn }) {
+export async function inspectPackages(repo, packages, { record, fail, warn }, readScript = scriptReader(repo)) {
   const copies = new Map();
   const inventories = new Map();
   // These documented commands explicitly select a separate installed companion.
@@ -140,7 +148,8 @@ export async function inspectPackages(repo, packages, { record, fail, warn }) {
       }
       const guide = file === "SKILL.md" || /^references\/.*\.md$/.test(file);
       if (!script && !guide) continue;
-      const source = file === "SKILL.md" ? skill : read(repo, label(file));
+      const bytes = script ? await readScript(label(file)) : undefined;
+      const source = bytes?.toString("utf8") ?? (file === "SKILL.md" ? skill : read(repo, label(file)));
       const references = guide
         ? [...source.matchAll(/(?<![\w/.-])((?:\.{1,2}\/)*scripts\/[\w./-]+\.mjs)\b/g)]
           .map(([, target]) => target.startsWith(".") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target)) : target)
@@ -154,7 +163,6 @@ export async function inspectPackages(repo, packages, { record, fail, warn }) {
       if (!file.startsWith("scripts/") || !script) continue;
       const basename = path.posix.basename(file);
       if (!sharedScripts.includes(basename)) continue;
-      const bytes = readFileSync(path.join(directory, file));
       const first = copies.get(basename);
       if (!first) copies.set(basename, { file: label(file), bytes });
       else if (!first.bytes.equals(bytes)) fail(`${label(file)} differs byte-for-byte from ${first.file}`);
@@ -300,41 +308,18 @@ const sinkExemptions = new Set([
 ]);
 const fsModule = /^(?:"(?:node:)?fs(?:\/promises)?"|'(?:node:)?fs(?:\/promises)?')$/;
 const identifier = /^[A-Za-z_$][\w$]*$/;
-function inlineCallbacks(tokens, at) {
-  const callbacks = [];
-  const parentheses = [];
-  for (let index = 0; index < tokens.length; index++) {
-    if (at(index) === "(") parentheses.push(index);
-    if (at(index) !== ")" && at(index) !== "=>") continue;
-    const open = at(index) === ")" ? parentheses.pop() : undefined;
-    let start = open ?? index - 1;
-    const arrow = at(index) === "=>" || at(index + 1) === "=>";
-    if (open === undefined && !identifier.test(at(start))) continue;
-    if (!arrow) {
-      if (identifier.test(at(start - 1)) && at(start - 1) !== "function") start--;
-      if (at(start - 1) !== "function" || at(index + 1) !== "{") continue;
-      start--;
-    }
-    if (at(start - 1) === "async") start--;
-    if (!["(", ","].includes(at(start - 1))) continue;
-    const body = index + (at(index + 1) === "=>" ? 2 : 1);
-    const parameters = new Set();
-    for (let slot = open === undefined ? index - 1 : open + 1; slot < index;) {
-      const end = cleanupExpressionEnd(tokens, slot);
-      if (identifier.test(at(slot)) && (slot === index - 1 || at(slot + 1) === "=" || at(slot + 1) === ",")) {
-        parameters.add(at(slot));
-      }
-      slot = end + 1;
-    }
-    callbacks.push({ body, end: cleanupExpressionEnd(tokens, body), parameters });
-  }
-  return callbacks;
-}
+const rootScript = /^scripts\/[^/]+\.mjs$/;
 
 export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
-  const callbacks = inlineCallbacks(tokens, at);
+  const callbacks = scriptCallbackRanges(tokens);
+  // The release manifest helper has only literal path.join callers.
+  const releaseHelper = name === "scripts/build-release-notes.mjs" &&
+    tokens.every(({ value }, index) => value !== "readJson" || at(index - 1) === "const" ||
+      /^\(path\.join\((?:root|output),"(?:\.?[\w-]+\/)*\.?[\w-]+\.json"\)\)$/
+        .test(tokens.slice(index + 1, index + 11).map(token => token.value).join(""))) &&
+    /^  const readJson = async \(file\) => JSON\.parse\(await readFile\(file, "utf8"\)\);$/m.test(source);
   const namespaces = new Set();
   const direct = new Map();
   // Resolve direct ESM imports. This check is lexical and does not infer
@@ -379,31 +364,34 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
     const descriptor = /^(?:\d(?:_?\d)*|0x[\da-f](?:_?[\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|descriptor)$/i.test(first);
     const end = argument + 1 + (argument - call - 1);
     const directArgument = tokens.slice(argument + 1, end).every(token => token.value === ")") && [",", ")"].includes(at(end));
-    const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) && directArgument &&
-      callbacks.some(callback => index >= callback.body && index < callback.end && callback.parameters.has(first));
+    const raw = at(argument) === "." && at(argument + 1) === "." && at(argument + 2) === "." ? at(argument + 3) : first;
+    const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) &&
+      callbacks.some(({ start, body, end, parameters }) => index >= body && index < end && parameters.has(raw) &&
+        !(releaseHelper && at(start - 2) === "readJson"));
     if (!rawCallbackRead && (callbacksOnly || ((literal || descriptor) && directArgument))) continue;
     fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. Use readClosed/writeClosed for file I/O or lstatSync for metadata.`);
   }
 }
 
-async function checkScriptSinks(repo, base, timeout, fail) {
+async function checkScriptSinks(repo, base, timeout, fail, readScript) {
   const start = performance.now();
   const maxBytes = 55_000;
   const committed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--", "scripts"], timeout));
   const local = list(git(repo, ["status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z", "--", "scripts"], timeout))
     .map(entry => entry.slice(3));
   for (const name of [...new Set([...committed, ...local])].sort()) {
-    if (!/^scripts\/[^/]+\.mjs$/.test(name)) continue;
+    if (!rootScript.test(name)) continue;
     const file = safePath(repo, name);
     let source;
     let stat;
     try {
       stat = lstatSync(file, { throwIfNoEntry: false });
       if (!stat) continue;
-      source = await readClosed(file, maxBytes);
+      if (!stat.isFile() || stat.size > maxBytes) throw new Error("Unsafe or oversized artifact");
+      source = await readScript(name);
+      if (source.length > maxBytes) throw new Error(`Script exceeds the inspection size limit (limit ${maxBytes} bytes)`);
     } catch (error) {
       let detail = error.message;
-      // readClosed shares this error between non-regular files and oversized files.
       if (detail === "Unsafe or oversized artifact" && stat) {
         if (!stat.isFile()) detail = "Expected a regular file";
         else if (stat.size > maxBytes) detail = `Script exceeds the inspection size limit (limit ${maxBytes} bytes)`;
@@ -416,7 +404,7 @@ async function checkScriptSinks(repo, base, timeout, fail) {
   return { durationMs: Math.round(performance.now() - start) };
 }
 
-function checkScriptStaticScope(repo, packages, fail) {
+async function checkScriptStaticScope(packages, fail, readScript) {
   const start = performance.now();
   let files = 0;
   for (const { relativePath, files: inventory } of packages) {
@@ -425,7 +413,7 @@ function checkScriptStaticScope(repo, packages, fail) {
       const name = `skills/${posix(relativePath)}/${file}`;
       files++;
       try {
-        const found = firstUndeclaredIdentifier(read(repo, name));
+        const found = firstUndeclaredIdentifier((await readScript(name)).toString("utf8"));
         if (!found) continue;
         fail(`${name}:${found.line}: Undeclared identifier '${found.name}'`);
       } catch (error) {
@@ -437,20 +425,35 @@ function checkScriptStaticScope(repo, packages, fail) {
   return { files, durationMs: Math.round(performance.now() - start) };
 }
 
-export function collectExportFiles(repo, base, timeout) {
-  const changed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"], timeout));
+function candidatePaths(repo, base, timeout) {
+  return new Set([
+    ...list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--"], timeout)),
+    ...list(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], timeout)),
+  ]);
+}
+
+export function collectExportFiles(repo, base, timeout, readBytes = name => read(repo, name, null),
+  changed = candidatePaths(repo, base, timeout)) {
   const tracked = new Set(list(git(repo, ["ls-files", "-z", "--", "tests"], timeout)));
-  const untracked = list(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], timeout));
   const files = new Map();
-  for (const name of [...new Set([...changed, ...tracked, ...untracked])].sort()) {
+  for (const name of [...new Set([...changed, ...tracked])].sort()) {
     const file = safePath(repo, name);
     const info = lstatSync(file, { throwIfNoEntry: false });
     if (!info) continue; // A removal has no working-tree postimage.
     if (!info.isFile() || !inside(repo, realpathSync(file))) throw new Error(`Unsafe export input: ${name}`);
     const tree = name.startsWith("tests/") && !tracked.has(name) ? "context" : "target";
-    files.set(`${tree}/${name}`, readFileSync(file));
+    files.set(`${tree}/${name}`, name);
   }
-  return files;
+  return new Map([...files].map(([key, name]) => [key, readBytes(name)]));
+}
+
+function checkMainSpecEdits(repo, changed, fail) {
+  for (const name of changed) {
+    const delta = /^openspec\/changes\/(?!archive\/)[^/]+\/specs\/([^/]+)\/spec\.md$/.exec(name);
+    if (!delta || !lstatSync(safePath(repo, name), { throwIfNoEntry: false })) continue;
+    const current = `openspec/specs/${delta[1]}/spec.md`;
+    if (changed.has(current)) fail(`${current} was edited alongside active delta ${name}. Apply active deltas through OpenSpec archive.`);
+  }
 }
 
 function runOpenSpec(repo, timeout) {
@@ -667,26 +670,32 @@ export async function checkCandidate({
     return { base: revision };
   });
   if (revision) {
-    await check("recursive_cleanup_retries", report => checkRecursiveCleanupRetries(repo, report, recursiveCleanupNow));
+    const readScript = scriptReader(repo);
+    let paths;
+    const changed = () => paths ??= candidatePaths(repo, revision, timeoutMs);
+    await check("recursive_cleanup_retries", report => checkRecursiveCleanupRetries(repo, report, recursiveCleanupNow, readScript));
     let packages;
     await check("packages", async (report) => {
       packages = await discoverSkillPackages({ root: repo });
-      await inspectPackages(repo, packages, report);
+      await inspectPackages(repo, packages, report, readScript);
     });
     if (packages) {
-      await check("script_static_scope", ({ fail }) => checkScriptStaticScope(repo, packages, fail));
+      await check("script_static_scope", ({ fail }) => checkScriptStaticScope(packages, fail, readScript));
       if (checks.at(-1).status === "failed") return result();
       await check("versions", ({ fail }) => checkVersions(repo, packages, fail));
     }
     await check("static_contracts", ({ fail }) => checkStaticContracts(repo, fail));
     await check("doc_test_paths", report => checkDocTestPaths(repo, report));
-    await check("script_sast_sinks", ({ fail }) => checkScriptSinks(repo, revision, timeoutMs, fail));
+    await check("script_sast_sinks", ({ fail }) => checkScriptSinks(repo, revision, timeoutMs, fail, readScript));
     await check("byte_caps", report => checkByteCaps(repo, report));
+    await check("main_spec_edits", ({ fail }) => checkMainSpecEdits(repo, changed(), fail));
     await check("archive_projection", report => checkArchiveProjection(repo, report));
     await check("matrix_parity", report => checkMatrixParity(repo, report));
     await check("fixture_duration_parity", () => checkFixtureDurationParity(repo, { read, run, timeoutMs }));
-    await check("export_host_paths", ({ fail }) => {
-      const files = collectExportFiles(repo, revision, timeoutMs);
+    await check("export_host_paths", async ({ fail }) => {
+      const readExport = async name => name.endsWith(".mjs") ? readScript(name) : read(repo, name, null);
+      const pending = collectExportFiles(repo, revision, timeoutMs, readExport, changed());
+      const files = new Map(await Promise.all([...pending].map(async ([name, bytes]) => [name, await bytes])));
       checkHostPaths(files, repo, timeoutMs).forEach(fail);
       return { files: files.size, hosts: ["native", "linux-tmp"] };
     });
