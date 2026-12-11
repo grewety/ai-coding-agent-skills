@@ -2,6 +2,7 @@ import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -464,29 +465,52 @@ function lintRecursiveCleanup(source, name, fail) {
   }
 }
 
-export function checkRecursiveCleanupRetries(repo, { fail }) {
+const cleanupMember = /[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/.source;
+const cleanupLiteral = /(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[\w$.]+)/.source;
+const cleanupCall = argument => `${cleanupMember}\\(\\s*(?:${argument}(?:\\s*,\\s*${argument})*\\s*)?\\)`;
+const cleanupInterpolation = `\\$\\{(?:${cleanupMember}|${cleanupCall(cleanupLiteral)})\\}`;
+const cleanupTemplate = "`(?:[^`\\\\$]|\\\\[\\s\\S]|\\$(?!\\{)|" + cleanupInterpolation + ")*`";
+const cleanupAtom = `(?:${cleanupLiteral}|${cleanupTemplate})`;
+const cleanupArgument = `${cleanupAtom}(?:\\s*\\+\\s*${cleanupAtom})*`;
+const cleanupNestedArgument = `(?:${cleanupArgument}|${cleanupCall(cleanupLiteral)})`;
+const cleanupPath = `(?:${cleanupArgument}|${cleanupCall(cleanupNestedArgument)})`;
+const cleanupProperty = /(?:(?:\w+|"\w+"|'\w+')\s*:\s*\w+|\.\.\.[\w$.]+)/.source;
+const cleanupProperties = `(?:\\s*${cleanupProperty}\\s*,)*\\s*(?:${cleanupProperty}\\s*)?`;
+const simpleCleanup = new RegExp(
+  `\\s*\\(\\s*${cleanupPath}\\s*` +
+  `(?:,\\s*(?:${cleanupMember}|\\{(${cleanupProperties})\\})\\s*,?\\s*)?\\)`, "y",
+);
+
+function needsCleanupTokens(source) {
+  if (!/\brm(?:Sync)?\b/.test(source) || !/\brecursive\b/.test(source)) return false;
+  // Only rule out complete, simple calls here. Anything ambiguous goes
+  // through the tokenizer, which distinguishes code from fixture text.
+  const methods = /\brm(?:Sync)?\b(?=\s*[(?/]|["']\s*(?:\/|\]\s*[(?/]))/g;
+  for (const match of source.matchAll(methods)) {
+    simpleCleanup.lastIndex = match.index + match[0].length;
+    const simple = simpleCleanup.exec(source);
+    if (!simple) return true;
+    const options = simple[1] ?? "";
+    if (/\brecursive["']?\s*:\s*true\b/.test(options) && !/\bmaxRetries["']?\s*:/.test(options)) return true;
+  }
+  return false;
+}
+
+export async function checkRecursiveCleanupRetries(repo, { fail }) {
   const start = performance.now();
-  // An uninterrupted property list already proves maxRetries is present.
-  // Tokenize files with any other spelling, including comments between keys.
-  const needsTokens = /\brecursive\b(?=["']?\s*(?:\]\s*)?[:/])(?!\s*:\s*true\s*,\s*(?:force\s*:\s*(?:true|false)\s*,\s*)?maxRetries\s*:)/;
-  // Skip common calls whose simple path is followed immediately by either
-  // the closing parenthesis or an option list that already includes retries.
-  const needsCallInspection = /\brm(?:Sync)?\b(?=["']|\s*[(?/])(?!\s*\(\s*[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*(?:\)|,\s*\{\s*(?:(?:recursive|force)\s*:\s*(?:true|false)\s*,\s*)*maxRetries\s*:))/;
-  let files = 0;
+  const files = [];
   for (const directory of ["scripts", "tests"]) {
     const root = path.join(repo, directory);
     const entry = lstatSync(root, { throwIfNoEntry: false });
     if (!entry) continue;
     if (!entry.isDirectory()) throw new Error(`Expected a repository directory: ${directory}`);
-    for (const file of filesBelow(root)) {
-      if (!file.endsWith(".mjs")) continue;
-      const name = `${directory}/${file}`;
-      const source = readFileSync(path.join(root, file), "utf8");
-      files++;
-      if (needsTokens.test(source) && needsCallInspection.test(source)) lintRecursiveCleanup(source, name, fail);
-    }
+    files.push(...filesBelow(root).filter(file => file.endsWith(".mjs")).map(file => `${directory}/${file}`));
   }
-  return { files, durationMs: Math.round(performance.now() - start) };
+  const sources = await Promise.all(files.map(file => readFile(path.join(repo, file), "utf8")));
+  for (const [index, source] of sources.entries()) {
+    if (needsCleanupTokens(source)) lintRecursiveCleanup(source, files[index], fail);
+  }
+  return { files: files.length, durationMs: Math.round(performance.now() - start) };
 }
 
 export function collectExportFiles(repo, base, timeout) {

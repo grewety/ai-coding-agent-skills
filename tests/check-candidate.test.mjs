@@ -61,7 +61,7 @@ test("recursive cleanup guard accepts retries and ignores fixture text", async t
   ].join("\n"));
   await put("tests/helpers/example.txt", "rm(root, { recursive: true });\n");
   const fail = t.mock.fn();
-  assert.equal(checkRecursiveCleanupRetries(repo, { fail }).files, 2);
+  assert.equal((await checkRecursiveCleanupRetries(repo, { fail })).files, 2);
   assert.equal(fail.mock.callCount(), 0);
 });
 
@@ -86,13 +86,17 @@ test("recursive cleanup guard reports precise locations and only exempts one cal
   ].join("\n"));
   await put("tests/helpers/nested/cleanup.mjs",
     'const result = `prefix ${rmSync(root, {recursive: true})}`;\n');
+  // This call has the simple syntax accepted by the fast filter, but lacks retries.
+  await put("tests/helpers/simple-cleanup.mjs",
+    'await rm(path.join(root, id("scratch")), { "recursive": true, force: true });\n');
   const messages = [];
-  assert.equal(checkRecursiveCleanupRetries(repo, { fail: message => messages.push(message) }).files, 3);
+  assert.equal((await checkRecursiveCleanupRetries(repo, { fail: message => messages.push(message) })).files, 4);
   assert.deepEqual(messages, [
     "scripts/installers/cleanup.mjs:3: rm with recursive: true requires maxRetries",
     "scripts/installers/cleanup.mjs:7: rmSync with recursive: true requires maxRetries",
     "tests/agent-setup.test.mjs:6: rm with recursive: true requires maxRetries",
     "tests/helpers/nested/cleanup.mjs:1: rmSync with recursive: true requires maxRetries",
+    "tests/helpers/simple-cleanup.mjs:1: rm with recursive: true requires maxRetries",
   ]);
 });
 
