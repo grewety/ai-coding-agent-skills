@@ -95,6 +95,39 @@ test("all workflow files pin external references and disable checkout persistenc
   await checkWorkflowDirectory(fileURLToPath(new URL("../.github/workflows/", import.meta.url)));
 });
 
+test("the runner benchmark is dispatch-only and inherits read-only contents access", async () => {
+  const source = await readFile(new URL("../.github/workflows/ci-runner-benchmark.yml", import.meta.url), "utf8");
+  checkWorkflowActions(source, "ci-runner-benchmark.yml");
+  const workflow = parseDocument(source).toJS();
+  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(workflow.concurrency, {
+    group: "${{ github.workflow }}-${{ inputs.provider }}-${{ github.run_id }}",
+    "cancel-in-progress": false,
+  });
+
+  const nativeSteps = (await readCi()).jobs["verify-native"].steps;
+  const nativeActions = new Map(nativeSteps.filter(step => step.uses).map(step => [step.uses, step.with]));
+  const benchmarkActions = new Set();
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const key of ["permissions", "uses", "secrets", "environment"]) {
+      assert.equal(readKeyword(job, key, name), undefined);
+    }
+    assert.ok(Number.isInteger(job["timeout-minutes"]) && job["timeout-minutes"] > 0, name);
+    assert.notEqual(job.name, "verify");
+    assert.notEqual(name, "verify");
+    for (const step of job.steps) {
+      if (step.uses) {
+        assert.ok(nativeActions.has(step.uses), step.uses);
+        assert.deepEqual(step.with, nativeActions.get(step.uses));
+        benchmarkActions.add(step.uses);
+      }
+      assert.doesNotMatch(step.run ?? "", /\$\{\{/, step.name);
+    }
+  }
+  assert.deepEqual(benchmarkActions, new Set(nativeActions.keys()));
+});
+
 function checkVerifyPermissions(workflow) {
   assert.deepEqual(readKeyword(workflow, "permissions", "ci.yml"), { contents: "read" });
   for (const [name, job] of Object.entries(workflow.jobs)) {
